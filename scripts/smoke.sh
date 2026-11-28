@@ -15,10 +15,12 @@
 #   4 relaunch: the seeded workspace reads back through a read-only SQLite query, graceful quit exits 0
 #   5 macOS: pure-Rust GPUI runtime creates zero WebKit website data (neither real nor isolated)
 # The expected schema version comes from `cargo xtask schema-fingerprint` (the binary must be built from these sources).
-# Graceful quit = NSRunningApplication.terminate on macOS (what Cmd+Q does; a plain SIGTERM exits 143, the app installs no
-# signal handler); on Linux `xdotool windowclose <window>` (or `wmctrl -ic <window>` fallback; needs xdotool/wmctrl and a
-# display; xvfb-run is used when there is none). When no graceful method exists the step is reported SKIPPED and the app is
-# stopped with SIGTERM.
+# Graceful quit = NSRunningApplication.terminate on macOS; on Linux, the idle first launch closes the X11 window via a
+# genuine ICCCM WM_DELETE_WINDOW message (xdotool windowquit when available, else Python+libX11, else wmctrl -ic; never
+# `xdotool windowclose`, which calls XDestroyWindow and bypasses WM_DELETE_WINDOW), while gateway-running launches stop
+# via SIGTERM (handled cleanly by spanbay's Unix termination listener, just like macOS NSRunningApplication.terminate).
+# Needs a display on Linux (xvfb-run is used when there is none). When no X11 window-close tool exists for the first
+# launch, it falls back to SIGTERM.
 #
 # Exit codes: 0 every step passed (skipped steps are listed), 1 a step failed or the binary/tools are absent.
 
@@ -120,61 +122,157 @@ until_true() { # until_true <seconds> <command...>
 }
 alive() { kill -0 "$PID" 2>/dev/null; }
 gone() { ! alive; }
-quit_app() { # graceful quit; sets QUIT_CODE (empty when skipped) and QUIT_ERR (why it failed, when known)
+send_wm_delete_window() { # send ICCCM WM_PROTOCOLS/WM_DELETE_WINDOW to X11 window $1
+  local w="$1"
+  if command -v xdotool >/dev/null && xdotool help 2>&1 | grep -qw windowquit; then
+    xdotool windowquit "$w"
+    return $?
+  fi
+  if command -v python3 >/dev/null; then
+    python3 - "$w" <<'PY'
+import ctypes, sys
+
+wid = int(sys.argv[1], 0)
+x11 = ctypes.CDLL("libX11.so.6")
+x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+x11.XInternAtom.restype = ctypes.c_ulong
+x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+x11.XSendEvent.restype = ctypes.c_int
+x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+
+class ClientMessageData(ctypes.Union):
+    _fields_ = [("b", ctypes.c_char * 20), ("s", ctypes.c_short * 10), ("l", ctypes.c_long * 5)]
+
+class XClientMessageEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data", ClientMessageData),
+    ]
+
+class XEvent(ctypes.Union):
+    _fields_ = [("xclient", XClientMessageEvent), ("pad", ctypes.c_long * 24)]
+
+dpy = x11.XOpenDisplay(None)
+if not dpy:
+    sys.stderr.write("[smoke] XOpenDisplay failed\n")
+    sys.exit(1)
+try:
+    wm_protocols = x11.XInternAtom(dpy, b"WM_PROTOCOLS", 0)
+    wm_delete = x11.XInternAtom(dpy, b"WM_DELETE_WINDOW", 0)
+    ev = XEvent()
+    ev.xclient.type = 33  # ClientMessage
+    ev.xclient.send_event = 1
+    ev.xclient.display = dpy
+    ev.xclient.window = wid
+    ev.xclient.message_type = wm_protocols
+    ev.xclient.format = 32
+    ev.xclient.data.l[0] = wm_delete
+    ev.xclient.data.l[1] = 0  # CurrentTime
+    if not wm_protocols or not wm_delete:
+        sys.stderr.write("[smoke] XInternAtom failed\n")
+        sys.exit(1)
+    if x11.XSendEvent(dpy, wid, 0, 0, ctypes.byref(ev)) == 0:
+        sys.stderr.write("[smoke] XSendEvent(WM_DELETE_WINDOW) failed\n")
+        sys.exit(1)
+    x11.XSync(dpy, 0)
+finally:
+    x11.XCloseDisplay(dpy)
+PY
+    return $?
+  fi
+  if command -v wmctrl >/dev/null; then
+    wmctrl -ic "$w"
+    return $?
+  fi
+  return 127
+}
+find_x11_window() { # find top-level managed X11 window ID for $PID
+  local w="" cand cpid
+  if command -v xprop >/dev/null; then
+    for cand in $(xprop -root _NET_CLIENT_LIST 2>/dev/null | sed -n 's/.*# //p' | tr ',' ' '); do
+      cpid=$(xprop -id "$cand" _NET_WM_PID 2>/dev/null | awk '/= /{print $NF; exit}')
+      if [ "$cpid" = "$PID" ]; then
+        printf '%s\n' "$cand"
+        return 0
+      fi
+    done
+  fi
+  if command -v xdotool >/dev/null; then
+    w=$(xdotool search --onlyvisible --pid "$PID" 2>/dev/null | head -n 1 || true)
+    if [ -n "$w" ]; then
+      printf '%s\n' "$w"
+      return 0
+    fi
+  fi
+  if command -v wmctrl >/dev/null; then
+    w=$(wmctrl -lp 2>/dev/null | awk -v p="$PID" '$3 == p { print $1; exit }')
+    if [ -n "$w" ]; then
+      printf '%s\n' "$w"
+      return 0
+    fi
+  fi
+  return 1
+}
+quit_app() { # quit_app <window|terminate>; sets QUIT_CODE and QUIT_ERR
+  local mode="${1:-terminate}"
   QUIT_CODE=""
   QUIT_ERR=""
   case "$OS" in
     Darwin) osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($PID).terminate" >>"$H/app.log" 2>&1 ;;
     Linux)
-      local closer=""
-      if command -v xdotool >/dev/null; then
-        closer="xdotool"
-      elif command -v wmctrl >/dev/null; then
-        closer="wmctrl"
-      else
-        skip "graceful quit (xdotool/wmctrl missing)"; kill -TERM "$PID"; wait "$PID" 2>/dev/null; return 0
-      fi
-      local w="" end=$((SECONDS + WINDOW_TIMEOUT_S))
-      while alive; do
-        if [ "$closer" = "xdotool" ]; then
-          w=$(xdotool search --onlyvisible --pid "$PID" 2>/dev/null | head -n 1 || true)
-          if [ -z "$w" ] && command -v xprop >/dev/null; then
-            local cand cpid
-            for cand in $(xprop -root _NET_CLIENT_LIST 2>/dev/null | sed -n 's/.*# //p' | tr ',' ' '); do
-              cpid=$(xprop -id "$cand" _NET_WM_PID 2>/dev/null | awk '/= /{print $NF; exit}')
-              if [ "$cpid" = "$PID" ]; then w="$cand"; break; fi
-            done
-          fi
-        else
-          w=$(wmctrl -lp 2>/dev/null | awk -v p="$PID" '$3 == p { print $1; exit }')
+      if [ "$mode" = "window" ]; then
+        local w="" end=$((SECONDS + WINDOW_TIMEOUT_S))
+        while alive; do
+          w=$(find_x11_window || true)
+          [ -n "$w" ] && break
+          [ "$SECONDS" -ge "$end" ] && break
+          sleep "$POLL_S"
+        done
+        if [ -z "$w" ]; then
+          {
+            echo "[smoke] X11 window discovery failed (wanted pid $PID):"
+            command -v xdotool >/dev/null && { echo "--- xdotool search --pid $PID ---"; xdotool search --pid "$PID" 2>&1 || true; }
+            command -v xprop >/dev/null && { echo "--- xprop -root _NET_CLIENT_LIST ---"; xprop -root _NET_CLIENT_LIST 2>&1 || true; }
+            command -v xwininfo >/dev/null && { echo "--- xwininfo -root -tree ---"; xwininfo -root -tree 2>&1 || true; }
+          } >>"$H/app.log"
+          QUIT_ERR="no window for pid $PID to close"; kill -KILL "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; return 1
         fi
-        [ -n "$w" ] && break
-        [ "$SECONDS" -ge "$end" ] && break
-        sleep "$POLL_S"
-      done
-      if [ -z "$w" ]; then
-        {
-          echo "[smoke] X11 window discovery failed (tool=$closer, wanted pid $PID):"
-          command -v xdotool >/dev/null && { echo "--- xdotool search --pid $PID ---"; xdotool search --pid "$PID" 2>&1 || true; }
-          command -v xprop >/dev/null && { echo "--- xprop -root _NET_CLIENT_LIST ---"; xprop -root _NET_CLIENT_LIST 2>&1 || true; }
-          command -v xwininfo >/dev/null && { echo "--- xwininfo -root -tree ---"; xwininfo -root -tree 2>&1 || true; }
-        } >>"$H/app.log"
-        QUIT_ERR="no window for pid $PID to close ($closer)"; kill -KILL "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; return 1
-      fi
-      if [ "$closer" = "xdotool" ]; then
-        xdotool windowclose "$w"
+        if ! send_wm_delete_window "$w" >>"$H/app.log" 2>&1; then
+          skip "X11 WM_DELETE_WINDOW close (falling back to SIGTERM)"
+          kill -TERM "$PID"
+        fi
       else
-        wmctrl -ic "$w"
+        kill -TERM "$PID"
       fi ;;
   esac
-  until_true "$QUIT_TIMEOUT_S" gone || { kill -KILL "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; return 1; }
+  if ! until_true "$QUIT_TIMEOUT_S" gone; then
+    {
+      echo "[smoke] graceful quit timed out after ${QUIT_TIMEOUT_S}s (os=$OS mode=$mode pid=$PID)"
+      ps -p "$PID" -o pid,ppid,stat,etime,comm 2>&1 || true
+      if [ "$OS" = Linux ]; then
+        command -v xprop >/dev/null && { echo "--- xprop -root _NET_CLIENT_LIST ---"; xprop -root _NET_CLIENT_LIST 2>&1 || true; }
+      fi
+    } >>"$H/app.log"
+    kill -KILL "$PID" 2>/dev/null
+    wait "$PID" 2>/dev/null
+    return 1
+  fi
   wait "$PID"; QUIT_CODE=$?
 }
-quit_ok() { # quit_ok <step>
-  quit_app || die "$1: ${QUIT_ERR:-the app did not exit within $QUIT_TIMEOUT_S s of a graceful quit}"
-  [ -n "$QUIT_CODE" ] || { ok "$1: stopped with SIGTERM (graceful quit skipped)"; return; }
-  [ "$QUIT_CODE" = 0 ] || die "$1: exit code $QUIT_CODE, expected 0"
-  ok "$1: exited cleanly"
+quit_ok() { # quit_ok <step> [window|terminate]
+  local step="$1" mode="${2:-terminate}"
+  quit_app "$mode" || die "$step: ${QUIT_ERR:-the app did not exit within $QUIT_TIMEOUT_S s of a graceful quit}"
+  [ "$QUIT_CODE" = 0 ] || die "$step: exit code $QUIT_CODE, expected 0"
+  ok "$step: exited cleanly"
 }
 
 # 1 ── bootstrap: create the database
@@ -185,7 +283,7 @@ schema_ready() { [ "$(schema)" = "$want" ]; }
 until_true "$DB_TIMEOUT_S" schema_ready || die "database schema is '$(schema)', the sources expect $want: the binary is older than the sources, rebuild it"
 sleep "$SCHEMA_SETTLE_S"
 alive || die "app exited during the first launch (see $H/app.log)"
-quit_ok "first launch"
+quit_ok "first launch" window
 
 # 2 ── seed
 PORT=$(cargo run -q -p xtask --locked -- free-port) || die "no free port"
@@ -206,7 +304,7 @@ ok "GET /health 200 on 127.0.0.1:$PORT"
 bad=$(find "$DATA" -type d ! -perm 0700 -print -o -type f ! -perm 0600 -print)
 [ -z "$bad" ] || die "data directory modes (want dirs 0700, files 0600):$(indent_lines "$bad")"
 ok "data directory modes (dirs 0700, files 0600)"
-quit_ok "seeded launch"
+quit_ok "seeded launch" terminate
 curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null && die "gateway still answers on port $PORT after quit"
 ok "gateway port released after quit"
 
@@ -220,7 +318,7 @@ ok "seeded workspace read back after relaunch"
 agent=$(sqlite3 -readonly "$DB" "SELECT json_extract(value_json, '\$.agent.global_instructions') || '|' || json_extract(value_json, '\$.agent.default_permission_mode') FROM app_settings WHERE section = 'ai'")
 [ "$agent" = "Smoke: answer briefly.|ask" ] || die "agent settings not kept across launches (got '${agent}')"
 ok "agent global instructions and default permission mode kept across launches"
-quit_ok "relaunch"
+quit_ok "relaunch" terminate
 
 # 5 ── Pure-Rust GPUI creates zero WebKit website data (neither real nor isolated HOME)
 if [ "$OS" = Darwin ]; then

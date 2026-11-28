@@ -15,6 +15,7 @@ use spanbay_desktop::core::logging::{LogLevel, log_line};
 use spanbay_desktop::runtime::{DesktopRuntime, SET_ASIDE_DIALOG_TITLE};
 use spanbay_desktop::services::{
     DialogKind, HostDialog as _, RfdDialog, start_dock, start_notifications,
+    start_termination_signals,
 };
 
 use crate::bridge::CoreBridge;
@@ -210,6 +211,7 @@ pub fn run() {
             Arc::clone(&host_window) as _,
             BUNDLE_IDENTIFIER,
         );
+        start_termination_signals(&app_runtime, Arc::clone(&host_window) as _);
 
         #[cfg(target_os = "macos")]
         crate::platform::tray_macos::start(&app_runtime, Arc::clone(&host_window) as _, cx);

@@ -104,6 +104,11 @@ pub struct CatalogSettingsView {
     pub distributor_entries: bool,
     pub flash_msg: Option<(Tone, String)>,
     pub auto_sync: bool,
+    reload_seq: u64,
+    page_seq: u64,
+    status_task: Option<Task<()>>,
+    unlisted_task: Option<Task<()>>,
+    page_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
@@ -164,6 +169,11 @@ impl CatalogSettingsView {
             distributor_entries: false,
             flash_msg: None,
             auto_sync: settings.ai.providers.catalog_auto_refresh,
+            reload_seq: 0,
+            page_seq: 0,
+            status_task: None,
+            unlisted_task: None,
+            page_task: None,
             _subscriptions: vec![search_sub, unlisted_sub],
             _tasks: Vec::new(),
         };
@@ -252,27 +262,33 @@ impl CatalogSettingsView {
 
     /// Reloads catalog sync status, unlisted models, and the filtered catalog page.
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
-        let status_task = spawn_blocking_into(
+        self.reload_seq = self.reload_seq.wrapping_add(1);
+        let seq = self.reload_seq;
+        self.status_task = Some(spawn_blocking_into(
             cx,
             |state| {
                 let status = llm_model_catalog_status_impl(state);
                 let auto = state.settings().ai.providers.catalog_auto_refresh;
                 (status, auto)
             },
-            |this, (res, auto), cx| {
+            move |this, (res, auto), cx| {
+                if this.reload_seq != seq {
+                    return;
+                }
                 this.auto_sync = auto;
                 if let Ok(st) = res {
                     this.status = Some(st);
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(status_task);
-
-        let unlisted_task = spawn_async_into(
+        ));
+        self.unlisted_task = Some(spawn_async_into(
             cx,
             |state| async move { llm_model_unlisted_impl(&state).await },
-            |this, unlisted, cx| {
+            move |this, unlisted, cx| {
+                if this.reload_seq != seq {
+                    return;
+                }
                 if let Ok(rows) = unlisted {
                     if let Some(pid) = &this.unlisted_provider
                         && !rows.iter().any(|r| &r.provider_id == pid)
@@ -283,9 +299,7 @@ impl CatalogSettingsView {
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(unlisted_task);
-
+        ));
         self.load_page(false, cx);
     }
 
@@ -328,13 +342,18 @@ impl CatalogSettingsView {
         if !keep_page {
             self.page_index = 0;
         }
+        self.page_seq = self.page_seq.wrapping_add(1);
+        let seq = self.page_seq;
         let offset = (self.page_index as u32).saturating_mul(self.page_size);
         self.loading_page = true;
         let query = self.build_query(offset, cx);
-        let task = spawn_async_into(
+        self.page_task = Some(spawn_async_into(
             cx,
             move |state| async move { llm_model_catalog_list_impl(&state, query).await },
             move |this, res, cx| {
+                if this.page_seq != seq {
+                    return;
+                }
                 this.loading_page = false;
                 match res {
                     Ok(next_page) => {
@@ -357,8 +376,7 @@ impl CatalogSettingsView {
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
         cx.notify();
     }
 

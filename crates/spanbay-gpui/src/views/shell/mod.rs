@@ -152,6 +152,7 @@ impl AppShell {
                             this.modules.open_chat_session(session_id, cx);
                         }
                         HostCommand::Quit => this.request_quit_from_host(cx),
+                        HostCommand::Terminate => this.terminate_from_host(cx),
                     }
                 }
                 cx.notify();

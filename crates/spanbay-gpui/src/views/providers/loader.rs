@@ -56,6 +56,8 @@ impl ProvidersView {
     }
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
+        self.reload_seq = self.reload_seq.wrapping_add(1);
+        let seq = self.reload_seq;
         let selected_pid = match &self.selection {
             LeftSelection::Provider(id) => Some(id.clone()),
             _ => None,
@@ -91,7 +93,10 @@ impl ProvidersView {
                     recent_logs,
                 }
             },
-            |this, snap, cx| {
+            move |this, snap, cx| {
+                if this.reload_seq != seq {
+                    return;
+                }
                 match &this.selection {
                     LeftSelection::Empty => {
                         if let Some(first) = snap.providers.first() {
@@ -116,7 +121,7 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.reload_snapshot_task = Some(task);
 
         let health_pid = match &self.selection {
             LeftSelection::Provider(id) => Some(id.clone()),
@@ -149,7 +154,10 @@ impl ProvidersView {
                 .unwrap_or_default();
                 (statuses, health, pricing, families)
             },
-            |this, (statuses, health, pricing, families), cx| {
+            move |this, (statuses, health, pricing, families), cx| {
+                if this.reload_seq != seq {
+                    return;
+                }
                 this.statuses = statuses
                     .into_iter()
                     .map(|s| (s.provider_id.clone(), s))
@@ -165,7 +173,7 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(status_task);
+        self.reload_status_task = Some(status_task);
     }
 
     pub fn select_provider(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {

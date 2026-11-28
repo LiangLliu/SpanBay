@@ -145,7 +145,7 @@ impl ProviderConfigForm {
                             .relay_pricing
                             .as_ref()
                             .and_then(|r| r.currency.clone());
-                        this.view = saved;
+                        this.view = saved.clone();
                         this.pricing_flash = Some((
                             Tone::Success,
                             crate::ui::tr(cx)
@@ -153,7 +153,16 @@ impl ProviderConfigForm {
                                 .prov_pricing_saved_relay()
                                 .into(),
                         ));
-                        parent.update(cx, |p, cx| p.reload_all(cx));
+                        parent.update(cx, |p, cx| {
+                            if let Some(slot) = p
+                                .providers
+                                .iter_mut()
+                                .find(|item| item.provider.id == saved.provider.id)
+                            {
+                                *slot = saved;
+                            }
+                            p.reload_all(cx);
+                        });
                     }
                     Err(err) => {
                         this.pricing_flash = Some((Tone::Danger, err.message().to_owned()));

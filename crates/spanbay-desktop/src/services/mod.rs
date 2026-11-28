@@ -7,6 +7,7 @@ pub mod grants;
 pub mod notify;
 pub mod open_path;
 pub mod ports;
+pub mod signals;
 pub mod tray;
 
 pub use clipboard::{set_secret_text, set_text};
@@ -19,4 +20,5 @@ pub use ports::{
     DialogKind, FileFilter, FilePickerSpec, HostDialog, HostDock, HostWindow, NoopDock,
     SaveFileSpec,
 };
+pub use signals::start_termination_signals;
 pub use tray::{TraySnapshot, labels as tray_labels, snapshot as tray_snapshot, status_line};

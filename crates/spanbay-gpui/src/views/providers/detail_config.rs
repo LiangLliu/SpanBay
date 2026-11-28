@@ -280,7 +280,7 @@ impl ProviderConfigForm {
                 this.saving = false;
                 match res {
                     Ok(saved) => {
-                        this.view = saved;
+                        this.view = saved.clone();
                         this.flash = Some((
                             Tone::Success,
                             crate::ui::tr(cx)
@@ -288,7 +288,16 @@ impl ProviderConfigForm {
                                 .prov_detail_config_configuration_saved()
                                 .into(),
                         ));
-                        parent.update(cx, |p, cx| p.reload_all(cx));
+                        parent.update(cx, |p, cx| {
+                            if let Some(slot) = p
+                                .providers
+                                .iter_mut()
+                                .find(|item| item.provider.id == saved.provider.id)
+                            {
+                                *slot = saved;
+                            }
+                            p.reload_all(cx);
+                        });
                     }
                     Err(err) => {
                         let msg = err.message().to_owned();

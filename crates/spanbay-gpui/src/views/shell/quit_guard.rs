@@ -304,6 +304,13 @@ impl AppShell {
         cx.notify();
         cx.quit();
     }
+
+    /// Handles an OS-level termination signal (`HostCommand::Terminate` from `SIGTERM` / `SIGINT`):
+    /// flushes persistent drafts, arms `allow_close`, and quits the GPUI application cleanly
+    /// without blocking on an interactive confirmation modal.
+    pub(crate) fn terminate_from_host(&mut self, cx: &mut Context<Self>) {
+        self.confirm_quit(cx);
+    }
 }
 
 /// Renders the full-window close/quit confirmation modal when active.

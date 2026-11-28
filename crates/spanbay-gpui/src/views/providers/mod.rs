@@ -151,6 +151,9 @@ pub struct ProvidersView {
     pub pending_handoff: Cell<Option<ProvidersHandoff>>,
     pub(super) llm_sub_id: Option<u64>,
     pub(super) llm_stream_task: Option<Task<()>>,
+    pub(super) reload_seq: u64,
+    pub(super) reload_snapshot_task: Option<Task<()>>,
+    pub(super) reload_status_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub(super) _tasks: Vec<Task<()>>,
 }
@@ -240,6 +243,9 @@ impl ProvidersView {
             pending_handoff: Cell::new(None),
             llm_sub_id: None,
             llm_stream_task: None,
+            reload_seq: 0,
+            reload_snapshot_task: None,
+            reload_status_task: None,
             _subscriptions: vec![sub_s, sub_m],
             _tasks: Vec::new(),
         };

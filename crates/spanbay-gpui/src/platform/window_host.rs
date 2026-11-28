@@ -14,6 +14,7 @@ pub enum HostCommand {
     Hide,
     OpenChat(String),
     Quit,
+    Terminate,
 }
 
 /// Thread-safe window host handle shared with `spanbay-desktop` background services.
@@ -61,5 +62,9 @@ impl HostWindow for GpuiHostWindow {
 
     fn request_quit(&self) {
         self.send(HostCommand::Quit);
+    }
+
+    fn terminate(&self) {
+        self.send(HostCommand::Terminate);
     }
 }

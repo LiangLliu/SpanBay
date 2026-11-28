@@ -44,8 +44,12 @@ pub trait HostWindow: Send + Sync + 'static {
     fn hide(&self);
     /// Requests the UI shell to focus and navigate to a specific chat session.
     fn request_open_chat(&self, session_id: &str);
-    /// Requests the UI shell to begin the graceful quit flow.
+    /// Requests the UI shell to begin the interactive graceful quit flow (showing the close
+    /// confirmation modal when active work or unsaved edits exist).
     fn request_quit(&self);
+    /// Requests immediate graceful shutdown in response to an OS termination signal
+    /// (`SIGTERM` / `SIGINT`), flushing drafts and running core shutdown without a modal prompt.
+    fn terminate(&self);
 }
 
 /// OS dock badge and attention bounce seam.

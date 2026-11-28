@@ -466,7 +466,7 @@ MCP 客户端是自研的（`agent::mcp`），实现 `tools/list` 与 `tools/cal
 
 关闭与退出走统一守卫。三平台关窗按钮（`on_window_should_close` 与 Linux 标题栏 `TitleBar::on_close_window`）、`QuitApp`（⌘Q / 应用菜单）和托盘“退出”（`HostCommand::Quit`）都汇聚到 `AppShell::handle_window_close_request`。空闲且无未保存修改时，同步写出草稿与本地界面状态并放行。有阻塞项时保持窗口在前台，弹出退出确认列出未保存项和运行中任务/服务；取消不改动任何状态，确认后写出草稿并退出。
 
-GPUI 启用 `QuitMode::LastWindowClosed`，主窗口关闭即退出进程；最小化与放大保持各平台原生行为。应用退出时的 `on_app_quit` 另起 `spanbay-shutdown` 线程运行 `DesktopRuntime::shutdown_blocking()`；建窗失败先停核心再以 1 退出。macOS 菜单栏图标每 3 秒刷新网关端口与在跑服务，点“显示 SpanBay”或 Dock 图标聚焦窗口。应用菜单由 `app/mod.rs` 构造。
+GPUI 启用 `QuitMode::LastWindowClosed`，主窗口关闭即退出；最小化与放大保持原生行为。Unix 的 `SIGTERM`/`SIGINT` 经 `HostCommand::Terminate` 写出草稿后退出。`on_app_quit` 另起线程运行 `shutdown_blocking()`；建窗失败先停核心再以 1 退出。macOS 菜单栏图标每 3 秒刷新端口与服务。应用菜单由 `app/mod.rs` 构造。
 
 诊断出口只有一个：`spanbay-base` 的诊断日志。后台持久化失败（历史、Cookie、Flow 与集合运行摘要、AI 运行历史、审计行、Mock 监听）和启动提示都写进日志；生产代码禁用 `eprintln!`（clippy `print_stderr`），没有日志文件时或在调试构建里，同一行脱敏文本也写到 stderr。
 

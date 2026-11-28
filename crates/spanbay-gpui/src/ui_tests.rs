@@ -5119,6 +5119,7 @@ mod gpui_integration {
         );
         let settings = settings_get_impl(rt.state());
         let (host, rx) = GpuiHostWindow::pair();
+        let host_for_test = Arc::clone(&host);
 
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -5231,6 +5232,32 @@ mod gpui_integration {
             shell.update(cx, |s, cx| s.confirm_quit(cx));
             assert!(!shell.read(cx).is_quit_confirm_open());
             assert!(shell.read(cx).allow_close_flag().load(Ordering::SeqCst));
+
+            // 4. OS termination signal (HostWindow::terminate / SIGTERM) clears any open modal,
+            //    flushes drafts, and arms allow_close cleanly without prompting again.
+            shell
+                .read(cx)
+                .allow_close_flag()
+                .store(false, Ordering::SeqCst);
+            let allowed = shell.update(cx, |s, cx| s.handle_window_close_request(window, cx));
+            assert!(!allowed);
+            assert!(shell.read(cx).is_quit_confirm_open());
+        });
+
+        spanbay_desktop::services::HostWindow::terminate(host_for_test.as_ref());
+        for _ in 0..100 {
+            visual.run_until_parked();
+            if visual.update(|_, cx| shell.read(cx).allow_close_flag().load(Ordering::SeqCst)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.update(|_, cx| {
+            assert!(!shell.read(cx).is_quit_confirm_open());
+            assert!(
+                shell.read(cx).allow_close_flag().load(Ordering::SeqCst),
+                "HostWindow::terminate must bypass confirmation modal and arm allow_close"
+            );
         });
 
         rt.shutdown_blocking();
