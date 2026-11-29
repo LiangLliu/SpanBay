@@ -50,9 +50,15 @@ impl ChatView {
             return;
         }
         if text_edited {
+            self.strip_bare_synthetic_sentinels(window, cx);
             self.recompute_file_chip_disambiguation(cx);
         }
-
+        if self.triggers.pending_chip_meta_upgrade {
+            self.upgrade_composer_chip_metas(cx);
+        }
+        if self.triggers.pending_synthetic_chip_fold {
+            self.fold_resolved_synthetic_chips(window, cx);
+        }
         let (text, cursor, token_ranges, has_selection) = {
             let state = self.composer.read(cx);
             let text = state.value().to_string();
@@ -177,6 +183,7 @@ impl ChatView {
         self.triggers.dismissed = None;
         self.triggers.hovered_chip = None;
         self.triggers.last_disambiguated_file_chip_ids.clear();
+        self.triggers.pending_chip_meta_upgrade = false;
         self.triggers.pending_synthetic_chip_fold = false;
         self.triggers.last_observed = (String::new(), 0, 0, false);
     }

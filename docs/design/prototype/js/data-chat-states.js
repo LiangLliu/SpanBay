@@ -362,7 +362,7 @@ window.PD = window.PD || {};
   const linkChip = (name, url) => `<button class="cs-chip link" data-toast="由核心校验后在系统浏览器打开：${esc(url)}" title="${esc(url)}">${esc(name)}</button>`;
 
   // ── Redesigned Turn Primitives (One Turn = One Block, No Assistant Bubbles) ─
-  const USER_429 = "网关这两天老是 429，日志在附件里，截图是 Claude Code 那边的报错，帮查是上游限流还是 router 熔断太敏感，并修复它。";
+  const USER_429 = (CS.USER_429 = "网关这两天老是 429，日志在附件里，截图是 Claude Code 那边的报错，帮查是上游限流还是 router 熔断太敏感，并修复它。");
 
   const CTX_SVG = {
     file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 13 2 2-2 2"/>',
@@ -380,13 +380,18 @@ window.PD = window.PD || {};
   };
   const ctxIcon = (kind) => `<svg class="user-ctx-ico" viewBox="0 0 24 24" aria-hidden="true">${CTX_SVG[kind] || CTX_SVG.other}</svg>`;
 
+  const CTX_KINDS = "file|folder|request|history|environment|flow|mock_server|chat_session|gateway|probe|assertion";
+  const CTX_BLOCK_RE = new RegExp(`<context kind="(${CTX_KINDS})"(?: id="([^"\\r\\n]+)")? label="([^"\\r\\n]+)">[\\s\\S]*?<\\/context>\\s*`, "g");
+
   const parseContextBlock = (raw) => {
     const str = String(raw ?? "");
+    if (!str.endsWith("</context>")) return null;
     const nl = str.indexOf("\n");
     const head = nl >= 0 ? str.slice(0, nl) : str;
-    const m = head.match(/^<context kind="([a-z_]+)"(?: id="([^"]*)")? label="([^"]*)">$/);
+    const m = head.match(new RegExp(`^<context kind="(${CTX_KINDS})"(?: id="([^"\\r\\n]+)")? label="([^"\\r\\n]+)">${nl >= 0 ? "$" : ""}`));
     if (!m) return null;
-    if (nl < 0 && !str.includes("</context>")) return null;
+    const body = nl >= 0 ? str.slice(nl + 1, -"</context>".length) : str.slice(m[0].length, -"</context>".length);
+    if (body.includes("</context>")) return null;
     return { kind: m[1], id: m[2] || null, label: m[3] };
   };
 
@@ -399,17 +404,11 @@ window.PD = window.PD || {};
     if (Array.isArray(explicitMentions)) explicitMentions.forEach(addMention);
 
     let text = String(raw ?? "");
-    // Extract well-formed `<context kind="…" [id="…"] label="…">…</context>` XML blocks
-    text = text.replace(/<context kind="([a-z_]+)"(?: id="([^"]*)")? label="([^"]*)">[\s\S]*?<\/context>\s*/g, (_, kind, id, label) => {
+    // Strip only well-formed closed core-emitted `<context ...>...</context>` blocks
+    text = text.replace(CTX_BLOCK_RE, (_, kind, id, label) => {
       addMention({ kind, id: id || null, label });
       return "";
     });
-    // Extract truncated legacy `<context kind="…" [id="…"] label="…">\n…` blocks
-    const trunc = text.match(/<context kind="([a-z_]+)"(?: id="([^"]*)")? label="([^"]*)">\n[\s\S]*$/);
-    if (trunc) {
-      addMention({ kind: trunc[1], id: trunc[2] || null, label: trunc[3] });
-      text = text.slice(0, trunc.index);
-    }
     return { userText: text.replace(/\n{3,}/g, "\n\n").trim(), mentions };
   };
   CS.parseContextBlock = parseContextBlock;

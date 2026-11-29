@@ -291,6 +291,7 @@
   function renderPayloadBlock(raw, opts = {}) {
     const text = String(raw ?? "");
     const trimmed = text.trim();
+    let fmt = opts.format || "Text";
     let display = text;
     if (!opts.format && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
       try {
@@ -302,15 +303,18 @@
     } else if (!opts.format && /^<!doctype html|^<html/i.test(trimmed)) {
       fmt = "HTML";
     }
-    const highlightJson = (s) =>
-      esc(s).replace(
-        /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g,
-        (m) => {
-          if (m.startsWith("\"")) return m.endsWith(":") ? `<span class="tk-key">${m}</span>` : `<span class="tk-str">${m}</span>`;
-          if (/true|false|null/.test(m)) return `<span class="tk-kw">${m}</span>`;
-          return `<span class="tk-num">${m}</span>`;
-        }
-      );
+    const highlightJson = (s) => {
+      const re = /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
+      let out = "", last = 0, m;
+      while ((m = re.exec(s)) !== null) {
+        if (m.index > last) out += esc(s.slice(last, m.index));
+        const tok = m[0];
+        const cls = tok.startsWith('"') ? (tok.endsWith(":") ? "tk-key" : "tk-str") : /^(true|false|null)$/.test(tok) ? "tk-kw" : "tk-num";
+        out += `<span class="${cls}">${esc(tok)}</span>`;
+        last = re.lastIndex;
+      }
+      return out + esc(s.slice(last));
+    };
     const bodyHtml = fmt === "JSON" ? highlightJson(display) : esc(display);
     const lines = display ? display.split("\n").length : 0;
     const size = text.length < 1024 ? `${text.length} B` : `${(text.length / 1024).toFixed(1)} KB`;
@@ -320,11 +324,11 @@
         <div class="plv-head">
           <div class="plv-head-left">
             ${opts.title ? `<b class="text-ink1">${esc(opts.title)}</b>` : ""}
-            <span class="tag${toneCls}" style="height:17px;padding:0 5px">${fmt}</span>
+            <span class="tag${toneCls}" style="height:17px;padding:0 5px">${esc(fmt)}</span>
             <span>${lines}行 · ${size}</span>
           </div>
           <div class="plv-head-right">
-            <button type="button" class="btn btn-sm btn-ghost" data-toast="已复制 ${fmt} 内容到剪贴板">复制</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-toast="已复制 ${esc(fmt)} 内容到剪贴板">复制</button>
           </div>
         </div>
         <div class="plv-body wrap">${bodyHtml}</div>

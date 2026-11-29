@@ -2,25 +2,27 @@
 //! inline atomic chip styling, hover tooltips, capture-phase key routing, and footer `/` button.
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, SharedString, Styled as _, div,
 };
 use spanbay_desktop::state::{
-    ComposerChipMeta, FILE_INLINE_LIMIT_BYTES, TriggerKind, format_kib, parse_at_query,
+    ComposerChipMeta, FILE_INLINE_LIMIT_BYTES, SYNTHETIC_CHIP_SENTINEL, TriggerKind,
+    format_composer_copy_text, format_kib, parse_at_query,
 };
 
 use crate::app::actions::CloseOverlay;
 use crate::ui::{
-    Backspace, ChipVisualKind, Enter, Escape, IndentInline, MoveDown, MoveUp, TriggerRowProps,
-    UiIcon, borderless_multiline_with_tokens, chip_tooltip_overlay, inline_chip_element,
-    measure_element_bounds, pill_btn, textarea_is_composing, trigger_category_crumb_bar,
+    Backspace, ChipVisualKind, Copy, Cut, Enter, Escape, IndentInline, MoveDown, MoveUp, Paste,
+    TriggerRowProps, UiIcon, borderless_multiline_with_tokens, chip_tooltip_overlay,
+    inline_chip_element, measure_element_bounds, pill_btn, textarea_has_selection,
+    textarea_is_composing, textarea_replace_utf8_range, trigger_category_crumb_bar,
     trigger_empty_state, trigger_folder_crumb_bar, trigger_group_header, trigger_loading_bar,
     trigger_no_dir_banner, trigger_popup_frame, trigger_popup_row,
 };
 
 use super::ChatView;
 use super::composer_triggers_rank::object_group_header;
-use super::composer_triggers_tokens::format_chip_file_tooltip_path;
+use super::composer_triggers_tokens::{format_chip_file_tooltip_path, snapshot_composer_tokens};
 /// and capture-phase keyboard routing for the trigger autocomplete popup.
 pub fn render_composer_textarea_with_triggers(
     view: &ChatView,
@@ -257,6 +259,55 @@ pub fn render_composer_textarea_with_triggers(
                     this.move_trigger_selection(-1, cx);
                     cx.stop_propagation();
                 }
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &Copy, _, cx| {
+            let sel = this.composer.read(cx).selected_range();
+            if sel.is_empty()
+                || !this
+                    .composer
+                    .read(cx)
+                    .value()
+                    .contains(SYNTHETIC_CHIP_SENTINEL)
+            {
+                return;
+            }
+            let content = this.composer.read(cx).content();
+            let tokens = snapshot_composer_tokens(&content);
+            if let Some(clean) = format_composer_copy_text(content.text(), &tokens, sel) {
+                cx.write_to_clipboard(ClipboardItem::new_string(clean));
+                cx.stop_propagation();
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &Cut, window, cx| {
+            let sel = this.composer.read(cx).selected_range();
+            if sel.is_empty()
+                || !this
+                    .composer
+                    .read(cx)
+                    .value()
+                    .contains(SYNTHETIC_CHIP_SENTINEL)
+            {
+                return;
+            }
+            let content = this.composer.read(cx).content();
+            let tokens = snapshot_composer_tokens(&content);
+            if let Some(clean) = format_composer_copy_text(content.text(), &tokens, sel.clone()) {
+                cx.write_to_clipboard(ClipboardItem::new_string(clean));
+                textarea_replace_utf8_range(&this.composer, sel, "", window, cx);
+                cx.stop_propagation();
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                && text.contains(SYNTHETIC_CHIP_SENTINEL)
+            {
+                let clean = text.replace(SYNTHETIC_CHIP_SENTINEL, "");
+                if !clean.is_empty() || textarea_has_selection(&this.composer, cx) {
+                    this.composer
+                        .update(cx, |c, cx| c.replace(clean, window, cx));
+                }
+                cx.stop_propagation();
             }
         }))
         .child(textarea)

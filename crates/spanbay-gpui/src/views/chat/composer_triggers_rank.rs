@@ -18,7 +18,7 @@ use spanbay_desktop::state::{
 };
 
 use crate::bridge::runtime;
-use crate::ui::UiIcon;
+use crate::ui::{UiIcon, textarea_is_composing};
 
 use super::ChatView;
 use super::composer_triggers_tokens::{ComposerSubmitBackup, PendingComposerDraft};
@@ -77,6 +77,8 @@ pub struct ComposerTriggersState {
     pub chip_meta_cache: HashMap<String, ComposerChipMeta>,
     /// Cached list of file-chip token IDs from the last disambiguation pass to avoid O(T*N) scans per keystroke.
     pub last_disambiguated_file_chip_ids: Vec<SharedString>,
+    /// Set when off-thread hydration completed during IME composition or selection split.
+    pub pending_chip_meta_upgrade: bool,
     /// Set when off-thread queued-turn hydration resolved a synthetic chip whose raw text exists in the buffer.
     pub pending_synthetic_chip_fold: bool,
     pub last_file_query: Option<(String, String)>,
@@ -149,6 +151,7 @@ impl ChatView {
             self.triggers.queue_edit_lookup_epoch.wrapping_add(1);
         self.triggers.editing_queue_preserved_contexts.clear();
         self.triggers.editing_queue_preserved_parts.clear();
+        self.triggers.pending_chip_meta_upgrade = false;
         self.triggers.pending_synthetic_chip_fold = false;
         self.close_trigger_popup(false, cx);
         if let Some(prior) = self.triggers.editing_queue_prior_draft.take() {
@@ -179,8 +182,13 @@ impl ChatView {
             self.triggers.last_disambiguated_file_chip_ids.clear();
             self.recompute_file_chip_disambiguation(cx);
         }
-        if self.triggers.pending_synthetic_chip_fold {
-            self.fold_resolved_synthetic_chips(window, cx);
+        if !textarea_is_composing(&self.composer, window, cx) {
+            if self.triggers.pending_chip_meta_upgrade {
+                self.upgrade_composer_chip_metas(cx);
+            }
+            if self.triggers.pending_synthetic_chip_fold {
+                self.fold_resolved_synthetic_chips(window, cx);
+            }
         }
     }
     pub fn begin_edit_queued_turn(
@@ -211,6 +219,7 @@ impl ChatView {
             self.pending_attachments.clear();
         }
         self.editing_queue_id = Some(queue_id.clone());
+        self.triggers.pending_chip_meta_upgrade = false;
         self.triggers.pending_synthetic_chip_fold = false;
         self.triggers.editing_queue_preserved_contexts = reconstructed.preserved_contexts;
         self.triggers.editing_queue_preserved_parts = item
@@ -239,6 +248,7 @@ impl ChatView {
                 self.triggers.queue_edit_lookup_epoch.wrapping_add(1);
             self.triggers.editing_queue_preserved_contexts.clear();
             self.triggers.editing_queue_preserved_parts.clear();
+            self.triggers.pending_chip_meta_upgrade = false;
             self.triggers.pending_synthetic_chip_fold = false;
             self.close_trigger_popup(false, cx);
             let (content, atts) = match self.triggers.editing_queue_prior_draft.take() {

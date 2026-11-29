@@ -218,6 +218,197 @@ pub fn strip_synthetic_chip_ranges(text: &str, synthetic_ranges: &[Range<usize>]
     out
 }
 
+/// Result of planning atomic folds of resolved synthetic sentinel chips (`\u{FFFC}`) onto
+/// matching mention text in the composer buffer without mutating partial state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntheticFoldPlan {
+    pub text: String,
+    pub tokens: Vec<PersistedDraftToken>,
+    pub cursor: usize,
+    pub folded_any: bool,
+    /// `true` when a resolved synthetic chip matched text while the caret sat strictly inside the
+    /// target range, so folding should retry once the caret leaves.
+    pub deferred_for_cursor: bool,
+}
+
+/// Plans atomic folds of resolved [`SYNTHETIC_CHIP_SENTINEL`] tokens onto matching mention text.
+///
+/// Each candidate is validated against the exact post-removal text and shifted token spans so a
+/// boundary mismatch (e.g. `hi\u{FFFC}@POST /refunds` -> `hi@POST /refunds`) leaves the original
+/// synthetic token and its `ContextRef` intact instead of dropping it.
+#[must_use]
+pub fn plan_synthetic_chip_folds(
+    text: &str,
+    tokens: &[PersistedDraftToken],
+    cursor: usize,
+) -> SyntheticFoldPlan {
+    let mut cur_text = text.to_owned();
+    let mut cur_tokens = tokens.to_vec();
+    let mut cur_cursor = cursor.min(cur_text.len());
+    let mut folded_any = false;
+    let mut deferred_for_cursor;
+
+    loop {
+        deferred_for_cursor = false;
+        let mut next_step = None;
+        for (idx, tok) in cur_tokens.iter().enumerate() {
+            if tok.text != SYNTHETIC_CHIP_SENTINEL {
+                continue;
+            }
+            if tok.start >= tok.end
+                || tok.end > cur_text.len()
+                || !cur_text.is_char_boundary(tok.start)
+                || !cur_text.is_char_boundary(tok.end)
+                || &cur_text[tok.start..tok.end] != SYNTHETIC_CHIP_SENTINEL
+            {
+                continue;
+            }
+            let Some(meta) = ComposerChipMeta::from_token_id(&tok.id) else {
+                continue;
+            };
+            let raw = meta.raw_text();
+            let synth_len = tok.end - tok.start;
+
+            let mut cand_text = String::with_capacity(cur_text.len().saturating_sub(synth_len));
+            cand_text.push_str(&cur_text[..tok.start]);
+            cand_text.push_str(&cur_text[tok.end..]);
+
+            let mut cand_occupied: Vec<Range<usize>> =
+                Vec::with_capacity(cur_tokens.len().saturating_sub(1));
+            for (j, other) in cur_tokens.iter().enumerate() {
+                if j == idx {
+                    continue;
+                }
+                if other.start >= tok.end {
+                    cand_occupied.push((other.start - synth_len)..(other.end - synth_len));
+                } else {
+                    cand_occupied.push(other.start..other.end);
+                }
+            }
+
+            let Some(target) = find_unoccupied_bounded(&cand_text, &raw, &cand_occupied) else {
+                continue;
+            };
+            let cand_cursor = if cur_cursor >= tok.end {
+                cur_cursor - synth_len
+            } else if cur_cursor > tok.start {
+                tok.start
+            } else {
+                cur_cursor
+            };
+            if target.start < cand_cursor && cand_cursor < target.end {
+                deferred_for_cursor = true;
+                continue;
+            }
+            next_step = Some((
+                idx,
+                tok.end,
+                synth_len,
+                cand_text,
+                cand_cursor,
+                target,
+                meta,
+                raw,
+            ));
+            break;
+        }
+
+        let Some((idx, synth_end, synth_len, cand_text, cand_cursor, target, meta, raw)) =
+            next_step
+        else {
+            break;
+        };
+
+        let mut updated_tokens: Vec<PersistedDraftToken> = Vec::with_capacity(cur_tokens.len());
+        for (j, mut other) in cur_tokens.into_iter().enumerate() {
+            if j == idx {
+                continue;
+            }
+            if other.start >= synth_end {
+                other.start -= synth_len;
+                other.end -= synth_len;
+            }
+            updated_tokens.push(other);
+        }
+        updated_tokens.push(PersistedDraftToken {
+            start: target.start,
+            end: target.end,
+            id: meta.to_token_id(),
+            text: raw,
+            label: meta.base_label(),
+        });
+        updated_tokens.sort_by_key(|t| t.start);
+        cur_text = cand_text;
+        cur_tokens = updated_tokens;
+        cur_cursor = cand_cursor;
+        folded_any = true;
+    }
+
+    SyntheticFoldPlan {
+        text: cur_text,
+        tokens: cur_tokens,
+        cursor: cur_cursor,
+        folded_any,
+        deferred_for_cursor,
+    }
+}
+
+/// Returns UTF-8 byte ranges of bare [`SYNTHETIC_CHIP_SENTINEL`] characters in `text` that are not
+/// covered by any inline token span.
+#[must_use]
+pub fn bare_synthetic_sentinel_ranges(
+    text: &str,
+    token_ranges: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    if !text.contains(SYNTHETIC_CHIP_SENTINEL) {
+        return Vec::new();
+    }
+    let len = SYNTHETIC_CHIP_SENTINEL.len();
+    text.match_indices(SYNTHETIC_CHIP_SENTINEL)
+        .map(|(start, _)| start..start + len)
+        .filter(|r| {
+            !token_ranges
+                .iter()
+                .any(|t| t.start <= r.start && r.end <= t.end)
+        })
+        .collect()
+}
+
+/// Formats clipboard text when copying a composer selection containing [`SYNTHETIC_CHIP_SENTINEL`].
+///
+/// Returns `None` when the selection contains no sentinel bytes so native copy runs unchanged.
+/// Copies chip label text when only synthetic chip(s) are selected, and strips sentinels when
+/// mixed with surrounding user text so bare `\u{FFFC}` never reaches the clipboard.
+#[must_use]
+pub fn format_composer_copy_text(
+    text: &str,
+    tokens: &[PersistedDraftToken],
+    sel: Range<usize>,
+) -> Option<String> {
+    if sel.start >= sel.end
+        || sel.end > text.len()
+        || !text.is_char_boundary(sel.start)
+        || !text.is_char_boundary(sel.end)
+    {
+        return None;
+    }
+    let slice = &text[sel.clone()];
+    if !slice.contains(SYNTHETIC_CHIP_SENTINEL) {
+        return None;
+    }
+    let stripped = slice.replace(SYNTHETIC_CHIP_SENTINEL, "");
+    if !stripped.trim().is_empty() {
+        return Some(stripped);
+    }
+    let labels: Vec<&str> = tokens
+        .iter()
+        .filter(|t| t.text == SYNTHETIC_CHIP_SENTINEL && t.start < sel.end && sel.start < t.end)
+        .map(|t| t.label.as_str())
+        .filter(|l| !l.is_empty())
+        .collect();
+    Some(labels.join(" "))
+}
+
 /// One ranked `@` candidate item produced by Layer 2 before GPUI view decoration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RankedAtRowKind {
@@ -455,7 +646,15 @@ fn build_file_rows(
             let path_hit = score_candidate(highlight_q, base, &entry.path, true);
             match (name_hit, path_hit) {
                 (Some((inds, is_strong, bonus)), Some(m)) => {
-                    (m.score + bonus + 40, !stale && is_strong, inds)
+                    let row_strong = !stale && (is_strong || m.strong);
+                    let row_score = if is_strong {
+                        m.score + bonus + 40
+                    } else if m.strong {
+                        m.score
+                    } else {
+                        m.score + bonus.clamp(-40, 40) + 40
+                    };
+                    (row_score, row_strong, inds)
                 }
                 (None, Some(m)) => (m.score, !stale && m.strong, Vec::new()),
                 _ if stale => (-100 - (ix as i64), false, Vec::new()),
@@ -499,7 +698,7 @@ fn build_file_rows(
     }
 
     if !highlight_q.is_empty() {
-        rows.sort_by_key(|a| std::cmp::Reverse(a.score));
+        rows.sort_by(|a, b| b.strong.cmp(&a.strong).then_with(|| b.score.cmp(&a.score)));
     }
     rows
 }
@@ -1303,5 +1502,138 @@ mod tests {
         );
         assert_eq!(legacy_disp.mentions.len(), 1);
         assert_eq!(legacy_disp.mentions[0].label, "src/ok.rs");
+    }
+
+    #[test]
+    fn build_file_rows_keeps_path_strong_sorts_strong_first_stably_and_aligns_preselect() {
+        let files = vec![
+            WorkspaceSearchEntry {
+                path: "other/xaxxxpxxxix.rs".into(),
+                kind: WorkspaceEntryKind::File,
+                size: Some(100),
+            },
+            WorkspaceSearchEntry {
+                path: "api/xaxxxpxxxix.rs".into(),
+                kind: WorkspaceEntryKind::File,
+                size: Some(100),
+            },
+            WorkspaceSearchEntry {
+                path: "api/zzz.rs".into(),
+                kind: WorkspaceEntryKind::File,
+                size: Some(100),
+            },
+            WorkspaceSearchEntry {
+                path: "src/xxapi.rs".into(),
+                kind: WorkspaceEntryKind::File,
+                size: Some(100),
+            },
+        ];
+        let groups = rank_at_groups(&RankAtInput {
+            raw_query: "api",
+            dir_bound: true,
+            root_label: "repo",
+            cat_filter: None,
+            file_results: &files,
+            file_results_dir_prefix: None,
+            search_in_flight: false,
+            object_cache: None,
+        });
+        let rows = &groups[0].rows;
+        assert_eq!(rows.len(), 4);
+        // Path-strong + filename-weak (`api/xaxxxpxxxix.rs`) retains `strong = true`,
+        // all strong rows sort ahead of weak rows, and equal-score strong rows preserve input order.
+        assert_eq!(rows[0].id_key, "fs-api/xaxxxpxxxix.rs");
+        assert!(rows[0].strong);
+        assert_eq!(rows[1].id_key, "fs-api/zzz.rs");
+        assert!(rows[1].strong);
+        assert_eq!(rows[2].id_key, "fs-src/xxapi.rs");
+        assert!(rows[2].strong);
+        assert_eq!(rows[3].id_key, "fs-other/xaxxxpxxxix.rs");
+        assert!(!rows[3].strong);
+        let strong_flags: Vec<bool> = rows.iter().map(|r| r.strong).collect();
+        assert_eq!(
+            crate::state::initial_active_index("api", &strong_flags),
+            Some(0)
+        );
+
+        // Weak-only matches preselect nothing (`None`).
+        let weak_only = rank_at_groups(&RankAtInput {
+            raw_query: "api",
+            dir_bound: true,
+            root_label: "repo",
+            cat_filter: None,
+            file_results: &files[..1],
+            file_results_dir_prefix: None,
+            search_in_flight: false,
+            object_cache: None,
+        });
+        let weak_flags: Vec<bool> = weak_only[0].rows.iter().map(|r| r.strong).collect();
+        assert_eq!(crate::state::initial_active_index("api", &weak_flags), None);
+    }
+
+    #[test]
+    fn plan_synthetic_chip_folds_preserves_token_on_mismatch_and_defers_for_cursor() {
+        let meta = ComposerChipMeta::Request {
+            workspace_id: "ws1".into(),
+            request_id: "req-1".into(),
+            method: "POST".into(),
+            name: "/refunds".into(),
+            detail: String::new(),
+        };
+        let synth_tok = |start: usize| PersistedDraftToken {
+            start,
+            end: start + SYNTHETIC_CHIP_SENTINEL.len(),
+            id: meta.to_token_id(),
+            text: SYNTHETIC_CHIP_SENTINEL.to_owned(),
+            label: "/refunds".into(),
+        };
+
+        // 1. Typing immediately before sentinel (`hi\u{FFFC}@POST /refunds`) causes post-removal
+        //    boundary mismatch (`hi@POST /refunds`) -> keep original synthetic token intact.
+        let mismatch_text = format!("hi{SYNTHETIC_CHIP_SENTINEL}@POST /refunds");
+        let mismatch_plan =
+            plan_synthetic_chip_folds(&mismatch_text, &[synth_tok(2)], mismatch_text.len());
+        assert!(!mismatch_plan.folded_any);
+        assert!(!mismatch_plan.deferred_for_cursor);
+        assert_eq!(mismatch_plan.text, mismatch_text);
+        assert_eq!(mismatch_plan.tokens.len(), 1);
+        assert_eq!(mismatch_plan.tokens[0].id, meta.to_token_id());
+
+        // 2. Caret strictly inside `@POST /refunds` defers fold without mutating; once caret exits,
+        //    fold commits cleanly and adjusts cursor.
+        let ready_text = format!("{SYNTHETIC_CHIP_SENTINEL}@POST /refunds check");
+        let inside_plan = plan_synthetic_chip_folds(&ready_text, &[synth_tok(0)], 3 + 5);
+        assert!(!inside_plan.folded_any);
+        assert!(inside_plan.deferred_for_cursor);
+        assert_eq!(inside_plan.text, ready_text);
+        assert_eq!(inside_plan.tokens.len(), 1);
+
+        let outside_plan =
+            plan_synthetic_chip_folds(&ready_text, &[synth_tok(0)], ready_text.len());
+        assert!(outside_plan.folded_any);
+        assert!(!outside_plan.deferred_for_cursor);
+        assert_eq!(outside_plan.text, "@POST /refunds check");
+        assert_eq!(outside_plan.cursor, "@POST /refunds check".len());
+        assert_eq!(outside_plan.tokens.len(), 1);
+        assert_eq!(outside_plan.tokens[0].start, 0);
+        assert_eq!(outside_plan.tokens[0].end, "@POST /refunds".len());
+
+        // 3. Copy helper strips sentinel from mixed text and copies chip label when chip-only.
+        assert_eq!(
+            format_composer_copy_text(&ready_text, &[synth_tok(0)], 0..ready_text.len()),
+            Some("@POST /refunds check".to_owned())
+        );
+        assert_eq!(
+            format_composer_copy_text(
+                &ready_text,
+                &[synth_tok(0)],
+                0..SYNTHETIC_CHIP_SENTINEL.len()
+            ),
+            Some("/refunds".to_owned())
+        );
+        assert_eq!(
+            bare_synthetic_sentinel_ranges(&format!("a{SYNTHETIC_CHIP_SENTINEL}b"), &[]),
+            vec![1..4]
+        );
     }
 }

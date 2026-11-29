@@ -7916,4 +7916,517 @@ mod gpui_integration {
 
         rt.shutdown_blocking();
     }
+
+    #[gpui_kit::test]
+    fn chat_queue_remove_and_clear_notify_when_paused_idle_and_not_editing(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::chat::ChatView;
+        use spanbay_desktop::core::agent::model::AgentSessionInput;
+        use spanbay_desktop::core::app::{agent_queue_add_impl, agent_session_create_impl};
+        use spanbay_desktop::core::model::hub::HubPart;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let created = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Paused Idle Queue Notify".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session");
+        let seeded = rt.tokio_handle().block_on(async {
+            let _ = agent_queue_add_impl(
+                rt.state(),
+                &created.id,
+                vec![HubPart::text("queued one")],
+                Vec::new(),
+                &[],
+            )
+            .await
+            .expect("seed q1");
+            agent_queue_add_impl(
+                rt.state(),
+                &created.id,
+                vec![HubPart::text("queued two")],
+                Vec::new(),
+                &[],
+            )
+            .await
+            .expect("seed q2")
+        });
+        assert_eq!(seeded.len(), 2);
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == created.id)
+                && view.read(cx).thread.queued_turns.len() == 2
+        }));
+
+        // Put the queue into paused + idle + not-editing state (no active run, no QueuedUpdated).
+        let notifies = Rc::new(Cell::new(0usize));
+        let notifies_obs = Rc::clone(&notifies);
+        let _obs = visual.update(|window, cx| {
+            view.update(cx, |v, _| {
+                v.thread.active_run = None;
+                v.thread.queue_paused = true;
+                v.editing_queue_id = None;
+            });
+            window.refresh();
+            cx.observe(&view, move |_, _| {
+                notifies_obs.set(notifies_obs.get() + 1);
+            })
+        });
+
+        // 1. queue_remove must notify ChatView even when not editing and paused/idle.
+        notifies.set(0);
+        let first_id = visual.update(|_, cx| {
+            let id = view.read(cx).thread.queued_turns[0].id.clone();
+            view.update(cx, |v, cx| v.queue_remove(id.clone(), cx));
+            id
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                view.read(cx).thread.queued_turns.len() == 1
+                    && !view
+                        .read(cx)
+                        .thread
+                        .queued_turns
+                        .iter()
+                        .any(|q| q.id == first_id)
+                    && notifies.get() > 0
+            }),
+            "queue_remove when paused/idle/not-editing must call cx.notify() and refresh UI"
+        );
+
+        // 2. queue_clear must notify ChatView even when not editing and paused/idle.
+        notifies.set(0);
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| v.queue_clear(cx));
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                view.read(cx).thread.queued_turns.is_empty() && notifies.get() > 0
+            }),
+            "queue_clear when paused/idle/not-editing must call cx.notify() and refresh UI"
+        );
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_cold_cache_fold_safety_clipboard_ime_focus_undo_and_cross_session_save(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::ui::{Copy, InlineToken, InputContent, Paste};
+        use crate::views::chat::ChatView;
+        use crate::views::chat::composer_triggers_tokens::extract_payload_from_content;
+        use gpui_kit::component::input::Undo;
+        use gpui_kit::{ClipboardItem, EntityInputHandler as _, Focusable as _};
+        use spanbay_desktop::core::agent::dto::ContextRef;
+        use spanbay_desktop::core::agent::model::AgentSessionInput;
+        use spanbay_desktop::core::app::{
+            SaveRequestInput, agent_queue_add_impl, agent_session_create_impl, request_save_impl,
+        };
+        use spanbay_desktop::core::model::ai_request::RequestMode;
+        use spanbay_desktop::core::model::hub::HubPart;
+        use spanbay_desktop::core::model::{
+            AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
+        };
+        use spanbay_desktop::state::{ComposerChipMeta, SYNTHETIC_CHIP_SENTINEL};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        workspace_create_impl(rt.state(), "ws-fold".into(), "Fold WS".into())
+            .expect("create workspace");
+        request_save_impl(
+            rt.state(),
+            SaveRequestInput {
+                id: "req-fold-1".into(),
+                workspace_id: "ws-fold".into(),
+                collection_id: None,
+                folder_id: None,
+                name: "/refunds".into(),
+                protocol: ProtocolKind::HttpRest,
+                method: HttpMethod::Post,
+                url: "https://api.acme.dev/v1/refunds".into(),
+                query_params: Vec::new(),
+                path_variables: Vec::new(),
+                headers: Vec::new(),
+                auth: AuthConfig::None,
+                body: RequestBody::None,
+                network_options: NetworkOptions::default(),
+                assertions: Vec::new(),
+                description: String::new(),
+                pre_request_script: String::new(),
+                test_script: String::new(),
+                position: 0,
+                mode: RequestMode::Http,
+                ai: None,
+                examples: None,
+            },
+        )
+        .expect("seed request");
+
+        let sess_a = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Session A".into()),
+                spanbay_workspace_id: Some("ws-fold".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session A");
+        let sess_b = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Session B".into()),
+                spanbay_workspace_id: Some("ws-fold".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session B");
+
+        let expected_ref = ContextRef::Request {
+            workspace_id: "ws-fold".into(),
+            request_id: "req-fold-1".into(),
+        };
+        let seeded_q = rt
+            .tokio_handle()
+            .block_on(agent_queue_add_impl(
+                rt.state(),
+                &sess_a.id,
+                vec![HubPart::text("@POST /refunds recheck 429")],
+                Vec::new(),
+                std::slice::from_ref(&expected_ref),
+            ))
+            .expect("seed queued turn");
+        let q_id = seeded_q[0].id.clone();
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| v.open_session(sess_a.id.clone(), cx));
+        });
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == sess_a.id)
+                && !view.read(cx).thread.queued_turns.is_empty()
+        }));
+
+        // 2a. Typing before synthetic sentinel (`hi\u{FFFC}@POST /refunds`) must NOT drop ContextRef.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.triggers.chip_meta_cache.clear();
+                v.begin_edit_queued_turn(q_id.clone(), window, cx);
+                v.composer.update(cx, |c, cx| {
+                    c.set_selected_range(0..0, cx);
+                    c.insert("hi", window, cx);
+                });
+            });
+        });
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .composer
+                .read(cx)
+                .tokens()
+                .first()
+                .is_some_and(|t| t.token().label().as_str() == "/refunds")
+        }));
+        visual.update(|window, cx| {
+            window.refresh();
+            let (text, _, ctxs, _) = view.update(cx, |v, cx| v.extract_composer_payload(cx));
+            assert_eq!(text, "hi@POST /refunds recheck 429");
+            assert_eq!(
+                ctxs,
+                vec![expected_ref.clone()],
+                "boundary mismatch must keep synthetic token and ContextRef intact"
+            );
+            assert!(!text.contains(SYNTHETIC_CHIP_SENTINEL));
+            view.update(cx, |v, cx| v.cancel_edit_queued_turn(window, cx));
+        });
+
+        // 2b. Copy/Paste and bare `\u{FFFC}` extraction never leak `\u{FFFC}`.
+        let bare_content = InputContent::new(format!("abc{SYNTHETIC_CHIP_SENTINEL}def"));
+        let (bare_extracted, _, _, _) = extract_payload_from_content(&bare_content);
+        assert_eq!(bare_extracted, "abcdef");
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.triggers.chip_meta_cache.clear();
+                v.begin_edit_queued_turn(q_id.clone(), window, cx);
+                v.composer.update(cx, |c, cx| {
+                    c.focus(window, cx);
+                    let len = c.value().len();
+                    c.set_selected_range(0..len, cx);
+                });
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.dispatch_action(Box::new(Copy), cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            assert!(
+                !copied.contains(SYNTHETIC_CHIP_SENTINEL),
+                "Copy must not place bare sentinel onto clipboard: {copied:?}"
+            );
+            assert_eq!(copied, "@POST /refunds recheck 429");
+
+            // Pasting raw clipboard text containing bare `\u{FFFC}` strips it cleanly.
+            cx.write_to_clipboard(ClipboardItem::new_string(format!(
+                "pasted{SYNTHETIC_CHIP_SENTINEL}clean"
+            )));
+            view.update(cx, |v, cx| {
+                v.cancel_edit_queued_turn(window, cx);
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("", window, cx);
+                    c.focus(window, cx);
+                });
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.dispatch_action(Box::new(Paste), cx);
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "pastedclean",
+                "Paste must strip bare sentinel characters"
+            );
+        });
+        // 3b & 3d. Fold during render must NOT steal focus from another input, and Undo after fold
+        // must NOT resurrect `\u{FFFC}` or produce duplicate chips.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.triggers.chip_meta_cache.clear();
+                v.begin_edit_queued_turn(q_id.clone(), window, cx);
+                v.search_input.update(cx, |s, cx| s.focus(window, cx));
+            });
+        });
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .composer
+                .read(cx)
+                .tokens()
+                .first()
+                .is_some_and(|t| t.token().label().as_str() == "/refunds")
+        }));
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                view.read(cx)
+                    .search_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "folding during render must not steal focus from search_input"
+            );
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "@POST /refunds recheck 429"
+            );
+            // Focus composer and dispatch Undo: must NOT resurrect `\u{FFFC}` or duplicate chip.
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| c.focus(window, cx));
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.dispatch_action(Box::new(Undo), cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let after_undo = view.read(cx).composer.read(cx).value().to_string();
+            assert!(
+                !after_undo.contains(SYNTHETIC_CHIP_SENTINEL),
+                "Undo after fold must never resurrect sentinel: {after_undo:?}"
+            );
+            assert_eq!(view.read(cx).composer.read(cx).tokens().len(), 1);
+            view.update(cx, |v, cx| v.cancel_edit_queued_turn(window, cx));
+        });
+
+        // 3c. Cursor inside target text defers fold and retries once cursor exits.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.triggers.chip_meta_cache.clear();
+                v.begin_edit_queued_turn(q_id.clone(), window, cx);
+                v.composer
+                    .update(cx, |c, cx| c.set_selected_range(8..8, cx));
+            });
+        });
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .composer
+                .read(cx)
+                .tokens()
+                .first()
+                .is_some_and(|t| t.token().label().as_str() == "/refunds")
+        }));
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                view.read(cx).triggers.pending_synthetic_chip_fold,
+                "fold must remain pending while caret sits inside target text"
+            );
+            assert!(
+                view.read(cx)
+                    .composer
+                    .read(cx)
+                    .value()
+                    .contains(SYNTHETIC_CHIP_SENTINEL)
+            );
+            view.update(cx, |v, cx| {
+                let end = v.composer.read(cx).value().len();
+                v.composer
+                    .update(cx, |c, cx| c.set_selected_range(end..end, cx));
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "@POST /refunds recheck 429",
+                "moving caret out of target text must complete deferred fold"
+            );
+            assert!(!view.read(cx).triggers.pending_synthetic_chip_fold);
+            view.update(cx, |v, cx| v.cancel_edit_queued_turn(window, cx));
+        });
+
+        // 3e. Hydration completing during active IME composition defers upgrade and retries on commit.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.triggers.chip_meta_cache.clear();
+                v.begin_edit_queued_turn(q_id.clone(), window, cx);
+                v.composer.update(cx, |c, cx| {
+                    c.focus(window, cx);
+                    c.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+                });
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| view
+                .read(cx)
+                .triggers
+                .pending_chip_meta_upgrade),
+            "hydration during IME composition must defer label upgrade instead of dropping it"
+        );
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.replace_text_in_range(None, "你好", window, cx);
+                });
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "@POST /refunds recheck 429你好",
+                "committing IME must apply deferred upgrade and fold without losing committed text"
+            );
+            assert_eq!(
+                view.read(cx).composer.read(cx).tokens()[0]
+                    .token()
+                    .label()
+                    .as_str(),
+                "/refunds"
+            );
+            view.update(cx, |v, cx| v.cancel_edit_queued_turn(window, cx));
+        });
+
+        // 3a. Cross-session save_edited_queued_turn restores prior_draft to original session A.
+        visual.update(|window, cx| {
+            let file_meta = ComposerChipMeta::File {
+                path: "src/keep_a.rs".into(),
+                line_start: None,
+                line_end: None,
+                bytes: Some(42),
+            };
+            let prior_tok = InlineToken::new(file_meta.to_token_id(), file_meta.raw_text())
+                .with_label(file_meta.base_label());
+            let prior_content = InputContent::new("@src/keep_a.rs unsent draft in A")
+                .with_token(0..14, prior_tok)
+                .expect("valid chip");
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value(prior_content, window, cx));
+                v.begin_edit_queued_turn(q_id.clone(), window, cx);
+                v.save_edited_queued_turn(window, cx);
+                // Immediately switch to session B before the async queue update completes.
+                v.open_session(sess_b.id.clone(), cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.thread.session_id == sess_b.id
+                    && v.drafts.get(&sess_a.id) == Some("@src/keep_a.rs unsent draft in A")
+                    && v.drafts.get_tokens(&sess_a.id).len() == 1
+            }),
+            "saving edited queued turn after switching sessions must restore prior_draft to original session"
+        );
+        visual.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(
+                v.composer.read(cx).value().is_empty(),
+                "session A prior draft must not leak into session B composer"
+            );
+        });
+
+        rt.shutdown_blocking();
+    }
 }

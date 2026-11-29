@@ -35,10 +35,14 @@ pub(super) enum Mask {
 /// case-insensitive.
 const KEY_CORES: &str = r"password|passwd|secret|token|api[_-]?key|private[_-]?key";
 
-/// The text-pattern form of a credential key: ASCII identifier/hyphen characters around a core
-/// word (no `.`, so field accesses like `self.token` are never matched as a compound key).
+/// The text-pattern form of a credential key: ASCII identifier/hyphen/dot characters around a
+/// core word (`DB_PASSWORD`, `spring.datasource.password`, `aws.secret_access_key`). Dotted field
+/// accesses on language receivers (`self.token`, `this.secret`) are skipped in the assignment
+/// handler.
 fn compound_key_pattern() -> String {
-    format!(r"[A-Za-z0-9_-]*(?:{KEY_CORES})(?:[_-]?(?:access[_-]?key|key|id|value))?")
+    format!(
+        r"(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*)?(?:{KEY_CORES})(?:[_-]?(?:access[_-]?key|key|id|value))?"
+    )
 }
 
 /// R1: header names whose value is always removed, compared case-insensitively. The
@@ -151,9 +155,10 @@ fn is_template_placeholder(value: &str) -> bool {
         .is_some_and(|inner| !inner.is_empty() && !inner.contains('{') && !inner.contains('}'))
 }
 
-/// Language keywords / non-secret literals that commonly appear on the RHS of assignments in
-/// source code (`let secret = true;`, `token = None`, `password = null`).
-const NON_SECRET_LITERALS: [&str; 12] = [
+/// Language keywords / non-secret literals and control-flow keywords that commonly appear on the
+/// RHS of assignments in source code (`let secret = true;`, `token = None`, `let secret = match`,
+/// `let secret = if let ...`, `const token = await getToken()`).
+const NON_SECRET_LITERALS: [&str; 23] = [
     "true",
     "false",
     "null",
@@ -166,6 +171,17 @@ const NON_SECRET_LITERALS: [&str; 12] = [
     "super",
     "void",
     "empty",
+    "match",
+    "if",
+    "await",
+    "async",
+    "new",
+    "move",
+    "loop",
+    "unsafe",
+    "fn",
+    "function",
+    "yield",
 ];
 
 /// Whether `value` is a plain integer or decimal number (e.g. `1200`, `0.002`, `-1`), never a
@@ -197,8 +213,109 @@ fn is_pure_number(value: &str) -> bool {
     digits > 0
 }
 
+/// Splits off trailing `,`/`;` and unbalanced closing brackets (`)`, `]`, `}`) from an unquoted
+/// value so surrounding delimiters (`(token=abc)`, `Password=abc;`) are preserved while balanced
+/// punctuation inside a password (`p@ss(word)123`) stays part of the masked value.
+fn split_trailing_delims(raw: &str) -> (&str, &str) {
+    let mut end = raw.len();
+    loop {
+        let slice = &raw[..end];
+        let Some(last) = slice.as_bytes().last().copied() else {
+            break;
+        };
+        let strip = match last {
+            b',' | b';' => true,
+            b')' => has_unmatched_closer(slice, b'(', b')'),
+            b']' => has_unmatched_closer(slice, b'[', b']'),
+            b'}' => has_unmatched_closer(slice, b'{', b'}'),
+            _ => false,
+        };
+        if strip {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    raw.split_at(end)
+}
+
+fn has_unmatched_closer(slice: &str, open: u8, close: u8) -> bool {
+    let mut depth = 0isize;
+    for &byte in slice.as_bytes() {
+        if byte == open {
+            depth += 1;
+        } else if byte == close {
+            depth -= 1;
+        }
+    }
+    depth < 0
+}
+
+/// Whether `s` is a code identifier or dotted/macro path (`getToken`, `req.cookie`, `vec!`).
+fn is_ident_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_' || first == b'$') {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'!' | b':'))
+}
+
+/// Whether `value` has unbalanced brackets or a call/index/block expression (`req.cookie()`,
+/// `getToken()`, `arr[0]`, `{...}`) rather than a password like `p@ss(word)123`.
+fn has_code_brackets(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let (mut parens, mut brackets, mut braces) = (0isize, 0isize, 0isize);
+    for &b in bytes {
+        match b {
+            b'(' => parens += 1,
+            b')' => parens -= 1,
+            b'[' => brackets += 1,
+            b']' => brackets -= 1,
+            b'{' => braces += 1,
+            b'}' => braces -= 1,
+            _ => {}
+        }
+        if parens < 0 || brackets < 0 || braces < 0 {
+            return true;
+        }
+    }
+    if parens != 0 || brackets != 0 || braces != 0 || value.contains(['{', '}']) {
+        return true;
+    }
+    for (open, close) in [(b'(', b')'), (b'[', b']')] {
+        if let Some(open_pos) = bytes.iter().position(|&b| b == open) {
+            let prefix = &value[..open_pos];
+            if prefix.is_empty() || is_ident_path(prefix) {
+                let mut depth = 0usize;
+                for (offset, &b) in bytes[open_pos..].iter().enumerate() {
+                    if b == open {
+                        depth += 1;
+                    } else if b == close {
+                        depth -= 1;
+                        if depth == 0 {
+                            let after = &bytes[open_pos + offset + 1..];
+                            if after.is_empty()
+                                || matches!(after[0], b'.' | b'?' | b'!' | b'(' | b'[')
+                            {
+                                return true;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Whether an unquoted RHS looks like a source-code expression or keyword literal
-/// (`row.get(3)?;`, `CancelToken::new();`, `true`, `None`, `foo;`) rather than a secret literal.
+/// (`row.get(3)?`, `CancelToken::new()`, `match`, `await`, `true`, `None`) rather than a secret.
 fn looks_like_code_expr(value: &str) -> bool {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -207,14 +324,93 @@ fn looks_like_code_expr(value: &str) -> bool {
     if trimmed.ends_with([';', ',', '?'])
         || trimmed.starts_with(['*', '&', '~', '.', '?'])
         || trimmed.contains("::")
-        || trimmed
-            .bytes()
-            .any(|b| matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}'))
+        || has_code_brackets(trimmed)
     {
         return true;
     }
     let lower = trimmed.to_ascii_lowercase();
     NON_SECRET_LITERALS.contains(&lower.as_str())
+}
+
+/// Whether a dotted key is a language receiver field access (`self.token`, `this.secret`,
+/// `super.password`) rather than a config property like `spring.datasource.password`.
+fn is_receiver_field_access(key: &str) -> bool {
+    key.split_once('.').is_some_and(|(head, _)| {
+        matches!(
+            head.to_ascii_lowercase().as_str(),
+            "self" | "this" | "super"
+        )
+    })
+}
+
+/// Primitive and standard type names for detecting source-code type annotations (`cookie: String`,
+/// `cookie: Option<...>`) in header-style `name: value` matches.
+const TYPE_ANNOTATION_NAMES: [&str; 32] = [
+    "str", "String", "bool", "char", "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8",
+    "i16", "i32", "i64", "i128", "f32", "f64", "Self", "Option", "Result", "Vec", "Box", "Arc",
+    "Rc", "Cow", "string", "number", "boolean", "any", "unknown", "void",
+];
+
+fn rest_is_code_context(rest: &str) -> bool {
+    let trimmed = rest.trim_start();
+    trimmed.is_empty()
+        || trimmed.starts_with([',', ')', '}', ';', '{', '|', '='])
+        || trimmed.starts_with("->")
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with("where ")
+}
+
+/// Whether a non-hyphenated `name: value` (`cookie: &CookieJarEntry, ...`, `cookie: &T`,
+/// `cookie: Option<String>`, `cookie: String`) is a code type annotation rather than an HTTP
+/// header (`Cookie: a=b`, `Authorization: Bearer x`).
+fn looks_like_type_annotation(key: &str, value: &str) -> bool {
+    if key.contains('-') {
+        return false;
+    }
+    let v = value.trim();
+    if v.is_empty() {
+        return false;
+    }
+    if v.starts_with('&')
+        || v.starts_with("*const ")
+        || v.starts_with("*mut ")
+        || v.starts_with("impl ")
+        || v.starts_with("dyn ")
+        || v.starts_with("fn(")
+        || v.starts_with("for<")
+    {
+        return true;
+    }
+    let ident_len = v
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .count();
+    if ident_len == 0 {
+        return false;
+    }
+    let ident = &v[..ident_len];
+    let rest = &v[ident_len..];
+    if rest.starts_with("::") || rest.starts_with('<') {
+        return true;
+    }
+    if TYPE_ANNOTATION_NAMES.contains(&ident) && rest_is_code_context(rest) {
+        return true;
+    }
+    if key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') && !rest.starts_with('=') {
+        let starts_upper = ident.as_bytes()[0].is_ascii_uppercase();
+        let all_letters = ident.bytes().all(|b| b.is_ascii_alphabetic());
+        if starts_upper && all_letters {
+            let has_lower = ident.bytes().any(|b| b.is_ascii_lowercase());
+            if has_lower && rest_is_code_context(rest) {
+                return true;
+            }
+            if ident.len() == 1 && !rest.trim_start().is_empty() && rest_is_code_context(rest) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub(super) fn compile_patterns() -> Vec<(Regex, Mask)> {
@@ -227,23 +423,25 @@ pub(super) fn compile_patterns() -> Vec<(Regex, Mask)> {
         (PEM_PRIVATE_KEY.to_owned(), Mask::Whole),
         (
             format!(
-                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?:(?P<qprefix>["'](?:{headers})["']\s*[:=]\s*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+')|(?P<ukey>(?:{headers}))(?P<colon>[ \t]*:[ \t]*)(?P<cval>[^\s\{{\[][^\r\n]*)|(?P<akey>(?:{headers}))(?P<eq>[ \t]*=[=>]*[ \t]*)(?:(?P<adq>")(?:[^"\\\r\n]|\\.)+"|(?P<asq>')(?:[^'\\\r\n]|\\.)+'|(?P<aval>[^\s&#"'<>]+)))"#
+                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?:(?P<qprefix>["'](?:{headers})["']\s*[:=]\s*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+')|(?P<ukey>(?:{headers}))(?P<colon>[ \t]*:[ \t]*)(?P<cval>[^\s\{{\[:][^\r\n]*)|(?P<akey>(?:{headers}))(?P<eq>[ \t]*=[=>]*[ \t]*)(?:(?P<adq>")(?:[^"\\\r\n]|\\.)+"|(?P<asq>')(?:[^'\\\r\n]|\\.)+'|(?P<aval>[^\s&#"'<>,;]+)))"#
             ),
             Mask::Header,
         ),
         (
             format!(
-                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?:(?P<qprefix>["'](?P<qkey>{hyphen_header})["']\s*[:=]\s*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+')|(?P<ukey>{hyphen_header})(?P<sep>[ \t]*(?::|=[=>]*)[ \t]*)(?:(?P<udq>")(?:[^"\\\r\n]|\\.)+"|(?P<usq>')(?:[^'\\\r\n]|\\.)+'|(?P<uval>(?:(?:bearer|basic|token|digest|apikey)[ \t]+)?[^\s,;'"<>()\[\]{{}}]+)))"#
+                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?:(?P<qprefix>["'](?P<qkey>{hyphen_header})["']\s*[:=]\s*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+')|(?P<ukey>{hyphen_header})(?P<sep>[ \t]*(?::+|=[=>]*)[ \t]*)(?:(?P<udq>")(?:[^"\\\r\n]|\\.)+"|(?P<usq>')(?:[^'\\\r\n]|\\.)+'|(?P<uval>(?:(?:bearer|basic|token|digest|apikey)[ \t]+)?[^\s,;'"<>]+)))"#
             ),
             Mask::HyphenHeader,
         ),
         (
-            format!(r#"(?im)(?P<prefix>(?:^|[?&])(?:{query_keys}|secret))(?P<eq>=+)(?P<val>[^&#\s"'<>]+)"#),
+            format!(
+                r#"(?im)(?:(?P<qprefix>[?&](?:{query_keys}|secret))(?P<qeq>=+)(?P<qval>[^&#\s"'<>]+)|(?P<lprefix>^(?:{query_keys}|secret))(?P<leq>=+)(?P<lval>[^&#\s"'<>,;]+))"#
+            ),
             Mask::QueryParam,
         ),
         (
             format!(
-                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?P<key>{key})(?P<eq>[ \t]*=[=>]*[ \t]*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+'|(?P<val>[^\s&#"'<>]+))"#
+                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?P<key>{key})(?P<eq>[ \t]*=[=>]*[ \t]*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+'|(?P<val>[^\s&#"'<>,;]+))"#
             ),
             Mask::Assignment,
         ),
@@ -292,17 +490,27 @@ pub fn redact_secrets(text: &str, needles: &[String]) -> String {
             }),
             Mask::QueryParam => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
                 let full = &caps[0];
-                let prefix = &caps["prefix"];
-                let eq = &caps["eq"];
-                let val = &caps["val"];
+                let (prefix, eq, raw_val, is_query) = if let (Some(p), Some(e), Some(v)) =
+                    (caps.name("qprefix"), caps.name("qeq"), caps.name("qval"))
+                {
+                    (p.as_str(), e.as_str(), v.as_str(), true)
+                } else if let (Some(p), Some(e), Some(v)) =
+                    (caps.name("lprefix"), caps.name("leq"), caps.name("lval"))
+                {
+                    (p.as_str(), e.as_str(), v.as_str(), false)
+                } else {
+                    return full.to_owned();
+                };
+                let (val, trail) = split_trailing_delims(raw_val);
                 if eq != "="
+                    || val.is_empty()
                     || is_template_placeholder(val)
                     || val.trim() == "<redacted>"
-                    || (!prefix.starts_with(['?', '&']) && looks_like_code_expr(val))
+                    || (!is_query && looks_like_code_expr(val))
                 {
                     return full.to_owned();
                 }
-                format!("{prefix}={REDACTED}")
+                format!("{prefix}={REDACTED}{trail}")
             }),
             Mask::Header => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
                 let full = &caps[0];
@@ -318,7 +526,10 @@ pub fn redact_secrets(text: &str, needles: &[String]) -> String {
                     (caps.name("ukey"), caps.name("colon"), caps.name("cval"))
                 {
                     let value = cval.as_str();
-                    if is_template_placeholder(value) || value.trim() == "<redacted>" {
+                    if is_template_placeholder(value)
+                        || value.trim() == "<redacted>"
+                        || looks_like_type_annotation(ukey.as_str(), value)
+                    {
                         return full.to_owned();
                     }
                     return format!("{lead}{}{}{REDACTED}", ukey.as_str(), colon.as_str());
@@ -332,14 +543,15 @@ pub fn redact_secrets(text: &str, needles: &[String]) -> String {
                         return format!("{lead}{}{}{q}{REDACTED}{q}", akey.as_str(), eq.as_str());
                     }
                     if let Some(aval) = caps.name("aval") {
-                        let value = aval.as_str();
-                        if is_template_placeholder(value)
+                        let (value, trail) = split_trailing_delims(aval.as_str());
+                        if value.is_empty()
+                            || is_template_placeholder(value)
                             || value.trim() == "<redacted>"
                             || looks_like_code_expr(value)
                         {
                             return full.to_owned();
                         }
-                        return format!("{lead}{}{}{REDACTED}", akey.as_str(), eq.as_str());
+                        return format!("{lead}{}{}{REDACTED}{trail}", akey.as_str(), eq.as_str());
                     }
                 }
                 full.to_owned()
@@ -369,15 +581,16 @@ pub fn redact_secrets(text: &str, needles: &[String]) -> String {
                         return format!("{lead}{}{}{q}{REDACTED}{q}", ukey.as_str(), sep.as_str());
                     }
                     if let Some(uval) = caps.name("uval") {
-                        let value = uval.as_str();
-                        if is_template_placeholder(value)
+                        let (value, trail) = split_trailing_delims(uval.as_str());
+                        if value.is_empty()
+                            || is_template_placeholder(value)
                             || value.trim() == "<redacted>"
                             || is_pure_number(value)
                             || looks_like_code_expr(value)
                         {
                             return full.to_owned();
                         }
-                        return format!("{lead}{}{}{REDACTED}", ukey.as_str(), sep.as_str());
+                        return format!("{lead}{}{}{REDACTED}{trail}", ukey.as_str(), sep.as_str());
                     }
                 }
                 full.to_owned()
@@ -395,15 +608,17 @@ pub fn redact_secrets(text: &str, needles: &[String]) -> String {
                     return format!("{lead}{key}{eq}{q}{REDACTED}{q}");
                 }
                 if let Some(val) = caps.name("val") {
-                    let value = val.as_str();
-                    if is_template_placeholder(value)
+                    let (value, trail) = split_trailing_delims(val.as_str());
+                    if value.is_empty()
+                        || is_receiver_field_access(key)
+                        || is_template_placeholder(value)
                         || value.trim() == "<redacted>"
                         || is_pure_number(value)
                         || looks_like_code_expr(value)
                     {
                         return full.to_owned();
                     }
-                    return format!("{lead}{key}{eq}{REDACTED}");
+                    return format!("{lead}{key}{eq}{REDACTED}{trail}");
                 }
                 full.to_owned()
             }),
@@ -652,75 +867,29 @@ pub fn is_credential_key_name(key: &str) -> bool {
     key_is_credential(key)
 }
 
-/// Prefix words that turn a trailing `secret`/`token`/`password` into a boolean flag, control
-/// handle, or usage/cost metric rather than a credential (`is_secret`, `cancel_token`,
-/// `per-token`, `prompt-token`, `output-token`).
-const NON_CREDENTIAL_PREFIXES: [&str; 65] = [
-    "is",
-    "has",
-    "can",
-    "should",
-    "was",
-    "are",
-    "no",
-    "non",
-    "not",
-    "allow",
-    "enable",
-    "disable",
-    "require",
-    "with",
-    "without",
-    "use",
-    "show",
-    "hide",
-    "mask",
-    "redact",
-    "check",
-    "validate",
-    "verify",
-    "format",
-    "parse",
-    "count",
-    "num",
-    "len",
-    "length",
+/// Predicate prefixes that turn any credential core into a boolean flag (`is_secret`,
+/// `has_password`, `#is_secret`).
+const PREDICATE_PREFIXES: [&str; 2] = ["is", "has"];
+
+/// Narrow prefix list for non-credential `token` control handles and LLM/usage metrics
+/// (`cancel_token`, `per-token`, `prompt-token`, `output-token`, `max_token`). Scoped to the
+/// `token` core so password/secret/api_key/private_key fields (`current_password`,
+/// `previous_password`, `current_secret`, `REDIS_CACHE_PASSWORD`, `NON_PROD_DB_PASSWORD`) and
+/// non-metric tokens (`VERIFY_TOKEN`, `cache_token`, `next_token`) stay redacted; numeric metric
+/// counts are excluded by value shape instead of broad name prefixes.
+const NON_CREDENTIAL_TOKEN_PREFIXES: [&str; 12] = [
     "cancel",
     "cancellation",
     "abort",
-    "stop",
-    "close",
-    "shutdown",
     "per",
     "prompt",
     "input",
     "output",
     "completion",
     "reasoning",
-    "cached",
-    "cache",
-    "total",
     "max",
-    "min",
-    "avg",
-    "next",
-    "prev",
-    "previous",
-    "last",
-    "first",
-    "current",
-    "curr",
-    "page",
-    "cursor",
-    "continuation",
-    "lex",
-    "lexer",
-    "syntax",
-    "ast",
-    "eof",
     "cost",
     "price",
-    "rate",
 ];
 
 /// Splits a key or header name into lowercase word tokens on any non-alphanumeric separator
@@ -773,7 +942,7 @@ pub(super) fn key_is_credential(key: &str) -> bool {
             slice = &slice[..slice.len() - 1];
         }
     }
-    let prefix = if slice.len() >= 2
+    let (prefix, is_token_core) = if slice.len() >= 2
         && matches!(
             (
                 slice[slice.len() - 2].as_str(),
@@ -781,20 +950,27 @@ pub(super) fn key_is_credential(key: &str) -> bool {
             ),
             ("api" | "private", "key")
         ) {
-        &slice[..slice.len() - 2]
-    } else if slice.last().is_some_and(|w| {
-        matches!(
-            w.as_str(),
+        (&slice[..slice.len() - 2], false)
+    } else if let Some(last) = slice.last().map(String::as_str)
+        && matches!(
+            last,
             "password" | "passwd" | "secret" | "token" | "apikey" | "privatekey"
         )
-    }) {
-        &slice[..slice.len() - 1]
+    {
+        (&slice[..slice.len() - 1], last == "token")
     } else {
         return false;
     };
-    !prefix
+    if prefix
         .iter()
-        .any(|word| NON_CREDENTIAL_PREFIXES.contains(&word.as_str()))
+        .any(|word| PREDICATE_PREFIXES.contains(&word.as_str()))
+    {
+        return false;
+    }
+    !(is_token_core
+        && prefix
+            .iter()
+            .any(|word| NON_CREDENTIAL_TOKEN_PREFIXES.contains(&word.as_str())))
 }
 
 /// A copy of `value` that is safe to store or show: the value of an object member with a

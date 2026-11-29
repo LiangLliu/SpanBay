@@ -389,7 +389,9 @@ Flow 运行前只看得到环境里的变量，所以每一步发送前再按这
 
 未受信任文件夹（`folder_pinned` 不符）的文件/shell 工具结果与 `@` 文件/目录提及，以及历史、对话、网关、断言等外部上下文同样清洗并包信封；指令与技能仅在受信任文件夹注入，变动重问。
 
-`@` 提及由核心重验（≤ 20 项）：文件/目录经 `check_workspace`/`PathGuard` 限于绑定 `workspace_dir`，搜索同限且排除敏感路径与大小写无关 `.git`/`node_modules`/`target`。打开前用 `lstat` 拒非普通文件，敏感文件退 `read_file` 审批提示，内联经 Vault 脱敏（单文件 ≤ 100 KiB、单消息 ≤ 256 KiB，耗尽不读）。SpanBay 对象须属绑定工作区，经 Vault 脱敏先截断再闭合（≤ 8 KiB）；上下文块记于 `meta.contexts`，不进 `seen_hosts`。
+`@` 提及由核心重验（≤ 20 项）：文件与目录经 `check_workspace`/`PathGuard` 限于绑定 `workspace_dir`。搜索同限，并排除敏感路径与大小写无关 `.git`/`node_modules`/`target`。
+
+打开前用 `lstat` 拒非普通文件，敏感文件退 `read_file` 审批提示，内联经 Vault 脱敏，单文件 ≤ 100 KiB、单消息 ≤ 256 KiB，耗尽不读。SpanBay 对象须属绑定工作区，脱敏后先截断再闭合（≤ 8 KiB），记于 `meta.contexts`，不进 `seen_hosts`。
 
 工具表按次注册：禁用工具及未绑定/已删工作区时的 6 个工作区工具（`WORKSPACE_SCOPED`，经 `needs_workspace` 传前端）不进表；工具指纹含绑定状态，下个步骤边界重注册。
 

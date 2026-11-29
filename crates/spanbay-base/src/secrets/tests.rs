@@ -922,3 +922,77 @@ fn source_code_and_json_metrics_stay_unchanged_while_real_secrets_are_redacted()
     }
     assert!(!key_is_credential("#is_secret"));
 }
+
+#[test]
+fn dotted_keys_delimiters_prefixed_creds_rust_types_and_control_flow_are_handled() {
+    // Must-redact: dotted keys, delimited values, passwords with balanced parens,
+    // common prefixed credentials, and real HTTP headers.
+    check(&[
+        // 1. Dotted key names
+        (
+            "spring.datasource.password=SuperSecret123",
+            "spring.datasource.password=<R>",
+        ),
+        (r#"db.password = "hunter2""#, r#"db.password = "<R>""#),
+        (r#"{"db.password": "hunter2"}"#, r#"{"db.password": "<R>"}"#),
+        (
+            "aws.secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCY",
+            "aws.secret_access_key = <R>",
+        ),
+        // 2. Trailing delimiters preserved and balanced parens inside passwords masked
+        ("Password=SuperSecret123;", "Password=<R>;"),
+        (
+            "api_key=real_secret_123, status=401",
+            "api_key=<R>, status=401",
+        ),
+        ("(token=real_secret_123)", "(token=<R>)"),
+        ("cookie=session_abc_123; HttpOnly", "cookie=<R>; HttpOnly"),
+        ("DB_PASSWORD=p@ss(word)123", "DB_PASSWORD=<R>"),
+        // 3. Common prefixed credentials & non-metric tokens
+        (
+            r#"{"current_password": "old_secret", "previous_password": "older_secret", "current_secret": "s1"}"#,
+            r#"{"current_password": "<R>", "previous_password": "<R>", "current_secret": "<R>"}"#,
+        ),
+        ("REDIS_CACHE_PASSWORD=hunter2", "REDIS_CACHE_PASSWORD=<R>"),
+        ("VERIFY_TOKEN=my_hook_secret", "VERIFY_TOKEN=<R>"),
+        ("NON_PROD_DB_PASSWORD=hunter2", "NON_PROD_DB_PASSWORD=<R>"),
+        ("cache_token=abc_secret_123", "cache_token=<R>"),
+        ("next_token=tok_next_999", "next_token=<R>"),
+        // 4. Real headers still redact
+        ("Cookie: a=b", "Cookie: <R>"),
+        ("Authorization: Bearer x", "Authorization: <R>"),
+    ]);
+
+    // Must-keep: Rust paths, type annotations, control-flow assignments, numeric metrics,
+    // and predicate flags.
+    let must_keep = [
+        // 4. `::` paths and type annotations
+        "if let Ok(parsed) = cookie::Cookie::parse(value) {",
+        "pub(crate) fn cookie_is_expired(cookie: &CookieJarEntry, now: std::time::SystemTime) -> bool",
+        "fn f(cookie: &T, token: &str, password: String)",
+        "struct State { cookie: Option<String>, authorization: HeaderValue }",
+        // 5. Control-flow keyword assignments & calls
+        "let secret = match opt { Some(v) => v, None => return };",
+        "let password = match source { Env => a, File => b };",
+        "let secret = if let Some(v) = x { v } else { default };",
+        "const token = await getToken()",
+        "let token = async { load().await };",
+        "const token = new Token()",
+        "let secret = move || fetch();",
+        "let secret = loop { break x; };",
+        "let secret = unsafe { raw() };",
+        "let secret = fn(x);",
+        "const token = function() { return 1; }",
+        "const token = yield fetchToken()",
+        // Numeric counts & predicate flags stay intact
+        "cache_token=42 next_token=10",
+        r#"{"is_secret": "true", "has_password": "yes", "max_tokens": 4096, "output_tokens": 128}"#,
+    ];
+    for sample in must_keep {
+        assert_eq!(
+            redact_secrets(sample, &[]),
+            sample,
+            "must stay unchanged: {sample}"
+        );
+    }
+}

@@ -55,6 +55,7 @@ impl ChatView {
         self.pending_draft_sync = None;
         self.editing_queue_id = None;
         self.triggers.editing_queue_prior_draft = None;
+        self.triggers.pending_chip_meta_upgrade = false;
         self.triggers.pending_synthetic_chip_fold = false;
         self.composer
             .update(cx, |c, cx| c.set_value(context_markdown, window, cx));
@@ -91,6 +92,7 @@ impl ChatView {
         self.editing_queue_id = None;
         self.triggers.queue_edit_lookup_epoch =
             self.triggers.queue_edit_lookup_epoch.wrapping_add(1);
+        self.triggers.pending_chip_meta_upgrade = false;
         self.triggers.pending_synthetic_chip_fold = false;
         self.close_trigger_popup(false, cx);
         self.composer
@@ -121,8 +123,17 @@ impl ChatView {
             move |state| agent_queue_update_impl(state, &sid, &qid, parts, skills, &contexts),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
-                    if res.is_err() {
-                        this.save_backup_draft_for_session(&sid_check, &backup.draft, cx);
+                    match res {
+                        Ok(_) => {
+                            if let Some(prior) = prior_draft
+                                && (!prior.draft.text.is_empty() || !prior.draft.tokens.is_empty())
+                            {
+                                this.save_backup_draft_for_session(&sid_check, &prior.draft, cx);
+                            }
+                        }
+                        Err(_) => {
+                            this.save_backup_draft_for_session(&sid_check, &backup.draft, cx);
+                        }
                     }
                     return;
                 }

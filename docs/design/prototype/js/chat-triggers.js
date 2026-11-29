@@ -253,8 +253,27 @@ window.PD = window.PD || {};
   }
 
   // ── Trigger Boundary & Line-Range Parsers (Parity with GPUI composer_triggers.rs) ─
-  const OPEN_BRACKETS = "([{（【「";
-  const RIGHT_BOUNDARY_RE = /[\s)\]},;!?，。、；！？）】」]/;
+  const OPEN_BRACKETS = "([{（【「『";
+  const RIGHT_BOUNDARY_RE = /[\s)\]},;!?，。、；！？）】」』]/;
+  const MATCHING_OPENER = { ")": "(", "]": "[", "}": "{", "）": "（", "】": "【", "」": "「", "』": "『" };
+
+  function hasUnmatchedCloser(query) {
+    let toScan = query;
+    if (query.startsWith('"')) {
+      const close = query.indexOf('"', 1);
+      if (close === -1) return false;
+      toScan = query.slice(close + 1);
+    }
+    const stack = [];
+    for (const ch of toScan) {
+      if (OPEN_BRACKETS.includes(ch)) stack.push(ch);
+      else if (MATCHING_OPENER[ch]) {
+        if (stack[stack.length - 1] === MATCHING_OPENER[ch]) stack.pop();
+        else return true;
+      }
+    }
+    return false;
+  }
 
   function isBoundaryChar(ch) {
     return !ch || /\s/.test(ch) || OPEN_BRACKETS.includes(ch);
@@ -310,9 +329,7 @@ window.PD = window.PD || {};
       const prefix = trimmed.slice(0, colon);
       const suffix = trimmed.slice(colon + 1);
       if (looksLikeFilePathForRange(prefix)) {
-        if (suffix === "" || /^[1-9]\d*-$/.test(suffix)) {
-          base = prefix;
-        } else if (/^\d+-\d+$/.test(suffix)) {
+        if (/^\d+-\d+$/.test(suffix)) {
           const [sRaw, eRaw] = suffix.split("-");
           const s = Number(sRaw);
           const e = Number(eRaw);
@@ -333,7 +350,7 @@ window.PD = window.PD || {};
         }
       }
     }
-    const slash = base.lastIndexOf("/");
+    const slash = base.startsWith("/") ? -1 : base.lastIndexOf("/");
     const dirPrefix = slash >= 0 ? base.slice(0, slash + 1) : "";
     return { searchQuery: base, dirPrefix, lineStart, lineEnd, rangeDisplay };
   }
@@ -381,8 +398,8 @@ window.PD = window.PD || {};
       trigOffset = trigRel;
     } else {
       for (let i = word.length - 1; i >= 0; i--) {
-        if (OPEN_BRACKETS.includes(word[i])) {
-          if (word[i + 1] === "/" || word[i + 1] === "@") trigOffset = i + 1;
+        if (OPEN_BRACKETS.includes(word[i]) && (word[i + 1] === "/" || word[i + 1] === "@")) {
+          trigOffset = i + 1;
           break;
         }
       }
@@ -402,10 +419,7 @@ window.PD = window.PD || {};
     if (ch === "/" && (query.includes("/") || /\s/.test(query))) return null;
     if (ch === "@" && query.startsWith("@")) return null;
 
-    const isQuoted = word.slice(trigOffset).startsWith('@"');
-    if (!isQuoted && query.length > 0 && /[)\]}）】」,;!?，。、；！？]$/.test(query)) {
-      return null;
-    }
+    if (hasUnmatchedCloser(query)) return null;
     if (/https?:$/i.test(textBeforeCaret.slice(0, absStart))) return null;
 
     const fullTok = ch + query;
@@ -816,10 +830,9 @@ window.PD = window.PD || {};
       }
 
       // Folder drill-in mode: stay scoped to known folder prefix when dirBound
-      if (dirBound && q.includes("/")) {
-        const lastSlash = q.lastIndexOf("/");
-        const dirPrefix = q.slice(0, lastSlash + 1);
-        const subQuery = q.slice(lastSlash + 1);
+      if (dirBound && parsed.dirPrefix) {
+        const dirPrefix = parsed.dirPrefix;
+        const subQuery = q.slice(dirPrefix.length);
         const isKnownFolder = WORKSPACE_ENTRIES.some((e) => e.kind === "folder" && e.path === dirPrefix);
         const directChildren = WORKSPACE_ENTRIES.filter((e) => e.parent === dirPrefix);
         if (isKnownFolder || directChildren.length) {

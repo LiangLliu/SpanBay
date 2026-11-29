@@ -980,15 +980,8 @@ fn build_folder_with_visit_cap(
     let seen = Arc::clone(&visited);
     let filter_guard = guard.clone();
     let filter_root = canonical_root.clone();
-    let walker = ignore::WalkBuilder::new(&resolved)
-        .hidden(false)
-        .git_ignore(true)
-        .git_global(false)
-        .git_exclude(true)
-        .ignore(true)
-        .parents(true)
-        .require_git(false)
-        .follow_links(false)
+    let mut builder = super::workspace_info::workspace_walk_builder(&resolved);
+    let walker = builder
         .max_depth(Some(FOLDER_MAX_DEPTH))
         .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(move |entry| {

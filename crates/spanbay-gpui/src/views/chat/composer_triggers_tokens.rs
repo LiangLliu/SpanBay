@@ -11,15 +11,16 @@ use spanbay_desktop::core::app::agent_attachment_get_impl;
 use spanbay_desktop::core::model::hub::{HubDocumentSource, HubImage, HubPart};
 use spanbay_desktop::persistence::PersistedDraftToken;
 use spanbay_desktop::state::{
-    ComposerChipMeta, ReconstructedQueuedDraft, SYNTHETIC_CHIP_SENTINEL, context_ref_cache_key,
-    disambiguate_file_labels, find_unoccupied_bounded, format_line_range,
-    reconstruct_queued_turn_draft, resolve_context_ref_metas, strip_synthetic_chip_ranges,
+    ComposerChipMeta, ReconstructedQueuedDraft, SYNTHETIC_CHIP_SENTINEL,
+    bare_synthetic_sentinel_ranges, context_ref_cache_key, disambiguate_file_labels,
+    format_line_range, plan_synthetic_chip_folds, reconstruct_queued_turn_draft,
+    resolve_context_ref_metas, strip_synthetic_chip_ranges,
 };
 
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{
     InlineToken, InputContent, textarea_has_selection, textarea_is_composing,
-    textarea_replace_utf8_range, textarea_set_cursor_utf8,
+    textarea_replace_utf8_range,
 };
 
 use super::ChatView;
@@ -111,7 +112,8 @@ pub fn extract_payload_from_content(
             contexts.push(ctx_ref);
         }
     }
-    let raw_without_sentinels = strip_synthetic_chip_ranges(content.text(), &synthetic_ranges);
+    let raw_without_sentinels = strip_synthetic_chip_ranges(content.text(), &synthetic_ranges)
+        .replace(SYNTHETIC_CHIP_SENTINEL, "");
     let text = raw_without_sentinels.trim().to_owned();
     (text, skills, contexts, snapshot_composer_tokens(content))
 }
@@ -305,7 +307,7 @@ impl ChatView {
                     this.triggers.chip_meta_cache.insert(k.clone(), m.clone());
                 }
                 if !metas.is_empty() {
-                    this.upgrade_composer_chip_metas(&metas, cx);
+                    this.upgrade_composer_chip_metas(cx);
                 }
                 if !atts.is_empty() {
                     for att in atts {
@@ -324,25 +326,26 @@ impl ChatView {
         self._tasks.push(task);
     }
 
-    fn upgrade_composer_chip_metas(
-        &mut self,
-        resolved: &HashMap<String, ComposerChipMeta>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn upgrade_composer_chip_metas(&mut self, cx: &mut Context<Self>) {
         let content = self.composer.read(cx).content();
         let spans = content.tokens();
         if spans.is_empty() {
+            self.triggers.pending_chip_meta_upgrade = false;
             return;
         }
         let mut changed = false;
         let mut should_fold = false;
         let mut rebuilt = InputContent::new(content.text().clone());
         for span in spans {
-            let upgraded = ComposerChipMeta::from_token_id(span.token().id())
+            let cur_meta = ComposerChipMeta::from_token_id(span.token().id());
+            let upgraded = cur_meta
+                .as_ref()
                 .and_then(|m| m.to_context_ref())
                 .and_then(|r| context_ref_cache_key(&r))
-                .and_then(|k| resolved.get(&k));
-            let tok = if let Some(rich) = upgraded {
+                .and_then(|k| self.triggers.chip_meta_cache.get(&k));
+            let tok = if let Some(rich) = upgraded
+                && cur_meta.as_ref() != Some(rich)
+            {
                 changed = true;
                 if span.token().text().as_ref() == SYNTHETIC_CHIP_SENTINEL {
                     should_fold = true;
@@ -350,6 +353,9 @@ impl ChatView {
                 InlineToken::new(rich.to_token_id(), span.token().text().clone())
                     .with_label(rich.base_label())
             } else {
+                if span.token().text().as_ref() == SYNTHETIC_CHIP_SENTINEL && upgraded.is_some() {
+                    should_fold = true;
+                }
                 span.token().clone()
             };
             if let Ok(next) = rebuilt.clone().with_token(span.range(), tok) {
@@ -362,73 +368,79 @@ impl ChatView {
             }
         }
         if changed {
-            self.composer.update(cx, |c, cx| {
-                let _ = c.set_tokens(rebuilt, cx);
-            });
+            let applied = self
+                .composer
+                .update(cx, |c, cx| c.set_tokens(rebuilt, cx).is_ok());
+            if !applied {
+                // Deferred (e.g. active IME composition or selection split): retry once clear.
+                self.triggers.pending_chip_meta_upgrade = true;
+                if should_fold {
+                    self.triggers.pending_synthetic_chip_fold = true;
+                }
+                return;
+            }
+            self.triggers.last_disambiguated_file_chip_ids.clear();
+            self.recompute_file_chip_disambiguation(cx);
         }
+        self.triggers.pending_chip_meta_upgrade = false;
         if should_fold {
             self.triggers.pending_synthetic_chip_fold = true;
         }
     }
 
-    /// Folds hydrated synthetic sentinel chips (`\u{FFFC}`) onto matching mention text already
-    /// present in the buffer (e.g. `@POST /refunds`), removing the sentinel without disturbing
-    /// user edits or cursor position.
+    /// Atomically folds hydrated synthetic sentinel chips (`\u{FFFC}`) onto matching mention text
+    /// already present in the buffer (e.g. `@POST /refunds`) without polluting undo history,
+    /// dropping `ContextRef`s on mismatch, or stealing focus during render.
     pub fn fold_resolved_synthetic_chips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if textarea_is_composing(&self.composer, window, cx)
             || textarea_has_selection(&self.composer, cx)
         {
             return;
         }
-        self.triggers.pending_synthetic_chip_fold = false;
-        let mut cursor = self.composer.read(cx).cursor();
-        let mut folded_any = false;
-
-        loop {
-            let content = self.composer.read(cx).content();
-            let spans = content.tokens();
-            let occupied: Vec<Range<usize>> = spans.iter().map(|s| s.range()).collect();
-            let candidate = spans.iter().find_map(|span| {
-                if span.token().text().as_ref() != SYNTHETIC_CHIP_SENTINEL {
-                    return None;
-                }
-                let meta = ComposerChipMeta::from_token_id(span.token().id())?;
-                let raw = meta.raw_text();
-                let target = find_unoccupied_bounded(content.text(), &raw, &occupied)?;
-                // Never attach over the active caret position.
-                if target.start < cursor && cursor < target.end {
-                    return None;
-                }
-                Some((span.range(), meta, raw))
-            });
-            let Some((synth_range, meta, raw)) = candidate else {
-                break;
-            };
-            textarea_replace_utf8_range(&self.composer, synth_range.clone(), "", window, cx);
-            if cursor >= synth_range.end {
-                cursor -= synth_range.len();
-            } else if cursor > synth_range.start {
-                cursor = synth_range.start;
-            }
-            textarea_set_cursor_utf8(&self.composer, cursor, window, cx);
-
-            let after = self.composer.read(cx).content();
-            let after_occupied: Vec<Range<usize>> =
-                after.tokens().iter().map(|s| s.range()).collect();
-            if let Some(target_range) = find_unoccupied_bounded(after.text(), &raw, &after_occupied)
-            {
-                let tok = InlineToken::new(meta.to_token_id(), raw).with_label(meta.base_label());
-                if let Ok(rebuilt) = after.with_token(target_range, tok) {
-                    self.composer.update(cx, |c, cx| {
-                        let _ = c.set_tokens(rebuilt, cx);
-                    });
-                    folded_any = true;
-                }
-            }
+        let (content, cursor) = {
+            let state = self.composer.read(cx);
+            (state.content(), state.cursor())
+        };
+        let tokens = snapshot_composer_tokens(&content);
+        let plan = plan_synthetic_chip_folds(content.text(), &tokens, cursor);
+        self.triggers.pending_synthetic_chip_fold = plan.deferred_for_cursor;
+        if !plan.folded_any {
+            return;
         }
-        if folded_any {
-            self.triggers.last_disambiguated_file_chip_ids.clear();
-            self.recompute_file_chip_disambiguation(cx);
+        // Validate every token before mutating composer state; abort on any error so a synthetic
+        // chip (and its ContextRef) is never removed unless the replacement commits cleanly.
+        let mut rebuilt = InputContent::new(plan.text);
+        for tok in plan.tokens {
+            let inline = InlineToken::new(tok.id, tok.text).with_label(tok.label);
+            let Ok(next) = rebuilt.with_token(tok.start..tok.end, inline) else {
+                return;
+            };
+            rebuilt = next;
+        }
+        let new_cursor = plan.cursor;
+        self.composer.update(cx, |c, cx| {
+            c.set_value(rebuilt, window, cx);
+            c.set_selected_range(new_cursor..new_cursor, cx);
+        });
+        self.triggers.last_disambiguated_file_chip_ids.clear();
+        self.recompute_file_chip_disambiguation(cx);
+    }
+
+    /// Removes bare `\u{FFFC}` characters not backed by an inline token span (defense-in-depth
+    /// against drag-drop or programmatic inserts bypassing the `Paste` action handler).
+    pub(super) fn strip_bare_synthetic_sentinels(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = self.composer.read(cx).content();
+        let token_ranges: Vec<Range<usize>> = content.tokens().iter().map(|s| s.range()).collect();
+        let bare = bare_synthetic_sentinel_ranges(content.text(), &token_ranges);
+        if bare.is_empty() {
+            return;
+        }
+        for range in bare.into_iter().rev() {
+            textarea_replace_utf8_range(&self.composer, range, "", window, cx);
         }
     }
 

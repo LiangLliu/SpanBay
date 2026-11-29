@@ -246,49 +246,37 @@ fn resolve_drill_dir(root: &Path, guard: &PathGuard, prefix: &str) -> Option<(Pa
     Some((canonical, depth))
 }
 
-/// Builds a directory-scoped `ignore::gitignore::Gitignore` matcher anchored at `dir` from any
-/// existing ignore files in `files` (ordered lowest to highest precedence).
-fn load_dir_gitignore(dir: &Path, files: &[&str]) -> Option<ignore::gitignore::Gitignore> {
-    let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
-    let mut added = false;
-    for file in files {
-        let path = dir.join(file);
-        if path.is_file() {
-            let _ = builder.add(path);
-            added = true;
-        }
-    }
-    added.then(|| builder.build().ok()).flatten()
+/// Shared [`ignore::WalkBuilder`] configuration for workspace file search, folder listings, and
+/// [`is_dir_ignored`], so every surface honours the same ignore sources (`.gitignore`, `.ignore`,
+/// `.git/info/exclude`, and ancestor ignore files above the bound root).
+pub(super) fn workspace_walk_builder(path: &Path) -> ignore::WalkBuilder {
+    let mut builder = ignore::WalkBuilder::new(path);
+    builder
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(false)
+        .git_exclude(true)
+        .ignore(true)
+        .parents(true)
+        .require_git(false)
+        .follow_links(false);
+    builder
 }
 
 /// Whether `dir` (or any directory component between `root` and `dir`) is ignored by `.gitignore`,
-/// `.ignore`, or `.git/info/exclude` below `root`, anchoring each ignore file at its own
-/// directory (matching `ignore::WalkBuilder` / git semantics).
+/// `.ignore`, or `.git/info/exclude` — including ancestor ignore files above `root` — using the
+/// exact same [`ignore::WalkBuilder`] matching rules as [`run_walk`].
 pub(super) fn is_dir_ignored(root: &Path, dir: &Path) -> bool {
     let Ok(relative) = dir.strip_prefix(root) else {
         return false;
     };
-    let mut matchers = Vec::new();
-    if let Some(root_matcher) =
-        load_dir_gitignore(root, &[".git/info/exclude", ".gitignore", ".ignore"])
-    {
-        matchers.push(root_matcher);
+    if relative.as_os_str().is_empty() {
+        return false;
     }
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        current.push(component);
-        for matcher in matchers.iter().rev() {
-            match matcher.matched(&current, true) {
-                ignore::Match::Ignore(_) => return true,
-                ignore::Match::Whitelist(_) => break,
-                ignore::Match::None => {}
-            }
-        }
-        if let Some(sub_matcher) = load_dir_gitignore(&current, &[".gitignore", ".ignore"]) {
-            matchers.push(sub_matcher);
-        }
-    }
-    false
+    let mut matchers = workspace_walk_builder(root).build_matchers();
+    matchers
+        .first_mut()
+        .is_some_and(|matcher| matcher.matched(relative, true).is_ignore())
 }
 
 /// Parsed search mode for `workspace_search_files_impl`.
@@ -418,15 +406,8 @@ fn run_walk(
     let seen = Arc::clone(&visited);
     let filter_guard = guard.clone();
     let filter_root = root.to_path_buf();
-    let walker = ignore::WalkBuilder::new(walk_root)
-        .hidden(false)
-        .git_ignore(true)
-        .git_global(false)
-        .git_exclude(true)
-        .ignore(true)
-        .parents(true)
-        .require_git(false)
-        .follow_links(false)
+    let mut builder = workspace_walk_builder(walk_root);
+    let walker = builder
         .max_depth(Some(max_depth))
         .filter_entry(move |entry| {
             if entry.depth() == 0 {
@@ -1036,5 +1017,83 @@ mod tests {
             search_paths(&folder, "sub/nested/secrets/", None),
             ["sub/nested/secrets/ok.txt"]
         );
+    }
+
+    #[test]
+    fn ancestor_repo_gitignore_and_git_exclude_hide_subworkspace_dirs() {
+        let repo = Folder::new("ancestor-gitignore");
+        repo.file(".gitignore", "secrets/\n");
+        repo.file(".git/info/exclude", "private_dir/\n");
+        repo.file("sub/secrets/x", "top-secret");
+        repo.file("sub/secrets/nested/deep.txt", "nested-secret");
+        repo.file("sub/private_dir/y", "excluded");
+        repo.file("sub/src/ok.rs", "fn ok() {}");
+
+        let sub = fs::canonicalize(repo.0.join("sub")).unwrap();
+        let sub_str = sub.to_str().unwrap();
+        let state = AppState::open_in_memory().unwrap();
+        crate::agent_service::agent_session_create_impl(
+            &state,
+            crate::agent::model::AgentSessionInput {
+                workspace_dir: Some(sub_str.to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(is_dir_ignored(&sub, &sub.join("secrets")));
+        assert!(is_dir_ignored(&sub, &sub.join("secrets/nested")));
+        assert!(is_dir_ignored(&sub, &sub.join("private_dir")));
+        assert!(!is_dir_ignored(&sub, &sub.join("src")));
+
+        let all: Vec<String> = workspace_search_files_impl(&state, sub_str, "", None)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        assert!(all.contains(&"src/ok.rs".to_owned()), "{all:?}");
+        assert!(!all.iter().any(|path| path.contains("secrets")), "{all:?}");
+        assert!(
+            !all.iter().any(|path| path.contains("private_dir")),
+            "{all:?}"
+        );
+        // Drilling directly into ancestor-ignored dirs yields nothing.
+        assert!(
+            workspace_search_files_impl(&state, sub_str, "secrets/", None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            workspace_search_files_impl(&state, sub_str, "secrets/x", None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            workspace_search_files_impl(&state, sub_str, "secrets/nested/", None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            workspace_search_files_impl(&state, sub_str, "private_dir/", None)
+                .unwrap()
+                .is_empty()
+        );
+        // `@folder` context also rejects the ancestor-ignored directory.
+        for blocked in ["secrets", "secrets/nested"] {
+            let folder_err = crate::agent_service::context_payload::context_parts(
+                &state,
+                Some(sub_str),
+                None,
+                &[crate::agent::dto::ContextRef::Folder {
+                    path: blocked.into(),
+                }],
+                crate::agent::dto::ContextUse::Mention,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(folder_err, AppError::Validation { .. }),
+                "expected validation error for ancestor-ignored folder {blocked}, got {folder_err:?}"
+            );
+        }
     }
 }

@@ -556,6 +556,7 @@ impl ChatView {
                 if let Ok(q) = res {
                     this.thread.queued_turns = q;
                     this.reconcile_editing_queue_id(cx);
+                    cx.notify();
                 }
             },
         );
@@ -578,6 +579,7 @@ impl ChatView {
                 if let Ok(q) = res {
                     this.thread.queued_turns = q;
                     this.reconcile_editing_queue_id(cx);
+                    cx.notify();
                 }
             },
         );

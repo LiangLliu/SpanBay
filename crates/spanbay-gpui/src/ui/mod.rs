@@ -34,9 +34,9 @@ pub use gpui_kit::component::{
     dialog::{AlertDialog, Dialog, DialogButtonProps},
     diff::{Diff, DiffFile, DiffState},
     input::{
-        Backspace, EditorState, Enter, Escape, IndentInline, InlineToken, InlineTokenContext,
-        InlineTokenHoverEvent, InlineTokenSpan, InputContent, InputEvent, InputState, MoveDown,
-        MoveUp, TextareaState,
+        Backspace, Copy, Cut, EditorState, Enter, Escape, IndentInline, InlineToken,
+        InlineTokenContext, InlineTokenHoverEvent, InlineTokenSpan, InputContent, InputEvent,
+        InputState, MoveDown, MoveUp, Paste, TextareaState,
     },
     popover::{Popover, PopoverState},
     progress::Progress,

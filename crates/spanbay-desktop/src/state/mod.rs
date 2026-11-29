@@ -30,10 +30,11 @@ pub use composer_triggers::{
 };
 pub use composer_triggers_at::{
     RankAtInput, RankedAtGroup, RankedAtGroupKind, RankedAtRow, RankedAtRowKind,
-    ReconstructedQueuedDraft, SYNTHETIC_CHIP_SENTINEL, UserMessageDisplay, UserMessageMention,
-    find_unoccupied_bounded, parse_context_block, rank_at_groups, reconstruct_queued_turn_draft,
-    short_ref_id, split_agent_message_display, split_user_message_parts,
-    strip_synthetic_chip_ranges, user_authored_text,
+    ReconstructedQueuedDraft, SYNTHETIC_CHIP_SENTINEL, SyntheticFoldPlan, UserMessageDisplay,
+    UserMessageMention, bare_synthetic_sentinel_ranges, find_unoccupied_bounded,
+    format_composer_copy_text, parse_context_block, plan_synthetic_chip_folds, rank_at_groups,
+    reconstruct_queued_turn_draft, short_ref_id, split_agent_message_display,
+    split_user_message_parts, strip_synthetic_chip_ranges, user_authored_text,
 };
 pub use composer_triggers_data::{
     CachedSpanBayObjects, SpanBayObjectItem, load_spanbay_objects_snapshot,

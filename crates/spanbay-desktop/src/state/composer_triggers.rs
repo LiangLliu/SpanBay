@@ -209,7 +209,7 @@ pub fn sanitize_token_field(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| {
-            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{FFFC}') {
                 ' '
             } else {
                 c

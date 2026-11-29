@@ -919,7 +919,7 @@
       el.editBanner.innerHTML = "";
     }
 
-    const activeChips = composerChips.length ? composerChips : (s.chips || []);
+    const activeChips = composerChips;
     if (activeChips.length) {
       el.chips.hidden = false;
       el.chips.innerHTML = activeChips.map((c, idx) => {
@@ -992,7 +992,7 @@
     editingQueueIdx = null;
     current = s;
     variant = v || s.variants?.[0]?.[0] || null;
-
+    composerChips = s.chips ? [...s.chips] : [];
     if (s.id === "turn") {
       if (variant === "collapsed") viewMode = "compact";
       else if (variant === "verbose") viewMode = "verbose";
@@ -1148,6 +1148,10 @@
     if (goBtn) { go(goBtn.dataset.csGo); return; }
 
     const tgt = e.target.closest("[data-cs]");
+      if (e.target.closest('[data-action="send-chat"]')) {
+        composerChips = [];
+        renderComposerExtras(current, variant);
+      }
     if (!tgt) {
       if (!e.target.closest(".cs-ctx-wrap") && !e.target.closest("#chat-model-label") && !e.target.closest(".cs-head-more-pop")) {
         $(".cs-ctx-pop")?.remove();
@@ -1327,7 +1331,7 @@
         break;
       }
       case "edit-user-msg": {
-        el.composer.value = tgt.dataset.csText || USER_429;
+        el.composer.value = tgt.dataset.csText ?? CS.USER_429 ?? "";
         el.editBanner.hidden = false;
         el.editBanner.innerHTML = `
           <span><b>正在编辑历史指令</b> · 此轮包含 2 个文件改动</span>
@@ -1446,7 +1450,6 @@
         break;
       case "rm-chip": {
         const idx = Number(tgt.dataset.csIdx || 0);
-        if (!composerChips.length && current.chips) composerChips = [...current.chips];
         composerChips.splice(idx, 1);
         renderComposerExtras(current, variant);
         break;
@@ -1641,6 +1644,8 @@
         e.preventDefault();
         const isEn = CS.lang === "en";
         el.composer.value = "";
+        composerChips = [];
+        renderComposerExtras(current, variant);
         ov()?.toast(
           txt
             ? (isEn ? `Sent as plain text: "${txt.slice(0, 28)}"` : `已按原文发送：「${txt.slice(0, 28)}」`)
