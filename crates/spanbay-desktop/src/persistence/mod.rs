@@ -1,9 +1,9 @@
-//! Atomic `0600` local UI-state and unsent chat-draft persistence (replaces browser `localStorage`).
+//! Atomic `0600` local UI-state and unsent chat-draft persistence.
 //!
-//! Covers the only two persisted client-side buckets previously kept in `localStorage`:
-//! - `ui_state.json` (replaces `spanbay.ui.v2`): active module, eye-care palette, sidebar width/mode,
-//!   active workspace, pane widths, command palette frecency, and open request tab ids;
-//! - `chat_drafts.json` (replaces `spanbay.chat.drafts.v1`): unsent message text per session.
+//! Persists the two local client-side JSON files inside the data directory:
+//! - `ui_state.json`: active module, eye-care palette, sidebar width/mode, active workspace,
+//!   pane widths, command palette frecency, and open request tab ids;
+//! - `chat_drafts.json`: unsent message text per session.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -42,7 +42,7 @@ pub struct UiLocalState {
 impl Default for UiLocalState {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 1,
             palette: PaletteId::Slate,
             accent: AccentChoice::FollowPalette,
             syntax_theme: SyntaxThemeId::Catppuccin,
@@ -119,11 +119,20 @@ impl UiLocalState {
 }
 
 /// Persisted unsent chat composer drafts keyed by `session_id` (or `"__new__"`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatDraftsStore {
     pub version: u32,
     pub drafts: BTreeMap<String, String>,
+}
+
+impl Default for ChatDraftsStore {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            drafts: BTreeMap::new(),
+        }
+    }
 }
 
 impl ChatDraftsStore {
@@ -132,10 +141,7 @@ impl ChatDraftsStore {
         fs::read_to_string(path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .unwrap_or(Self {
-                version: 1,
-                drafts: BTreeMap::new(),
-            })
+            .unwrap_or_default()
     }
 
     pub fn set(&mut self, session_id: &str, text: String) {
@@ -230,6 +236,7 @@ mod tests {
         assert_eq!(ui.active_environment_id.as_deref(), Some("env_prod"));
         ui.save(&ui_path).unwrap();
         let loaded = UiLocalState::load_or_default(&ui_path);
+        assert_eq!(loaded.version, 1);
         assert_eq!(loaded, ui);
         assert_eq!(
             loaded.active_environment_for("ws_b").as_deref(),
@@ -242,6 +249,7 @@ mod tests {
         drafts.set("s2", "   ".into());
         drafts.save(&draft_path).unwrap();
         let loaded_drafts = ChatDraftsStore::load_or_default(&draft_path);
+        assert_eq!(loaded_drafts.version, 1);
         assert_eq!(loaded_drafts.get("s1"), Some("hello draft"));
         assert_eq!(loaded_drafts.get("s2"), None);
 

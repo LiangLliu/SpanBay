@@ -156,7 +156,6 @@ pub use routing::{
     RenameImpact, RenameRewriteFailure, RenameRewriteResult, llm_legacy_names_clear_impl,
     llm_legacy_names_impl, llm_model_fallback_candidates_impl, llm_model_fallbacks_set_impl,
     llm_provider_rename_impact_impl, llm_provider_rename_rewrite_impl,
-    llm_routing_notices_dismiss_impl, llm_routing_notices_impl,
 };
 pub use sniff::{
     ExtraInput, NormalizedUrlDto, llm_endpoint_preview_impl, llm_provider_sniff_impl,

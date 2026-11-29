@@ -14,8 +14,8 @@ mod ops;
 pub use clients::{
     CheckedClientInput, ClientHashEntry, ClientInput, ClientLimits, ClientPolicyInput,
     ClientWithToken, GatewayClient, MAX_ALLOW_ENTRIES, MAX_CLIENTS, MAX_LIMIT_CONCURRENT,
-    MAX_LIMIT_RPM, MAX_NAME_CHARS, MIGRATED_CLIENT_ID, MintedToken, TOUCH_INTERVAL_MS, TokenLookup,
-    check_client_input, check_client_limits, match_token, mint_token, token_tag,
+    MAX_LIMIT_RPM, MAX_NAME_CHARS, MintedToken, TOUCH_INTERVAL_MS, TokenLookup, check_client_input,
+    check_client_limits, match_token, mint_token, token_tag,
 };
 pub use facts::{balance_signal, decisive_test};
 pub use keys::{

@@ -39,7 +39,7 @@ SETTLE_S=3          # a launch that survives this long counts as started
 SCHEMA_SETTLE_S=1   # let the first launch finish its startup writes after the schema appears
 POLL_S=0.25
 # A stored `ai` section version the app accepts; see SETTINGS_VERSION in crates/spanbay-model/src/settings/mod.rs.
-AI_SETTINGS_VERSION=2
+AI_SETTINGS_VERSION=1
 
 BIN=${1:-${SPANBAY_BIN:-$ROOT/target/release/spanbay}}
 STEPS_SKIPPED=()

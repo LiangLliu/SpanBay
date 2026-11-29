@@ -451,34 +451,6 @@ fn last_use_is_written_at_most_once_per_thirty_seconds() {
 }
 
 #[test]
-fn the_client_migrated_from_the_legacy_token_reads_as_an_allow_all_client() {
-    let c = connection();
-    let token = "pdk_0123456789abcdef";
-    c.execute(
-        "INSERT INTO llm_gateway_clients (id, name, token_sha256, token_prefix, created_at_ms) \
-         VALUES ('gwc_default', 'Default', ?1, 'pdk_012…', 0)",
-        params![sha256_hex(token.as_bytes())],
-    )
-    .unwrap();
-    let TokenLookup::Active(client) = find_client_by_token(&c, token).unwrap() else {
-        panic!("legacy token refused");
-    };
-    assert_eq!(
-        (client.id.as_str(), client.token_last4.as_str()),
-        ("gwc_default", "")
-    );
-    assert!(client.allow_all && client.allows("openai/gpt-4o"));
-    assert!(client.migrated, "only the migrated client carries the flag");
-    assert!(
-        !create(&c, "Mine").client.migrated,
-        "a user-made client does not"
-    );
-    let rotated = rotate_client_token(&c, "gwc_default").unwrap();
-    assert!(is_token_shaped(&rotated.token));
-    assert_eq!(rotated.client.token_prefix, "pd_de_");
-}
-
-#[test]
 fn the_snapshot_pairs_each_client_with_its_hash() {
     let c = connection();
     let a = create(&c, "Zed");

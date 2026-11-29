@@ -402,11 +402,6 @@ fn serve_lan_requires_a_token_and_the_other_ai_rules_hold() {
             )
             .unwrap_or_else(|e| panic!("{backend}: {e:?}"));
     }
-    // Schema-2 names still deserialize.
-    for old in ["none", "provider_native"] {
-        let ai: AiSettings = serde_json::from_value(json!({"search": {"backend": old}})).unwrap();
-        assert_eq!(ai.search.backend, SearchBackend::Auto, "{old}");
-    }
     for mode in ["off", "errors_only", "all"] {
         defaults
             .patched(
@@ -486,10 +481,13 @@ fn stored_rows_load_and_bad_rows_fall_back_to_defaults() {
         row("mock", 1, r#"{"first_port": 1}"#),
         row("data", 1, "not json"),
         row("general", SETTINGS_VERSION + 1, r#"{"ui_font_size": 20}"#),
-        row("unknown_section", 1, "{}"),
-        // Schema-1 rows that migration v22 replaced are not sections any more.
-        row("gateway", 1, r#"{"port": 4999}"#),
-        row("ai", 2, r#"{"gateway": {"port": 4999}, "future": 1}"#),
+        row("unknown_section", SETTINGS_VERSION, "{}"),
+        row("gateway", SETTINGS_VERSION, r#"{"port": 4999}"#),
+        row(
+            "ai",
+            SETTINGS_VERSION,
+            r#"{"gateway": {"port": 4999}, "future": 1}"#,
+        ),
     ]);
     assert_eq!(settings.network.timeout_ms, 1234);
     assert_eq!(settings.mock, MockSettings::default());
@@ -498,8 +496,8 @@ fn stored_rows_load_and_bad_rows_fall_back_to_defaults() {
     assert_eq!(settings.ai.gateway.port, 4999);
     let invalid = Settings::from_rows(&[row(
         "ai",
-        2,
-        r#"{"gateway": {"bind_lan": true, "require_token": false}}"#,
+        SETTINGS_VERSION,
+        r#"{"gateway": {"serve_lan": true, "require_token": false}}"#,
     )]);
     assert_eq!(invalid.ai, AiSettings::default());
 }
@@ -655,27 +653,24 @@ fn reset_with_keys_resets_only_those_keys() {
 }
 
 #[test]
-fn a_schema_2_row_loads_with_renamed_and_removed_fields() {
+fn stored_rows_load_with_unknown_keys_ignored_and_appearance_independent() {
     let row = |section: &str, value: &str| StoredSetting {
         section: section.to_owned(),
-        version: 2,
+        version: SETTINGS_VERSION,
         value_json: value.to_owned(),
     };
-    // Shapes written before this change: `bind_lan`, the removed agent/provider fields and the
-    // old search backend names all still load; the old general row seeds the appearance section.
     let settings = Settings::from_rows(&[
         row(
             "ai",
-            r#"{"gateway": {"bind_lan": true, "port": 4999, "circuit_failure_threshold": 5},
-                "providers": {"probe_concurrency": 4, "auto_balance_refresh_s": 3600},
-                "agent": {"tool_approval": "ask", "max_subagent_depth": 2, "max_attachment_mb": 20,
-                          "auto_compact_threshold_pct": 85, "shell_allow_network": true,
-                          "max_tool_iterations": 25, "max_concurrent_runs": 4},
-                "search": {"backend": "provider_native", "searxng_base_url": "https://s.test"}}"#,
+            r#"{"gateway": {"serve_lan": true, "port": 4999, "circuit_failure_threshold": 5},
+                "providers": {"probe_concurrency": 4, "unknown_future_flag": true},
+                "agent": {"max_tool_iterations": 25, "max_concurrent_runs": 4},
+                "search": {"backend": "auto", "searxng_base_url": "https://s.test"}}"#,
         ),
+        row("general", r#"{"language": "en"}"#),
         row(
-            "general",
-            r#"{"theme": "dark", "language": "en", "ui_font_size": 18, "mono_font_size": 11}"#,
+            "appearance",
+            r#"{"theme": "dark", "ui_font_size": 18, "mono_font_size": 11}"#,
         ),
     ]);
     let gateway = &settings.ai.gateway;
@@ -696,19 +691,13 @@ fn a_schema_2_row_loads_with_renamed_and_removed_fields() {
         ),
         (18, 11)
     );
-    // Once an appearance row exists the general row no longer seeds it.
-    let explicit = Settings::from_rows(&[
-        row("appearance", r#"{"theme": "light"}"#),
-        row("general", r#"{"theme": "dark"}"#),
-    ]);
-    assert_eq!(explicit.appearance.theme, Theme::Light);
 }
 
 #[test]
 fn a_stored_mock_log_capacity_is_clamped_not_dropped() {
     let row = |value: &str| StoredSetting {
         section: "mock".to_owned(),
-        version: 2,
+        version: SETTINGS_VERSION,
         value_json: value.to_owned(),
     };
     let high = Settings::from_rows(&[row(r#"{"first_port": 3500, "log_capacity": 50000}"#)]);
@@ -726,7 +715,7 @@ fn a_stored_mock_log_capacity_is_clamped_not_dropped() {
 }
 
 #[test]
-fn removed_gateway_and_agent_keys_are_unknown_settings() {
+fn unknown_gateway_and_agent_keys_are_rejected_on_patch_and_ignored_on_load() {
     for removed in [
         json!({"gateway": {"allowed_origins": []}}),
         json!({"gateway": {"log_max_rows": 100}}),
@@ -743,10 +732,9 @@ fn removed_gateway_and_agent_keys_are_unknown_settings() {
         );
         assert!(error.contains("unknown setting ai."), "{removed}: {error}");
     }
-    // A stored row that still carries them loads (the keys are ignored).
     let row = StoredSetting {
         section: "ai".to_owned(),
-        version: 2,
+        version: SETTINGS_VERSION,
         value_json: r#"{"gateway": {"port": 4999, "log_max_rows": 100, "allowed_origins": ["x"]},
                         "agent": {"shell_block_network": true, "max_tool_iterations": 9}}"#
             .to_owned(),
@@ -757,11 +745,11 @@ fn removed_gateway_and_agent_keys_are_unknown_settings() {
 }
 
 #[test]
-fn a_stored_approval_timeout_of_zero_reads_as_600_and_old_values_are_clamped() {
+fn a_stored_approval_timeout_of_zero_reads_as_600_and_out_of_range_values_are_clamped() {
     let load = |value: &str| {
         Settings::from_rows(&[StoredSetting {
             section: "ai".to_owned(),
-            version: 2,
+            version: SETTINGS_VERSION,
             value_json: format!(
                 r#"{{"agent": {{"approval_timeout_s": {value}, "max_tool_iterations": 9}}}}"#
             ),
@@ -791,7 +779,7 @@ fn a_stored_approval_timeout_of_zero_reads_as_600_and_old_values_are_clamped() {
 fn stored_sub_agent_and_image_edge_values_above_the_prd_range_are_clamped() {
     let settings = Settings::from_rows(&[StoredSetting {
         section: "ai".to_owned(),
-        version: 2,
+        version: SETTINGS_VERSION,
         value_json: r#"{"agent": {"max_subagents": 16, "image_max_edge_px": 4096}}"#.to_owned(),
     }]);
     assert_eq!(settings.ai.agent.max_subagents, 8);

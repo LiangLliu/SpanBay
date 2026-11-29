@@ -556,12 +556,6 @@ CREATE TABLE llm_model_legacy_names (
     model_id    TEXT NOT NULL
 );
 
-CREATE TABLE llm_routing_notices (
-    id            INTEGER PRIMARY KEY,
-    message       TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL
-);
-
 CREATE TABLE llm_gateway_clients (
     id                       TEXT PRIMARY KEY,
     name                     TEXT NOT NULL,

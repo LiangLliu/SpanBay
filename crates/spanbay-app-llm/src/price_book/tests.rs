@@ -83,7 +83,7 @@ fn saved_provider(c: &Connection, id: &str, edit: impl FnOnce(&mut Provider)) {
 
 #[test]
 fn the_book_and_the_single_resolver_agree() {
-    let c = crate::storage::migrated_memory_connection();
+    let c = crate::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[offer_record("lonely", "lonely-1", "", None)]);
     save_provider_pricing(&c, "p1", Some("openrouter"), 1).unwrap();
     save_pricing(&c, custom("", "claude-haiku-4-5", 2.0), 1).unwrap();
@@ -118,7 +118,7 @@ fn the_book_and_the_single_resolver_agree() {
 
 #[test]
 fn unkeyed_pricing_rows_in_snapshot_are_backfilled_on_book_load() {
-    let c = crate::storage::migrated_memory_connection();
+    let c = crate::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     let mut snapshot = load_price_book_snapshot(&c).unwrap();
     snapshot.pricing.push(KeyedPricing {
@@ -137,7 +137,7 @@ fn unkeyed_pricing_rows_in_snapshot_are_backfilled_on_book_load() {
 
 #[test]
 fn unkeyed_pricing_rows_in_the_db_are_keyed_on_book_load() {
-    let c = crate::storage::migrated_memory_connection();
+    let c = crate::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     c.execute_batch(
         "INSERT INTO model_pricing (provider_id, model_id, mode, input_per_mtok, output_per_mtok, \
@@ -160,7 +160,7 @@ fn unkeyed_pricing_rows_in_the_db_are_keyed_on_book_load() {
 #[test]
 fn the_model_price_has_three_states() {
     use EffectivePriceState as S;
-    let c = crate::storage::migrated_memory_connection();
+    let c = crate::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     saved_provider(&c, "paid", |_| {});
     saved_provider(&c, "local", |p| {
@@ -187,7 +187,7 @@ fn the_model_price_has_three_states() {
 // global region at the publisher's.
 #[test]
 fn a_cn_region_bills_at_its_distributor_price() {
-    let c = crate::storage::migrated_memory_connection();
+    let c = crate::storage::memory_connection();
     apply_sync(
         &c,
         &[

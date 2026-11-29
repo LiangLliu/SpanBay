@@ -259,9 +259,9 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
 }
 
 #[test]
-fn an_old_export_naming_bind_lan_cannot_loosen_serve_lan() {
+fn keep_local_fields_prevents_incoming_serve_lan_from_loosening_local_gateway() {
     let state = AppState::open_in_memory().expect("state opens");
-    let mut incoming = json!({"gateway": {"bind_lan": true, "max_retries": 4}});
+    let mut incoming = json!({"gateway": {"serve_lan": true, "max_retries": 4}});
     crate::app::settings_service::keep_local_fields(
         &state.settings(),
         SettingsSection::Ai,

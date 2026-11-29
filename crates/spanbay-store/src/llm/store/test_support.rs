@@ -13,7 +13,7 @@ use crate::llm::wire::Protocol;
 use spanbay_model::phase::PhaseValue;
 
 pub(in crate::llm::store) fn connection() -> Connection {
-    crate::storage::migrated_memory_connection()
+    crate::storage::memory_connection()
 }
 
 /// The write of `entry` with its optional capture and rollup.

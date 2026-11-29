@@ -212,7 +212,7 @@ async fn an_in_memory_state_runs_the_routine_and_reports_the_gateway_it_cannot_s
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_routine_leaves_provider_rows_alone_because_migration_v36_owns_the_proxy_split() {
+async fn the_routine_leaves_provider_rows_alone() {
     let fx = Fx::new();
     let plain = "http://user:secret@proxy.test:8080";
     fx.state

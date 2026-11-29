@@ -7,11 +7,10 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::error::AppError;
-use crate::settings::ai_from_v1_sections;
 
 use super::docs::{Doc, syncable_section};
 use super::export::{MANIFEST, Manifest, fingerprint, read_regular};
-use super::{FORMAT_NAME, FORMAT_VERSION, OLDEST_FORMAT_VERSION, SyncKind};
+use super::{FORMAT_NAME, FORMAT_VERSION, SyncKind};
 
 /// The most sync files one read opens (a real export has a few per collection or provider).
 const MAX_FILES: usize = 10_000;
@@ -138,7 +137,7 @@ pub(crate) fn read_dir(dir: &Path) -> Result<Vec<Doc>, AppError> {
             manifest.version
         )));
     }
-    if manifest.format != FORMAT_NAME || manifest.version < OLDEST_FORMAT_VERSION {
+    if manifest.format != FORMAT_NAME || manifest.version != FORMAT_VERSION {
         return Err(AppError::validation(format!(
             "{MANIFEST}: unsupported format {} version {} (expected {FORMAT_NAME} version {FORMAT_VERSION})",
             manifest.format, manifest.version
@@ -257,22 +256,7 @@ pub(crate) fn read_dir(dir: &Path) -> Result<Vec<Doc>, AppError> {
     }
 
     match read_json(dir, "settings.json") {
-        Ok((Value::Object(mut sections), fingerprint)) => {
-            // An older export carries the schema-1 `gateway`, `models` and `agent` sections;
-            // translate them. The credentials the translation returns are dropped: a file never
-            // writes to the local secret store.
-            if !sections.contains_key("ai")
-                && ["gateway", "models", "agent"]
-                    .iter()
-                    .any(|name| sections.contains_key(*name))
-            {
-                let legacy = ai_from_v1_sections(
-                    sections.get("gateway"),
-                    sections.get("models"),
-                    sections.get("agent"),
-                );
-                sections.insert("ai".to_owned(), legacy.ai);
-            }
+        Ok((Value::Object(sections), fingerprint)) => {
             for (name, value) in sections {
                 // Unknown sections (a newer app) and `sync` are ignored.
                 if let Some(section) = syncable_section(&name) {

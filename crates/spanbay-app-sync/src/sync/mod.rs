@@ -38,12 +38,8 @@ pub(crate) use read::read_dir;
 /// Format name written to `manifest.json`.
 pub const FORMAT_NAME: &str = "spanbay.config-sync";
 
-/// Format version written to `manifest.json`. Version 2 adds key groups and protocol limits
-/// and reads unknown fields; import also takes version 1 files and refuses newer ones.
-pub const FORMAT_VERSION: u32 = 2;
-
-/// The oldest format version import reads.
-pub(crate) const OLDEST_FORMAT_VERSION: u32 = 1;
+/// Format version written to and read from `manifest.json`.
+pub const FORMAT_VERSION: u32 = 1;
 
 /// Largest file import reads, in bytes.
 pub(crate) const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;

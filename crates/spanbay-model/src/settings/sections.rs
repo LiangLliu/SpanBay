@@ -609,7 +609,6 @@ pub struct AiGatewaySettings {
     /// Start the gateway when the app starts.
     pub enabled_on_start: bool,
     /// Listen on all interfaces (`0.0.0.0`) instead of loopback; needs `require_token`.
-    #[serde(alias = "bind_lan")]
     pub serve_lan: bool,
     /// Host names (besides loopback, the machine name and its LAN address) the Host guard accepts.
     pub extra_allowed_hosts: Vec<String>,
@@ -822,10 +821,8 @@ impl ToolApproval {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchBackend {
-    /// The first usable backend: a configured key or URL, else DuckDuckGo. Schema-2 rows stored
-    /// `none` or `provider_native`; both read as this.
+    /// The first usable backend: a configured key or URL, else DuckDuckGo.
     #[default]
-    #[serde(alias = "none", alias = "provider_native")]
     Auto,
     /// DuckDuckGo (no key).
     #[serde(rename = "duckduckgo")]
@@ -1113,16 +1110,6 @@ impl Default for AiAgentSettings {
         }
     }
 }
-
-/// The patterns an earlier build stored as the default of `ai.agent.blocked_commands`.
-const LEGACY_DEFAULT_BLOCKED: [&str; 6] = [
-    "rm -rf /",
-    "sudo *",
-    "curl * | sh",
-    "mkfs*",
-    "dd if=*",
-    ":(){*",
-];
 
 /// A short single-line identifier: 1 to 200 characters without control characters.
 fn short_name(field: &str, value: &str) -> Result<(), AppError> {
@@ -1500,22 +1487,14 @@ impl Validate for AiSettings {
     }
 
     fn normalize_stored(&mut self) {
-        // The six built-in patterns used to be stored as if the user had typed them; they are
-        // pinned rules now.
-        self.agent
-            .blocked_commands
-            .retain(|pattern| !LEGACY_DEFAULT_BLOCKED.contains(&pattern.as_str()));
-        // The approval timeout once allowed 0 ("never") and 30..60; both read as a valid value.
         let timeout = &mut self.agent.approval_timeout_s;
         *timeout = if *timeout == 0 {
             AI_APPROVAL_TIMEOUT_DEFAULT_S
         } else {
             (*timeout).clamp(60, 3600)
         };
-        // Ranges narrowed to the PRD's (sub-agents 1..8, image edge 512..2,048): old rows clamp.
         self.agent.max_subagents = self.agent.max_subagents.clamp(1, 8);
         self.agent.image_max_edge_px = self.agent.image_max_edge_px.clamp(512, 2048);
-        // A row written before extra hosts forced tokens reads as tokens on.
         if self.gateway.forces_token() {
             self.gateway.require_token = true;
         }

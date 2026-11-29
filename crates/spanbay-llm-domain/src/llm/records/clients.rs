@@ -19,8 +19,6 @@ pub const MAX_ALLOW_ENTRIES: usize = 256;
 const MAX_ENTRY_CHARS: usize = 200;
 /// `last_used_ms` is written at most this often per client.
 pub const TOUCH_INTERVAL_MS: i64 = 30_000;
-/// The id of the client migrated from the legacy gateway token.
-pub const MIGRATED_CLIENT_ID: &str = "gwc_default";
 
 /// Characters of the random part of a token (`32 * log2(62)` = 190 bits).
 const TOKEN_RANDOM_CHARS: usize = 32;
@@ -34,13 +32,13 @@ const _: () = assert!(BASE62_ACCEPT_BELOW as usize == 256 / BASE62.len() * BASE6
 /// A gateway client record (the token itself is never part of it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GatewayClient {
-    /// `cl_` and 12 hex characters (`gwc_default` for the client migrated from the legacy token).
+    /// `cl_` and 12 hex characters.
     pub id: String,
     /// Display name, unique case-insensitively among all records.
     pub name: String,
-    /// Display prefix of the token, e.g. `pd_cc_` (legacy: the first characters of the old token).
+    /// Display prefix of the token, e.g. `pd_cc_`.
     pub token_prefix: String,
-    /// Last four characters of the token (empty for a legacy client).
+    /// Last four characters of the token.
     pub token_last4: String,
     /// `true`: every alias and `provider/model` id is allowed.
     pub allow_all: bool,
@@ -54,10 +52,6 @@ pub struct GatewayClient {
     pub last_used_ms: Option<i64>,
     /// Set when revoked; the row stays for log attribution.
     pub revoked_at_ms: Option<i64>,
-    /// The client made from the legacy single gateway token ([`MIGRATED_CLIENT_ID`]); a client the
-    /// user named "Default" is not.
-    #[serde(default)]
-    pub migrated: bool,
     /// The model a tool's config was last connected with (`provider_id/model`).
     #[serde(default)]
     pub default_model: Option<String>,

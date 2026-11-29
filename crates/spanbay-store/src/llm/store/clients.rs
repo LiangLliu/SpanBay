@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::TokenLookup;
 use super::{
     ClientHashEntry, ClientInput, ClientWithToken, GatewayClient, MAX_ALLOW_ENTRIES, MAX_CLIENTS,
-    MIGRATED_CLIENT_ID, MintedToken, TOUCH_INTERVAL_MS, atomic, db, flag, json_text, mint_token,
+    MintedToken, TOUCH_INTERVAL_MS, atomic, db, flag, json_text, mint_token,
 };
 use crate::llm::client_config::{AppliedFile, ClientApp};
 use spanbay_base::crypto::{random_hex, sha256_hex};
@@ -55,10 +55,8 @@ fn alias_column(aliases: &[String], limits: &ClientLimits) -> Result<String, App
 fn client_from_row(row: &Row<'_>) -> rusqlite::Result<GatewayClient> {
     let (aliases, limits) = read_alias_column(&row.get::<_, String>(5)?);
     let models: String = row.get(6)?;
-    let id: String = row.get(0)?;
     Ok(GatewayClient {
-        migrated: id == MIGRATED_CLIENT_ID,
-        id,
+        id: row.get(0)?,
         name: row.get(1)?,
         token_prefix: row.get(2)?,
         token_last4: row.get(3)?,

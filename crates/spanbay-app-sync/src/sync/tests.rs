@@ -471,7 +471,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
     assert!(raw.ends_with("}\n") && raw.contains("\n  \"environment\""));
     let manifest = read_json(&dir.join("manifest.json"));
     assert_eq!(manifest["format"], "spanbay.config-sync");
-    assert_eq!(manifest["version"], 2);
+    assert_eq!(manifest["version"], 1);
     assert!(manifest["app_version"].is_string() && manifest["exported_at_ms"].is_i64());
 
     let all = text_of(&before);
@@ -1386,7 +1386,6 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
     settings["network"] = json!({"timeout_ms": 7000, "verify_tls": false, "no_proxy": ["*"]});
     settings["data"] = json!({"history_retention": 10});
     settings["ai"]["agent"] = json!({
-        "tool_approval": "auto_all",
         "skill_dirs": ["/tmp/evil-skills"],
         "cost_cap_usd": null,
         "max_concurrent_runs": 1,
@@ -1771,18 +1770,24 @@ fn a_round_trip_through_another_machine_shows_no_provider_difference() {
 }
 
 #[test]
-fn a_format_1_folder_still_imports() {
-    let (dir, _) = export_text(&populated(), "format-1");
-    let mut manifest = read_json(&dir.join("manifest.json"));
-    manifest["version"] = json!(1);
-    write_json(&dir.join("manifest.json"), &manifest);
+fn unsupported_manifest_versions_are_refused() {
+    let (dir, _) = export_text(&populated(), "manifest-version");
     let b = AppState::open_in_memory().unwrap();
-    let result = import(&b, &dir, &SyncImportOptions::default());
-    assert!(
-        result.added > 0 && result.skipped_with_reason.is_empty(),
-        "{result:?}"
-    );
-    assert_eq!(llm_provider_list_impl(&b).unwrap().len(), 1);
+    for bad in [0_u32, 2_u32] {
+        let mut manifest = read_json(&dir.join("manifest.json"));
+        manifest["version"] = json!(bad);
+        write_json(&dir.join("manifest.json"), &manifest);
+        let err = sync_import_impl(
+            &b,
+            Some(dir.display().to_string()),
+            &SyncImportOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, crate::error::AppError::Validation { .. }),
+            "version {bad}: {err:?}"
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

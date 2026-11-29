@@ -29,8 +29,8 @@ use spanbay_core::model::settings::SettingsSection;
 use spanbay_core::platform::create_private_dir_all;
 use spanbay_core::sync::{SyncChange, SyncImportOptions, SyncKind};
 
-/// Golden path G8 (skeleton): settings, a workspace and a vault secret survive a reopen, and a
-/// database already at the current schema gets no pre-migration snapshot.
+/// Golden path G8 (skeleton): settings, a workspace and a vault secret survive a reopen under the
+/// baseline schema without creating any backup files.
 #[test]
 fn golden_g8_data_survives_a_reopen_and_the_current_schema_takes_no_snapshot() {
     let root = TempDir::new("g8");

@@ -23,15 +23,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 
-/// Secret reference the schema-1 master gateway token is parked under until migration v24 turns it
-/// into a per-client gateway token (a hash) and deletes it; nothing else reads it.
-pub const LEGACY_GATEWAY_TOKEN: &str = "ai.gateway.token";
 /// Secret reference of the Tavily search API key.
 pub const SEARCH_TAVILY: &str = "ai.search.tavily";
 /// Secret reference of the Brave Search API key.
 pub const SEARCH_BRAVE: &str = "ai.search.brave";
 
-/// Stable logical key in the secret store (e.g. `"llm.key.k_123"`, `"ai.gateway.token"`).
+/// Stable logical key in the secret store (e.g. `"llm.key.k_123"`, `"ai.search.tavily"`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SecretRef(pub String);
 

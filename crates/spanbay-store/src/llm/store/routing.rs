@@ -1,4 +1,4 @@
-//! Per-model fallback chains, the legacy alias-name map and the routing notices.
+//! Per-model fallback chains and legacy alias-name routing map.
 
 use std::collections::HashMap;
 
@@ -194,29 +194,6 @@ pub fn delete_legacy_name(connection: &Connection, name: &str) -> Result<(), App
             "DELETE FROM llm_model_legacy_names WHERE name = ?1",
             params![name],
         )
-        .map_err(db)?;
-    Ok(())
-}
-
-/// The routing notices, oldest first.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn list_routing_notices(connection: &Connection) -> Result<Vec<String>, AppError> {
-    let mut statement = connection
-        .prepare_cached("SELECT message FROM llm_routing_notices ORDER BY id")
-        .map_err(db)?;
-    let rows = statement.query_map([], |row| row.get(0)).map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
-}
-
-/// Removes every routing notice.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn clear_routing_notices(connection: &Connection) -> Result<(), AppError> {
-    connection
-        .execute("DELETE FROM llm_routing_notices", [])
         .map_err(db)?;
     Ok(())
 }

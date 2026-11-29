@@ -522,7 +522,7 @@ mod tests {
         use crate::llm::store::{Provider, ProviderKey};
         use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
-        let c = spanbay_store::storage::migrated_memory_connection();
+        let c = spanbay_store::storage::memory_connection();
         store::save_provider(
             &c,
             &Provider {
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn the_snapshot_resolves_provider_header_secrets_into_targets() {
         use crate::llm::store::ProviderKey;
-        let c = spanbay_store::storage::migrated_memory_connection();
+        let c = spanbay_store::storage::memory_connection();
         provider_with_header(&c);
         let key = ProviderKey {
             id: "k1".into(),
@@ -657,7 +657,7 @@ mod tests {
     #[test]
     fn a_missing_header_secret_breaks_only_that_provider_and_names_the_header() {
         use crate::llm::store::ProviderKey;
-        let c = spanbay_store::storage::migrated_memory_connection();
+        let c = spanbay_store::storage::memory_connection();
         provider_with_header(&c);
         spanbay_store::storage::secrets::delete(&c, "llm.p1.header.x-org").unwrap();
         let key = ProviderKey {
@@ -707,7 +707,7 @@ mod tests {
             .expect("tokio runtime");
         pool.block_on(async {
             let runtime = Arc::new(self::runtime(Settings::default()));
-            let connection = spanbay_store::storage::migrated_memory_connection();
+            let connection = spanbay_store::storage::memory_connection();
             let snapshot = Arc::new(build_snapshot(&connection).unwrap());
             let version = runtime.version();
             *runtime.cache.lock().unwrap() = Some(Cached {

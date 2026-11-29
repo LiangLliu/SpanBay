@@ -50,10 +50,9 @@ pub use spanbay_llm_domain::llm::records::{
     ClientLimits, ClientPolicyInput, ClientWithToken, DEFAULT_LOG_PAGE, FactColumns, FactSource,
     GatewayClient, KeyRunState, KeyRuntime, KeyTest, KeyVerdict, LOG_ROWS_PER_SOURCE, LOG_SOURCES,
     LogDetail, LogFilter, LogPage, LogPageResult, MAX_ALLOW_ENTRIES, MAX_CLIENTS, MAX_LOG_PAGE,
-    MAX_NAME_CHARS, MIGRATED_CLIENT_ID, MintedToken, ModelRef, ModelSource, ModelsListing,
-    ModelsListingState, ProbeApplyRecord, ProviderKey, ProviderModel, RequestLogEntry, StatusClass,
-    TOUCH_INTERVAL_MS, TokenLookup, UndoReport, book_entry, derive_log_reason, match_token,
-    mint_token, token_tag,
+    MAX_NAME_CHARS, MintedToken, ModelRef, ModelSource, ModelsListing, ModelsListingState,
+    ProbeApplyRecord, ProviderKey, ProviderModel, RequestLogEntry, StatusClass, TOUCH_INTERVAL_MS,
+    TokenLookup, UndoReport, book_entry, derive_log_reason, match_token, mint_token, token_tag,
 };
 
 pub use bulk_enable::{EnabledChange, set_models_enabled, set_models_enabled_bulk, undo_bulk};
@@ -136,8 +135,8 @@ pub use providers::{
 #[cfg(any(test, feature = "test-support"))]
 pub use routing::save_legacy_name;
 pub use routing::{
-    LegacyName, MAX_FALLBACKS, clear_routing_notices, delete_legacy_name, list_fallbacks,
-    list_legacy_names, list_routing_notices, set_model_fallbacks,
+    LegacyName, MAX_FALLBACKS, delete_legacy_name, list_fallbacks, list_legacy_names,
+    set_model_fallbacks,
 };
 pub use sniff_create::{
     KeyCheck, NewKeyFromSniff, NewProviderFromSniff, SniffChecks, create_provider_from_sniff,

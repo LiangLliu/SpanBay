@@ -1032,7 +1032,7 @@ mod tests {
     use crate::llm::catalog::{ModelRecord, apply_sync};
 
     fn index(modalities: &[&str], context: Option<u64>) -> CatalogIndex {
-        let connection = crate::storage::migrated_memory_connection();
+        let connection = crate::storage::memory_connection();
         let record = ModelRecord {
             family: "fam".into(),
             model_id: "m".into(),

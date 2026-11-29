@@ -1,5 +1,5 @@
-//! Model routing use-cases: per-model fallback chains (the gateway rules), the routing notices,
-//! legacy alias names and the client files a provider rename affects.
+//! Model routing use-cases: per-model fallback chains (the gateway rules), legacy alias names
+//! and the client files a provider rename affects.
 
 use std::path::Path;
 
@@ -233,22 +233,6 @@ pub fn llm_model_fallback_candidates_impl(
             .then_with(|| a.model.cmp(&b.model))
     });
     Ok(candidates)
-}
-
-/// The routing notices (the v46 migration report, renamed providers), oldest first.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_routing_notices_impl(state: &AppState) -> Result<Vec<String>, AppError> {
-    with_connection(state, store::list_routing_notices)
-}
-
-/// Dismisses every routing notice.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_routing_notices_dismiss_impl(state: &AppState) -> Result<(), AppError> {
-    with_connection(state, store::clear_routing_notices)
 }
 
 // ------------------------------------------------------------------ legacy names

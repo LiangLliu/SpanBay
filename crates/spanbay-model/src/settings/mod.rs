@@ -9,7 +9,6 @@
 //! duration of one operation: reading it is a read-lock plus an `Arc` clone, never a database
 //! read, and an update swaps in a new `Arc` without disturbing operations already running.
 
-mod legacy;
 pub mod limits;
 pub mod policy;
 pub mod registry;
@@ -25,7 +24,6 @@ use crate::events::EventSink;
 use crate::stored_setting::StoredSetting;
 use spanbay_base::error::AppError;
 
-pub use legacy::{LegacyAi, ai_from_v1_sections};
 use sections::Validate;
 pub use sections::{
     AdvancedSettings, AgentFallbacks, AiAgentSettings, AiGatewaySettings, AiProvidersSettings,
@@ -35,17 +33,8 @@ pub use sections::{
     SyncSettings, Theme, ToolApproval,
 };
 
-/// Schema version written with every settings row. Bump it, and add a step to
-/// [`migrate_section`], when a section changes shape incompatibly.
-pub const SETTINGS_VERSION: u32 = 2;
-
-/// Brings a stored section of `version` up to [`SETTINGS_VERSION`]. Schema 2 only regrouped the
-/// AI settings into the `ai` section, which database migration v22 did on the rows
-/// (see [`ai_from_v1_sections`]); every other section is unchanged, so nothing is left to
-/// translate here.
-fn migrate_section(_section: SettingsSection, _version: u32, value: Value) -> Value {
-    value
-}
+/// Schema version written with every settings row.
+pub const SETTINGS_VERSION: u32 = 1;
 
 /// A registered settings subscriber and its id.
 type Subscriber = (u64, Arc<dyn EventSink<SettingsEvent>>);
@@ -171,9 +160,7 @@ macro_rules! settings_sections {
                 let mut settings = Self::default();
                 for row in rows.iter().filter(|row| row.version <= SETTINGS_VERSION) {
                     $(if row.section == stringify!($field) {
-                        let value = serde_json::from_str(&row.value_json)
-                            .map(|value| migrate_section(SettingsSection::$variant, row.version, value));
-                        if let Ok(mut section) = value.and_then(serde_json::from_value::<$ty>) {
+                        if let Ok(mut section) = serde_json::from_str::<$ty>(&row.value_json) {
                             section.normalize_stored();
                             if section.check().is_ok() {
                                 settings.$field = section;
@@ -181,37 +168,10 @@ macro_rules! settings_sections {
                         }
                     })+
                 }
-                settings.seed_appearance(rows);
                 settings
             }
         }
     };
-}
-
-impl Settings {
-    /// Schema-2 stored the theme and font sizes in `general`; a database that has no
-    /// `appearance` row yet takes them from there, so the upgrade keeps the user's look.
-    fn seed_appearance(&mut self, rows: &[StoredSetting]) {
-        if rows.iter().any(|row| row.section == "appearance") {
-            return;
-        }
-        let Some(Value::Object(general)) = rows
-            .iter()
-            .find(|row| row.section == "general" && row.version <= SETTINGS_VERSION)
-            .and_then(|row| serde_json::from_str(&row.value_json).ok())
-        else {
-            return;
-        };
-        let moved: serde_json::Map<String, Value> = ["theme", "ui_font_size", "mono_font_size"]
-            .into_iter()
-            .filter_map(|key| Some((key.to_owned(), general.get(key)?.clone())))
-            .collect();
-        if let Ok(appearance) = serde_json::from_value::<AppearanceSettings>(Value::Object(moved))
-            && appearance.check().is_ok()
-        {
-            self.appearance = appearance;
-        }
-    }
 }
 
 impl Settings {

@@ -172,7 +172,7 @@ pub(super) fn prune_runs_by_parent(
 /// also live in other crates.
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::unwrap_used)] // test support: panicking is the intended failure mode
-pub fn migrated_memory_connection() -> Connection {
+pub fn memory_connection() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
     connection
         .execute_batch("PRAGMA foreign_keys = ON;")

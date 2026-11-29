@@ -6,7 +6,7 @@
 //! [`trust_digest`] hashes those bytes together with the folder's own skills, so editing either
 //! asks "Trust this folder?" again. Nothing in this module decides whether a folder is trusted.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -22,12 +22,6 @@ pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
 
 /// How much of a skill's `SKILL.md` the trust digest covers.
 const SKILL_HASHED_BYTES: u64 = 64 * 1024;
-
-/// How much of the file a version-1 digest covered (only to recognise old rows).
-const V1_HASHED_BYTES: u64 = 1024 * 1024;
-
-/// Prefix of a version-2 trust digest.
-pub const TRUST_V2: &str = "v2:";
 
 /// The instructions file the prompt injects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,9 +96,9 @@ fn read_candidate(root: &Path, name: &'static str) -> Option<SelectedInstruction
     })
 }
 
-/// The version-2 trust digest of `folder`: `v2:` and the SHA-256 of the injected instruction
-/// bytes followed by each of the folder's skills, sorted by relative path, as (relative path,
-/// SHA-256 of the first 64 KiB of its `SKILL.md`). Every part is length-prefixed. Blocking.
+/// The trust digest of `folder`: the SHA-256 of the injected instruction bytes followed by each
+/// of the folder's skills, sorted by relative path, as (relative path, SHA-256 of the first
+/// 64 KiB of its `SKILL.md`). Every part is length-prefixed. Blocking.
 #[must_use]
 pub fn trust_digest(folder: &Path, selected: Option<&SelectedInstructions>) -> String {
     let instructions = selected.map_or(&[][..], |selected| selected.bytes.as_slice());
@@ -124,43 +118,24 @@ pub fn trust_digest(folder: &Path, selected: Option<&SelectedInstructions>) -> S
         data.extend_from_slice(relative.as_bytes());
         data.extend_from_slice(&sha256(&head));
     }
-    format!("{TRUST_V2}{}", sha256_hex(&data))
-}
-
-/// The digest a version-1 trust row holds for `folder` as it is now: the SHA-256 of the first
-/// megabyte of its first instructions file, or empty without one. Only for upgrading old rows.
-#[must_use]
-pub fn legacy_v1_digest(folder: &Path) -> String {
-    let Ok(root) = fs::canonicalize(folder) else {
-        return String::new();
-    };
-    let Some(name) = INSTRUCTION_FILES.iter().find(|name| {
-        fs::canonicalize(root.join(name))
-            .is_ok_and(|real| real.starts_with(&root) && real.is_file())
-    }) else {
-        return String::new();
-    };
-    let mut bytes = Vec::new();
-    match File::open(root.join(name))
-        .and_then(|file| file.take(V1_HASHED_BYTES).read_to_end(&mut bytes))
-    {
-        Ok(_) => sha256_hex(&bytes),
-        Err(_) => String::new(),
-    }
+    sha256_hex(&data)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::agent::test_dir::TempDir;
 
     #[test]
     fn the_digest_follows_the_injected_file_and_the_folder_skills() {
-        let temp = TempDir::new("trust-v2");
+        let temp = TempDir::new("trust-digest");
         let root = temp.0.canonicalize().unwrap();
         let digest = |root: &Path| trust_digest(root, select(root).as_ref());
         let empty = digest(&root);
-        assert!(empty.starts_with(TRUST_V2));
+        assert_eq!(empty.len(), 64);
+        assert!(empty.bytes().all(|b| b.is_ascii_hexdigit()));
         fs::write(root.join("CLAUDE.md"), "claude").unwrap();
         assert_eq!(select(&root).unwrap().name, "CLAUDE.md");
         let claude = digest(&root);
@@ -182,6 +157,5 @@ mod tests {
         )
         .unwrap();
         assert_ne!(digest(&root), with_skill);
-        assert_eq!(legacy_v1_digest(&root), sha256_hex(b" \n"));
     }
 }

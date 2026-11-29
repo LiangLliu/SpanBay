@@ -292,19 +292,9 @@ pub(crate) fn fingerprint(bytes: &[u8]) -> String {
     crate::crypto::sha256_hex(bytes)
 }
 
-/// Length of the fingerprints older versions recorded (a 64-bit `DefaultHasher` value in hex).
-const LEGACY_FINGERPRINT_LEN: usize = 16;
-
-/// Whether the ledger's `recorded` fingerprint says the file with fingerprint `current` is
-/// still the one this machine wrote. A legacy fingerprint cannot be recomputed (its hasher is not
-/// stable across Rust releases) and counts as unchanged, so an update does not make every file
-/// look edited by another machine; the next export records the SHA-256 value.
+/// Whether the ledger's `recorded` fingerprint matches the file's `current` SHA-256 fingerprint.
 pub(crate) fn fingerprint_unchanged(recorded: Option<&String>, current: &str) -> bool {
-    recorded.is_some_and(|recorded| {
-        recorded == current
-            || (recorded.len() == LEGACY_FINGERPRINT_LEN
-                && recorded.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    })
+    recorded.is_some_and(|recorded| recorded == current)
 }
 
 /// What an export did, and what the local ledger of written files must learn from it.

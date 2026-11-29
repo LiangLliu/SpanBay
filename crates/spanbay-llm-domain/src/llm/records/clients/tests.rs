@@ -88,7 +88,6 @@ fn the_allow_list_matches_aliases_and_models_exactly() {
         created_at_ms: 0,
         last_used_ms: None,
         revoked_at_ms: None,
-        migrated: false,
         default_model: None,
         unknown_model_to_default: false,
         limits: ClientLimits::default(),

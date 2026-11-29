@@ -327,15 +327,6 @@ pub fn settings_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool
 
 pub fn keep_local_fields(local: &Settings, section: SettingsSection, value: &mut Value) {
     let mine = local.section_value(section);
-    if let Some(Value::Object(gateway)) = value.pointer_mut("/gateway") {
-        // An older file names the LAN switch `bind_lan`; it must not survive next to `serve_lan`.
-        gateway.remove("bind_lan");
-    }
-    // Settings an earlier build wrote and none reads now: dropped, not refused.
-    if let Some(Value::Object(agent)) = value.pointer_mut("/agent") {
-        agent.remove("tool_approval");
-        agent.remove("shell_output_cap_kib");
-    }
     for path in local_only_fields(section) {
         match mine.pointer(&format!("/{}", path.replace('.', "/"))) {
             Some(own) => put_path(value, path, own),

@@ -1,8 +1,7 @@
 //! Tab-session wire format and restore projection.
 //!
 //! A shell remembers its open tabs per workspace. This module owns the stored format (a typed
-//! [`TabSession`], current `version` 2), the reader for the legacy version-1 payloads the React
-//! workbench wrote (camelCase drafts, tolerant of malformed fields), and the restore rules:
+//! [`TabSession`], version `1`) and the restore rules:
 //! a tab whose saved request was deleted keeps only unsaved edits, the active tab falls back to
 //! the first one, and a restore merges with tabs the user opened while it was running.
 //!
@@ -18,8 +17,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
 use spanbay_base::proxy_url;
 
@@ -27,16 +26,10 @@ use super::request_model_service::draft_normalize;
 use super::workspace_service::{load_tab_session_impl, save_tab_session_impl};
 use super::{AppState, command_error};
 use crate::error::AppError;
-use crate::workspace::{
-    Assertion, AuthConfig, HttpMethod, KeyValue, MAX_TAB_SESSION_BYTES, NetworkOptions,
-    ProtocolKind, Request, RequestBody, WorkspaceId,
-};
+use crate::workspace::{MAX_TAB_SESSION_BYTES, Request, WorkspaceId};
 
-/// The format version [`tab_session_serialize`] writes.
-pub const TAB_SESSION_VERSION: u32 = 2;
-
-/// The oldest format [`tab_session_parse`] still reads (the React workbench's original payload).
-const LEGACY_VERSION: u32 = 1;
+/// The format version [`tab_session_serialize`] writes and [`tab_session_parse`] reads.
+pub const TAB_SESSION_VERSION: u32 = 1;
 
 /// The persisted open-tab state of one workspace.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -262,11 +255,10 @@ pub fn tab_session_serialize(session: &TabSession) -> Result<String, AppError> {
     })
 }
 
-/// Parses a stored payload (version 1 or 2) into the current [`TabSession`].
+/// Parses a stored payload into [`TabSession`].
 ///
-/// Like the React workbench, an entry that is malformed is skipped, and a draft with bad or
-/// missing fields falls back to the default of each field. A payload that is not JSON, has no
-/// `tabs` array or an unknown `version` is an error (a newer version is
+/// Malformed tab entries are skipped rather than losing the whole session. A payload that is not
+/// JSON, has no `tabs` array or an unknown `version` is an error (a newer version is
 /// [`AppError::Unsupported`]) so callers never overwrite what they cannot read.
 pub fn tab_session_parse(text: &str) -> Result<TabSession, AppError> {
     if text.len() > MAX_TAB_SESSION_BYTES {
@@ -284,12 +276,7 @@ pub fn tab_session_parse(text: &str) -> Result<TabSession, AppError> {
         return Err(unreadable("it has no tab list"));
     };
     match root.get("version").and_then(Value::as_u64) {
-        Some(1) => Ok(TabSession {
-            version: TAB_SESSION_VERSION,
-            active_tab_id: string_field(&root, "active"),
-            tabs: entries.iter().filter_map(legacy_tab).collect(),
-        }),
-        Some(2) => Ok(TabSession {
+        Some(v) if v == u64::from(TAB_SESSION_VERSION) => Ok(TabSession {
             version: TAB_SESSION_VERSION,
             active_tab_id: string_field(&root, "active_tab_id"),
             tabs: entries
@@ -299,7 +286,7 @@ pub fn tab_session_parse(text: &str) -> Result<TabSession, AppError> {
         }),
         Some(newer) if newer > u64::from(TAB_SESSION_VERSION) => {
             Err(AppError::unsupported(format!(
-                "The saved tab session was written by a newer SpanBay (format version {newer}; this build reads versions {LEGACY_VERSION} to {TAB_SESSION_VERSION})."
+                "The saved tab session was written by a newer SpanBay (format version {newer}; this build reads version {TAB_SESSION_VERSION})."
             )))
         }
         _ => Err(unreadable("its format version is not supported")),
@@ -527,122 +514,6 @@ fn unreadable(reason: &str) -> AppError {
 
 fn string_field(object: &Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
-/// One version-1 entry, or `None` when the React workbench would have discarded it.
-fn legacy_tab(entry: &Value) -> Option<SessionTab> {
-    let entry = entry.as_object()?;
-    let draft = match entry.get("draft") {
-        None => None,
-        Some(Value::Object(draft)) => Some(legacy_draft(draft)?),
-        // The workbench accepted any non-null object here and normalised it to defaults.
-        Some(Value::Array(_)) => Some(legacy_draft(&Map::new())?),
-        Some(_) => return None,
-    };
-    Some(SessionTab {
-        tab_id: string_field(entry, "tabId")?,
-        request_id: match entry.get("requestId")? {
-            Value::Null => None,
-            Value::String(id) => Some(id.clone()),
-            _ => return None,
-        },
-        history_entry_id: string_field(entry, "historyEntryId"),
-        dirty: entry.get("dirty")?.as_bool()?,
-        draft,
-        editor_tab: None,
-        preview: false,
-        proxy_password_lost: false,
-    })
-}
-
-/// A version-1 (camelCase `RequestDraft`) draft as a [`Request`], field by field: a value of the
-/// wrong type is replaced by that field's default, array items of the wrong shape are dropped.
-fn legacy_draft(draft: &Map<String, Value>) -> Option<Request> {
-    let pick = |key: &str| draft.get(key);
-    let string = |key: &str| kept::<String>(pick(key), json!(""));
-    let id_or_null = |key: &str| kept::<String>(pick(key), Value::Null);
-    let mut network_options = Map::new();
-    if let Some(Value::Object(raw)) = pick("networkOptions") {
-        // Every `NetworkOptions` field is independent, so each entry is checked on its own
-        // (one deserialization per key, not one over the whole map per key).
-        for (key, value) in raw {
-            let single = Value::Object(Map::from_iter([(key.clone(), value.clone())]));
-            if NetworkOptions::deserialize(&single).is_ok() {
-                network_options.insert(key.clone(), value.clone());
-            }
-        }
-    }
-    let position = pick("position")
-        .and_then(|value| {
-            value
-                .as_i64()
-                .or_else(|| value.as_f64().map(|float| float as i64))
-        })
-        .unwrap_or(0);
-    let mut request = Map::new();
-    request.insert("id".into(), string("id"));
-    request.insert("workspace_id".into(), string("workspaceId"));
-    request.insert("collection_id".into(), id_or_null("collectionId"));
-    request.insert("folder_id".into(), id_or_null("folderId"));
-    request.insert(
-        "name".into(),
-        kept::<String>(pick("name"), json!("Untitled Request")),
-    );
-    request.insert(
-        "protocol".into(),
-        kept::<ProtocolKind>(pick("protocol"), json!("HttpRest")),
-    );
-    request.insert(
-        "method".into(),
-        kept::<HttpMethod>(pick("method"), json!("Get")),
-    );
-    request.insert("url".into(), string("url"));
-    request.insert(
-        "query_params".into(),
-        items::<KeyValue>(pick("queryParams")),
-    );
-    request.insert(
-        "path_variables".into(),
-        items::<KeyValue>(pick("pathVariables")),
-    );
-    request.insert("headers".into(), items::<KeyValue>(pick("headers")));
-    request.insert(
-        "auth".into(),
-        kept::<AuthConfig>(pick("auth"), json!("Inherit")),
-    );
-    request.insert(
-        "body".into(),
-        kept::<RequestBody>(pick("body"), json!("None")),
-    );
-    request.insert("network_options".into(), Value::Object(network_options));
-    request.insert("assertions".into(), items::<Assertion>(pick("assertions")));
-    request.insert("description".into(), string("description"));
-    request.insert("pre_request_script".into(), string("preRequestScript"));
-    request.insert("test_script".into(), string("testScript"));
-    request.insert("position".into(), json!(position));
-    Request::deserialize(Value::Object(request)).ok()
-}
-
-/// `value` when it deserializes as `T`, else `default`.
-fn kept<T: DeserializeOwned>(value: Option<&Value>, default: Value) -> Value {
-    value
-        .filter(|value| T::deserialize(*value).is_ok())
-        .cloned()
-        .unwrap_or(default)
-}
-
-/// The items of an array value that deserialize as `T`; anything else is an empty array.
-fn items<T: DeserializeOwned>(value: Option<&Value>) -> Value {
-    match value {
-        Some(Value::Array(values)) => Value::Array(
-            values
-                .iter()
-                .filter(|value| T::deserialize(*value).is_ok())
-                .cloned()
-                .collect(),
-        ),
-        _ => Value::Array(Vec::new()),
-    }
 }
 
 #[cfg(test)]
