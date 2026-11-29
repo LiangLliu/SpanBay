@@ -78,9 +78,9 @@ pub fn environment_unresolved_scan_impl(
     let environment_id = environment_id
         .map(|id| EnvironmentId::new(&id).map_err(command_error))
         .transpose()?;
-    let (environment, globals, collections, folders, requests, flows) = {
+    let (environment, globals, global_profile, app_globals, collections, folders, requests, flows) = {
         let store = state.store();
-        // No environment: only the globals and the collections can define a name.
+        // No environment: only globals, global profile/vault, and collections can define a name.
         let environment = match &environment_id {
             Some(environment_id) => {
                 store
@@ -107,11 +107,19 @@ pub fn environment_unresolved_scan_impl(
                     .map_err(command_error)?,
             );
         }
+        let global_profile = store
+            .active_global_profile()
+            .map_err(command_error)?
+            .map(|profile| profile.variables)
+            .unwrap_or_default();
+        let app_globals = store.list_app_global_variables().map_err(command_error)?;
         (
             environment,
             store
                 .list_global_variables(&workspace_id)
                 .map_err(command_error)?,
+            global_profile,
+            app_globals,
             collections,
             folders,
             store.list_requests(&workspace_id).map_err(command_error)?,
@@ -121,6 +129,8 @@ pub fn environment_unresolved_scan_impl(
 
     let assigned = assigned_names(&requests, &folders, &collections, &flows)?;
     let globals = bound_keys(&globals);
+    let global_profile = bound_keys(&global_profile);
+    let app_globals = bound_keys(&app_globals);
     let environment = bound_keys(&environment);
     let collection_variables: HashMap<&str, HashMap<&str, bool>> = collections
         .iter()
@@ -165,13 +175,30 @@ pub fn environment_unresolved_scan_impl(
         resolved_request.auth = effective_auth(request, collection, &folders);
 
         for name in request_tokens(&resolved_request) {
-            // The send order (environment, collection, globals): the narrowest definition
-            // decides, and one that needs a value (a cleared secret) leaves the name unresolved.
-            let bound = environment
-                .get(name.as_str())
-                .or_else(|| own.and_then(|keys| keys.get(name.as_str())))
-                .or_else(|| globals.get(name.as_str()))
-                .copied();
+            // Explicit `global.KEY` resolves strictly against Active Global Profile -> Global Vault.
+            let bound = if let Some(global_key) =
+                name.strip_prefix(crate::workspace::variables::GLOBAL_NAMESPACE_PREFIX)
+            {
+                if global_key.is_empty() {
+                    None
+                } else {
+                    global_profile
+                        .get(global_key)
+                        .or_else(|| app_globals.get(global_key))
+                        .copied()
+                }
+            } else {
+                // The send order (environment, collection, globals, global profile, app globals):
+                // the narrowest definition decides, and one that needs a value (a cleared secret)
+                // leaves the name unresolved.
+                environment
+                    .get(name.as_str())
+                    .or_else(|| own.and_then(|keys| keys.get(name.as_str())))
+                    .or_else(|| globals.get(name.as_str()))
+                    .or_else(|| global_profile.get(name.as_str()))
+                    .or_else(|| app_globals.get(name.as_str()))
+                    .copied()
+            };
             let defined = name.starts_with('$')
                 || name.starts_with("secret:")
                 || bound == Some(true)

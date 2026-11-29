@@ -174,9 +174,12 @@ impl NavModule {
     }
 }
 
-/// Deep-link target tabs inside the Environments module (`Globals`, `Cookies`, `TLS Certificates`).
+/// Deep-link target tabs inside the Environments module (`GlobalProfiles`, `GlobalVault`,
+/// `Globals`, `Cookies`, `TLS Certificates`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EnvironmentResourceTarget {
+    GlobalProfiles,
+    GlobalVault,
     Globals,
     Cookies,
     Certificates,
@@ -396,6 +399,10 @@ impl ShellState {
             ui.active_module
         };
 
+        let active_environment_id = active_workspace_id
+            .as_deref()
+            .and_then(|wid| ui.active_environment_for(wid));
+
         Self {
             active_module: ui.active_module,
             previous_non_settings_module: prev,
@@ -407,7 +414,7 @@ impl ShellState {
             sidebar_width: ui.sidebar_width.clamp(180.0, 320.0),
             workspaces,
             active_workspace_id,
-            active_environment_id: ui.active_environment_id.clone(),
+            active_environment_id,
             settings,
             attention: AgentAttention::default(),
             running_work: RunningWork::default(),
@@ -480,6 +487,9 @@ impl ShellState {
         local.sidebar_width = self.sidebar_width;
         local.active_workspace_id = self.active_workspace_id.clone();
         local.active_environment_id = self.active_environment_id.clone();
+        if let Some(wid) = &self.active_workspace_id {
+            local.set_active_environment_for(wid, self.active_environment_id.clone());
+        }
     }
 }
 

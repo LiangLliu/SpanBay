@@ -47,7 +47,8 @@ pub use adapter::{
     McpToolAdapter, effective_hints, mcp_name_key, mcp_policy_key, mcp_server_prefix, mcp_tool_name,
 };
 pub use credentials::{
-    delete_server_secrets, externalize_transport, prune_server_secrets, resolve_transport,
+    delete_server_secrets, externalize_transport, mcp_transport_global_refs, prune_server_secrets,
+    resolve_transport, resolve_transport_with_globals,
 };
 pub use manager::{Clock, McpManager};
 pub use resources::{McpResource, McpResourceTool};
@@ -207,6 +208,10 @@ pub struct AgentMcpServerView {
     /// user reviews it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drifted_tools: Option<Vec<String>>,
+    /// True when a global variable referenced by this running server changed and restarting will
+    /// pick up the new value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_restart: bool,
 }
 
 /// How far the user trusts a server (computed by the core, shown by the UI).
@@ -370,6 +375,19 @@ impl McpConnection {
         timeout: Duration,
         log: Option<LogSink>,
     ) -> Result<Self, AppError> {
+        Self::connect_with_network(config, cwd, proxy, None, timeout, log).await
+    }
+
+    /// [`Self::connect_logged`] with explicit effective network configuration for HTTP MCP servers
+    /// (proxy, `no_proxy`, and custom CA bundle).
+    pub async fn connect_with_network(
+        config: &McpTransportConfig,
+        cwd: Option<&Path>,
+        proxy: Option<&str>,
+        network: Option<&spanbay_model::settings::NetworkSettings>,
+        timeout: Duration,
+        log: Option<LogSink>,
+    ) -> Result<Self, AppError> {
         let needles = secret_values(config);
         let signals = Arc::new(Signals::default());
         let transport = match config {
@@ -395,7 +413,7 @@ impl McpConnection {
                 .map(Transport::Stdio)
             }
             McpTransportConfig::Http { url, headers } => {
-                HttpTransport::new(url, headers, Arc::clone(&signals))
+                HttpTransport::new(url, headers, network, Arc::clone(&signals))
                     .map(|http| Transport::Http(Box::new(http)))
             }
         }

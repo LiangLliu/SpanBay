@@ -195,7 +195,12 @@ window.PD = window.PD || {};
         <table class="kv-table">
           <thead><tr><th>服务器</th><th>传输</th><th>状态</th><th style="width:90px">启用</th></tr></thead>
           <tbody>
-            <tr><td><b>github</b></td><td class="mono">HTTP</td><td><button class="tag tag-warn" data-modal="add-mcp">▲ 需要处理：缺少令牌</button></td><td>${sw(true)}</td></tr>
+            <tr>
+              <td><div class="row-center" style="gap:6px"><b>github</b><span class="tag tag-warn" title="全局情景或全局变量库已更新，需重启此服务器后新凭据与代理才生效（不中断当前调用）">需重启</span></div><div class="fs-2xs text-faint mono">Authorization: Bearer {{global.GITHUB_MCP_TOKEN}}</div></td>
+              <td class="mono">HTTP</td>
+              <td><span class="tag tag-ok">● 已连接 · 14 个工具</span> <button class="btn btn-sm btn-ghost" data-toast="已重启 github MCP 服务器并应用最新全局上下文">重启</button></td>
+              <td>${sw(true)}</td>
+            </tr>
             <tr><td><b>filesystem</b></td><td class="mono">stdio</td><td><span class="tag tag-ok">● 已连接 · 8 个工具</span></td><td>${sw(true)}</td></tr>
             <tr><td><b>linear</b></td><td class="mono">HTTP</td><td><span class="tag">已停用</span></td><td>${sw(false)}</td></tr>
           </tbody>

@@ -204,9 +204,10 @@ impl Resolved {
             .map(|(key, value)| (key.as_str(), value.as_str()))
     }
 
-    /// The token request's transport: Settings › Network plus the workspace certificates.
+    /// The token request's transport: effective API network (Global Profile > Settings) plus
+    /// the workspace certificates.
     fn network(&self, state: &AppState) -> AuxiliaryNetwork {
-        AuxiliaryNetwork::from(&state.settings().network).with_tls(TlsMaterial {
+        AuxiliaryNetwork::from(&state.effective_api_network()).with_tls(TlsMaterial {
             certificates: self.certificates.clone(),
             passphrases: CertificatePassphrases::new(Arc::clone(state.secrets())),
         })

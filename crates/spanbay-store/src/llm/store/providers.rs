@@ -19,8 +19,11 @@ use crate::llm::providers::{
     validate_provider_chars, validate_proxy_url, validate_relative_path,
 };
 use crate::llm::wire::{GatewayFamily, Quirks};
-use crate::storage::secrets;
+use crate::storage::{resolve_global_scopes_on, secrets};
 use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_model::variables::{
+    VariableScopes, contains_global_ref, resolve_global_template, resolve_global_template_lenient,
+};
 
 const PROVIDER_COLUMNS: &str = "id, name, preset_id, category, base_url, auth, endpoints_json, \
      models_endpoint, quirks_json, enabled, position, notes, created_at_ms, updated_at_ms, proxy_url, \
@@ -161,6 +164,77 @@ pub(crate) fn save_provider_guarded(
     save_provider_with(connection, provider, options, now_ms)
 }
 
+/// Expands `{{global.KEY}}` references in `provider.base_url`, `provider.proxy_url`, and
+/// `provider.custom_balance.url` for runtime use, re-validating resolved URLs against the
+/// link-local/metadata and scheme rules.
+///
+/// Stored providers keep their raw templates intact so UI editors and config sync never lose the
+/// `{{global.KEY}}` references; runtime paths (routing snapshot, balance, probe, model refresh)
+/// call this helper before dialing upstream.
+///
+/// # Errors
+/// [`AppError::Validation`] when a referenced global variable is missing or resolves to an
+/// invalid or disallowed URL.
+pub fn resolve_provider_for_runtime(
+    connection: &Connection,
+    provider: &Provider,
+) -> Result<Provider, AppError> {
+    let needs_base = contains_global_ref(&provider.base_url);
+    let needs_proxy = contains_global_ref(&provider.proxy_url);
+    let needs_balance = provider
+        .custom_balance
+        .as_ref()
+        .is_some_and(|cb| contains_global_ref(&cb.url));
+    if !needs_base && !needs_proxy && !needs_balance {
+        return Ok(provider.clone());
+    }
+    let scopes = resolve_global_scopes_on(connection)?;
+    resolve_provider_with_scopes(provider, &scopes)
+}
+
+/// Pure resolution of a provider's `{{global.KEY}}` fields against pre-loaded `scopes`.
+pub fn resolve_provider_with_scopes(
+    provider: &Provider,
+    scopes: &VariableScopes,
+) -> Result<Provider, AppError> {
+    let mut resolved = provider.clone();
+    if contains_global_ref(&resolved.base_url) {
+        let expanded = resolve_global_template(&resolved.base_url, scopes).map_err(|error| {
+            AppError::validation(format!("provider {} base URL has {error}", provider.name))
+        })?;
+        validate_base_url(&expanded)?;
+        resolved.base_url = expanded;
+    }
+    if contains_global_ref(&resolved.proxy_url) {
+        let expanded = resolve_global_template(&resolved.proxy_url, scopes).map_err(|error| {
+            AppError::validation(format!("provider {} proxy URL has {error}", provider.name))
+        })?;
+        validate_proxy_url(&expanded)?;
+        resolved.proxy_url = expanded;
+    }
+    if let Some(custom) = resolved.custom_balance.as_mut()
+        && contains_global_ref(&custom.url)
+    {
+        custom.url = resolve_global_template(&custom.url, scopes).map_err(|error| {
+            AppError::validation(format!(
+                "provider {} custom balance URL has {error}",
+                provider.name
+            ))
+        })?;
+    }
+    Ok(resolved)
+}
+
+/// Resets keys and learned host facts for `provider_id` after a confirmed host change (either
+/// from editing the provider directly or from changing a referenced `{{global.KEY}}` variable).
+pub fn forget_provider_old_host(
+    connection: &Connection,
+    id: &str,
+    stamp: i64,
+) -> Result<(), AppError> {
+    forget_old_host(connection, id, stamp)
+}
+
 /// After a confirmed host change: the provider's keys are switched off (their values stay), and
 /// what was learnt about the old host goes.
 fn forget_old_host(connection: &Connection, id: &str, stamp: i64) -> Result<(), AppError> {
@@ -225,7 +299,14 @@ fn validate_provider_input(
             "a provider needs at least one protocol endpoint",
         ));
     }
-    validate_base_url(&provider.base_url)?;
+    let resolved_base = if contains_global_ref(&provider.base_url) {
+        let scopes = resolve_global_scopes_on(connection)?;
+        resolve_global_template(&provider.base_url, &scopes)
+            .map_err(|error| AppError::validation(format!("the base URL references {error}")))?
+    } else {
+        provider.base_url.clone()
+    };
+    validate_base_url(&resolved_base)?;
     if let Some(endpoint) = provider.models_endpoint.as_deref() {
         validate_relative_path("the models endpoint", endpoint)?;
     }
@@ -241,7 +322,14 @@ fn validate_provider_input(
     if let Some(relay) = &provider.quirks.relay_pricing {
         relay.check()?;
     }
-    validate_proxy_url(&provider.proxy_url)?;
+    let resolved_proxy = if contains_global_ref(&provider.proxy_url) {
+        let scopes = resolve_global_scopes_on(connection)?;
+        resolve_global_template(&provider.proxy_url, &scopes)
+            .map_err(|error| AppError::validation(format!("the proxy URL references {error}")))?
+    } else {
+        provider.proxy_url.clone()
+    };
+    validate_proxy_url(&resolved_proxy)?;
     let auth = enum_text(&provider.auth)?;
     let primary_protocol = provider
         .primary_protocol
@@ -261,12 +349,31 @@ fn validate_provider_input(
     })
 }
 
+/// Resolves a provider's outbound URLs leniently against `scopes` so host-change detection compares
+/// effective destinations even when `base_url` or `custom_balance.url` uses `{{global.KEY}}`.
+fn with_resolved_urls(provider: &Provider, scopes: &VariableScopes) -> Provider {
+    let mut copy = provider.clone();
+    if contains_global_ref(&copy.base_url) {
+        copy.base_url = resolve_global_template_lenient(&copy.base_url, scopes);
+    }
+    if let Some(custom) = copy.custom_balance.as_mut()
+        && contains_global_ref(&custom.url)
+    {
+        custom.url = resolve_global_template_lenient(&custom.url, scopes);
+    }
+    copy
+}
+
 /// The outbound hosts `provider` uses that the stored row does not (none for a new provider).
-fn added_hosts(stored: Option<&Provider>, provider: &Provider) -> Vec<String> {
+fn added_hosts(
+    stored: Option<&Provider>,
+    provider: &Provider,
+    scopes: &VariableScopes,
+) -> Vec<String> {
     match stored {
         Some(stored) => {
-            let before = outbound_hosts(stored);
-            outbound_hosts(provider)
+            let before = outbound_hosts(&with_resolved_urls(stored, scopes));
+            outbound_hosts(&with_resolved_urls(provider, scopes))
                 .into_iter()
                 .filter(|host| !before.contains(host))
                 .collect()
@@ -299,7 +406,8 @@ pub fn save_provider_with(
             options.expected_updated_at_ms,
             now_ms,
         )?;
-        let added = added_hosts(stored.as_ref(), provider);
+        let scopes = resolve_global_scopes_on(connection)?;
+        let added = added_hosts(stored.as_ref(), provider, &scopes);
         if !added.is_empty() && !options.confirm_host_change {
             return Err(AppError::conflict(format!(
                 "this change sends the provider's requests to {}: confirm it",
@@ -307,8 +415,10 @@ pub fn save_provider_with(
             ))
             .coded(ErrorCode::HostChangeNeedsConfirm, added.join(",")));
         }
+        let resolved_base = resolve_global_template_lenient(&provider.base_url, &scopes);
         let same_base = stored.as_ref().is_some_and(|stored| {
-            origin_label(&stored.base_url) == origin_label(&provider.base_url)
+            let stored_base = resolve_global_template_lenient(&stored.base_url, &scopes);
+            origin_label(&stored_base) == origin_label(&resolved_base)
         });
         let quirks = split_extra_headers(connection, &provider.id, &provider.quirks, now_ms)?;
         let proxy_url =
@@ -317,7 +427,7 @@ pub fn save_provider_with(
             connection,
             &provider.id,
             provider.custom_balance.as_ref(),
-            &provider.base_url,
+            &resolved_base,
             same_base,
         )?;
         let row = ProviderRow {

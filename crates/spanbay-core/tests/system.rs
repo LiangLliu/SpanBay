@@ -337,6 +337,8 @@ async fn workspace_counts_cover_each_kind_of_row_of_one_workspace() {
             id: "env_a".into(),
             workspace_id: "ws_a".into(),
             name: "Local".into(),
+            color: None,
+            proxy_url: None,
             variables: Vec::new(),
             confirm_before_send: None,
             confirm_safe_methods: None,

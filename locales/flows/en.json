@@ -163,5 +163,9 @@
   "flow.topo.lane_none": "Unassigned",
   "flow.topo.no_branches": "No exit branches configured yet.",
   "flow.topo.no_other_steps": "Add more steps to connect dependencies.",
-  "flow.topo.node_kind": "Node Archetype"
+  "flow.topo.node_kind": "Node Archetype",
+  "flow.env.follow_active": "Follow active ({name})",
+  "flow.env.follow_active_none": "Follow active (None)",
+  "flow.env.follow_option": "Follow workspace active environment",
+  "flow.env.pinned_badge": "Pinned"
 }

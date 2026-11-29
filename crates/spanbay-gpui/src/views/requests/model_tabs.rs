@@ -368,6 +368,7 @@ pub struct ConsoleRecord {
 pub enum RequestsHandoff {
     OpenSettings(SettingsSection),
     OpenEnvironments,
+    SetActiveEnvironment(Option<String>),
     OpenHistory,
     OpenUsageCall(String),
     OpenImportExport {

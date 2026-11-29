@@ -53,16 +53,47 @@ pub(super) fn render_form_mode(
         fields = fields
             .child(field_block(
                 crate::ui::tr(cx).settings().mcp_sheet_render_endpoint_url(),
-                text_input(&sheet.url_input),
+                h_row()
+                    .gap(px(6.0))
+                    .child(div().flex_1().min_w_0().child(text_input(&sheet.url_input)))
+                    .child(crate::views::global_ref_picker::global_ref_insert_popover(
+                        "mcp-url-glob",
+                        sheet.url_input.clone(),
+                        false,
+                        cx,
+                    )),
                 p,
             ))
             .child(field_block(
                 crate::ui::tr(cx)
                     .settings()
                     .mcp_sheet_render_headers_name_value_per_line(),
-                div()
-                    .h(px(88.0))
-                    .child(multiline_input(&sheet.headers_input)),
+                v_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .h(px(88.0))
+                            .child(multiline_input(&sheet.headers_input)),
+                    )
+                    .child(
+                        h_row()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(to_hsla(p.muted))
+                                    .child(crate::ui::tr(cx).settings().mcp_global_ref_hint()),
+                            )
+                            .child(
+                                crate::views::global_ref_picker::global_ref_insert_textarea_popover(
+                                    "mcp-hdr-glob",
+                                    sheet.headers_input.clone(),
+                                    true,
+                                    cx,
+                                ),
+                            ),
+                    ),
                 p,
             ));
     } else {
@@ -99,7 +130,28 @@ pub(super) fn render_form_mode(
                 crate::ui::tr(cx)
                     .settings()
                     .mcp_sheet_render_environment_key_value_per_line(),
-                div().h(px(80.0)).child(multiline_input(&sheet.env_input)),
+                v_col()
+                    .gap(px(4.0))
+                    .child(div().h(px(80.0)).child(multiline_input(&sheet.env_input)))
+                    .child(
+                        h_row()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(to_hsla(p.muted))
+                                    .child(crate::ui::tr(cx).settings().mcp_global_ref_hint()),
+                            )
+                            .child(
+                                crate::views::global_ref_picker::global_ref_insert_textarea_popover(
+                                    "mcp-env-glob",
+                                    sheet.env_input.clone(),
+                                    false,
+                                    cx,
+                                ),
+                            ),
+                    ),
                 p,
             ));
     }

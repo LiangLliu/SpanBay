@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 use super::McpTransportConfig;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::{SecretHint, SecretRef, SecretStore, resolve_placeholders};
+use spanbay_model::variables::{
+    VariableScopes, contains_global_ref, extract_global_refs, resolve_global_template,
+};
 
 /// Names the secret of one environment/header entry of a server.
 type SecretRefFn = fn(&str, &str) -> SecretRef;
@@ -59,22 +62,45 @@ impl SecretStore for McpSecrets<'_> {
     }
 }
 
-/// `config` with every `{{secret:KEY}}` placeholder in environment values, header values, arguments
-/// and the URL replaced by the stored value. Only `mcp.*` secrets resolve.
-///
-/// # Errors
-/// [`AppError::Validation`] naming the secret reference (never a value) when a placeholder has no
-/// stored secret or names a secret outside `mcp.*`; [`AppError::Database`] when the store cannot be
-/// read.
+/// `config` with every `{{secret:KEY}}` placeholder replaced by its stored `mcp.*` secret.
+/// Calls [`resolve_transport_with_globals`] without global variable expansion.
 pub fn resolve_transport(
     store: &dyn SecretStore,
     config: &McpTransportConfig,
 ) -> Result<McpTransportConfig, AppError> {
+    resolve_transport_with_globals(store, config, None)
+}
+
+/// `config` with every `{{secret:mcp.*}}` placeholder resolved from `store` and every explicit
+/// `{{global.KEY}}` reference resolved from `global_scopes` (Active Global Profile -> Global
+/// Vault). Workspace secrets and non-`mcp.*` vault entries are never accessible here.
+///
+/// # Errors
+/// [`AppError::Validation`] naming the secret reference or unresolved global variable (never a
+/// secret value); [`AppError::Database`] when the store cannot be read.
+pub fn resolve_transport_with_globals(
+    store: &dyn SecretStore,
+    config: &McpTransportConfig,
+    global_scopes: Option<&VariableScopes>,
+) -> Result<McpTransportConfig, AppError> {
     let store = &McpSecrets(store);
+    let resolve_str = |raw: &str| -> Result<String, AppError> {
+        let after_secrets = resolve_placeholders(store, raw)?;
+        if let Some(scopes) = global_scopes
+            && contains_global_ref(&after_secrets)
+        {
+            return resolve_global_template(&after_secrets, scopes).map_err(|error| {
+                AppError::validation(format!(
+                    "MCP configuration references an unresolved global variable ({error})"
+                ))
+            });
+        }
+        Ok(after_secrets)
+    };
     let resolve_all = |values: &BTreeMap<String, String>| {
         values
             .iter()
-            .map(|(name, value)| Ok((name.clone(), resolve_placeholders(store, value)?)))
+            .map(|(name, value)| Ok((name.clone(), resolve_str(value)?)))
             .collect::<Result<BTreeMap<_, _>, AppError>>()
     };
     Ok(match config {
@@ -88,17 +114,48 @@ pub fn resolve_transport(
             command: command.clone(),
             args: args
                 .iter()
-                .map(|arg| resolve_placeholders(store, arg))
+                .map(|arg| resolve_str(arg))
                 .collect::<Result<_, _>>()?,
             env: resolve_all(env)?,
             env_allow: env_allow.clone(),
             cwd: cwd.clone(),
         },
         McpTransportConfig::Http { url, headers } => McpTransportConfig::Http {
-            url: resolve_placeholders(store, url)?,
+            url: resolve_str(url)?,
             headers: resolve_all(headers)?,
         },
     })
+}
+
+/// Lists every distinct `KEY` referenced as `{{global.KEY}}` anywhere in `config` (`args`, `env`,
+/// `url`, or `headers`), in first-seen order.
+#[must_use]
+pub fn mcp_transport_global_refs(config: &McpTransportConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut scan = |text: &str| {
+        for key in extract_global_refs(text) {
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+    };
+    match config {
+        McpTransportConfig::Stdio { args, env, .. } => {
+            for arg in args {
+                scan(arg);
+            }
+            for val in env.values() {
+                scan(val);
+            }
+        }
+        McpTransportConfig::Http { url, headers } => {
+            scan(url);
+            for val in headers.values() {
+                scan(val);
+            }
+        }
+    }
+    out
 }
 
 /// A short stable fingerprint (16 hex digits of a SHA-256) of a stored configuration, for
@@ -136,6 +193,12 @@ pub fn externalize_transport(
         let reference = secret_ref(server_id, name);
         let placeholder = reference.placeholder();
         if *value == placeholder {
+            continue;
+        }
+        if contains_global_ref(value) {
+            // Keep explicit `{{global.KEY}}` references in the stored transport so they never
+            // duplicate global secrets and remain covered by `config_fingerprint` (`NeedsReview`).
+            store.delete(reference.as_str())?;
             continue;
         }
         if value.is_empty() {

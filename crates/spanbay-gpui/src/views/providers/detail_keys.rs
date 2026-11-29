@@ -164,7 +164,13 @@ pub fn render_keys_card(
                                 .flex_1()
                                 .min_w_0()
                                 .child(text_input(&view.new_key_secret_input)),
-                        ),
+                        )
+                        .child(crate::views::global_ref_picker::global_ref_insert_popover(
+                            "prov-key-glob",
+                            view.new_key_secret_input.clone(),
+                            true,
+                            cx,
+                        )),
                 )
                 .child(
                     h_row()
@@ -302,6 +308,22 @@ pub fn render_keys_card(
                                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                                     .text_color(to_hsla(p.ink))
                                                     .child(SharedString::from(key.name.clone())),
+                                            )
+                                            .children(
+                                                key.global_secret_ref
+                                                    .as_ref()
+                                                    .filter(|r| !r.is_empty())
+                                                    .map(|r| {
+                                                        badge(
+                                                            SharedString::from(
+                                                                crate::ui::tr(cx)
+                                                                    .providers()
+                                                                    .prov_global_ref_badge(r),
+                                                            ),
+                                                            Tone::Accent,
+                                                            cx,
+                                                        )
+                                                    }),
                                             )
                                             .child(badge(
                                                 SharedString::from(if key.secret_hint.is_empty() {

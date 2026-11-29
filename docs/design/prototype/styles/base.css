@@ -128,6 +128,18 @@ ul, ol { list-style: none; }
 .tb-status-dot.dot-ok { background: var(--ok); }
 .tb-status-dot.dot-accent { background: var(--accent); }
 .tb-status-dot.dot-idle { background: var(--ink-4); }
+.tb-pill-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent-ink);
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; max-width: 168px;
+  transition: background 100ms, border-color 100ms;
+}
+.tb-pill-btn:hover { background: var(--bg-hover); border-color: var(--accent); }
+.tb-pill-btn .tb-pill-label { overflow: hidden; text-overflow: ellipsis; }
+.tb-pill-btn.neutral {
+  background: var(--bg-surface); border-color: var(--border-control); color: var(--ink-2);
+}
 .tb-toggle-btn .icon-expand { display: none; }
 .app-window.rail .tb-toggle-btn .icon-collapse { display: none; }
 .app-window.rail .tb-toggle-btn .icon-expand { display: block; }

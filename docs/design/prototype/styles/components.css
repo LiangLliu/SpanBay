@@ -78,6 +78,35 @@
 .dot-run { background: transparent; border: 1.5px solid var(--accent-mark); border-right-color: transparent; animation: spin 0.85s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* Environment / Global Profile Color Tags */
+.ec-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+.ec-slate { background: var(--ink-3); }
+.ec-green { background: var(--ok); }
+.ec-blue { background: var(--accent); }
+.ec-amber { background: var(--warn); }
+.ec-red { background: var(--bad); }
+.ec-purple { background: #8b5cf6; }
+.ec-teal { background: #0d9488; }
+.ec-picker { display: inline-flex; align-items: center; gap: 5px; }
+.ec-swatch {
+  width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center;
+  border: 1px solid transparent; transition: border-color 100ms, transform 100ms;
+}
+.ec-swatch:hover { border-color: var(--border-control); transform: scale(1.06); }
+.ec-swatch.active { border-color: var(--ink-1); }
+.ec-swatch .ec-dot { width: 10px; height: 10px; }
+.dirty-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; display: inline-block; }
+.list-row.sub-indent { padding-left: 20px; padding-top: 5px; padding-bottom: 5px; font-size: var(--fs-xs); }
+.dotenv-area {
+  width: 100%; min-height: 170px; padding: 10px 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-control); background: var(--bg-sunken);
+  color: var(--ink-1); font-family: var(--font-mono); font-size: 12px; line-height: 1.6;
+  resize: vertical; outline: none;
+}
+.dotenv-area:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.inline-edit-cell { cursor: text; }
+.inline-edit-cell:hover { background: var(--bg-hover); }
+
 .tag {
   display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 7px;
   border-radius: var(--r-xs); font-size: 11px; font-weight: 500; white-space: nowrap;

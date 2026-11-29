@@ -100,6 +100,7 @@ pub(super) fn set_variable(
         id: String::new(),
         key: key.to_owned(),
         value: Some(value.to_owned()),
+        local_value: None,
         is_secret: secret,
         enabled: true,
         note: String::new(),

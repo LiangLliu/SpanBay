@@ -30,6 +30,7 @@ fn row_of(
         id: Some(dto.id.clone()),
         key: key.into(),
         value: value.map(Into::into),
+        local_value: dto.local_value.clone(),
         is_secret: dto.is_secret,
         enabled: dto.enabled,
         note: dto.note.clone(),

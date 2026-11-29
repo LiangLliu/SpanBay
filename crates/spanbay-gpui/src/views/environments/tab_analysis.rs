@@ -56,8 +56,12 @@ pub fn render_resolved_tab(
     } else {
         for r in &view.resolved_vars {
             let tone = match r.source {
-                VariableResolutionSource::Environment => Tone::Accent,
-                VariableResolutionSource::Global => Tone::Neutral,
+                VariableResolutionSource::Environment | VariableResolutionSource::GlobalProfile => {
+                    Tone::Accent
+                }
+                VariableResolutionSource::Global | VariableResolutionSource::AppGlobal => {
+                    Tone::Neutral
+                }
                 VariableResolutionSource::Unresolved => Tone::Danger,
                 _ => Tone::Success,
             };
@@ -525,6 +529,33 @@ pub fn render_protection_tab(
             ),
     );
 
+    let env_net_card = card(cx)
+        .p(px(14.0))
+        .gap(px(8.0))
+        .child(section_header(ev.global_network_section(), None, cx))
+        .child(setting_row(
+            ev.global_color_label(),
+            None,
+            None,
+            super::global_context::render_color_picker(
+                "env-prot-color",
+                view.env_draft_color,
+                cx,
+                |this, color| {
+                    this.env_draft_color = color;
+                    this.env_dirty = true;
+                },
+            ),
+            cx,
+        ))
+        .child(setting_row(
+            ev.global_env_proxy_label(),
+            None,
+            Some(SharedString::from(ev.global_env_proxy_hint())),
+            div().w(px(280.0)).child(text_input(&view.env_proxy_input)),
+            cx,
+        ));
+
     div()
         .id("env-prot-scroll")
         .size_full()
@@ -534,6 +565,7 @@ pub fn render_protection_tab(
                 .w_full()
                 .p(px(16.0))
                 .gap(px(14.0))
+                .child(env_net_card)
                 .child(guard_card)
                 .child(hosts_card),
         )

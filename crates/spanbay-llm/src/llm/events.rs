@@ -102,6 +102,14 @@ pub enum LlmEvent {
         /// Who wrote: `ui`, `oauth` or `sync`.
         source: String,
     },
+    /// App-global profiles or Global Vault variables changed (including active profile switch).
+    GlobalContextChanged {
+        /// Currently active global profile id, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_profile_id: Option<String>,
+        /// Who wrote: `ui` or `sync`.
+        source: String,
+    },
     /// Events before `first_seq` were evicted from the replay ring: sent first to a resubscriber
     /// whose `from_seq` is older, ahead of the replay; reload persisted state.
     Gap {

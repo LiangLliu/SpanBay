@@ -78,7 +78,7 @@ impl LlmRuntime {
             .ok()
             .and_then(|parsed| parsed.host_str().map(str::to_owned))
             .unwrap_or_default();
-        let network = &self.settings().network;
+        let network = self.effective_network();
         matches!(
             route(provider_proxy, &network.proxy_url, &network.no_proxy, &host),
             ProxyRoute::Proxy(_)
@@ -109,8 +109,8 @@ impl LlmRuntime {
                 "refusing to connect to a link-local, cloud metadata or reserved address",
             ));
         }
-        let settings = self.settings();
-        let ca_bundle = settings.network.ca_bundle_path.trim();
+        let network = self.effective_network();
+        let ca_bundle = network.ca_bundle_path.trim();
         let mut clients = self
             .http_clients
             .lock()
@@ -118,7 +118,6 @@ impl LlmRuntime {
         if clients.ca_bundle != ca_bundle {
             *clients = SharedClients::build(&self.conn_ledger, ca_bundle)?;
         }
-        let network = &settings.network;
         let proxy = match route(provider_proxy, &network.proxy_url, &network.no_proxy, host) {
             ProxyRoute::Direct => return Ok(clients.direct.clone()),
             ProxyRoute::System => return Ok(clients.system.clone()),

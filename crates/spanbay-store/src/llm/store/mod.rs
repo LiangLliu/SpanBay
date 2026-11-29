@@ -130,7 +130,8 @@ pub use provider_secrets::{
 pub use provider_state::overwrite_provider_base_url_for_test;
 pub use provider_state::{set_gateway_family, set_provider_sniff};
 pub use providers::{
-    delete_provider, get_provider, list_providers, save_provider, save_provider_with,
+    delete_provider, forget_provider_old_host, get_provider, list_providers,
+    resolve_provider_for_runtime, resolve_provider_with_scopes, save_provider, save_provider_with,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use routing::save_legacy_name;

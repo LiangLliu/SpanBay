@@ -21,9 +21,9 @@ use crate::views::{
 /// Owns lazily-mounted GPUI entities for all 11 navigation destinations.
 #[derive(Default)]
 pub struct ModuleHost {
-    pub(super) requests: Option<Entity<RequestsView>>,
+    pub(crate) requests: Option<Entity<RequestsView>>,
     pub(super) mock: Option<Entity<MockView>>,
-    pub(super) flows: Option<Entity<FlowsView>>,
+    pub(crate) flows: Option<Entity<FlowsView>>,
     pub(super) history: Option<Entity<HistoryView>>,
     pub(crate) environments: Option<Entity<EnvironmentsView>>,
     pub(super) chat: Option<Entity<ChatView>>,

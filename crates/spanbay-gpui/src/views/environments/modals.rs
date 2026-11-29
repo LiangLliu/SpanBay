@@ -14,7 +14,11 @@ use crate::ui::{
 use super::modals_resources::{
     render_add_cert_modal, render_add_cookie_modal, render_delete_cert_modal,
 };
-use super::state::{EnvModal, EnvironmentsView};
+use super::state::{EnvModal, EnvironmentsView, VarEditTarget};
+use super::unsaved_guard::{
+    render_create_profile_modal, render_delete_profile_modal, render_host_change_confirm_modal,
+    render_unsaved_guard_modal,
+};
 
 pub fn render_modal(
     view: &EnvironmentsView,
@@ -295,15 +299,21 @@ pub fn render_modal(
             )
         }
         EnvModal::EditVar {
-            is_global,
+            target,
             index,
             is_secret,
         } => {
-            let body = v_col()
+            let supports_local = !is_secret
+                && matches!(
+                    target,
+                    VarEditTarget::WorkspaceEnv | VarEditTarget::WorkspaceGlobals
+                );
+            let ev = crate::ui::Tr(view.lang).environments();
+            let mut body_col = v_col()
                 .w_full()
                 .gap(px(10.0))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang).environments().modals_key(),
+                    ev.modals_key(),
                     None,
                     None,
                     div().w(px(280.0)).child(text_input(&view.edit_var_key)),
@@ -311,34 +321,40 @@ pub fn render_modal(
                 ))
                 .child(setting_row(
                     if is_secret {
-                        crate::ui::Tr(view.lang)
-                            .environments()
-                            .modals_new_secret_blank_keeps_stored()
+                        ev.modals_new_secret_blank_keeps_stored()
                     } else {
-                        crate::ui::Tr(view.lang).environments().modals_value()
+                        ev.modals_value()
                     },
                     None,
                     None,
                     div().w(px(280.0)).child(text_input(&view.edit_var_val)),
                     cx,
-                ))
+                ));
+            if supports_local {
+                body_col = body_col.child(setting_row(
+                    ev.vars_local_override(),
+                    None,
+                    Some(SharedString::from(ev.vars_local_override_hint())),
+                    div().w(px(280.0)).child(text_input(&view.edit_var_local)),
+                    cx,
+                ));
+            }
+            let body = body_col
                 .child(setting_row(
-                    crate::ui::Tr(view.lang).environments().modals_note(),
+                    ev.modals_note(),
                     None,
                     None,
                     div().w(px(280.0)).child(text_input(&view.edit_var_note)),
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang)
-                        .environments()
-                        .modals_secret_variable(),
+                    ev.modals_secret_variable(),
                     None,
                     None,
                     toggle_switch("env-ed-sec", is_secret).on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.active_modal = Some(EnvModal::EditVar {
-                                is_global,
+                                target,
                                 index,
                                 is_secret: !is_secret,
                             });
@@ -358,52 +374,42 @@ pub fn render_modal(
                         })),
                 )
                 .child(
-                    btn_primary(
-                        "env-ed-apply",
-                        crate::ui::Tr(view.lang).environments().modals_apply(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let key = this.edit_var_key.read(cx).value().trim().to_owned();
-                        let val = this.edit_var_val.read(cx).value().to_string();
-                        let note = this.edit_var_note.read(cx).value().trim().to_owned();
-                        if key.is_empty() {
-                            return;
-                        }
-                        let list = if is_global {
-                            &mut this.globals_draft
-                        } else {
-                            &mut this.env_draft_vars
-                        };
-                        if let Some(row) = list.get_mut(index) {
-                            row.key = key;
-                            row.note = note;
-                            row.is_secret = is_secret;
-                            if is_secret {
-                                if !val.is_empty() {
+                    btn_primary("env-ed-apply", ev.modals_apply()).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let key = this.edit_var_key.read(cx).value().trim().to_owned();
+                            let val = this.edit_var_val.read(cx).value().to_string();
+                            let local_raw = this.edit_var_local.read(cx).value().to_string();
+                            let note = this.edit_var_note.read(cx).value().trim().to_owned();
+                            if key.is_empty() {
+                                return;
+                            }
+                            if let Some(row) = this.vars_for_mut(target).get_mut(index) {
+                                row.key = key;
+                                row.note = note;
+                                row.is_secret = is_secret;
+                                if is_secret {
+                                    if !val.is_empty() {
+                                        row.value = Some(val);
+                                        row.has_secret = true;
+                                    }
+                                    row.local_value = None;
+                                } else {
                                     row.value = Some(val);
-                                    row.has_secret = true;
+                                    row.local_value = (!local_raw.is_empty()).then_some(local_raw);
+                                    row.has_secret = false;
+                                    row.secret_hint = None;
                                 }
-                            } else {
-                                row.value = Some(val);
-                                row.has_secret = false;
-                                row.secret_hint = None;
+                                this.mark_target_dirty(target);
                             }
-                            if is_global {
-                                this.globals_dirty = true;
-                            } else {
-                                this.env_dirty = true;
-                            }
-                        }
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                            this.active_modal = None;
+                            cx.notify();
+                        },
+                    )),
                 )
                 .into_any_element();
             modal_dialog(
                 "env-edit-var-modal",
-                crate::ui::Tr(view.lang)
-                    .environments()
-                    .modals_edit_variable(),
+                ev.modals_edit_variable(),
                 500.0,
                 body,
                 footer,
@@ -411,6 +417,16 @@ pub fn render_modal(
                 cx,
                 on_close,
             )
+        }
+        EnvModal::CreateProfile => render_create_profile_modal(view, window, cx, on_close),
+        EnvModal::DeleteProfile { id, name } => {
+            render_delete_profile_modal(view, id, name, window, cx, on_close)
+        }
+        EnvModal::ConfirmGlobalHostChange { for_profile } => {
+            render_host_change_confirm_modal(view, for_profile, window, cx, on_close)
+        }
+        EnvModal::UnsavedGuard { target_label, next } => {
+            render_unsaved_guard_modal(view, target_label, next, window, cx, on_close)
         }
         EnvModal::AddCookie { secure, http_only } => {
             render_add_cookie_modal(view, secure, http_only, window, cx, on_close)

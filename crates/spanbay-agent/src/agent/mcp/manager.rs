@@ -74,6 +74,10 @@ pub struct McpManager {
     statuses: Mutex<HashMap<String, McpServerStatus>>,
     /// Servers the user trusts: their own read-only hints count (see [`Self::tool_counts`]).
     trusted: Mutex<HashSet<String>>,
+    /// Running servers whose referenced `{{global.KEY}}` values changed since connect.
+    stale_globals: Mutex<HashSet<String>>,
+    /// Effective outbound network config for HTTP MCP servers (Global Profile + Settings).
+    network: std::sync::RwLock<Option<spanbay_model::settings::NetworkSettings>>,
     hub: EventHub<McpStreamEvent>,
     /// The newest log lines per server id.
     logs: Arc<Mutex<HashMap<String, VecDeque<String>>>>,
@@ -120,9 +124,38 @@ impl McpManager {
             tools: Mutex::default(),
             statuses: Mutex::default(),
             trusted: Mutex::default(),
+            stale_globals: Mutex::default(),
+            network: std::sync::RwLock::new(None),
             hub: EventHub::new(MAX_WATCHERS, STATUS_RING),
             logs: Arc::default(),
         }
+    }
+
+    /// Updates the effective outbound network configuration applied to HTTP MCP servers.
+    pub fn set_network(&self, network: spanbay_model::settings::NetworkSettings) {
+        *self
+            .network
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(network);
+    }
+
+    /// Marks currently running servers in `server_ids` as needing a restart because a referenced
+    /// `{{global.KEY}}` variable or global network profile changed, without killing in-flight tool
+    /// calls.
+    pub fn mark_stale_if_running(&self, server_ids: &[String]) {
+        let mut stale = lock(&self.stale_globals);
+        for id in server_ids {
+            if self.alive(id) {
+                stale.insert(id.clone());
+            }
+        }
+    }
+
+    /// Whether `server_id` is running with stale global variable/network values and should be
+    /// restarted to apply the update.
+    #[must_use]
+    pub fn needs_restart(&self, server_id: &str) -> bool {
+        self.alive(server_id) && lock(&self.stale_globals).contains(server_id)
     }
 
     /// The directory a stdio server of `server_id` runs in: the config's `cwd` when the user
@@ -184,18 +217,30 @@ impl McpManager {
         }
         self.publish(server_id, McpServerStatus::Starting);
         let log = self.log_sink(server_id, config);
-        let fresh =
-            match McpConnection::connect_logged(config, key.cwd.as_deref(), proxy, timeout, log)
-                .await
-            {
-                Ok(connection) => Arc::new(connection),
-                Err(error) => {
-                    self.record_failure(server_id, config, error.clone());
-                    return Err(error);
-                }
-            };
+        let network = self
+            .network
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let fresh = match McpConnection::connect_with_network(
+            config,
+            key.cwd.as_deref(),
+            proxy,
+            network.as_ref(),
+            timeout,
+            log,
+        )
+        .await
+        {
+            Ok(connection) => Arc::new(connection),
+            Err(error) => {
+                self.record_failure(server_id, config, error.clone());
+                return Err(error);
+            }
+        };
         lock(&self.failures).remove(server_id);
         lock(&self.tools).remove(server_id);
+        lock(&self.stale_globals).remove(server_id);
         let (kept, displaced) = {
             let mut connections = lock(&self.connections);
             match connections.get(&key) {
@@ -490,6 +535,7 @@ impl McpManager {
     pub fn disconnect(&self, server_id: &str) {
         lock(&self.failures).remove(server_id);
         lock(&self.tools).remove(server_id);
+        lock(&self.stale_globals).remove(server_id);
         let removed: Vec<_> = {
             let mut connections = lock(&self.connections);
             let keys: Vec<Key> = connections

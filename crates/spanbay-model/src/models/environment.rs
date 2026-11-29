@@ -5,12 +5,88 @@ use crate::validation::{WorkspaceError, validate_name, validate_variable_key};
 
 use super::{EnvironmentId, HttpMethod, KeyValue, WorkspaceId};
 
+/// Visual color tag for an environment or global profile (shown as a small pill dot).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvColor {
+    #[default]
+    Default,
+    Green,
+    Blue,
+    Amber,
+    Red,
+    Purple,
+    Teal,
+    Slate,
+}
+
+impl EnvColor {
+    /// Every selectable color tag in picker order.
+    pub const ALL: [Self; 8] = [
+        Self::Default,
+        Self::Green,
+        Self::Blue,
+        Self::Amber,
+        Self::Red,
+        Self::Purple,
+        Self::Teal,
+        Self::Slate,
+    ];
+
+    /// Whether this is the default (uncolored) state.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::Default)
+    }
+
+    /// Compact stored string for SQLite (`""` for default).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Amber => "amber",
+            Self::Red => "red",
+            Self::Purple => "purple",
+            Self::Teal => "teal",
+            Self::Slate => "slate",
+        }
+    }
+
+    /// Parses a stored color string, defaulting unknown/blank values to `Default`.
+    #[must_use]
+    pub fn from_stored(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "green" => Self::Green,
+            "blue" => Self::Blue,
+            "amber" => Self::Amber,
+            "red" => Self::Red,
+            "purple" => Self::Purple,
+            "teal" => Self::Teal,
+            "slate" => Self::Slate,
+            _ => Self::Default,
+        }
+    }
+}
+
 /// A named set of variables used to interpolate requests in a workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Environment {
     pub id: EnvironmentId,
     pub workspace_id: WorkspaceId,
     pub name: String,
+    /// Optional visual color tag shown in environment switchers and workspace bars.
+    #[serde(default, skip_serializing_if = "EnvColor::is_default")]
+    pub color: EnvColor,
+    /// Optional environment-level HTTP proxy (`http(s)://`, `socks5(h)://`, or `"direct"`).
+    /// Empty inherits the active Global Profile / Settings network proxy.
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        serialize_with = "spanbay_base::proxy_url::serialize_masked"
+    )]
+    pub proxy_url: String,
     pub variables: Vec<EnvironmentVariable>,
     /// Production guard: sending into this environment needs an explicit confirmation.
     #[serde(default)]
@@ -42,12 +118,26 @@ impl Environment {
             id: EnvironmentId::new(id)?,
             workspace_id: WorkspaceId::new(workspace_id)?,
             name: validate_name("environment", name.as_ref())?,
+            color: EnvColor::Default,
+            proxy_url: String::new(),
             variables: Vec::new(),
             confirm_before_send: false,
             confirm_safe_methods: false,
             declared_hosts: Vec::new(),
             guard_changed_at: None,
         })
+    }
+
+    /// Returns a copy with all per-machine `local_value` overrides stripped (for sync/export).
+    #[must_use]
+    pub fn without_local_overrides(&self) -> Self {
+        let mut copy = self.clone();
+        copy.variables = copy
+            .variables
+            .iter()
+            .map(EnvironmentVariable::without_local_override)
+            .collect();
+        copy
     }
 
     /// Whether sending a `method` request into this environment needs a confirmation: the guard
@@ -63,8 +153,9 @@ impl Environment {
     }
 }
 
-/// A variable of an environment, of globals or of a collection. A secret variable is a masked
-/// one: its value is kept in the secret store and never leaves the core in a shell-facing DTO.
+/// A variable of an environment, of globals, of a global profile, or of a collection. A secret
+/// variable is a masked one: its value is kept in the secret store and never leaves the core in a
+/// shell-facing DTO.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvironmentVariable {
     /// Stable identity of the variable (`var_…`), so a rename keeps its secret. Empty
@@ -73,6 +164,10 @@ pub struct EnvironmentVariable {
     pub id: String,
     pub key: String,
     pub value: Option<String>,
+    /// Optional per-machine override value for plain variables (stored only in local SQLite,
+    /// never exported or synced to a shared folder).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_value: Option<String>,
     pub is_secret: bool,
     pub enabled: bool,
     /// Free-text note shown next to the variable; sync files without it load.
@@ -87,6 +182,7 @@ impl EnvironmentVariable {
             id: String::new(),
             key: validate_variable_key(key.as_ref())?,
             value: Some(value.into()),
+            local_value: None,
             is_secret: false,
             enabled: true,
             note: String::new(),
@@ -99,10 +195,37 @@ impl EnvironmentVariable {
             id: String::new(),
             key: validate_variable_key(key.as_ref())?,
             value: Some(value.into()),
+            local_value: None,
             is_secret: true,
             enabled: true,
             note: String::new(),
         })
+    }
+
+    /// Returns the effective value used during template interpolation: for plain variables,
+    /// `local_value` overrides `value` when set; secrets always read `value`.
+    #[must_use]
+    pub fn effective_value(&self) -> Option<&str> {
+        if !self.is_secret
+            && let Some(local) = self.local_value.as_deref()
+        {
+            return Some(local);
+        }
+        self.value.as_deref()
+    }
+
+    /// Whether a plain variable currently has a local-only override active.
+    #[must_use]
+    pub fn has_local_override(&self) -> bool {
+        !self.is_secret && self.local_value.is_some()
+    }
+
+    /// Returns a copy with `local_value` cleared (used when exporting or syncing).
+    #[must_use]
+    pub fn without_local_override(&self) -> Self {
+        let mut copy = self.clone();
+        copy.local_value = None;
+        copy
     }
 
     /// Whether the variable defines its key without a value to send: a secret whose value is
@@ -112,7 +235,7 @@ impl EnvironmentVariable {
     /// resolver, the unresolved scan and the Resolved view all apply this one rule.
     #[must_use]
     pub fn needs_value(&self) -> bool {
-        match self.value.as_deref() {
+        match self.effective_value() {
             None => true,
             Some(value) => self.is_secret && value.is_empty(),
         }
@@ -130,6 +253,8 @@ pub enum VariableResolutionSource {
     Environment,
     Collection,
     Global,
+    GlobalProfile,
+    AppGlobal,
     BuiltIn,
     #[default]
     Unresolved,

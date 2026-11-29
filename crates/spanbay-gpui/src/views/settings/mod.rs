@@ -96,6 +96,13 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
+    /// Refreshes the mounted Agent / MCP settings view after a global context or profile change.
+    pub fn refresh_agent_mcp(&mut self, cx: &mut Context<Self>) {
+        if let Some(av) = &self.agent_view {
+            av.update(cx, |a, cx| a.reload_all(cx));
+        }
+    }
+
     pub fn new(
         initial_section: SettingsSection,
         theme_prefs: ThemePreferences,

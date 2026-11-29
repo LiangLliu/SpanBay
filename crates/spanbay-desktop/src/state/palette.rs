@@ -278,6 +278,38 @@ impl PaletteEngine {
         // Canonical deep-links for workspace tools previously duplicated inside UtilityPanel.
         let zh_sh = tr(Language::ZhCn).shell();
         let en_sh = tr(Language::En).shell();
+        let zh_env = tr(Language::ZhCn).environments();
+        let en_env = tr(Language::En).environments();
+        items.push(PaletteItem {
+            id: "deep:global-profiles".into(),
+            category: PaletteCategory::Utility,
+            title: tr(lang).environments().sidebar_global_profiles().into(),
+            subtitle: Some(sh.palette_deep_global_profiles_sub().into()),
+            badge_label: None,
+            keywords: format!(
+                "{} {} global profile proxy network",
+                zh_env.sidebar_global_profiles(),
+                en_env.sidebar_global_profiles()
+            ),
+            shortcut: None,
+            action: PaletteAction::OpenEnvironmentResource(
+                EnvironmentResourceTarget::GlobalProfiles,
+            ),
+        });
+        items.push(PaletteItem {
+            id: "deep:global-vault".into(),
+            category: PaletteCategory::Utility,
+            title: tr(lang).environments().sidebar_global_vault().into(),
+            subtitle: Some(sh.palette_deep_global_vault_sub().into()),
+            badge_label: None,
+            keywords: format!(
+                "{} {} global vault secret variable",
+                zh_env.sidebar_global_vault(),
+                en_env.sidebar_global_vault()
+            ),
+            shortcut: None,
+            action: PaletteAction::OpenEnvironmentResource(EnvironmentResourceTarget::GlobalVault),
+        });
         items.push(PaletteItem {
             id: "deep:cookies".into(),
             category: PaletteCategory::Utility,

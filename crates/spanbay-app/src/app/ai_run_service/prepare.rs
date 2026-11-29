@@ -301,7 +301,7 @@ pub(super) async fn make_spec(
                 .origin()
                 .ascii_serialization();
             let http =
-                ReqwestSafeHttp::for_network(&state.settings().network, &origin, &call.proxy)?;
+                ReqwestSafeHttp::for_network(&state.effective_llm_network(), &origin, &call.proxy)?;
             (
                 Destination::Custom {
                     url: url.clone(),

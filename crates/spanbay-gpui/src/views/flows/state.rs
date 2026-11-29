@@ -130,6 +130,8 @@ pub struct FlowsView {
     pub dirty: bool,
     pub selected_step_id: Option<String>,
     pub selected_env_id: Option<String>,
+    pub workspace_active_env_id: Option<String>,
+    pub env_pinned: bool,
 
     // Unified ProcessView state
     pub view_mode: FlowViewMode,

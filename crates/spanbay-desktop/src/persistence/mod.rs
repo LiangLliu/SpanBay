@@ -30,6 +30,8 @@ pub struct UiLocalState {
     pub sidebar_width: f32,
     pub active_workspace_id: Option<String>,
     pub active_environment_id: Option<String>,
+    /// Per-workspace remembered active environment id (`workspace_id -> environment_id`).
+    pub active_environment_by_workspace: BTreeMap<String, String>,
     pub pane_widths: BTreeMap<String, f32>,
     /// Command palette frecency map: `item_id -> (use_count, last_used_ms)`.
     pub palette_frecency: BTreeMap<String, (u32, i64)>,
@@ -50,6 +52,7 @@ impl Default for UiLocalState {
             sidebar_width: 224.0,
             active_workspace_id: None,
             active_environment_id: None,
+            active_environment_by_workspace: BTreeMap::new(),
             pane_widths: BTreeMap::new(),
             palette_frecency: BTreeMap::new(),
             open_request_tab_ids: Vec::new(),
@@ -59,6 +62,38 @@ impl Default for UiLocalState {
 }
 
 impl UiLocalState {
+    /// Returns the remembered active environment id for `workspace_id`, falling back to the
+    /// legacy single `active_environment_id` slot when `workspace_id` matches `active_workspace_id`.
+    #[must_use]
+    pub fn active_environment_for(&self, workspace_id: &str) -> Option<String> {
+        if let Some(id) = self.active_environment_by_workspace.get(workspace_id) {
+            return Some(id.clone());
+        }
+        if self.active_workspace_id.as_deref() == Some(workspace_id) {
+            return self.active_environment_id.clone();
+        }
+        None
+    }
+
+    /// Remembers `env_id` for `workspace_id` (passing `None` clears the active environment).
+    pub fn set_active_environment_for(&mut self, workspace_id: &str, env_id: Option<String>) {
+        match env_id {
+            Some(id) if !id.trim().is_empty() => {
+                self.active_environment_by_workspace
+                    .insert(workspace_id.to_owned(), id.clone());
+                if self.active_workspace_id.as_deref() == Some(workspace_id) {
+                    self.active_environment_id = Some(id);
+                }
+            }
+            _ => {
+                self.active_environment_by_workspace.remove(workspace_id);
+                if self.active_workspace_id.as_deref() == Some(workspace_id) {
+                    self.active_environment_id = None;
+                }
+            }
+        }
+    }
+
     /// Returns the consolidated local visual theme preferences.
     #[must_use]
     pub const fn theme_prefs(&self) -> ThemePreferences {
@@ -173,17 +208,33 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let ui_path = dir.join("ui_state.json");
-        let ui = UiLocalState {
+        let mut ui = UiLocalState {
             palette: PaletteId::Nord,
             accent: AccentChoice::Custom(0xE11D48),
             syntax_theme: SyntaxThemeId::RosePine,
             active_module: NavModule::Chat,
             sidebar_collapsed: true,
+            active_workspace_id: Some("ws_a".into()),
             ..UiLocalState::default()
         };
+        ui.set_active_environment_for("ws_a", Some("env_prod".into()));
+        ui.set_active_environment_for("ws_b", Some("env_dev".into()));
+        assert_eq!(
+            ui.active_environment_for("ws_a").as_deref(),
+            Some("env_prod")
+        );
+        assert_eq!(
+            ui.active_environment_for("ws_b").as_deref(),
+            Some("env_dev")
+        );
+        assert_eq!(ui.active_environment_id.as_deref(), Some("env_prod"));
         ui.save(&ui_path).unwrap();
         let loaded = UiLocalState::load_or_default(&ui_path);
         assert_eq!(loaded, ui);
+        assert_eq!(
+            loaded.active_environment_for("ws_b").as_deref(),
+            Some("env_dev")
+        );
 
         let draft_path = dir.join("chat_drafts.json");
         let mut drafts = ChatDraftsStore::default();

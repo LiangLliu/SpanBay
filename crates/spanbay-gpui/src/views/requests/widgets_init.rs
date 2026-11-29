@@ -129,8 +129,15 @@ impl RequestsView {
 
         let snippet_editor = mk_ed("bash", "", window, cx);
         let modal_name_input = mk_in(r.ph_modal_name(), window, cx);
+        let var_pop_search = mk_in(r.vars_search_ph(), window, cx);
+        let var_pop_edit_val = mk_in(r.ph_var_val(), window, cx);
 
         let mut subs = Vec::new();
+        subs.push(cx.subscribe(&var_pop_search, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
         subs.push(cx.subscribe(&search_input, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
@@ -208,6 +215,10 @@ impl RequestsView {
             environments: Vec::new(),
             active_env_id: None,
             resolved_vars: Vec::new(),
+            var_pop_tab: 0,
+            var_pop_search,
+            var_pop_edit_key: None,
+            var_pop_edit_val,
             providers: Vec::new(),
             models: Vec::new(),
             collapsed_nodes: HashSet::new(),

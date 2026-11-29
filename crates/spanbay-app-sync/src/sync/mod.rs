@@ -53,6 +53,10 @@ pub(crate) const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncKind {
+    /// App-global shared variables & secrets (Global Vault).
+    AppGlobals,
+    /// An app-global network/runtime profile.
+    GlobalProfile,
     /// A workspace row.
     Workspace,
     /// A collection with its folders and requests.

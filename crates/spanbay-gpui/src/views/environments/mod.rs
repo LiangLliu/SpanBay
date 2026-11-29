@@ -1,16 +1,17 @@
-//! Complete Environments & Workspace Resources module (`NavModule::Environments`).
+//! Complete Environments & Global Context module (`NavModule::Environments`).
 //!
-//! Unifies all four workspace-level configuration resources:
-//! - **Environments**: variable & secret management, direct-to-clipboard secret copy, resolved
-//!   precedence + unresolved `{{var}}` scan, side-by-side environment diff, production guards,
-//!   declared secret host allowlist, duplicate, Postman JSON import/export, and 60s delete undo
-//! - **Globals**: workspace-wide fallback variables with optimistic revision checks
-//! - **Cookies**: searchable cookie jar editor, Secure/HttpOnly/SameSite flags, delete undo,
-//!   clean expired, and Netscape `cookies.txt` / JSON import-export
-//! - **Certificates**: mTLS client certificates and custom CA bundles.
+//! Unifies App-Global context (Global Profiles & Global Vault) alongside workspace resources:
+//! - **Global Profiles**: single-active outbound proxy / NO_PROXY / CA / API-TLS + variable overrides
+//! - **Global Vault**: app-wide `{{global.KEY}}` variables & secrets with static reference counts
+//! - **Workspace Environments**: color tags, env-level proxy override, inline & Bulk `.env` editing,
+//!   machine-local overrides, resolved precedence, diff, guards, and declared hosts
+//! - **Workspace Globals, Cookies, TLS Certificates**.
 
 pub mod actions;
 pub mod actions_resources;
+pub mod bulk_dotenv;
+pub mod global_context;
+pub mod global_panels;
 pub mod modals;
 pub mod modals_resources;
 pub mod sidebar;
@@ -19,14 +20,18 @@ pub mod tab_analysis;
 pub mod tab_certs;
 pub mod tab_cookies;
 pub mod tab_vars;
+pub mod unsaved_guard;
+pub mod var_row;
 
 use std::cell::Cell;
+use std::collections::HashSet;
 
 use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window, div, px,
 };
 use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
 
 use crate::bridge::runtime;
 use crate::ui::{
@@ -37,7 +42,7 @@ use crate::ui::{
 };
 
 pub use state::EnvironmentsView;
-use state::{EnvDetailTab, EnvModal, EnvResourceTab};
+use state::{EnvDetailTab, EnvModal, EnvResourceTab, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -49,6 +54,18 @@ impl EnvironmentsView {
             cx.new(|cx| InputState::new(window, cx).placeholder("e.g. staging / prod"));
         let env_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Environment name"));
+        let env_proxy_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:7890 or direct"));
+        let new_profile_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Office / Direct / Debug"));
+        let profile_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
+        let profile_proxy_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:7890"));
+        let profile_no_proxy_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("localhost, 127.0.0.1, *.local"));
+        let profile_ca_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/corp-ca.pem"));
         let var_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.ph_filter_vars()));
         let new_var_key =
@@ -57,7 +74,19 @@ impl EnvironmentsView {
         let new_var_note = cx.new(|cx| InputState::new(window, cx).placeholder("Note (optional)"));
         let edit_var_key = cx.new(|cx| InputState::new(window, cx).placeholder("Key"));
         let edit_var_val = cx.new(|cx| InputState::new(window, cx).placeholder("Value"));
+        let edit_var_local =
+            cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.vars_local_override_ph()));
         let edit_var_note = cx.new(|cx| InputState::new(window, cx).placeholder("Note"));
+        let inline_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Key"));
+        let inline_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Value"));
+        let inline_local_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.vars_local_override_ph()));
+        let inline_note_input = cx.new(|cx| InputState::new(window, cx).placeholder("Note"));
+        let dotenv_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .soft_wrap(true)
+                .placeholder("KEY=VALUE\nAPI_BASE=https://api.example.com")
+        });
         let host_input = cx
             .new(|cx| InputState::new(window, cx).placeholder("api.example.com or localhost:8080"));
         let import_editor = cx.new(|cx| {
@@ -88,14 +117,32 @@ impl EnvironmentsView {
         });
 
         let mut subs = Vec::new();
-        subs.push(
-            cx.subscribe(&env_name_input, |this, _, ev: &InputEvent, cx| {
+        for inp in [&env_name_input, &env_proxy_input] {
+            subs.push(cx.subscribe(inp, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) && !this.syncing {
                     this.env_dirty = true;
                     cx.notify();
                 }
-            }),
-        );
+            }));
+        }
+        for inp in [
+            &profile_name_input,
+            &profile_proxy_input,
+            &profile_no_proxy_input,
+            &profile_ca_input,
+        ] {
+            subs.push(cx.subscribe(inp, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) && !this.syncing {
+                    this.profile_dirty = true;
+                    cx.notify();
+                }
+            }));
+        }
+        subs.push(cx.subscribe(&dotenv_editor, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
         subs.push(
             cx.subscribe(&env_search_input, |_, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -125,11 +172,29 @@ impl EnvironmentsView {
             lang,
             resource_tab: EnvResourceTab::Environments,
             detail_tab: EnvDetailTab::Variables,
+            global_profiles: Vec::new(),
+            selected_profile_id: None,
+            profile_draft_name: String::new(),
+            profile_draft_color: EnvColor::Blue,
+            profile_draft_active: false,
+            profile_draft_proxy_mode: ProfileProxyMode::Inherit,
+            profile_draft_proxy_url: String::new(),
+            profile_draft_no_proxy: String::new(),
+            profile_draft_ca_bundle: String::new(),
+            profile_draft_verify_tls: None,
+            profile_draft_vars: Vec::new(),
+            profile_draft_revision: None,
+            profile_dirty: false,
+            app_globals_dto: None,
+            app_globals_draft: Vec::new(),
+            app_globals_dirty: false,
             environments: Vec::new(),
             active_env_id: None,
             pending_active_env: Cell::new(None),
             selected_env_id: None,
             env_draft_name: String::new(),
+            env_draft_color: EnvColor::Slate,
+            env_draft_proxy_url: String::new(),
             env_draft_vars: Vec::new(),
             env_draft_confirm: false,
             env_draft_confirm_safe: false,
@@ -146,6 +211,14 @@ impl EnvironmentsView {
             globals_dto: None,
             globals_draft: Vec::new(),
             globals_dirty: false,
+            inline_edit_row: None,
+            inline_key_input,
+            inline_val_input,
+            inline_local_input,
+            inline_note_input,
+            dotenv_mode: false,
+            dotenv_editor,
+            dotenv_secret_keys: HashSet::new(),
             cookies: Vec::new(),
             selected_cookie_id: None,
             deleted_cookies_undo: None,
@@ -155,6 +228,12 @@ impl EnvironmentsView {
             env_search_input,
             new_env_name_input,
             env_name_input,
+            env_proxy_input,
+            new_profile_name_input,
+            profile_name_input,
+            profile_proxy_input,
+            profile_no_proxy_input,
+            profile_ca_input,
             var_filter_input,
             new_var_key,
             new_var_val,
@@ -162,6 +241,7 @@ impl EnvironmentsView {
             new_var_secret: false,
             edit_var_key,
             edit_var_val,
+            edit_var_local,
             edit_var_note,
             host_input,
             import_editor,
@@ -182,6 +262,7 @@ impl EnvironmentsView {
             _subscriptions: subs,
             _tasks: Vec::new(),
         };
+        view.reload_global_context(cx);
         if let Some(ws) = workspace_id {
             view.reload_all(ws, cx);
         }
@@ -205,6 +286,8 @@ impl EnvironmentsView {
         self.globals_dto = None;
         self.globals_draft.clear();
         self.globals_dirty = false;
+        self.inline_edit_row = None;
+        self.dotenv_mode = false;
         self.cookies.clear();
         self.selected_cookie_id = None;
         self.deleted_cookies_undo = None;
@@ -219,6 +302,7 @@ impl EnvironmentsView {
     }
 
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
+        self.reload_global_context(cx);
         if let Some(ws) = self.workspace_id.clone() {
             self.reload_all(ws, cx);
         }
@@ -237,12 +321,22 @@ impl EnvironmentsView {
         self.resource_tab = tab;
         self.vars_page = 0;
         self.cookies_page = 0;
-        if let Some(ws) = self.workspace_id.clone() {
-            match tab {
-                EnvResourceTab::Globals => self.reload_globals(ws, cx),
-                EnvResourceTab::Cookies => self.reload_cookies(ws, cx),
-                EnvResourceTab::Certificates => self.reload_certificates(ws, cx),
-                EnvResourceTab::Environments => self.refresh_env_analysis(cx),
+        self.inline_edit_row = None;
+        self.dotenv_mode = false;
+        match tab {
+            EnvResourceTab::GlobalProfiles | EnvResourceTab::GlobalVault => {
+                self.reload_global_context(cx);
+            }
+            _ => {
+                if let Some(ws) = self.workspace_id.clone() {
+                    match tab {
+                        EnvResourceTab::Globals => self.reload_globals(ws, cx),
+                        EnvResourceTab::Cookies => self.reload_cookies(ws, cx),
+                        EnvResourceTab::Certificates => self.reload_certificates(ws, cx),
+                        EnvResourceTab::Environments => self.refresh_env_analysis(cx),
+                        EnvResourceTab::GlobalProfiles | EnvResourceTab::GlobalVault => {}
+                    }
+                }
             }
         }
         cx.notify();
@@ -268,7 +362,6 @@ impl Render for EnvironmentsView {
             self.sync_inputs(window, cx);
         }
         let p = palette(cx);
-
         let left = sidebar::render_env_sidebar(self, cx);
 
         let mut banners = v_col().w_full().gap(px(6.0));
@@ -306,8 +399,14 @@ impl Render for EnvironmentsView {
         }
 
         let main_body = match self.resource_tab {
+            EnvResourceTab::GlobalProfiles => {
+                global_context::render_global_profiles_panel(self, cx)
+            }
+            EnvResourceTab::GlobalVault => global_context::render_global_vault_panel(self, cx),
             EnvResourceTab::Environments => self.render_environment_detail(cx),
-            EnvResourceTab::Globals => tab_vars::render_variables_panel(self, true, cx),
+            EnvResourceTab::Globals => {
+                tab_vars::render_variables_panel(self, VarEditTarget::WorkspaceGlobals, cx)
+            }
             EnvResourceTab::Cookies => tab_cookies::render_cookies_tab(self, cx),
             EnvResourceTab::Certificates => tab_certs::render_certs_tab(self, cx),
         };
@@ -322,8 +421,8 @@ impl Render for EnvironmentsView {
             h_resizable("env-split")
                 .child(
                     resizable_panel()
-                        .size(px(250.0))
-                        .size_range(px(205.0)..px(360.0))
+                        .size(px(254.0))
+                        .size_range(px(210.0)..px(360.0))
                         .child(left),
                 )
                 .child(resizable_panel().child(right)),
@@ -338,6 +437,8 @@ impl Render for EnvironmentsView {
 
 impl EnvironmentsView {
     fn render_environment_detail(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let ev = crate::ui::Tr(self.lang).environments();
+        let common = crate::ui::Tr(self.lang).common();
         let right = if let Some(env_id) = self.selected_env_id.clone() {
             let env_name = self.env_draft_name.clone();
             let env_id_exp = env_id.clone();
@@ -347,63 +448,55 @@ impl EnvironmentsView {
 
             let header = toolbar_strip(cx)
                 .justify_between()
-                .child(div().w(px(260.0)).child(text_input(&self.env_name_input)))
+                .child(
+                    h_row()
+                        .gap(px(8.0))
+                        .child(div().w(px(220.0)).child(text_input(&self.env_name_input)))
+                        .child(global_context::render_color_picker(
+                            "env-color",
+                            self.env_draft_color,
+                            cx,
+                            |this, color| {
+                                this.env_draft_color = color;
+                                this.env_dirty = true;
+                            },
+                        )),
+                )
                 .child(
                     h_row()
                         .gap(px(6.0))
                         .flex_shrink_0()
                         .child(if is_active_env {
-                            btn_secondary(
-                                "env-active-btn",
-                                crate::ui::Tr(self.lang)
-                                    .environments()
-                                    .environments_active(),
+                            btn_secondary("env-active-btn", ev.environments_active()).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.activate_env(None, cx);
+                                }),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.activate_env(None, cx);
-                            }))
                         } else {
-                            btn_secondary(
-                                "env-active-btn",
-                                crate::ui::Tr(self.lang)
-                                    .environments()
-                                    .environments_set_active(),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            btn_secondary("env-active-btn", ev.environments_set_active()).on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     this.activate_env(Some(env_id_act.clone()), cx);
-                                },
-                            ))
+                                }),
+                            )
                         })
                         .child(if self.env_dirty {
-                            btn_primary("env-save-btn", crate::ui::Tr(self.lang).common().save())
+                            btn_primary("env-save-btn", common.save())
                                 .icon(icon_xs(UiIcon::Check))
                                 .on_click(cx.listener(|this, _, _, cx| this.save_env(cx)))
                         } else {
-                            btn_secondary(
-                                "env-save-btn",
-                                crate::ui::Tr(self.lang).common().save_saved(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.save_env(cx)))
+                            btn_secondary("env-save-btn", common.save_saved())
+                                .on_click(cx.listener(|this, _, _, cx| this.save_env(cx)))
                         })
                         .child(
                             btn_icon("env-dup-btn", UiIcon::Copy)
-                                .tooltip(
-                                    crate::ui::Tr(self.lang)
-                                        .environments()
-                                        .environments_duplicate_environment(),
-                                )
+                                .tooltip(ev.environments_duplicate_environment())
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.duplicate_selected_env(cx)),
                                 ),
                         )
                         .child(
                             btn_icon("env-exp-btn", UiIcon::Download)
-                                .tooltip(
-                                    crate::ui::Tr(self.lang)
-                                        .environments()
-                                        .environments_export_environment_json(),
-                                )
+                                .tooltip(ev.environments_export_environment_json())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.active_modal = Some(EnvModal::ExportEnv {
                                         id: env_id_exp.clone(),
@@ -416,11 +509,7 @@ impl EnvironmentsView {
                         )
                         .child(
                             btn_icon("env-del-btn", UiIcon::Trash)
-                                .tooltip(
-                                    crate::ui::Tr(self.lang)
-                                        .environments()
-                                        .environments_delete_environment(),
-                                )
+                                .tooltip(ev.environments_delete_environment())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.active_modal = Some(EnvModal::DeleteEnv {
                                         id: env_id.clone(),
@@ -454,7 +543,9 @@ impl EnvironmentsView {
             }
 
             let detail_body = match self.detail_tab {
-                EnvDetailTab::Variables => tab_vars::render_variables_panel(self, false, cx),
+                EnvDetailTab::Variables => {
+                    tab_vars::render_variables_panel(self, VarEditTarget::WorkspaceEnv, cx)
+                }
                 EnvDetailTab::Resolved => tab_analysis::render_resolved_tab(self, cx),
                 EnvDetailTab::Compare => tab_analysis::render_compare_tab(self, cx),
                 EnvDetailTab::Protection => tab_analysis::render_protection_tab(self, cx),
@@ -469,24 +560,15 @@ impl EnvironmentsView {
         } else {
             v_col().size_full().child(empty_state_with_actions(
                 UiIcon::Layers,
-                crate::ui::Tr(self.lang)
-                    .environments()
-                    .environments_no_environment_selected(),
-                crate::ui::Tr(self.lang)
-                    .environments()
-                    .environments_create_environments_to_isolate_base(),
+                ev.environments_no_environment_selected(),
+                ev.environments_create_environments_to_isolate_base(),
                 Some(
-                    btn_primary(
-                        "env-empty-new",
-                        crate::ui::Tr(self.lang)
-                            .environments()
-                            .environments_new_environment(),
-                    )
-                    .icon(icon_xs(UiIcon::Plus))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_create_env_modal(window, cx);
-                    }))
-                    .into_any_element(),
+                    btn_primary("env-empty-new", ev.environments_new_environment())
+                        .icon(icon_xs(UiIcon::Plus))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_create_env_modal(window, cx);
+                        }))
+                        .into_any_element(),
                 ),
                 cx,
             ))

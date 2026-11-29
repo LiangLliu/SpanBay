@@ -159,10 +159,22 @@ pub struct SearchHit {
 /// # Errors
 /// Validation for an unusable proxy URL (never echoed), `Network` when the client cannot be built.
 pub fn http_client(proxy: Option<&str>) -> Result<reqwest::Client, AppError> {
+    http_client_with_ca(proxy, "")
+}
+
+/// [`http_client`] with an optional custom PEM CA bundle (used when an active Global Profile or
+/// Settings supplies extra trusted roots). TLS verification is always enforced.
+pub fn http_client_with_ca(
+    proxy: Option<&str>,
+    ca_bundle_path: &str,
+) -> Result<reqwest::Client, AppError> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::limited(5))
         .user_agent("SpanBay");
+    for root in spanbay_llm::llm::ca_bundle::load_ca_roots(ca_bundle_path.trim())? {
+        builder = builder.add_root_certificate(root);
+    }
     let proxy = proxy.map(str::trim).filter(|proxy| !proxy.is_empty());
     if proxy.is_some_and(|proxy| proxy.eq_ignore_ascii_case(spanbay_base::proxy_url::DIRECT)) {
         // Settings › Network "None": not even the system proxy.

@@ -32,6 +32,8 @@ pub(crate) struct Item {
 
 fn kind_label(kind: SyncKind) -> &'static str {
     match kind {
+        SyncKind::AppGlobals => "global variables",
+        SyncKind::GlobalProfile => "global profile",
         SyncKind::Workspace => "workspace",
         SyncKind::Collection => "collection",
         SyncKind::LooseRequests => "loose requests",

@@ -172,6 +172,7 @@ pub fn render_container_settings_tab(
                                             ),
                                             key: k,
                                             value: if sec { None } else { Some(v.clone()) },
+                                            local_value: None,
                                             is_secret: sec,
                                             has_secret: sec && !v.is_empty(),
                                             secret_hint: None,

@@ -98,7 +98,8 @@ impl ExecutionMeta {
 }
 
 /// Everything one execution reads: the environment, cookie jar, collection and
-/// folder chain, globals and TLS certificates, plus script-local variables.
+/// folder chain, workspace globals, active global profile & app-global vault, and TLS
+/// certificates, plus script-local variables.
 #[derive(Clone)]
 pub struct ExecutionContext {
     pub environment: Option<Environment>,
@@ -106,6 +107,8 @@ pub struct ExecutionContext {
     pub collection: Option<Collection>,
     pub folders: Vec<Folder>,
     pub globals: Vec<EnvironmentVariable>,
+    pub global_profile_vars: Vec<EnvironmentVariable>,
+    pub app_globals: Vec<EnvironmentVariable>,
     pub certificates: Vec<TlsCertificate>,
     pub local: BTreeMap<String, String>,
     /// Keys of `local` whose values are secrets (a flow's secret extractions): masked wherever
@@ -119,6 +122,8 @@ impl ExecutionContext {
     /// The variable scopes this execution resolves `{{tokens}}` against.
     pub fn scopes(&self) -> VariableScopes {
         VariableScopes::new()
+            .with_app_globals(self.app_globals.clone())
+            .with_global_profile_vars(self.global_profile_vars.clone())
             .with_globals(self.globals.clone())
             .with_collection_vars(
                 self.collection
@@ -153,6 +158,8 @@ impl ExecutionContext {
             collection: self.collection.clone(),
             folders: Vec::new(),
             globals: self.globals.clone(),
+            global_profile_vars: self.global_profile_vars.clone(),
+            app_globals: self.app_globals.clone(),
             certificates: Vec::new(),
             local: BTreeMap::new(),
             local_secrets: BTreeSet::new(),
@@ -286,6 +293,12 @@ pub fn execution_context_for(
     let globals = store
         .list_global_variables(workspace_id)
         .map_err(command_error)?;
+    let global_profile_vars = store
+        .active_global_profile()
+        .map_err(command_error)?
+        .map(|profile| profile.variables)
+        .unwrap_or_default();
+    let app_globals = store.list_app_global_variables().map_err(command_error)?;
     let cookie_jar = store.list_cookie_jar(workspace_id).map_err(command_error)?;
     let certificates = enabled_certificates(store, workspace_id)?;
 
@@ -295,6 +308,8 @@ pub fn execution_context_for(
         collection,
         folders,
         globals,
+        global_profile_vars,
+        app_globals,
         certificates,
         local: BTreeMap::new(),
         local_secrets: BTreeSet::new(),

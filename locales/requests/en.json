@@ -331,5 +331,16 @@
   "req.tree.name.label": "Name",
   "req.tree.unfiled": "Unfiled",
   "req.vars.header_default": "Resolved variables",
-  "req.vars.header_env": "Variables · {name}"
+  "req.vars.header_env": "Variables · {name}",
+  "req.vars.tab_all": "All",
+  "req.vars.tab_env": "Active Env",
+  "req.vars.tab_global": "Global",
+  "req.vars.search_ph": "Filter variables…",
+  "req.vars.quick_save": "Save",
+  "req.vars.quick_saved": "Saved variable {key}",
+  "req.vars.unresolved_heading": "Unresolved in this request",
+  "req.vars.define_env": "+ Env",
+  "req.vars.define_global": "+ Global",
+  "req.vars.src_global_profile": "Profile",
+  "req.vars.src_app_global": "App Global"
 }

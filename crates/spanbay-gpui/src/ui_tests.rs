@@ -1140,6 +1140,7 @@ mod gpui_integration {
                     id: None,
                     key: "baseUrl".into(),
                     value: Some("https://api.example.com".into()),
+                    local_value: None,
                     is_secret: false,
                     has_secret: false,
                     secret_hint: None,
@@ -1150,6 +1151,7 @@ mod gpui_integration {
                     id: None,
                     key: "apiSecret".into(),
                     value: Some("super-secret-value-9999".into()),
+                    local_value: None,
                     is_secret: true,
                     has_secret: true,
                     secret_hint: None,
@@ -1205,6 +1207,7 @@ mod gpui_integration {
                     id: None,
                     key: "org".into(),
                     value: Some("spanbay".into()),
+                    local_value: None,
                     is_secret: false,
                     has_secret: false,
                     secret_hint: None,
@@ -3775,6 +3778,8 @@ mod gpui_integration {
                 id: "env_dev".into(),
                 workspace_id: ws_a.id.as_str().to_owned(),
                 name: "Dev".into(),
+                color: None,
+                proxy_url: None,
                 variables: Vec::new(),
                 confirm_before_send: Some(false),
                 confirm_safe_methods: Some(false),
@@ -3790,6 +3795,8 @@ mod gpui_integration {
                 id: "env_prod".into(),
                 workspace_id: ws_b.id.as_str().to_owned(),
                 name: "Prod".into(),
+                color: None,
+                proxy_url: None,
                 variables: Vec::new(),
                 confirm_before_send: Some(false),
                 confirm_safe_methods: Some(false),
@@ -5259,6 +5266,628 @@ mod gpui_integration {
                 "HostWindow::terminate must bypass confirmation modal and arm allow_close"
             );
         });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
+        cx: &mut TestAppContext,
+    ) {
+        use spanbay_desktop::core::app::llm_provider_save_impl;
+        use spanbay_desktop::core::llm::store::Provider;
+        use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+        use spanbay_desktop::core::model::settings::Language;
+        use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
+        use spanbay_desktop::state::NavModule;
+
+        use crate::ui::apply_language;
+        use crate::views::environments::state::{
+            EditableVarRow, EnvModal, EnvResourceTab, PendingNavTransition, VarEditTarget,
+        };
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        workspace_create_impl(rt.state(), "ws-global-ui".into(), "Global UI WS".into())
+            .expect("create ws");
+        let (host, rx) = GpuiHostWindow::pair();
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_language(Language::ZhCn, cx);
+        });
+
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+
+        // Mount EnvironmentsView inside AppShell.
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| s.navigate(NavModule::Environments, cx));
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            wait_for(visual, &|cx| shell.read(cx).modules.environments.is_some()),
+            "EnvironmentsView should mount"
+        );
+        let env_view = visual.update(|_, cx| {
+            shell
+                .read(cx)
+                .modules
+                .environments
+                .clone()
+                .expect("mounted EnvironmentsView")
+        });
+
+        // 1. Create, configure, save, and activate a Global Profile; verify AppShell titlebar sync.
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.open_create_profile_modal(window, cx);
+                v.new_profile_name_input
+                    .update(cx, |s, cx| s.set_value("Office VPN", window, cx));
+                v.create_profile_from_modal(cx);
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                env_view.read(cx).global_profiles.len() == 1
+                    && env_view.read(cx).selected_profile_id.is_some()
+            }),
+            "Global Profile should be created and selected"
+        );
+        let prof_id = visual.update(|_, cx| {
+            env_view
+                .read(cx)
+                .selected_profile_id
+                .clone()
+                .expect("selected profile id")
+        });
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.profile_draft_color = EnvColor::Teal;
+                v.profile_draft_proxy_mode = ProfileProxyMode::Custom;
+                v.profile_proxy_input
+                    .update(cx, |s, cx| s.set_value("http://127.0.0.1:8888", window, cx));
+                v.profile_draft_vars.push(EditableVarRow {
+                    id: None,
+                    key: "API_HOST".into(),
+                    value: Some("https://vpn.internal".into()),
+                    local_value: None,
+                    is_secret: false,
+                    has_secret: false,
+                    secret_hint: None,
+                    enabled: true,
+                    note: "corp".into(),
+                });
+                v.save_profile(false, cx);
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = env_view.read(cx);
+                !v.profile_dirty
+                    && v.global_profiles
+                        .iter()
+                        .any(|p| p.id == prof_id && p.proxy_url == "http://127.0.0.1:8888")
+            }),
+            "Global Profile edits should persist"
+        );
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| v.activate_profile(Some(prof_id.clone()), cx));
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                shell.read(cx).global_context.as_ref().is_some_and(|snap| {
+                    snap.active_profile.as_ref().map(|p| p.id.as_str()) == Some(prof_id.as_str())
+                        && snap.effective_proxy == "http://127.0.0.1:8888"
+                })
+            }),
+            "Activating a Global Profile must sync AppShell.global_context via GlobalContextChanged"
+        );
+        // Draw titlebar pill + Global Profiles panel in both zh-CN and en.
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            apply_language(Language::En, cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            apply_language(Language::ZhCn, cx);
+        });
+
+        // 2. Global Vault: add plain + secret vars, link a Provider via {{global.RELAY_URL}},
+        //    verify static reference count & host-change confirmation modal.
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.open_resource_tab(EnvResourceTab::GlobalVault, cx);
+                v.app_globals_draft.push(EditableVarRow {
+                    id: None,
+                    key: "RELAY_URL".into(),
+                    value: Some("https://relay-a.example.com".into()),
+                    local_value: None,
+                    is_secret: false,
+                    has_secret: false,
+                    secret_hint: None,
+                    enabled: true,
+                    note: String::new(),
+                });
+                v.app_globals_draft.push(EditableVarRow {
+                    id: None,
+                    key: "RELAY_KEY".into(),
+                    value: Some("sk-global-secret-1234".into()),
+                    local_value: None,
+                    is_secret: true,
+                    has_secret: true,
+                    secret_hint: None,
+                    enabled: true,
+                    note: String::new(),
+                });
+                v.save_app_globals(false, cx);
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = env_view.read(cx);
+                !v.app_globals_dirty
+                    && v.app_globals_dto.as_ref().is_some_and(|dto| {
+                        dto.variables.iter().any(|var| {
+                            var.key == "RELAY_KEY"
+                                && var.is_secret
+                                && var.has_secret
+                                && var.value.is_none()
+                        })
+                    })
+            }),
+            "Global Vault secret must persist redacted (has_secret=true, value=None)"
+        );
+
+        llm_provider_save_impl(
+            rt.state(),
+            Provider {
+                name: "GlobalRefRelay".to_owned(),
+                category: "custom".to_owned(),
+                base_url: "{{global.RELAY_URL}}".to_owned(),
+                auth: AuthStyle::Bearer,
+                endpoints: vec![ProviderEndpoint {
+                    protocol: Protocol::OpenaiChat,
+                    path_prefix: "/v1".to_owned(),
+                    auth: None,
+                    url_mode: Default::default(),
+                    enabled: true,
+                }],
+                ..Provider::default()
+            },
+        )
+        .expect("seed provider referencing global var");
+
+        visual.update(|_, cx| {
+            env_view.update(cx, |v, cx| v.reload_global_context(cx));
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                env_view
+                    .read(cx)
+                    .app_globals_dto
+                    .as_ref()
+                    .and_then(|dto| dto.references.get("RELAY_URL"))
+                    .is_some_and(|u| u.total >= 1 && !u.providers.is_empty())
+            }),
+            "Global Vault must report static Provider reference count for RELAY_URL"
+        );
+
+        // Changing RELAY_URL host without confirmation must trigger ConfirmGlobalHostChange modal.
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                if let Some(row) = v
+                    .app_globals_draft
+                    .iter_mut()
+                    .find(|r| r.key == "RELAY_URL")
+                {
+                    row.value = Some("https://relay-b.example.org".into());
+                }
+                v.app_globals_dirty = true;
+                v.save_app_globals(false, cx);
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                matches!(
+                    env_view.read(cx).active_modal,
+                    Some(EnvModal::ConfirmGlobalHostChange { for_profile: false })
+                )
+            }),
+            "Changing host of a Provider-referenced global var must require confirmation"
+        );
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            env_view.update(cx, |v, cx| v.save_app_globals(true, cx));
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = env_view.read(cx);
+                !v.app_globals_dirty && v.active_modal.is_none()
+            }),
+            "Confirming host change must save Global Vault and close modal"
+        );
+
+        // 3. Inline editing, Local Override, Bulk `.env` apply, 3-way unsaved guard & Cmd+S save.
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.open_resource_tab(EnvResourceTab::Environments, cx);
+                v.create_env(cx);
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, &|cx| env_view.read(cx).environments.len() == 1),
+            "workspace env should be created"
+        );
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.env_draft_vars.push(EditableVarRow {
+                    id: None,
+                    key: "BASE_URL".into(),
+                    value: Some("https://dev.example.com".into()),
+                    local_value: None,
+                    is_secret: false,
+                    has_secret: false,
+                    secret_hint: None,
+                    enabled: true,
+                    note: String::new(),
+                });
+                v.start_inline_edit(VarEditTarget::WorkspaceEnv, 0, window, cx);
+                v.inline_val_input.update(cx, |s, cx| {
+                    s.set_value("https://dev2.example.com", window, cx)
+                });
+                v.inline_local_input
+                    .update(cx, |s, cx| s.set_value("http://127.0.0.1:4000", window, cx));
+                v.commit_inline_edit(cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        visual.update(|_, cx| {
+            let v = env_view.read(cx);
+            assert!(v.env_dirty);
+            assert_eq!(
+                v.env_draft_vars[0].value.as_deref(),
+                Some("https://dev2.example.com")
+            );
+            assert_eq!(
+                v.env_draft_vars[0].local_value.as_deref(),
+                Some("http://127.0.0.1:4000")
+            );
+        });
+
+        // Bulk `.env` mode with auto-secret marking.
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.enter_dotenv_mode(VarEditTarget::WorkspaceEnv, window, cx);
+                v.dotenv_editor.update(cx, |ed, cx| {
+                    ed.set_value(
+                        "BASE_URL=https://dev2.example.com\nAPI_TOKEN=tok-9999\n",
+                        window,
+                        cx,
+                    );
+                });
+                v.dotenv_secret_keys.insert("API_TOKEN".to_owned());
+                v.apply_dotenv_to_draft(VarEditTarget::WorkspaceEnv, cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        visual.update(|_, cx| {
+            let v = env_view.read(cx);
+            assert!(!v.dotenv_mode);
+            let base = v
+                .env_draft_vars
+                .iter()
+                .find(|r| r.key == "BASE_URL")
+                .expect("BASE_URL preserved");
+            assert_eq!(
+                base.local_value.as_deref(),
+                Some("http://127.0.0.1:4000"),
+                "applying plain .env must preserve existing local_value override"
+            );
+            let tok = v
+                .env_draft_vars
+                .iter()
+                .find(|r| r.key == "API_TOKEN")
+                .expect("API_TOKEN added");
+            assert!(tok.is_secret && tok.has_secret);
+        });
+
+        // 3-way unsaved guard blocks transition while dirty; save_active_draft persists cleanly.
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.request_transition(
+                    PendingNavTransition::ResourceTab(EnvResourceTab::Globals),
+                    cx,
+                );
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        visual.update(|_, cx| {
+            assert!(
+                matches!(
+                    env_view.read(cx).active_modal,
+                    Some(EnvModal::UnsavedGuard { .. })
+                ),
+                "dirty draft transition must open 3-way UnsavedGuard modal"
+            );
+        });
+        visual.update(|window, cx| {
+            env_view.update(cx, |v, cx| {
+                v.active_modal = None;
+                v.save_active_draft(cx);
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, &|cx| !env_view.read(cx).env_dirty),
+            "save_active_draft (Cmd+S path) must persist dirty environment"
+        );
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn active_environment_single_source_workspace_persistence_flows_and_quick_edit(
+        cx: &mut TestAppContext,
+    ) {
+        use spanbay_desktop::core::app::{
+            SaveEnvironmentInput, VariableScope, environment_save_impl,
+        };
+        use spanbay_desktop::core::model::EnvColor;
+        use spanbay_desktop::state::NavModule;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+
+        let ws_a = workspace_create_impl(rt.state(), "ws-sync-a".into(), "Alpha".into())
+            .expect("ws alpha");
+        let ws_b =
+            workspace_create_impl(rt.state(), "ws-sync-b".into(), "Beta".into()).expect("ws beta");
+        let mk_env = |id: &str, ws: &str, name: &str, color: EnvColor| {
+            environment_save_impl(
+                rt.state(),
+                SaveEnvironmentInput {
+                    id: id.into(),
+                    workspace_id: ws.into(),
+                    name: name.into(),
+                    color: Some(color),
+                    proxy_url: None,
+                    variables: Vec::new(),
+                    confirm_before_send: Some(false),
+                    confirm_safe_methods: Some(false),
+                    declared_hosts: Some(Vec::new()),
+                    base_revision: None,
+                },
+            )
+            .expect("seed env")
+        };
+        let env_a_dev = mk_env("env-a-dev", ws_a.id.as_str(), "Dev", EnvColor::Green);
+        let env_a_prod = mk_env("env-a-prod", ws_a.id.as_str(), "Prod", EnvColor::Red);
+        let env_b_stg = mk_env("env-b-stg", ws_b.id.as_str(), "Staging", EnvColor::Amber);
+        let (host, rx) = GpuiHostWindow::pair();
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+
+        // Mount Requests, Environments, and Flows modules.
+        for module in [
+            NavModule::Requests,
+            NavModule::Environments,
+            NavModule::Flows,
+        ] {
+            visual.update(|window, cx| {
+                shell.update(cx, |s, cx| s.navigate(module, cx));
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            visual.run_until_parked();
+        }
+
+        // Switch to Alpha and set active env to Prod -> all three modules sync immediately.
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.switch_workspace(ws_a.id.as_str().to_owned(), cx);
+                s.set_active_environment(Some(env_a_prod.id.clone()), cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        visual.update(|_, cx| {
+            let s = shell.read(cx);
+            assert_eq!(s.state.active_environment_id.as_deref(), Some("env-a-prod"));
+            assert_eq!(
+                s.local_ui
+                    .active_environment_for(ws_a.id.as_str())
+                    .as_deref(),
+                Some("env-a-prod")
+            );
+            assert_eq!(
+                s.modules
+                    .requests
+                    .as_ref()
+                    .expect("req")
+                    .read(cx)
+                    .active_env_id
+                    .as_deref(),
+                Some("env-a-prod")
+            );
+            assert_eq!(
+                s.modules
+                    .environments
+                    .as_ref()
+                    .expect("env")
+                    .read(cx)
+                    .active_env_id
+                    .as_deref(),
+                Some("env-a-prod")
+            );
+            let fl = s.modules.flows.as_ref().expect("flows").read(cx);
+            assert!(!fl.env_pinned);
+            assert_eq!(fl.selected_env_id.as_deref(), Some("env-a-prod"));
+        });
+
+        // Pin Flows to Dev -> switching workspace active env does NOT override pinned Flows.
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                let fl = s.modules.flows.as_ref().expect("flows");
+                fl.update(cx, |f, cx| {
+                    f.env_pinned = true;
+                    f.selected_env_id = Some(env_a_dev.id.clone());
+                    cx.notify();
+                });
+                s.set_active_environment(None, cx);
+            });
+            window.refresh();
+        });
+        visual.update(|_, cx| {
+            let s = shell.read(cx);
+            assert_eq!(
+                s.modules
+                    .requests
+                    .as_ref()
+                    .expect("req")
+                    .read(cx)
+                    .active_env_id,
+                None
+            );
+            assert_eq!(
+                s.modules
+                    .flows
+                    .as_ref()
+                    .expect("flows")
+                    .read(cx)
+                    .selected_env_id
+                    .as_deref(),
+                Some("env-a-dev"),
+                "pinned Flow environment must not change when workspace active env changes"
+            );
+        });
+
+        // Remember Alpha = Prod, switch to Beta = Staging, switch back to Alpha -> restores Prod.
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.set_active_environment(Some(env_a_prod.id.clone()), cx);
+                s.switch_workspace(ws_b.id.as_str().to_owned(), cx);
+                s.set_active_environment(Some(env_b_stg.id.clone()), cx);
+                s.switch_workspace(ws_a.id.as_str().to_owned(), cx);
+            });
+            window.refresh();
+        });
+        visual.update(|_, cx| {
+            let s = shell.read(cx);
+            assert_eq!(
+                s.state.active_environment_id.as_deref(),
+                Some("env-a-prod"),
+                "switching back to Alpha must restore Alpha's remembered active environment"
+            );
+            assert_eq!(
+                s.local_ui
+                    .active_environment_for(ws_b.id.as_str())
+                    .as_deref(),
+                Some("env-b-stg")
+            );
+        });
+
+        // Requests Quick Edit popover: detect unresolved {{MISSING_HOST}} and resolve via quick_save_variable.
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| s.navigate(NavModule::Requests, cx));
+            let req = shell
+                .read(cx)
+                .modules
+                .requests
+                .clone()
+                .expect("mounted RequestsView");
+            req.update(cx, |r, cx| {
+                r.handle_new_tab_shortcut(window, cx);
+                if let Some(tab) = r.active_req_mut() {
+                    tab.draft.url = "https://{{MISSING_HOST}}/v1/ping".to_owned();
+                }
+                r.url_input.update(cx, |inp, cx| {
+                    inp.set_value("https://{{MISSING_HOST}}/v1/ping", window, cx);
+                });
+                cx.notify();
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                req.read(cx).active_request_unresolved_vars(),
+                vec!["MISSING_HOST".to_owned()]
+            );
+            req.update(cx, |r, cx| {
+                r.quick_save_variable(
+                    "MISSING_HOST".into(),
+                    "api.demo.local".into(),
+                    VariableScope::Global,
+                    cx,
+                );
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                shell
+                    .read(cx)
+                    .modules
+                    .requests
+                    .as_ref()
+                    .is_some_and(|r| r.read(cx).active_request_unresolved_vars().is_empty())
+            }),
+            "quick_save_variable must define MISSING_HOST and clear unresolved list"
+        );
 
         rt.shutdown_blocking();
     }

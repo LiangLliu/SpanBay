@@ -102,10 +102,21 @@ fn resolve_stored(
     input: &mut SniffInput,
     provider_id: &str,
 ) -> Result<StoredProviderView, AppError> {
-    let provider = store::get_provider(connection, provider_id)?
+    let raw_provider = store::get_provider(connection, provider_id)?
         .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
+    let provider = store::resolve_provider_for_runtime(connection, &raw_provider)?;
     if input.base_url.trim().is_empty() {
         input.base_url.clone_from(&provider.base_url);
+    } else if spanbay_model::variables::contains_global_ref(&input.base_url) {
+        let scopes = spanbay_store::storage::resolve_global_scopes_on(connection)?;
+        input.base_url =
+            spanbay_model::variables::resolve_global_template(&input.base_url, &scopes).map_err(
+                |missing| {
+                    AppError::validation(format!(
+                        "unresolved global variable(s) in base URL: {missing}"
+                    ))
+                },
+            )?;
     }
     let typed = normalize_base_url(&input.base_url).map_err(sniff_error)?;
     let own = normalize_base_url(&provider.base_url).map_err(sniff_error)?;
@@ -204,18 +215,22 @@ pub async fn llm_provider_sniff_impl(
     cancel_token: Option<String>,
     sink: &dyn EventSink<SniffEvent>,
 ) -> Result<SniffReport, AppError> {
-    let proxy_url = match input.provider_id.clone() {
+    let (base_url, proxy_url) = match input.provider_id.clone() {
         Some(id) => {
             with_db_blocking(state, move |connection| {
-                store::get_provider(connection, &id)?
-                    .map(|provider| provider.proxy_url)
-                    .ok_or_else(|| AppError::not_found(format!("provider {id} not found")))
+                let raw = store::get_provider(connection, &id)?
+                    .ok_or_else(|| AppError::not_found(format!("provider {id} not found")))?;
+                let provider = store::resolve_provider_for_runtime(connection, &raw)?;
+                Ok((provider.base_url, provider.proxy_url))
             })
             .await?
         }
-        None => input.proxy_url.clone().unwrap_or_default(),
+        None => (
+            input.base_url.clone(),
+            input.proxy_url.clone().unwrap_or_default(),
+        ),
     };
-    let origin = match input.base_url.trim() {
+    let origin = match base_url.trim() {
         "" => String::new(),
         typed => normalize_base_url(typed).map_err(sniff_error)?.origin,
     };

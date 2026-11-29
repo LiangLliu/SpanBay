@@ -36,9 +36,11 @@ use crate::bridge::runtime;
 use crate::ui::{
     Anchor, EditorState, InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_danger,
     btn_icon, btn_primary, btn_secondary, dismissible_banner, empty_state_with_actions,
-    h_resizable, h_row, icon_xs, list_row, meta_pill, palette, popover, progress_bar,
-    resizable_panel, select_pill, status_indicator, text_input, to_hsla, toolbar_strip, v_col,
+    h_resizable, h_row, icon_xs, menu_divider, menu_option, meta_pill, palette, popover,
+    popover_header, progress_bar, resizable_panel, select_pill_with_dot, status_indicator,
+    text_input, to_hsla, toolbar_strip, v_col,
 };
+use crate::views::global_ref_picker::{env_color_dot, env_color_hsla};
 
 use state::{FlowModal, FlowStepTab};
 pub use state::{FlowsHandoff, FlowsView};
@@ -135,6 +137,8 @@ impl FlowsView {
             dirty: false,
             selected_step_id: None,
             selected_env_id: None,
+            workspace_active_env_id: None,
+            env_pinned: false,
             view_mode: FlowViewMode::Graph,
             step_tab: FlowStepTab::Request,
             inspector_open: false,
@@ -204,6 +208,8 @@ impl FlowsView {
         self.selected_step_id = None;
         self.inspector_open = false;
         self.selected_env_id = None;
+        self.workspace_active_env_id = None;
+        self.env_pinned = false;
         self.live_steps.clear();
         self.last_result = None;
         self.past_runs.clear();
@@ -245,7 +251,8 @@ impl FlowsView {
     }
 
     pub fn set_active_environment(&mut self, env_id: Option<String>, cx: &mut Context<Self>) {
-        if self.selected_env_id != env_id {
+        self.workspace_active_env_id = env_id.clone();
+        if !self.env_pinned && self.selected_env_id != env_id {
             self.selected_env_id = env_id;
             cx.notify();
         }
@@ -272,38 +279,73 @@ impl Render for FlowsView {
             let ent_env = cx.entity().clone();
             let envs_pop = self.environments.clone();
             let sel_env_id = self.selected_env_id.clone();
+            let is_pinned = self.env_pinned;
             let sel_env = sel_env_id
                 .as_deref()
                 .and_then(|id| envs_pop.iter().find(|e| e.id == id));
-            let env_label = sel_env
-                .map(|e| {
-                    if e.confirm_before_send {
-                        format!("● {} ({})", e.name, fl.flows_guard())
-                    } else {
-                        e.name.clone()
-                    }
-                })
-                .unwrap_or_else(|| fl.flows_no_env().to_owned());
+            let sel_dot = sel_env.map(|e| env_color_hsla(e.color, cx));
+            let env_label = if !is_pinned {
+                match sel_env {
+                    Some(e) => fl.env_follow_active(&e.name),
+                    None => fl.env_follow_active_none().to_owned(),
+                }
+            } else {
+                sel_env
+                    .map(|e| {
+                        if e.confirm_before_send {
+                            format!("{} ({})", e.name, fl.flows_guard())
+                        } else {
+                            e.name.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| fl.flows_no_env().to_owned())
+            };
 
             let env_picker = popover("flow-env-pop")
-                .anchor(Anchor::TopLeft)
-                .trigger(select_pill(
+                .p(px(6.0))
+                .rounded(px(10.0))
+                .anchor(Anchor::TopRight)
+                .trigger(select_pill_with_dot(
                     "flow-env-trig",
+                    sel_dot,
                     SharedString::from(env_label),
                     sel_env_id.is_some(),
                     cx,
                 ))
                 .content(move |_, _, pop_cx| {
-                    let mut col = v_col().w(px(230.0)).gap(px(2.0)).p(px(6.0));
+                    let fl_pop = crate::ui::tr(pop_cx).flows();
+                    let req_pop = crate::ui::tr(pop_cx).requests();
+                    let mut col = v_col().w(px(244.0)).gap(px(2.0));
+                    col = col.child(popover_header(
+                        req_pop.toolbar_url_environment(),
+                        None,
+                        pop_cx,
+                    ));
+                    let ef = ent_env.clone();
+                    let phf = pop_cx.entity().clone();
+                    col = col.child(
+                        menu_option("fl-env-follow", !is_pinned, pop_cx, move |_, w, cx| {
+                            ef.update(cx, |this, cx| {
+                                this.env_pinned = false;
+                                this.selected_env_id = this.workspace_active_env_id.clone();
+                                cx.notify();
+                            });
+                            phf.update(cx, |s, cx| s.dismiss(w, cx));
+                        })
+                        .gap(px(6.0))
+                        .child(status_indicator(StatusShape::Live, pop_cx))
+                        .child(div().text_xs().child(fl_pop.env_follow_option())),
+                    );
                     let e0 = ent_env.clone();
                     let ph0 = pop_cx.entity().clone();
                     col = col.child(
-                        list_row(
+                        menu_option(
                             "fl-env-none",
-                            sel_env_id.is_none(),
+                            is_pinned && sel_env_id.is_none(),
                             pop_cx,
                             move |_, w, cx| {
                                 e0.update(cx, |this, cx| {
+                                    this.env_pinned = true;
                                     this.selected_env_id = None;
                                     cx.notify();
                                 });
@@ -312,24 +354,24 @@ impl Render for FlowsView {
                         )
                         .gap(px(6.0))
                         .child(status_indicator(StatusShape::Idle, pop_cx))
-                        .child(
-                            div()
-                                .text_xs()
-                                .child(crate::ui::tr(pop_cx).flows().flows_no_environment()),
-                        ),
+                        .child(div().text_xs().child(fl_pop.flows_no_environment())),
                     );
+                    if !envs_pop.is_empty() {
+                        col = col.child(menu_divider(pop_cx));
+                    }
                     for env in &envs_pop {
                         let eid = env.id.clone();
-                        let sel = sel_env_id.as_deref() == Some(env.id.as_str());
+                        let sel = is_pinned && sel_env_id.as_deref() == Some(env.id.as_str());
                         let ent_i = ent_env.clone();
                         let ph = pop_cx.entity().clone();
                         col = col.child(
-                            list_row(
+                            menu_option(
                                 SharedString::from(format!("fl-env-{eid}")),
                                 sel,
                                 pop_cx,
                                 move |_, w, cx| {
                                     ent_i.update(cx, |this, cx| {
+                                        this.env_pinned = true;
                                         this.selected_env_id = Some(eid.clone());
                                         cx.notify();
                                     });
@@ -340,23 +382,17 @@ impl Render for FlowsView {
                             .child(
                                 h_row()
                                     .gap(px(6.0))
-                                    .child(status_indicator(
-                                        if env.confirm_before_send {
-                                            StatusShape::Warn
-                                        } else {
-                                            StatusShape::Ok
-                                        },
-                                        pop_cx,
-                                    ))
-                                    .child(div().text_xs().child(env.name.clone())),
+                                    .min_w_0()
+                                    .child(env_color_dot(env.color, 7.0, pop_cx))
+                                    .child(div().text_xs().truncate().child(env.name.clone())),
                             )
-                            .children(env.confirm_before_send.then(|| {
-                                badge(
-                                    crate::ui::tr(pop_cx).flows().flows_guard_2(),
-                                    Tone::Warning,
-                                    pop_cx,
-                                )
-                            })),
+                            .children(
+                                sel.then(|| badge(fl_pop.env_pinned_badge(), Tone::Accent, pop_cx)),
+                            )
+                            .children(
+                                env.confirm_before_send
+                                    .then(|| badge(fl_pop.flows_guard_2(), Tone::Warning, pop_cx)),
+                            ),
                         );
                     }
                     col

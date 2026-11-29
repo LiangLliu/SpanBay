@@ -88,9 +88,10 @@
         <div class="tb-drag" aria-hidden="true"></div>
 
         <div class="tb-right">
-          <button id="tb-proxy-btn" class="tb-icon-btn" data-popover="global-proxy" title="全局代理：系统代理（HTTP · 流程 · AI）">
-            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
-            <span id="tb-proxy-dot" class="tb-status-dot dot-ok"></span>
+          <button id="tb-proxy-btn" class="tb-pill-btn" data-popover="global-proxy" title="全局情景：公司 VPN · 出站：socks5://10.0.0.2:1080（HTTP · 流程 · AI · MCP）">
+            <span id="tb-proxy-dot" class="ec-dot ec-teal"></span>
+            <span id="tb-proxy-label" class="tb-pill-label">公司 VPN</span>
+            <span class="text-faint fs-2xs">▾</span>
           </button>
           <button class="tb-icon-btn" data-action="toggle-console" title="诊断控制台 (⌘J)">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
@@ -256,7 +257,7 @@
                     <button class="active" data-req-mode="http" data-req-primary="http">HTTP</button>
                     <button data-req-mode="ai" data-req-primary="ai">AI API</button>
                   </div>
-                  <button class="btn btn-sm btn-ghost" data-popover="var-inspect" title="查看当前生效的环境变量与覆盖来源">变量</button>
+                  <button id="req-vars-btn" class="btn btn-sm btn-ghost" data-popover="var-inspect" title="快速查看、搜索、行内编辑生效变量并补全未解析变量">变量 (5) <span class="tag tag-warn" style="height:16px;padding:0 5px;font-size:10px">1 未解析</span></button>
                   <button class="btn btn-sm btn-ghost" data-modal="code-snippets" title="生成 cURL / fetch / Python / Go 代码">代码</button>
                   <button class="btn btn-sm" data-toast="已保存请求「List invoices」(⌘S)">保存</button>
                 </div>
@@ -269,7 +270,7 @@
                     <button class="url-method" data-popover="method"><span id="req-method-label" class="m-get">GET</span><span class="text-faint fs-2xs">▾</span></button>
                     <div class="url-text"><span class="url-var">{{base_url}}</span>/invoices/:invoice_id?status=open&amp;limit=25</div>
                   </div>
-                  <button class="select-pill" data-popover="env-pick"><span id="req-env-dot" class="dot dot-ok"></span> <span id="req-env-label">Staging</span> <span class="text-faint">▾</span></button>
+                  <button class="select-pill" data-popover="env-pick"><span id="req-env-dot" class="ec-dot ec-green"></span> <span id="req-env-label">Staging</span> <span class="text-faint">▾</span></button>
                   <button class="btn btn-primary" data-action="send-http" title="发送请求 (⌘↵)">发送</button>
                   <button class="btn-icon" title="发送并保存到文件…" data-toast="已打开保存文件对话框（发送并流式写入完整响应）">⬇</button>
                 </div>
@@ -709,7 +710,7 @@
                 <span id="flow-work-title" class="work-title">电商下单支付全链路</span>
                 <span id="flow-work-status" class="tag tag-ok">● 全部通过</span>
                 <div class="work-actions">
-                  <button class="select-pill" data-popover="env-pick"><span class="dot dot-ok"></span> Staging ▾</button>
+                  <button id="flow-env-btn" class="select-pill" data-popover="flow-env-pick" title="默认跟随工作区当前环境，也可固定为指定环境"><span id="flow-env-dot" class="ec-dot ec-green"></span> <span id="flow-env-label">跟随：Staging</span> <span class="text-faint">▾</span></button>
                   <div class="pv-hist-nav" title="切换历史运行回放">
                     <button type="button" data-action="flow-hist-prev" title="上一次运行">‹</button>
                     <button type="button" id="flow-hist-label" data-popover="flow-runs">#12 全部通过 · 1.42s ▾</button>
@@ -899,74 +900,155 @@
           </section>
 
           <!-- ================================================================ -->
-          <!-- MODULE 5: ENVIRONMENTS                                           -->
+          <!-- MODULE 5: ENVIRONMENTS & GLOBAL CONTEXT                          -->
           <!-- ================================================================ -->
           <section class="module-view" data-module="environments">
             <div class="pane">
-              <div class="pane-head"><span class="pane-title">环境</span><button class="btn btn-sm" data-modal="new-env">+ 新建</button></div>
+              <div class="pane-head"><span class="pane-title">环境</span><button class="btn btn-sm btn-primary" data-modal="new-env">+ 新建</button></div>
               <div class="pane-body" style="padding-top:8px" data-select-list="env-pane">
-                <button class="list-row" data-env-pick="Local"><div class="list-row-col"><span class="list-row-title">Local</span><span class="list-row-sub">无变量覆盖</span></div></button>
-                <button class="list-row selected" data-env-pick="Staging"><div class="list-row-col"><span class="list-row-title">Staging</span><span class="list-row-sub"><span class="text-ok">● 当前生效</span><span>·</span><span>10 个变量</span></span></div></button>
-                <button class="list-row" data-env-pick="Production"><div class="list-row-col"><span class="list-row-title">Production</span><span class="list-row-sub"><span class="text-warn">▲ 发送确认</span><span>·</span><span>8 个变量</span></span></div></button>
-                <div class="list-group-head"><span>工作区共享</span></div>
-                <button class="list-row" data-env-tab="globals"><span class="list-row-title">全局变量</span><span class="ml-auto text-faint fs-2xs">3</span></button>
-                <button class="list-row" data-env-tab="cookies"><span class="list-row-title">Cookie 罐</span><span class="ml-auto text-faint fs-2xs">6</span></button>
-                <button class="list-row" data-env-tab="certs"><span class="list-row-title">客户端证书</span><span class="ml-auto text-faint fs-2xs">1</span></button>
+                <div class="list-group-head">
+                  <span>应用全局</span>
+                  <button class="btn-icon" style="width:20px;height:20px" data-modal="new-profile" title="新建全局情景">+</button>
+                </div>
+                <button class="list-row" data-env-tab="global-profiles">
+                  <span class="list-row-title">全局情景</span>
+                  <span class="ml-auto tag" style="height:17px">2</span>
+                </button>
+                <button class="list-row sub-indent" data-profile-pick="corp-vpn">
+                  <span class="ec-dot ec-teal"></span>
+                  <span class="list-row-title">公司 VPN</span>
+                  <span class="ml-auto tag tag-ok" style="height:17px">生效</span>
+                </button>
+                <button class="list-row sub-indent" data-profile-pick="charles-debug">
+                  <span class="ec-dot ec-amber"></span>
+                  <span class="list-row-title">Charles 抓包</span>
+                </button>
+                <button class="list-row" data-env-tab="global-vault">
+                  <span class="list-row-title">全局变量库</span>
+                  <span class="ml-auto tag" style="height:17px">4</span>
+                </button>
+
+                <div class="list-group-head" style="margin-top:6px;border-top:1px solid var(--border-subtle);padding-top:10px"><span>当前工作区</span></div>
+                <button class="list-row" data-env-pick="Local">
+                  <span class="ec-dot ec-slate"></span>
+                  <div class="list-row-col"><span class="list-row-title">Local</span><span class="list-row-sub">无变量覆盖</span></div>
+                </button>
+                <button class="list-row selected" data-env-pick="Staging">
+                  <span class="ec-dot ec-green"></span>
+                  <div class="list-row-col">
+                    <span class="list-row-title row-center" style="gap:5px"><span>Staging</span><span class="tag tag-ok" style="height:17px">生效</span></span>
+                    <span class="list-row-sub">10 个变量 · 2 个秘密</span>
+                  </div>
+                </button>
+                <button class="list-row" data-env-pick="Production">
+                  <span class="ec-dot ec-red"></span>
+                  <div class="list-row-col">
+                    <span class="list-row-title row-center" style="gap:5px"><span>Production</span><span class="tag tag-accent" style="height:17px">代理</span><span class="tag tag-warn" style="height:17px">确认</span></span>
+                    <span class="list-row-sub">8 个变量 · 3 个秘密</span>
+                  </div>
+                </button>
+
+                <div class="list-group-head" style="margin-top:6px;border-top:1px solid var(--border-subtle);padding-top:10px"><span>工作区共享</span></div>
+                <button class="list-row" data-env-tab="globals"><span class="list-row-title">工作区 Globals</span><span class="ml-auto tag" style="height:17px">3</span></button>
+                <button class="list-row" data-env-tab="cookies"><span class="list-row-title">Cookie 罐</span><span class="ml-auto tag" style="height:17px">6</span></button>
+                <button class="list-row" data-env-tab="certs"><span class="list-row-title">TLS 证书</span><span class="ml-auto tag" style="height:17px">1</span></button>
               </div>
+              <div class="pane-foot"><span>3 个环境</span><button class="btn-icon" data-toast="已刷新环境与全局上下文">↻</button></div>
             </div>
 
             <div class="work">
-              <div class="work-head">
+              <div id="env-work-head" class="work-head">
+                <span id="env-work-dot" class="ec-dot ec-green"></span>
                 <span id="env-work-title" class="work-title">Staging</span>
+                <div id="env-color-picker" class="ec-picker" title="环境标识色点">
+                  <button class="ec-swatch" data-env-color="slate" title="石板灰"><span class="ec-dot ec-slate"></span></button>
+                  <button class="ec-swatch active" data-env-color="green" title="翡翠绿"><span class="ec-dot ec-green"></span></button>
+                  <button class="ec-swatch" data-env-color="blue" title="科技蓝"><span class="ec-dot ec-blue"></span></button>
+                  <button class="ec-swatch" data-env-color="amber" title="琥珀黄"><span class="ec-dot ec-amber"></span></button>
+                  <button class="ec-swatch" data-env-color="red" title="警示红"><span class="ec-dot ec-red"></span></button>
+                  <button class="ec-swatch" data-env-color="purple" title="星云紫"><span class="ec-dot ec-purple"></span></button>
+                  <button class="ec-swatch" data-env-color="teal" title="松石青"><span class="ec-dot ec-teal"></span></button>
+                </div>
                 <span id="env-work-badge" class="tag tag-ok">● 当前生效</span>
+                <span id="env-dirty-dot" class="dirty-dot" hidden title="有未保存更改（⌘S 保存）"></span>
                 <span id="env-work-meta" class="work-meta">10 个变量（2 个秘密）</span>
                 <div class="work-actions">
-                  <div class="seg">
+                  <div id="env-detail-seg" class="seg">
                     <button class="active" data-env-tab="vars">变量</button>
-                    <button data-env-tab="compare">对比</button>
                     <button data-env-tab="resolved">已解析</button>
-                    <button data-env-tab="protect">保护设置</button>
+                    <button data-env-tab="compare">对比</button>
+                    <button data-env-tab="protect">保护与网络</button>
                   </div>
-                  <button class="btn btn-sm btn-primary" data-toast="已保存环境变量「Staging」">保存</button>
+                  <button id="env-save-btn" class="btn btn-sm btn-primary" data-action="save-env-draft">保存 (⌘S)</button>
                 </div>
               </div>
 
               <div id="env-vars-view" class="kv-wrap">
-                <table class="kv-table">
-                  <thead><tr><th style="width:36px"></th><th style="width:24%">变量名</th><th style="width:16%">类型</th><th>当前值</th></tr></thead>
-                  <tbody id="env-vars-tbody">
-                    <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">base_url</td><td><span class="tag">文本</span></td><td class="mono">https://billing.staging.acme.dev</td></tr>
-                    <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">api_version</td><td><span class="tag">文本</span></td><td class="mono">2026-10-01</td></tr>
-                    <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">token</td><td><span class="tag tag-warn">秘密</span></td><td class="mono text-muted">•••••••••••• <span style="font-family:var(--font-ui);font-size:11px">（本地明文保险库，0600 权限）</span></td></tr>
-                    <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">webhook_secret</td><td><span class="tag tag-warn">秘密</span></td><td class="mono text-muted">•••••••••••• <span style="font-family:var(--font-ui);font-size:11px">（本地明文保险库，0600 权限）</span></td></tr>
-                    <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">tenant_id</td><td><span class="tag">文本</span></td><td class="kv-ph">未填写（引用时提示未解析）</td></tr>
-                    <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">mock_base_url</td><td><span class="tag">文本</span></td><td class="mono">http://127.0.0.1:4010/v1</td></tr>
-                    <tr class="kv-off"><td class="text-center"><span class="check-box"></span></td><td class="mono">idempotency_prefix</td><td><span class="tag">文本</span></td><td class="mono">stg-</td></tr>
-                    <tr>
-                      <td class="text-center">+</td>
-                      <td><div class="input-box sm sunken"><input id="new-env-key" placeholder="新增变量名…" /></div></td>
-                      <td><span class="tag">文本 ▾</span></td>
-                      <td>
-                        <div class="row-center">
-                          <div class="input-box sm sunken flex-1"><input id="new-env-val" placeholder="输入变量值…" /></div>
-                          <button class="btn btn-sm" data-action="add-env-var">+ 添加变量</button>
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                <div class="row-between" style="gap:8px;flex-wrap:wrap">
+                  <div class="input-box sm sunken" style="width:230px"><input data-filter-rows="#env-vars-tbody tr" placeholder="筛选变量名、值或备注…" /></div>
+                  <div class="row-center" style="gap:8px">
+                    <div id="env-edit-mode-seg" class="seg">
+                      <button class="active" data-env-edit-mode="table">表格</button>
+                      <button data-env-edit-mode="dotenv">.env 批量</button>
+                    </div>
+                    <span class="tag">秘密仅存本机 0600 保险库</span>
+                  </div>
+                </div>
 
-                <!-- Lower Resolution Order & Vault Boundary Cards -->
+                <div id="env-table-box" class="col-stack">
+                  <table class="kv-table">
+                    <thead><tr><th style="width:32px"></th><th style="width:20%">变量名</th><th style="width:30%">团队 / 共享值（点击行内编辑）</th><th style="width:24%">本机覆盖（仅本机，不同步）</th><th>备注</th></tr></thead>
+                    <tbody id="env-vars-tbody">
+                      <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">base_url</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">https://billing.staging.acme.dev</td><td class="mono row-center" style="gap:5px"><span class="tag tag-accent" style="height:17px">本机</span><span class="flex-1">http://127.0.0.1:4010</span><button class="btn-icon" style="width:18px;height:18px" data-action="reset-local-override" title="清除本机覆盖">↺</button></td><td class="text-muted">本地联调覆写</td></tr>
+                      <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">api_version</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">2026-10-01</td><td class="text-faint">—</td><td class="text-muted">协议版本</td></tr>
+                      <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">token <span class="tag tag-warn" style="height:17px">秘密</span></td><td class="mono text-muted">••••••9kQ <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已由核心直接复制秘密到剪贴板">复制</button></td><td class="text-faint">—</td><td class="text-muted">Bearer 令牌</td></tr>
+                      <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">webhook_secret <span class="tag tag-warn" style="height:17px">秘密</span></td><td class="mono text-muted">••••••3fA <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已由核心直接复制秘密到剪贴板">复制</button></td><td class="text-faint">—</td><td class="text-muted">验签密钥</td></tr>
+                      <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">tenant_id</td><td class="kv-ph inline-edit-cell" data-action="inline-edit-cell">未填写（引用时提示未解析）</td><td class="text-faint">—</td><td class="text-muted">测试租户</td></tr>
+                      <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">mock_base_url</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">http://127.0.0.1:4010/v1</td><td class="text-faint">—</td><td class="text-muted">Mock 发布地址</td></tr>
+                      <tr class="kv-off"><td class="text-center"><span class="check-box"></span></td><td class="mono">idempotency_prefix</td><td class="mono">stg-</td><td class="text-faint">—</td><td class="text-muted">已禁用</td></tr>
+                      <tr>
+                        <td class="text-center">+</td>
+                        <td><div class="input-box sm sunken"><input id="new-env-key" placeholder="新增变量名…" /></div></td>
+                        <td><div class="input-box sm sunken"><input id="new-env-val" placeholder="输入变量值…" /></div></td>
+                        <td><div class="input-box sm sunken"><input id="new-env-local" placeholder="可选：本机覆盖值…" /></div></td>
+                        <td><button class="btn btn-sm" data-action="add-env-var">+ 添加</button></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div id="env-dotenv-box" class="card-panel" hidden>
+                  <div class="card-panel-head">
+                    <span>批量 `.env` 编辑与粘贴模式</span>
+                    <span id="dotenv-diff-badge" class="tag tag-accent">+1 新增 · ~1 更新 · 4 不变</span>
+                  </div>
+                  <div class="fs-xs text-muted">粘贴标准 <code>KEY=VALUE</code> 文本，已有秘密变量不会在纯文本中回显，应用时自动保留已有秘密与 <code>local_value</code> 本机覆盖。</div>
+                  <textarea id="env-dotenv-input" class="dotenv-area">base_url=https://billing.staging.acme.dev
+api_version=2026-10-01
+tenant_id=ten_01J9X_demo
+mock_base_url=http://127.0.0.1:4010/v1
+STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
+                  <div class="row-wrap" style="align-items:center">
+                    <span class="fs-xs text-warn">检测到疑似凭据键（点击勾选存为秘密）：</span>
+                    <button class="tag tag-accent" data-action="toggle-dotenv-secret">✓ STRIPE_API_TOKEN</button>
+                  </div>
+                  <div class="row-center" style="justify-content:flex-end;gap:8px">
+                    <button class="btn btn-sm" data-env-edit-mode="table">取消</button>
+                    <button class="btn btn-sm btn-primary" data-action="apply-dotenv">应用到草稿</button>
+                  </div>
+                </div>
+
+                <!-- Lower 7-Layer Resolution Order & Local Override Boundary Cards -->
                 <div class="grid-2col">
                   <div class="card-panel">
-                    <div class="card-panel-head"><span>变量解析优先级与引用检查</span><button class="text-accent" data-env-tab="resolved">查看完整求值表 →</button></div>
-                    <div class="fs-xs text-muted">覆盖顺序：<b class="text-ink1">Flow 运行输入</b> &gt; <b class="text-ink1">当前环境 (Staging)</b> &gt; <b class="text-ink1">工作区全局变量</b></div>
+                    <div class="card-panel-head"><span>七层变量解析优先级与引用检查</span><button class="text-accent" data-env-tab="resolved">查看完整求值表 →</button></div>
+                    <div class="fs-xs text-muted">优先级：<b class="text-ink1">运行时</b> &gt; <b class="text-ink1">数据</b> &gt; <b class="text-ink1">当前环境 (Staging)</b> &gt; <b class="text-ink1">集合</b> &gt; <b class="text-ink1">工作区 Globals</b> &gt; <b class="text-ink1">全局情景</b> &gt; <b class="text-ink1">全局变量库</b></div>
                     <div class="fs-2xs text-warn">▲ 未解析提醒：<code>{{tenant_id}}</code> 当前为空，在 <code>POST Create invoice</code> 等 2 个请求中被引用。</div>
                   </div>
                   <div class="card-panel">
-                    <div class="card-panel-head"><span>秘密保险库与文件夹同步边界</span><span class="tag tag-ok">Unix 0600</span></div>
-                    <div class="fs-xs text-muted">秘密类型变量存储在主库旁的 <code>&lt;db&gt;.secrets</code>（以 <code>vault</code> 附着，本地明文 SQLite，文件权限 0600）。</div>
-                    <div class="fs-2xs text-muted">导出 JSON 或启用 Git 文件夹同步时，秘密值自动剥离，仅同步变量名与类型声明。</div>
+                    <div class="card-panel-head"><span>本机覆盖与 0600 保险库同步边界</span><span class="tag tag-ok">Unix 0600</span></div>
+                    <div class="fs-xs text-muted">秘密存放在主库旁 <code>&lt;db&gt;.secrets</code>（明文 SQLite，权限 0600）；<code>local_value</code> 本机覆盖仅留本机，同步导出自动剥离、导入自动保留。</div>
+                    <div class="fs-2xs text-muted">服务商与 MCP 支持显式 <code>{{global.KEY}}</code>，同步导出保留引用表达式不脱敏。</div>
                   </div>
                 </div>
               </div>
@@ -1229,7 +1311,7 @@
                       <div class="list-row" style="background:var(--bg-surface);border-color:var(--border-subtle)">
                         <span class="dot dot-ok"></span>
                         <div class="list-row-col">
-                          <span class="list-row-title">key_relay_main <span class="mono text-muted" style="font-weight:400">sk-…7f3c</span></span>
+                          <span class="list-row-title row-center" style="gap:6px"><span>key_relay_main</span><span class="tag tag-accent mono" style="height:17px" title="动态引用全局秘密变量，变更后立即生效">{{global.RELAY_API_KEY}}</span></span>
                           <span class="list-row-sub">上次探测 12 分钟前 · Chat / Messages / Gemini / Embeddings</span>
                         </div>
                         <span class="mono fw-600">$12.40</span>
@@ -1243,6 +1325,12 @@
                         </div>
                         <span class="mono text-muted">$5.00</span>
                         <button class="btn btn-sm" data-toast="key_relay_backup 连通性探测正常（200 OK · 410 ms）">探测</button>
+                      </div>
+                      <div class="row-center" style="gap:6px;padding-top:2px">
+                        <div class="input-box sm sunken" style="width:130px"><input placeholder="密钥别名" /></div>
+                        <div class="input-box sm sunken flex-1"><input id="prov-new-key-inp" placeholder="输入密钥或插入 {{global.KEY}}" /></div>
+                        <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="prov-new-key-inp" data-insert-replace="1">🌐 全局变量</button>
+                        <button class="btn btn-sm btn-primary" data-toast="已保存 API 密钥至本地 0600 保险库">保存</button>
                       </div>
                     </div>
 
@@ -1941,6 +2029,8 @@
         <button class="palette-item" data-nav-to="flows"><span class="tag tag-ok">流程</span><span class="flex-1">电商下单支付全链路（条件分支 + 并行汇合 + 泳道）</span><span class="text-faint fs-2xs">流程</span></button>
         <button class="palette-item" data-nav-to="chat"><span class="dot dot-warn"></span><span class="flex-1">修复网关 429 熔断与退避（待审批）</span><span class="text-faint fs-2xs">对话</span></button>
         <button class="palette-item" data-nav-to="runs"><span class="tag tag-accent">看板</span><span class="flex-1">全局运行看板（并发槽位 1/3）</span><span class="text-faint fs-2xs">运行看板</span></button>
+        <button class="palette-item" data-nav-to="environments" data-env-tab="global-profiles"><span class="ec-dot ec-teal"></span><span class="flex-1">全局情景（Global Profiles · 公司 VPN）</span><span class="text-faint fs-2xs">应用全局</span></button>
+        <button class="palette-item" data-nav-to="environments" data-env-tab="global-vault"><span class="tag tag-accent">全局</span><span class="flex-1">全局变量库（Global Vault · 4 项）</span><span class="text-faint fs-2xs">应用全局</span></button>
         <button class="palette-item" data-nav-to="gateway"><span class="dot dot-live"></span><span class="flex-1">本地网关 :4141</span><span class="kbd">⌘8</span></button>
         <button class="palette-item" data-nav-to="settings"><span class="flex-1">外观与多主题设置</span><span class="kbd">⌘,</span></button>
         <div class="list-group-head"><span>快捷向导与弹窗</span></div>

@@ -6,9 +6,10 @@ use std::sync::OnceLock;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use spanbay_base::proxy_url;
 use spanbay_base::time::now_ms;
 use spanbay_model::models::{
-    Collection, Environment, EnvironmentId, EnvironmentVariable, WorkspaceId,
+    Collection, EnvColor, Environment, EnvironmentId, EnvironmentVariable, WorkspaceId,
 };
 
 use crate::sqlite::i64_from_usize;
@@ -29,6 +30,7 @@ fn revision_of(head: impl Hash, variables: &[EnvironmentVariable]) -> String {
             &variable.id,
             &variable.key,
             &variable.value,
+            &variable.local_value,
             variable.is_secret,
             variable.enabled,
             &variable.note,
@@ -38,12 +40,14 @@ fn revision_of(head: impl Hash, variables: &[EnvironmentVariable]) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// The revision of a saved environment: its name, guard flags, declared hosts and variables.
+/// The revision of a saved environment: its name, color, proxy, guard flags, declared hosts and variables.
 #[must_use]
 pub fn environment_revision(environment: &Environment) -> String {
     revision_of(
         (
             &environment.name,
+            environment.color,
+            &environment.proxy_url,
             environment.confirm_before_send,
             environment.confirm_safe_methods,
             &environment.declared_hosts,
@@ -81,22 +85,22 @@ const ENV_VALUE: &str =
     "CASE WHEN v.is_secret = 1 AND v.value = '' THEN COALESCE(s.value_text, '') ELSE v.value END";
 
 /// The `environments` columns [`environment_row`] reads; callers append `WHERE`/`ORDER BY`.
-const SELECT_ENVIRONMENT: &str = "SELECT id, workspace_id, name, confirm_before_send, confirm_safe_methods, declared_hosts_json, guard_changed_at_ms FROM environments";
+const SELECT_ENVIRONMENT: &str = "SELECT id, workspace_id, name, color, proxy_url, confirm_before_send, confirm_safe_methods, declared_hosts_json, guard_changed_at_ms FROM environments";
 
-/// Inserts one global variable: workspace, position, key, value, flags, note, id.
+/// Inserts one global variable: workspace, position, key, value, local_value, flags, note, id.
 const INSERT_GLOBAL_VARIABLE: &str = "
     INSERT INTO global_variables (
-        workspace_id, position, key, value, is_secret, enabled, note, variable_id
+        workspace_id, position, key, value, local_value, is_secret, enabled, note, variable_id
     )
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 ";
 
-/// Inserts one environment variable: environment, position, key, value, flags, note, id.
+/// Inserts one environment variable: environment, position, key, value, local_value, flags, note, id.
 const INSERT_ENVIRONMENT_VARIABLE: &str = "
     INSERT INTO environment_variables (
-        environment_id, position, key, value, is_secret, enabled, note, variable_id
+        environment_id, position, key, value, local_value, is_secret, enabled, note, variable_id
     )
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 ";
 
 /// Secret-store key of a secret environment variable. The SQL here builds the same key as
@@ -177,7 +181,7 @@ impl WorkspaceStore {
         self.load_variables(
             &format!(
                 "
-            SELECT v.key, {ENV_VALUE}, v.is_secret, v.enabled, v.note, v.variable_id
+            SELECT v.key, {ENV_VALUE}, v.local_value, v.is_secret, v.enabled, v.note, v.variable_id
             FROM global_variables v
             LEFT JOIN secrets s
               ON s.secret_ref = 'global.' || v.workspace_id || '.' || v.key
@@ -200,6 +204,14 @@ impl WorkspaceStore {
         connection: &Connection,
         environment: &Environment,
     ) -> Result<(), StorageError> {
+        let now = now_ms();
+        let split_proxy = proxy_url::split(environment.proxy_url.trim());
+        let proxy_ref = proxy_url::environment_secret(environment.id.as_str());
+        if let Some(password) = split_proxy.password {
+            secrets::put(connection, &proxy_ref, &password, now)?;
+        } else if !split_proxy.is_masked {
+            secrets::delete(connection, &proxy_ref)?;
+        }
         // The conflict clause only updates a row the workspace already owns, so an id owned by
         // another workspace changes nothing and is reported instead of being taken over. A new
         // row keeps the caller's `guard_changed_at` (an undone delete); an update stamps it
@@ -207,12 +219,14 @@ impl WorkspaceStore {
         let changed = connection.execute(
             "
             INSERT INTO environments (
-                id, workspace_id, name, confirm_before_send, confirm_safe_methods,
+                id, workspace_id, name, color, proxy_url, confirm_before_send, confirm_safe_methods,
                 declared_hosts_json, updated_at, guard_changed_at_ms
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?7)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?9)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
+                color = excluded.color,
+                proxy_url = excluded.proxy_url,
                 confirm_before_send = excluded.confirm_before_send,
                 confirm_safe_methods = excluded.confirm_safe_methods,
                 declared_hosts_json = excluded.declared_hosts_json,
@@ -220,18 +234,20 @@ impl WorkspaceStore {
                 guard_changed_at_ms = CASE
                     WHEN environments.confirm_before_send IS NOT excluded.confirm_before_send
                       OR environments.confirm_safe_methods IS NOT excluded.confirm_safe_methods
-                    THEN ?8 ELSE environments.guard_changed_at_ms END
+                    THEN ?10 ELSE environments.guard_changed_at_ms END
             WHERE environments.workspace_id = excluded.workspace_id
             ",
             params![
                 environment.id.as_str(),
                 environment.workspace_id.as_str(),
                 environment.name,
+                environment.color.as_str(),
+                split_proxy.masked,
                 environment.confirm_before_send,
                 environment.confirm_safe_methods,
                 serde_json::to_string(&environment.declared_hosts)?,
                 environment.guard_changed_at,
-                now_ms(),
+                now,
             ],
         )?;
         if changed == 0 {
@@ -328,6 +344,14 @@ impl WorkspaceStore {
     /// Builds the domain environment of a stored row, loading its variables.
     fn environment_from_row(&self, row: StoredEnvironment) -> Result<Environment, StorageError> {
         let mut environment = Environment::new(&row.id, &row.workspace_id, &row.name)?;
+        environment.color = EnvColor::from_stored(&row.color);
+        environment.proxy_url = row.proxy_url;
+        if !environment.proxy_url.is_empty()
+            && let Some(password) =
+                secrets::get(&self.connection, &proxy_url::environment_secret(&row.id))?
+        {
+            environment.proxy_url = proxy_url::restore(&environment.proxy_url, &password);
+        }
         environment.confirm_before_send = row.confirm_before_send;
         environment.confirm_safe_methods = row.confirm_safe_methods;
         environment.declared_hosts = serde_json::from_str(&row.declared_hosts_json)?;
@@ -360,6 +384,9 @@ impl WorkspaceStore {
                 "DELETE FROM environments WHERE workspace_id = ?1 AND id = ?2",
                 params![workspace_id.as_str(), id.as_str()],
             )?;
+            if affected_rows > 0 {
+                secrets::delete(transaction, &proxy_url::environment_secret(id.as_str()))?;
+            }
             Ok(affected_rows > 0)
         })
     }
@@ -401,7 +428,7 @@ impl WorkspaceStore {
         self.load_variables(
             &format!(
                 "
-            SELECT v.key, {ENV_VALUE}, v.is_secret, v.enabled, v.note, v.variable_id
+            SELECT v.key, {ENV_VALUE}, v.local_value, v.is_secret, v.enabled, v.note, v.variable_id
             FROM environment_variables v
             LEFT JOIN secrets s
               ON s.secret_ref = 'env.' || v.environment_id || '.' || v.key
@@ -433,7 +460,7 @@ impl WorkspaceStore {
 }
 
 /// Inserts `variables` of `owner_id` in order with `insert_sql` (binding owner, position, key,
-/// value, flags, note and id). A secret value moves into the secret store under
+/// value, local_value, flags, note and id). A secret value moves into the secret store under
 /// `secret_ref(key)` first.
 fn insert_variables(
     connection: &Connection,
@@ -446,11 +473,17 @@ fn insert_variables(
     let mut insert = connection.prepare(insert_sql)?;
     for (position, variable) in variables.iter().enumerate() {
         let stored_value = column_value(connection, &secret_ref(&variable.key), variable, now_ms)?;
+        let local_value = if variable.is_secret {
+            None
+        } else {
+            variable.local_value.as_deref()
+        };
         insert.execute(params![
             owner_id,
             i64_from_usize(position),
             variable.key,
             stored_value,
+            local_value,
             variable.is_secret,
             variable.enabled,
             variable.note,
@@ -464,6 +497,8 @@ struct StoredEnvironment {
     id: String,
     workspace_id: String,
     name: String,
+    color: String,
+    proxy_url: String,
     confirm_before_send: bool,
     confirm_safe_methods: bool,
     declared_hosts_json: String,
@@ -475,10 +510,12 @@ fn environment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironmen
         id: row.get(0)?,
         workspace_id: row.get(1)?,
         name: row.get(2)?,
-        confirm_before_send: row.get(3)?,
-        confirm_safe_methods: row.get(4)?,
-        declared_hosts_json: row.get(5)?,
-        guard_changed_at: row.get(6)?,
+        color: row.get(3)?,
+        proxy_url: row.get(4)?,
+        confirm_before_send: row.get(5)?,
+        confirm_safe_methods: row.get(6)?,
+        declared_hosts_json: row.get(7)?,
+        guard_changed_at: row.get(8)?,
     })
 }
 
@@ -486,16 +523,18 @@ fn variable_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironmentVa
     Ok(StoredEnvironmentVariable {
         key: row.get(0)?,
         value: row.get(1)?,
-        is_secret: row.get(2)?,
-        enabled: row.get(3)?,
-        note: row.get(4)?,
-        id: row.get(5)?,
+        local_value: row.get(2)?,
+        is_secret: row.get(3)?,
+        enabled: row.get(4)?,
+        note: row.get(5)?,
+        id: row.get(6)?,
     })
 }
 
 struct StoredEnvironmentVariable {
     key: String,
     value: Option<String>,
+    local_value: Option<String>,
     is_secret: bool,
     enabled: bool,
     note: String,
@@ -522,6 +561,11 @@ impl StoredEnvironmentVariable {
             EnvironmentVariable::plain(&self.key, value)?
         };
 
+        variable.local_value = if self.is_secret {
+            None
+        } else {
+            self.local_value
+        };
         variable.enabled = self.enabled;
         variable.note = self.note;
         variable.id = self.id;

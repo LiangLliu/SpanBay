@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod chrome;
+pub mod global_context;
 pub mod handoffs;
 pub mod module_host;
 pub mod palette;
@@ -22,8 +23,9 @@ use gpui_kit::{
     Subscription, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    ProxyTestDto, agent_attention_subscribe_impl, llm_subscribe_impl, set_window_focused,
-    settings_get_impl, settings_subscribe_impl, workspace_list_impl,
+    GlobalContextSnapshotDto, ProxyTestDto, agent_attention_subscribe_impl,
+    global_context_get_impl, llm_subscribe_impl, set_window_focused, settings_get_impl,
+    settings_subscribe_impl, workspace_list_impl,
 };
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::model::events::Sequenced;
@@ -72,6 +74,7 @@ pub struct AppShell {
     pub(crate) proxy_url_input: Entity<InputState>,
     pub(crate) proxy_testing: bool,
     pub(crate) proxy_test_result: Option<ProxyTestDto>,
+    pub(crate) global_context: Option<GlobalContextSnapshotDto>,
     pub(crate) provider_attention_count: usize,
     pub(crate) running_mock_summary: Vec<(String, String, u16)>,
     pub(crate) workspace_counts: HashMap<String, (usize, usize)>,
@@ -198,9 +201,24 @@ impl AppShell {
                             | LlmEvent::Gap { .. }
                     )
                 });
+                let envs_changed = batches.iter().any(|seq| {
+                    matches!(
+                        seq.event,
+                        LlmEvent::EnvironmentsChanged { .. } | LlmEvent::Gap { .. }
+                    )
+                });
+                let global_changed = batches.iter().any(|seq| {
+                    matches!(
+                        seq.event,
+                        LlmEvent::GlobalContextChanged { .. } | LlmEvent::Gap { .. }
+                    )
+                });
                 if relevant {
                     this.refresh_running_work(cx);
                     cx.notify();
+                }
+                if envs_changed || global_changed {
+                    this.on_live_context_event(envs_changed, global_changed, cx);
                 }
             },
         ));
@@ -282,6 +300,7 @@ impl AppShell {
             }
         });
 
+        let global_context = global_context_get_impl(rt.state()).ok();
         let modules = ModuleHost::with_active_binding(
             state.active_workspace_id.clone(),
             state.active_environment_id.clone(),
@@ -301,6 +320,7 @@ impl AppShell {
             proxy_url_input,
             proxy_testing: false,
             proxy_test_result: None,
+            global_context,
             provider_attention_count: 0,
             running_mock_summary: Vec::new(),
             workspace_counts: HashMap::new(),
@@ -506,11 +526,13 @@ impl Render for AppShell {
                 }
                 this.close_overlays(cx);
             }))
-            .on_action(cx.listener(|this, _: &SaveActive, w, cx| {
-                if this.state.active_module == NavModule::Requests {
-                    this.modules.requests_save(w, cx);
-                }
-            }))
+            .on_action(cx.listener(
+                |this, _: &SaveActive, w, cx| match this.state.active_module {
+                    NavModule::Requests => this.modules.requests_save(w, cx),
+                    NavModule::Environments => this.modules.environments_save(cx),
+                    _ => {}
+                },
+            ))
             .on_action(cx.listener(|this, _: &SendRequest, w, cx| {
                 if this.state.active_module == NavModule::Requests {
                     this.modules.requests_send(w, cx);

@@ -22,8 +22,9 @@ use crate::llm::upstream::ConnLedger;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::SecretStore;
 use spanbay_model::events::EventSink;
+use spanbay_model::models::{EffectiveNetworkConfig, GlobalProfile};
 use spanbay_model::settings::{
-    AiGatewaySettings, Settings, SettingsEvent, SettingsHub, SettingsSection,
+    AiGatewaySettings, NetworkSettings, Settings, SettingsEvent, SettingsHub, SettingsSection,
 };
 use spanbay_store::DbConnection;
 pub use spanbay_store::storage::{DbConn, DbHandle};
@@ -57,6 +58,9 @@ pub struct LlmRuntime {
     db: DbHandle,
     version: AtomicU64,
     settings: RwLock<Arc<Settings>>,
+    /// Active app-global profile (network overrides + global variable overrides), pushed in by
+    /// the app on startup and whenever profiles change.
+    active_profile: RwLock<Option<Arc<GlobalProfile>>>,
     secrets: Arc<dyn SecretStore>,
     cache: Mutex<Option<Cached>>,
     /// Circuit breakers and moving averages, shared by the gateway and the client API.
@@ -104,6 +108,7 @@ impl LlmRuntime {
             db,
             version: AtomicU64::new(1),
             settings: RwLock::new(settings),
+            active_profile: RwLock::new(None),
             secrets,
             cache: Mutex::new(None),
             health: Arc::new(HealthBook::new()),
@@ -177,6 +182,45 @@ impl LlmRuntime {
             .settings
             .write()
             .unwrap_or_else(PoisonError::into_inner) = settings;
+    }
+
+    /// The currently active app-global profile, if any.
+    #[must_use]
+    pub fn active_profile(&self) -> Option<Arc<GlobalProfile>> {
+        self.active_profile
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the active global profile snapshot; the app calls this at startup and whenever
+    /// profiles are activated, updated, or deleted.
+    pub fn set_active_profile(&self, profile: Option<GlobalProfile>) {
+        *self
+            .active_profile
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = profile.map(Arc::new);
+    }
+
+    /// Effective outbound network settings for LLM providers, gateway, MCP, and agent web tools:
+    /// merges `Settings.network` with the active [`GlobalProfile`] while ALWAYS keeping TLS
+    /// certificate verification enabled.
+    #[must_use]
+    pub fn effective_network(&self) -> NetworkSettings {
+        let settings = self.settings();
+        let profile = self.active_profile();
+        EffectiveNetworkConfig::resolve(&settings.network, profile.as_deref())
+            .to_llm_network_settings(&settings.network)
+    }
+
+    /// Effective outbound network settings for the API request executor (honours `verify_tls`
+    /// override when a debug profile sets it).
+    #[must_use]
+    pub fn effective_api_network(&self) -> NetworkSettings {
+        let settings = self.settings();
+        let profile = self.active_profile();
+        EffectiveNetworkConfig::resolve(&settings.network, profile.as_deref())
+            .to_network_settings(&settings.network)
     }
 
     /// Marks the configuration changed so the next read rebuilds the snapshot.
@@ -355,20 +399,30 @@ pub fn circuit_config(settings: &AiGatewaySettings) -> CircuitConfig {
 /// # Errors
 /// [`AppError::Database`] on SQLite failure.
 pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppError> {
-    let providers: std::collections::HashMap<String, store::Provider> =
-        store::list_providers(connection)?
-            .into_iter()
-            .map(|provider| (provider.id.clone(), provider))
-            .collect();
+    let global_scopes = spanbay_store::storage::resolve_global_scopes_on(connection)?;
+    let mut providers: std::collections::HashMap<String, store::Provider> =
+        std::collections::HashMap::new();
     let mut headers = ProviderHeaders::default();
-    for provider in providers
-        .values()
-        .filter(|provider| !provider.quirks.extra_headers.is_empty())
-    {
-        headers.insert(
-            &provider.id,
-            store::resolve_provider_headers(connection, provider),
-        );
+    for raw_provider in store::list_providers(connection)? {
+        let resolved_headers = if raw_provider.quirks.extra_headers.is_empty() {
+            None
+        } else {
+            Some(store::resolve_provider_headers(connection, &raw_provider))
+        };
+        match store::resolve_provider_with_scopes(&raw_provider, &global_scopes) {
+            Ok(provider) => {
+                if let Some(res) = resolved_headers {
+                    headers.insert(&provider.id, res);
+                }
+                providers.insert(provider.id.clone(), provider);
+            }
+            Err(error) => {
+                // Record the unresolved global template error on this provider only so other
+                // providers in the gateway keep routing uninterrupted.
+                headers.insert(&raw_provider.id, Err(error));
+                providers.insert(raw_provider.id.clone(), raw_provider);
+            }
+        }
     }
     let mut keys: std::collections::HashMap<String, Vec<store::ResolvedKey>> =
         std::collections::HashMap::new();

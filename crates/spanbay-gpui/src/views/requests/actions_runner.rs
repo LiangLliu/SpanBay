@@ -338,6 +338,7 @@ impl RequestsView {
                                 .get(i)
                                 .cloned()
                                 .unwrap_or_else(|| v.value.clone()),
+                            local_value: v.local_value.clone(),
                             is_secret: v.is_secret,
                             enabled: v.enabled,
                             note: v.note.clone(),

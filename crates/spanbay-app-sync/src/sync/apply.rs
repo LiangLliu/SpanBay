@@ -36,8 +36,9 @@ use spanbay_workbench::mock::file_body_paths;
 
 use super::diff::{Item, mock_proxy_target, refused_fields};
 use super::docs::{
-    AliasBody, CollectionBody, Doc, EnvironmentBody, FlowBody, GlobalsBody, LooseBody, McpBody,
-    MockBody, ProviderBody, SkillsBody, WorkspaceBody, syncable_section,
+    AliasBody, AppGlobalsBody, CollectionBody, Doc, EnvironmentBody, FlowBody, GlobalProfileBody,
+    GlobalsBody, LooseBody, McpBody, MockBody, ProviderBody, SkillsBody, WorkspaceBody,
+    syncable_section,
 };
 use super::{
     EntityId, SyncChange, SyncChoice, SyncImportOptions, SyncImportResult, SyncKind, SyncSkipped,
@@ -150,6 +151,26 @@ struct Puts {
     keep_keys: bool,
 }
 
+/// Re-attaches any per-machine `local_value` overrides from `existing` onto incoming variables
+/// with matching keys so folder sync never wipes local overrides.
+fn preserve_local_overrides(
+    incoming: &mut [EnvironmentVariable],
+    existing: &[EnvironmentVariable],
+) {
+    let locals: HashMap<&str, &str> = existing
+        .iter()
+        .filter(|v| !v.is_secret)
+        .filter_map(|v| v.local_value.as_deref().map(|lv| (v.key.as_str(), lv)))
+        .collect();
+    for variable in incoming.iter_mut() {
+        if !variable.is_secret {
+            variable.local_value = locals.get(variable.key.as_str()).map(|s| (*s).to_owned());
+        } else {
+            variable.local_value = None;
+        }
+    }
+}
+
 fn put(
     state: &AppState,
     doc: &Doc,
@@ -159,6 +180,55 @@ fn put(
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
     match doc.kind {
+        SyncKind::AppGlobals => {
+            let mut body: AppGlobalsBody = parse(doc)?;
+            check_variables(&body.variables)?;
+            let store = state.store();
+            let existing = store.list_app_global_variables().map_err(text)?;
+            preserve_local_overrides(&mut body.variables, &existing);
+            store
+                .save_app_global_variables(&body.variables)
+                .map_err(text)?;
+            drop(store);
+            crate::app::notify_global_context_changed(state, "sync");
+            Ok(())
+        }
+        SyncKind::GlobalProfile => {
+            let mut body: GlobalProfileBody = parse(doc)?;
+            check_variables(&body.profile.variables)?;
+            let store = state.store();
+            let existing = store
+                .get_global_profile(body.profile.id.as_str())
+                .map_err(text)?;
+            // `is_active` is machine-local: keep the local active state on updates, false on add.
+            body.profile.is_active = existing.as_ref().is_some_and(|p| p.is_active);
+            if let Some(existing) = existing.as_ref() {
+                preserve_local_overrides(&mut body.profile.variables, &existing.variables);
+            }
+            if store
+                .global_profile_name_taken(&body.profile.name, body.profile.id.as_str())
+                .map_err(text)?
+            {
+                let base = body.profile.name.clone();
+                let mut n = 2_u32;
+                while store
+                    .global_profile_name_taken(&format!("{base} ({n})"), body.profile.id.as_str())
+                    .map_err(text)?
+                {
+                    n += 1;
+                }
+                body.profile.name = format!("{base} ({n})");
+            }
+            store.save_global_profile(&body.profile).map_err(text)?;
+            if let Some(ms) = doc.updated_at_ms {
+                store
+                    .sync_stamp_global_profile(body.profile.id.as_str(), ms)
+                    .map_err(text)?;
+            }
+            drop(store);
+            crate::app::notify_global_context_changed(state, "sync");
+            Ok(())
+        }
         SyncKind::Workspace => {
             let body: WorkspaceBody = parse(doc)?;
             let workspace =
@@ -266,7 +336,9 @@ fn put(
                 &body.environment.name,
             )
             .map_err(text)?;
-            let environment = Environment {
+            let mut environment = Environment {
+                color: body.environment.color,
+                proxy_url: body.environment.proxy_url,
                 variables: body.environment.variables,
                 confirm_before_send: body.environment.confirm_before_send,
                 confirm_safe_methods: body.environment.confirm_safe_methods,
@@ -276,6 +348,12 @@ fn put(
             check_variables(&environment.variables)?;
             let store = state.store();
             ensure_workspace_exists(&store, environment.workspace_id.as_str()).map_err(text)?;
+            if let Some(existing) = store
+                .get_environment(&environment.workspace_id, &environment.id)
+                .map_err(text)?
+            {
+                preserve_local_overrides(&mut environment.variables, &existing.variables);
+            }
             // A different local environment may already own the name (names are unique per
             // workspace, ignoring case). Ids are what documents refer to, so the incoming
             // environment keeps its id and takes the first free "Name (N)": the import never
@@ -319,10 +397,14 @@ fn put(
             Ok(())
         }
         SyncKind::Globals => {
-            let body: GlobalsBody = parse(doc)?;
+            let mut body: GlobalsBody = parse(doc)?;
             check_variables(&body.variables)?;
             let store = state.store();
             ensure_workspace_exists(&store, &body.workspace_id).map_err(text)?;
+            let existing = store
+                .list_global_variables(&body.workspace_id)
+                .map_err(text)?;
+            preserve_local_overrides(&mut body.variables, &existing);
             store
                 .save_global_variables(&body.workspace_id, &body.variables)
                 .map_err(text)?;
@@ -592,6 +674,19 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
     let workspace = local.workspace.clone().unwrap_or_default();
     let done = |result: Result<(), crate::error::AppError>| result.map_err(|e| text(e.message()));
     match local.kind {
+        SyncKind::AppGlobals => {
+            state.store().save_app_global_variables(&[]).map_err(text)?;
+            crate::app::notify_global_context_changed(state, "sync");
+            Ok(())
+        }
+        SyncKind::GlobalProfile => {
+            state
+                .store()
+                .delete_global_profile(&local.key)
+                .map_err(text)?;
+            crate::app::notify_global_context_changed(state, "sync");
+            Ok(())
+        }
         SyncKind::Workspace => done(workspace_delete_impl(state, local.key.clone())),
         SyncKind::Collection => done(delete_discarding(
             state,

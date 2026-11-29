@@ -207,6 +207,8 @@ impl EnvironmentsView {
                         id: env.id.as_str().to_owned(),
                         workspace_id: ws_id,
                         name: env.name,
+                        color: None,
+                        proxy_url: None,
                         variables: Vec::new(),
                         confirm_before_send: Some(false),
                         confirm_safe_methods: Some(false),
@@ -254,12 +256,16 @@ impl EnvironmentsView {
             return;
         }
         self.env_draft_name = name.clone();
+        let proxy_url = self.env_proxy_input.read(cx).value().trim().to_owned();
+        self.env_draft_proxy_url = proxy_url.clone();
         let vars: Vec<EnvironmentVariableInput> =
             self.env_draft_vars.iter().map(row_to_input).collect();
         let input = SaveEnvironmentInput {
             id: env_id,
             workspace_id: ws_id.clone(),
             name,
+            color: Some(self.env_draft_color),
+            proxy_url: Some(proxy_url),
             variables: vars,
             confirm_before_send: Some(self.env_draft_confirm),
             confirm_safe_methods: Some(self.env_draft_confirm_safe),
@@ -523,6 +529,11 @@ pub fn row_to_input(row: &EditableVarRow) -> EnvironmentVariableInput {
             row.value.clone().filter(|v| !v.is_empty())
         } else {
             Some(row.value.clone().unwrap_or_default())
+        },
+        local_value: if row.is_secret {
+            None
+        } else {
+            row.local_value.clone().filter(|v| !v.is_empty())
         },
         is_secret: row.is_secret,
         enabled: row.enabled,

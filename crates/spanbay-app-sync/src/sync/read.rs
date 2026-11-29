@@ -187,6 +187,24 @@ pub(crate) fn read_dir(dir: &Path) -> Result<Vec<Doc>, AppError> {
             Vec::new()
         })
     };
+    if present(&dir.join("global/variables.json")) {
+        add(
+            SyncKind::AppGlobals,
+            "global/variables.json".to_owned(),
+            &mut docs,
+            &mut problems,
+        );
+    } else if let Some(problem) = placeholder_problem(dir, "global/variables.json") {
+        problems.push(problem);
+    }
+    for file in listed("global/profiles", false, &mut problems) {
+        add(
+            SyncKind::GlobalProfile,
+            format!("global/profiles/{file}"),
+            &mut docs,
+            &mut problems,
+        );
+    }
     for workspace in listed("workspaces", true, &mut problems) {
         let base = format!("workspaces/{workspace}");
         for (file, kind) in [

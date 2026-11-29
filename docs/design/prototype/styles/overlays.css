@@ -126,6 +126,20 @@
 .pop-opt.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .pop-opt-col { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
 .pop-opt-sub { font-size: 11px; color: var(--ink-3); font-weight: 400; }
+.pop-sub-well {
+  margin-top: 4px; padding: 9px; border-radius: var(--r-md);
+  background: var(--bg-sunken); border: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.pop-warn-box {
+  margin: 4px 0; padding: 7px 8px; border-radius: var(--r-sm);
+  background: var(--warn-soft); border: 1px solid var(--warn-border);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.pop-var-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 5px 8px; border-radius: var(--r-sm); background: var(--bg-pane);
+}
 
 /* Bottom Console Drawer inside Requests */
 .console-drawer {

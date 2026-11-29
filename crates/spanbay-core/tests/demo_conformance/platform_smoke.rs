@@ -174,6 +174,7 @@ fn variable(key: &str, value: &str, secret: bool) -> EnvironmentVariableInput {
         id: None,
         key: key.to_owned(),
         value: Some(value.to_owned()),
+        local_value: None,
         is_secret: secret,
         enabled: true,
         note: String::new(),
@@ -191,6 +192,8 @@ fn sync_export_edit_preview_import_round_trip() {
             id: "env1".to_owned(),
             workspace_id: "ws1".to_owned(),
             name: "Dev".to_owned(),
+            color: None,
+            proxy_url: None,
             variables: vec![
                 variable("BASE", "http://dev", false),
                 variable("API_KEY", "super-secret-value", true),

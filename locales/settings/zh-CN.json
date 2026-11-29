@@ -974,5 +974,8 @@
   "set.widgets.h_ago": "{h}小时前",
   "set.widgets.m_ago": "{m}分钟前",
   "set.widgets.needs_auth_token": "需要处理：缺少令牌",
-  "set.widgets.no_enabled_models_add_a": "没有可用模型（请先在「服务商」启用服务商与模型）"
+  "set.widgets.no_enabled_models_add_a": "没有可用模型（请先在「服务商」启用服务商与模型）",
+  "set.mcp.needs_restart": "需重启生效",
+  "set.mcp.needs_restart_tip": "运行期间其引用的全局变量或全局网络配置已更新，重启该 MCP 服务器后生效。",
+  "set.mcp.global_ref_hint": "支持使用 {{global.KEY}} 引用全局凭据库变量（连接时动态展开）。"
 }

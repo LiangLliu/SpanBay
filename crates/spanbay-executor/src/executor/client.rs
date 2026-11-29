@@ -95,14 +95,15 @@ impl Deref for ProbedClient {
     }
 }
 
-/// The route of `request` to `host`: a request that follows Settings for its proxy
-/// takes the one rule of every outbound client (local and `no_proxy` hosts direct, else the
-/// global proxy, else the system proxy); a request with its own proxy uses it, and its own empty
-/// value stays "no proxy".
+/// The route of `request` to `host`:
+/// 1. Request's own proxy (when not inheriting `ProxyUrl`; empty means `"direct"`),
+/// 2. Workspace environment proxy (`network.env_proxy_url`, when set),
+/// 3. Global outbound rule (`Global Profile > Settings.network.proxy_url > System`, with
+///    local and `no_proxy` hosts going direct).
 pub(crate) fn proxy_route(request: &Request, network: &AuxiliaryNetwork, host: &str) -> ProxyRoute {
     let options = &request.network_options;
     let own = if options.inherit.contains(&NetworkField::ProxyUrl) {
-        ""
+        network.env_proxy_url.trim()
     } else {
         options
             .proxy_url

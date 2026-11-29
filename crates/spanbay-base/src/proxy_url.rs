@@ -21,6 +21,18 @@ pub fn request_secret(request_id: &str) -> String {
     format!("request.{request_id}.proxy_password")
 }
 
+/// Secret reference of the proxy password of global profile `profile_id`.
+#[must_use]
+pub fn profile_secret(profile_id: &str) -> String {
+    format!("profile.{profile_id}.proxy_password")
+}
+
+/// Secret reference of the proxy password of workspace environment `environment_id`.
+#[must_use]
+pub fn environment_secret(environment_id: &str) -> String {
+    format!("env.{environment_id}.proxy_password")
+}
+
 /// A proxy URL split for storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Split {

@@ -84,6 +84,12 @@ pub(super) fn render_extra_cards(
             .gap(px(6.0))
             .child(div().w(px(180.0)).child(text_input(&form.new_hdr_name)))
             .child(div().flex_1().child(text_input(&form.new_hdr_val)))
+            .child(crate::views::global_ref_picker::global_ref_insert_popover(
+                "cfg-hdr-glob",
+                form.new_hdr_val.clone(),
+                false,
+                cx,
+            ))
             .child(
                 btn_secondary(
                     "cfg-hdr-add",
@@ -313,7 +319,15 @@ pub(super) fn render_extra_cards(
                         .providers()
                         .prov_detail_config_extra_empty_follows_settings_network_enter(),
                 )),
-                div().w(px(280.0)).child(text_input(&form.proxy_input)),
+                h_row()
+                    .gap(px(6.0))
+                    .child(div().w(px(240.0)).child(text_input(&form.proxy_input)))
+                    .child(crate::views::global_ref_picker::global_ref_insert_popover(
+                        "cfg-proxy-glob",
+                        form.proxy_input.clone(),
+                        false,
+                        cx,
+                    )),
                 cx,
             ))
             .child(field_row(

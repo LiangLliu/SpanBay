@@ -122,6 +122,7 @@ fn variable(key: &str, value: &str, secret: bool) -> EnvironmentVariableInput {
         id: None,
         key: key.to_owned(),
         value: Some(value.to_owned()),
+        local_value: None,
         is_secret: secret,
         enabled: true,
         note: String::new(),
@@ -135,6 +136,8 @@ fn environment(state: &AppState, id: &str, name: &str, variables: Vec<Environmen
             id: id.to_owned(),
             workspace_id: "ws1".to_owned(),
             name: name.to_owned(),
+            color: None,
+            proxy_url: None,
             variables,
             confirm_before_send: Some(true),
             confirm_safe_methods: Some(true),
@@ -2040,6 +2043,195 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
             .unwrap()
             .contains("http://b2")
     );
+    drop((a, b));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn sync_global_vault_profiles_and_local_overrides_round_trip() {
+    use crate::app::{
+        SaveAppGlobalsInput, SaveGlobalProfileInput, app_globals_save_impl,
+        global_profile_save_impl,
+    };
+    use crate::workspace::models::{EnvColor, ProfileProxyMode};
+
+    let root = temp_dir("global_ctx");
+    let dir = root.join("folder");
+
+    // Machine A: Global Vault, active Global Profile with proxy credentials, Env with local_value,
+    // and Provider referencing {{global.SHARED_KEY}}.
+    let a = file_state(&root.join("a.sqlite3"));
+    workspace_create_impl(&a, "ws1".into(), "Main".into()).unwrap();
+    app_globals_save_impl(
+        &a,
+        SaveAppGlobalsInput {
+            variables: vec![
+                variable("RELAY_HOST", "relay.example.com", false),
+                variable("SHARED_KEY", "sk-global-secret-123", true),
+            ],
+            base_revision: None,
+            confirm_host_change: false,
+        },
+    )
+    .unwrap();
+    global_profile_save_impl(
+        &a,
+        SaveGlobalProfileInput {
+            id: "prof_office".into(),
+            name: "Office".into(),
+            color: EnvColor::Blue,
+            is_active: true,
+            proxy_mode: ProfileProxyMode::Custom,
+            proxy_url: "http://alice:p4ss@proxy.office:8080".into(),
+            no_proxy: Some(vec!["localhost".into()]),
+            ca_bundle_path: None,
+            verify_tls: None,
+            variables: vec![
+                variable("REGION", "us-east", false),
+                variable("PROFILE_TOKEN", "prof-secret-999", true),
+            ],
+            position: 0,
+            base_revision: None,
+            confirm_host_change: false,
+        },
+    )
+    .unwrap();
+    environment_save_impl(
+        &a,
+        SaveEnvironmentInput {
+            id: "env1".into(),
+            workspace_id: "ws1".into(),
+            name: "Dev".into(),
+            color: Some(EnvColor::Green),
+            proxy_url: Some("http://bob:envpass@127.0.0.1:9090".into()),
+            variables: vec![EnvironmentVariableInput {
+                id: None,
+                key: "BASE_URL".into(),
+                value: Some("https://dev.example.com".into()),
+                local_value: Some("http://localhost:3000".into()),
+                is_secret: false,
+                enabled: true,
+                note: String::new(),
+            }],
+            confirm_before_send: None,
+            confirm_safe_methods: None,
+            declared_hosts: None,
+            base_revision: None,
+        },
+    )
+    .unwrap();
+
+    // Provider key referencing {{global.SHARED_KEY}} stays unmasked as a portable reference.
+    let mut p = provider();
+    p.base_url = "https://{{global.RELAY_HOST}}/v1".into();
+    p.quirks
+        .extra_headers
+        .insert("X-Relay-Auth".into(), "Bearer {{global.SHARED_KEY}}".into());
+    llm_provider_save_impl(&a, p).unwrap();
+    llm_key_save_impl(
+        &a,
+        SaveProviderKeyInput {
+            id: "k_global".into(),
+            provider_id: "openai".into(),
+            name: "Shared".into(),
+            secret: Some("{{global.SHARED_KEY}}".into()),
+            enabled: true,
+            position: 0,
+            notes: None,
+            group_name: None,
+            protocols: None,
+            management_token: None,
+            api_user_id: None,
+        },
+    )
+    .unwrap();
+
+    sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+
+    let exported = files(&dir);
+    let global_vars_text =
+        fs::read_to_string(dir.join(find(&exported, "global/variables.json"))).unwrap();
+    let profile_text = fs::read_to_string(dir.join(find(&exported, "global/profiles/"))).unwrap();
+    let env_text = fs::read_to_string(dir.join(find(&exported, "/environments/dev-"))).unwrap();
+    let provider_text = fs::read_to_string(dir.join(find(&exported, "llm/providers/"))).unwrap();
+
+    // Plaintext secrets & proxy passwords & local_value must NOT leak into exported files.
+    assert!(!global_vars_text.contains("sk-global-secret-123"));
+    assert!(global_vars_text.contains("{{secret:SHARED_KEY}}"));
+    assert!(!profile_text.contains("p4ss"));
+    assert!(!profile_text.contains("prof-secret-999"));
+    assert!(profile_text.contains("{{secret:profile.prof_office.proxy_url.userinfo}}"));
+    assert!(!env_text.contains("envpass"));
+    assert!(!env_text.contains("http://localhost:3000"));
+    assert!(env_text.contains("{{secret:env.env1.proxy_url.userinfo}}"));
+    // Portable {{global.KEY}} references stay intact in provider exports.
+    assert!(provider_text.contains("{{global.SHARED_KEY}}"));
+    assert!(provider_text.contains("https://{{global.RELAY_HOST}}/v1"));
+
+    // Machine B imports: active profile stays machine-local (false on fresh machine), and B's own
+    // local_value override on Dev survives subsequent re-imports.
+    let b = file_state(&root.join("b.sqlite3"));
+    workspace_create_impl(&b, "ws1".into(), "Main".into()).unwrap();
+    environment_save_impl(
+        &b,
+        SaveEnvironmentInput {
+            id: "env1".into(),
+            workspace_id: "ws1".into(),
+            name: "Dev".into(),
+            color: Some(EnvColor::Slate),
+            proxy_url: None,
+            variables: vec![EnvironmentVariableInput {
+                id: None,
+                key: "BASE_URL".into(),
+                value: Some("https://old.example.com".into()),
+                local_value: Some("http://localhost:4444".into()),
+                is_secret: false,
+                enabled: true,
+                note: String::new(),
+            }],
+            confirm_before_send: None,
+            confirm_safe_methods: None,
+            declared_hosts: None,
+            base_revision: None,
+        },
+    )
+    .unwrap();
+    // Stamp B's older copy earlier than A's export so A wins LWW cleanly.
+    b.store().sync_stamp_environment("env1", 1).unwrap();
+    let report = import(&b, &dir, &SyncImportOptions::default());
+    assert!(report.skipped_with_reason.is_empty(), "{report:?}");
+
+    let b_profile = b
+        .store()
+        .get_global_profile("prof_office")
+        .unwrap()
+        .expect("profile imported");
+    assert!(!b_profile.is_active, "is_active must stay machine-local");
+    assert_eq!(b_profile.color, EnvColor::Blue);
+
+    let ws1 = WorkspaceId::new("ws1").unwrap();
+    let env1 = crate::workspace::EnvironmentId::new("env1").unwrap();
+    let b_env = b.store().get_environment(&ws1, &env1).unwrap().unwrap();
+    assert_eq!(b_env.color, EnvColor::Green);
+    let base_var = b_env
+        .variables
+        .iter()
+        .find(|v| v.key == "BASE_URL")
+        .unwrap();
+    assert_eq!(base_var.value.as_deref(), Some("https://dev.example.com"));
+    assert_eq!(
+        base_var.local_value.as_deref(),
+        Some("http://localhost:4444"),
+        "machine-local override must survive sync import"
+    );
+
+    let b_key = llm_key_list_impl(&b, Some("openai"))
+        .unwrap()
+        .into_iter()
+        .find(|k| k.id == "k_global")
+        .expect("provider key imported");
+    assert_eq!(b_key.global_secret_ref.as_deref(), Some("SHARED_KEY"));
+
     drop((a, b));
     fs::remove_dir_all(root).unwrap();
 }

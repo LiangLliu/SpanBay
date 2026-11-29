@@ -13,13 +13,12 @@ use crate::agent::mcp::{
     AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpStreamEvent,
     McpTool, McpTransportConfig, McpTrustState, TEST_ID_PREFIX, config_fingerprint,
     delete_server_secrets, effective_hints, externalize_transport, mcp_name_key, mcp_policy_key,
-    mcp_tool_name, prune_server_secrets, resolve_transport, tool_fingerprint,
+    mcp_tool_name, prune_server_secrets, resolve_transport_with_globals, tool_fingerprint,
 };
 use crate::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
 use crate::agent::skills::{MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill};
 use crate::error::AppError;
 use crate::events::{EventSink, Sequenced};
-use crate::secrets::SecretStore;
 use crate::settings::Settings;
 
 use super::tools::{builtin_available, builtin_specs, list_mcp_tools};
@@ -38,22 +37,30 @@ fn validate_transport(transport: &McpTransportConfig) -> Result<(), AppError> {
                 "an MCP stdio server's working directory must be an absolute path",
             ))
         }
-        McpTransportConfig::Http { url, .. } => match url::Url::parse(url) {
-            Ok(parsed) if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() => {
+        McpTransportConfig::Http { url, .. } => {
+            if spanbay_model::variables::contains_global_ref(url) {
                 Ok(())
+            } else {
+                match url::Url::parse(url) {
+                    Ok(parsed)
+                        if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() =>
+                    {
+                        Ok(())
+                    }
+                    _ => Err(AppError::validation(
+                        "an MCP http server needs an http:// or https:// URL",
+                    )),
+                }
             }
-            _ => Err(AppError::validation(
-                "an MCP http server needs an http:// or https:// URL",
-            )),
-        },
+        }
         McpTransportConfig::Stdio { .. } => Ok(()),
     }
 }
 
-/// The app's network proxy URL when one is set: stdio MCP servers get the proxy variables only
-/// then.
+/// The app's effective outbound proxy URL (Global Profile > Settings.network) when one is set:
+/// stdio MCP servers get the proxy variables only then.
 pub(crate) fn app_proxy(state: &AppState) -> Option<String> {
-    let proxy = state.settings().network.proxy_url.trim().to_owned();
+    let proxy = state.effective_llm_network().proxy_url.trim().to_owned();
     (!proxy.is_empty() && !proxy.eq_ignore_ascii_case(spanbay_base::proxy_url::DIRECT))
         .then_some(proxy)
 }
@@ -150,8 +157,13 @@ fn server_status(state: &AppState, server: &AgentMcpServer) -> McpServerStatus {
     if server_needs_review(state, server) {
         return McpServerStatus::NeedsReview;
     }
-    // A placeholder without a stored secret is the only validation error resolving can raise.
-    match resolve_transport(state.secrets().as_ref(), &server.transport) {
+    // A placeholder without a stored secret or unresolved global var reports NeedsAuth.
+    let global_scopes = crate::app::current_global_scopes(state).ok();
+    match resolve_transport_with_globals(
+        state.secrets().as_ref(),
+        &server.transport,
+        global_scopes.as_ref(),
+    ) {
         Ok(_) => state.agent.mcp.status(&server.id),
         Err(AppError::Validation { .. }) => McpServerStatus::NeedsAuth,
         Err(error) => McpServerStatus::Error {
@@ -176,12 +188,14 @@ pub fn agent_mcp_server_list_impl(state: &AppState) -> Result<Vec<AgentMcpServer
 fn view_of(state: &AppState, server: AgentMcpServer) -> AgentMcpServerView {
     let counts = state.agent.mcp.tool_counts(&server);
     let (trust, drifted) = trust_of(state, &server);
+    let needs_restart = state.agent.mcp.needs_restart(&server.id);
     AgentMcpServerView {
         status: server_status(state, &server),
         tool_count: counts.0,
         read_only_count: counts.1,
         trust_state: Some(trust),
         drifted_tools: (!drifted.is_empty()).then_some(drifted),
+        needs_restart,
         server,
     }
 }
@@ -421,8 +435,7 @@ pub async fn agent_mcp_server_restart_impl(
     }
     state.agent.mcp.restart(server_id);
     let outcome = async {
-        let transport =
-            resolve_blocking(Arc::clone(state.secrets()), server.transport.clone()).await?;
+        let transport = resolve_blocking(state, server.transport.clone()).await?;
         state
             .agent
             .mcp
@@ -489,14 +502,20 @@ pub fn agent_mcp_unsubscribe_impl(state: &AppState, subscription_id: u64) -> boo
     state.agent.mcp.unsubscribe(subscription_id)
 }
 
-/// Resolves `transport`'s placeholders on a blocking thread (the secret store is the database).
+/// Resolves `transport`'s `{{secret:mcp.*}}` and `{{global.KEY}}` placeholders on a blocking
+/// thread (both read from SQLite).
 async fn resolve_blocking(
-    secrets: Arc<dyn SecretStore>,
+    state: &AppState,
     transport: McpTransportConfig,
 ) -> Result<McpTransportConfig, AppError> {
-    tokio::task::spawn_blocking(move || resolve_transport(secrets.as_ref(), &transport))
-        .await
-        .map_err(|error| AppError::internal(format!("secret lookup failed: {error}")))?
+    let secrets = Arc::clone(state.secrets());
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let scopes = crate::app::current_global_scopes(&state)?;
+        resolve_transport_with_globals(secrets.as_ref(), &transport, Some(&scopes))
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("secret lookup failed: {error}")))?
 }
 
 /// Connects to `server` (saved or not), lists its tools and reports what happened; a connection
@@ -513,8 +532,7 @@ pub async fn agent_mcp_server_test_impl(
     let test_id = format!("{TEST_ID_PREFIX}{}", server.id);
     state.agent.mcp.disconnect(&test_id);
     let outcome = async {
-        let transport =
-            resolve_blocking(Arc::clone(state.secrets()), server.transport.clone()).await?;
+        let transport = resolve_blocking(state, server.transport.clone()).await?;
         let connection = state
             .agent
             .mcp

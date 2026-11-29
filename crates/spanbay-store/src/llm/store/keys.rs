@@ -27,7 +27,7 @@ const KEY_SELECT: &str = "SELECT k.id, k.provider_id, k.name, k.secret_hint, k.e
      k.created_at_ms, k.updated_at_ms, k.api_user_id, k.balance_json, k.balance_error_json, \
      k.balance_attempt_ms, s.secret_ref IS NOT NULL, COALESCE(s.hint, ''), k.last_test_json, k.notes, \
      k.group_name, k.protocols_json, k.preferred_protocol, k.models_listed_at_ms, \
-     (SELECT COUNT(*) FROM llm_key_models m WHERE m.key_id = k.id) \
+     (SELECT COUNT(*) FROM llm_key_models m WHERE m.key_id = k.id), k.global_secret_ref \
      FROM llm_keys k LEFT JOIN secrets s \
        ON s.secret_ref = 'llm.key.' || k.id || '.management_token'";
 
@@ -85,6 +85,7 @@ fn key_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderKey> {
             .map(|_| row.get::<_, i64>(20))
             .transpose()?
             .map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
+        global_secret_ref: row.get(21)?,
         ..ProviderKey::default()
     })
 }
@@ -179,10 +180,19 @@ fn save_key_rows(
     let (stored, position, stamp) =
         check_key_write(connection, key, expected_updated_at_ms, now_ms)?;
     check_key_text(key, stored.as_ref())?;
-    let (hint, replaced) = write_key_secret(connection, &key.id, secret, now_ms)?;
+    let (hint, global_secret_ref, replaced) =
+        write_key_secret(connection, &key.id, stored.as_ref(), secret, now_ms)?;
     // After the secret write: a vault failure is reported before a bad group name.
     let columns = key_columns(key)?;
-    upsert_key_row(connection, key, &hint, position, stamp, &columns)?;
+    upsert_key_row(
+        connection,
+        key,
+        &hint,
+        global_secret_ref.as_deref(),
+        position,
+        stamp,
+        &columns,
+    )?;
     if secret.is_some() {
         reset_after_secret_change(connection, &key.id, replaced)?;
     }
@@ -248,41 +258,62 @@ fn check_key_text(key: &ProviderKey, stored: Option<&ProviderKey>) -> Result<(),
     Ok(())
 }
 
-/// Writes (`Some`), clears (`Some("")`) or keeps (`None`) the key's secret. Returns the masked
-/// hint to store on the row and whether the secret was replaced by a different one.
+/// Writes (`Some`), clears (`Some("")`) or keeps (`None`) the key's secret. A secret matching
+/// `{{global.KEY}}` is stored as a global reference (never duplicated into the provider key's
+/// private vault slot). Returns `(secret_hint, global_secret_ref, replaced)`.
 fn write_key_secret(
     connection: &Connection,
     key_id: &str,
+    stored: Option<&ProviderKey>,
     secret: Option<&str>,
     now_ms: i64,
-) -> Result<(String, bool), AppError> {
+) -> Result<(String, Option<String>, bool), AppError> {
     let secret_ref = SecretRef::llm_key(key_id);
-    let replaced = match secret {
-        Some(new) => {
-            secrets::get(connection, secret_ref.as_str())
-                .map_err(vault_error)?
-                .as_deref()
-                != Some(new.trim())
-        }
-        None => false,
-    };
-    let hint = match secret.map(str::trim) {
+    let previous_global = stored.and_then(|k| k.global_secret_ref.clone());
+    match secret.map(str::trim) {
         Some("") => {
-            secrets::delete(connection, secret_ref.as_str()).map_err(vault_error)?;
-            String::new()
-        }
-        Some(secret) => {
-            secrets::put(connection, secret_ref.as_str(), secret, now_ms)
+            let had_private = secrets::get(connection, secret_ref.as_str())
                 .map_err(vault_error)?
-                .hint
+                .is_some();
+            let replaced = had_private || previous_global.is_some();
+            secrets::delete(connection, secret_ref.as_str()).map_err(vault_error)?;
+            Ok((String::new(), None, replaced))
+        }
+        Some(raw) => {
+            if let Some(global_key) = spanbay_model::variables::is_single_global_ref(raw) {
+                let replaced = previous_global.as_deref() != Some(global_key)
+                    || secrets::get(connection, secret_ref.as_str())
+                        .map_err(vault_error)?
+                        .is_some();
+                secrets::delete(connection, secret_ref.as_str()).map_err(vault_error)?;
+                Ok((
+                    format!("global:{global_key}"),
+                    Some(global_key.to_owned()),
+                    replaced,
+                ))
+            } else {
+                let replaced = previous_global.is_some()
+                    || secrets::get(connection, secret_ref.as_str())
+                        .map_err(vault_error)?
+                        .as_deref()
+                        != Some(raw);
+                let hint = secrets::put(connection, secret_ref.as_str(), raw, now_ms)
+                    .map_err(vault_error)?
+                    .hint;
+                Ok((hint, None, replaced))
+            }
         }
         None => {
-            secrets::hint(connection, secret_ref.as_str())
-                .map_err(vault_error)?
-                .hint
+            if let Some(global_key) = previous_global {
+                Ok((format!("global:{global_key}"), Some(global_key), false))
+            } else {
+                let hint = secrets::hint(connection, secret_ref.as_str())
+                    .map_err(vault_error)?
+                    .hint;
+                Ok((hint, None, false))
+            }
         }
-    };
-    Ok((hint, replaced))
+    }
 }
 
 /// The normalized optional columns of a key row.
@@ -321,22 +352,24 @@ fn key_columns(key: &ProviderKey) -> Result<KeyColumns<'_>, AppError> {
     })
 }
 
-/// The upsert of [`save_key`]: only the user-editable columns. `?9`/`?10` (notes, group) keep the
-/// stored value when `NULL`; `?12` says whether `?11` (the protocol list) is written at all.
-const UPSERT_KEY_SQL: &str = "INSERT INTO llm_keys (id, provider_id, name, secret_hint, enabled, position, \
+/// The upsert of [`save_key`]: only the user-editable columns. `?10`/`?11` (notes, group) keep the
+/// stored value when `NULL`; `?13` says whether `?12` (the protocol list) is written at all.
+const UPSERT_KEY_SQL: &str = "INSERT INTO llm_keys (id, provider_id, name, secret_hint, global_secret_ref, enabled, position, \
                  created_at_ms, updated_at_ms, api_user_id, notes, group_name, protocols_json) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, COALESCE(?9, ''), COALESCE(?10, ''), ?11) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, COALESCE(?10, ''), COALESCE(?11, ''), ?12) \
              ON CONFLICT(id) DO UPDATE SET name = excluded.name, \
-                 secret_hint = excluded.secret_hint, enabled = excluded.enabled, \
+                 secret_hint = excluded.secret_hint, global_secret_ref = excluded.global_secret_ref, \
+                 enabled = excluded.enabled, \
                  position = excluded.position, updated_at_ms = excluded.updated_at_ms, \
-                 api_user_id = excluded.api_user_id, notes = COALESCE(?9, notes), \
-                 group_name = COALESCE(?10, group_name), \
-                 protocols_json = CASE WHEN ?12 THEN ?11 ELSE protocols_json END";
+                 api_user_id = excluded.api_user_id, notes = COALESCE(?10, notes), \
+                 group_name = COALESCE(?11, group_name), \
+                 protocols_json = CASE WHEN ?13 THEN ?12 ELSE protocols_json END";
 
 fn upsert_key_row(
     connection: &Connection,
     key: &ProviderKey,
     hint: &str,
+    global_secret_ref: Option<&str>,
     position: i64,
     stamp: i64,
     columns: &KeyColumns<'_>,
@@ -349,6 +382,7 @@ fn upsert_key_row(
                 key.provider_id,
                 key.name.trim(),
                 hint,
+                global_secret_ref,
                 flag(key.enabled),
                 position,
                 stamp,

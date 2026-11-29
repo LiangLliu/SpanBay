@@ -278,8 +278,8 @@ pub(crate) fn safe_http_for(
     origin: &str,
     provider_proxy: &str,
 ) -> Result<ReqwestSafeHttp, AppError> {
-    // One proxy rule for every outbound client.
-    ReqwestSafeHttp::for_network(&state.settings().network, origin, provider_proxy)
+    // One proxy rule for every outbound client (Global Profile > Settings.network > System; TLS always on).
+    ReqwestSafeHttp::for_network(&state.effective_llm_network(), origin, provider_proxy)
 }
 
 pub(crate) const SAVED_PROVIDER_ALLOW_PRIVATE: bool = true;

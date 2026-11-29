@@ -617,5 +617,10 @@
   "sniff.key.none": "无密钥",
   "sniff.picker.label": "全部预设",
   "sniff.picker.official": "官方",
-  "sniff.proto.primary": "主协议"
+  "sniff.proto.primary": "主协议",
+  "prov.global_ref.insert_btn": "插入全局引用",
+  "prov.global_ref.title": "插入全局凭据与变量引用",
+  "prov.global_ref.empty": "全局凭据库暂无变量。可前往「环境 › 全局凭据与变量」添加共享地址或密钥。",
+  "prov.global_ref.badge": "全局：{key}",
+  "prov.global_ref.hint": "支持填写 {{global.KEY}} 引用「环境 › 全局凭据与变量」"
 }

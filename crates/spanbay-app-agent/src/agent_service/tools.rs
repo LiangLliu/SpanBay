@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::agent::mcp::{
-    CONNECT_TIMEOUT, McpResourceTool, McpTool, McpToolAdapter, resolve_transport,
+    CONNECT_TIMEOUT, McpResourceTool, McpTool, McpToolAdapter, resolve_transport_with_globals,
 };
 use crate::agent::model::{
     AgentMcpServer, AgentSession, SubagentRole, ToolErrorCode, coded_error_text,
@@ -47,12 +47,18 @@ async fn resolved_servers(
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let servers = state.store().list_agent_mcp_servers().unwrap_or_default();
+        let scopes = crate::app::current_global_scopes(&state).ok();
         servers
             .into_iter()
             .filter(|server| server.enabled)
             .filter(|server| !super::config::server_needs_review(&state, server))
             .filter_map(|server| {
-                let transport = resolve_transport(secrets.as_ref(), &server.transport).ok()?;
+                let transport = resolve_transport_with_globals(
+                    secrets.as_ref(),
+                    &server.transport,
+                    scopes.as_ref(),
+                )
+                .ok()?;
                 Some((server, transport))
             })
             .collect()

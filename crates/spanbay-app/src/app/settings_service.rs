@@ -194,6 +194,9 @@ fn commit_many(
     for &section in sections {
         published = (*state.settings.publish(section, next.clone())).clone();
     }
+    if sections.contains(&SettingsSection::Network) {
+        state.agent.mcp.set_network(state.effective_llm_network());
+    }
     if sections != [SettingsSection::Sync] {
         state.sync.notify_changed();
     }

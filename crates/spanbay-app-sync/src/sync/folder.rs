@@ -106,6 +106,8 @@ fn kind_of(relative: &str) -> Option<SyncKind> {
     let parts: Vec<&str> = relative.split('/').collect();
     Some(match parts.as_slice() {
         ["settings.json"] => SyncKind::Settings,
+        ["global", "variables.json"] => SyncKind::AppGlobals,
+        ["global", "profiles", _] => SyncKind::GlobalProfile,
         ["llm", "providers", _] => SyncKind::LlmProvider,
         ["agent", "mcp-servers", _] => SyncKind::McpServer,
         ["workspaces", _, "globals.json"] => SyncKind::Globals,

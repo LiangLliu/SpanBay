@@ -14,7 +14,9 @@
 
   const state = {
     module: "requests", reqMode: "http", provView: "relay",
-    envName: "Staging", envTab: "vars", usageView: "overview", usageScope: "全部服务商", setPage: "appearance",
+    envName: "Staging", envTab: "vars", envDirty: false, pendingEnvNav: null,
+    selectedProfileId: "corp-vpn", envEditMode: "table",
+    usageView: "overview", usageScope: "全部服务商", setPage: "appearance",
     palette: "slate", accent: "follow", customAccentHex: null, syntaxTheme: "catppuccin",
     mode: "light", density: "comfortable", platform: "macos", rail: false, frameless: false,
   };
@@ -63,9 +65,9 @@
   const SUBTAB_CONTENT = buildSubtabs(DEFAULT_TAB_HTML);
 
   const ENV_META = {
-    Local: { badge: "默认基准", cls: "tag", meta: "无变量覆盖 · 继承工作区全局变量" },
-    Staging: { badge: "● 当前生效", cls: "tag tag-ok", meta: "10 个变量（2 个秘密）" },
-    Production: { badge: "▲ 发送前确认", cls: "tag tag-warn", meta: "8 个变量（3 个秘密）· 写操作受保护" },
+    Local: { color: "slate", badge: "默认基准", cls: "tag", meta: "无变量覆盖 · 继承工作区 Globals" },
+    Staging: { color: "green", badge: "● 当前生效", cls: "tag tag-ok", meta: "10 个变量（2 个秘密 · 1 项本机覆盖）" },
+    Production: { color: "red", badge: "▲ 发送前确认", cls: "tag tag-warn", meta: "8 个变量（3 个秘密 · 环境代理已设）" },
   };
 
   function setSubTab(group, tab) {
@@ -190,24 +192,67 @@
     });
   }
 
+  function markEnvDirty(dirty) {
+    state.envDirty = !!dirty;
+    if (byId("env-dirty-dot")) byId("env-dirty-dot").hidden = !state.envDirty;
+  }
+
+  function guardEnvTransition(fn) {
+    if (state.envDirty) {
+      state.pendingEnvNav = fn;
+      ov()?.openDialog("unsaved-env-guard");
+      return;
+    }
+    fn();
+  }
+
   function setEnvPick(name) {
     state.envName = ENV_META[name] ? name : "Staging";
     const info = ENV_META[state.envName];
     if (byId("env-work-title")) byId("env-work-title").textContent = state.envName;
+    if (byId("env-work-dot")) { byId("env-work-dot").hidden = false; byId("env-work-dot").className = `ec-dot ec-${info.color}`; }
+    if (byId("env-color-picker")) byId("env-color-picker").hidden = false;
+    if (byId("env-detail-seg")) byId("env-detail-seg").hidden = false;
     if (byId("env-work-badge")) { byId("env-work-badge").className = info.cls; byId("env-work-badge").textContent = info.badge; }
     if (byId("env-work-meta")) byId("env-work-meta").textContent = info.meta;
+    document.querySelectorAll('#env-color-picker [data-env-color]').forEach((b) => b.classList.toggle("active", b.dataset.envColor === info.color));
     setEnvTab(state.envName === "Production" ? "protect" : "vars");
+  }
+
+  function setProfilePick(profileId) {
+    state.selectedProfileId = profileId || "corp-vpn";
+    const prof = window.PD?.GLOBAL_PROFILES?.[state.selectedProfileId];
+    if (byId("env-work-title")) byId("env-work-title").textContent = prof ? `全局情景 · ${prof.name}` : "全局情景";
+    if (byId("env-work-dot")) { byId("env-work-dot").hidden = false; byId("env-work-dot").className = `ec-dot ec-${prof?.color || "teal"}`; }
+    if (byId("env-color-picker")) byId("env-color-picker").hidden = false;
+    if (byId("env-detail-seg")) byId("env-detail-seg").hidden = true;
+    if (byId("env-work-badge")) {
+      byId("env-work-badge").className = prof?.active ? "tag tag-ok" : "tag";
+      byId("env-work-badge").textContent = prof?.active ? "● 全应用生效" : "未激活";
+    }
+    if (byId("env-work-meta")) byId("env-work-meta").textContent = prof ? `${prof.proxyUrl || "继承网络设置"} · ${prof.overrides.length} 项覆盖` : "";
+    setEnvTab("global-profiles");
   }
 
   function setEnvTab(tab) {
     state.envTab = tab;
+    const isStandalone = ["global-profiles", "global-vault", "globals", "cookies", "certs"].includes(tab);
+    if (byId("env-detail-seg")) byId("env-detail-seg").hidden = isStandalone;
+    if (isStandalone && tab !== "global-profiles") {
+      const titles = { "global-vault": "全局变量库（Global Vault）", globals: "工作区 Globals", cookies: "工作区 Cookie 罐", certs: "工作区 TLS 证书" };
+      if (byId("env-work-title")) byId("env-work-title").textContent = titles[tab] || tab;
+      if (byId("env-work-dot")) byId("env-work-dot").hidden = true;
+      if (byId("env-color-picker")) byId("env-color-picker").hidden = true;
+      if (byId("env-work-badge")) { byId("env-work-badge").className = "tag"; byId("env-work-badge").textContent = tab === "global-vault" ? "跨工作区" : "当前工作区"; }
+      if (byId("env-work-meta")) byId("env-work-meta").textContent = "";
+    }
     if (byId("env-vars-view")) byId("env-vars-view").hidden = tab !== "vars";
     if (byId("env-compare-view")) byId("env-compare-view").hidden = tab !== "compare";
     const extraEl = byId("env-extra-view");
     if (extraEl) {
       const render = ENV_EXTRA_VIEWS[tab];
       extraEl.hidden = !render;
-      if (render) extraEl.innerHTML = render();
+      if (render) extraEl.innerHTML = tab === "global-profiles" ? render(state.selectedProfileId) : render();
     }
     document.querySelectorAll(".work-actions [data-env-tab]").forEach((el) => el.classList.toggle("active", el.dataset.envTab === tab));
   }
@@ -776,7 +821,7 @@
       return;
     }
 
-    const t = e.target.closest("button, tr[data-usage-view], [data-nav-to], [data-req-mode], [data-prov-view], [data-env-tab], [data-env-pick], [data-usage-view], [data-usage-scope], [data-tab-jump], [data-tab], [data-mock-server], [data-set-page], [data-set-palette], [data-set-accent], [data-set-syntax], [data-set-mode], [data-set-density], [data-set-platform], [data-action]");
+    const t = e.target.closest("button, td[data-action], tr[data-usage-view], [data-nav-to], [data-req-mode], [data-prov-view], [data-env-tab], [data-env-pick], [data-profile-pick], [data-env-color], [data-env-edit-mode], [data-usage-view], [data-usage-scope], [data-tab-jump], [data-tab], [data-mock-server], [data-set-page], [data-set-palette], [data-set-accent], [data-set-syntax], [data-set-mode], [data-set-density], [data-set-platform], [data-action]");
     if (!t) { if (wirePop && !wirePop.hidden && !e.target.closest("#wire-popover")) wirePop.hidden = true; return; }
 
     if (t.dataset.navTo) {
@@ -784,9 +829,14 @@
       if (t.dataset.subView === "ai" || t.dataset.subView === "http") setReqMode(t.dataset.subView);
       if (t.dataset.subView === "relay" || t.dataset.subView === "gateway") setProvView(t.dataset.subView);
       if (t.dataset.setPage) setSettingsPage(t.dataset.setPage);
+      if (t.dataset.envTab) {
+        if (t.dataset.envTab === "global-profiles") setProfilePick(state.selectedProfileId);
+        else setEnvTab(t.dataset.envTab);
+      }
       if (t.dataset.tabJump) { const [g, tb] = t.dataset.tabJump.split(":"); if (g && tb) setSubTab(g, tb); }
       if (!cmdModal.hidden) toggleCmd(false);
       ov()?.closeDrawer();
+      ov()?.closeAllPopovers?.();
       return;
     }
     if (t.dataset.tabJump) { const [g, tb] = t.dataset.tabJump.split(":"); if (g && tb) setSubTab(g, tb); return; }
@@ -804,8 +854,40 @@
     if (t.dataset.setPage) { setSettingsPage(t.dataset.setPage); return; }
     if (t.dataset.reqMode) { setReqMode(t.dataset.reqMode); return; }
     if (t.dataset.provView) { setProvView(t.dataset.provView, t); return; }
-    if (t.dataset.envPick) { setEnvPick(t.dataset.envPick); return; }
-    if (t.dataset.envTab) { setEnvTab(t.dataset.envTab); return; }
+    if (t.dataset.envPick) {
+      const target = t.dataset.envPick;
+      guardEnvTransition(() => setEnvPick(target));
+      return;
+    }
+    if (t.dataset.profilePick) {
+      const target = t.dataset.profilePick;
+      guardEnvTransition(() => setProfilePick(target));
+      return;
+    }
+    if (t.dataset.envTab) {
+      const target = t.dataset.envTab;
+      guardEnvTransition(() => {
+        if (target === "global-profiles") setProfilePick(state.selectedProfileId);
+        else setEnvTab(target);
+      });
+      return;
+    }
+    if (t.dataset.envColor) {
+      const col = t.dataset.envColor;
+      if (ENV_META[state.envName]) ENV_META[state.envName].color = col;
+      if (byId("env-work-dot")) byId("env-work-dot").className = `ec-dot ec-${col}`;
+      document.querySelectorAll("[data-env-color]").forEach((b) => b.classList.toggle("active", b.dataset.envColor === col));
+      markEnvDirty(true);
+      ov()?.toast(`已更改标识色点（⌘S 保存）`);
+      return;
+    }
+    if (t.dataset.envEditMode) {
+      state.envEditMode = t.dataset.envEditMode;
+      if (byId("env-table-box")) byId("env-table-box").hidden = state.envEditMode !== "table";
+      if (byId("env-dotenv-box")) byId("env-dotenv-box").hidden = state.envEditMode !== "dotenv";
+      document.querySelectorAll("#env-edit-mode-seg [data-env-edit-mode]").forEach((b) => b.classList.toggle("active", b.dataset.envEditMode === state.envEditMode));
+      return;
+    }
     if (t.dataset.usageScope) { setUsageScope(t.dataset.usageScope, t); return; }
     if (t.dataset.usageView) {
       const label = t.tagName === "TR"
@@ -866,15 +948,85 @@
         ov()?.toast(flowUi.running ? `正在运行流程「${flowUi.model?.name}」（并行波次自动调度）…` : `已停止流程「${flowUi.model?.name}」`, { tone: flowUi.running ? "ok" : "warn" });
         break;
       case "add-env-var": {
-        const kEl = byId("new-env-key"); const vEl = byId("new-env-val"); const tbody = byId("env-vars-tbody");
-        const k = kEl?.value.trim() || "webhook_secret"; const v = vEl?.value.trim() || "whsec_stg_89a1f";
+        const kEl = byId("new-env-key"); const vEl = byId("new-env-val"); const lEl = byId("new-env-local"); const tbody = byId("env-vars-tbody");
+        const k = kEl?.value.trim() || "custom_header"; const v = vEl?.value.trim() || "demo-value"; const lv = lEl?.value.trim() || "";
         if (tbody) {
           const tr = document.createElement("tr");
-          tr.innerHTML = `<td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">${k}</td><td><span class="tag">文本</span></td><td class="mono">${v}</td>`;
+          const localCell = lv
+            ? `<td class="mono row-center" style="gap:5px"><span class="tag tag-accent" style="height:17px">本机</span><span class="flex-1">${lv}</span><button class="btn-icon" style="width:18px;height:18px" data-action="reset-local-override" title="清除本机覆盖">↺</button></td>`
+            : `<td class="text-faint">—</td>`;
+          tr.innerHTML = `<td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">${k}</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">${v}</td>${localCell}<td class="text-muted">新增</td>`;
           tbody.insertBefore(tr, tbody.lastElementChild);
         }
-        if (kEl) kEl.value = ""; if (vEl) vEl.value = "";
-        ov()?.toast(`已向 ${state.envName} 环境添加变量「${k}」`);
+        if (kEl) kEl.value = ""; if (vEl) vEl.value = ""; if (lEl) lEl.value = "";
+        markEnvDirty(true);
+        ov()?.toast(`已向 ${state.envName} 草稿添加变量「${k}」（⌘S 保存）`);
+        break;
+      }
+      case "inline-edit-cell": {
+        if (t.querySelector("input")) break;
+        const cur = t.classList.contains("kv-ph") ? "" : t.textContent.trim();
+        t.classList.remove("kv-ph");
+        t.innerHTML = `<div class="input-box sm"><input value="${cur.replace(/"/g, "&quot;")}" /></div>`;
+        const inp = t.querySelector("input");
+        inp?.focus();
+        inp?.select();
+        const commit = () => {
+          const next = inp.value.trim();
+          t.textContent = next || "未填写（引用时提示未解析）";
+          if (!next) t.classList.add("kv-ph");
+          if (next !== cur) markEnvDirty(true);
+        };
+        inp?.addEventListener("blur", commit, { once: true });
+        inp?.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") inp.blur();
+          if (ev.key === "Escape") { t.textContent = cur || "未填写（引用时提示未解析）"; if (!cur) t.classList.add("kv-ph"); }
+        });
+        break;
+      }
+      case "reset-local-override": {
+        const td = t.closest("td");
+        if (td) { td.className = "text-faint"; td.textContent = "—"; }
+        markEnvDirty(true);
+        ov()?.toast("已清除该变量的本机覆盖（local_value）");
+        break;
+      }
+      case "toggle-dotenv-secret": {
+        const on = t.classList.toggle("tag-accent");
+        const key = t.textContent.replace(/^[✓\s]+/, "");
+        t.textContent = on ? `✓ ${key}` : key;
+        break;
+      }
+      case "apply-dotenv": {
+        state.envEditMode = "table";
+        if (byId("env-table-box")) byId("env-table-box").hidden = false;
+        if (byId("env-dotenv-box")) byId("env-dotenv-box").hidden = true;
+        document.querySelectorAll("#env-edit-mode-seg [data-env-edit-mode]").forEach((b) => b.classList.toggle("active", b.dataset.envEditMode === "table"));
+        markEnvDirty(true);
+        ov()?.toast("已应用批量 .env 到草稿（保留已有秘密与本机覆盖，按 ⌘S 保存）");
+        break;
+      }
+      case "save-env-draft": {
+        markEnvDirty(false);
+        ov()?.toast(`已保存「${byId("env-work-title")?.textContent || state.envName}」并刷新全部关联模块`);
+        break;
+      }
+      case "env-guard-save": {
+        markEnvDirty(false);
+        ov()?.closeDialog();
+        const nextFn = state.pendingEnvNav;
+        state.pendingEnvNav = null;
+        nextFn?.();
+        ov()?.toast("已保存更改并切换");
+        break;
+      }
+      case "env-guard-discard": {
+        markEnvDirty(false);
+        ov()?.closeDialog();
+        const nextFn = state.pendingEnvNav;
+        state.pendingEnvNav = null;
+        nextFn?.();
+        ov()?.toast("已放弃未保存更改", { tone: "warn" });
         break;
       }
       case "toggle-wire": {
@@ -1005,6 +1157,12 @@
   document.addEventListener("keydown", (e) => {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); toggleCmd(); return; }
+    if (mod && e.key.toLowerCase() === "s" && state.module === "environments") {
+      e.preventDefault();
+      markEnvDirty(false);
+      ov()?.toast(`已保存「${byId("env-work-title")?.textContent || state.envName}」(⌘S)`);
+      return;
+    }
     if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); toggleRail(); return; }
     if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); if (state.module === "requests") togglePanel("console-drawer"); return; }
     if (mod && e.key === ",") { e.preventDefault(); setModule("settings"); return; }

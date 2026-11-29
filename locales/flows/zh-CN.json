@@ -163,5 +163,9 @@
   "flow.topo.lane_none": "未分组",
   "flow.topo.no_branches": "尚未配置出口分支",
   "flow.topo.no_other_steps": "添加更多步骤后可配置上游依赖。",
-  "flow.topo.node_kind": "节点类型"
+  "flow.topo.node_kind": "节点类型",
+  "flow.env.follow_active": "跟随当前环境 ({name})",
+  "flow.env.follow_active_none": "跟随当前环境（无）",
+  "flow.env.follow_option": "跟随工作区当前生效环境",
+  "flow.env.pinned_badge": "固定"
 }

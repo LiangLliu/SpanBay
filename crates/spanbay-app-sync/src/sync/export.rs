@@ -112,6 +112,8 @@ fn render(docs: &[Doc], include_secrets: bool) -> Result<BTreeMap<String, Render
         }
         .unwrap_or_default();
         let path_of = |stem: &str| match doc.kind {
+            SyncKind::AppGlobals => "global/variables.json".to_owned(),
+            SyncKind::GlobalProfile => format!("global/profiles/{stem}.json"),
             SyncKind::Workspace => format!("{wd}/workspace.json"),
             SyncKind::LooseRequests => format!("{wd}/requests.json"),
             SyncKind::Globals => format!("{wd}/globals.json"),
@@ -171,6 +173,8 @@ pub(super) fn is_known_path(path: &str) -> bool {
         && matches!(
             components.as_slice(),
             ["settings.json"]
+                | ["global", "variables.json"]
+                | ["global", "profiles", _]
                 | ["agent", "skills.json"]
                 | ["llm", "providers" | "aliases", _]
                 | ["agent", "mcp-servers", _]

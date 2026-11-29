@@ -26,6 +26,7 @@ pub mod assertion;
 pub mod capabilities;
 pub mod catalog_entry;
 pub mod credentials;
+pub mod dotenv;
 pub mod error_model;
 pub mod events;
 pub mod hierarchy;
@@ -55,11 +56,12 @@ pub use items::{Flow, FlowRunResult, FlowRunSummary, MockServer, MockTransaction
 pub use models::{
     ApiKeyLocation, Assertion, AuthConfig, Collection, CollectionId, CookieJarEntry,
     CookieJarEntryId, CookieJarExport, CookieJarExportSaveResult, CookieJarImport,
-    CookieJarImportOpenFileResult, CookieJarImportResult, Environment, EnvironmentId,
-    EnvironmentVariable, ExecutionHistoryEntry, ExecutionHistoryResultKind, Folder, FolderId,
-    FormPart, HistoryCheckSummary, HistoryEntryId, HistoryOrigin, HistoryOriginRef, HistorySource,
+    CookieJarImportOpenFileResult, CookieJarImportResult, EffectiveNetworkConfig, EnvColor,
+    Environment, EnvironmentId, EnvironmentVariable, ExecutionHistoryEntry,
+    ExecutionHistoryResultKind, Folder, FolderId, FormPart, GlobalProfile, GlobalProfileId,
+    HistoryCheckSummary, HistoryEntryId, HistoryOrigin, HistoryOriginRef, HistorySource,
     HttpMethod, KeyValue, NetworkField, NetworkOptions, OAuth2ClientAuth, OAuth2GrantType,
-    ProtocolKind, RawLanguage, Request, RequestBody, RequestBodyFilePickResult,
+    ProfileProxyMode, ProtocolKind, RawLanguage, Request, RequestBody, RequestBodyFilePickResult,
     RequestBodyFileValidationResult, RequestId, TlsCertificate, Workspace, WorkspaceId,
 };
 pub use models::{
@@ -74,6 +76,8 @@ pub use settings::{
 };
 pub use stored_setting::StoredSetting;
 pub use variables::{
-    VariableResolutionError, VariableScopes, dynamic_variable_names, resolve_template,
+    GLOBAL_NAMESPACE_PREFIX, VariableResolutionError, VariableScopes, contains_global_ref,
+    dynamic_variable_names, extract_global_refs, global_scopes, is_single_global_ref,
+    resolve_global_template, resolve_global_template_lenient, resolve_template,
     resolve_template_lenient,
 };

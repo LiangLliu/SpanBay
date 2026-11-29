@@ -1,21 +1,24 @@
 //! Binary/multipart file pickers & validation, OAuth 2.0 token card actions,
-//! saved response examples, and Ask Agent handoff builders.
+//! saved response examples, cURL/code snippet generation, and Ask Agent handoff builders.
 
 use gpui_kit::{Context, Window};
+use spanbay_desktop::core::app::snippet_service::{
+    SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet_impl,
+};
 use spanbay_desktop::core::app::{
     OAuthTokenInput, oauth_token_clear_impl, oauth_token_fetch_impl, oauth_token_refresh_impl,
     oauth_token_status_impl, oauth_token_store_as_impl,
     request_body_validate_file_path_with_context_impl,
 };
 use spanbay_desktop::core::model::models::RequestExample;
-use spanbay_desktop::core::model::{FormPart, KeyValue, RequestBody};
-use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog};
+use spanbay_desktop::core::model::{FormPart, KeyValue, Request, RequestBody};
+use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog, clipboard};
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
-use crate::ui::Tone;
+use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::ui::{Tone, tr};
 
 use super::RequestsView;
-use super::model::{RequestsHandoff, method_str};
+use super::model::{ActiveModal, RequestsHandoff, method_str};
 
 impl RequestsView {
     pub fn pick_binary_body_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -336,5 +339,65 @@ impl RequestsView {
             },
             cx,
         );
+    }
+
+    // ── Code Snippets ────────────────────────────────────────────────────────
+
+    pub fn copy_request_as_curl(&mut self, req: &Request, cx: &mut Context<Self>) {
+        let opts = SnippetOptions {
+            mode: SnippetMode::Values,
+            environment_id: self.active_env_id.clone(),
+        };
+        let code =
+            request_code_snippet_impl(runtime(cx).state(), req, SnippetLanguage::Curl, &opts)
+                .unwrap_or_else(|e| format!("# {}", e.message()));
+        let _ = clipboard::set_text(&code);
+        let msg = tr(cx).requests().act_copied_curl().into();
+        self.status_msg = Some((Tone::Success, msg));
+        cx.notify();
+    }
+
+    pub fn open_code_snippets_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.snapshot_active_tab(cx);
+        self.active_modal = Some(ActiveModal::CodeSnippets { values_mode: true });
+        self.refresh_snippet(self.snippet_lang, true, window, cx);
+    }
+
+    pub fn refresh_snippet(
+        &mut self,
+        lang: SnippetLanguage,
+        values_mode: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.snippet_lang = lang;
+        let Some(tab) = self.active_req() else {
+            return;
+        };
+        let opts = SnippetOptions {
+            mode: if values_mode {
+                SnippetMode::Values
+            } else {
+                SnippetMode::Template
+            },
+            environment_id: self.active_env_id.clone(),
+        };
+        let code = request_code_snippet_impl(runtime(cx).state(), &tab.draft, lang, &opts)
+            .unwrap_or_else(|e| format!("// {}", e.message()));
+        let hl = match lang {
+            SnippetLanguage::Curl => "bash",
+            SnippetLanguage::Fetch | SnippetLanguage::Axios => "javascript",
+            SnippetLanguage::Python => "python",
+            SnippetLanguage::Go => "go",
+            SnippetLanguage::Java => "java",
+            SnippetLanguage::Csharp => "csharp",
+            SnippetLanguage::Ruby => "ruby",
+            SnippetLanguage::Php => "php",
+        };
+        self.snippet_editor.update(cx, |e, cx| {
+            e.set_highlighter(hl, cx);
+            e.set_value(code, window, cx);
+        });
+        cx.notify();
     }
 }

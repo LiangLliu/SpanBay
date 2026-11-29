@@ -83,7 +83,7 @@ pub async fn run_unverified_sniff(
         typed => normalize_base_url(typed).map_err(sniff_error)?.origin,
     };
     let own_proxy = input.proxy_url.clone().unwrap_or_default();
-    let http = ReqwestSafeHttp::for_network(&state.settings().network, &origin, &own_proxy)?;
+    let http = ReqwestSafeHttp::for_network(&state.effective_llm_network(), &origin, &own_proxy)?;
     let index = state
         .with_llm_db_blocking(|connection| {
             catalog::seed_bundled_if_empty(connection)?;

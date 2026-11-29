@@ -49,6 +49,7 @@ pub mod state_hydrate;
 pub mod state_sync;
 pub mod toolbar;
 pub mod toolbar_url;
+pub mod vars_popover;
 pub mod widgets_init;
 
 use std::cell::Cell;
@@ -88,6 +89,13 @@ pub struct RequestsView {
     pub environments: Vec<EnvironmentDto>,
     pub active_env_id: Option<String>,
     pub resolved_vars: Vec<ResolvedVariable>,
+    pub var_pop_tab: usize,
+    pub var_pop_search: Entity<InputState>,
+    pub var_pop_edit_key: Option<(
+        String,
+        spanbay_desktop::core::model::VariableResolutionSource,
+    )>,
+    pub var_pop_edit_val: Entity<InputState>,
     pub providers: Vec<ProviderView>,
     pub models: Vec<ProviderModel>,
 

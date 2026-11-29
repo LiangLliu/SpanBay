@@ -133,23 +133,99 @@ window.PD = window.PD || {};
       </table>`,
   };
 
-  // ── 5. Environment Extra Views ────────────────────────────────────────────
+  // ── 5. Environment & Global Context Extra Views ───────────────────────────
+  window.PD.GLOBAL_PROFILES = {
+    "corp-vpn": {
+      id: "corp-vpn", name: "公司 VPN", color: "teal", active: true,
+      proxyMode: "custom", proxyUrl: "socks5://10.0.0.2:1080",
+      noProxy: "localhost, 127.0.0.1, *.internal.acme",
+      caPath: "~/certs/corp-root-ca.pem", verifyTls: "inherit",
+      overrides: [
+        { key: "RELAY_BASE_URL", val: "https://relay.internal.acme.dev", note: "内网直连中转" },
+        { key: "CORP_TENANT", val: "acme-hq", note: "公司租户标识" },
+      ],
+    },
+    "charles-debug": {
+      id: "charles-debug", name: "Charles 抓包", color: "amber", active: false,
+      proxyMode: "custom", proxyUrl: "http://127.0.0.1:8888",
+      noProxy: "localhost, 127.0.0.1",
+      caPath: "~/certs/charles-root.pem", verifyTls: "off",
+      overrides: [
+        { key: "DEBUG_TRACE", val: "1", note: "附带抓包追踪头" },
+      ],
+    },
+  };
+
   window.PD.ENV_EXTRA_VIEWS = {
+    "global-profiles": (profId = "corp-vpn") => {
+      const p = window.PD.GLOBAL_PROFILES[profId] || window.PD.GLOBAL_PROFILES["corp-vpn"];
+      const modes = [
+        ["inherit", "继承设置"], ["system", "系统代理"], ["direct", "直连"], ["custom", "自定义"],
+      ];
+      const tlsOpts = [["inherit", "继承"], ["on", "开启"], ["off", "关闭"]];
+      return `
+        <div class="col-stack" style="max-width:860px">
+          <div class="card-panel">
+            <div class="card-panel-head">
+              <span class="row-center" style="gap:6px"><span class="ec-dot ec-${p.color}"></span><span>全局情景出站网络（HTTP · 服务商 · 本地网关 · MCP · 网页工具）</span></span>
+              <span class="tag ${p.active ? "tag-ok" : ""}">${p.active ? "● 当前生效" : "未激活"}</span>
+            </div>
+            <p class="set-row-desc">全局情景一次只能激活一个，切换后即时接管全部出站请求的代理、<code>no_proxy</code> 与自定义 CA；可通过标题栏右上角胶囊一键切换。</p>
+            ${row("代理模式", "自定义模式支持 http://、https://、socks5://。", `<div class="seg">${modes.map(([k, l]) => `<button class="${p.proxyMode === k ? "active" : ""}" data-action="seg-pick">${l}</button>`).join("")}</div>`)}
+            ${row("代理地址", "当代理模式为自定义时生效。", `<div class="input-box sm" style="width:300px"><input value="${p.proxyUrl}" placeholder="http://127.0.0.1:8888 或 socks5://…" /></div>`)}
+            ${row("绕过列表（no_proxy）", "留空沿用「设置 › 网络」；填写后与本机回环合并直连。", `<div class="input-box sm" style="width:300px"><input value="${p.noProxy}" /></div>`)}
+            ${row("自定义 CA 证书路径", "PEM 根证书路径，适用于企业透明代理或自签证书。", `<div class="input-box sm" style="width:300px"><input value="${p.caPath}" placeholder="/path/to/ca-bundle.pem" /></div>`)}
+            ${row("API 调试 TLS 校验", "仅对 HTTP/流程调试生效；AI 服务商、本地网关、MCP 与智能体始终强制校验证书。", `<div class="seg">${tlsOpts.map(([k, l]) => `<button class="${p.verifyTls === k ? "active" : ""}" data-action="seg-pick">${l}</button>`).join("")}</div>`)}
+          </div>
+          <div class="card-panel">
+            <div class="card-panel-head"><span>情景变量覆盖（优先级高于全局变量库）</span><span class="tag">${p.overrides.length} 项</span></div>
+            <table class="kv-table">
+              <thead><tr><th style="width:28%">变量名（供 {{global.KEY}} 解析）</th><th>覆盖值</th><th style="width:26%">备注</th></tr></thead>
+              <tbody>
+                ${p.overrides.map((o) => `<tr><td class="mono">${o.key}</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">${o.val}</td><td class="text-muted">${o.note}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    },
+    "global-vault": () => `
+      <div class="col-stack">
+        <div class="inline-banner">
+          <span><b>应用级全局变量库（Global Vault）：</b>在所有工作区、AI 服务商配置/密钥、本地网关及 MCP 服务器中均可通过 <code>{{global.KEY}}</code> 显式复用；秘密值明文存于 <code>&lt;db&gt;.secrets</code>（0600），同步导出时自动剥离。</span>
+          <button class="btn btn-sm" data-modal="global-host-confirm">模拟主机变更确认…</button>
+        </div>
+        <table class="kv-table">
+          <thead><tr><th style="width:32px"></th><th style="width:22%">变量名（{{global.KEY}}）</th><th>当前值</th><th style="width:15%">静态引用</th><th style="width:20%">备注</th></tr></thead>
+          <tbody>
+            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">RELAY_BASE_URL</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">https://relay.acme.dev</td><td><span class="tag tag-accent" title="服务商: relay.acme.dev (1) · 请求: 1">2 处引用</span></td><td class="text-muted">中转站根地址</td></tr>
+            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">RELAY_API_KEY <span class="tag tag-warn" style="height:17px">秘密</span></td><td class="mono text-muted">••••••7f3c <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已复制全局秘密 RELAY_API_KEY">复制</button></td><td><span class="tag tag-accent" title="服务商密钥: key_relay_main (1)">1 处引用</span></td><td class="text-muted">全局复用中转密钥</td></tr>
+            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">GITHUB_MCP_TOKEN <span class="tag tag-warn" style="height:17px">秘密</span></td><td class="mono text-muted">••••••4b9e <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已复制全局秘密 GITHUB_MCP_TOKEN">复制</button></td><td><span class="tag tag-accent" title="MCP 服务器: github (1)">1 处引用</span></td><td class="text-muted">MCP HTTP 鉴权</td></tr>
+            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">CORP_TENANT</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">acme-prod</td><td><span class="tag tag-accent" title="服务商头: relay.acme.dev · 请求: 2">3 处引用</span></td><td class="text-muted">公司默认租户</td></tr>
+          </tbody>
+        </table>
+      </div>`,
     resolved: () => `
       <div class="card-panel">
-        <div class="card-panel-head"><span>变量最终解析顺序（覆盖优先级从高到低）</span><span class="tag">实时求值</span></div>
+        <div class="card-panel-head"><span>七层变量最终解析顺序（覆盖优先级从高到低）</span><span class="tag">实时求值</span></div>
         <table class="kv-table">
           <thead><tr><th>变量名</th><th>生效值</th><th>生效来源</th><th>被覆盖的更低层</th></tr></thead>
           <tbody>
-            <tr><td class="mono">base_url</td><td class="mono">https://billing.staging.acme.dev</td><td><span class="tag tag-ok">环境：Staging</span></td><td class="text-faint">全局变量 (http://localhost:8080)</td></tr>
-            <tr><td class="mono">api_version</td><td class="mono">2026-10-01</td><td><span class="tag tag-ok">环境：Staging</span></td><td class="text-faint">—</td></tr>
+            <tr><td class="mono">base_url</td><td class="mono">http://127.0.0.1:4010</td><td><span class="tag tag-accent">本机覆盖 (Staging)</span></td><td class="text-faint">Staging 共享值 (billing.staging.acme.dev) → 工作区 Globals</td></tr>
+            <tr><td class="mono">api_version</td><td class="mono">2026-10-01</td><td><span class="tag tag-ok">当前环境：Staging</span></td><td class="text-faint">—</td></tr>
             <tr><td class="mono">token</td><td class="mono">••••••••••••</td><td><span class="tag tag-warn">保险库 (0600)</span></td><td class="text-faint">—</td></tr>
-            <tr><td class="mono">trace_header</td><td class="mono">pd-local-dev</td><td><span class="tag">工作区全局变量</span></td><td class="text-faint">—</td></tr>
+            <tr><td class="mono">trace_header</td><td class="mono">pd-local-dev</td><td><span class="tag">工作区 Globals</span></td><td class="text-faint">—</td></tr>
+            <tr><td class="mono">{{global.RELAY_BASE_URL}}</td><td class="mono">https://relay.internal.acme.dev</td><td><span class="tag tag-accent">全局情景：公司 VPN</span></td><td class="text-faint">全局变量库 (https://relay.acme.dev)</td></tr>
+            <tr><td class="mono">{{global.CORP_TENANT}}</td><td class="mono">acme-hq</td><td><span class="tag tag-accent">全局情景：公司 VPN</span></td><td class="text-faint">全局变量库 (acme-prod)</td></tr>
           </tbody>
         </table>
       </div>`,
     protect: () => `
-      <div class="col-stack" style="max-width:680px">
+      <div class="col-stack" style="max-width:740px">
+        <div class="card-panel">
+          <div class="card-panel-head"><span>环境外观与独立出站代理</span><span class="tag">优先级高于全局情景</span></div>
+          ${row("环境标识色点", "同步显示在侧栏、请求工具栏与流程选择器中。", `<div class="ec-picker">${["slate", "green", "blue", "amber", "red", "purple", "teal"].map((c) => `<button class="ec-swatch${c === "green" ? " active" : ""}" data-env-color="${c}"><span class="ec-dot ec-${c}"></span></button>`).join("")}</div>`)}
+          ${row("环境级代理覆盖", "留空沿用当前激活的全局情景与「设置 › 网络」；填 direct 强制直连。", `<div class="input-box sm" style="width:300px"><input placeholder="留空跟随全局情景，或填 http://… / direct" /></div>`)}
+        </div>
         <div class="card-panel" style="border-color:var(--warn-border)">
           <div class="card-panel-head"><span class="text-warn">▲ 生产环境发送前二次确认</span>${sw(true)}</div>
           <p class="set-row-desc">当选中受保护环境发送请求（含智能体 <code>send_request</code> 工具与流程步骤）时，命中下列方法将强制弹出确认框，防止误删或误改线上数据。</p>
@@ -164,11 +240,11 @@ window.PD = window.PD || {};
       </div>`,
     globals: () => `
       <table class="kv-table">
-        <thead><tr><th style="width:36px"></th><th style="width:26%">全局变量名</th><th style="width:16%">类型</th><th>当前值（全部环境共享，可被环境覆盖）</th></tr></thead>
+        <thead><tr><th style="width:32px"></th><th style="width:22%">工作区全局变量名</th><th>共享值（本工作区全部环境回落）</th><th style="width:24%">本机覆盖（仅本机）</th></tr></thead>
         <tbody>
-          <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">base_url</td><td><span class="tag">文本</span></td><td class="mono">http://127.0.0.1:8080</td></tr>
-          <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">trace_header</td><td><span class="tag">文本</span></td><td class="mono">pd-local-dev</td></tr>
-          <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">default_currency</td><td><span class="tag">文本</span></td><td class="mono">usd</td></tr>
+          <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">base_url</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">http://127.0.0.1:8080</td><td class="text-faint">—</td></tr>
+          <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">trace_header</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">pd-local-dev</td><td class="mono"><span class="tag tag-accent" style="height:17px">本机</span> pd-mac-local</td></tr>
+          <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">default_currency</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">usd</td><td class="text-faint">—</td></tr>
         </tbody>
       </table>`,
     cookies: () => `
@@ -584,7 +660,22 @@ window.PD = window.PD || {};
             ${row("启用服务商", "关闭后，网关、对话与 AI 请求将跳过此服务商。", sw(true))}
             <div class="field-grid">
               <div class="field-col"><span class="field-label">服务商名称</span><div class="input-box"><input value="relay.acme.dev" /></div></div>
-              <div class="field-col"><span class="field-label">基础地址（Base URL）</span><div class="input-box"><input value="https://relay.acme.dev" /></div></div>
+              <div class="field-col">
+                <span class="field-label">基础地址（Base URL · 支持 {{global.KEY}}）</span>
+                <div class="row-center" style="gap:6px">
+                  <div class="input-box flex-1"><input id="prov-cfg-url" value="{{global.RELAY_BASE_URL}}" /></div>
+                  <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="prov-cfg-url">🌐 全局变量</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-panel">
+            <div class="card-panel-head"><span>附加请求头（Extra Headers）</span><span class="tag">支持 {{global.KEY}}</span></div>
+            <div class="row-center" style="gap:6px">
+              <div class="input-box sm" style="width:170px"><input value="X-Tenant-Id" /></div>
+              <div class="input-box sm flex-1"><input id="prov-cfg-hdr" value="{{global.CORP_TENANT}}" /></div>
+              <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="prov-cfg-hdr">🌐 全局变量</button>
             </div>
           </div>
 
@@ -620,7 +711,13 @@ window.PD = window.PD || {};
             <div class="card-panel-head"><span>高级配置</span><span class="fs-2xs text-muted">计价倍率已迁入上方「计价与费率」</span></div>
             <div class="field-grid">
               <div class="field-col"><span class="field-label">模型列表路径</span><div class="input-box"><input value="/v1/models" /></div></div>
-              <div class="field-col"><span class="field-label">独立出站代理</span><div class="input-box"><input placeholder="留空跟随设置 › 网络" /></div></div>
+              <div class="field-col">
+                <span class="field-label">独立出站代理（留空跟随全局情景 › 网络设置）</span>
+                <div class="row-center" style="gap:6px">
+                  <div class="input-box flex-1"><input id="prov-cfg-proxy" placeholder="留空跟随全局情景，或填 direct / {{global.KEY}}" /></div>
+                  <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="prov-cfg-proxy">🌐 全局变量</button>
+                </div>
+              </div>
             </div>
             <div class="row-center" style="justify-content:flex-end;gap:8px;padding-top:4px">
               <button class="btn btn-sm btn-danger" data-toast="已停用服务商 relay.acme.dev（不删除历史用量）" data-toast-tone="warn">删除服务商</button>

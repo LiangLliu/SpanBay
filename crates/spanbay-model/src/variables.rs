@@ -8,6 +8,10 @@ use thiserror::Error;
 
 use crate::models::{EnvironmentVariable, VariableResolutionSource};
 
+/// Prefix of an explicit app-global variable reference (`{{global.KEY}}`), which resolves only
+/// against the active Global Profile and the Global Vault (skipping workspace/collection/local).
+pub const GLOBAL_NAMESPACE_PREFIX: &str = "global.";
+
 /// Failure modes when resolving variables or interpolating a template.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum VariableResolutionError {
@@ -16,9 +20,11 @@ pub enum VariableResolutionError {
 }
 
 /// Variable scopes ordered from broadest to narrowest:
-/// globals, collection, environment, data, local.
+/// app_globals, global_profile, globals (workspace), collection, environment, data, local.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VariableScopes {
+    app_globals: Vec<EnvironmentVariable>,
+    global_profile: Vec<EnvironmentVariable>,
     globals: Vec<EnvironmentVariable>,
     collection: Vec<EnvironmentVariable>,
     environment: Vec<EnvironmentVariable>,
@@ -33,6 +39,20 @@ impl VariableScopes {
         Self::default()
     }
 
+    /// Replaces the app-global vault scope, the broadest scope across all workspaces.
+    #[must_use]
+    pub fn with_app_globals(mut self, variables: Vec<EnvironmentVariable>) -> Self {
+        self.app_globals = variables;
+        self
+    }
+
+    /// Replaces the active global profile scope, overriding app-global vault keys.
+    #[must_use]
+    pub fn with_global_profile_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
+        self.global_profile = variables;
+        self
+    }
+
     /// Replaces the globals scope; legacy alias of `with_globals`.
     #[must_use]
     pub fn with_workspace_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
@@ -40,7 +60,7 @@ impl VariableScopes {
         self
     }
 
-    /// Replaces the globals scope, the broadest one.
+    /// Replaces the workspace globals scope.
     #[must_use]
     pub fn with_globals(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.globals = variables;
@@ -93,20 +113,52 @@ impl VariableScopes {
     }
 
     /// The scopes narrowest first, each with the source a trace reports for it.
-    fn layers(&self) -> [(&[EnvironmentVariable], VariableResolutionSource); 5] {
+    fn layers(&self) -> [(&[EnvironmentVariable], VariableResolutionSource); 7] {
         [
             (&self.local, VariableResolutionSource::Runtime),
             (&self.data, VariableResolutionSource::Runtime),
             (&self.environment, VariableResolutionSource::Environment),
             (&self.collection, VariableResolutionSource::Collection),
             (&self.globals, VariableResolutionSource::Global),
+            (
+                &self.global_profile,
+                VariableResolutionSource::GlobalProfile,
+            ),
+            (&self.app_globals, VariableResolutionSource::AppGlobal),
+        ]
+    }
+
+    /// The app-global layers only (active profile overriding global vault), narrowest first.
+    fn global_layers(&self) -> [(&[EnvironmentVariable], VariableResolutionSource); 2] {
+        [
+            (
+                &self.global_profile,
+                VariableResolutionSource::GlobalProfile,
+            ),
+            (&self.app_globals, VariableResolutionSource::AppGlobal),
         ]
     }
 
     /// The narrowest enabled definition of `key` and its scope. The first enabled row decides,
     /// a secret without a value included ([`EnvironmentVariable::needs_value`]): it shadows the
     /// broader scopes instead of letting a same-named value from another layer through.
+    ///
+    /// Keys prefixed with `global.` resolve exclusively against `global_profile` -> `app_globals`.
     fn binding(&self, key: &str) -> Option<(&EnvironmentVariable, VariableResolutionSource)> {
+        if let Some(global_key) = key.strip_prefix(GLOBAL_NAMESPACE_PREFIX) {
+            if global_key.is_empty() {
+                return None;
+            }
+            return self
+                .global_layers()
+                .into_iter()
+                .find_map(|(variables, source)| {
+                    variables
+                        .iter()
+                        .find(|variable| variable.enabled && variable.key == global_key)
+                        .map(|variable| (variable, source))
+                });
+        }
         self.layers().into_iter().find_map(|(variables, source)| {
             variables
                 .iter()
@@ -121,7 +173,7 @@ impl VariableScopes {
     pub fn resolve_plain(&self, key: &str) -> Option<String> {
         self.binding(key.trim())
             .filter(|(variable, _)| !variable.needs_value())
-            .and_then(|(variable, _)| variable.value.clone())
+            .and_then(|(variable, _)| variable.effective_value().map(str::to_owned))
     }
 
     /// Resolves `key` the way [`resolve_template`] does, reporting which scope answered and
@@ -135,7 +187,10 @@ impl VariableScopes {
         }
         match self.binding(key) {
             Some((variable, source)) => (
-                variable.value.clone().filter(|_| !variable.needs_value()),
+                variable
+                    .effective_value()
+                    .filter(|_| !variable.needs_value())
+                    .map(str::to_owned),
                 source,
                 variable.is_secret,
             ),
@@ -147,17 +202,19 @@ impl VariableScopes {
     /// definition needs a value is left out (it does not resolve).
     #[must_use]
     pub fn merged_plain_variables(&self) -> BTreeMap<String, String> {
-        let mut decided: BTreeMap<&str, Option<&String>> = BTreeMap::new();
+        let mut decided: BTreeMap<&str, Option<&str>> = BTreeMap::new();
         for (variables, _) in self.layers() {
             for variable in variables.iter().filter(|variable| variable.enabled) {
-                decided
-                    .entry(variable.key.as_str())
-                    .or_insert_with(|| variable.value.as_ref().filter(|_| !variable.needs_value()));
+                decided.entry(variable.key.as_str()).or_insert_with(|| {
+                    variable
+                        .effective_value()
+                        .filter(|_| !variable.needs_value())
+                });
             }
         }
         decided
             .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value.clone())))
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value.to_owned())))
             .collect()
     }
 
@@ -167,14 +224,16 @@ impl VariableScopes {
     pub fn secret_values(&self) -> Vec<String> {
         let mut values: Vec<String> = Vec::new();
         for variable in self
-            .globals
+            .app_globals
             .iter()
+            .chain(self.global_profile.iter())
+            .chain(self.globals.iter())
             .chain(self.collection.iter())
             .chain(self.environment.iter())
             .chain(self.data.iter())
             .chain(self.local.iter())
         {
-            let Some(value) = variable.value.as_deref() else {
+            let Some(value) = variable.effective_value() else {
                 continue;
             };
             if variable.enabled
@@ -186,6 +245,140 @@ impl VariableScopes {
             }
         }
         values
+    }
+}
+
+/// Builds a [`VariableScopes`] carrying only the app-global layers (active profile overriding
+/// global vault), used by AI providers and MCP servers.
+#[must_use]
+pub fn global_scopes(
+    profile_vars: Vec<EnvironmentVariable>,
+    app_globals: Vec<EnvironmentVariable>,
+) -> VariableScopes {
+    VariableScopes::new()
+        .with_app_globals(app_globals)
+        .with_global_profile_vars(profile_vars)
+}
+
+/// Extracts every distinct `KEY` referenced as `{{global.KEY}}` inside `input`, in first-seen
+/// order. Bare `{{KEY}}` and `{{secret:...}}` tokens are ignored.
+#[must_use]
+pub fn extract_global_refs(input: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut cursor = 0;
+    while let Some(start_offset) = input[cursor..].find("{{") {
+        let start = cursor + start_offset;
+        let token_start = start + 2;
+        let Some(end_offset) = input[token_start..].find("}}") else {
+            break;
+        };
+        let end = token_start + end_offset;
+        let token = input[token_start..end].trim();
+        if let Some(key) = token.strip_prefix(GLOBAL_NAMESPACE_PREFIX) {
+            let key = key.trim();
+            if !key.is_empty() && crate::validation::validate_variable_key(key).is_ok() {
+                push_unique(&mut keys, key.to_owned());
+            }
+        }
+        cursor = end + 2;
+    }
+    keys
+}
+
+/// Whether `input` contains at least one valid `{{global.KEY}}` reference.
+#[must_use]
+pub fn contains_global_ref(input: &str) -> bool {
+    !extract_global_refs(input).is_empty()
+}
+
+/// If `input` (trimmed) is a single exact `{{global.KEY}}` token, returns `Some("KEY")`.
+#[must_use]
+pub fn is_single_global_ref(input: &str) -> Option<&str> {
+    let trimmed = input.trim();
+    let inner = trimmed.strip_prefix("{{")?.strip_suffix("}}")?.trim();
+    if inner.contains("{{") || inner.contains("}}") {
+        return None;
+    }
+    let key = inner.strip_prefix(GLOBAL_NAMESPACE_PREFIX)?.trim();
+    if key.is_empty() || crate::validation::validate_variable_key(key).is_err() {
+        return None;
+    }
+    Some(key)
+}
+
+/// Interpolates ONLY explicit `{{global.KEY}}` tokens against the app-global layers
+/// (`global_profile` -> `app_globals`), leaving bare `{{KEY}}`, `{{secret:...}}`, and `{{$...}}`
+/// untouched. Single-pass: substituted text is never re-scanned.
+pub fn resolve_global_template(
+    input: &str,
+    scopes: &VariableScopes,
+) -> Result<String, VariableResolutionError> {
+    resolve_global_template_inner(input, scopes, true)
+}
+
+/// Lenient variant of [`resolve_global_template`] that leaves unresolved `{{global.KEY}}` tokens
+/// untouched (used for previews and non-failing host probes).
+#[must_use]
+pub fn resolve_global_template_lenient(input: &str, scopes: &VariableScopes) -> String {
+    resolve_global_template_inner(input, scopes, false).unwrap_or_else(|_| input.to_owned())
+}
+
+fn resolve_global_template_inner(
+    input: &str,
+    scopes: &VariableScopes,
+    strict: bool,
+) -> Result<String, VariableResolutionError> {
+    if !input.contains("{{") {
+        return Ok(input.to_owned());
+    }
+    let mut output = String::with_capacity(input.len());
+    let mut cursor = 0;
+    let mut unresolved_keys = Vec::new();
+
+    while let Some(start_offset) = input[cursor..].find("{{") {
+        let start = cursor + start_offset;
+        output.push_str(&input[cursor..start]);
+
+        let token_start = start + 2;
+        let Some(end_offset) = input[token_start..].find("}}") else {
+            output.push_str(&input[start..]);
+            cursor = input.len();
+            break;
+        };
+        let end = token_start + end_offset;
+        let token = input[token_start..end].trim();
+
+        if let Some(key) = token.strip_prefix(GLOBAL_NAMESPACE_PREFIX) {
+            let key = key.trim();
+            if !key.is_empty() && crate::validation::validate_variable_key(key).is_ok() {
+                let namespaced = format!("{GLOBAL_NAMESPACE_PREFIX}{key}");
+                match scopes.resolve_variable(&namespaced) {
+                    Ok(value) => output.push_str(&value),
+                    Err(_) => {
+                        if strict {
+                            push_unique(&mut unresolved_keys, namespaced);
+                        } else {
+                            output.push_str(&input[start..end + 2]);
+                        }
+                    }
+                }
+            } else {
+                output.push_str(&input[start..end + 2]);
+            }
+        } else {
+            // Preserve all non-`global.` tokens verbatim.
+            output.push_str(&input[start..end + 2]);
+        }
+        cursor = end + 2;
+    }
+
+    output.push_str(&input[cursor..]);
+    if unresolved_keys.is_empty() {
+        Ok(output)
+    } else {
+        Err(VariableResolutionError::UnresolvedVariables {
+            keys: unresolved_keys,
+        })
     }
 }
 
@@ -710,5 +903,82 @@ mod tests {
         let merged = scopes.merged_plain_variables();
         assert_eq!(merged.get("a").map(String::as_str), Some("1"));
         assert_eq!(merged.get("b").map(String::as_str), Some("2"));
+    }
+
+    #[test]
+    fn resolves_seven_layers_explicit_global_namespace_and_local_override() {
+        let mut local_overridden = EnvironmentVariable::plain("host", "shared.example").unwrap();
+        local_overridden.local_value = Some("localhost:9000".to_owned());
+
+        let scopes = VariableScopes::new()
+            .with_app_globals(vec![
+                EnvironmentVariable::plain("corp", "vault-corp").unwrap(),
+                EnvironmentVariable::plain("shared", "from-vault").unwrap(),
+                EnvironmentVariable::masked("secret_key", "vault-secret-1234").unwrap(),
+            ])
+            .with_global_profile_vars(vec![
+                EnvironmentVariable::plain("corp", "office-corp").unwrap(),
+            ])
+            .with_globals(vec![EnvironmentVariable::plain("corp", "ws-corp").unwrap()])
+            .with_environment_vars(vec![local_overridden]);
+
+        // Bare lookup follows 7-layer priority: workspace global beats profile & vault.
+        assert_eq!(scopes.resolve_plain("corp").as_deref(), Some("ws-corp"));
+        assert_eq!(
+            scopes.resolve_plain("shared").as_deref(),
+            Some("from-vault")
+        );
+        assert_eq!(
+            scopes.resolve_plain("host").as_deref(),
+            Some("localhost:9000")
+        );
+
+        // Explicit `global.` skips workspace/env and reads Active Global Profile -> Global Vault.
+        assert_eq!(
+            scopes.resolve_trace("global.corp"),
+            (
+                Some("office-corp".to_owned()),
+                VariableResolutionSource::GlobalProfile,
+                false
+            )
+        );
+        assert_eq!(
+            scopes.resolve_trace("global.shared"),
+            (
+                Some("from-vault".to_owned()),
+                VariableResolutionSource::AppGlobal,
+                false
+            )
+        );
+        assert_eq!(
+            resolve_template("{{corp}} / {{global.corp}} / {{host}}", &scopes).unwrap(),
+            "ws-corp / office-corp / localhost:9000"
+        );
+
+        // `resolve_global_template` ONLY touches `{{global.KEY}}` and leaves bare/secret tokens intact.
+        assert_eq!(
+            resolve_global_template(
+                "Bearer {{global.secret_key}} {{corp}} {{secret:mcp.s.k}}",
+                &scopes
+            )
+            .unwrap(),
+            "Bearer vault-secret-1234 {{corp}} {{secret:mcp.s.k}}"
+        );
+        assert_eq!(
+            extract_global_refs(
+                "a={{global.corp}} b={{global.secret_key}} c={{bare}} d={{global.corp}}"
+            ),
+            vec!["corp".to_owned(), "secret_key".to_owned()]
+        );
+        assert_eq!(
+            is_single_global_ref("  {{global.secret_key}} "),
+            Some("secret_key")
+        );
+        assert_eq!(is_single_global_ref("Bearer {{global.secret_key}}"), None);
+
+        // Empty secret in global profile shadows global vault (never falls through).
+        let shadowed = scopes
+            .with_global_profile_vars(vec![EnvironmentVariable::masked("secret_key", "").unwrap()]);
+        assert!(resolve_global_template("{{global.secret_key}}", &shadowed).is_err());
     }
 }

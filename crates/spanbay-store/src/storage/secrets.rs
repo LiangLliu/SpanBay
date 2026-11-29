@@ -143,6 +143,18 @@ impl WorkspaceStore {
                        WHERE substr(secret_ref, 1, length(w.id) + 7) = 'oauth.' || w.id || '.')",
             [],
         )?;
-        Ok(requests + certificates + oauth)
+        // `profile.<id>.proxy_password`: 9 = 1 + len("profile."), 23 = len("profile.") + len(".proxy_password").
+        let profiles = self.connection.execute(
+            "DELETE FROM secrets WHERE secret_ref LIKE 'profile.%.proxy_password'
+                   AND substr(secret_ref, 9, length(secret_ref) - 23) NOT IN (SELECT id FROM global_profiles)",
+            [],
+        )?;
+        // `env.<id>.proxy_password`: 5 = 1 + len("env."), 19 = len("env.") + len(".proxy_password").
+        let environments = self.connection.execute(
+            "DELETE FROM secrets WHERE secret_ref LIKE 'env.%.proxy_password'
+                   AND substr(secret_ref, 5, length(secret_ref) - 19) NOT IN (SELECT id FROM environments)",
+            [],
+        )?;
+        Ok(requests + certificates + oauth + profiles + environments)
     }
 }

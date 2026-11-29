@@ -10,6 +10,7 @@ mod data_usage;
 mod environments;
 mod error;
 mod flow_runs;
+pub mod global_profiles;
 mod hierarchy;
 mod history;
 mod items;
@@ -36,6 +37,13 @@ pub use cookies::{COOKIE_JAR_MAX_ROWS, COOKIE_MAX_BYTES};
 pub use data_usage::{CaptureUsage, ChatUsage, ClearableAttachment};
 pub use environments::{collection_revision, environment_revision, globals_revision};
 pub use error::{PlacementFault, StorageError};
+pub use global_profiles::{
+    active_global_profile_on, app_global_secret_ref, app_globals_revision,
+    delete_global_profile_on, get_global_profile_on, global_profile_revision,
+    list_app_global_variables_on, list_global_profiles_on, profile_variable_secret_ref,
+    resolve_global_scopes_on, save_app_global_variables_on, save_global_profile_on,
+    set_active_global_profile_on,
+};
 pub use history::{
     HISTORY_MOCK_RETENTION, HISTORY_RETENTION_PER_WORKSPACE, HISTORY_ROW_BUCKETS, HistoryRows,
 };

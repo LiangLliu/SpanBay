@@ -1,12 +1,9 @@
 //! Collection/Folder/Request CRUD, duplicate, delete + undo, rename, move,
-//! URL <-> Query/Path sync, and cURL/code snippet generation.
+//! and URL <-> Query/Path sync.
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::request_model_service::{
     UrlSyncEdit, UrlSyncInput, sync_request_url, url_with_query_params,
-};
-use spanbay_desktop::core::app::snippet_service::{
-    SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet_impl,
 };
 use spanbay_desktop::core::app::{
     CopyItemInput, CopyItemKind, MoveRequestInput, SaveCollectionInput, SaveFolderInput,
@@ -15,13 +12,12 @@ use spanbay_desktop::core::app::{
     restore_deleted_impl, tree_copy_impl,
 };
 use spanbay_desktop::core::model::{AuthConfig, Request};
-use spanbay_desktop::services::clipboard;
 
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{Tone, tr};
 
 use super::RequestsView;
-use super::model::{ActiveModal, OpenTab, RequestTabState, TreeItemKind};
+use super::model::{OpenTab, RequestTabState, TreeItemKind};
 
 impl RequestsView {
     pub fn set_active_environment(&mut self, env_id: Option<String>, cx: &mut Context<Self>) {
@@ -381,6 +377,7 @@ impl RequestsView {
                         id: Some(v.id.clone()),
                         key: v.key.clone(),
                         value: v.value.clone(),
+                        local_value: v.local_value.clone(),
                         is_secret: v.is_secret,
                         enabled: v.enabled,
                         note: v.note.clone(),
@@ -535,66 +532,6 @@ impl RequestsView {
         self.url_input
             .update(cx, |i, cx| i.set_value(next_url, window, cx));
         self.hydrating = false;
-        cx.notify();
-    }
-
-    // ── Code Snippets ────────────────────────────────────────────────────────
-
-    pub fn copy_request_as_curl(&mut self, req: &Request, cx: &mut Context<Self>) {
-        let opts = SnippetOptions {
-            mode: SnippetMode::Values,
-            environment_id: self.active_env_id.clone(),
-        };
-        let code =
-            request_code_snippet_impl(runtime(cx).state(), req, SnippetLanguage::Curl, &opts)
-                .unwrap_or_else(|e| format!("# {}", e.message()));
-        let _ = clipboard::set_text(&code);
-        let msg = tr(cx).requests().act_copied_curl().into();
-        self.status_msg = Some((Tone::Success, msg));
-        cx.notify();
-    }
-
-    pub fn open_code_snippets_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.snapshot_active_tab(cx);
-        self.active_modal = Some(ActiveModal::CodeSnippets { values_mode: true });
-        self.refresh_snippet(self.snippet_lang, true, window, cx);
-    }
-
-    pub fn refresh_snippet(
-        &mut self,
-        lang: SnippetLanguage,
-        values_mode: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.snippet_lang = lang;
-        let Some(tab) = self.active_req() else {
-            return;
-        };
-        let opts = SnippetOptions {
-            mode: if values_mode {
-                SnippetMode::Values
-            } else {
-                SnippetMode::Template
-            },
-            environment_id: self.active_env_id.clone(),
-        };
-        let code = request_code_snippet_impl(runtime(cx).state(), &tab.draft, lang, &opts)
-            .unwrap_or_else(|e| format!("// {}", e.message()));
-        let hl = match lang {
-            SnippetLanguage::Curl => "bash",
-            SnippetLanguage::Fetch | SnippetLanguage::Axios => "javascript",
-            SnippetLanguage::Python => "python",
-            SnippetLanguage::Go => "go",
-            SnippetLanguage::Java => "java",
-            SnippetLanguage::Csharp => "csharp",
-            SnippetLanguage::Ruby => "ruby",
-            SnippetLanguage::Php => "php",
-        };
-        self.snippet_editor.update(cx, |e, cx| {
-            e.set_highlighter(hl, cx);
-            e.set_value(code, window, cx);
-        });
         cx.notify();
     }
 }

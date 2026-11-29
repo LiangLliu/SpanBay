@@ -331,5 +331,16 @@
   "req.tree.name.label": "名称",
   "req.tree.unfiled": "未归档",
   "req.vars.header_default": "生效变量（环境 › 集合 › 全局）",
-  "req.vars.header_env": "生效变量 · {name}"
+  "req.vars.header_env": "生效变量 · {name}",
+  "req.vars.tab_all": "全部",
+  "req.vars.tab_env": "当前环境",
+  "req.vars.tab_global": "全局",
+  "req.vars.search_ph": "筛选变量…",
+  "req.vars.quick_save": "保存",
+  "req.vars.quick_saved": "已更新变量 {key}",
+  "req.vars.unresolved_heading": "本请求未定义变量",
+  "req.vars.define_env": "+ 环境",
+  "req.vars.define_global": "+ 全局",
+  "req.vars.src_global_profile": "全局配置",
+  "req.vars.src_app_global": "全局库"
 }

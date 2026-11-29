@@ -166,6 +166,27 @@ pub async fn fetch_readable(
     fetch_guarded(url, proxy, max_bytes, max_chars, cancel, false).await
 }
 
+/// [`fetch_readable`] with an optional custom PEM CA bundle (always verifying TLS).
+pub async fn fetch_readable_with_ca(
+    url: &str,
+    proxy: Option<&str>,
+    ca_bundle_path: &str,
+    max_bytes: usize,
+    max_chars: usize,
+    cancel: Option<&CancelToken>,
+) -> Result<String, AppError> {
+    fetch_guarded_with_ca(
+        url,
+        proxy,
+        ca_bundle_path,
+        max_bytes,
+        max_chars,
+        cancel,
+        false,
+    )
+    .await
+}
+
 /// [`fetch_readable`] with the loopback refusal switchable; only tests pass `allow_loopback`.
 async fn fetch_guarded(
     url: &str,
@@ -175,11 +196,31 @@ async fn fetch_guarded(
     cancel: Option<&CancelToken>,
     allow_loopback: bool,
 ) -> Result<String, AppError> {
+    fetch_guarded_with_ca(url, proxy, "", max_bytes, max_chars, cancel, allow_loopback).await
+}
+
+async fn fetch_guarded_with_ca(
+    url: &str,
+    proxy: Option<&str>,
+    ca_bundle_path: &str,
+    max_bytes: usize,
+    max_chars: usize,
+    cancel: Option<&CancelToken>,
+    allow_loopback: bool,
+) -> Result<String, AppError> {
     let parsed = Url::parse(url.trim()).map_err(|_| AppError::validation("invalid URL"))?;
     let proxy = parse_proxy(proxy)?;
+    let ca_roots = spanbay_llm::llm::ca_bundle::load_ca_roots(ca_bundle_path.trim())?;
     until_cancelled(
         cancel,
-        download(parsed, proxy.as_ref(), max_bytes, max_chars, allow_loopback),
+        download(
+            parsed,
+            proxy.as_ref(),
+            &ca_roots,
+            max_bytes,
+            max_chars,
+            allow_loopback,
+        ),
     )
     .await
     .unwrap_or_else(|| Err(AppError::cancelled()))
@@ -261,6 +302,7 @@ async fn validated_addrs(
 async fn send_guarded(
     mut url: Url,
     proxy: Option<&reqwest::Proxy>,
+    ca_roots: &[reqwest::Certificate],
     allow_loopback: bool,
 ) -> Result<(reqwest::Response, Url), AppError> {
     for _ in 0..=MAX_REDIRECTS {
@@ -281,6 +323,9 @@ async fn send_guarded(
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent("SpanBay");
+        for root in ca_roots {
+            builder = builder.add_root_certificate(root.clone());
+        }
         // A proxy resolves the host itself, so there is nothing to pin.
         builder = match (proxy, &pinned) {
             (Some(proxy), _) => builder.proxy(proxy.clone()),
@@ -315,11 +360,12 @@ async fn send_guarded(
 async fn download(
     url: Url,
     proxy: Option<&reqwest::Proxy>,
+    ca_roots: &[reqwest::Certificate],
     max_bytes: usize,
     max_chars: usize,
     allow_loopback: bool,
 ) -> Result<String, AppError> {
-    let (response, final_url) = send_guarded(url, proxy, allow_loopback).await?;
+    let (response, final_url) = send_guarded(url, proxy, ca_roots, allow_loopback).await?;
     let status = response.status().as_u16();
     let final_url = final_url.to_string();
     let content_type = response

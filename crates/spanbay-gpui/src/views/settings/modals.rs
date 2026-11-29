@@ -435,6 +435,8 @@ fn sync_kind_label(
 ) -> &'static str {
     let s = crate::ui::Tr(lang).settings();
     match kind {
+        SyncKind::AppGlobals => crate::ui::Tr(lang).environments().sidebar_global_vault(),
+        SyncKind::GlobalProfile => crate::ui::Tr(lang).environments().sidebar_global_profiles(),
         SyncKind::Workspace => s.sync_kind_workspace(),
         SyncKind::Collection => s.sync_kind_collection(),
         SyncKind::LooseRequests => s.sync_kind_loose_requests(),

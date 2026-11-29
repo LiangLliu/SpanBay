@@ -1,21 +1,25 @@
-//! State container, top resource tabs, environment sub-tabs, and modals for `EnvironmentsView`.
+//! State container, resource tabs, environment sub-tabs, and modals for `EnvironmentsView`.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 
 use gpui_kit::{Context, Entity, Subscription, Task, Window};
 use spanbay_desktop::core::app::{
-    CompareRowDto, DeclaredHostDto, EnvironmentDto, EnvironmentVariableDto, GlobalsDto,
-    ResolvedVariable, TlsCertificateDto, UndoToken, UnresolvedVariableDto,
+    AppGlobalsDto, CompareRowDto, DeclaredHostDto, EnvironmentDto, EnvironmentVariableDto,
+    GlobalProfileDto, GlobalsDto, ResolvedVariable, TlsCertificateDto, UndoToken,
+    UnresolvedVariableDto,
 };
-use spanbay_desktop::core::model::CookieJarEntry;
 use spanbay_desktop::core::model::models::TlsCertificateKind;
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::core::model::{CookieJarEntry, EnvColor, ProfileProxyMode};
 
 use crate::ui::{EditorState, InputState, Tone};
 
-/// Top-level workspace resource tabs inside the Environments module.
+/// Top-level resource tabs inside the Environments module (App Global + Current Workspace).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvResourceTab {
+    GlobalProfiles,
+    GlobalVault,
     Environments,
     Globals,
     Cookies,
@@ -23,7 +27,9 @@ pub enum EnvResourceTab {
 }
 
 impl EnvResourceTab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
+        Self::GlobalProfiles,
+        Self::GlobalVault,
         Self::Environments,
         Self::Globals,
         Self::Cookies,
@@ -33,20 +39,12 @@ impl EnvResourceTab {
     #[must_use]
     pub const fn index(self) -> usize {
         match self {
-            Self::Environments => 0,
-            Self::Globals => 1,
-            Self::Cookies => 2,
-            Self::Certificates => 3,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::Globals,
-            2 => Self::Cookies,
-            3 => Self::Certificates,
-            _ => Self::Environments,
+            Self::GlobalProfiles => 0,
+            Self::GlobalVault => 1,
+            Self::Environments => 2,
+            Self::Globals => 3,
+            Self::Cookies => 4,
+            Self::Certificates => 5,
         }
     }
 
@@ -54,12 +52,43 @@ impl EnvResourceTab {
     pub const fn label(self, lang: Language) -> &'static str {
         let e = crate::ui::Tr(lang).environments();
         match self {
+            Self::GlobalProfiles => e.resource_global_profiles(),
+            Self::GlobalVault => e.resource_global_vault(),
             Self::Environments => e.resource_environments(),
             Self::Globals => e.resource_globals(),
             Self::Cookies => e.resource_cookies(),
             Self::Certificates => e.resource_certificates(),
         }
     }
+}
+
+/// Which variable collection an inline edit, modal edit, or bulk `.env` edit targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VarEditTarget {
+    WorkspaceEnv,
+    WorkspaceGlobals,
+    GlobalProfile,
+    AppGlobals,
+}
+
+impl VarEditTarget {
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::WorkspaceEnv => "env",
+            Self::WorkspaceGlobals => "wsglob",
+            Self::GlobalProfile => "prof",
+            Self::AppGlobals => "appglob",
+        }
+    }
+}
+
+/// Pending navigation transition paused by the 3-way unsaved guard modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingNavTransition {
+    ResourceTab(EnvResourceTab),
+    SelectEnv(String),
+    SelectProfile(String),
 }
 
 /// Sub-tabs inside a selected Environment.
@@ -111,13 +140,16 @@ impl EnvDetailTab {
     }
 }
 
-/// Editable variable draft row (supports secret values without echoing stored secrets back).
+/// Editable variable draft row (supports secret values without echoing stored secrets back,
+/// plus optional machine-local `local_value` overrides).
 #[derive(Debug, Clone)]
 pub struct EditableVarRow {
     pub id: Option<String>,
     pub key: String,
     /// Plain value, or newly entered secret value; `None` keeps an already stored secret intact.
     pub value: Option<String>,
+    /// Machine-local override (plain variables only, never exported or synced).
+    pub local_value: Option<String>,
     pub is_secret: bool,
     pub has_secret: bool,
     pub secret_hint: Option<String>,
@@ -131,6 +163,11 @@ impl From<&EnvironmentVariableDto> for EditableVarRow {
             id: Some(v.id.clone()),
             key: v.key.clone(),
             value: if v.is_secret { None } else { v.value.clone() },
+            local_value: if v.is_secret {
+                None
+            } else {
+                v.local_value.clone()
+            },
             is_secret: v.is_secret,
             has_secret: v.has_secret,
             secret_hint: v.secret_hint.clone(),
@@ -156,9 +193,21 @@ pub enum EnvModal {
         ack_secrets: bool,
     },
     EditVar {
-        is_global: bool,
+        target: VarEditTarget,
         index: usize,
         is_secret: bool,
+    },
+    CreateProfile,
+    DeleteProfile {
+        id: String,
+        name: String,
+    },
+    ConfirmGlobalHostChange {
+        for_profile: bool,
+    },
+    UnsavedGuard {
+        target_label: String,
+        next: PendingNavTransition,
     },
     AddCookie {
         secure: bool,
@@ -173,19 +222,42 @@ pub enum EnvModal {
     },
 }
 
-/// Full stateful Environments, Globals, Cookies, and TLS Certificates module (`NavModule::Environments`).
+/// Full stateful Global Profiles, Global Vault, Workspace Environments, Globals, Cookies, and
+/// TLS Certificates module (`NavModule::Environments`).
 pub struct EnvironmentsView {
     pub workspace_id: Option<String>,
     pub lang: Language,
     pub resource_tab: EnvResourceTab,
     pub detail_tab: EnvDetailTab,
 
-    // Environments
+    // App-Global Profiles
+    pub global_profiles: Vec<GlobalProfileDto>,
+    pub selected_profile_id: Option<String>,
+    pub profile_draft_name: String,
+    pub profile_draft_color: EnvColor,
+    pub profile_draft_active: bool,
+    pub profile_draft_proxy_mode: ProfileProxyMode,
+    pub profile_draft_proxy_url: String,
+    pub profile_draft_no_proxy: String,
+    pub profile_draft_ca_bundle: String,
+    pub profile_draft_verify_tls: Option<bool>,
+    pub profile_draft_vars: Vec<EditableVarRow>,
+    pub profile_draft_revision: Option<String>,
+    pub profile_dirty: bool,
+
+    // App-Global Vault
+    pub app_globals_dto: Option<AppGlobalsDto>,
+    pub app_globals_draft: Vec<EditableVarRow>,
+    pub app_globals_dirty: bool,
+
+    // Workspace Environments
     pub environments: Vec<EnvironmentDto>,
     pub active_env_id: Option<String>,
     pub pending_active_env: Cell<Option<Option<String>>>,
     pub selected_env_id: Option<String>,
     pub env_draft_name: String,
+    pub env_draft_color: EnvColor,
+    pub env_draft_proxy_url: String,
     pub env_draft_vars: Vec<EditableVarRow>,
     pub env_draft_confirm: bool,
     pub env_draft_confirm_safe: bool,
@@ -202,10 +274,20 @@ pub struct EnvironmentsView {
     pub compare_include_globals: bool,
     pub compare_rows: Vec<CompareRowDto>,
 
-    // Globals
+    // Workspace Globals
     pub globals_dto: Option<GlobalsDto>,
     pub globals_draft: Vec<EditableVarRow>,
     pub globals_dirty: bool,
+
+    // Inline table edit & Bulk `.env` editor mode
+    pub inline_edit_row: Option<(VarEditTarget, usize)>,
+    pub inline_key_input: Entity<InputState>,
+    pub inline_val_input: Entity<InputState>,
+    pub inline_local_input: Entity<InputState>,
+    pub inline_note_input: Entity<InputState>,
+    pub dotenv_mode: bool,
+    pub dotenv_editor: Entity<EditorState>,
+    pub dotenv_secret_keys: HashSet<String>,
 
     // Cookies
     pub cookies: Vec<CookieJarEntry>,
@@ -221,6 +303,12 @@ pub struct EnvironmentsView {
     pub env_search_input: Entity<InputState>,
     pub new_env_name_input: Entity<InputState>,
     pub env_name_input: Entity<InputState>,
+    pub env_proxy_input: Entity<InputState>,
+    pub new_profile_name_input: Entity<InputState>,
+    pub profile_name_input: Entity<InputState>,
+    pub profile_proxy_input: Entity<InputState>,
+    pub profile_no_proxy_input: Entity<InputState>,
+    pub profile_ca_input: Entity<InputState>,
     pub var_filter_input: Entity<InputState>,
     pub new_var_key: Entity<InputState>,
     pub new_var_val: Entity<InputState>,
@@ -228,6 +316,7 @@ pub struct EnvironmentsView {
     pub new_var_secret: bool,
     pub edit_var_key: Entity<InputState>,
     pub edit_var_val: Entity<InputState>,
+    pub edit_var_local: Entity<InputState>,
     pub edit_var_note: Entity<InputState>,
     pub host_input: Entity<InputState>,
     pub import_editor: Entity<EditorState>,
@@ -252,15 +341,79 @@ pub struct EnvironmentsView {
 }
 
 impl EnvironmentsView {
+    pub fn vars_for(&self, target: VarEditTarget) -> &[EditableVarRow] {
+        match target {
+            VarEditTarget::WorkspaceEnv => &self.env_draft_vars,
+            VarEditTarget::WorkspaceGlobals => &self.globals_draft,
+            VarEditTarget::GlobalProfile => &self.profile_draft_vars,
+            VarEditTarget::AppGlobals => &self.app_globals_draft,
+        }
+    }
+
+    pub fn vars_for_mut(&mut self, target: VarEditTarget) -> &mut Vec<EditableVarRow> {
+        match target {
+            VarEditTarget::WorkspaceEnv => &mut self.env_draft_vars,
+            VarEditTarget::WorkspaceGlobals => &mut self.globals_draft,
+            VarEditTarget::GlobalProfile => &mut self.profile_draft_vars,
+            VarEditTarget::AppGlobals => &mut self.app_globals_draft,
+        }
+    }
+
+    pub fn mark_target_dirty(&mut self, target: VarEditTarget) {
+        match target {
+            VarEditTarget::WorkspaceEnv => self.env_dirty = true,
+            VarEditTarget::WorkspaceGlobals => self.globals_dirty = true,
+            VarEditTarget::GlobalProfile => self.profile_dirty = true,
+            VarEditTarget::AppGlobals => self.app_globals_dirty = true,
+        }
+    }
+
+    #[must_use]
+    pub fn is_target_dirty(&self, target: VarEditTarget) -> bool {
+        match target {
+            VarEditTarget::WorkspaceEnv => self.env_dirty,
+            VarEditTarget::WorkspaceGlobals => self.globals_dirty,
+            VarEditTarget::GlobalProfile => self.profile_dirty,
+            VarEditTarget::AppGlobals => self.app_globals_dirty,
+        }
+    }
+
     pub fn load_env_into_draft(&mut self, env: &EnvironmentDto) {
         self.selected_env_id = Some(env.id.clone());
         self.env_draft_name = env.name.clone();
+        self.env_draft_color = env.color;
+        self.env_draft_proxy_url = env.proxy_url.clone();
         self.env_draft_vars = env.variables.iter().map(EditableVarRow::from).collect();
         self.env_draft_confirm = env.confirm_before_send;
         self.env_draft_confirm_safe = env.confirm_safe_methods;
         self.env_draft_hosts = env.declared_hosts.clone();
         self.env_draft_revision = Some(env.revision.clone());
         self.env_dirty = false;
+        self.inline_edit_row = None;
+        self.dotenv_mode = false;
+        self.vars_page = 0;
+        self.pending_sync = true;
+    }
+
+    pub fn load_profile_into_draft(&mut self, profile: &GlobalProfileDto) {
+        self.selected_profile_id = Some(profile.id.clone());
+        self.profile_draft_name = profile.name.clone();
+        self.profile_draft_color = profile.color;
+        self.profile_draft_active = profile.is_active;
+        self.profile_draft_proxy_mode = profile.proxy_mode;
+        self.profile_draft_proxy_url = profile.proxy_url.clone();
+        self.profile_draft_no_proxy = profile
+            .no_proxy
+            .as_ref()
+            .map(|list| list.join(", "))
+            .unwrap_or_default();
+        self.profile_draft_ca_bundle = profile.ca_bundle_path.clone().unwrap_or_default();
+        self.profile_draft_verify_tls = profile.verify_tls;
+        self.profile_draft_vars = profile.variables.iter().map(EditableVarRow::from).collect();
+        self.profile_draft_revision = Some(profile.revision.clone());
+        self.profile_dirty = false;
+        self.inline_edit_row = None;
+        self.dotenv_mode = false;
         self.vars_page = 0;
         self.pending_sync = true;
     }
@@ -270,6 +423,21 @@ impl EnvironmentsView {
         self.syncing = true;
         self.env_name_input.update(cx, |s, cx| {
             s.set_value(self.env_draft_name.clone(), window, cx)
+        });
+        self.env_proxy_input.update(cx, |s, cx| {
+            s.set_value(self.env_draft_proxy_url.clone(), window, cx)
+        });
+        self.profile_name_input.update(cx, |s, cx| {
+            s.set_value(self.profile_draft_name.clone(), window, cx)
+        });
+        self.profile_proxy_input.update(cx, |s, cx| {
+            s.set_value(self.profile_draft_proxy_url.clone(), window, cx)
+        });
+        self.profile_no_proxy_input.update(cx, |s, cx| {
+            s.set_value(self.profile_draft_no_proxy.clone(), window, cx)
+        });
+        self.profile_ca_input.update(cx, |s, cx| {
+            s.set_value(self.profile_draft_ca_bundle.clone(), window, cx)
         });
         if let Some(cid) = &self.selected_cookie_id
             && let Some(ck) = self.cookies.iter().find(|c| c.id.as_str() == cid.as_str())

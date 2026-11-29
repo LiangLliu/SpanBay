@@ -2,14 +2,46 @@
 window.PD = window.PD || {};
 
 window.PD.POPOVER_TEMPLATES = {
-  "global-proxy": () => `
-    <div class="pop-head"><span>全局出站代理</span><button class="text-accent" data-nav-to="settings" data-set-page="network">网络设置 ↗</button></div>
-    <div style="padding:4px 8px 6px;font-size:11px;color:var(--ink-3);line-height:1.45">应用于所有 HTTP 请求、流程与 AI 调用；单条请求或单个服务商仍可单独覆盖。</div>
-    <button class="pop-opt active" data-pick-proxy="系统代理" data-proxy-tone="ok"><span class="dot dot-ok"></span><div class="pop-opt-col"><span>跟随系统代理</span><span class="pop-opt-sub">自动使用操作系统或环境变量代理</span></div><span>✓</span></button>
-    <button class="pop-opt" data-pick-proxy="直连" data-proxy-tone="idle"><span class="dot dot-idle"></span><div class="pop-opt-col"><span>直连（不使用代理）</span><span class="pop-opt-sub">绕过系统代理，直接访问目标主机</span></div></button>
-    <button class="pop-opt" data-pick-proxy="127.0.0.1:7890" data-proxy-tone="accent"><span class="dot" style="background:var(--accent)"></span><div class="pop-opt-col"><span>自定义代理</span><span class="pop-opt-sub mono">http://127.0.0.1:7890</span></div></button>
-    <div class="pop-sep"></div>
-    <button class="pop-opt" data-pop-toast="代理连通测试通过 · system 路由 (42 ms)">测试当前代理连通性…</button>`,
+  "global-proxy": () => {
+    const curProf = window.PD?.envUi?.activeProfileId ?? "corp-vpn";
+    const curMode = window.PD?.envUi?.quickProxyMode || "system";
+    return `
+      <div class="pop-head"><span>全局情景与出站网络</span><button class="text-accent" data-nav-to="environments" data-env-tab="global-profiles">管理情景 ↗</button></div>
+      <button class="pop-opt${curProf === "" ? " active" : ""}" data-pick-profile="" data-profile-name="默认" data-profile-color="slate">
+        <span class="ec-dot ec-slate"></span>
+        <div class="pop-opt-col"><span>默认（无情景）</span><span class="pop-opt-sub">沿用设置 › 网络默认代理与全局变量库</span></div>
+        ${curProf === "" ? "<span>✓</span>" : ""}
+      </button>
+      <button class="pop-opt${curProf === "corp-vpn" ? " active" : ""}" data-pick-profile="corp-vpn" data-profile-name="公司 VPN" data-profile-color="teal">
+        <span class="ec-dot ec-teal"></span>
+        <div class="pop-opt-col"><span>公司 VPN</span><span class="pop-opt-sub mono">socks5://10.0.0.2:1080 · 2 项变量覆盖</span></div>
+        ${curProf === "corp-vpn" ? "<span>✓</span>" : ""}
+      </button>
+      <button class="pop-opt${curProf === "charles-debug" ? " active" : ""}" data-pick-profile="charles-debug" data-profile-name="Charles 抓包" data-profile-color="amber">
+        <span class="ec-dot ec-amber"></span>
+        <div class="pop-opt-col"><span>Charles 抓包</span><span class="pop-opt-sub mono">127.0.0.1:8888 · API 忽略 TLS（AI 仍强制）</span></div>
+        ${curProf === "charles-debug" ? "<span>✓</span>" : ""}
+      </button>
+      <div class="pop-sep"></div>
+      <button class="pop-opt" data-nav-to="environments" data-env-tab="global-vault"><span>全局变量库（4 项 · 供 {{global.KEY}} 复用）</span><span class="ml-auto text-faint">↗</span></button>
+      <button class="pop-opt" data-nav-to="settings" data-set-page="network"><span>网络设置（默认代理 / no_proxy / CA）</span><span class="ml-auto text-faint">↗</span></button>
+      <div class="pop-sub-well">
+        <div class="row-between"><span class="fs-2xs fw-600 text-muted">快捷默认代理（无情景时生效）</span><span class="tag" style="height:17px">全出站</span></div>
+        <div class="seg" style="width:100%">
+          <button class="${curMode === "system" ? "active" : ""}" style="flex:1" data-pick-proxy="系统代理" data-proxy-mode="system">跟随系统</button>
+          <button class="${curMode === "direct" ? "active" : ""}" style="flex:1" data-pick-proxy="直连" data-proxy-mode="direct">直连</button>
+          <button class="${curMode === "custom" ? "active" : ""}" style="flex:1" data-pick-proxy="127.0.0.1:7890" data-proxy-mode="custom">自定义</button>
+        </div>
+        <div class="row-center" style="gap:6px">
+          <div class="input-box sm flex-1"><input id="tb-quick-proxy-inp" value="http://127.0.0.1:7890" placeholder="http://127.0.0.1:7890" /></div>
+          <button class="btn btn-sm btn-primary" data-pick-proxy="127.0.0.1:7890" data-proxy-mode="custom">应用</button>
+        </div>
+        <div class="row-between">
+          <span class="fs-2xs text-muted">支持 http / https / socks5</span>
+          <button class="btn btn-sm" data-pop-toast="代理连通测试通过 · socks5://10.0.0.2:1080 (38 ms)">测试连通性</button>
+        </div>
+      </div>`;
+  },
   workspace: () => `
     <div class="pop-head"><span>切换工作区</span><span class="tag">本地存储</span></div>
     <button class="pop-opt active" data-pop-toast="当前工作区：Billing platform"><span class="ws-badge" style="width:18px;height:18px;font-size:10px">B</span><div class="pop-opt-col"><span>Billing platform</span><span class="pop-opt-sub">17 个请求 · 3 个环境 · 仅本机</span></div><span>✓</span></button>
@@ -28,11 +60,32 @@ window.PD.POPOVER_TEMPLATES = {
   method: () => ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((m) =>
     `<button class="pop-opt" data-pick-method="${m}"><span class="m-${m.toLowerCase()}" style="width:52px">${m}</span><span class="text-muted">${m === "GET" ? "读取资源" : m === "POST" ? "创建/提交" : m === "PUT" ? "全量替换" : m === "PATCH" ? "局部更新" : m === "DELETE" ? "删除资源" : "元信息/预检"}</span></button>`
   ).join(""),
-  "env-pick": () => `
-    <div class="pop-head"><span>当前工作区环境</span><button class="text-accent" data-nav-to="environments">管理 ↗</button></div>
-    <button class="pop-opt" data-pick-env="Local" data-env-dot="idle"><span class="dot dot-idle"></span><div class="pop-opt-col"><span>Local</span><span class="pop-opt-sub">无变量覆盖</span></div></button>
-    <button class="pop-opt active" data-pick-env="Staging" data-env-dot="ok"><span class="dot dot-ok"></span><div class="pop-opt-col"><span>Staging</span><span class="pop-opt-sub">10 个变量 · billing.staging.acme.dev</span></div><span>✓</span></button>
-    <button class="pop-opt" data-pick-env="Production" data-env-dot="warn"><span class="dot dot-warn"></span><div class="pop-opt-col"><span>Production</span><span class="pop-opt-sub">发送前按方法确认 · 保护已开</span></div><span class="tag tag-warn">确认</span></button>`,
+  "env-pick": () => {
+    const cur = window.PD?.envUi?.activeEnv || "Staging";
+    return `
+      <div class="pop-head"><span>当前工作区环境（单源同步）</span><button class="text-accent" data-nav-to="environments">管理 ↗</button></div>
+      <button class="pop-opt${cur === "" ? " active" : ""}" data-pick-env="" data-env-color="slate"><span class="dot dot-idle"></span><div class="pop-opt-col"><span>无环境</span><span class="pop-opt-sub">仅使用全局与工作区 Globals</span></div>${cur === "" ? "<span>✓</span>" : ""}</button>
+      <button class="pop-opt${cur === "Local" ? " active" : ""}" data-pick-env="Local" data-env-color="slate"><span class="ec-dot ec-slate"></span><div class="pop-opt-col"><span>Local</span><span class="pop-opt-sub">无变量覆盖</span></div>${cur === "Local" ? "<span>✓</span>" : ""}</button>
+      <button class="pop-opt${cur === "Staging" ? " active" : ""}" data-pick-env="Staging" data-env-color="green"><span class="ec-dot ec-green"></span><div class="pop-opt-col"><span>Staging</span><span class="pop-opt-sub">10 个变量 · 含 1 项本机覆盖</span></div>${cur === "Staging" ? "<span>✓</span>" : ""}</button>
+      <button class="pop-opt${cur === "Production" ? " active" : ""}" data-pick-env="Production" data-env-color="red"><span class="ec-dot ec-red"></span><div class="pop-opt-col"><span>Production</span><span class="pop-opt-sub">环境代理已设 · 发送前确认</span></div><span class="tag tag-warn">确认</span></button>`;
+  },
+  "flow-env-pick": () => {
+    const ui = window.PD?.envUi || { activeEnv: "Staging", flowPinned: false, flowEnv: "Staging" };
+    return `
+      <div class="pop-head"><span>流程运行环境</span><span class="tag">${ui.flowPinned ? "已固定" : "跟随工作区"}</span></div>
+      <button class="pop-opt${!ui.flowPinned ? " active" : ""}" data-pick-flow-env="__follow__"><span class="dot dot-live"></span><div class="pop-opt-col"><span>跟随工作区当前环境（${ui.activeEnv || "无环境"}）</span><span class="pop-opt-sub">工作区切换激活环境时自动同步</span></div>${!ui.flowPinned ? "<span>✓</span>" : ""}</button>
+      <button class="pop-opt${ui.flowPinned && ui.flowEnv === "" ? " active" : ""}" data-pick-flow-env=""><span class="dot dot-idle"></span><div class="pop-opt-col"><span>固定为：无环境</span></div></button>
+      <div class="pop-sep"></div>
+      <button class="pop-opt${ui.flowPinned && ui.flowEnv === "Local" ? " active" : ""}" data-pick-flow-env="Local" data-env-color="slate"><span class="ec-dot ec-slate"></span><span class="flex-1">Local</span>${ui.flowPinned && ui.flowEnv === "Local" ? `<span class="tag tag-accent">已固定</span>` : ""}</button>
+      <button class="pop-opt${ui.flowPinned && ui.flowEnv === "Staging" ? " active" : ""}" data-pick-flow-env="Staging" data-env-color="green"><span class="ec-dot ec-green"></span><span class="flex-1">Staging</span>${ui.flowPinned && ui.flowEnv === "Staging" ? `<span class="tag tag-accent">已固定</span>` : ""}</button>
+      <button class="pop-opt${ui.flowPinned && ui.flowEnv === "Production" ? " active" : ""}" data-pick-flow-env="Production" data-env-color="red"><span class="ec-dot ec-red"></span><span class="flex-1">Production</span><span class="tag tag-warn">确认</span></button>`;
+  },
+  "global-ref-pick": () => `
+    <div class="pop-head"><span>插入全局变量引用 {{global.KEY}}</span><button class="text-accent" data-nav-to="environments" data-env-tab="global-vault">管理 ↗</button></div>
+    <button class="pop-opt" data-insert-global-ref="RELAY_BASE_URL"><div class="pop-opt-col"><span class="mono">{{global.RELAY_BASE_URL}}</span><span class="pop-opt-sub">https://relay.internal.acme.dev（公司 VPN 覆盖）</span></div></button>
+    <button class="pop-opt" data-insert-global-ref="RELAY_API_KEY"><div class="pop-opt-col"><span class="mono">{{global.RELAY_API_KEY}}</span><span class="pop-opt-sub">••••••7f3c</span></div><span class="tag tag-warn">秘密</span></button>
+    <button class="pop-opt" data-insert-global-ref="GITHUB_MCP_TOKEN"><div class="pop-opt-col"><span class="mono">{{global.GITHUB_MCP_TOKEN}}</span><span class="pop-opt-sub">••••••4b9e</span></div><span class="tag tag-warn">秘密</span></button>
+    <button class="pop-opt" data-insert-global-ref="CORP_TENANT"><div class="pop-opt-col"><span class="mono">{{global.CORP_TENANT}}</span><span class="pop-opt-sub">acme-hq</span></div></button>`,
   "chat-perm": () => `
     <div class="pop-head"><span>此对话权限模式</span><button class="text-accent" data-nav-to="settings" data-set-page="ai/permissions">评估顺序 ↗</button></div>
     <button class="pop-opt" data-pick-perm="每次询问" data-perm-tone=""><span class="dot dot-idle"></span><div class="pop-opt-col"><span>每次询问</span><span class="pop-opt-sub">所有读写与命令工具均先由你批准</span></div></button>
@@ -55,12 +108,47 @@ window.PD.POPOVER_TEMPLATES = {
   "ai-protocol": () => ["Chat Completions", "OpenAI Responses", "Anthropic Messages", "Gemini", "Embeddings"].map((p) =>
     `<button class="pop-opt" data-pick-ai-proto="${p}"><span>${p}</span></button>`
   ).join(""),
-  "var-inspect": () => `
-    <div class="pop-head"><span>生效变量解析（环境 › 集合 › 全局）</span><button class="text-accent" data-nav-to="environments">管理 ↗</button></div>
-    <div class="pop-opt"><div class="pop-opt-col"><span class="mono">base_url</span><span class="pop-opt-sub">https://billing.staging.acme.dev</span></div><span class="tag tag-ok">Staging</span></div>
-    <div class="pop-opt"><div class="pop-opt-col"><span class="mono">token</span><span class="pop-opt-sub">•••••• (本地 0600 保险库)</span></div><span class="tag tag-warn">机密</span></div>
-    <div class="pop-opt"><div class="pop-opt-col"><span class="mono">api_version</span><span class="pop-opt-sub">2026-10-01</span></div><span class="tag tag-ok">Staging</span></div>
-    <div class="pop-opt"><div class="pop-opt-col"><span class="mono">trace_header</span><span class="pop-opt-sub">pd-local-dev</span></div><span class="tag">Globals</span></div>`,
+  "var-inspect": () => {
+    const ui = window.PD?.envUi || { activeEnv: "Staging", qvTab: "all", qvTenantResolved: false };
+    const rows = [
+      { key: "base_url", val: "http://127.0.0.1:4010", src: "环境", scope: "env", tone: "tag-accent", editable: true },
+      { key: "token", val: "•••••• (0600)", src: "机密", scope: "env", tone: "tag-warn", editable: false },
+      { key: "api_version", val: "2026-10-01", src: "环境", scope: "env", tone: "tag-accent", editable: true },
+      { key: "trace_header", val: "pd-mac-local", src: "工作区全局", scope: "global", tone: "", editable: true },
+      { key: "global.CORP_TENANT", val: "acme-hq", src: "全局情景", scope: "global", tone: "tag-accent", editable: false },
+    ].filter((r) => ui.qvTab === "all" || r.scope === ui.qvTab);
+    return `
+      <div class="pop-head"><span>变量快改（${ui.activeEnv || "无环境"}）</span><button class="text-accent" data-nav-to="environments">管理 ↗</button></div>
+      <div class="row-center" style="gap:6px;padding:2px 2px 4px">
+        <div class="seg">
+          <button class="${ui.qvTab === "all" ? "active" : ""}" data-qv-tab="all">全部</button>
+          <button class="${ui.qvTab === "env" ? "active" : ""}" data-qv-tab="env">环境</button>
+          <button class="${ui.qvTab === "global" ? "active" : ""}" data-qv-tab="global">全局</button>
+        </div>
+        <div class="input-box sm sunken flex-1"><input placeholder="搜索变量…" /></div>
+      </div>
+      ${ui.qvTenantResolved ? "" : `
+        <div class="pop-warn-box">
+          <span class="fs-2xs fw-600 text-warn">当前请求存在未解析变量</span>
+          <div class="row-between" style="gap:6px">
+            <span class="tag tag-warn mono">{{tenant_id}}</span>
+            <div class="row-center" style="gap:4px">
+              <button class="btn btn-sm" style="height:22px" data-qv-define="env">+ 环境</button>
+              <button class="btn btn-sm" style="height:22px" data-qv-define="global">+ 全局</button>
+            </div>
+          </div>
+        </div>`}
+      <div class="col-stack-sm" style="max-height:210px;overflow-y:auto">
+        ${rows.map((r) => `
+          <div class="pop-var-row">
+            <div class="pop-opt-col"><span class="mono fs-xs fw-600">${r.key}</span><span class="pop-opt-sub mono">${r.val}</span></div>
+            <span class="tag ${r.tone}" style="height:18px">${r.src}</span>
+            ${r.editable ? `<button class="btn-icon" style="width:22px;height:22px" data-pop-toast="已快速保存变量「${r.key}」" title="就地快速编辑">✎</button>` : ""}
+          </div>`).join("")}
+      </div>
+      <div class="pop-sep"></div>
+      <div class="fs-2xs text-warn" style="padding:2px 6px">机密值仅在发送时由核心直接注入，不回显到界面。</div>`;
+  },
   "usage-range": () => ["今天", "本月", "上月", "1h", "24h", "7d", "30d", "90d", "全部"].map((r, i) =>
     `<button class="pop-opt${i === 5 ? " active" : ""}" data-pick-range="${r}"><span>${r}</span>${i === 5 ? `<span class="ml-auto">✓</span>` : ""}</button>`
   ).join(""),
@@ -232,11 +320,30 @@ window.PD.renderDialogSpec = (id, state) => {
       foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已创建新流程">创建流程</button>`,
     },
     "new-env": {
-      title: "新建环境",
+      title: "新建工作区环境",
       body: `
         <div class="field-col"><span class="field-label">环境名称</span><div class="input-box"><input placeholder="例如：QA / Sandbox" /></div></div>
         <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">发送前二次确认（生产保护）</span><span class="set-row-desc">开启后，对 POST / PUT / PATCH / DELETE 发送前强制弹窗确认。</span></div><button type="button" class="switch-ui" data-action="toggle-switch"></button></div>`,
       foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已创建新环境">创建环境</button>`,
+    },
+    "new-profile": {
+      title: "新建全局情景（Global Profile）",
+      body: `
+        <div class="field-col"><span class="field-label">情景名称</span><div class="input-box"><input placeholder="例如：办公室代理 / 抓包调试 / 无代理直连" /></div></div>
+        <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">代理模式</span><span class="set-row-desc">激活后统一应用于 HTTP、服务商、本地网关、MCP 与智能体网页工具。</span></div><div class="seg"><button class="active" data-action="seg-pick">继承设置</button><button data-action="seg-pick">直连</button><button data-action="seg-pick">自定义</button></div></div>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已创建全局情景">创建情景</button>`,
+    },
+    "unsaved-env-guard": {
+      size: "sm", tone: "warn",
+      title: "存在未保存的更改",
+      body: `<p>当前草稿还有尚未保存的修改。直接切换将丢失未保存的变量与网络配置。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-action="env-guard-discard">放弃并切换</button><button class="btn btn-primary" data-action="env-guard-save">保存并切换</button>`,
+    },
+    "global-host-confirm": {
+      size: "sm", tone: "danger",
+      title: "确认变更服务商解析主机？",
+      body: `<p>修改全局变量 <code>{{global.RELAY_BASE_URL}}</code> 会导致服务商 <b>relay.acme.dev</b> 的解析目标主机发生变化。</p><p class="text-bad fw-600">为防止密钥泄露到新主机，确认后将自动重置该服务商的直存密钥并要求重新配置（全局引用密钥不受影响）。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-dialog-done="已确认主机变更并保存全局变量库" data-toast-tone="warn">确认主机变更并保存</button>`,
     },
     "clear-history": {
       size: "sm", tone: "danger",
@@ -417,7 +524,20 @@ window.PD.renderDialogSpec = (id, state) => {
           <div class="field-col"><span class="field-label">服务器名称</span><div class="input-box"><input placeholder="例如：postgres-readonly" /></div></div>
           <div class="field-col"><span class="field-label">传输方式</span><div class="seg" style="align-self:flex-start"><button class="active" data-action="seg-pick">stdio</button><button data-action="seg-pick">Streamable HTTP</button></div></div>
         </div>
-        <div class="field-col"><span class="field-label">启动命令或端点 URL</span><div class="input-box"><input placeholder="npx -y @modelcontextprotocol/server-filesystem ~/me" /></div></div>
+        <div class="field-col">
+          <span class="field-label">启动命令或端点 URL（支持 {{global.KEY}}）</span>
+          <div class="row-center" style="gap:6px">
+            <div class="input-box flex-1"><input id="mcp-url-inp" placeholder="https://api.githubcopilot.com/mcp/ 或 npx -y …" /></div>
+            <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="mcp-url-inp">🌐 全局变量</button>
+          </div>
+        </div>
+        <div class="field-col">
+          <span class="field-label">环境变量 / HTTP 请求头（每行一项，支持 {{global.KEY}}）</span>
+          <div class="row-center" style="gap:6px">
+            <div class="input-box flex-1"><input id="mcp-env-inp" value="Authorization: Bearer {{global.GITHUB_MCP_TOKEN}}" /></div>
+            <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="mcp-env-inp">🌐 全局变量</button>
+          </div>
+        </div>
         <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">信任此服务器</span><span class="set-row-desc">未信任服务器返回的外部文本会被围栏隔离，其工具调用一律需询问。</span></div><button type="button" class="switch-ui" data-action="toggle-switch"></button></div>`,
       foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已添加 MCP 服务器">保存并测试连接</button>`,
     },

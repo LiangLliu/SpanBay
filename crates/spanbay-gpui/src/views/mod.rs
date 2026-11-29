@@ -7,6 +7,7 @@ pub mod chat;
 pub mod environments;
 pub mod flows;
 pub mod gateway;
+pub mod global_ref_picker;
 pub mod history;
 pub mod mock;
 pub mod providers;

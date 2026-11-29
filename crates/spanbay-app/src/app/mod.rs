@@ -39,6 +39,7 @@ pub mod environment_service;
 pub mod execution_service;
 pub mod factory_service;
 pub mod flow_service;
+pub mod global_context_service;
 pub mod history_cookies_service;
 pub mod import_export_service;
 pub(crate) mod import_merge;
@@ -117,6 +118,13 @@ pub use execution_service::{
 pub use flow_service::{
     FlowListEntryDto, FlowRequestRef, flow_delete_impl, flow_list_impl, flow_ref_list_impl,
     flow_run_impl, flow_run_list_impl, flow_save_impl,
+};
+pub use global_context_service::{
+    AppGlobalsDto, GlobalContextSnapshotDto, GlobalKeyUsageDto, GlobalProfileDto, GlobalRefItemDto,
+    SaveAppGlobalsInput, SaveGlobalProfileInput, app_global_secret_copy_impl, app_globals_get_impl,
+    app_globals_save_impl, current_global_scopes, global_context_get_impl, global_key_impact_impl,
+    global_profile_activate_impl, global_profile_delete_impl, global_profile_list_impl,
+    global_profile_save_impl, notify_global_context_changed, scan_global_references,
 };
 pub use history_cookies_service::{
     HISTORY_EXPORT_FILE_NAME, HistoryExportResult, HistoryExportScope,
@@ -308,6 +316,7 @@ impl AppState {
         dirs: Option<DataDirs>,
     ) -> Result<Self, StorageError> {
         let settings = settings_service::load_settings(&mut store)?;
+        let active_profile = store.active_global_profile()?;
         let skills_dir = dirs.as_ref().map(|dirs| dirs.skills.clone());
         let sync = SyncRuntime::new();
         let store = Arc::new(Mutex::new(store));
@@ -320,6 +329,9 @@ impl AppState {
             Arc::new(SqliteSecretStore::for_database(Arc::clone(&store), &db));
         let llm = LlmRuntime::attach(&settings, db, Arc::clone(&secrets))
             .map_err(|error| StorageError::Io(std::io::Error::other(error.to_string())))?;
+        llm.set_active_profile(active_profile);
+        let agent = AgentRuntime::new(skills_dir);
+        agent.mcp.set_network(llm.effective_network());
         Ok(Self(Arc::new(AppStateInner {
             store,
             secrets,
@@ -331,7 +343,7 @@ impl AppState {
             settings,
             settings_undo: settings_service::ResetUndoStore::default(),
             llm,
-            agent: AgentRuntime::new(skills_dir),
+            agent,
             sync,
             env_undo: environment_service::EnvironmentUndoStore::default(),
             delete_undo: tree_service::DeleteUndoStore::default(),
@@ -388,6 +400,19 @@ impl AppStateInner {
     #[must_use]
     pub fn settings(&self) -> std::sync::Arc<Settings> {
         self.settings.snapshot()
+    }
+
+    /// Effective outbound network settings for LLM providers, gateway, MCP, and agent tools:
+    /// merges `Settings.network` with the active Global Profile, always enforcing TLS verification.
+    #[must_use]
+    pub fn effective_llm_network(&self) -> crate::settings::NetworkSettings {
+        self.llm.effective_network()
+    }
+
+    /// Effective outbound network settings for API requests (honours profile `verify_tls`).
+    #[must_use]
+    pub fn effective_api_network(&self) -> crate::settings::NetworkSettings {
+        self.llm.effective_api_network()
     }
 
     /// The LLM runtime: providers' shared state, health and the local gateway.

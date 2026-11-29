@@ -40,6 +40,9 @@ pub struct EnvironmentVariableDto {
     pub key: String,
     /// The value of a plain variable; `None` for a secret.
     pub value: Option<String>,
+    /// Optional per-machine override value for a plain variable; `None` for secrets or when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_value: Option<String>,
     /// Whether the variable is a secret.
     pub is_secret: bool,
     /// Whether a non-empty secret value is stored.
@@ -78,6 +81,11 @@ fn variable_dto(owner: &str, variable: &EnvironmentVariable) -> EnvironmentVaria
         } else {
             variable.value.clone()
         },
+        local_value: if variable.is_secret {
+            None
+        } else {
+            variable.local_value.clone()
+        },
         is_secret: variable.is_secret,
         has_secret: stored.is_some(),
         secret_hint: stored.map(mask_secret_hint),
@@ -108,6 +116,12 @@ pub struct EnvironmentDto {
     pub workspace_id: String,
     /// Display name, unique in the workspace (case-insensitively).
     pub name: String,
+    /// Visual color tag.
+    #[serde(default)]
+    pub color: crate::workspace::models::EnvColor,
+    /// Optional environment-level proxy URL (masked, never containing plaintext password).
+    #[serde(default)]
+    pub proxy_url: String,
     /// Variables in editor order, secrets redacted.
     pub variables: Vec<EnvironmentVariableDto>,
     /// Production guard.
@@ -131,6 +145,8 @@ impl From<&Environment> for EnvironmentDto {
             id: environment.id.as_str().to_owned(),
             workspace_id: environment.workspace_id.as_str().to_owned(),
             name: environment.name.clone(),
+            color: environment.color,
+            proxy_url: spanbay_base::proxy_url::mask(&environment.proxy_url),
             variables: redact_variables(environment.id.as_str(), &environment.variables),
             confirm_before_send: environment.confirm_before_send,
             confirm_safe_methods: environment.confirm_safe_methods,
@@ -317,6 +333,19 @@ pub fn environment_save_impl(
         let current = stored.as_ref().map(environment_revision);
         ensure_revision(current.as_deref(), base, "environment")?;
     }
+    environment.color = input
+        .color
+        .unwrap_or_else(|| stored.as_ref().map_or_default(|stored| stored.color));
+    environment.proxy_url = match input.proxy_url {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            crate::llm::store::validate_proxy_url(trimmed)?;
+            trimmed.to_owned()
+        }
+        None => stored
+            .as_ref()
+            .map_or_else(String::new, |stored| stored.proxy_url.clone()),
+    };
     let stored_variables = stored.as_ref().map_or(&[][..], |stored| &stored.variables);
     environment.variables =
         variables_from_rows(input.variables, environment.id.as_str(), stored_variables)?;
@@ -732,6 +761,8 @@ pub enum VariableScope {
     Collection,
     /// The workspace globals.
     Global,
+    /// The app-global shared vault (usable across all workspaces, providers, and MCP).
+    AppGlobal,
 }
 
 /// Input of `environment_variable_save`: define one variable in place (the Define variable
@@ -874,6 +905,14 @@ pub fn environment_variable_define(
                 .map_err(command_error)?;
             (workspace.as_str().to_owned(), false)
         }
+        (VariableScope::AppGlobal, _) => {
+            let mut app_globals = store.list_app_global_variables().map_err(command_error)?;
+            upsert_variable(&mut app_globals, &key, input.value, input.is_secret)?;
+            store
+                .save_app_global_variables(&app_globals)
+                .map_err(command_error)?;
+            ("app_global".to_owned(), false)
+        }
     };
     // The variable is committed: a failed scrub is logged, not returned, so the caller still
     // swaps the literal for `{{key}}` and the environments UI still hears of the variable.
@@ -889,7 +928,9 @@ pub fn environment_variable_define(
     }
     drop(store);
     state.sync.notify_changed();
-    if input.scope != VariableScope::Collection {
+    if input.scope == VariableScope::AppGlobal {
+        super::global_context_service::notify_global_context_changed(state, source);
+    } else if input.scope != VariableScope::Collection {
         notify_environments_changed(state, workspace.as_str(), vec![owner_id.clone()], source);
     }
     Ok(DefineVariableResult {
@@ -948,7 +989,7 @@ pub fn environment_resolved_list_impl(
     collection_id: Option<String>,
 ) -> Result<Vec<ResolvedVariable>, AppError> {
     let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let (environment, collection, globals) = {
+    let (environment, collection, globals, global_profile, app_globals) = {
         let store = state.store();
         let environment = match environment_id.as_deref() {
             Some(id) => {
@@ -971,12 +1012,26 @@ pub fn environment_resolved_list_impl(
         let globals = store
             .list_global_variables(workspace.as_str())
             .map_err(command_error)?;
-        (environment, collection, globals)
+        let global_profile = store
+            .active_global_profile()
+            .map_err(command_error)?
+            .map(|profile| profile.variables)
+            .unwrap_or_default();
+        let app_globals = store.list_app_global_variables().map_err(command_error)?;
+        (
+            environment,
+            collection,
+            globals,
+            global_profile,
+            app_globals,
+        )
     };
     let layers = [
         (VariableResolutionSource::Environment, &environment),
         (VariableResolutionSource::Collection, &collection),
         (VariableResolutionSource::Global, &globals),
+        (VariableResolutionSource::GlobalProfile, &global_profile),
+        (VariableResolutionSource::AppGlobal, &app_globals),
     ];
     let mut names: Vec<&str> = Vec::new();
     for (_, variables) in layers {
@@ -987,6 +1042,8 @@ pub fn environment_resolved_list_impl(
         }
     }
     let scopes = VariableScopes::new()
+        .with_app_globals(app_globals.clone())
+        .with_global_profile_vars(global_profile.clone())
         .with_globals(globals.clone())
         .with_collection_vars(collection.clone())
         .with_environment_vars(environment.clone());
@@ -1002,9 +1059,13 @@ pub fn environment_resolved_list_impl(
                         .filter(|variable| variable.key == name)
                         .map(|variable| ResolvedLayer {
                             source: *source,
-                            value: variable.value.clone().filter(|_| !variable.is_secret),
+                            value: variable
+                                .effective_value()
+                                .filter(|_| !variable.is_secret)
+                                .map(str::to_owned),
                             is_secret: variable.is_secret,
-                            has_value: variable.value.as_deref().is_some_and(|v| !v.is_empty()),
+                            has_value: !variable.needs_value()
+                                && variable.effective_value().is_some_and(|v| !v.is_empty()),
                             enabled: variable.enabled,
                         })
                 })

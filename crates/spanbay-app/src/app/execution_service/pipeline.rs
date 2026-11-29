@@ -298,6 +298,12 @@ pub(crate) async fn run_pipeline(
         }
     }
     let settings = state.settings();
+    let effective_network = state.effective_api_network();
+    let env_proxy_url = context
+        .environment
+        .as_ref()
+        .map(|env| env.proxy_url.clone())
+        .unwrap_or_default();
     // The send, its OAuth 2.0 token fetch and `pm.sendRequest` trust the same roots and present
     // the same client certificate.
     let tls = TlsMaterial {
@@ -305,11 +311,11 @@ pub(crate) async fn run_pipeline(
         passphrases: CertificatePassphrases::new(std::sync::Arc::clone(state.secrets())),
     };
     let mut script_limits = ScriptLimits::from(&*settings);
-    script_limits.network.tls = tls.clone();
-    // Fields the request inherits take today's Settings value (Settings › Requests / Network).
-    settings
-        .network
-        .apply_inherited(&mut request.network_options);
+    script_limits.network = AuxiliaryNetwork::from(&effective_network)
+        .with_env_proxy(env_proxy_url.clone())
+        .with_tls(tls.clone());
+    // Fields the request inherits take today's effective network config (Active Global Profile > Settings).
+    effective_network.apply_inherited(&mut request.network_options);
     // `0` would fire reqwest's total timeout at once (imported Postman requests mean "none" by
     // it): it runs with the default, as at save.
     if request.network_options.timeout_ms == 0 {
@@ -473,7 +479,9 @@ pub(crate) async fn run_pipeline(
             certificates: context.certificates.clone(),
             cancel: cancel.cloned(),
             limits: ExecutorLimits::from(&settings.data),
-            auxiliary: AuxiliaryNetwork::from(&settings.network).with_tls(tls),
+            auxiliary: AuxiliaryNetwork::from(&effective_network)
+                .with_env_proxy(env_proxy_url)
+                .with_tls(tls),
             redirect_hosts,
             resolve_guard,
             oauth_tokens: {

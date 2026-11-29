@@ -30,6 +30,12 @@ pub struct SaveEnvironmentInput {
     pub workspace_id: String,
     /// Display name.
     pub name: String,
+    /// Optional visual color tag; `None` keeps the stored color.
+    #[serde(default)]
+    pub color: Option<crate::workspace::models::EnvColor>,
+    /// Optional environment-level proxy URL (`direct` or proxy URL; `""` clears); `None` keeps stored.
+    #[serde(default)]
+    pub proxy_url: Option<String>,
     /// Variables in editor order.
     pub variables: Vec<EnvironmentVariableInput>,
     /// Production guard; `None` keeps the stored flag.
@@ -60,6 +66,9 @@ pub struct EnvironmentVariableInput {
     /// (secret values never reach the webview, so it cannot echo them back); `Some("")` clears
     /// it and `Some(text)` replaces it.
     pub value: Option<String>,
+    /// Optional per-machine override value for plain variables (stored locally only, never synced).
+    #[serde(default)]
+    pub local_value: Option<String>,
     /// Whether the value is stored masked.
     pub is_secret: bool,
     /// Whether the variable participates in resolution.
@@ -119,6 +128,11 @@ impl EnvironmentVariableInput {
         let mut variable = created.map_err(|error| {
             AppError::validation(format!("invalid variable {}: {error}", self.key))
         })?;
+        variable.local_value = if self.is_secret {
+            None
+        } else {
+            self.local_value
+        };
         variable.enabled = self.enabled;
         variable.note = self.note;
         // A stored row without an id (a script or import wrote it) takes the effective id the

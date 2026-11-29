@@ -105,6 +105,8 @@ impl ModuleHost {
     ) {
         let view = self.ensure_environments(workspace_id, active_env_id, window, cx);
         let tab = match target {
+            EnvironmentResourceTarget::GlobalProfiles => EnvResourceTab::GlobalProfiles,
+            EnvironmentResourceTarget::GlobalVault => EnvResourceTab::GlobalVault,
             EnvironmentResourceTarget::Globals => EnvResourceTab::Globals,
             EnvironmentResourceTarget::Cookies => EnvResourceTab::Cookies,
             EnvironmentResourceTarget::Certificates => EnvResourceTab::Certificates,
@@ -375,14 +377,15 @@ impl AppShell {
 
         // 2. Active environment sync from EnvironmentsView
         if let Some(next_env) = self.modules.poll_env_active_change(cx) {
-            self.state.active_environment_id = next_env.clone();
-            self.modules.set_active_environment(next_env, cx);
-            self.persist_local(cx);
+            self.set_active_environment(next_env, cx);
         }
 
         // 3. Requests handoffs
         if let Some(handoff) = self.modules.poll_requests_handoff(cx) {
             match handoff {
+                RequestsHandoff::SetActiveEnvironment(env_id) => {
+                    self.set_active_environment(env_id, cx);
+                }
                 RequestsHandoff::OpenSettings(sec) => self.open_settings_section(sec, cx),
                 RequestsHandoff::OpenEnvironments => self.navigate(NavModule::Environments, cx),
                 RequestsHandoff::OpenHistory => self.navigate(NavModule::History, cx),

@@ -102,8 +102,17 @@ pub fn get_resolved_key(
 }
 
 fn resolve_key(connection: &Connection, key: ProviderKey) -> Result<ResolvedKey, AppError> {
-    let secret =
-        secrets::get(connection, SecretRef::llm_key(&key.id).as_str())?.unwrap_or_default();
+    let secret = if let Some(global_key) = key.global_secret_ref.as_deref() {
+        let scopes = crate::storage::resolve_global_scopes_on(connection)?;
+        scopes
+            .resolve_plain(&format!(
+                "{}{global_key}",
+                spanbay_model::variables::GLOBAL_NAMESPACE_PREFIX
+            ))
+            .unwrap_or_default()
+    } else {
+        secrets::get(connection, SecretRef::llm_key(&key.id).as_str())?.unwrap_or_default()
+    };
     let management_token = if key.has_management_token {
         secrets::get(connection, management_token_secret(&key.id).as_str())?
             .filter(|token| !token.is_empty())
@@ -124,8 +133,21 @@ fn resolve_key(connection: &Connection, key: ProviderKey) -> Result<ResolvedKey,
 /// [`AppError::NotFound`] when the key does not exist or holds no secret, [`AppError::Database`]
 /// on SQLite failure.
 pub fn reveal_key(connection: &Connection, id: &str) -> Result<String, AppError> {
-    if get_key(connection, id)?.is_none() {
-        return Err(AppError::not_found(format!("key {id} not found")));
+    let key = get_key(connection, id)?
+        .ok_or_else(|| AppError::not_found(format!("key {id} not found")))?;
+    if let Some(global_key) = key.global_secret_ref.as_deref() {
+        let scopes = crate::storage::resolve_global_scopes_on(connection)?;
+        return scopes
+            .resolve_plain(&format!(
+                "{}{global_key}",
+                spanbay_model::variables::GLOBAL_NAMESPACE_PREFIX
+            ))
+            .filter(|secret| !secret.is_empty())
+            .ok_or_else(|| {
+                AppError::not_found(format!(
+                    "global variable `{global_key}` has no value for key {id}"
+                ))
+            });
     }
     secrets::get(connection, SecretRef::llm_key(id).as_str())?
         .filter(|secret| !secret.is_empty())

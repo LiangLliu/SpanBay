@@ -617,5 +617,10 @@
   "sniff.key.none": "No key",
   "sniff.picker.label": "All presets",
   "sniff.picker.official": "Official",
-  "sniff.proto.primary": "Primary"
+  "sniff.proto.primary": "Primary",
+  "prov.global_ref.insert_btn": "{{global}}",
+  "prov.global_ref.title": "Insert Global Vault Reference",
+  "prov.global_ref.empty": "No variables in Global Vault yet. Add shared URLs or keys in Environments › Global Vault.",
+  "prov.global_ref.badge": "Global: {key}",
+  "prov.global_ref.hint": "Supports {{global.KEY}} references from Environments › Global Vault"
 }

@@ -16,9 +16,9 @@ use url::Url;
 
 use crate::agent::untrusted::sanitize_untrusted;
 
-use crate::agent::fetch::{MAX_URL_CHARS, fetch_readable};
+use crate::agent::fetch::{MAX_URL_CHARS, fetch_readable_with_ca};
 use crate::agent::limits::FETCHES_PER_RUN;
-use crate::agent::search::{SearchConfig, http_client, search_output, web_search};
+use crate::agent::search::{SearchConfig, http_client_with_ca, search_output, web_search};
 #[cfg(test)]
 use crate::agent::tools::ToolRegistry;
 use crate::agent::tools::{
@@ -156,6 +156,12 @@ async fn secret_refusal(state: &AppState, text: &str) -> Result<Option<&'static 
     ))
 }
 
+fn effective_web_network(ctx: &ToolContext<'_>) -> crate::settings::NetworkSettings {
+    let profile = crate::agent_tools::app_state(ctx).llm().active_profile();
+    spanbay_model::EffectiveNetworkConfig::resolve(&ctx.settings.network, profile.as_deref())
+        .to_llm_network_settings(&ctx.settings.network)
+}
+
 async fn run_search(
     ctx: &ToolContext<'_>,
     schema: &Value,
@@ -172,7 +178,7 @@ async fn run_search(
         .and_then(|url| url.host_str().map(str::to_owned))
         .filter(|_| ctx.settings.ai.search.backend == SearchBackend::Searxng)
         .unwrap_or_default();
-    let network = &ctx.settings.network;
+    let network = effective_web_network(ctx);
     let proxy =
         match spanbay_base::proxy_url::route("", &network.proxy_url, &network.no_proxy, &host) {
             spanbay_base::proxy_url::ProxyRoute::Direct => {
@@ -181,7 +187,7 @@ async fn run_search(
             spanbay_base::proxy_url::ProxyRoute::System => String::new(),
             spanbay_base::proxy_url::ProxyRoute::Proxy(proxy) => proxy,
         };
-    let client = http_client(Some(&proxy))?;
+    let client = http_client_with_ca(Some(&proxy), &network.ca_bundle_path)?;
     let max = args.max_results.map_or(DEFAULT_RESULTS, |max| {
         usize::try_from(max).unwrap_or(usize::MAX)
     });
@@ -372,9 +378,11 @@ impl AgentTool for FetchUrlTool {
                 Ok(None) => {}
                 Err(error) => return ToolOutput::error(error.message()),
             }
-            match fetch_readable(
+            let effective_net = effective_web_network(ctx);
+            match fetch_readable_with_ca(
                 &args.url,
-                fetch_proxy(&ctx.settings.network, &args.url).as_deref(),
+                fetch_proxy(&effective_net, &args.url).as_deref(),
+                &effective_net.ca_bundle_path,
                 FETCH_MAX_BYTES,
                 FETCH_MAX_CHARS,
                 Some(ctx.cancel),

@@ -67,9 +67,12 @@ pub(super) struct HttpTransport {
 
 impl HttpTransport {
     /// Validates `url` (http/https) and `headers`; makes no network call.
+    /// Applies effective outbound proxy (`no_proxy` + global profile/settings) and extra trusted
+    /// CA roots while always enforcing TLS certificate verification.
     pub(super) fn new(
         url: &str,
         headers: &BTreeMap<String, String>,
+        network: Option<&spanbay_model::settings::NetworkSettings>,
         signals: Arc<Signals>,
     ) -> Result<Self, AppError> {
         let url = url::Url::parse(url.trim())
@@ -93,14 +96,32 @@ impl HttpTransport {
         let mut builder = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none());
-        let local = match url.host() {
-            Some(url::Host::Domain(name)) => name == "localhost",
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            None => false,
-        };
-        if local {
-            builder = builder.no_proxy();
+        let host = url.host_str().unwrap_or_default();
+        if let Some(net) = network {
+            for root in spanbay_llm::llm::ca_bundle::load_ca_roots(net.ca_bundle_path.trim())? {
+                builder = builder.add_root_certificate(root);
+            }
+            match spanbay_base::proxy_url::route("", &net.proxy_url, &net.no_proxy, host) {
+                spanbay_base::proxy_url::ProxyRoute::Direct => {
+                    builder = builder.no_proxy();
+                }
+                spanbay_base::proxy_url::ProxyRoute::System => {}
+                spanbay_base::proxy_url::ProxyRoute::Proxy(proxy) => {
+                    let proxy = reqwest::Proxy::all(&proxy)
+                        .map_err(|_| AppError::validation("Invalid network proxy URL"))?;
+                    builder = builder.proxy(proxy);
+                }
+            }
+        } else {
+            let local = match url.host() {
+                Some(url::Host::Domain(name)) => name == "localhost",
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                None => false,
+            };
+            if local {
+                builder = builder.no_proxy();
+            }
         }
         let client = builder
             .build()

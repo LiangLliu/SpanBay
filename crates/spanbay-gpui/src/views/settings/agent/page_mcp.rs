@@ -12,7 +12,7 @@ use spanbay_desktop::core::model::settings::Language;
 use crate::ui::{
     Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger,
     btn_ghost, btn_icon, btn_primary, btn_secondary, empty_state, h_row, icon_xs, markdown_view,
-    palette, settings_sub_well, status_indicator, to_hsla, toggle_switch, v_col,
+    palette, settings_sub_well, status_indicator, text_tooltip, to_hsla, toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
@@ -219,6 +219,23 @@ fn render_mcp_row(
                         .child(SharedString::from(srv.name.clone())),
                 )
                 .child(trust_badge)
+                .children(sv.needs_restart.then(|| {
+                    let tip = crate::ui::Tr(lang)
+                        .settings()
+                        .mcp_needs_restart_tip()
+                        .to_owned();
+                    div()
+                        .id(SharedString::from(format!("mcp-stale-{idx}")))
+                        .tooltip(text_tooltip(tip))
+                        .child(badge(
+                            crate::ui::Tr(lang)
+                                .settings()
+                                .mcp_needs_restart()
+                                .to_owned(),
+                            Tone::Warning,
+                            cx,
+                        ))
+                }))
                 .children(is_stdio.then(|| {
                     badge(
                         crate::ui::Tr(lang)

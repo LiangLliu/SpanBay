@@ -322,6 +322,19 @@ pub fn select_pill(
     active: bool,
     cx: &App,
 ) -> Button {
+    select_pill_with_dot(id, None, label, active, cx)
+}
+
+/// Bordered dropdown trigger pill (`[●] label ▾`) with an optional leading semantic color dot,
+/// unified across Requests and Flows environment pickers.
+#[must_use]
+pub fn select_pill_with_dot(
+    id: impl Into<ElementId>,
+    dot_color: Option<Hsla>,
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> Button {
     let p = palette(cx);
     let chev_fg = if active {
         to_hsla(p.accent_ink)
@@ -350,6 +363,13 @@ pub fn select_pill(
     btn.xsmall().h(px(28.0)).px(px(9.0)).rounded(px(7.0)).child(
         h_row()
             .gap(px(5.0))
+            .children(dot_color.map(|col| {
+                div()
+                    .size(px(7.0))
+                    .rounded(px(999.0))
+                    .flex_shrink_0()
+                    .bg(col)
+            }))
             .child(div().text_xs().child(label.into()))
             .child(
                 div()
@@ -461,6 +481,75 @@ pub fn titlebar_icon_btn(
         .py(px(0.0))
         .rounded(px(7.0))
         .child(inner)
+}
+
+/// Balanced 28px titlebar switcher pill matching [`titlebar_icon_btn`] chrome (`--canvas` hover,
+/// hairline border, 7px color dot + compact label + subtle chevron) for active Global Profiles
+/// or custom outbound proxy indicators.
+#[must_use]
+pub fn titlebar_pill_btn(
+    id: impl Into<ElementId>,
+    dot_color: Option<Hsla>,
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> Button {
+    let p = palette(cx);
+    let (bg, border, fg, hover_bg) = if active {
+        (
+            to_hsla(p.accent_soft),
+            to_hsla(p.accent_line.composite_over(p.accent_soft)),
+            to_hsla(p.accent_ink),
+            to_hsla(p.hover.composite_over(p.accent_soft)),
+        )
+    } else {
+        (
+            to_hsla(p.surface),
+            to_hsla(p.line_strong.composite_over(p.canvas)),
+            to_hsla(p.ink_2),
+            to_hsla(p.hover.composite_over(p.surface)),
+        )
+    };
+    Button::new(id)
+        .outline()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(border)
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(hover_bg),
+        )
+        .bg(bg)
+        .border_color(border)
+        .text_color(fg)
+        .xsmall()
+        .h(px(26.0))
+        .px(px(8.0))
+        .rounded(px(7.0))
+        .child(
+            h_row()
+                .gap(px(5.0))
+                .children(dot_color.map(|col| {
+                    div()
+                        .size(px(7.0))
+                        .rounded(px(999.0))
+                        .flex_shrink_0()
+                        .bg(col)
+                }))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .max_w(px(136.0))
+                        .truncate()
+                        .child(label.into()),
+                )
+                .child(
+                    div()
+                        .text_color(to_hsla(p.faint))
+                        .child(icon_xs(UiIcon::ChevronDown)),
+                ),
+        )
 }
 
 /// Compact pill button suitable for toolbars and [`Popover::trigger`].

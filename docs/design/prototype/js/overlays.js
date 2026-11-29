@@ -155,8 +155,26 @@ window.SpanBayOverlays = (() => {
     if (!root || !anchorEl || !render) return;
 
     const rect = anchorEl.getBoundingClientRect();
+    window.PD.envUi = window.PD.envUi || {
+      activeProfileId: "corp-vpn",
+      quickProxyMode: "system",
+      activeEnv: "Staging",
+      activeEnvColor: "green",
+      flowPinned: false,
+      flowEnv: "Staging",
+      flowEnvColor: "green",
+      qvTab: "all",
+      qvTenantResolved: false,
+    };
+    window.PD.envUi.lastPopId = id;
+    window.PD.envUi.lastPopAnchor = anchorEl;
+    if (anchorEl.dataset.insertTarget) {
+      window.PD.envUi.insertTarget = anchorEl.dataset.insertTarget;
+      window.PD.envUi.insertReplace = anchorEl.dataset.insertReplace === "1";
+    }
     const box = document.createElement("div");
     box.className = "pop-box";
+    if (id === "var-inspect" || id === "global-proxy") box.style.minWidth = "332px";
     box.innerHTML = render(ctx);
     root.appendChild(box);
 
@@ -278,7 +296,7 @@ window.SpanBayOverlays = (() => {
       return;
     }
 
-    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-perm], [data-pick-model], [data-pick-ai-proto], [data-pick-range], [data-pick-which], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-unlisted-prov], [data-pick-flow-run], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
+    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-model], [data-pick-ai-proto], [data-pick-range], [data-pick-which], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-unlisted-prov], [data-pick-flow-run], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
     if (!t) {
       if (!e.target.closest(".pop-box")) closeAllPopovers();
       return;
@@ -382,13 +400,100 @@ window.SpanBayOverlays = (() => {
       closeAllPopovers();
       return;
     }
-    if (t.dataset.pickEnv) {
+    if (t.dataset.pickEnv !== undefined) {
+      const envName = t.dataset.pickEnv;
+      const envColor = t.dataset.envColor || "slate";
+      const ui = (window.PD.envUi = window.PD.envUi || {});
+      ui.activeEnv = envName;
+      ui.activeEnvColor = envColor;
       const el = byId("req-env-label");
       const dot = byId("req-env-dot");
-      if (el) el.textContent = t.dataset.pickEnv;
-      if (dot) dot.className = `dot dot-${t.dataset.envDot || "ok"}`;
+      if (el) el.textContent = envName || "无环境";
+      if (dot) dot.className = `ec-dot ec-${envColor}`;
+      if (!ui.flowPinned) {
+        ui.flowEnv = envName;
+        ui.flowEnvColor = envColor;
+        const flLbl = byId("flow-env-label");
+        const flDot = byId("flow-env-dot");
+        if (flLbl) flLbl.textContent = envName ? `跟随：${envName}` : "跟随：无环境";
+        if (flDot) flDot.className = `ec-dot ec-${envColor}`;
+      }
       closeAllPopovers();
-      toast(`已切换环境为 ${t.dataset.pickEnv}`);
+      toast(envName ? `已切换工作区激活环境为「${envName}」（请求 · 环境 · 流程已同步）` : "已设为无激活环境");
+      return;
+    }
+    if (t.dataset.pickFlowEnv !== undefined) {
+      const ui = (window.PD.envUi = window.PD.envUi || {});
+      const val = t.dataset.pickFlowEnv;
+      const flLbl = byId("flow-env-label");
+      const flDot = byId("flow-env-dot");
+      if (val === "__follow__") {
+        ui.flowPinned = false;
+        ui.flowEnv = ui.activeEnv || "";
+        ui.flowEnvColor = ui.activeEnvColor || "slate";
+        if (flLbl) flLbl.textContent = ui.flowEnv ? `跟随：${ui.flowEnv}` : "跟随：无环境";
+        if (flDot) flDot.className = `ec-dot ec-${ui.flowEnvColor}`;
+        toast("流程已恢复跟随当前工作区激活环境");
+      } else {
+        ui.flowPinned = true;
+        ui.flowEnv = val;
+        ui.flowEnvColor = t.dataset.envColor || "slate";
+        if (flLbl) flLbl.textContent = val ? `${val}（已固定）` : "无环境（已固定）";
+        if (flDot) flDot.className = `ec-dot ec-${ui.flowEnvColor}`;
+        toast(val ? `流程已临时固定使用「${val}」环境` : "流程已固定为无环境");
+      }
+      closeAllPopovers();
+      return;
+    }
+    if (t.dataset.pickProfile !== undefined) {
+      const ui = (window.PD.envUi = window.PD.envUi || {});
+      const pid = t.dataset.pickProfile;
+      const pname = t.dataset.profileName || "默认";
+      const pcolor = t.dataset.profileColor || "slate";
+      ui.activeProfileId = pid;
+      if (window.PD?.GLOBAL_PROFILES) {
+        Object.values(window.PD.GLOBAL_PROFILES).forEach((p) => { p.active = p.id === pid; });
+      }
+      const btn = byId("tb-proxy-btn");
+      const dot = byId("tb-proxy-dot");
+      const lbl = byId("tb-proxy-label");
+      if (btn) {
+        btn.classList.toggle("neutral", !pid);
+        btn.title = pid
+          ? `全局情景：${pname}（HTTP · 流程 · AI 服务商 · 网关 · MCP）`
+          : "全局情景：默认 · 出站：跟随设置 › 网络";
+      }
+      if (dot) dot.className = `ec-dot ec-${pcolor}`;
+      if (lbl) lbl.textContent = pid ? pname : "默认网络";
+      closeAllPopovers();
+      toast(pid ? `已激活全局情景「${pname}」，全部出站路由已更新` : "已停用全局情景，恢复默认网络设置");
+      return;
+    }
+    if (t.dataset.insertGlobalRef) {
+      const ui = window.PD.envUi || {};
+      const token = `{{global.${t.dataset.insertGlobalRef}}}`;
+      const inp = ui.insertTarget ? byId(ui.insertTarget) : null;
+      if (inp) {
+        inp.value = ui.insertReplace ? token : `${inp.value}${token}`;
+        inp.focus();
+      }
+      closeAllPopovers();
+      toast(`已插入全局引用 ${token}`);
+      return;
+    }
+    if (t.dataset.qvTab) {
+      const ui = (window.PD.envUi = window.PD.envUi || {});
+      ui.qvTab = t.dataset.qvTab;
+      if (ui.lastPopAnchor) openPopover("var-inspect", ui.lastPopAnchor);
+      return;
+    }
+    if (t.dataset.qvDefine) {
+      const ui = (window.PD.envUi = window.PD.envUi || {});
+      ui.qvTenantResolved = true;
+      const btn = byId("req-vars-btn");
+      if (btn) btn.innerHTML = "变量 (6)";
+      toast(t.dataset.qvDefine === "env" ? "已在当前环境快速定义「tenant_id」" : "已在工作区 Globals 快速定义「tenant_id」");
+      if (ui.lastPopAnchor) openPopover("var-inspect", ui.lastPopAnchor);
       return;
     }
     if (t.dataset.pickPerm) {
@@ -420,16 +525,17 @@ window.SpanBayOverlays = (() => {
       return;
     }
     if (t.dataset.pickProxy) {
-      const btn = byId("tb-proxy-btn");
-      const dot = byId("tb-proxy-dot");
-      if (btn) btn.title = `全局代理：${t.dataset.pickProxy}（HTTP · 流程 · AI）`;
-      if (dot) {
-        dot.classList.remove("dot-ok", "dot-accent", "dot-idle");
-        const tone = t.dataset.proxyTone;
-        dot.classList.add(tone === "accent" ? "dot-accent" : tone === "idle" ? "dot-idle" : "dot-ok");
+      const ui = (window.PD.envUi = window.PD.envUi || {});
+      const mode = t.dataset.proxyMode || "system";
+      ui.quickProxyMode = mode;
+      if (!ui.activeProfileId) {
+        const lbl = byId("tb-proxy-label");
+        const dot = byId("tb-proxy-dot");
+        if (lbl) lbl.textContent = mode === "system" ? "默认网络" : t.dataset.pickProxy;
+        if (dot) dot.className = `ec-dot ec-${mode === "custom" ? "green" : mode === "direct" ? "amber" : "slate"}`;
       }
       closeAllPopovers();
-      toast(`已切换全局代理：${t.dataset.pickProxy}`);
+      toast(`已更新默认出站代理：${t.dataset.pickProxy}`);
       return;
     }
     if (t.dataset.pickWhich) {

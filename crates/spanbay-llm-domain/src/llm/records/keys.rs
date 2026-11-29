@@ -14,9 +14,14 @@ pub struct ProviderKey {
     pub id: String,
     pub provider_id: String,
     pub name: String,
-    /// Masked form of the secret (`sk-…9f2a`); empty when none is stored.
+    /// Masked form of the secret (`sk-…9f2a`), or `global:<KEY>` when referencing a global vault
+    /// variable; empty when none is stored.
     #[serde(default)]
     pub secret_hint: String,
+    /// When set, this key resolves its API key value from the app-global variable `{{global.<ref>}}`
+    /// (Active Global Profile -> Global Vault) instead of a private vault copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_secret_ref: Option<String>,
     pub enabled: bool,
     #[serde(default)]
     pub position: i64,
@@ -176,6 +181,7 @@ impl Default for ProviderKey {
             provider_id: String::new(),
             name: String::new(),
             secret_hint: String::new(),
+            global_secret_ref: None,
             enabled: true,
             position: 0,
             created_at_ms: 0,

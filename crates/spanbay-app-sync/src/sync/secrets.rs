@@ -68,14 +68,28 @@ pub(crate) struct SlotMapping {
 /// placeholders use only these slots; the test of every export fixture enforces it.
 pub(crate) const SLOT_TABLE: &[SlotMapping] = &[
     SlotMapping {
-        entity: "environment, global or collection secret variable",
-        secret_ref: "env.<environment id>.<key> | global.<workspace id>.<key> | collection.<collection id>.<key>",
+        entity: "environment, global, global profile, app global or collection secret variable",
+        secret_ref: "env.<environment id>.<key> | global.<workspace id>.<key> | app_global.<key> | profile.<profile id>.<key> | collection.<collection id>.<key>",
         slot: "<key>",
         kinds: &[
+            SyncKind::AppGlobals,
+            SyncKind::GlobalProfile,
             SyncKind::Environment,
             SyncKind::Globals,
             SyncKind::Collection,
         ],
+    },
+    SlotMapping {
+        entity: "environment proxy URL user info or query",
+        secret_ref: "(part of the stored URL)",
+        slot: "env.<environment id>.proxy_url.<userinfo|query>",
+        kinds: &[SyncKind::Environment],
+    },
+    SlotMapping {
+        entity: "global profile proxy URL user info or query",
+        secret_ref: "(part of the stored URL)",
+        slot: "profile.<profile id>.proxy_url.<userinfo|query>",
+        kinds: &[SyncKind::GlobalProfile],
     },
     SlotMapping {
         entity: "provider key",
@@ -340,6 +354,10 @@ pub(super) fn placeholder(key: &str) -> String {
 enum Part {
     /// The whole value.
     Whole,
+    /// The whole value, unless it references a `{{global.KEY}}` template.
+    WholeExceptGlobal,
+    /// The whole value, unless it is a single `{{global.KEY}}` reference.
+    SingleGlobalOrWhole,
     /// The whole value, unless it holds a `{{variable}}` reference (then it is no literal secret).
     Literal,
     /// The userinfo and the query of a URL.
@@ -596,7 +614,11 @@ fn arg_slots<'a>(args: &'a mut [Value], server: &str, out: &mut Slots<'a>) {
             continue;
         };
         if let Some(flag) = pending.take() {
-            out.push((format!("mcp.{server}.arg.{flag}"), Part::Whole, arg));
+            out.push((
+                format!("mcp.{server}.arg.{flag}"),
+                Part::WholeExceptGlobal,
+                arg,
+            ));
             continue;
         }
         if !text.starts_with('-') {
@@ -621,8 +643,34 @@ fn arg_slots<'a>(args: &'a mut [Value], server: &str, out: &mut Slots<'a>) {
 fn slots(kind: SyncKind, body: &mut Value) -> Slots<'_> {
     let mut out = Slots::new();
     match kind {
+        SyncKind::AppGlobals => variable_slots(body.get_mut("variables"), "", &mut out),
+        SyncKind::GlobalProfile => {
+            let id = text_field(body, "profile/id");
+            if let Some(Value::Object(profile)) = body.get_mut("profile") {
+                for (field, value) in profile.iter_mut() {
+                    match field.as_str() {
+                        "variables" => variable_slots(Some(value), "", &mut out),
+                        "proxy_url" if value.is_string() => {
+                            out.push((format!("profile.{id}.proxy_url"), Part::Url, value));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         SyncKind::Environment => {
-            variable_slots(body.pointer_mut("/environment/variables"), "", &mut out)
+            let id = text_field(body, "environment/id");
+            if let Some(Value::Object(environment)) = body.get_mut("environment") {
+                for (field, value) in environment.iter_mut() {
+                    match field.as_str() {
+                        "variables" => variable_slots(Some(value), "", &mut out),
+                        "proxy_url" if value.is_string() => {
+                            out.push((format!("env.{id}.proxy_url"), Part::Url, value));
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
         SyncKind::Globals => variable_slots(body.get_mut("variables"), "", &mut out),
         SyncKind::Collection => {
@@ -686,7 +734,7 @@ fn slots(kind: SyncKind, body: &mut Value) -> Slots<'_> {
                                             {
                                                 out.push((
                                                     format!("llm.{id}.header.{name}"),
-                                                    Part::Whole,
+                                                    Part::WholeExceptGlobal,
                                                     value,
                                                 ));
                                             }
@@ -708,7 +756,7 @@ fn slots(kind: SyncKind, body: &mut Value) -> Slots<'_> {
                                 {
                                     out.push((
                                         format!("llm.{id}.key.{key_id}"),
-                                        Part::Whole,
+                                        Part::SingleGlobalOrWhole,
                                         secret,
                                     ));
                                 }
@@ -739,7 +787,7 @@ fn slots(kind: SyncKind, body: &mut Value) -> Slots<'_> {
                             {
                                 out.push((
                                     format!("mcp.{name}.{label}.{entry}"),
-                                    Part::Whole,
+                                    Part::WholeExceptGlobal,
                                     value,
                                 ));
                             }
@@ -819,10 +867,21 @@ fn slots(kind: SyncKind, body: &mut Value) -> Slots<'_> {
 fn ranges(part: Part, key: &str, text: &str) -> Vec<(String, Range<usize>)> {
     match part {
         Part::Whole => vec![(key.to_owned(), 0..text.len())],
+        Part::WholeExceptGlobal if spanbay_model::variables::contains_global_ref(text) => {
+            Vec::new()
+        }
+        Part::WholeExceptGlobal => vec![(key.to_owned(), 0..text.len())],
+        Part::SingleGlobalOrWhole
+            if spanbay_model::variables::is_single_global_ref(text).is_some() =>
+        {
+            Vec::new()
+        }
+        Part::SingleGlobalOrWhole => vec![(key.to_owned(), 0..text.len())],
         Part::Literal if text.contains("{{") => Vec::new(),
         Part::Literal => vec![(key.to_owned(), 0..text.len())],
         Part::AfterEquals => text
             .find('=')
+            .filter(|&at| !spanbay_model::variables::contains_global_ref(&text[at + 1..]))
             .map(|at| vec![(key.to_owned(), at + 1..text.len())])
             .unwrap_or_default(),
         Part::RequestUrl => url_credentials(text)
@@ -856,13 +915,19 @@ fn ranges(part: Part, key: &str, text: &str) -> Vec<(String, Range<usize>)> {
                 .find(['/', '?', '#'])
                 .map_or(text.len(), |at| start + at);
             let mut found = Vec::new();
-            if let Some(at) = text[start..authority_end].rfind('@') {
+            if let Some(at) = text[start..authority_end].rfind('@')
+                && !spanbay_model::variables::contains_global_ref(&text[start..start + at])
+            {
                 found.push((format!("{key}.userinfo"), start..start + at));
             }
             let fragment = text[authority_end..]
                 .find('#')
                 .map_or(text.len(), |at| authority_end + at);
-            if let Some(at) = text[authority_end..fragment].find('?') {
+            if let Some(at) = text[authority_end..fragment].find('?')
+                && !spanbay_model::variables::contains_global_ref(
+                    &text[authority_end + at + 1..fragment],
+                )
+            {
                 found.push((format!("{key}.query"), authority_end + at + 1..fragment));
             }
             found
@@ -936,6 +1001,8 @@ fn fill_text(
 /// Where the variable list of a `kind` document sits (only the kinds whose variables have ids).
 fn variables_pointer(kind: SyncKind) -> Option<&'static str> {
     match kind {
+        SyncKind::AppGlobals => Some("/variables"),
+        SyncKind::GlobalProfile => Some("/profile/variables"),
         SyncKind::Environment => Some("/environment/variables"),
         SyncKind::Globals => Some("/variables"),
         SyncKind::Collection => Some("/collection/variables"),

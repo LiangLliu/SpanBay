@@ -89,8 +89,16 @@ impl ModuleHost {
                 };
                 items.push(UnsavedItem::Environment(name));
             }
-            if env.globals_dirty {
+            if env.globals_dirty || env.app_globals_dirty {
                 items.push(UnsavedItem::Globals);
+            }
+            if env.profile_dirty {
+                let name = if env.profile_draft_name.trim().is_empty() {
+                    env.selected_profile_id.clone().unwrap_or_default()
+                } else {
+                    env.profile_draft_name.clone()
+                };
+                items.push(UnsavedItem::Environment(name));
             }
         }
 

@@ -1,17 +1,18 @@
 //! HTTP Method/URL/Environment/Send bar, environment selector popover, and variables inspector.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::model::{HttpMethod, VariableResolutionSource};
+use spanbay_desktop::core::model::HttpMethod;
 
 use crate::ui::{
-    Anchor, Popover, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger,
-    btn_icon, btn_primary, empty_inline, h_row, icon_xs, menu_option, method_badge, method_pill,
-    palette, pill_btn, popover, popover_header, select_pill, status_indicator, text_input, to_hsla,
-    toolbar_strip, v_col,
+    Anchor, Popover, StatusShape, Tone, UiIcon, badge, btn_danger, btn_icon, btn_primary, h_row,
+    icon_xs, menu_option, method_badge, method_pill, palette, popover, popover_header,
+    select_pill_with_dot, status_indicator, text_input, to_hsla, toolbar_strip, v_col,
 };
+use crate::views::global_ref_picker::{env_color_dot, env_color_hsla};
 
 use super::RequestsView;
 use super::model::{ALL_METHODS, RequestsHandoff, method_str};
+pub use super::vars_popover::render_variables_popover;
 
 pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) -> gpui_kit::Div {
     let Some(tab) = view.active_req() else {
@@ -129,12 +130,15 @@ pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) ->
         })
         .unwrap_or_else(|| crate::ui::tr(cx).requests().toolbar_url_no_env().into());
 
+    let active_dot = active_dto.map(|e| env_color_hsla(e.color, cx));
+
     popover("req-env-pop")
         .p(px(6.0))
         .rounded(px(10.0))
         .anchor(Anchor::TopRight)
-        .trigger(select_pill(
+        .trigger(select_pill_with_dot(
             "req-env-trigger",
+            active_dot,
             SharedString::from(env_label),
             active_env.is_some(),
             cx,
@@ -170,6 +174,7 @@ pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                         ent0.update(cx, |this, cx| {
                             this.active_env_id = None;
                             this.reload_resolved_vars(cx);
+                            this.emit_handoff(RequestsHandoff::SetActiveEnvironment(None), cx);
                             cx.notify();
                         });
                         ph0.update(cx, |st, cx| st.dismiss(window, cx));
@@ -190,11 +195,6 @@ pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                 let sel = active_env.as_deref() == Some(env.id.as_str());
                 let ent = view_ref_e.clone();
                 let ph = pop_cx.entity().clone();
-                let shape = if env.confirm_before_send {
-                    StatusShape::Warn
-                } else {
-                    StatusShape::Ok
-                };
                 list = list.child(
                     menu_option(
                         SharedString::from(format!("env-pick-{eid}")),
@@ -204,6 +204,10 @@ pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                             ent.update(cx, |this, cx| {
                                 this.active_env_id = Some(eid.clone());
                                 this.reload_resolved_vars(cx);
+                                this.emit_handoff(
+                                    RequestsHandoff::SetActiveEnvironment(Some(eid.clone())),
+                                    cx,
+                                );
                                 cx.notify();
                             });
                             ph.update(cx, |st, cx| st.dismiss(window, cx));
@@ -214,7 +218,7 @@ pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                         h_row()
                             .gap(px(6.0))
                             .min_w_0()
-                            .child(status_indicator(shape, pop_cx))
+                            .child(env_color_dot(env.color, 7.0, pop_cx))
                             .child(
                                 v_col()
                                     .min_w_0()
@@ -246,132 +250,5 @@ pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                 );
             }
             list
-        })
-}
-
-pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsView>) -> Popover {
-    let vars = view.resolved_vars.clone();
-    let active_env_name = view
-        .active_env_id
-        .as_deref()
-        .and_then(|id| view.environments.iter().find(|e| e.id == id))
-        .map(|e| e.name.clone());
-    let has_secrets = vars.iter().any(|v| v.is_secret);
-    let ent = cx.entity().clone();
-    popover("req-vars-pop")
-        .anchor(Anchor::TopRight)
-        .trigger(pill_btn(
-            "req-vars-btn",
-            crate::ui::tr(cx).requests().toolbar_url_vars_2(vars.len()),
-            Some(UiIcon::Eye),
-            false,
-        ))
-        .content(move |_, _, pop_cx| {
-            let pop_p = palette(pop_cx);
-            let mut col = v_col().w(px(344.0)).max_h(px(340.0)).gap(px(4.0));
-            let ent_m = ent.clone();
-            let ph = pop_cx.entity().clone();
-            let r = crate::ui::tr(pop_cx).requests();
-            let hdr_title = match &active_env_name {
-                Some(nm) => r.vars_header_env(nm),
-                None => r.vars_header_default().into(),
-            };
-            col = col.child(popover_header(
-                SharedString::from(hdr_title),
-                Some((
-                    "req-vars-manage".into(),
-                    SharedString::from(crate::ui::tr(pop_cx).requests().toolbar_url_edit()),
-                    Box::new(move |_, window, cx| {
-                        ent_m.update(cx, |this, cx| {
-                            this.emit_handoff(RequestsHandoff::OpenEnvironments, cx);
-                        });
-                        ph.update(cx, |s, cx| s.dismiss(window, cx));
-                    }),
-                )),
-                pop_cx,
-            ));
-
-            let mut rows = v_col().gap(px(3.0)).overflow_y_scrollbar();
-            if vars.is_empty() {
-                rows = rows.child(empty_inline(
-                    crate::ui::tr(pop_cx)
-                        .requests()
-                        .toolbar_url_no_variables_defined_in_active(),
-                    None,
-                    None,
-                    pop_cx,
-                ));
-            } else {
-                for v in &vars {
-                    let src = match v.source {
-                        VariableResolutionSource::Environment => {
-                            crate::ui::tr(pop_cx).requests().toolbar_url_env()
-                        }
-                        VariableResolutionSource::Collection => {
-                            crate::ui::tr(pop_cx).requests().toolbar_url_col()
-                        }
-                        VariableResolutionSource::Global => {
-                            crate::ui::tr(pop_cx).requests().editor_network_global()
-                        }
-                        _ => "—",
-                    };
-                    let val_disp = if v.is_secret {
-                        "•••••• (0600)".to_owned()
-                    } else {
-                        v.value.clone().unwrap_or_else(|| "—".into())
-                    };
-                    rows = rows.child(
-                        h_row()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(6.0))
-                            .bg(to_hsla(pop_p.pane))
-                            .child(
-                                v_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .truncate()
-                                            .child(SharedString::from(v.name.clone())),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(to_hsla(pop_p.muted))
-                                            .truncate()
-                                            .child(SharedString::from(val_disp)),
-                                    ),
-                            )
-                            .child(badge(
-                                src,
-                                if v.is_secret {
-                                    Tone::Warning
-                                } else {
-                                    Tone::Neutral
-                                },
-                                pop_cx,
-                            )),
-                    );
-                }
-            }
-            col.child(rows).children(has_secrets.then(|| {
-                div()
-                    .px(px(6.0))
-                    .pt(px(4.0))
-                    .border_t_1()
-                    .border_color(to_hsla(pop_p.line.composite_over(pop_p.surface)))
-                    .text_size(px(10.5))
-                    .text_color(to_hsla(pop_p.warn))
-                    .child(
-                        crate::ui::tr(pop_cx)
-                            .requests()
-                            .toolbar_url_secrets_inject_at_send_time(),
-                    )
-            }))
         })
 }

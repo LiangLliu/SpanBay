@@ -292,8 +292,11 @@ impl From<&DataSettings> for ExecutorLimits {
 pub struct AuxiliaryNetwork {
     /// Per-call timeout.
     pub timeout: Duration,
-    /// `network.proxy_url` as stored: a URL, `direct`, or empty for the system proxy.
+    /// `network.proxy_url` as stored (after Global Profile merge): a URL, `direct`, or empty for the system proxy.
     pub proxy_url: String,
+    /// Optional workspace environment-level proxy URL (`direct` or proxy URL); overrides global proxy
+    /// for requests inheriting proxy settings.
+    pub env_proxy_url: String,
     /// Hosts that skip the global proxy (`network.no_proxy`).
     pub no_proxy: Vec<String>,
     /// Extra trusted roots (`network.ca_bundle_path`); empty for none.
@@ -310,6 +313,7 @@ impl Default for AuxiliaryNetwork {
         Self {
             timeout: Duration::from_secs(30),
             proxy_url: String::new(),
+            env_proxy_url: String::new(),
             no_proxy: Vec::new(),
             ca_bundle_path: String::new(),
             verify_tls: true,
@@ -319,13 +323,27 @@ impl Default for AuxiliaryNetwork {
 }
 
 impl AuxiliaryNetwork {
-    /// The explicit global proxy URL, if any (not empty, not `direct`). Script and OAuth calls
-    /// use only this one, never the system proxy.
+    /// The explicit proxy URL, if any (environment proxy first, then global proxy; not empty, not
+    /// `direct`). Script and OAuth calls use only this one, never the system proxy.
     #[must_use]
     pub fn explicit_proxy(&self) -> Option<&str> {
+        let env = self.env_proxy_url.trim();
+        if env.eq_ignore_ascii_case(spanbay_base::proxy_url::DIRECT) {
+            return None;
+        }
+        if !env.is_empty() {
+            return Some(env);
+        }
         let url = self.proxy_url.trim();
         (!url.is_empty() && !url.eq_ignore_ascii_case(spanbay_base::proxy_url::DIRECT))
             .then_some(url)
+    }
+
+    /// Sets the workspace environment-level proxy URL.
+    #[must_use]
+    pub fn with_env_proxy(mut self, proxy_url: String) -> Self {
+        self.env_proxy_url = proxy_url;
+        self
     }
 
     /// These settings with the workspace TLS material.
@@ -341,6 +359,7 @@ impl From<&NetworkSettings> for AuxiliaryNetwork {
         Self {
             timeout: Duration::from_millis(network.timeout_ms),
             proxy_url: network.proxy_url.clone(),
+            env_proxy_url: String::new(),
             no_proxy: network.no_proxy.clone(),
             ca_bundle_path: network.ca_bundle_path.trim().to_owned(),
             verify_tls: network.verify_tls,

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::search::{SearchConfig, http_client, web_search};
+use crate::agent::search::{SearchConfig, web_search};
 use crate::error::AppError;
 use crate::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
 use crate::settings::{AiSearchSettings, SearchBackend};
@@ -168,7 +168,11 @@ pub async fn ai_search_test_impl(
     .await
     .map_err(|_| AppError::internal("the secret lookup was interrupted"))??;
     let config = SearchConfig::from_settings(&search, tavily, brave);
-    let client = match http_client(Some(&settings.network.proxy_url)) {
+    let effective_net = state.effective_llm_network();
+    let client = match crate::agent::search::http_client_with_ca(
+        Some(&effective_net.proxy_url),
+        &effective_net.ca_bundle_path,
+    ) {
         Ok(client) => client,
         Err(error) => {
             return Ok(SearchTestResultDto {
@@ -230,7 +234,7 @@ pub async fn network_proxy_test_impl(
 ) -> Result<ProxyTestDto, AppError> {
     use crate::llm::safe_http::client::ReqwestSafeHttp;
     use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeTransportError as E};
-    let mut network = state.settings().network.clone();
+    let mut network = state.effective_llm_network();
     let typed = proxy_url.trim();
     if typed != spanbay_base::proxy_url::mask(&network.proxy_url) {
         crate::llm::providers::validate_proxy_url(typed)?;

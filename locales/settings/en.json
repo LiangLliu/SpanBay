@@ -974,5 +974,8 @@
   "set.widgets.h_ago": "{h}h ago",
   "set.widgets.m_ago": "{m}m ago",
   "set.widgets.needs_auth_token": "Needs auth token",
-  "set.widgets.no_enabled_models_add_a": "No enabled models (add a provider and enable models first)"
+  "set.widgets.no_enabled_models_add_a": "No enabled models (add a provider and enable models first)",
+  "set.mcp.needs_restart": "Needs restart",
+  "set.mcp.needs_restart_tip": "A referenced global variable or network profile changed while this server was running. Restart to apply.",
+  "set.mcp.global_ref_hint": "Supports {{global.KEY}} references from Global Vault (expanded when connecting)."
 }

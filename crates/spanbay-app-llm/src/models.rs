@@ -171,9 +171,9 @@ pub async fn llm_models_refresh_impl(
 ) -> Result<ModelDrift, AppError> {
     let id = provider_id.to_owned();
     let (base_url, proxy_url) = with_db_blocking(state, move |connection| {
-        store::get_provider(connection, &id)?
-            .map(|provider| (provider.base_url, provider.proxy_url))
-            .ok_or_else(|| provider_not_found(&id))
+        let raw = store::get_provider(connection, &id)?.ok_or_else(|| provider_not_found(&id))?;
+        let provider = store::resolve_provider_for_runtime(connection, &raw)?;
+        Ok((provider.base_url, provider.proxy_url))
     })
     .await?;
     let http = safe_http_for(state, &base_url, &proxy_url)?;
@@ -421,8 +421,9 @@ pub(crate) async fn llm_models_refresh_in(
             ensure_catalog(connection)?;
             let provider_id = provider_id_owned.as_str();
             let key_id = key_id_owned.as_deref();
-            let provider = store::get_provider(connection, provider_id)?
+            let raw_provider = store::get_provider(connection, provider_id)?
                 .ok_or_else(|| provider_not_found(provider_id))?;
+            let provider = store::resolve_provider_for_runtime(connection, &raw_provider)?;
             let endpoint = provider.models_endpoint.clone().ok_or_else(|| {
                 AppError::unsupported(format!(
                     "{} has no model list endpoint: add models by hand",

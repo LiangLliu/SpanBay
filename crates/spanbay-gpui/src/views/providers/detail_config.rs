@@ -430,12 +430,22 @@ impl Render for ProviderConfigForm {
                 ))
                 .child(field_row(
                     crate::ui::tr(cx).providers().prov_first_address(),
-                    Some(SharedString::from(
+                    Some(SharedString::from(format!(
+                        "{} · {}",
                         crate::ui::tr(cx)
                             .providers()
                             .prov_detail_config_changing_host_requires_confirmation_and(),
-                    )),
-                    div().w(px(340.0)).child(text_input(&self.base_url_input)),
+                        crate::ui::tr(cx).providers().prov_global_ref_hint(),
+                    ))),
+                    h_row()
+                        .gap(px(6.0))
+                        .child(div().w(px(300.0)).child(text_input(&self.base_url_input)))
+                        .child(crate::views::global_ref_picker::global_ref_insert_popover(
+                            "cfg-base-url-glob",
+                            self.base_url_input.clone(),
+                            false,
+                            cx,
+                        )),
                     cx,
                 ))
                 .child(field_row(

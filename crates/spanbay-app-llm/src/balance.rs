@@ -94,9 +94,10 @@ fn load_in(
     connection: &spanbay_store::DbConnection,
     provider_id: &str,
 ) -> Result<Option<Loaded>, AppError> {
-    let Some(provider) = store::get_provider(connection, provider_id)? else {
+    let Some(raw_provider) = store::get_provider(connection, provider_id)? else {
         return Ok(None);
     };
+    let provider = store::resolve_provider_for_runtime(connection, &raw_provider)?;
     let mut keys = Vec::new();
     for key in store::list_keys(connection, Some(provider_id))? {
         keys.extend(store::get_resolved_key(connection, &key.id)?);

@@ -16,7 +16,7 @@ use crate::error::AppError;
 use crate::llm::store::{self, Alias, KeyStrategy, Provider, ProviderModel};
 use crate::settings::{Settings, SettingsSection, remove_path};
 use crate::workspace::models::{
-    Collection, Environment, EnvironmentVariable, Folder, Request, Workspace,
+    Collection, Environment, EnvironmentVariable, Folder, GlobalProfile, Request, Workspace,
 };
 use crate::workspace::{Flow, MockServer, WorkspaceStore};
 
@@ -28,6 +28,16 @@ pub(crate) struct SkillRef {
     pub(crate) name: String,
     pub(crate) origin: String,
     pub(crate) enabled: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct AppGlobalsBody {
+    pub(super) variables: Vec<EnvironmentVariable>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct GlobalProfileBody {
+    pub(super) profile: GlobalProfile,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,6 +163,22 @@ fn set_provider_proxy_url(body: &mut Value, proxy_url: String) {
     }
 }
 
+fn set_profile_proxy_url(body: &mut Value, proxy_url: String) {
+    if let Some(Value::Object(profile)) = body.get_mut("profile") {
+        profile.insert("proxy_url".to_owned(), Value::String(proxy_url));
+    }
+}
+
+fn set_environment_proxy_url(body: &mut Value, proxy_url: String) {
+    if let Some(Value::Object(environment)) = body.get_mut("environment") {
+        if proxy_url.is_empty() {
+            environment.remove("proxy_url");
+        } else {
+            environment.insert("proxy_url".to_owned(), Value::String(proxy_url));
+        }
+    }
+}
+
 impl Doc {
     /// Validates `raw` as a `kind` document (the top-level `updated_at_ms` is lifted out) and
     /// derives its identity. Settings documents are built by [`Doc::settings`] instead.
@@ -177,6 +203,22 @@ impl Doc {
             }
         };
         Ok(match kind {
+            SyncKind::AppGlobals => {
+                let (_, body) = typed::<AppGlobalsBody>(raw)?;
+                doc("app_globals", "global variables", None, body)
+            }
+            SyncKind::GlobalProfile => {
+                let proxy_url = raw.pointer("/profile/proxy_url").cloned();
+                let (parsed, mut body) = typed::<GlobalProfileBody>(raw)?;
+                blank("global profile name", &parsed.profile.name)?;
+                if let Some(Value::String(proxy_url)) = proxy_url {
+                    set_profile_proxy_url(&mut body, proxy_url);
+                }
+                if let Some(Value::Object(profile)) = body.get_mut("profile") {
+                    profile.remove("is_active");
+                }
+                doc(parsed.profile.id.as_str(), &parsed.profile.name, None, body)
+            }
             SyncKind::Workspace => {
                 let (parsed, body) = typed::<WorkspaceBody>(raw)?;
                 let workspace = parsed.workspace;
@@ -204,9 +246,13 @@ impl Doc {
                 )
             }
             SyncKind::Environment => {
-                let (parsed, body) = typed::<EnvironmentBody>(raw)?;
+                let proxy_url = raw.pointer("/environment/proxy_url").cloned();
+                let (parsed, mut body) = typed::<EnvironmentBody>(raw)?;
                 let environment = parsed.environment;
                 blank("environment name", &environment.name)?;
+                if let Some(Value::String(proxy_url)) = proxy_url {
+                    set_environment_proxy_url(&mut body, proxy_url);
+                }
                 doc(
                     environment.id.as_str(),
                     &environment.name,
@@ -332,6 +378,38 @@ pub(crate) fn collect_local(
     let connection = store.connection();
     let mut docs = Vec::new();
 
+    let app_globals: Vec<EnvironmentVariable> = store
+        .list_app_global_variables()
+        .map_err(storage)?
+        .iter()
+        .map(EnvironmentVariable::without_local_override)
+        .collect();
+    if !app_globals.is_empty() {
+        docs.push(Doc::local(
+            SyncKind::AppGlobals,
+            &AppGlobalsBody {
+                variables: app_globals,
+            },
+            None,
+        )?);
+    }
+    let profile_stamps = store.sync_global_profile_stamps().map_err(storage)?;
+    for mut profile in store.list_global_profiles().map_err(storage)? {
+        let updated = profile_stamps.get(profile.id.as_str()).copied();
+        let proxy_url = profile.proxy_url.clone();
+        profile = profile.without_local_overrides();
+        profile.is_active = false;
+        let mut doc = Doc::local(
+            SyncKind::GlobalProfile,
+            &GlobalProfileBody { profile },
+            updated,
+        )?;
+        if !proxy_url.is_empty() {
+            set_profile_proxy_url(&mut doc.body, proxy_url);
+        }
+        docs.push(doc);
+    }
+
     for workspace in store.list_workspaces().map_err(storage)? {
         let wid = workspace.id.as_str();
         let stamps = store.sync_workspace_stamps(wid).map_err(storage)?;
@@ -403,13 +481,24 @@ pub(crate) fn collect_local(
 
         for environment in store.list_environments(wid).map_err(storage)? {
             let updated = stamps.environments.get(environment.id.as_str()).copied();
-            docs.push(Doc::local(
+            let proxy_url = environment.proxy_url.clone();
+            let environment = environment.without_local_overrides();
+            let mut doc = Doc::local(
                 SyncKind::Environment,
                 &EnvironmentBody { environment },
                 updated,
-            )?);
+            )?;
+            if !proxy_url.is_empty() {
+                set_environment_proxy_url(&mut doc.body, proxy_url);
+            }
+            docs.push(doc);
         }
-        let variables = store.list_global_variables(wid).map_err(storage)?;
+        let variables: Vec<EnvironmentVariable> = store
+            .list_global_variables(wid)
+            .map_err(storage)?
+            .iter()
+            .map(EnvironmentVariable::without_local_override)
+            .collect();
         if !variables.is_empty() {
             docs.push(Doc::local(
                 SyncKind::Globals,
@@ -438,18 +527,24 @@ pub(crate) fn collect_local(
 
     let mut keys: Vec<SyncKey> = store::list_resolved_keys(connection)?
         .into_iter()
-        .map(|resolved| SyncKey {
-            id: resolved.key.id,
-            provider_id: resolved.key.provider_id,
-            name: resolved.key.name,
-            secret: resolved.secret,
-            enabled: resolved.key.enabled,
-            position: resolved.key.position,
-            created_at_ms: resolved.key.created_at_ms,
-            updated_at_ms: resolved.key.updated_at_ms,
-            notes: resolved.key.notes.unwrap_or_default(),
-            group_name: resolved.key.group_name.filter(|name| !name.is_empty()),
-            protocols: resolved.key.protocols.filter(|list| !list.is_empty()),
+        .map(|resolved| {
+            let secret = match resolved.key.global_secret_ref.as_deref() {
+                Some(global_key) => format!("{{{{global.{global_key}}}}}"),
+                None => resolved.secret,
+            };
+            SyncKey {
+                id: resolved.key.id,
+                provider_id: resolved.key.provider_id,
+                name: resolved.key.name,
+                secret,
+                enabled: resolved.key.enabled,
+                position: resolved.key.position,
+                created_at_ms: resolved.key.created_at_ms,
+                updated_at_ms: resolved.key.updated_at_ms,
+                notes: resolved.key.notes.unwrap_or_default(),
+                group_name: resolved.key.group_name.filter(|name| !name.is_empty()),
+                protocols: resolved.key.protocols.filter(|list| !list.is_empty()),
+            }
         })
         .collect();
     let mut models = store::list_models(connection, None)?;

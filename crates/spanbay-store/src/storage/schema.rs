@@ -217,6 +217,8 @@ CREATE TABLE environments (
     id                   TEXT PRIMARY KEY,
     workspace_id         TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     name                 TEXT NOT NULL,
+    color                TEXT NOT NULL DEFAULT '',
+    proxy_url            TEXT NOT NULL DEFAULT '',
     confirm_before_send  INTEGER NOT NULL DEFAULT 0 CHECK (confirm_before_send IN (0, 1)),
     confirm_safe_methods INTEGER NOT NULL DEFAULT 0 CHECK (confirm_safe_methods IN (0, 1)),
     declared_hosts_json  TEXT NOT NULL DEFAULT '[]',
@@ -231,6 +233,7 @@ CREATE TABLE environment_variables (
     position       INTEGER NOT NULL,
     key            TEXT NOT NULL,
     value          TEXT,
+    local_value    TEXT,
     is_secret      INTEGER NOT NULL CHECK (is_secret IN (0, 1)),
     enabled        INTEGER NOT NULL CHECK (enabled IN (0, 1)),
     note           TEXT NOT NULL DEFAULT '',
@@ -246,11 +249,54 @@ CREATE TABLE global_variables (
     position     INTEGER NOT NULL,
     key          TEXT NOT NULL,
     value        TEXT,
+    local_value  TEXT,
     is_secret    INTEGER NOT NULL CHECK (is_secret IN (0, 1)),
     enabled      INTEGER NOT NULL CHECK (enabled IN (0, 1)),
     note         TEXT NOT NULL DEFAULT '',
     variable_id  TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (workspace_id, key)
+);
+
+-- ==== app-global context (profiles + shared vault) ====
+CREATE TABLE global_profiles (
+    id             TEXT PRIMARY KEY,
+    name           TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color          TEXT NOT NULL DEFAULT '',
+    is_active      INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+    proxy_mode     TEXT NOT NULL DEFAULT 'inherit' CHECK (proxy_mode IN ('inherit', 'system', 'direct', 'custom')),
+    proxy_url      TEXT NOT NULL DEFAULT '',
+    no_proxy_json  TEXT,
+    ca_bundle_path TEXT,
+    verify_tls     INTEGER CHECK (verify_tls IS NULL OR verify_tls IN (0, 1)),
+    position       INTEGER NOT NULL DEFAULT 0,
+    updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE global_profile_variables (
+    profile_id  TEXT NOT NULL REFERENCES global_profiles(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    key         TEXT NOT NULL,
+    value       TEXT,
+    local_value TEXT,
+    is_secret   INTEGER NOT NULL CHECK (is_secret IN (0, 1)),
+    enabled     INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    note        TEXT NOT NULL DEFAULT '',
+    variable_id TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (profile_id, key)
+);
+
+CREATE INDEX idx_global_profile_variables_profile_id
+    ON global_profile_variables(profile_id, position);
+
+CREATE TABLE app_global_variables (
+    position    INTEGER NOT NULL,
+    key         TEXT NOT NULL PRIMARY KEY,
+    value       TEXT,
+    local_value TEXT,
+    is_secret   INTEGER NOT NULL CHECK (is_secret IN (0, 1)),
+    enabled     INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    note        TEXT NOT NULL DEFAULT '',
+    variable_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE cookie_jar (
@@ -446,6 +492,7 @@ CREATE TABLE llm_keys (
     provider_id         TEXT NOT NULL REFERENCES llm_providers(id) ON DELETE CASCADE,
     name                TEXT NOT NULL DEFAULT '',
     secret_hint         TEXT NOT NULL DEFAULT '',
+    global_secret_ref   TEXT,
     enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     position            INTEGER NOT NULL DEFAULT 0,
     notes               TEXT NOT NULL DEFAULT '',

@@ -49,14 +49,52 @@ impl ModuleHost {
             v.update(cx, |r, cx| r.handle_close_tab_shortcut(window, cx));
         }
     }
+    pub fn environments_save<V: 'static>(&mut self, cx: &mut Context<V>) {
+        if let Some(v) = &self.environments {
+            v.update(cx, |e, cx| e.save_active_draft(cx));
+        }
+    }
+
+    pub fn refresh_after_context_change<V: 'static>(
+        &mut self,
+        envs_changed: bool,
+        global_changed: bool,
+        cx: &mut Context<V>,
+    ) {
+        if let Some(v) = &self.environments {
+            v.update(cx, |e, cx| {
+                if envs_changed {
+                    e.refresh_catalog(cx);
+                }
+                if global_changed {
+                    e.reload_global_context(cx);
+                }
+            });
+        }
+        if let Some(v) = &self.requests {
+            v.update(cx, |r, cx| r.refresh_catalog(cx));
+        }
+        if let Some(v) = &self.flows {
+            v.update(cx, |f, cx| f.refresh_catalog(cx));
+        }
+        if global_changed {
+            if let Some(v) = &self.providers {
+                v.update(cx, |p, cx| p.reload_all(cx));
+            }
+            if let Some(v) = &self.settings {
+                v.update(cx, |s, cx| s.refresh_agent_mcp(cx));
+            }
+        }
+    }
 }
 
 impl AppShell {
     pub fn switch_workspace(&mut self, id: String, cx: &mut Context<Self>) {
+        let remembered_env = self.local_ui.active_environment_for(&id);
         self.state.active_workspace_id = Some(id.clone());
-        self.state.active_environment_id = None;
+        self.state.active_environment_id = remembered_env.clone();
         self.modules.set_workspace(Some(id.clone()), cx);
-        self.modules.set_active_environment(None, cx);
+        self.modules.set_active_environment(remembered_env, cx);
         self.new_workspace_input = None;
         self.new_workspace_sub = None;
         self.refresh_running_work(cx);
@@ -244,7 +282,11 @@ impl AppShell {
         if self.proxy_testing {
             return;
         }
-        let target_url = self.state.settings.network.proxy_url.clone();
+        let target_url = self
+            .global_context
+            .as_ref()
+            .map(|s| s.effective_proxy.clone())
+            .unwrap_or_else(|| self.state.settings.network.proxy_url.clone());
         self.proxy_testing = true;
         self.proxy_test_result = None;
         cx.notify();
