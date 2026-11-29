@@ -73,6 +73,7 @@
     editor: el.composer,
     popup: el.triggerPop,
     tooltip: el.chipTip,
+    slashBtn: el.slashBtn,
     onAction: (actionId) => {
       const isEn = CS.lang === "en";
       switch (actionId) {
@@ -662,8 +663,8 @@
       id: "composer",
       group: "5 外框操作与输入框",
       title: "15. 精简输入框：上下文水位环 ◔14%、模式/模型合一弹层、附件与批注芯片",
-      ref: "spec §9",
-      note: "底栏从 9 个控件精简为 5 个；顶部挂载截图、文件、/技能与 @router.rs:215 行内批注芯片；切换变体看上下文压缩、模型推理弹层与侧栏搜索",
+      ref: "spec §9 · design §3.4",
+      note: "底栏精简为 6 个控件（+、/ 技能、权限、◔ 14%、模型·推理·联网、发送）；顶部挂载截图、文件与 @router.rs:215 批注芯片，技能与提及内嵌正文芯片；切换变体看上下文压缩、模型推理弹层与侧栏搜索",
       variants: [
         ["context", "上下文窗口明细 + 立即压缩 (◔ 14%)"],
         ["cannot", "上下文窗口 (can_compact = false)"],
@@ -675,7 +676,6 @@
       chips: [
         { kind: "thumb", key: "shot" },
         { kind: "file", label: "gateway-log-1106.json", sub: "209 KB" },
-        { kind: "skill", label: "/rust-review" },
         { kind: "comment", label: "@router.rs:215", sub: "退避上限请读配置项" },
       ],
       ctxOpen: (v) => v === "context" || v === "cannot",
@@ -692,6 +692,18 @@
             changesHtml: frag.changesSummaryCard(),
           })}
         </div>`,
+      after: () => {
+        const isEn = CS.lang === "en";
+        trig?.setRichContent(isEn ? [
+          "Use ",
+          { kind: "skill", name: "rust-review", descZh: "Rust 安全、性能与所有权审查清单", descEn: "Rust safety, performance & ownership checklist" },
+          " to check the backoff limit in router.rs.",
+        ] : [
+          "请用 ",
+          { kind: "skill", name: "rust-review", descZh: "Rust 安全、性能与所有权审查清单", descEn: "Rust safety, performance & ownership checklist" },
+          " 核对 router.rs 的退避上限配置。",
+        ]);
+      },
     },
 
     // 16–25. Composer "/" & "@" Trigger Autocomplete & Inline Atomic Chips
@@ -796,7 +808,20 @@
       ref: "plan §4 · design §3.4",
       note: "支持文本流中混排技能、同名消歧文件（a/mod.rs 与 b/mod.rs）、行号范围、大文件、文件夹与请求芯片；Backspace 整块删除；悬停任意芯片查看完整路径与载荷规则",
       variants: [["small", "悬停 ≤100 KiB 文件 (附全文)"], ["large", "悬停 >100 KiB 文件 (仅附路径)"]],
-      thread: compactTurnThread,
+      thread: () => `
+        <div class="turn-block">
+          ${frag.userWithAtts({
+            text: `<context kind="file" label="crates/spanbay-core/src/llm/router.rs:10-20">\n429 => honor_retry_after(&headers, MAX_RETRY_WAIT),\n</context>\n<context kind="request" id="req-refunds" label="POST /refunds">\nhttps://api.acme.dev/v1/refunds\n</context>\n${CS.lang === "en" ? "Compare router.rs:10-20 backoff with POST /refunds 429 behavior." : "对比 router.rs:10-20 退避分支与 POST /refunds 的 429 行为。"}`,
+          })}
+          ${frag.asstTurn({
+            id: "t-ct-demo",
+            collapsed: true,
+            foldSummary: t("turn.fold", { d: "11.4s", e: 2, f: 3, s: 2 }),
+            spineHtml: frag.fullSpine(false),
+            mdHtml: frag.markdownAnswer(),
+            changesHtml: frag.changesSummaryCard(),
+          })}
+        </div>`,
       after: (v) => {
         const isEn = CS.lang === "en";
         const pinLarge = v === "large";
@@ -1089,7 +1114,12 @@
   // ── Plan Revise ───────────────────────────────────────────────────────────
   function stampPlan(text, approved) {
     const box = $("#cs-plan-stamps");
-    if (box) box.insertAdjacentHTML("beforeend", `<div class="cs-plan-stamp">${approved ? t("plan.stamp_approved") : t("plan.stamp_revise", { text: esc(text) })}</div>`);
+    if (box) {
+      const stamp = document.createElement("div");
+      stamp.className = "cs-plan-stamp";
+      stamp.textContent = approved ? t("plan.stamp_approved") : t("plan.stamp_revise", { text });
+      box.appendChild(stamp);
+    }
     const w = $("#cs-plan-block .cs-word");
     if (w) { w.className = "cs-word"; w.textContent = approved ? t("st.completed") : t("st.running"); }
     $("[data-cs-plan-gate]")?.remove();
@@ -1364,7 +1394,16 @@
         dock.innerHTML = current.dock ? current.dock(variant) : "";
         const spine = $("#cs-running-spine");
         if (spine && item) {
-          spine.insertAdjacentHTML("beforeend", `<div class="sp-steer-note"><span>↳</span><b>已插队引导当前轮：</b><span>「${esc(item.text)}」</span></div>`);
+          const note = document.createElement("div");
+          note.className = "sp-steer-note";
+          const arrow = document.createElement("span");
+          arrow.textContent = "↳";
+          const b = document.createElement("b");
+          b.textContent = "已插队引导当前轮：";
+          const txtSpan = document.createElement("span");
+          txtSpan.textContent = `「${item.text}」`;
+          note.append(arrow, b, txtSpan);
+          spine.appendChild(note);
         }
         ov()?.toast("已将该消息立即注入当前运行轮（Steer）");
         break;
@@ -1388,7 +1427,16 @@
         el.composer.value = "";
         const spine = $("#cs-running-spine");
         if (spine) {
-          spine.insertAdjacentHTML("beforeend", `<div class="sp-steer-note"><span>↳</span><b>已插队引导当前轮：</b><span>「${esc(txt)}」</span></div>`);
+          const note = document.createElement("div");
+          note.className = "sp-steer-note";
+          const arrow = document.createElement("span");
+          arrow.textContent = "↳";
+          const b = document.createElement("b");
+          b.textContent = "已插队引导当前轮：";
+          const txtSpan = document.createElement("span");
+          txtSpan.textContent = `「${txt}」`;
+          note.append(arrow, b, txtSpan);
+          spine.appendChild(note);
         }
         ov()?.toast("已立即注入当前轮（下一步前生效）");
         break;
@@ -1569,8 +1617,9 @@
       if (e.key === "Escape") { e.stopImmediatePropagation(); qg.querySelector('[data-cs="resolve-gate"]').click(); return; }
       if (e.key === "Enter") { e.preventDefault(); qg.querySelectorAll('[data-cs="resolve-gate"]')[1].click(); return; }
     }
-    if (e.target === el.composer && e.key === "Enter" && !e.shiftKey) {
-      if (trig?.isOpen() && !e.metaKey && !e.ctrlKey) return;
+    if (e.target === el.composer && e.key === "Enter" && !e.shiftKey && !e.altKey) {
+      if (trig?.isOpen() && !e.metaKey && !e.ctrlKey && trig?.hasSelection?.()) return;
+      if (trig?.isOpen()) trig.closePopup(false);
       if (editingQueueIdx !== null) {
         e.preventDefault();
         $('[data-cs="save-edit-queue"]')?.click();
@@ -1585,6 +1634,18 @@
         e.preventDefault();
         if (e.metaKey || e.ctrlKey) $('[data-cs="steer-send"]')?.click();
         else $('[data-cs="queue-add"]')?.click();
+        return;
+      }
+      const txt = el.composer.value.trim();
+      if (txt || composerChips.length || el.composer.querySelector(".ct-chip")) {
+        e.preventDefault();
+        const isEn = CS.lang === "en";
+        el.composer.value = "";
+        ov()?.toast(
+          txt
+            ? (isEn ? `Sent as plain text: "${txt.slice(0, 28)}"` : `已按原文发送：「${txt.slice(0, 28)}」`)
+            : (isEn ? "Sent message" : "已发送消息")
+        );
         return;
       }
     }

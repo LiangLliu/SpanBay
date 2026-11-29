@@ -307,7 +307,7 @@ fn build_single_assistant_turn(
                 });
             }
             AgentRole::User => {
-                let text = extract_plain_text(&msg.parts);
+                let text = crate::state::split_agent_message_display(msg).user_text;
                 if !text.trim().is_empty() {
                     raw_spine.push(TurnActivityItem::SteerNote {
                         message_id: msg.id.clone(),
@@ -1061,12 +1061,19 @@ fn compute_plan_revision_ctx(
         .iter()
         .find(|m| m.role == AgentRole::User)
         .and_then(|u| {
-            let t = extract_plain_text(&u.parts);
+            let t = crate::state::split_agent_message_display(u).user_text;
             (!t.trim().is_empty()).then_some(t)
         });
     (actively_revising, next_user_text)
 }
 
 fn extract_plain_text(parts: &[HubPart]) -> String {
-    crate::state::user_authored_text(parts)
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            HubPart::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

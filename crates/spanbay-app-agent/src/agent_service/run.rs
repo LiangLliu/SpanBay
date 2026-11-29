@@ -858,11 +858,24 @@ pub(super) fn queued_context_parts(
     if content.contexts.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let contexts: Vec<ContextRef> = content
-        .contexts
-        .iter()
-        .filter_map(|value| serde_json::from_value(value.clone()).ok())
-        .collect();
+    let mut contexts = Vec::with_capacity(content.contexts.len());
+    for (index, value) in content.contexts.iter().enumerate() {
+        match serde_json::from_value::<ContextRef>(value.clone()) {
+            Ok(reference) => contexts.push(reference),
+            Err(error) => {
+                spanbay_base::logging::log_line(
+                    spanbay_base::logging::LogLevel::Error,
+                    "agent.queue",
+                    &format!(
+                        "corrupt queued ContextRef at index {index} for session {session_id}: {error}"
+                    ),
+                );
+                return Err(AppError::validation(format!(
+                    "Queued context attachment #{index} is invalid and could not be decoded: {error}"
+                )));
+            }
+        }
+    }
     let session = load_session(state, session_id)?;
     super::context_payload::context_parts(
         state,

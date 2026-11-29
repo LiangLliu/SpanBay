@@ -135,7 +135,7 @@ pub struct ChatView {
     pub expanded_traces: HashSet<String>,
     pub expanded_reasoning: HashSet<String>,
     pub collapsed_live_reasoning: bool,
-    pub submitting: bool,
+    pub submitting_sessions: HashSet<String>,
     pub run_started_at: Option<Instant>,
     pub thinking_started_at: Option<Instant>,
     pub thinking_ended_at: Option<Instant>,
@@ -372,7 +372,7 @@ impl ChatView {
             expanded_traces: HashSet::new(),
             expanded_reasoning: HashSet::new(),
             collapsed_live_reasoning: false,
-            submitting: false,
+            submitting_sessions: HashSet::new(),
             run_started_at: None,
             thinking_started_at: None,
             thinking_ended_at: None,
@@ -427,7 +427,7 @@ impl ChatView {
     }
 
     pub fn is_run_active(&self) -> bool {
-        self.submitting
+        self.is_submitting()
             || self
                 .thread
                 .active_run
@@ -486,16 +486,7 @@ pub(crate) fn chat_column(content: gpui_kit::Div) -> gpui_kit::Div {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.pending_placeholder_reset {
-            self.pending_placeholder_reset = false;
-            self.reset_composer_placeholder(window, cx);
-        }
-        if let Some(draft) = self.pending_draft_sync.take() {
-            let content = draft.into_input_content();
-            self.composer
-                .update(cx, |c, cx| c.set_value(content, window, cx));
-            self.recompute_file_chip_disambiguation(cx);
-        }
+        self.apply_pending_composer_updates(window, cx);
         if let Some(inst) = self.pending_instructions_sync.take() {
             self.instructions_input
                 .update(cx, |c, cx| c.set_value(inst, window, cx));

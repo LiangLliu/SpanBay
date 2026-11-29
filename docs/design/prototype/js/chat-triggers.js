@@ -252,41 +252,162 @@ window.PD = window.PD || {};
     return out;
   }
 
-  // ── Trigger Boundary Parser (Approved Decision #1) ────────────────────────
+  // ── Trigger Boundary & Line-Range Parsers (Parity with GPUI composer_triggers.rs) ─
+  const OPEN_BRACKETS = "([{（【「";
+  const RIGHT_BOUNDARY_RE = /[\s)\]},;!?，。、；！？）】」]/;
+
   function isBoundaryChar(ch) {
-    return !ch || /\s/.test(ch) || ch === "(" || ch === "[" || ch === "{";
+    return !ch || /\s/.test(ch) || OPEN_BRACKETS.includes(ch);
+  }
+
+  function isRightBoundaryChar(ch) {
+    return !ch || RIGHT_BOUNDARY_RE.test(ch);
+  }
+
+  function findActiveQuotedAtStart(s) {
+    const atQ = s.lastIndexOf('@"');
+    if (atQ === -1) return -1;
+    const inside = s.slice(atQ + 2);
+    if (inside.includes("\n") || inside.includes("\r")) return -1;
+    const close = inside.indexOf('"');
+    if (close !== -1 && close + 1 !== inside.length) return -1;
+    return atQ;
+  }
+
+  function unescapeAtQuery(raw) {
+    const trimmed = String(raw ?? "").trim();
+    let unquoted = trimmed;
+    if (trimmed.startsWith('"')) {
+      unquoted = trimmed.length >= 2 && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed.slice(1);
+    }
+    return unquoted.replace(/\\ /g, " ");
+  }
+
+  function looksLikeFilePathForRange(prefix) {
+    if (!prefix || prefix.includes("://") || prefix.startsWith("[")) return false;
+    if (prefix.includes(".") && !prefix.includes("/") && prefix.split(".").every((seg) => /^\d+$/.test(seg))) {
+      return false;
+    }
+    if (prefix.includes("/")) return !prefix.startsWith("//") && !prefix.endsWith("/");
+    const dot = prefix.lastIndexOf(".");
+    if (dot <= 0) return false;
+    const stem = prefix.slice(0, dot);
+    const ext = prefix.slice(dot + 1);
+    if (!stem || !ext || ext.length > 10 || !/^[a-z0-9]+$/i.test(ext) || !/[a-z]/i.test(ext)) {
+      return false;
+    }
+    return !["com", "net", "org", "dev", "local", "internal", "localhost", "lan", "corp"].includes(ext.toLowerCase());
+  }
+
+  function parseAtQuery(rawQuery) {
+    const trimmed = unescapeAtQuery(rawQuery);
+    const colon = trimmed.lastIndexOf(":");
+    let base = trimmed;
+    let lineStart = null;
+    let lineEnd = null;
+    let rangeDisplay = "";
+    if (colon !== -1) {
+      const prefix = trimmed.slice(0, colon);
+      const suffix = trimmed.slice(colon + 1);
+      if (looksLikeFilePathForRange(prefix)) {
+        if (suffix === "" || /^[1-9]\d*-$/.test(suffix)) {
+          base = prefix;
+        } else if (/^\d+-\d+$/.test(suffix)) {
+          const [sRaw, eRaw] = suffix.split("-");
+          const s = Number(sRaw);
+          const e = Number(eRaw);
+          if (s >= 1 && e >= 1 && s <= e) {
+            base = prefix;
+            lineStart = s;
+            lineEnd = e;
+            rangeDisplay = s === e ? String(s) : `${s}-${e}`;
+          }
+        } else if (/^\d+$/.test(suffix)) {
+          const n = Number(suffix);
+          if (n >= 1) {
+            base = prefix;
+            lineStart = n;
+            lineEnd = n;
+            rangeDisplay = String(n);
+          }
+        }
+      }
+    }
+    const slash = base.lastIndexOf("/");
+    const dirPrefix = slash >= 0 ? base.slice(0, slash + 1) : "";
+    return { searchQuery: base, dirPrefix, lineStart, lineEnd, rangeDisplay };
   }
 
   /** Parse active `/` or `@` trigger directly before caret in a text string. */
-  function parseTriggerToken(textBeforeCaret, prevBoundary = false) {
+  function parseTriggerToken(textBeforeCaret, prevBoundary = false, textAfterCaret = "", allowEmptyBeforeSpace = false) {
+    if (typeof prevBoundary === "number") {
+      const full = String(textBeforeCaret ?? "");
+      const cursor = Math.max(0, Math.min(prevBoundary, full.length));
+      allowEmptyBeforeSpace = Boolean(textAfterCaret);
+      textAfterCaret = full.slice(cursor);
+      textBeforeCaret = full.slice(0, cursor);
+      prevBoundary = false;
+    }
     if (!textBeforeCaret) return null;
-    // Walk backward until whitespace or line break
-    let i = textBeforeCaret.length - 1;
-    while (i >= 0 && !/\s/.test(textBeforeCaret[i])) i--;
-    const wordStart = i + 1;
+    if (textAfterCaret && !isRightBoundaryChar(textAfterCaret[0])) return null;
+
+    let wordStart = 0;
+    const quoteStart = findActiveQuotedAtStart(textBeforeCaret);
+    if (quoteStart !== -1) {
+      wordStart = quoteStart;
+    } else {
+      let i = textBeforeCaret.length - 1;
+      while (i >= 0) {
+        if (/\s/.test(textBeforeCaret[i])) {
+          if (textBeforeCaret[i] === " " && i > 0 && textBeforeCaret[i - 1] === "\\") {
+            i -= 2;
+            continue;
+          }
+          wordStart = i + 1;
+          break;
+        }
+        i--;
+      }
+    }
     const word = textBeforeCaret.slice(wordStart);
     if (!word) return null;
 
-    // Also allow opening brackets right before trigger, e.g. `(@router` or `[/rev`
-    let trigOffset = 0;
-    while (trigOffset < word.length && (word[trigOffset] === "(" || word[trigOffset] === "[" || word[trigOffset] === "{")) {
-      trigOffset++;
+    let trigRel = 0;
+    while (trigRel < word.length && OPEN_BRACKETS.includes(word[trigRel])) {
+      trigRel++;
     }
-    const ch = word[trigOffset];
-    if (ch !== "/" && ch !== "@") return null;
+    let trigOffset = -1;
+    if (word[trigRel] === "/" || word[trigRel] === "@") {
+      trigOffset = trigRel;
+    } else {
+      for (let i = word.length - 1; i >= 0; i--) {
+        if (OPEN_BRACKETS.includes(word[i])) {
+          if (word[i + 1] === "/" || word[i + 1] === "@") trigOffset = i + 1;
+          break;
+        }
+      }
+    }
+    if (trigOffset === -1) return null;
 
+    const ch = word[trigOffset];
     const absStart = wordStart + trigOffset;
     const boundaryHint = prevBoundary === true ? " " : prevBoundary === false ? "" : String(prevBoundary || "");
     const prevChar = absStart > 0 ? textBeforeCaret[absStart - 1] : boundaryHint;
     if (!isBoundaryChar(prevChar)) return null;
 
     const query = word.slice(trigOffset + 1);
-    // Reject `/` containing another `/` (e.g. `/usr/bin` path)
-    if (ch === "/" && query.includes("/")) return null;
-    // Reject URLs (`http://`, `https://`)
+    if (!allowEmptyBeforeSpace && query === "" && textAfterCaret && /\s/.test(textAfterCaret[0])) {
+      return null;
+    }
+    if (ch === "/" && (query.includes("/") || /\s/.test(query))) return null;
+    if (ch === "@" && query.startsWith("@")) return null;
+
+    const isQuoted = word.slice(trigOffset).startsWith('@"');
+    if (!isQuoted && query.length > 0 && /[)\]}）】」,;!?，。、；！？]$/.test(query)) {
+      return null;
+    }
     if (/https?:$/i.test(textBeforeCaret.slice(0, absStart))) return null;
 
-    // Count prior occurrences of identical trigger+query to track Esc dismissal
     const fullTok = ch + query;
     let occurrence = 0;
     let pos = 0;
@@ -304,14 +425,13 @@ window.PD = window.PD || {};
     const tooltip = opts.tooltip;
     const onAction = opts.onAction || (() => {});
     const onBindDir = opts.onBindDir || (() => {});
-    const onSend = opts.onSend || (() => {});
 
     let dirBound = true;
     let activeTrigger = null; // { trigger, query, start, end, occurrence, node }
     let items = [];           // flat navigable rows
     let groups = [];          // rendered groups
-    let activeIdx = 0;        // -1 means no pre-highlight (weak match / no match)
-    let dismissed = null;     // { trigger, query, occurrence }
+    let activeIdx = 0;        // -1 means no pre-highlight (weak match / no match / loading)
+    let dismissed = null;     // { trigger, query, start, tokenText, occurrence, node }
     let loadingState = { active: false, shown: false, timer: null };
     let pinnedTooltipChip = null;
     let currentTipChip = null;
@@ -319,7 +439,23 @@ window.PD = window.PD || {};
     let catFilter = null;     // when drilling into a SpanBay category from empty `@`
     let presetMode = null;    // locked UI preset overrides for review states
     let composing = false;    // IME composition guard
+    let allowEmptySlashBeforeSpace = false;
+    let lastCaretRange = null;
 
+    const getSlashBtn = () => opts.slashBtn || document.getElementById("chat-skills-btn");
+    function syncSlashButtonState() {
+      const btn = getSlashBtn();
+      if (!btn) return;
+      const trig = presetMode?.trigger || activeTrigger?.trigger;
+      const isSlashOpen = !popup.hidden && trig === "/";
+      btn.classList.toggle("active", isSlashOpen);
+      btn.setAttribute("aria-pressed", String(isSlashOpen));
+    }
+    const boundSlashBtn = getSlashBtn();
+    if (boundSlashBtn && !boundSlashBtn.dataset.ctSlashBound) {
+      boundSlashBtn.dataset.ctSlashBound = "1";
+      boundSlashBtn.addEventListener("mousedown", (e) => { e.preventDefault(); });
+    }
     // ── Value / Placeholder Compatibility Bridge for app.js & chat-states.js ─
     const isBlockTag = (tag) => /^(DIV|P|LI|BLOCKQUOTE|H[1-6])$/.test(tag);
     function extractNodeText(node) {
@@ -411,24 +547,60 @@ window.PD = window.PD || {};
       return span;
     }
 
+    function createSvgIcon(iconFn, cls) {
+      const tmp = document.createElement("span");
+      tmp.innerHTML = iconFn(cls);
+      return tmp.firstElementChild;
+    }
+
     function renderChipInner(span, labelOverride) {
       const kind = span.dataset.ctChip;
       const range = span.dataset.ctRange ? `:${span.dataset.ctRange}` : "";
+      const nodes = [];
       if (kind === "skill") {
-        span.innerHTML = `${ICONS.skill("ct-chip-ico")}<span class="ct-chip-lbl">/${esc(span.dataset.ctName)}</span>`;
+        nodes.push(createSvgIcon(ICONS.skill, "ct-chip-ico"));
+        const lbl = document.createElement("span");
+        lbl.className = "ct-chip-lbl";
+        lbl.textContent = `/${span.dataset.ctName || ""}`;
+        nodes.push(lbl);
       } else if (kind === "request") {
         const m = (span.dataset.ctMethod || "GET").toUpperCase();
         const mCls = `m-${m.toLowerCase().replace(/[^a-z0-9-]/g, "")}`;
-        span.innerHTML = `<span class="${mCls} ct-chip-method">${esc(m)}</span><span class="ct-chip-lbl">${esc(span.dataset.ctName)}</span>`;
+        const mEl = document.createElement("span");
+        mEl.className = `${mCls} ct-chip-method`;
+        mEl.textContent = m;
+        const lbl = document.createElement("span");
+        lbl.className = "ct-chip-lbl";
+        lbl.textContent = span.dataset.ctName || "";
+        nodes.push(mEl, lbl);
       } else if (kind === "folder") {
-        span.innerHTML = `${ICONS.folder("ct-chip-ico")}<span class="ct-chip-lbl">${esc(labelOverride || span.dataset.ctPath)}</span>`;
+        nodes.push(createSvgIcon(ICONS.folder, "ct-chip-ico"));
+        const lbl = document.createElement("span");
+        lbl.className = "ct-chip-lbl";
+        lbl.textContent = labelOverride || span.dataset.ctPath || "";
+        nodes.push(lbl);
       } else if (kind === "file") {
-        const base = labelOverride || splitFilePath(span.dataset.ctPath).name;
-        span.innerHTML = `${ICONS.code("ct-chip-ico")}<span class="ct-chip-lbl">${esc(base)}${range ? `<span class="ct-chip-range">${esc(range)}</span>` : ""}</span>`;
+        const base = labelOverride || splitFilePath(span.dataset.ctPath || "").name;
+        nodes.push(createSvgIcon(ICONS.code, "ct-chip-ico"));
+        const lbl = document.createElement("span");
+        lbl.className = "ct-chip-lbl";
+        lbl.textContent = base;
+        if (range) {
+          const rEl = document.createElement("span");
+          rEl.className = "ct-chip-range";
+          rEl.textContent = range;
+          lbl.appendChild(rEl);
+        }
+        nodes.push(lbl);
       } else {
         const icoKey = kind === "env" ? "env" : ICONS[kind] ? kind : "request";
-        span.innerHTML = `${ICONS[icoKey]("ct-chip-ico")}<span class="ct-chip-lbl">${esc(labelOverride || span.dataset.ctName)}</span>`;
+        nodes.push(createSvgIcon(ICONS[icoKey], "ct-chip-ico"));
+        const lbl = document.createElement("span");
+        lbl.className = "ct-chip-lbl";
+        lbl.textContent = labelOverride || span.dataset.ctName || "";
+        nodes.push(lbl);
       }
+      span.replaceChildren(...nodes);
     }
 
     /** Recompute minimal disambiguating path labels only for distinct paths sharing a basename. */
@@ -464,10 +636,15 @@ window.PD = window.PD || {};
     }
 
     // ── Hover Tooltip (Decision #5 & #6: Payload Note ONLY in Tooltip) ───────
-    function buildTooltipHtml(chip) {
+    function setTooltipContent(chip) {
       const kind = chip.dataset.ctChip;
-      const path = chip.dataset.ctPath;
-      const range = chip.dataset.ctRange;
+      const path = chip.dataset.ctPath || "";
+      const range = chip.dataset.ctRange || "";
+      const pathDiv = document.createElement("div");
+      pathDiv.className = "ct-tip-path";
+      const metaDiv = document.createElement("div");
+      metaDiv.className = "ct-tip-meta";
+
       if (kind === "file") {
         const bytes = Number(chip.dataset.ctBytes || 0);
         const overLimit = bytes > 100 * 1024;
@@ -475,31 +652,45 @@ window.PD = window.PD || {};
         const payloadNote = overLimit
           ? bi("超过 100 KiB，发送时仅附路径", "Over 100 KiB — attaches path only")
           : bi("≤100 KiB，发送时附加文件内容", "≤100 KiB — attaches file content");
-        return `
-          <div class="ct-tip-path mono">${esc(path)}${range ? `:${esc(range)}` : ""}</div>
-          <div class="ct-tip-meta"><span>${esc(sizeStr)}</span><span class="ct-tip-sep">·</span><span class="${overLimit ? "text-warn" : "text-ok"}">${esc(payloadNote)}</span></div>`;
-      }
-      if (kind === "folder") {
-        return `
-          <div class="ct-tip-path mono">~/me/SpanBay/${esc(path)}</div>
-          <div class="ct-tip-meta">${esc(bi("项目文件夹 · 发送时附目录清单", "Project folder · attaches directory listing"))}</div>`;
-      }
-      if (kind === "skill") {
+        pathDiv.classList.add("mono");
+        pathDiv.textContent = `${path}${range ? `:${range}` : ""}`;
+        const sz = document.createElement("span");
+        sz.textContent = sizeStr;
+        const sep = document.createElement("span");
+        sep.className = "ct-tip-sep";
+        sep.textContent = "·";
+        const noteEl = document.createElement("span");
+        noteEl.className = overLimit ? "text-warn" : "text-ok";
+        noteEl.textContent = payloadNote;
+        metaDiv.append(sz, sep, noteEl);
+        tooltip.replaceChildren(pathDiv, metaDiv);
+      } else if (kind === "folder") {
+        pathDiv.classList.add("mono");
+        pathDiv.textContent = `~/me/SpanBay/${path}`;
+        metaDiv.textContent = bi("项目文件夹 · 发送时附目录清单", "Project folder · attaches directory listing");
+        tooltip.replaceChildren(pathDiv, metaDiv);
+      } else if (kind === "skill") {
         const desc = bi(chip.dataset.ctDescZh || "", chip.dataset.ctDescEn || "");
-        return `
-          <div class="ct-tip-path mono">/${esc(chip.dataset.ctName)}</div>
-          <div class="ct-tip-meta">${esc(desc || bi("技能 · 发送时展开 SKILL.md", "Skill · expands SKILL.md on send"))}</div>`;
-      }
-      if (kind === "request") {
+        pathDiv.classList.add("mono");
+        pathDiv.textContent = `/${chip.dataset.ctName || ""}`;
+        metaDiv.textContent = desc || bi("技能 · 发送时展开 SKILL.md", "Skill · expands SKILL.md on send");
+        tooltip.replaceChildren(pathDiv, metaDiv);
+      } else if (kind === "request") {
         const sec = bi(chip.dataset.ctSecZh || "", chip.dataset.ctSecEn || "");
-        return `
-          <div class="ct-tip-path mono">${esc(chip.dataset.ctMethod || "GET")} ${esc(chip.dataset.ctName)}</div>
-          <div class="ct-tip-meta">${esc(sec)}</div>`;
+        pathDiv.classList.add("mono");
+        pathDiv.textContent = `${chip.dataset.ctMethod || "GET"} ${chip.dataset.ctName || ""}`;
+        metaDiv.textContent = sec;
+        tooltip.replaceChildren(pathDiv, metaDiv);
+      } else {
+        const sec = bi(chip.dataset.ctSecZh || "", chip.dataset.ctSecEn || "");
+        pathDiv.textContent = chip.dataset.ctName || path;
+        if (sec) {
+          metaDiv.textContent = sec;
+          tooltip.replaceChildren(pathDiv, metaDiv);
+        } else {
+          tooltip.replaceChildren(pathDiv);
+        }
       }
-      const sec = bi(chip.dataset.ctSecZh || "", chip.dataset.ctSecEn || "");
-      return `
-        <div class="ct-tip-path">${esc(chip.dataset.ctName || path)}</div>
-        ${sec ? `<div class="ct-tip-meta">${esc(sec)}</div>` : ""}`;
     }
 
     function showTooltipFor(chip) {
@@ -511,7 +702,7 @@ window.PD = window.PD || {};
       }
       if (currentTipChip !== chip || tooltip.hidden) {
         currentTipChip = chip;
-        tooltip.innerHTML = buildTooltipHtml(chip);
+        setTooltipContent(chip);
         tooltip.hidden = false;
       }
       const card = editor.closest(".composer-card");
@@ -582,26 +773,24 @@ window.PD = window.PD || {};
         }
       });
 
-      actRows.sort((a, b) => b.score - a.score);
-      skillRows.sort((a, b) => b.score - a.score);
+      actRows.sort((a, b) => (b.strong ? 1 : 0) - (a.strong ? 1 : 0) || b.score - a.score);
+      skillRows.sort((a, b) => (b.strong ? 1 : 0) - (a.strong ? 1 : 0) || b.score - a.score);
 
       const out = [];
-      if (actRows.length) out.push({ id: "actions", label: bi("动作", "Actions"), bestScore: actRows[0].score, rows: actRows });
-      if (skillRows.length) out.push({ id: "skills", label: bi("技能", "Skills"), bestScore: skillRows[0].score, rows: skillRows });
+      if (actRows.length) out.push({ id: "actions", label: bi("动作", "Actions"), hasStrong: actRows.some((r) => r.strong), bestScore: actRows[0].score, rows: actRows });
+      if (skillRows.length) out.push({ id: "skills", label: bi("技能", "Skills"), hasStrong: skillRows.some((r) => r.strong), bestScore: skillRows[0].score, rows: skillRows });
 
-      // Empty query: fixed order (Actions then Skills). With query: group with best match first.
+      // Empty query: fixed order (Actions then Skills). With query: strong group with best match first.
       if (q && out.length > 1) {
-        out.sort((a, b) => b.bestScore - a.bestScore);
+        out.sort((a, b) => (b.hasStrong ? 1 : 0) - (a.hasStrong ? 1 : 0) || b.bestScore - a.bestScore);
       }
       return out;
     }
 
     function buildAtGroups(rawQuery) {
-      // Separate optional line range suffix `:10-20`
-      const rangeMatch = rawQuery.match(/^(.*?):(\d+(?:-\d+)?)$/);
-      const query = rangeMatch ? rangeMatch[1] : rawQuery;
-      const lineRange = rangeMatch ? rangeMatch[2] : "";
-      const q = query.trim();
+      const parsed = parseAtQuery(rawQuery);
+      const q = parsed.searchQuery.trim();
+      const lineRange = parsed.rangeDisplay;
       // Category drill-in (selected a SpanBay category from empty `@`)
       if (catFilter) {
         const grp = OBJECT_GROUPS.find((g) => g.id === catFilter);
@@ -648,9 +837,9 @@ window.PD = window.PD || {};
               score: m.score + (e.kind === "folder" ? 5 : 0), strong: m.strong, data: e,
             });
           });
-          rows.sort((a, b) => b.score - a.score);
+          rows.sort((a, b) => (b.strong ? 1 : 0) - (a.strong ? 1 : 0) || b.score - a.score);
           return rows.length
-            ? [{ id: "folder-children", label: `${bi("目录内容", "Inside")} ${dirPrefix}`, bestScore: rows[0].score, rows }]
+            ? [{ id: "folder-children", label: `${bi("目录内容", "Inside")} ${dirPrefix}`, hasStrong: rows.some((r) => r.strong), bestScore: rows[0].score, rows }]
             : [];
         }
       }
@@ -720,21 +909,29 @@ window.PD = window.PD || {};
             score: best.score, strong: best.strong, data: e,
           });
         });
-        fileRows.sort((a, b) => b.score - a.score);
+        fileRows.sort((a, b) => (b.strong ? 1 : 0) - (a.strong ? 1 : 0) || b.score - a.score);
         if (fileRows.length) {
-          out.push({ id: "files", label: bi("文件与文件夹", "Files and folders"), bestScore: fileRows[0].score, rows: fileRows });
+          out.push({ id: "files", label: bi("文件与文件夹", "Files and folders"), hasStrong: fileRows.some((r) => r.strong), bestScore: fileRows[0].score, rows: fileRows });
         }
       }
 
       OBJECT_GROUPS.forEach((g) => {
+        const detailStrong = g.id === "requests" || g.id === "history";
         const rows = [];
         g.items.forEach((it) => {
           const name = it.name || bi(it.nameZh, it.nameEn);
           const sec = bi(it.secZh, it.secEn);
           const mName = fuzzyMatch(name, q);
-          const mAll = fuzzyMatch(`${it.method || ""} ${name} ${sec}`, q);
-          if (!mName && !mAll) return;
-          const best = mName ? { score: mName.score + 10, strong: mName.strong } : { score: mAll.score - 12, strong: false };
+          const mMethod = it.method ? fuzzyMatch(`${it.method} ${name}`, q) : null;
+          const mSec = sec ? fuzzyMatch(sec, q) : null;
+          const cands = [
+            mName ? { score: mName.score + 10, strong: mName.strong } : null,
+            mMethod ? { score: mMethod.score + 8, strong: mMethod.strong } : null,
+            mSec ? { score: mSec.score - 12, strong: detailStrong && mSec.strong } : null,
+          ].filter(Boolean);
+          if (!cands.length) return;
+          cands.sort((a, b) => (b.strong ? 1 : 0) - (a.strong ? 1 : 0) || b.score - a.score);
+          const best = cands[0];
           if (best.score < 32) return;
           rows.push({
             type: "object", objKind: g.id === "requests" ? "request" : g.id === "environments" ? "env" : g.id.replace(/s$/, ""),
@@ -743,11 +940,13 @@ window.PD = window.PD || {};
             sec, badge: bi(g.badgeZh, g.badgeEn), score: best.score, strong: best.strong, data: it,
           });
         });
-        rows.sort((a, b) => b.score - a.score);
-        if (rows.length) out.push({ id: g.id, label: bi(g.zh, g.en), bestScore: rows[0].score, rows });
+        rows.sort((a, b) => (b.strong ? 1 : 0) - (a.strong ? 1 : 0) || b.score - a.score);
+        if (rows.length) {
+          out.push({ id: g.id, label: bi(g.zh, g.en), hasStrong: rows.some((r) => r.strong), bestScore: rows[0].score, rows });
+        }
       });
 
-      out.sort((a, b) => b.bestScore - a.bestScore);
+      out.sort((a, b) => (b.hasStrong ? 1 : 0) - (a.hasStrong ? 1 : 0) || b.bestScore - a.bestScore);
       return out;
     }
 
@@ -766,8 +965,8 @@ window.PD = window.PD || {};
       const showNoDirBanner = trig === "@" && !dirBound;
       const isLoadingShown = presetMode?.loading || loadingState.shown;
       const activeCat = trig === "@" && catFilter ? OBJECT_GROUPS.find((g) => g.id === catFilter) : null;
-      const dirSlash = trig === "@" && dirBound && !activeCat ? query.lastIndexOf("/") : -1;
-      const dirPrefix = dirSlash >= 0 ? query.slice(0, dirSlash + 1) : "";
+      const parsedAt = trig === "@" ? parseAtQuery(query) : null;
+      const dirPrefix = trig === "@" && dirBound && !activeCat ? (parsedAt?.dirPrefix || "") : "";
       const inFolderDrill = Boolean(dirPrefix) && (
         WORKSPACE_ENTRIES.some((e) => e.kind === "folder" && e.path === dirPrefix) ||
         groups.some((g) => g.id === "folder-children")
@@ -854,6 +1053,7 @@ window.PD = window.PD || {};
           ${weakNote}
         </div>`;
       popup.hidden = false;
+      syncSlashButtonState();
 
       // Ensure highlighted row is visible inside scroll viewport
       const activeRow = popup.querySelector(".ct-row.active");
@@ -866,26 +1066,33 @@ window.PD = window.PD || {};
         groups = nextGroups;
       }
       const flat = groups.flatMap((g) => g.rows);
-      if (!flat.length) {
-        activeIdx = -1;
-      } else if (forceWeak || (trig === "/" && query.trim() && !flat.some((r) => r.strong))) {
+      if (!flat.length || forceWeak) {
         activeIdx = -1;
       } else {
-        activeIdx = 0;
+        activeIdx = flat.findIndex((r) => r.strong);
       }
       renderPopup();
     }
 
     function closePopup(recordDismiss = false) {
       if (recordDismiss && activeTrigger) {
-        dismissed = { trigger: activeTrigger.trigger, query: activeTrigger.query, occurrence: activeTrigger.occurrence };
+        dismissed = {
+          trigger: activeTrigger.trigger,
+          query: activeTrigger.query,
+          start: activeTrigger.start,
+          tokenText: `${activeTrigger.trigger}${activeTrigger.query}`,
+          occurrence: activeTrigger.occurrence,
+          node: activeTrigger.node,
+        };
       }
       clearTimeout(loadingState.timer);
       loadingState = { active: false, shown: false, timer: null };
       activeTrigger = null;
       catFilter = null;
       presetMode = null;
+      allowEmptySlashBeforeSpace = false;
       popup.hidden = true;
+      syncSlashButtonState();
       if (pinnedTooltipChip && editor.contains(pinnedTooltipChip)) {
         requestAnimationFrame(() => { if (popup.hidden) showTooltipFor(pinnedTooltipChip); });
       }
@@ -909,20 +1116,25 @@ window.PD = window.PD || {};
       if (!editor.contains(range.startContainer)) return null;
       if (range.startContainer.nodeType === Node.TEXT_NODE) {
         const node = range.startContainer;
+        const textAfterOwn = node.textContent.slice(range.startOffset);
+        const textAfterSib = !textAfterOwn && node.nextSibling?.nodeType === Node.TEXT_NODE ? node.nextSibling.textContent : "";
         return {
           node,
           offset: range.startOffset,
           textBefore: node.textContent.slice(0, range.startOffset),
+          textAfter: textAfterOwn || textAfterSib,
           prevBoundary: prevBoundaryForTextNode(node),
         };
       }
       if (range.startContainer === editor && range.startOffset > 0) {
         const prev = editor.childNodes[range.startOffset - 1];
         if (prev?.nodeType === Node.TEXT_NODE) {
+          const next = editor.childNodes[range.startOffset] || null;
           return {
             node: prev,
             offset: prev.textContent.length,
             textBefore: prev.textContent,
+            textAfter: next?.nodeType === Node.TEXT_NODE ? next.textContent : "",
             prevBoundary: prevBoundaryForTextNode(prev),
           };
         }
@@ -1059,33 +1271,66 @@ window.PD = window.PD || {};
       editor.focus();
     }
 
+    function isDismissedStillPresent(d) {
+      if (!d || !d.node || !editor.contains(d.node)) return false;
+      const text = d.node.textContent || "";
+      if (d.start < 0 || d.start > text.length) return false;
+      const rest = text.slice(d.start);
+      if (!rest.startsWith(d.tokenText)) return false;
+      const afterCh = rest[d.tokenText.length] || "";
+      return isRightBoundaryChar(afterCh);
+    }
+
+    function saveCaretIfInside() {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount) return;
+      const r = sel.getRangeAt(0);
+      if (editor.contains(r.startContainer)) {
+        lastCaretRange = r.cloneRange();
+      }
+    }
+
     function detectFromEditor() {
       presetMode = null;
       recomputeDisambiguation();
       syncEmptyAttr();
+      saveCaretIfInside();
+      if (dismissed && !isDismissedStillPresent(dismissed)) {
+        dismissed = null;
+      }
       const ctx = getCaretContext();
       if (!ctx) {
+        allowEmptySlashBeforeSpace = false;
         if (!popup.hidden) closePopup(false);
         return;
       }
-      const tok = parseTriggerToken(ctx.textBefore, ctx.prevBoundary);
+      const tok = parseTriggerToken(ctx.textBefore, ctx.prevBoundary, ctx.textAfter, allowEmptySlashBeforeSpace);
       if (!tok) {
-        dismissed = null;
+        allowEmptySlashBeforeSpace = false;
         if (!popup.hidden) closePopup(false);
         return;
       }
-      if (dismissed && dismissed.trigger === tok.trigger && dismissed.query === tok.query && dismissed.occurrence === tok.occurrence) {
+      if (tok.trigger !== "/" || tok.query !== "") {
+        allowEmptySlashBeforeSpace = false;
+      }
+      if (
+        dismissed &&
+        dismissed.trigger === tok.trigger &&
+        dismissed.query === tok.query &&
+        dismissed.occurrence === tok.occurrence &&
+        dismissed.start === tok.start &&
+        dismissed.node === ctx.node
+      ) {
+        if (!popup.hidden) closePopup(false);
         return;
       }
-      // Token edited -> clear prior Esc dismissal
-      if (dismissed && (dismissed.trigger !== tok.trigger || dismissed.query !== tok.query || dismissed.occurrence !== tok.occurrence)) {
-        dismissed = null;
-      }
+      dismissed = null;
       activeTrigger = { ...tok, node: ctx.node };
       updateFromQuery(tok.trigger, tok.query, {});
     }
 
     function syncCaretInOpenPopup() {
+      saveCaretIfInside();
       if (popup.hidden || composing) return;
       if (document.activeElement !== editor) return;
       const ctx = getCaretContext();
@@ -1093,9 +1338,8 @@ window.PD = window.PD || {};
         closePopup(false);
         return;
       }
-      const tok = parseTriggerToken(ctx.textBefore, ctx.prevBoundary);
+      const tok = parseTriggerToken(ctx.textBefore, ctx.prevBoundary, ctx.textAfter, allowEmptySlashBeforeSpace);
       if (!tok) {
-        dismissed = null;
         closePopup(false);
         return;
       }
@@ -1129,9 +1373,10 @@ window.PD = window.PD || {};
     });
     editor.addEventListener("click", () => {
       if (composing) return;
+      saveCaretIfInside();
       if (presetMode) {
         const ctx = getCaretContext();
-        const tok = ctx ? parseTriggerToken(ctx.textBefore, ctx.prevBoundary) : null;
+        const tok = ctx ? parseTriggerToken(ctx.textBefore, ctx.prevBoundary, ctx.textAfter, allowEmptySlashBeforeSpace) : null;
         if (!tok) { closePopup(false); return; }
         if (tok.trigger === presetMode.trigger && tok.query === presetMode.query) return;
       }
@@ -1142,6 +1387,7 @@ window.PD = window.PD || {};
       if (!popup.hidden && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
       if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(e.key)) {
         if (!popup.hidden) syncCaretInOpenPopup();
+        else saveCaretIfInside();
       }
     });
     document.addEventListener("selectionchange", syncCaretInOpenPopup);
@@ -1212,7 +1458,7 @@ window.PD = window.PD || {};
       // Backspace on empty sub-query inside SpanBay category drill-in returns to top level
       if (e.key === "Backspace" && plain && !popup.hidden && catFilter) {
         const ctx = getCaretContext();
-        const tok = ctx ? parseTriggerToken(ctx.textBefore, ctx.prevBoundary) : null;
+        const tok = ctx ? parseTriggerToken(ctx.textBefore, ctx.prevBoundary, ctx.textAfter, allowEmptySlashBeforeSpace) : null;
         if (tok && tok.trigger === "@" && tok.query === "") {
           e.preventDefault();
           catFilter = null;
@@ -1290,10 +1536,8 @@ window.PD = window.PD || {};
             applySelection(activeIdx, false);
             return;
           }
-          // Weak/no match -> close popup and let Enter send text as-is
+          // Weak/no match -> close popup and let Enter fall through to normal submit routing
           closePopup(false);
-          e.preventDefault();
-          onSend(getPlainText());
           return;
         }
       }
@@ -1384,30 +1628,118 @@ window.PD = window.PD || {};
     });
     // ── Public API for chat-states.js Review States & Footer "/" Button ──────
     function insertSlashFromButton() {
+      const activeKind = presetMode?.trigger || activeTrigger?.trigger;
+      if (!popup.hidden && activeKind === "/") {
+        editor.focus();
+        if (lastCaretRange && editor.contains(lastCaretRange.startContainer)) {
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(lastCaretRange);
+        }
+        return;
+      }
       presetMode = null;
       dismissed = null;
       editor.focus();
-      const raw = getPlainText();
-      if (!editor.querySelector(".ct-chip") && raw.length === 0 && editor.firstChild) {
-        editor.innerHTML = "";
-      }
-      const prefix = raw.length > 0 && !/\s$/.test(raw) ? " /" : "/";
-      const last = editor.lastChild;
-      let tNode;
-      let start;
-      if (last && last.nodeType === Node.TEXT_NODE) {
-        start = last.textContent.length + prefix.length - 1;
-        last.textContent += prefix;
-        tNode = last;
+
+      const sel = window.getSelection();
+      let range = null;
+      if (sel && sel.rangeCount && editor.contains(sel.getRangeAt(0).startContainer)) {
+        range = sel.getRangeAt(0);
+      } else if (lastCaretRange && editor.contains(lastCaretRange.startContainer)) {
+        range = lastCaretRange.cloneRange();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
       } else {
-        tNode = document.createTextNode(prefix);
-        editor.appendChild(tNode);
-        start = prefix.length - 1;
+        range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
       }
-      placeCaretAfter(tNode);
+
+      if (!range.collapsed) {
+        range.deleteContents();
+      }
+
+      const existingCtx = getCaretContext();
+      if (existingCtx) {
+        const existingTok = parseTriggerToken(existingCtx.textBefore, existingCtx.prevBoundary, existingCtx.textAfter, true);
+        if (existingTok && existingTok.trigger === "/" && existingTok.query === "") {
+          allowEmptySlashBeforeSpace = true;
+          detectFromEditor();
+          return;
+        }
+      }
+
+      if (!editor.querySelector(".ct-chip") && getPlainText().length === 0 && editor.firstChild) {
+        editor.replaceChildren();
+        range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+
+      let tNode;
+      let caretOff;
+      if (range.startContainer.nodeType === Node.TEXT_NODE) {
+        tNode = range.startContainer;
+        const off = range.startOffset;
+        const before = tNode.textContent.slice(0, off);
+        const after = tNode.textContent.slice(off);
+        const prevCh = before.length > 0 ? before[before.length - 1] : prevBoundaryForTextNode(tNode);
+        const precededByChip = before.length === 0 && prevCh === " " && (() => {
+          let p = tNode.previousSibling;
+          while (p && p.nodeType === Node.TEXT_NODE && p.textContent === "") p = p.previousSibling;
+          return Boolean(p?.classList?.contains("ct-chip"));
+        })();
+        const needsSpace = before.length > 0
+          ? !isBoundaryChar(prevCh)
+          : (prevCh !== "" && !precededByChip && !isBoundaryChar(prevCh));
+        const nextCh = after.length > 0 ? after[0] : (tNode.nextSibling?.nodeType === Node.TEXT_NODE ? tNode.nextSibling.textContent[0] || "" : "");
+        const needsTrail = nextCh !== "" && !isRightBoundaryChar(nextCh);
+        const ins = needsSpace ? " /" : "/";
+        const trail = needsTrail ? " " : "";
+        tNode.textContent = before + ins + trail + after;
+        caretOff = before.length + ins.length;
+      } else {
+        const container = range.startContainer;
+        const idx = range.startOffset;
+        const prev = idx > 0 ? container.childNodes[idx - 1] : null;
+        const next = container.childNodes[idx] || null;
+        const prevIsChip = Boolean(prev?.classList?.contains?.("ct-chip"));
+        const prevText = prev?.nodeType === Node.TEXT_NODE ? prev.textContent : "";
+        const nextText = next?.nodeType === Node.TEXT_NODE ? next.textContent : "";
+        const prevCh = prevText ? prevText[prevText.length - 1] : "";
+        const needsSpace = prevText.length > 0 && !isBoundaryChar(prevCh) && !prevIsChip;
+        const nextCh = nextText ? nextText[0] : "";
+        const needsTrail = nextCh !== "" && !isRightBoundaryChar(nextCh);
+        const ins = needsSpace ? " /" : "/";
+        const trail = needsTrail ? " " : "";
+        if (prev?.nodeType === Node.TEXT_NODE) {
+          const baseLen = prev.textContent.length;
+          prev.textContent = prev.textContent + ins + trail;
+          tNode = prev;
+          caretOff = baseLen + ins.length;
+        } else {
+          tNode = document.createTextNode(ins + trail);
+          if (next) container.insertBefore(tNode, next);
+          else container.appendChild(tNode);
+          caretOff = ins.length;
+        }
+      }
+
+      const nextRange = document.createRange();
+      nextRange.setStart(tNode, caretOff);
+      nextRange.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(nextRange);
+      lastCaretRange = nextRange.cloneRange();
+
+      allowEmptySlashBeforeSpace = true;
       syncEmptyAttr();
-      activeTrigger = { trigger: "/", query: "", start, end: start + 1, occurrence: 0, node: tNode };
-      updateFromQuery("/", "", {});
+      detectFromEditor();
     }
 
     function openPreset(cfg) {
@@ -1434,9 +1766,13 @@ window.PD = window.PD || {};
       presetMode = { trigger: cfg.trigger, query: cfg.query || "", loading: Boolean(cfg.loading) };
 
       if (cfg.loading) {
-        // Seed old results (`@rou`) while typing `@failover` >200ms loading (anti-flicker!)
-        groups = buildAtGroups(cfg.oldQuery || "rou");
-        activeIdx = groups.length ? 0 : -1;
+        // Seed stale results (`@rou`) while typing `@failover` >200ms loading — never pre-highlight!
+        groups = buildAtGroups(cfg.oldQuery || "rou").map((g) => ({
+          ...g,
+          hasStrong: false,
+          rows: g.rows.map((r) => ({ ...r, strong: false, stale: true })),
+        }));
+        activeIdx = -1;
         renderPopup();
       } else {
         updateFromQuery(cfg.trigger, cfg.query || "", { forceWeak: Boolean(cfg.weak) });
@@ -1489,10 +1825,12 @@ window.PD = window.PD || {};
       closePopup,
       setDirBound: (b) => { dirBound = Boolean(b); },
       isOpen: () => !popup.hidden,
+      hasSelection: () => !popup.hidden && activeIdx >= 0 && Boolean(items[activeIdx]),
       isComposing: () => composing,
       parseTriggerToken,
+      parseAtQuery,
     };
   }
 
-  window.PD.ChatTriggers = { createController, parseTriggerToken, elideMiddleDir, fuzzyMatch };
+  window.PD.ChatTriggers = { createController, parseTriggerToken, parseAtQuery, elideMiddleDir, fuzzyMatch };
 })();

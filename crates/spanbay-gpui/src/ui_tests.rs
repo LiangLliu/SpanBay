@@ -6013,7 +6013,7 @@ mod gpui_integration {
                 "action execution must remove typed `/density`"
             );
             assert!(
-                !v.submitting && v.pending_user_text.is_none(),
+                !v.is_submitting() && v.pending_user_text.is_none(),
                 "Enter while popup is open must NOT send a chat message"
             );
         });
@@ -6093,7 +6093,7 @@ mod gpui_integration {
                 "selecting file chip must close popup"
             );
             assert!(
-                !view.read(cx).submitting && view.read(cx).pending_user_text.is_none(),
+                !view.read(cx).is_submitting() && view.read(cx).pending_user_text.is_none(),
                 "Enter selecting file chip must NOT send"
             );
             assert_eq!(view.read(cx).composer.read(cx).tokens().len(), 1);
@@ -6441,21 +6441,85 @@ mod gpui_integration {
             q.id
         });
 
-        // Cold-cache edit backfill (simulates restart): rebuilds chip directly from structured
-        // `contexts` without fragile text-matching, hydrates display label off-thread, and saves losslessly.
+        // Cold-cache edit backfill (simulates restart): repeated twice without edits, saved text
+        // must remain byte-for-byte identical to the original user text with zero synthetic prefix.
+        for round in 1..=2 {
+            visual.update(|window, cx| {
+                view.update(cx, |v, cx| {
+                    v.triggers.chip_meta_cache.clear();
+                    v.triggers.object_cache = None;
+                    v.begin_edit_queued_turn(q_id.clone(), window, cx);
+                });
+                let raw_val = view.read(cx).composer.read(cx).value().to_string();
+                assert!(
+                    !raw_val.contains("req-refu"),
+                    "round {round}: cold-cache edit must not inject synthetic placeholder text: {raw_val:?}"
+                );
+                let tokens = view.read(cx).composer.read(cx).tokens().to_vec();
+                assert_eq!(tokens.len(), 1);
+                let meta = ComposerChipMeta::from_token_id(tokens[0].token().id())
+                    .expect("valid request chip meta");
+                assert_eq!(meta.to_context_ref(), Some(expected_ref.clone()));
+            });
+            // Off-thread backfill upgrades the cold-cache chip label to the real request name.
+            assert!(
+                wait_for(visual, &|cx| {
+                    view.read(cx)
+                        .composer
+                        .read(cx)
+                        .tokens()
+                        .first()
+                        .is_some_and(|t| t.token().label().as_str() == "/refunds")
+                }),
+                "round {round}: cold-cache edit must hydrate request display label off-thread"
+            );
+            visual.update(|window, cx| {
+                window.refresh();
+                assert_eq!(
+                    view.read(cx).composer.read(cx).value().as_str(),
+                    "@POST /refunds recheck 429",
+                    "round {round}: hydrated cold-cache buffer must match original user text"
+                );
+                view.update(cx, |v, cx| v.save_edited_queued_turn(window, cx));
+            });
+            assert!(
+                wait_for(visual, &|cx| view.read(cx).editing_queue_id.is_none()),
+                "round {round}: saving unchanged cold-edited queued turn must succeed"
+            );
+            visual.update(|_, cx| {
+                let q = &view.read(cx).thread.queued_turns[0];
+                let saved_text: String = q
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        spanbay_desktop::core::model::hub::HubPart::Text { text, .. } => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert_eq!(
+                    saved_text, "@POST /refunds recheck 429",
+                    "round {round}: saved text must equal original user text exactly"
+                );
+                let decoded: Vec<ContextRef> = q
+                    .contexts
+                    .iter()
+                    .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                    .collect();
+                assert_eq!(decoded, vec![expected_ref.clone()]);
+            });
+        }
+
+        // Cold-cache edit with an explicit append (`" now"`): saves exact edited text + ContextRef.
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
                 v.triggers.chip_meta_cache.clear();
                 v.triggers.object_cache = None;
                 v.begin_edit_queued_turn(q_id.clone(), window, cx);
             });
-            let tokens = view.read(cx).composer.read(cx).tokens().to_vec();
-            assert_eq!(tokens.len(), 1);
-            let meta = ComposerChipMeta::from_token_id(tokens[0].token().id())
-                .expect("valid request chip meta");
-            assert_eq!(meta.to_context_ref(), Some(expected_ref.clone()));
         });
-        // Off-thread backfill upgrades the cold-cache chip label to the real request name.
         assert!(
             wait_for(visual, &|cx| {
                 view.read(cx)
@@ -6465,10 +6529,10 @@ mod gpui_integration {
                     .first()
                     .is_some_and(|t| t.token().label().as_str() == "/refunds")
             }),
-            "cold-cache edit must hydrate request display label off-thread"
+            "cold-cache edit must hydrate before appending"
         );
         visual.update(|window, cx| {
-            // Save edited queued turn and confirm ContextRef::Request persists back to SQLite.
+            window.refresh();
             view.update(cx, |v, cx| {
                 v.composer.update(cx, |c, cx| c.insert(" now", window, cx));
                 v.save_edited_queued_turn(window, cx);
@@ -6482,12 +6546,12 @@ mod gpui_integration {
                             matches!(
                                 p,
                                 spanbay_desktop::core::model::hub::HubPart::Text { text, .. }
-                                    if text.contains("recheck 429")
+                                    if text == "@POST /refunds recheck 429 now"
                             )
                         })
                     })
             }),
-            "edited queued turn must save"
+            "edited queued turn must save exact text without synthetic placeholder"
         );
         visual.update(|_, cx| {
             let q = &view.read(cx).thread.queued_turns[0];
@@ -7066,7 +7130,7 @@ mod gpui_integration {
         visual.update(|window, cx| {
             window.refresh();
             assert!(
-                !chat.read(cx).submitting && chat.read(cx).pending_user_text.is_none(),
+                !chat.read(cx).is_submitting() && chat.read(cx).pending_user_text.is_none(),
                 "Enter during IME composition must NOT send"
             );
             // Re-enter IME composition to test clicking a popup row and pressing Escape while composing.
@@ -7240,6 +7304,616 @@ mod gpui_integration {
         });
 
         let _ = std::fs::remove_dir_all(&folder);
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_session_switch_during_pending_submit_and_approve_plan_preserves_draft_and_chips(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::ui::{InlineToken, InputContent};
+        use crate::views::chat::ChatView;
+        use spanbay_desktop::core::agent::model::AgentSessionInput;
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::state::ComposerChipMeta;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let sess_a = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Session A".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create sess_a");
+        let sess_b = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Session B".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create sess_b");
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+
+        // Open Session A.
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| v.open_session(sess_a.id.clone(), cx));
+        });
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == sess_a.id)
+        }));
+
+        let make_chip_content = |suffix: &str| {
+            let meta = ComposerChipMeta::File {
+                path: "src/lib.rs".into(),
+                line_start: None,
+                line_end: None,
+                bytes: Some(42),
+            };
+            let tok =
+                InlineToken::new(meta.to_token_id(), meta.raw_text()).with_label(meta.base_label());
+            InputContent::new(format!("@src/lib.rs {suffix}"))
+                .with_token(0..11, tok)
+                .expect("valid chip")
+        };
+
+        // 1. Submit on Session A (will fail because no provider/model is configured), immediately
+        //    switch to Session B before async dispatch completes.
+        visual.update(|window, cx| {
+            let content = make_chip_content("check timeout");
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value(content, window, cx));
+                v.send_message(window, cx);
+                assert!(v.submitting_sessions.contains(&sess_a.id));
+                v.open_session(sess_b.id.clone(), cx);
+            });
+            let v = view.read(cx);
+            assert_eq!(v.thread.session_id, sess_b.id);
+            assert!(
+                !v.is_submitting() && !v.is_run_active(),
+                "switching to Session B while A is submitting must NOT lock B into running state"
+            );
+        });
+        // Let Session B load and type a draft into Session B.
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == sess_b.id)
+        }));
+        visual.update(|window, cx| {
+            window.refresh();
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value("draft for B", window, cx));
+            });
+        });
+        // Wait for Session A's failed dispatch_run callback to clear submitting and save A's draft.
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                !v.submitting_sessions.contains(&sess_a.id) && v.drafts.get(&sess_a.id).is_some()
+            }),
+            "failed background dispatch_run must clear submitting for A and write A's draft backup"
+        );
+        visual.update(|window, cx| {
+            window.refresh();
+            let v = view.read(cx);
+            assert!(!v.is_submitting() && !v.is_run_active());
+            assert_eq!(
+                v.composer.read(cx).value().as_str(),
+                "draft for B",
+                "Session B composer must NOT be overwritten by Session A's failed submit"
+            );
+            assert_eq!(v.drafts.get(&sess_a.id), Some("@src/lib.rs check timeout"));
+            assert_eq!(v.drafts.get_tokens(&sess_a.id).len(), 1);
+        });
+
+        // Switch back to Session A -> draft + inline chip are restored verbatim.
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| v.open_session(sess_a.id.clone(), cx));
+        });
+        assert!(wait_for(visual, &|cx| {
+            view.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == sess_a.id)
+        }));
+        visual.update(|window, cx| {
+            window.refresh();
+            let v = view.read(cx);
+            assert_eq!(
+                v.composer.read(cx).value().as_str(),
+                "@src/lib.rs check timeout"
+            );
+            assert_eq!(v.composer.read(cx).tokens().len(), 1);
+        });
+
+        // 2. approve_plan failure restores composer text AND inline chips via ComposerSubmitBackup.
+        visual.update(|window, cx| {
+            let content = make_chip_content("approve note");
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value(content, window, cx));
+                v.status_msg = None;
+                v.approve_plan(None, window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| view.read(cx).status_msg.is_some()),
+            "approve_plan without an open plan gate must fail and trigger rollback"
+        );
+        visual.update(|window, cx| {
+            window.refresh();
+            let v = view.read(cx);
+            assert_eq!(
+                v.composer.read(cx).value().as_str(),
+                "@src/lib.rs approve note"
+            );
+            assert_eq!(
+                v.composer.read(cx).tokens().len(),
+                1,
+                "approve_plan rollback must preserve inline chips"
+            );
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_file_chip_disambiguation_caches_by_chip_ids_at_50_chips(cx: &mut TestAppContext) {
+        use crate::ui::{InlineToken, InputContent};
+        use crate::views::chat::ChatView;
+        use spanbay_desktop::state::{ComposerChipMeta, disambiguate_file_labels};
+        use std::time::Instant;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        visual.run_until_parked();
+
+        // Build a ~4 KiB buffer with 50 file chips (10 colliding `mod.rs` + 40 unique files).
+        let mut text = String::new();
+        let mut spans = Vec::new();
+        for i in 0..50usize {
+            let path = if i < 10 {
+                format!("crates/pkg{i}/src/mod.rs")
+            } else {
+                format!("crates/core/src/module_{i:02}.rs")
+            };
+            let meta = ComposerChipMeta::File {
+                path,
+                line_start: None,
+                line_end: None,
+                bytes: Some(256),
+            };
+            let start = text.len();
+            let raw = meta.raw_text();
+            text.push_str(&raw);
+            let end = text.len();
+            text.push_str(" note ");
+            spans.push((start..end, meta));
+        }
+        text.push_str(&"x".repeat(2048));
+
+        visual.update(|window, cx| {
+            let mut content = InputContent::new(text.clone());
+            for (range, meta) in &spans {
+                let tok = InlineToken::new(meta.to_token_id(), meta.raw_text())
+                    .with_label(meta.base_label());
+                content = content.with_token(range.clone(), tok).expect("valid token");
+            }
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value(content, window, cx));
+                v.recompute_file_chip_disambiguation(cx);
+            });
+            let toks = view.read(cx).composer.read(cx).tokens().to_vec();
+            assert_eq!(toks.len(), 50);
+            assert_eq!(toks[0].token().label().as_str(), "pkg0/src/mod.rs");
+            assert_eq!(toks[10].token().label().as_str(), "module_10.rs");
+
+            // Same-session A/B micro-timing (5 alternating rounds x 40 keystrokes = 200 calls each):
+            // "before" simulates the old uncached O(T*N) with_token loop; "after" calls cached recompute.
+            let mut before_ns = 0u128;
+            let mut after_ns = 0u128;
+            for round in 0..5usize {
+                let run_before = |cx: &mut gpui_kit::App| -> u128 {
+                    let t0 = Instant::now();
+                    for _ in 0..40 {
+                        let content = view.read(cx).composer.read(cx).content();
+                        let spans = content.tokens();
+                        let mut file_paths = Vec::with_capacity(spans.len());
+                        for (idx, span) in spans.iter().enumerate() {
+                            if let Some(ComposerChipMeta::File { path, .. }) =
+                                ComposerChipMeta::from_token_id(span.token().id())
+                            {
+                                file_paths.push((idx, path));
+                            }
+                        }
+                        let borrowed: Vec<(usize, &str)> =
+                            file_paths.iter().map(|(i, p)| (*i, p.as_str())).collect();
+                        let label_map: std::collections::HashMap<usize, String> =
+                            disambiguate_file_labels(&borrowed).into_iter().collect();
+                        let mut rebuilt = InputContent::new(content.text().clone());
+                        for (idx, span) in spans.iter().enumerate() {
+                            let lbl = label_map
+                                .get(&idx)
+                                .map(String::as_str)
+                                .unwrap_or_else(|| span.token().label().as_ref());
+                            let tok = InlineToken::new(
+                                span.token().id().clone(),
+                                span.token().text().clone(),
+                            )
+                            .with_label(lbl.to_owned());
+                            rebuilt = rebuilt.with_token(span.range(), tok).expect("tok");
+                        }
+                        std::hint::black_box(rebuilt);
+                    }
+                    t0.elapsed().as_nanos()
+                };
+                let run_after = |cx: &mut gpui_kit::App| -> u128 {
+                    let t0 = Instant::now();
+                    for _ in 0..40 {
+                        view.update(cx, |v, cx| v.recompute_file_chip_disambiguation(cx));
+                    }
+                    t0.elapsed().as_nanos()
+                };
+                if round % 2 == 0 {
+                    before_ns += run_before(cx);
+                    after_ns += run_after(cx);
+                } else {
+                    after_ns += run_after(cx);
+                    before_ns += run_before(cx);
+                }
+            }
+            println!(
+                "PERF_50_CHIPS_200_KEYSTROKES: before_ms={:.3} after_ms={:.3} speedup={:.1}x",
+                before_ns as f64 / 1_000_000.0,
+                after_ns as f64 / 1_000_000.0,
+                before_ns as f64 / (after_ns.max(1) as f64),
+            );
+            assert!(
+                after_ns < before_ns,
+                "cached recompute ({after_ns} ns) must beat uncached O(T*N) scan ({before_ns} ns)"
+            );
+
+            // Removing collisions invalidates the cache key and collapses the surviving label back to `mod.rs`.
+            let meta_only = ComposerChipMeta::File {
+                path: "crates/pkg0/src/mod.rs".into(),
+                line_start: None,
+                line_end: None,
+                bytes: Some(256),
+            };
+            let tok_only = InlineToken::new(meta_only.to_token_id(), meta_only.raw_text())
+                .with_label("pkg0/src/mod.rs");
+            let single_content = InputContent::new(meta_only.raw_text())
+                .with_token(0..meta_only.raw_text().len(), tok_only)
+                .expect("single token");
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value(single_content, window, cx));
+                v.recompute_file_chip_disambiguation(cx);
+            });
+            assert_eq!(
+                view.read(cx).composer.read(cx).tokens()[0]
+                    .token()
+                    .label()
+                    .as_str(),
+                "mod.rs",
+                "cache miss after removing colliding chips must collapse label back to basename"
+            );
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_popup_scroll_reset_slash_ime_guard_and_dangling_queue_edit_recovery(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::ui::{InlineToken, InputContent};
+        use crate::views::chat::ChatView;
+        use gpui_kit::EntityInputHandler as _;
+        use spanbay_desktop::core::agent::model::{AgentEnvelope, AgentEvent, AgentSessionInput};
+        use spanbay_desktop::core::app::{agent_queue_add_impl, agent_session_create_impl};
+        use spanbay_desktop::core::model::hub::HubPart;
+        use spanbay_desktop::state::{ComposerChipMeta, SpanBayObjectGroup};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let created = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Scroll IME Queue Recovery".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session");
+        let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
+            rt.state(),
+            &created.id,
+            vec![HubPart::text("queued turn 1")],
+            Vec::new(),
+            &[],
+        ));
+        let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
+            rt.state(),
+            &created.id,
+            vec![HubPart::text("queued turn 2")],
+            Vec::new(),
+            &[],
+        ));
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(wait_for(visual, &|cx| {
+            let v = view.read(cx);
+            v.session.as_ref().is_some_and(|s| s.id == created.id)
+                && v.thread.queued_turns.len() == 2
+        }));
+
+        // 1. Popup scroll_handle resets to top on query change, close, and category enter/exit.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| c.focus(window, cx));
+            });
+        });
+        visual.simulate_input("/");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(view.read(cx).triggers.is_open());
+            view.update(cx, |v, _| {
+                v.triggers
+                    .scroll_handle
+                    .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-120.)));
+            });
+            assert!(view.read(cx).triggers.scroll_handle.offset().y < gpui_kit::px(0.));
+        });
+        // Query change resets scroll to top.
+        visual.simulate_input("p");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert_eq!(
+                view.read(cx).triggers.scroll_handle.offset().y,
+                gpui_kit::px(0.),
+                "query change must reset popup scroll_handle to top"
+            );
+            // Close resets scroll to top.
+            view.update(cx, |v, cx| {
+                v.triggers
+                    .scroll_handle
+                    .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-90.)));
+                v.close_trigger_popup(false, cx);
+            });
+            assert_eq!(
+                view.read(cx).triggers.scroll_handle.offset().y,
+                gpui_kit::px(0.),
+                "closing popup must reset scroll_handle to top"
+            );
+        });
+        // Category enter and exit reset scroll to top.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| c.set_value("@", window, cx));
+                crate::ui::textarea_move_cursor_to_end(&v.composer, window, cx);
+                v.sync_composer_trigger(true, window, cx);
+                v.triggers.flat_actions = vec![
+                    crate::views::chat::composer_triggers::TriggerRowAction::OpenCategory(
+                        SpanBayObjectGroup::Flows,
+                    ),
+                ];
+                v.triggers
+                    .scroll_handle
+                    .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-80.)));
+                v.apply_trigger_selection(0, false, window, cx);
+            });
+            assert_eq!(
+                view.read(cx).triggers.scroll_handle.offset().y,
+                gpui_kit::px(0.),
+                "entering category must reset popup scroll_handle to top"
+            );
+            view.update(cx, |v, cx| {
+                v.triggers
+                    .scroll_handle
+                    .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-60.)));
+                v.exit_category_filter(cx);
+            });
+            assert_eq!(
+                view.read(cx).triggers.scroll_handle.offset().y,
+                gpui_kit::px(0.),
+                "exiting category must reset popup scroll_handle to top"
+            );
+        });
+
+        // 2. insert_slash_from_button is a no-op during active IME composition.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.close_trigger_popup(false, cx);
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("", window, cx);
+                    c.focus(window, cx);
+                    c.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+                });
+                v.insert_slash_from_button(window, cx);
+            });
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "nihao",
+                "insert_slash_from_button must not insert `/` during IME composition"
+            );
+            assert!(!view.read(cx).triggers.is_open());
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| c.set_value("", window, cx));
+            });
+        });
+
+        // 3. Dangling editing_queue_id exits edit mode and restores prior draft (text + chips)
+        //    on queue_remove, queue_clear, and stream auto-dequeue (QueuedUpdated).
+        let make_prior_draft = || {
+            let meta = ComposerChipMeta::File {
+                path: "src/keep.rs".into(),
+                line_start: None,
+                line_end: None,
+                bytes: Some(12),
+            };
+            let tok =
+                InlineToken::new(meta.to_token_id(), meta.raw_text()).with_label(meta.base_label());
+            InputContent::new("@src/keep.rs my unsent draft")
+                .with_token(0..12, tok)
+                .expect("valid chip")
+        };
+
+        // (a) Deleted via queue_remove:
+        let q1_id = visual.update(|window, cx| {
+            let q1 = view.read(cx).thread.queued_turns[0].id.clone();
+            let prior = make_prior_draft();
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value(prior, window, cx));
+                v.begin_edit_queued_turn(q1.clone(), window, cx);
+                assert_eq!(v.editing_queue_id.as_deref(), Some(q1.as_str()));
+                v.queue_remove(q1.clone(), cx);
+            });
+            q1
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.editing_queue_id.is_none() && !v.thread.queued_turns.iter().any(|q| q.id == q1_id)
+            }),
+            "queue_remove of edited item must exit edit mode"
+        );
+        visual.update(|window, cx| {
+            window.refresh();
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "@src/keep.rs my unsent draft"
+            );
+            assert_eq!(view.read(cx).composer.read(cx).tokens().len(), 1);
+        });
+
+        // (b) Cleared via queue_clear:
+        visual.update(|window, cx| {
+            let q2 = view.read(cx).thread.queued_turns[0].id.clone();
+            view.update(cx, |v, cx| {
+                v.begin_edit_queued_turn(q2.clone(), window, cx);
+                assert_eq!(v.editing_queue_id.as_deref(), Some(q2.as_str()));
+                v.queue_clear(cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.editing_queue_id.is_none() && v.thread.queued_turns.is_empty()
+            }),
+            "queue_clear while editing must exit edit mode"
+        );
+        visual.update(|window, cx| {
+            window.refresh();
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "@src/keep.rs my unsent draft"
+            );
+            assert_eq!(view.read(cx).composer.read(cx).tokens().len(), 1);
+        });
+
+        // (c) Auto-dequeued via AgentEvent::QueuedUpdated:
+        let q3_list = rt
+            .tokio_handle()
+            .block_on(agent_queue_add_impl(
+                rt.state(),
+                &created.id,
+                vec![HubPart::text("queued turn 3")],
+                Vec::new(),
+                &[],
+            ))
+            .expect("seed q3");
+        visual.update(|window, cx| {
+            let q3_id = q3_list[0].id.clone();
+            view.update(cx, |v, cx| {
+                v.thread.queued_turns = q3_list;
+                v.begin_edit_queued_turn(q3_id.clone(), window, cx);
+                assert_eq!(v.editing_queue_id.as_deref(), Some(q3_id.as_str()));
+                let env = AgentEnvelope {
+                    seq: 99,
+                    first_seq: 1,
+                    ts_ms: 1,
+                    run_id: "run-auto-dq".into(),
+                    event: AgentEvent::QueuedUpdated {
+                        session_id: created.id.clone(),
+                        queued: Vec::new(),
+                        paused: false,
+                    },
+                };
+                let fx = v.thread.apply_batch(vec![env]);
+                v.handle_effects(fx, cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(
+                view.read(cx).editing_queue_id.is_none(),
+                "auto-dequeue QueuedUpdated must exit edit mode"
+            );
+            assert_eq!(
+                view.read(cx).composer.read(cx).value().as_str(),
+                "@src/keep.rs my unsent draft"
+            );
+            assert_eq!(view.read(cx).composer.read(cx).tokens().len(), 1);
+        });
+
         rt.shutdown_blocking();
     }
 }

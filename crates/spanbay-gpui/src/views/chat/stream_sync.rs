@@ -306,7 +306,7 @@ impl ChatView {
         );
         match &detail.live {
             Some(_) => {
-                self.submitting = false;
+                self.submitting_sessions.remove(&self.thread.session_id);
                 self.run_started_at.get_or_insert_with(Instant::now);
                 self.start_elapsed_ticker(cx);
             }
@@ -319,10 +319,10 @@ impl ChatView {
                     self.thread.active_run = Some(run.clone());
                 }
                 let missed_done = was_active_run
-                    || (self.submitting
+                    || (self.is_submitting()
                         && detail.runs.first().is_some_and(|r| !r.status.is_active()));
                 if missed_done && !fx.finished {
-                    self.submitting = false;
+                    self.submitting_sessions.remove(&self.thread.session_id);
                     self.pending_user_text = None;
                     self.run_started_at = None;
                     self.tick_task = None;
@@ -345,9 +345,10 @@ impl ChatView {
 
     /// Turns what a batch (or a resync replay) changed into view effects: timers, pending bubble,
     /// reasoning auto-expand, titles, end-of-turn refresh, and another snapshot on a gap.
-    pub(super) fn handle_effects(&mut self, fx: BatchEffects, cx: &mut Context<Self>) {
+    pub(crate) fn handle_effects(&mut self, fx: BatchEffects, cx: &mut Context<Self>) {
+        self.reconcile_editing_queue_id(cx);
         if let Some(run_id) = fx.run_started {
-            self.submitting = false;
+            self.submitting_sessions.remove(&self.thread.session_id);
             self.plan_revising = false;
             self.last_approval_notice = None;
             self.latest_session_run_id = Some(run_id);
@@ -407,7 +408,7 @@ impl ChatView {
             }
         }
         if fx.finished {
-            self.submitting = false;
+            self.submitting_sessions.remove(&self.thread.session_id);
             self.run_started_at = None;
             self.tick_task = None;
             self.pending_user_text = None;

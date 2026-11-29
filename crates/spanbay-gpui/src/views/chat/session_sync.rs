@@ -96,7 +96,7 @@ impl ChatView {
                     this.sessions_loading_more = false;
                     if auto_open_first
                         && this.thread.session_id.is_empty()
-                        && !this.submitting
+                        && !this.is_submitting()
                         && let Some(id) = first_id
                     {
                         this.open_session(id, cx);
@@ -195,6 +195,7 @@ impl ChatView {
                 }
                 this.processes = procs;
                 this.thread.queued_turns = queue;
+                this.reconcile_editing_queue_id(cx);
                 if let Ok(detail) = res {
                     if let Some(run) = detail.runs.first() {
                         this.latest_session_run_id = Some(run.run_id.clone());
@@ -312,6 +313,7 @@ impl ChatView {
         self.editing_queue_id = None;
         self.triggers.editing_queue_preserved_contexts.clear();
         self.triggers.editing_queue_preserved_parts.clear();
+        self.triggers.editing_queue_prior_draft = None;
         self.status_msg = None;
         self.run_started_at = None;
         self.tick_task = None;

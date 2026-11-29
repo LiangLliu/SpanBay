@@ -14,11 +14,20 @@ pub(super) enum Mask {
     Whole,
     /// Everything after capture group 1 (the key and its separator).
     AfterKey,
-    /// Everything after capture group 1, written as a quoted JSON string.
-    QuotedAfterKey,
-    /// Everything after capture group 1; a value wrapped in `"` or `'` (groups 2 and 3 hold the
-    /// opening quote) keeps its quotes, so a masked JSON member stays valid JSON.
-    KeepQuotes,
+    /// URL query / form parameter (`prefix`, `eq`, `val`); rejects `==` and bare-line code exprs.
+    QueryParam,
+    /// Known HTTP credential header ([`REDACT_HEADERS`]): quoted keys only match quoted values;
+    /// unquoted `:` headers run to EOL; unquoted `=` assignments reject `==` and code expressions.
+    Header,
+    /// Custom hyphenated credential header (`x-relay-token`, `Auth-Token`, …): validates the key,
+    /// requires quoted values for quoted keys, never swallows past commas/EOL, and skips numbers
+    /// and code expressions.
+    HyphenHeader,
+    /// `key = value` assignment: validates the key, rejects `==`/`===`/`=>`, and skips code
+    /// expressions, language keywords, and pure numbers for unquoted values.
+    Assignment,
+    /// JSON `"key": "value"` member: validates the key via [`key_is_credential`].
+    JsonString,
 }
 
 /// Identifier words that make a key a credential (`DB_PASSWORD`, `id_token`, `secretKey`), shared
@@ -26,13 +35,10 @@ pub(super) enum Mask {
 /// case-insensitive.
 const KEY_CORES: &str = r"password|passwd|secret|token|api[_-]?key|private[_-]?key";
 
-/// What a credential key may end with after its core word (`secret_access_key`, `token_id`);
-/// anything else (`max_tokens`, `token_type`, `passwords`) is not a credential.
-const KEY_ENDINGS: [&str; 4] = ["accesskey", "key", "id", "value"];
-
-/// The text-pattern form of a credential key: identifier characters around a core word.
+/// The text-pattern form of a credential key: ASCII identifier/hyphen characters around a core
+/// word (no `.`, so field accesses like `self.token` are never matched as a compound key).
 fn compound_key_pattern() -> String {
-    format!(r"[\w.-]*(?:{KEY_CORES})(?:[_.-]?(?:access[_.-]?key|key|id|value))?")
+    format!(r"[A-Za-z0-9_-]*(?:{KEY_CORES})(?:[_-]?(?:access[_-]?key|key|id|value))?")
 }
 
 /// R1: header names whose value is always removed, compared case-insensitively. The
@@ -129,12 +135,12 @@ const PEM_PRIVATE_KEY: &str = r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----EN
 /// Number of patterns [`compile_patterns`] must produce; a test pins it so a pattern that fails
 /// to compile cannot silently switch redaction off.
 #[cfg(test)]
-pub(super) const PATTERN_COUNT: usize = 8;
+pub(super) const PATTERN_COUNT: usize = 9;
 
 /// The corpus beyond the needles, applied in order: PEM private keys (R8), credential
-/// headers (R1, also as JSON or query fields; the value runs to the end of the line, or is one
-/// quoted string), URL query parameters (R2), form keys, JSON keys (R3), `Bearer` values (R7),
-/// token shapes (R4 to R7). Applying it twice changes nothing.
+/// headers (R1, known headers and custom hyphenated headers), URL query/form parameters (R2),
+/// credential `key = value` assignments, JSON keys (R3), `Bearer` values (R7), token shapes
+/// (R4 to R7). Applying it twice changes nothing.
 pub(super) static PATTERNS: LazyLock<Vec<(Regex, Mask)>> = LazyLock::new(compile_patterns);
 
 /// Whether `value` is a single `{{variable}}` / `{{secret:name}}` template placeholder.
@@ -145,33 +151,105 @@ fn is_template_placeholder(value: &str) -> bool {
         .is_some_and(|inner| !inner.is_empty() && !inner.contains('{') && !inner.contains('}'))
 }
 
+/// Language keywords / non-secret literals that commonly appear on the RHS of assignments in
+/// source code (`let secret = true;`, `token = None`, `password = null`).
+const NON_SECRET_LITERALS: [&str; 12] = [
+    "true",
+    "false",
+    "null",
+    "nil",
+    "none",
+    "undefined",
+    "nan",
+    "self",
+    "this",
+    "super",
+    "void",
+    "empty",
+];
+
+/// Whether `value` is a plain integer or decimal number (e.g. `1200`, `0.002`, `-1`), never a
+/// credential secret in assignment or hyphen-header text.
+fn is_pure_number(value: &str) -> bool {
+    let trimmed = value
+        .strip_prefix(['+', '-'])
+        .unwrap_or(value)
+        .trim_end_matches([',', ';']);
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut dots = 0usize;
+    let mut digits = 0usize;
+    for byte in trimmed.bytes() {
+        if byte.is_ascii_digit() {
+            digits += 1;
+        } else if byte == b'.' {
+            dots += 1;
+            if dots > 1 {
+                return false;
+            }
+        } else if byte == b'_' {
+            // Rust numeric literal separator (`1_000`).
+        } else {
+            return false;
+        }
+    }
+    digits > 0
+}
+
+/// Whether an unquoted RHS looks like a source-code expression or keyword literal
+/// (`row.get(3)?;`, `CancelToken::new();`, `true`, `None`, `foo;`) rather than a secret literal.
+fn looks_like_code_expr(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.ends_with([';', ',', '?'])
+        || trimmed.starts_with(['*', '&', '~', '.', '?'])
+        || trimmed.contains("::")
+        || trimmed
+            .bytes()
+            .any(|b| matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}'))
+    {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    NON_SECRET_LITERALS.contains(&lower.as_str())
+}
+
 pub(super) fn compile_patterns() -> Vec<(Regex, Mask)> {
     let headers = REDACT_HEADERS.join("|");
     let query_keys = REDACT_QUERY_KEYS.join("|");
     let key = compound_key_pattern();
     let hyphen_header =
-        format!(r"[a-z0-9][a-z0-9-]*-(?:{KEY_CORES})(?:[_.-]?(?:access[_.-]?key|key|id|value))?");
+        format!(r"[a-z0-9][a-z0-9-]*-(?:{KEY_CORES})(?:[_-]?(?:access[_-]?key|key|id|value))?");
     [
         (PEM_PRIVATE_KEY.to_owned(), Mask::Whole),
         (
             format!(
-                r#"(?i)(["']?\b(?:{headers}|{hyphen_header})\b["']?\s*[:=]\s*)(?:(")(?:[^"\\\r\n]|\\.)*"|(')(?:[^'\\\r\n]|\\.)*'|[^\s{{\[][^\r\n]*)"#
+                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?:(?P<qprefix>["'](?:{headers})["']\s*[:=]\s*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+')|(?P<ukey>(?:{headers}))(?P<colon>[ \t]*:[ \t]*)(?P<cval>[^\s\{{\[][^\r\n]*)|(?P<akey>(?:{headers}))(?P<eq>[ \t]*=[=>]*[ \t]*)(?:(?P<adq>")(?:[^"\\\r\n]|\\.)+"|(?P<asq>')(?:[^'\\\r\n]|\\.)+'|(?P<aval>[^\s&#"'<>]+)))"#
             ),
-            Mask::KeepQuotes,
-        ),
-        (
-            format!(r#"(?im)((?:^|[?&])(?:{query_keys}|secret)=)[^&#\s"'<>]+"#),
-            Mask::AfterKey,
+            Mask::Header,
         ),
         (
             format!(
-                r#"(?i)\b({key}[ \t]*=[ \t]*)(?:(")(?:[^"\\\r\n]|\\.)*"|(')(?:[^'\\\r\n]|\\.)*'|[^&#\s"'<>]+)"#
+                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?:(?P<qprefix>["'](?P<qkey>{hyphen_header})["']\s*[:=]\s*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+')|(?P<ukey>{hyphen_header})(?P<sep>[ \t]*(?::|=[=>]*)[ \t]*)(?:(?P<udq>")(?:[^"\\\r\n]|\\.)+"|(?P<usq>')(?:[^'\\\r\n]|\\.)+'|(?P<uval>(?:(?:bearer|basic|token|digest|apikey)[ \t]+)?[^\s,;'"<>()\[\]{{}}]+)))"#
             ),
-            Mask::KeepQuotes,
+            Mask::HyphenHeader,
         ),
         (
-            format!(r#"(?i)("{key}"\s*:\s*)"(?:[^"\\]|\\.)+""#),
-            Mask::QuotedAfterKey,
+            format!(r#"(?im)(?P<prefix>(?:^|[?&])(?:{query_keys}|secret))(?P<eq>=+)(?P<val>[^&#\s"'<>]+)"#),
+            Mask::QueryParam,
+        ),
+        (
+            format!(
+                r#"(?i)(?P<lead>^|[^A-Za-z0-9_.-])(?P<key>{key})(?P<eq>[ \t]*=[=>]*[ \t]*)(?:(?P<dq>")(?:[^"\\\r\n]|\\.)+"|(?P<sq>')(?:[^'\\\r\n]|\\.)+'|(?P<val>[^\s&#"'<>]+))"#
+            ),
+            Mask::Assignment,
+        ),
+        (
+            format!(r#"(?i)("(?P<key>{key})"\s*:\s*)"(?:[^"\\]|\\.)+""#),
+            Mask::JsonString,
         ),
         (
             r"\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*".to_owned(),
@@ -212,23 +290,129 @@ pub fn redact_secrets(text: &str, needles: &[String]) -> String {
                     format!("{prefix}{REDACTED}")
                 }
             }),
-            Mask::QuotedAfterKey => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
-                format!("{}\"{REDACTED}\"", &caps[1])
-            }),
-            Mask::KeepQuotes => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+            Mask::QueryParam => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
                 let full = &caps[0];
-                let prefix = &caps[1];
-                let quote = caps
-                    .get(2)
-                    .or_else(|| caps.get(3))
-                    .map_or("", |m| m.as_str());
-                if quote.is_empty() {
-                    let value = &full[prefix.len()..];
+                let prefix = &caps["prefix"];
+                let eq = &caps["eq"];
+                let val = &caps["val"];
+                if eq != "="
+                    || is_template_placeholder(val)
+                    || val.trim() == "<redacted>"
+                    || (!prefix.starts_with(['?', '&']) && looks_like_code_expr(val))
+                {
+                    return full.to_owned();
+                }
+                format!("{prefix}={REDACTED}")
+            }),
+            Mask::Header => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+                let full = &caps[0];
+                let lead = &caps["lead"];
+                if let Some(qprefix) = caps.name("qprefix") {
+                    let quote = caps
+                        .name("dq")
+                        .or_else(|| caps.name("sq"))
+                        .map_or("", |m| m.as_str());
+                    return format!("{lead}{}{quote}{REDACTED}{quote}", qprefix.as_str());
+                }
+                if let (Some(ukey), Some(colon), Some(cval)) =
+                    (caps.name("ukey"), caps.name("colon"), caps.name("cval"))
+                {
+                    let value = cval.as_str();
                     if is_template_placeholder(value) || value.trim() == "<redacted>" {
                         return full.to_owned();
                     }
+                    return format!("{lead}{}{}{REDACTED}", ukey.as_str(), colon.as_str());
                 }
-                format!("{prefix}{quote}{REDACTED}{quote}")
+                if let (Some(akey), Some(eq)) = (caps.name("akey"), caps.name("eq")) {
+                    if eq.as_str().trim() != "=" {
+                        return full.to_owned();
+                    }
+                    if let Some(quote) = caps.name("adq").or_else(|| caps.name("asq")) {
+                        let q = quote.as_str();
+                        return format!("{lead}{}{}{q}{REDACTED}{q}", akey.as_str(), eq.as_str());
+                    }
+                    if let Some(aval) = caps.name("aval") {
+                        let value = aval.as_str();
+                        if is_template_placeholder(value)
+                            || value.trim() == "<redacted>"
+                            || looks_like_code_expr(value)
+                        {
+                            return full.to_owned();
+                        }
+                        return format!("{lead}{}{}{REDACTED}", akey.as_str(), eq.as_str());
+                    }
+                }
+                full.to_owned()
+            }),
+            Mask::HyphenHeader => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+                let full = &caps[0];
+                let lead = &caps["lead"];
+                if let (Some(qprefix), Some(qkey)) = (caps.name("qprefix"), caps.name("qkey")) {
+                    if !key_is_credential(qkey.as_str()) {
+                        return full.to_owned();
+                    }
+                    let quote = caps
+                        .name("dq")
+                        .or_else(|| caps.name("sq"))
+                        .map_or("", |m| m.as_str());
+                    return format!("{lead}{}{quote}{REDACTED}{quote}", qprefix.as_str());
+                }
+                if let (Some(ukey), Some(sep)) = (caps.name("ukey"), caps.name("sep")) {
+                    let sep_trimmed = sep.as_str().trim();
+                    if (sep_trimmed != ":" && sep_trimmed != "=")
+                        || !key_is_credential(ukey.as_str())
+                    {
+                        return full.to_owned();
+                    }
+                    if let Some(quote) = caps.name("udq").or_else(|| caps.name("usq")) {
+                        let q = quote.as_str();
+                        return format!("{lead}{}{}{q}{REDACTED}{q}", ukey.as_str(), sep.as_str());
+                    }
+                    if let Some(uval) = caps.name("uval") {
+                        let value = uval.as_str();
+                        if is_template_placeholder(value)
+                            || value.trim() == "<redacted>"
+                            || is_pure_number(value)
+                            || looks_like_code_expr(value)
+                        {
+                            return full.to_owned();
+                        }
+                        return format!("{lead}{}{}{REDACTED}", ukey.as_str(), sep.as_str());
+                    }
+                }
+                full.to_owned()
+            }),
+            Mask::Assignment => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+                let full = &caps[0];
+                let lead = &caps["lead"];
+                let key = &caps["key"];
+                let eq = &caps["eq"];
+                if eq.trim() != "=" || !key_is_credential(key) {
+                    return full.to_owned();
+                }
+                if let Some(quote) = caps.name("dq").or_else(|| caps.name("sq")) {
+                    let q = quote.as_str();
+                    return format!("{lead}{key}{eq}{q}{REDACTED}{q}");
+                }
+                if let Some(val) = caps.name("val") {
+                    let value = val.as_str();
+                    if is_template_placeholder(value)
+                        || value.trim() == "<redacted>"
+                        || is_pure_number(value)
+                        || looks_like_code_expr(value)
+                    {
+                        return full.to_owned();
+                    }
+                    return format!("{lead}{key}{eq}{REDACTED}");
+                }
+                full.to_owned()
+            }),
+            Mask::JsonString => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+                let full = &caps[0];
+                if !key_is_credential(&caps["key"]) {
+                    return full.to_owned();
+                }
+                format!("{}\"{REDACTED}\"", &caps[1])
             }),
         };
         if let Cow::Owned(masked) = replaced {
@@ -459,33 +643,158 @@ fn key_is_in(key: &str, keys: &[&str]) -> bool {
     keys.contains(&normalised_key(key).as_str())
 }
 
-/// Whether `key` names a credential: one of [`JSON_CREDENTIAL_KEYS`], or an identifier that ends
-/// in a credential word, optionally followed by one of [`KEY_ENDINGS`] (`DB_PASSWORD`,
-/// `id_token`, `secretAccessKey`, `x-relay-token`). `max_tokens` and `token_type` are not.
+/// Whether `key` names a credential: one of [`JSON_CREDENTIAL_KEYS`], or an identifier whose
+/// word segments end in a credential word (optionally followed by `access_key`, `key`, `id`, or
+/// `value`) without a non-credential prefix (`DB_PASSWORD`, `id_token`, `secretAccessKey`,
+/// `x-relay-token`). `max_tokens`, `token_type`, `is_secret`, and `cancel_token` are not.
 #[must_use]
 pub fn is_credential_key_name(key: &str) -> bool {
     key_is_credential(key)
+}
+
+/// Prefix words that turn a trailing `secret`/`token`/`password` into a boolean flag, control
+/// handle, or usage/cost metric rather than a credential (`is_secret`, `cancel_token`,
+/// `per-token`, `prompt-token`, `output-token`).
+const NON_CREDENTIAL_PREFIXES: [&str; 65] = [
+    "is",
+    "has",
+    "can",
+    "should",
+    "was",
+    "are",
+    "no",
+    "non",
+    "not",
+    "allow",
+    "enable",
+    "disable",
+    "require",
+    "with",
+    "without",
+    "use",
+    "show",
+    "hide",
+    "mask",
+    "redact",
+    "check",
+    "validate",
+    "verify",
+    "format",
+    "parse",
+    "count",
+    "num",
+    "len",
+    "length",
+    "cancel",
+    "cancellation",
+    "abort",
+    "stop",
+    "close",
+    "shutdown",
+    "per",
+    "prompt",
+    "input",
+    "output",
+    "completion",
+    "reasoning",
+    "cached",
+    "cache",
+    "total",
+    "max",
+    "min",
+    "avg",
+    "next",
+    "prev",
+    "previous",
+    "last",
+    "first",
+    "current",
+    "curr",
+    "page",
+    "cursor",
+    "continuation",
+    "lex",
+    "lexer",
+    "syntax",
+    "ast",
+    "eof",
+    "cost",
+    "price",
+    "rate",
+];
+
+/// Splits a key or header name into lowercase word tokens on any non-alphanumeric separator
+/// (`_`, `-`, `.`, `#`, `$`, `[`, `]`, …) and camelCase transitions (`refreshToken` ->
+/// `["refresh", "token"]`, `AWS_SECRET_ACCESS_KEY` -> `["aws", "secret", "access", "key"]`,
+/// `#token` -> `["token"]`).
+fn split_key_words(key: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = key.chars().collect();
+    for (index, &ch) in chars.iter().enumerate() {
+        if !ch.is_alphanumeric() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        if ch.is_ascii_uppercase() && !current.is_empty() {
+            let prev = chars[index - 1];
+            let next_lower = chars.get(index + 1).is_some_and(char::is_ascii_lowercase);
+            if prev.is_ascii_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_lower)
+            {
+                words.push(std::mem::take(&mut current));
+            }
+        }
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
 }
 
 pub(super) fn key_is_credential(key: &str) -> bool {
     if key_is_in(key, &JSON_CREDENTIAL_KEYS) {
         return true;
     }
-    const CORES: [&str; 6] = [
-        "password",
-        "passwd",
-        "secret",
-        "token",
-        "apikey",
-        "privatekey",
-    ];
-    let normalised = normalised_key(key);
-    let mut stems = std::iter::once(normalised.as_str()).chain(
-        KEY_ENDINGS
-            .iter()
-            .filter_map(|ending| normalised.strip_suffix(ending)),
-    );
-    stems.any(|stem| CORES.iter().any(|core| stem.ends_with(core)))
+    let words = split_key_words(key);
+    let mut slice = words.as_slice();
+    if slice.len() > 2 && slice[slice.len() - 2] == "access" && slice[slice.len() - 1] == "key" {
+        slice = &slice[..slice.len() - 2];
+    } else if slice.len() > 1
+        && let Some(last) = slice.last().map(String::as_str)
+        && matches!(last, "accesskey" | "key" | "id" | "value")
+    {
+        let prev = slice[slice.len() - 2].as_str();
+        if !(last == "key" && matches!(prev, "api" | "private")) {
+            slice = &slice[..slice.len() - 1];
+        }
+    }
+    let prefix = if slice.len() >= 2
+        && matches!(
+            (
+                slice[slice.len() - 2].as_str(),
+                slice[slice.len() - 1].as_str()
+            ),
+            ("api" | "private", "key")
+        ) {
+        &slice[..slice.len() - 2]
+    } else if slice.last().is_some_and(|w| {
+        matches!(
+            w.as_str(),
+            "password" | "passwd" | "secret" | "token" | "apikey" | "privatekey"
+        )
+    }) {
+        &slice[..slice.len() - 1]
+    } else {
+        return false;
+    };
+    !prefix
+        .iter()
+        .any(|word| NON_CREDENTIAL_PREFIXES.contains(&word.as_str()))
 }
 
 /// A copy of `value` that is safe to store or show: the value of an object member with a

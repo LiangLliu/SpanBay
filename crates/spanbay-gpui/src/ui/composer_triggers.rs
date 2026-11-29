@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{
-    InlineTokenContext, InlineTokenHoverEvent, Textarea, TextareaState,
+    InlineTokenContext, InlineTokenHoverEvent, Position, Textarea, TextareaState,
 };
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ElementExt as _, Size};
@@ -61,6 +61,41 @@ pub fn textarea_replace_utf8_range(
         let end_u16 = start_u16 + text[start..end].encode_utf16().count();
         s.replace_text_in_range(Some(start_u16..end_u16), replacement, window, cx);
     });
+}
+
+/// Moves the textarea cursor to UTF-8 byte `offset_utf8` (clamped to a valid char boundary).
+pub fn textarea_set_cursor_utf8(
+    state: &Entity<TextareaState>,
+    offset_utf8: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    state.update(cx, |s, cx| {
+        let text = s.value();
+        let clamped = text.floor_char_boundary(offset_utf8.min(text.len()));
+        let prefix = &text[..clamped];
+        let line = prefix.bytes().filter(|&b| b == b'\n').count();
+        let last_line = prefix.rsplit('\n').next().unwrap_or("");
+        let col = last_line.chars().count();
+        s.set_cursor_position(
+            Position::new(
+                u32::try_from(line).unwrap_or(u32::MAX),
+                u32::try_from(col).unwrap_or(u32::MAX),
+            ),
+            window,
+            cx,
+        );
+    });
+}
+
+/// Moves the textarea cursor to the end of its current text.
+pub fn textarea_move_cursor_to_end(
+    state: &Entity<TextareaState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let end = state.read(cx).value().len();
+    textarea_set_cursor_utf8(state, end, window, cx);
 }
 
 /// Borderless multi-line textarea configured with custom atomic inline token rendering

@@ -364,23 +364,84 @@ window.PD = window.PD || {};
   // ── Redesigned Turn Primitives (One Turn = One Block, No Assistant Bubbles) ─
   const USER_429 = "网关这两天老是 429，日志在附件里，截图是 Claude Code 那边的报错，帮查是上游限流还是 router 熔断太敏感，并修复它。";
 
-  const userTurn = (text, { atts = "", warnLines = "", forceHover = false, id = "u1" } = {}) => `
+  const CTX_SVG = {
+    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 13 2 2-2 2"/>',
+    folder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>',
+    request: '<path d="M3.7 3a.5.5 0 0 0-.7.6l2.8 7.6a2 2 0 0 1 0 1.4L3 20.4a.5.5 0 0 0 .7.6l18-8.5a.5.5 0 0 0 0-.9z"/><path d="M6 12h15"/>',
+    history: '<path d="M3 12a9 9 0 1 0 9-9 9.7 9.7 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+    environment: '<path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>',
+    flow: '<rect width="7" height="7" x="3" y="3" rx="1.5"/><path d="M6.5 10v4a2 2 0 0 0 2 2H13"/><rect width="7" height="7" x="14" y="14" rx="1.5"/>',
+    mock_server: '<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
+    chat_session: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    gateway: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+    probe: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    assertion: '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+    other: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  };
+  const ctxIcon = (kind) => `<svg class="user-ctx-ico" viewBox="0 0 24 24" aria-hidden="true">${CTX_SVG[kind] || CTX_SVG.other}</svg>`;
+
+  const parseContextBlock = (raw) => {
+    const str = String(raw ?? "");
+    const nl = str.indexOf("\n");
+    const head = nl >= 0 ? str.slice(0, nl) : str;
+    const m = head.match(/^<context kind="([a-z_]+)"(?: id="([^"]*)")? label="([^"]*)">$/);
+    if (!m) return null;
+    if (nl < 0 && !str.includes("</context>")) return null;
+    return { kind: m[1], id: m[2] || null, label: m[3] };
+  };
+
+  const splitUserMessageDisplay = (raw, explicitMentions = []) => {
+    const mentions = [];
+    const addMention = (m) => {
+      if (!m || !m.label) return;
+      if (!mentions.some((x) => x.kind === m.kind && x.label === m.label)) mentions.push(m);
+    };
+    if (Array.isArray(explicitMentions)) explicitMentions.forEach(addMention);
+
+    let text = String(raw ?? "");
+    // Extract well-formed `<context kind="…" [id="…"] label="…">…</context>` XML blocks
+    text = text.replace(/<context kind="([a-z_]+)"(?: id="([^"]*)")? label="([^"]*)">[\s\S]*?<\/context>\s*/g, (_, kind, id, label) => {
+      addMention({ kind, id: id || null, label });
+      return "";
+    });
+    // Extract truncated legacy `<context kind="…" [id="…"] label="…">\n…` blocks
+    const trunc = text.match(/<context kind="([a-z_]+)"(?: id="([^"]*)")? label="([^"]*)">\n[\s\S]*$/);
+    if (trunc) {
+      addMention({ kind: trunc[1], id: trunc[2] || null, label: trunc[3] });
+      text = text.slice(0, trunc.index);
+    }
+    return { userText: text.replace(/\n{3,}/g, "\n\n").trim(), mentions };
+  };
+  CS.parseContextBlock = parseContextBlock;
+  CS.splitUserMessageDisplay = splitUserMessageDisplay;
+
+  const userTurn = (text, { atts = "", mentions = [], warnLines = "", forceHover = false, id = "u1" } = {}) => {
+    const display = splitUserMessageDisplay(text, mentions);
+    const mentionsHtml = display.mentions.length
+      ? `<div class="user-bubble-mentions">${display.mentions.map((m) =>
+          `<span class="user-ctx-chip" data-ctx-kind="${esc(m.kind || "file")}" title="${esc(m.label)}">${ctxIcon(m.kind)}<span class="user-ctx-lbl">${esc(m.label)}</span></span>`
+        ).join("")}</div>`
+      : "";
+    const proseHtml = display.userText || !display.mentions.length
+      ? `<div class="user-bubble-prose">${esc(display.userText)}</div>`
+      : "";
+    return `
     <div class="user-turn ${forceHover ? "force-hover" : ""}" data-turn-user="${id}">
       ${atts}
       <div class="user-turn-row">
         <div class="turn-hover-actions" role="toolbar" aria-label="用户消息操作">
-          <button class="turn-act-btn" data-cs="copy-text" data-cs-text="${esc(text)}">${t("act.copy")}</button>
-          <button class="turn-act-btn" data-cs="edit-user-msg" data-cs-text="${esc(text)}">${t("act.edit_resend")}</button>
+          <button class="turn-act-btn" data-cs="copy-text" data-cs-text="${esc(display.userText)}">${t("act.copy")}</button>
+          <button class="turn-act-btn" data-cs="edit-user-msg" data-cs-text="${esc(display.userText)}">${t("act.edit_resend")}</button>
           <button class="turn-act-btn" data-toast="已从此处创建分支对话（继承此前上下文与文件状态）">${t("act.fork")}</button>
           <button class="turn-act-btn" data-toast="已删除此轮对话">${t("act.delete")}</button>
         </div>
-        <div class="user-bubble">${esc(text)}</div>
+        <div class="user-bubble">${mentionsHtml}${proseHtml}</div>
       </div>
       ${warnLines}
     </div>`;
+  };
   const userWithAtts = (opts = {}) =>
-    userTurn(USER_429, { ...opts, atts: `<div class="cs-atts">${thumb("shot")}${chip("gateway-log-1106.json", "209 KB")}</div>` });
-
+    userTurn(opts.text ?? USER_429, { ...opts, atts: `<div class="cs-atts">${thumb("shot")}${chip("gateway-log-1106.json", "209 KB")}</div>` });
   /** Single-line Spine Row: single status glyph on left, chevron (› / ⌄) at right end. */
   const spRow = ({ id, st = "completed", chev = "", title, meta = "", trailing = "", detail = "", open = false, badDetail = false, wait, clickAttr = "" }) => {
     const showWord = st !== "running" && st !== "completed";
@@ -1148,7 +1209,7 @@ window.PD = window.PD || {};
   // ── Sidebar Search & Status Legend ────────────────────────────────────────
   CS.searchSidebar = (q, empty) => {
     if (empty) {
-      return `<div class="col-stack-sm" style="padding:16px 10px;align-items:flex-start"><span class="fs-xs text-ink2">${t("search.empty", { q })}</span><span class="fs-2xs text-muted">已搜索全部对话（含已归档）的消息正文与工具输出</span><button class="btn btn-sm" data-cs="go" data-cs-go="turn">${t("search.clear")}</button></div>`;
+      return `<div class="col-stack-sm" style="padding:16px 10px;align-items:flex-start"><span class="fs-xs text-ink2">${t("search.empty", { q: esc(q) })}</span><span class="fs-2xs text-muted">已搜索全部对话（含已归档）的消息正文与工具输出</span><button class="btn btn-sm" data-cs="go" data-cs-go="turn">${t("search.clear")}</button></div>`;
     }
     const hit = (title, snip, tool) => `<button class="cs-hit" data-cs="go" data-cs-go="turn"><span class="row-center"><span class="list-row-title flex-1">${title}</span>${tool ? tag(t("search.tool")) : ""}</span><span class="cs-hit-snip">${snip}</span></button>`;
     return `

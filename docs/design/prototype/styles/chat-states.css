@@ -90,8 +90,29 @@
 .user-turn { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .user-turn-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; }
 .user-bubble {
-  max-width: 75%; padding: 5px 12px; border-radius: 11px 11px 3px 11px;
+  display: flex; flex-direction: column; gap: 6px;
+  max-width: 75%; padding: 8px 14px; border-radius: 14px 14px 3px 14px;
   background: var(--bg-bubble-user); color: var(--ink-1); font-size: 12.5px; line-height: 1.42;
+}
+.user-bubble-mentions {
+  display: flex; flex-wrap: wrap; gap: 4px;
+}
+.user-ctx-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 320px;
+  padding: 2px 7px; border-radius: 5px;
+  background: var(--bg-pane); border: 1px solid var(--border-control);
+  font-family: var(--font-mono); font-size: 11px; color: var(--ink-2);
+}
+.user-ctx-ico {
+  width: 12px; height: 12px; flex: none;
+  stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; fill: none;
+  color: var(--ink-3);
+}
+.user-ctx-lbl {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.user-bubble-prose {
+  white-space: pre-wrap; word-break: break-word;
 }
 .turn-hover-actions {
   display: inline-flex; align-items: center; gap: 2px;
@@ -549,6 +570,12 @@
   padding: 0 7px;
   font-size: 11.5px;
   color: var(--ink-2);
+}
+.ct-slash-btn.active,
+.ct-slash-btn.active:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 
 .ct-popup {

@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use spanbay_core::error::AppError;
+use spanbay_core::logging::{LogLevel, log_line};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -128,6 +129,19 @@ pub struct PersistedDraftToken {
     pub label: String,
 }
 
+/// Supported schema version for `chat_drafts.json`.
+pub const CHAT_DRAFTS_VERSION: u32 = 1;
+/// Maximum number of persisted session drafts in `chat_drafts.json`.
+/// Bounds atomic JSON write size and load time across long-lived installations while comfortably
+/// exceeding realistic concurrent unfinished drafts.
+pub const MAX_CHAT_DRAFTS: usize = 200;
+/// Maximum UTF-8 byte length of one persisted draft's text (256 KiB).
+/// Fits large pasted logs/code snippets while capping single-entry memory and serialization cost.
+pub const MAX_CHAT_DRAFT_BYTES: usize = 256 * 1024;
+/// Maximum persisted inline atomic tokens per draft.
+/// Generously above `MAX_CONTEXTS_PER_MESSAGE` (20) plus attached skills while bounding malformed input.
+pub const MAX_CHAT_DRAFT_TOKENS: usize = 64;
+
 /// Persisted unsent chat composer drafts keyed by `session_id` (or `"__new__"`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -136,18 +150,22 @@ pub struct ChatDraftsStore {
     pub drafts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub draft_tokens: BTreeMap<String, Vec<PersistedDraftToken>>,
+    /// Set when `load_or_default` encountered a newer/unknown schema version so subsequent
+    /// `save()` calls leave the on-disk file intact instead of clobbering it.
+    #[serde(skip)]
+    preserve_unknown_version: bool,
 }
 
 impl Default for ChatDraftsStore {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: CHAT_DRAFTS_VERSION,
             drafts: BTreeMap::new(),
             draft_tokens: BTreeMap::new(),
+            preserve_unknown_version: false,
         }
     }
 }
-
 impl ChatDraftsStore {
     #[must_use]
     pub fn load_or_default(path: &Path) -> Self {
@@ -155,17 +173,47 @@ impl ChatDraftsStore {
             return Self::default();
         };
         if let Ok(mut store) = serde_json::from_str::<Self>(&raw) {
-            store.sanitize_all_tokens();
+            if store.version != CHAT_DRAFTS_VERSION {
+                log_line(
+                    LogLevel::Warn,
+                    "persistence",
+                    &format!(
+                        "ignoring {} with unsupported version {} (expected {})",
+                        path.display(),
+                        store.version,
+                        CHAT_DRAFTS_VERSION
+                    ),
+                );
+                return Self {
+                    preserve_unknown_version: true,
+                    ..Self::default()
+                };
+            }
+            store.enforce_bounds(None);
             return store;
         }
         // Per-draft fallback: salvage valid drafts/tokens instead of resetting the entire store.
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
             return Self::default();
         };
-        let mut store = Self::default();
-        if let Some(v) = val.get("version").and_then(serde_json::Value::as_u64) {
-            store.version = u32::try_from(v).unwrap_or(1);
+        if let Some(v) = val.get("version")
+            && v.as_u64() != Some(u64::from(CHAT_DRAFTS_VERSION))
+        {
+            log_line(
+                LogLevel::Warn,
+                "persistence",
+                &format!(
+                    "ignoring {} with unsupported version {v} (expected {})",
+                    path.display(),
+                    CHAT_DRAFTS_VERSION
+                ),
+            );
+            return Self {
+                preserve_unknown_version: true,
+                ..Self::default()
+            };
         }
+        let mut store = Self::default();
         if let Some(obj) = val.get("drafts").and_then(serde_json::Value::as_object) {
             for (sid, text_val) in obj {
                 if let Some(text) = text_val.as_str() {
@@ -192,8 +240,27 @@ impl ChatDraftsStore {
                 }
             }
         }
-        store.sanitize_all_tokens();
+        store.enforce_bounds(None);
         store
+    }
+
+    fn enforce_bounds(&mut self, keep_sid: Option<&str>) {
+        while self.drafts.len() > MAX_CHAT_DRAFTS {
+            let victim = self
+                .drafts
+                .keys()
+                .find(|k| keep_sid.is_none_or(|keep| k.as_str() != keep))
+                .cloned();
+            let Some(victim) = victim else {
+                break;
+            };
+            self.drafts.remove(&victim);
+            self.draft_tokens.remove(&victim);
+        }
+        for text in self.drafts.values_mut() {
+            truncate_draft_text(text);
+        }
+        self.sanitize_all_tokens();
     }
 
     fn sanitize_all_tokens(&mut self) {
@@ -219,9 +286,10 @@ impl ChatDraftsStore {
     pub fn set_with_tokens(
         &mut self,
         session_id: &str,
-        text: String,
+        mut text: String,
         tokens: Vec<PersistedDraftToken>,
     ) {
+        truncate_draft_text(&mut text);
         let clean_tokens = sanitize_draft_tokens(&text, tokens);
         if text.trim().is_empty() && clean_tokens.is_empty() {
             self.drafts.remove(session_id);
@@ -234,6 +302,7 @@ impl ChatDraftsStore {
                 self.draft_tokens
                     .insert(session_id.to_owned(), clean_tokens);
             }
+            self.enforce_bounds(Some(session_id));
         }
     }
 
@@ -248,9 +317,19 @@ impl ChatDraftsStore {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
+        if self.preserve_unknown_version {
+            return Ok(());
+        }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| AppError::io(format!("serialize chat_drafts: {e}")))?;
         atomic_write_private(path, json.as_bytes())
+    }
+}
+
+fn truncate_draft_text(text: &mut String) {
+    if text.len() > MAX_CHAT_DRAFT_BYTES {
+        let cut = text.floor_char_boundary(MAX_CHAT_DRAFT_BYTES);
+        text.truncate(cut);
     }
 }
 
@@ -273,6 +352,9 @@ fn sanitize_draft_tokens(text: &str, tokens: Vec<PersistedDraftToken>) -> Vec<Pe
     let mut out: Vec<PersistedDraftToken> = Vec::with_capacity(valid.len());
     let mut last_end = 0usize;
     for tok in valid {
+        if out.len() >= MAX_CHAT_DRAFT_TOKENS {
+            break;
+        }
         if tok.start >= last_end {
             last_end = tok.end;
             out.push(tok);
@@ -456,6 +538,76 @@ mod validation_tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftover_tmps.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chat_drafts_store_ignores_unknown_version_without_clobbering_and_enforces_bounds() {
+        let dir = std::env::temp_dir().join(format!(
+            "spanbay-desktop-draft-version-bounds-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat_drafts.json");
+
+        // Unknown version (compatible and incompatible schemas) must be ignored and never clobbered on save.
+        for future_raw in [
+            r#"{"version": 2, "drafts": {"s1": "future draft"}}"#,
+            r#"{"version": 99, "drafts": ["v99-array-schema"]}"#,
+        ] {
+            fs::write(&path, future_raw).unwrap();
+            let mut loaded = ChatDraftsStore::load_or_default(&path);
+            assert!(loaded.get("s1").is_none());
+            assert!(loaded.drafts.is_empty());
+            loaded.set("s_new", "local edit".into());
+            loaded.save(&path).unwrap();
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                future_raw,
+                "saving after loading an unknown schema version must not clobber the file"
+            );
+        }
+
+        // Enforce draft count cap (retaining newly set draft), per-draft byte cap (UTF-8 safe), and token cap.
+        let mut store = ChatDraftsStore::default();
+        for i in 0..(MAX_CHAT_DRAFTS + 25) {
+            store.set(&format!("sess-{i:04}"), format!("draft {i}"));
+        }
+        assert_eq!(store.drafts.len(), MAX_CHAT_DRAFTS);
+        assert_eq!(
+            store.get(&format!("sess-{:04}", MAX_CHAT_DRAFTS + 24)),
+            Some(format!("draft {}", MAX_CHAT_DRAFTS + 24).as_str())
+        );
+
+        // Multi-byte UTF-8 truncation at MAX_CHAT_DRAFT_BYTES.
+        let huge = "中".repeat(MAX_CHAT_DRAFT_BYTES / 3 + 50);
+        assert!(huge.len() > MAX_CHAT_DRAFT_BYTES);
+        store.set("sess-huge", huge);
+        let stored = store.get("sess-huge").expect("truncated draft stored");
+        assert!(stored.len() <= MAX_CHAT_DRAFT_BYTES);
+        assert!(stored.ends_with('中'));
+
+        // Token count cap per draft.
+        let mut tok_text = String::new();
+        let mut many_tokens = Vec::new();
+        for i in 0..(MAX_CHAT_DRAFT_TOKENS + 15) {
+            let start = tok_text.len();
+            let raw = format!("@f{i}");
+            tok_text.push_str(&raw);
+            let end = tok_text.len();
+            tok_text.push(' ');
+            many_tokens.push(PersistedDraftToken {
+                start,
+                end,
+                id: format!("id-{i}"),
+                text: raw,
+                label: format!("f{i}"),
+            });
+        }
+        store.set_with_tokens("sess-toks", tok_text, many_tokens);
+        assert_eq!(store.get_tokens("sess-toks").len(), MAX_CHAT_DRAFT_TOKENS);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

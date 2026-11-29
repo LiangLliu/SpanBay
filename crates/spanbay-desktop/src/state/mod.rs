@@ -23,15 +23,17 @@ pub use composer_triggers::{
     RankedSlashGroup, RankedSlashRow, SlashActionId, SlashActionInput, SlashCandidateKind,
     SlashGroupId, SlashSkillInput, SpanBayObjectGroup, TriggerKind, TriggerMatch,
     context_ref_cache_key, disambiguate_file_labels, elide_middle_dir, format_at_drill_in_token,
-    format_kib, format_line_range, initial_active_index, match_text_indices, parse_at_query,
-    parse_trigger_token, parse_trigger_token_allowing_trailing_space, rank_slash_groups,
-    sanitize_token_field, score_candidate, split_file_path, unescape_at_query,
+    format_kib, format_line_range, initial_active_index, is_trigger_left_boundary,
+    match_text_indices, parse_at_query, parse_trigger_token,
+    parse_trigger_token_allowing_trailing_space, rank_slash_groups, sanitize_token_field,
+    score_candidate, split_file_path, unescape_at_query,
 };
 pub use composer_triggers_at::{
     RankAtInput, RankedAtGroup, RankedAtGroupKind, RankedAtRow, RankedAtRowKind,
-    ReconstructedQueuedDraft, UserMessageDisplay, UserMessageMention, parse_context_block,
-    rank_at_groups, reconstruct_queued_turn_draft, short_ref_id, split_agent_message_display,
-    split_user_message_parts, user_authored_text,
+    ReconstructedQueuedDraft, SYNTHETIC_CHIP_SENTINEL, UserMessageDisplay, UserMessageMention,
+    find_unoccupied_bounded, parse_context_block, rank_at_groups, reconstruct_queued_turn_draft,
+    short_ref_id, split_agent_message_display, split_user_message_parts,
+    strip_synthetic_chip_ranges, user_authored_text,
 };
 pub use composer_triggers_data::{
     CachedSpanBayObjects, SpanBayObjectItem, load_spanbay_objects_snapshot,

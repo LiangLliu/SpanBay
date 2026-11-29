@@ -854,3 +854,71 @@ fn headers_spaced_assignments_form_keys_and_url_userinfo_are_redacted() {
     assert!(is_credential_key_name("db_password"));
     assert!(is_credential_key_name("auth_token"));
 }
+
+#[test]
+fn source_code_and_json_metrics_stay_unchanged_while_real_secrets_are_redacted() {
+    let must_not_change = [
+        r#"if token == "foo""#,
+        r#"if token === "foo""#,
+        "let is_secret = row.get(3)?;",
+        "let cancel_token = CancelToken::new();",
+        "let token = CancelToken::new();",
+        "let secret = row.get(3)?;",
+        "let is_secret = true;",
+        "let cookie = req.cookie();",
+        "self.token = next_value",
+        r#"{"per-token": 0.002, "currency": "USD"}"#,
+        r#"{"per-token": "$0.002", "currency": "USD"}"#,
+        "prompt-token: 1200, output-token: 300",
+        r#"{"is_secret": "yes", "cancel_token": "tok-1"}"#,
+        r#"{"cookie": null, "n": 1}"#,
+    ];
+    for sample in must_not_change {
+        assert_eq!(
+            redact_secrets(sample, &[]),
+            sample,
+            "must stay unchanged: {sample}"
+        );
+    }
+    let sk = format!("sk-abc{}", "1234567890abcdef");
+    check(&[
+        (&format!("api_key = {sk}"), "api_key = <R>"),
+        (&format!("api_key = \"{sk}\""), "api_key = \"<R>\""),
+        ("Authorization: Bearer xyz", "Authorization: <R>"),
+        ("x-api-key: abc", "x-api-key: <R>"),
+        (
+            "x-relay-token: abc123, count: 5",
+            "x-relay-token: <R>, count: 5",
+        ),
+        (
+            "key=my_api_key&sig=hmac_sig_99&page=1",
+            "key=<R>&sig=<R>&page=1",
+        ),
+        (
+            "https://user:pass@proxy.local:8080/v1",
+            "https://user:<R>@proxy.local:8080/v1",
+        ),
+    ]);
+    let vault = "vault_secret_needle_9876".to_owned();
+    assert_eq!(
+        redact_secrets(&format!("line with {vault} inside"), &[vault]),
+        format!("line with {REDACTED} inside")
+    );
+    for non_cred in [
+        "is_secret",
+        "cancel_token",
+        "per-token",
+        "prompt-token",
+        "output-token",
+        "monkeytoken",
+    ] {
+        assert!(!key_is_credential(non_cred), "not a credential: {non_cred}");
+    }
+    for punctuated_cred in ["#token", "$api_key", "auth[token]"] {
+        assert!(
+            key_is_credential(punctuated_cred),
+            "punctuated credential key must match: {punctuated_cred}"
+        );
+    }
+    assert!(!key_is_credential("#is_secret"));
+}

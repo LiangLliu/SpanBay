@@ -287,11 +287,10 @@
   }
 
   // ── Unified PayloadBlock Renderer (mirrors ui/payload_viewer.rs) ─────────
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   function renderPayloadBlock(raw, opts = {}) {
     const text = String(raw ?? "");
     const trimmed = text.trim();
-    const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    let fmt = opts.format || "Text";
     let display = text;
     if (!opts.format && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
       try {
@@ -404,15 +403,15 @@
             ${node.branches.map((br) => `
               <div class="list-row" style="background:${br.matched ? "var(--ok-soft)" : "var(--bg-surface)"};border-color:${br.matched ? "var(--ok-border)" : "var(--border-subtle)"}">
                 <div class="list-row-col">
-                  <span class="list-row-title">${br.label}</span>
-                  <span class="mono fs-2xs text-muted">${br.expr} → ${br.targets.join(", ")}</span>
+                  <span class="list-row-title">${esc(br.label)}</span>
+                  <span class="mono fs-2xs text-muted">${esc(br.expr)} → ${esc(br.targets.join(", "))}</span>
                 </div>
                 <span class="tag ${br.matched ? "tag-ok" : ""}">${br.matched ? "命中" : "跳过"}</span>
               </div>`).join("")}
           </div>`
         : "";
       const laneChips = (flowUi.model.lanes || [])
-        .map((l) => `<button type="button" class="tag${l.id === node.lane ? " tag-accent" : ""}" data-flow-set-lane="${l.id}">${l.label}</button>`)
+        .map((l) => `<button type="button" class="tag${l.id === node.lane ? " tag-accent" : ""}" data-flow-set-lane="${esc(l.id)}">${esc(l.label)}</button>`)
         .join("");
       body.innerHTML = `
         <div class="card-panel">
@@ -422,35 +421,36 @@
         </div>
         <div class="card-panel">
           <div class="card-panel-head"><span>上游依赖 (depends_on)</span><span class="tag">${deps.length} 个</span></div>
-          <div class="row-wrap">${deps.length ? deps.map((d) => `<span class="tag">${d}</span>`).join("") : `<span class="text-muted">入口步骤（无上游依赖）</span>`}</div>
+          <div class="row-wrap">${deps.length ? deps.map((d) => `<span class="tag">${esc(d)}</span>`).join("") : `<span class="text-muted">入口步骤（无上游依赖）</span>`}</div>
         </div>
         ${branchesHtml}`;
     } else if (flowUi.inspTab === "result") {
       const toneCls = node.status === "ok" ? "tag-ok" : node.status === "bad" ? "tag-bad" : node.status === "skipped" ? "" : "tag-accent";
       body.innerHTML = `
         <div class="card-panel">
-          <div class="card-panel-head"><span>执行状态与耗时</span><span class="tag ${toneCls}">${node.metric || node.status}</span></div>
+          <div class="card-panel-head"><span>执行状态与耗时</span><span class="tag ${toneCls}">${esc(node.metric || node.status)}</span></div>
           <div class="fs-xs text-muted">起始偏移：<b class="mono text-ink1">+${node.startMs || 0} ms</b> · 持续 <b class="mono text-ink1">${node.durationMs || 0} ms</b></div>
-          ${node.assert ? `<div class="fs-2xs ${node.status === "bad" ? "text-bad" : "text-ink2"}">断言：${node.assert}</div>` : ""}
+          ${node.assert ? `<div class="fs-2xs ${node.status === "bad" ? "text-bad" : "text-ink2"}">断言：${esc(node.assert)}</div>` : ""}
         </div>
         <div class="card-panel">
           <div class="card-panel-head"><span>响应快照（统一 PayloadViewer）</span><button type="button" class="text-accent" data-nav-to="history">查看历史 ↗</button></div>
           ${renderPayloadBlock(node.body || "// 控制步骤（无 HTTP 响应体）")}
         </div>`;
     } else {
+      const methodCls = node.method ? `m-${String(node.method).toLowerCase().replace(/[^a-z0-9-]/g, "")}` : "";
       body.innerHTML = `
         <div class="card-panel">
-          <div class="card-panel-head"><span>请求与归属</span><span class="tag">${laneName}</span></div>
-          <div>${node.method ? `<span class="m-${node.method.toLowerCase()}">${node.method}</span> ` : ""}<code class="text-ink1">${node.subtitle || "—"}</code></div>
-          ${node.retry ? `<div class="fs-2xs text-muted">重试与超时：${node.retry}</div>` : ""}
+          <div class="card-panel-head"><span>请求与归属</span><span class="tag">${esc(laneName)}</span></div>
+          <div>${node.method ? `<span class="${methodCls}">${esc(node.method)}</span> ` : ""}<code class="text-ink1">${esc(node.subtitle || "—")}</code></div>
+          ${node.retry ? `<div class="fs-2xs text-muted">重试与超时：${esc(node.retry)}</div>` : ""}
         </div>
         <div class="card-panel">
           <div class="card-panel-head"><span>提取变量 (Extract)</span><span class="tag">JSONPath</span></div>
-          <div class="mono fs-2xs text-ink2">${node.extract || "—（无提取变量）"}</div>
+          <div class="mono fs-2xs text-ink2">${esc(node.extract || "—（无提取变量）")}</div>
         </div>
         <div class="card-panel">
           <div class="card-panel-head"><span>步骤断言</span></div>
-          <div class="fs-2xs text-ink2">${node.assert || "—"}</div>
+          <div class="fs-2xs text-ink2">${esc(node.assert || "—")}</div>
         </div>`;
     }
   }
@@ -952,10 +952,51 @@
         const k = kEl?.value.trim() || "custom_header"; const v = vEl?.value.trim() || "demo-value"; const lv = lEl?.value.trim() || "";
         if (tbody) {
           const tr = document.createElement("tr");
-          const localCell = lv
-            ? `<td class="mono row-center" style="gap:5px"><span class="tag tag-accent" style="height:17px">本机</span><span class="flex-1">${lv}</span><button class="btn-icon" style="width:18px;height:18px" data-action="reset-local-override" title="清除本机覆盖">↺</button></td>`
-            : `<td class="text-faint">—</td>`;
-          tr.innerHTML = `<td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">${k}</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">${v}</td>${localCell}<td class="text-muted">新增</td>`;
+          const tdChk = document.createElement("td");
+          tdChk.className = "text-center";
+          const chk = document.createElement("span");
+          chk.className = "check-box checked";
+          chk.textContent = "✓";
+          tdChk.appendChild(chk);
+
+          const tdKey = document.createElement("td");
+          tdKey.className = "mono";
+          tdKey.textContent = k;
+
+          const tdVal = document.createElement("td");
+          tdVal.className = "mono inline-edit-cell";
+          tdVal.dataset.action = "inline-edit-cell";
+          tdVal.textContent = v;
+
+          const tdLocal = document.createElement("td");
+          if (lv) {
+            tdLocal.className = "mono row-center";
+            tdLocal.style.gap = "5px";
+            const badge = document.createElement("span");
+            badge.className = "tag tag-accent";
+            badge.style.height = "17px";
+            badge.textContent = "本机";
+            const valSpan = document.createElement("span");
+            valSpan.className = "flex-1";
+            valSpan.textContent = lv;
+            const resetBtn = document.createElement("button");
+            resetBtn.className = "btn-icon";
+            resetBtn.style.width = "18px";
+            resetBtn.style.height = "18px";
+            resetBtn.dataset.action = "reset-local-override";
+            resetBtn.title = "清除本机覆盖";
+            resetBtn.textContent = "↺";
+            tdLocal.append(badge, valSpan, resetBtn);
+          } else {
+            tdLocal.className = "text-faint";
+            tdLocal.textContent = "—";
+          }
+
+          const tdNote = document.createElement("td");
+          tdNote.className = "text-muted";
+          tdNote.textContent = "新增";
+
+          tr.append(tdChk, tdKey, tdVal, tdLocal, tdNote);
           tbody.insertBefore(tr, tbody.lastElementChild);
         }
         if (kEl) kEl.value = ""; if (vEl) vEl.value = ""; if (lEl) lEl.value = "";
@@ -967,20 +1008,31 @@
         if (t.querySelector("input")) break;
         const cur = t.classList.contains("kv-ph") ? "" : t.textContent.trim();
         t.classList.remove("kv-ph");
-        t.innerHTML = `<div class="input-box sm"><input value="${cur.replace(/"/g, "&quot;")}" /></div>`;
-        const inp = t.querySelector("input");
-        inp?.focus();
-        inp?.select();
+        const box = document.createElement("div");
+        box.className = "input-box sm";
+        const inp = document.createElement("input");
+        inp.value = cur;
+        box.appendChild(inp);
+        t.replaceChildren(box);
+        inp.focus();
+        inp.select();
+        let settled = false;
         const commit = () => {
+          if (settled) return;
+          settled = true;
           const next = inp.value.trim();
           t.textContent = next || "未填写（引用时提示未解析）";
           if (!next) t.classList.add("kv-ph");
           if (next !== cur) markEnvDirty(true);
         };
-        inp?.addEventListener("blur", commit, { once: true });
-        inp?.addEventListener("keydown", (ev) => {
+        inp.addEventListener("blur", commit, { once: true });
+        inp.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter") inp.blur();
-          if (ev.key === "Escape") { t.textContent = cur || "未填写（引用时提示未解析）"; if (!cur) t.classList.add("kv-ph"); }
+          if (ev.key === "Escape") {
+            settled = true;
+            t.textContent = cur || "未填写（引用时提示未解析）";
+            if (!cur) t.classList.add("kv-ph");
+          }
         });
         break;
       }
@@ -1049,7 +1101,16 @@
         if (body) {
           const line = document.createElement("div");
           line.className = "console-row";
-          line.innerHTML = `<span class="text-faint">${new Date().toTimeString().slice(0, 8)}</span><span class="tag tag-ok" style="height:17px">HTTP</span><span>GET https://billing.staging.acme.dev/invoices?status=open&amp;limit=25 → 200 OK (${ms} ms)</span>`;
+          const ts = document.createElement("span");
+          ts.className = "text-faint";
+          ts.textContent = new Date().toTimeString().slice(0, 8);
+          const tagEl = document.createElement("span");
+          tagEl.className = "tag tag-ok";
+          tagEl.style.height = "17px";
+          tagEl.textContent = "HTTP";
+          const msgEl = document.createElement("span");
+          msgEl.textContent = `GET https://billing.staging.acme.dev/invoices?status=open&limit=25 → 200 OK (${ms} ms)`;
+          line.append(ts, tagEl, msgEl);
           body.prepend(line);
         }
         ov()?.toast(`请求成功 · 200 OK (${ms} ms · 4.2 KB)`);

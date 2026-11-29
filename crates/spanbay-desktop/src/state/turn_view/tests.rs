@@ -607,3 +607,122 @@ fn replacing_prefix_message_parts_with_same_id_and_seq_invalidates_prefix_cache(
         "same-id/seq prefix message update must invalidate PrefixCacheKey via messages_version"
     );
 }
+
+#[test]
+fn tool_output_starting_with_context_tag_is_not_stripped_while_user_contexts_are() {
+    let ctx_like_output = "<context kind=\"file\" label=\"src/foo.rs\">\nfn main() {}\n</context>";
+    let mut thread = ChatThreadState::new("s-tool-ctx", "Tool Ctx");
+    thread.messages = vec![
+        mk_msg("u-1", 1, AgentRole::User, vec![HubPart::text("Read foo")]),
+        mk_msg(
+            "a-1",
+            2,
+            AgentRole::Assistant,
+            vec![HubPart::ToolCall {
+                id: "tc-saved".into(),
+                name: "read_file".into(),
+                arguments: r#"{"path":"src/foo.rs"}"#.into(),
+                signature: None,
+                origin: None,
+            }],
+        ),
+        mk_msg(
+            "t-1",
+            3,
+            AgentRole::Tool,
+            vec![HubPart::ToolResult {
+                call_id: "tc-saved".into(),
+                name: Some("read_file".into()),
+                content: vec![HubPart::text(ctx_like_output)],
+                is_error: false,
+            }],
+        ),
+        AgentMessage {
+            meta: spanbay_core::agent::model::AgentMessageMeta {
+                steered: true,
+                contexts: vec![spanbay_core::agent::model::MessageContextRef {
+                    kind: "file".into(),
+                    label: "src/bar.rs".into(),
+                    id: None,
+                }],
+                ..Default::default()
+            },
+            ..mk_msg(
+                "u-steer",
+                4,
+                AgentRole::User,
+                vec![
+                    HubPart::text("steer note"),
+                    HubPart::text(
+                        "<context kind=\"file\" label=\"src/bar.rs\">\nbar body\n</context>",
+                    ),
+                ],
+            )
+        },
+        mk_msg("a-2", 5, AgentRole::Assistant, vec![HubPart::text("Done")]),
+    ];
+    // Also include a live completed tool call whose result starts with `<context ...>`.
+    thread.tool_calls.push(crate::state::LiveToolCall {
+        call_id: "tc-live".into(),
+        name: "read_file".into(),
+        source: spanbay_core::agent::model::ToolSource::Builtin,
+        arguments: r#"{"path":"src/live.rs"}"#.into(),
+        output: Vec::new(),
+        result_parts: vec![HubPart::text(ctx_like_output)],
+        status: Some(spanbay_core::agent::model::ToolCallStatus::Ok),
+        duration_ms: Some(5),
+        exit_code: None,
+        resolution: None,
+    });
+
+    let entries = build_thread_turn_entries(
+        &thread,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Verbose,
+    );
+    let ThreadTurnEntry::AssistantTurn(turn) = &entries[1] else {
+        panic!("expected AssistantTurn");
+    };
+    let mut saw_saved = false;
+    let mut saw_live = false;
+    let mut saw_steer = false;
+    for item in &turn.spine {
+        match item {
+            TurnActivityItem::ToolCall(tc) if tc.call_id == "tc-saved" => {
+                saw_saved = true;
+                assert!(
+                    tc.pres
+                        .cleaned_full_output
+                        .as_deref()
+                        .is_some_and(|s| s.contains("<context kind=\"file\"")),
+                    "saved tool output starting with <context> must not be stripped: {:?}",
+                    tc.pres.cleaned_full_output
+                );
+            }
+            TurnActivityItem::ToolCall(tc) if tc.call_id == "tc-live" => {
+                saw_live = true;
+                assert!(
+                    tc.pres
+                        .cleaned_full_output
+                        .as_deref()
+                        .is_some_and(|s| s.contains("<context kind=\"file\"")),
+                    "live tool output starting with <context> must not be stripped: {:?}",
+                    tc.pres.cleaned_full_output
+                );
+            }
+            TurnActivityItem::SteerNote { text, .. } => {
+                saw_steer = true;
+                assert_eq!(
+                    text, "steer note",
+                    "user steer message must strip attached <context>"
+                );
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_saved && saw_live && saw_steer);
+}

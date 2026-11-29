@@ -8,7 +8,6 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::agent::attachments::attachment_parts;
 use spanbay_desktop::core::app::agent_queue_update_impl;
-use spanbay_desktop::core::model::hub::HubPart;
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
@@ -55,6 +54,8 @@ impl ChatView {
         }
         self.pending_draft_sync = None;
         self.editing_queue_id = None;
+        self.triggers.editing_queue_prior_draft = None;
+        self.triggers.pending_synthetic_chip_fold = false;
         self.composer
             .update(cx, |c, cx| c.set_value(context_markdown, window, cx));
         self.status_msg = Some((
@@ -62,56 +63,6 @@ impl ChatView {
             crate::ui::tr(cx).chat().act_context_attached(&title),
         ));
         cx.notify();
-    }
-
-    pub fn begin_edit_queued_turn(
-        &mut self,
-        queue_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(item) = self
-            .thread
-            .queued_turns
-            .iter()
-            .find(|q| q.id == queue_id)
-            .cloned()
-        else {
-            return;
-        };
-        let (content, reconstructed) = self.rebuild_queued_turn_content(&item);
-        self.editing_queue_id = Some(queue_id.clone());
-        self.pending_attachments.clear();
-        self.triggers.editing_queue_preserved_contexts = reconstructed.preserved_contexts;
-        self.triggers.editing_queue_preserved_parts = item
-            .parts
-            .iter()
-            .filter(|p| !matches!(p, HubPart::Text { .. }))
-            .cloned()
-            .collect();
-        self.composer
-            .update(cx, |c, cx| c.set_value(content, window, cx));
-        self.recompute_file_chip_disambiguation(cx);
-        self.hydrate_editing_queued_turn_async(
-            queue_id,
-            reconstructed.unresolved_refs,
-            reconstructed.non_text_attachment_ids,
-            cx,
-        );
-        cx.notify();
-    }
-
-    pub fn cancel_edit_queued_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing_queue_id.take().is_some() {
-            self.triggers.queue_edit_lookup_epoch =
-                self.triggers.queue_edit_lookup_epoch.wrapping_add(1);
-            self.triggers.editing_queue_preserved_contexts.clear();
-            self.triggers.editing_queue_preserved_parts.clear();
-            self.pending_attachments.clear();
-            self.composer
-                .update(cx, |c, cx| c.set_value("", window, cx));
-            cx.notify();
-        }
     }
 
     pub fn save_edited_queued_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -140,6 +91,7 @@ impl ChatView {
         self.editing_queue_id = None;
         self.triggers.queue_edit_lookup_epoch =
             self.triggers.queue_edit_lookup_epoch.wrapping_add(1);
+        self.triggers.pending_synthetic_chip_fold = false;
         self.close_trigger_popup(false, cx);
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
@@ -148,6 +100,7 @@ impl ChatView {
         let preserved_parts = std::mem::take(&mut self.triggers.editing_queue_preserved_parts);
         let preserved_contexts =
             std::mem::take(&mut self.triggers.editing_queue_preserved_contexts);
+        let prior_draft = self.triggers.editing_queue_prior_draft.take();
         let mut parts = attachment_parts(&atts, &text);
         for part in &preserved_parts {
             let dup =
@@ -168,16 +121,32 @@ impl ChatView {
             move |state| agent_queue_update_impl(state, &sid, &qid, parts, skills, &contexts),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
+                    if res.is_err() {
+                        this.save_backup_draft_for_session(&sid_check, &backup.draft, cx);
+                    }
                     return;
                 }
                 match res {
-                    Ok(q) => this.thread.queued_turns = q,
+                    Ok(q) => {
+                        this.thread.queued_turns = q;
+                        this.reconcile_editing_queue_id(cx);
+                        if let Some(prior) = prior_draft
+                            && (!prior.draft.text.is_empty()
+                                || !prior.draft.tokens.is_empty()
+                                || !prior.attachments.is_empty())
+                            && this.composer.read(cx).value().is_empty()
+                            && this.pending_draft_sync.is_none()
+                        {
+                            this.restore_composer_backup(prior);
+                        }
+                    }
                     Err(e) => {
                         this.restore_composer_backup(backup);
                         if this.thread.queued_turns.iter().any(|q| q.id == qid_for_cb) {
                             this.editing_queue_id = Some(qid_for_cb);
                             this.triggers.editing_queue_preserved_parts = preserved_parts;
                             this.triggers.editing_queue_preserved_contexts = preserved_contexts;
+                            this.triggers.editing_queue_prior_draft = prior_draft;
                         }
                         this.status_msg = Some((Tone::Danger, e.message().to_owned()));
                     }

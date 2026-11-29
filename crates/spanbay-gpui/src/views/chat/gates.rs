@@ -20,6 +20,7 @@ use crate::ui::{
 use crate::views::runs::graph::render_plan_preview_graph;
 
 use super::ChatView;
+use super::composer_triggers_tokens::ComposerSubmitBackup;
 
 impl ChatView {
     pub fn approve_plan(
@@ -33,12 +34,18 @@ impl ChatView {
             return;
         }
         // The approval goes to the model in the interface language, followed by any composer note.
-        let note = self.composer.read(cx).value().trim().to_owned();
+        let (note, _skills, _contexts, draft_backup) = self.extract_composer_payload(cx);
+        let backup = ComposerSubmitBackup {
+            draft: draft_backup,
+            attachments: Vec::new(),
+            diff_comments: Vec::new(),
+        };
         let mut text = crate::ui::tr(cx).chat().plan_approved_text().to_owned();
         if !note.is_empty() {
             text.push_str("\n\n");
             text.push_str(&note);
         }
+        self.close_trigger_popup(false, cx);
         self.plan_revising = false;
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
@@ -49,6 +56,9 @@ impl ChatView {
             move |state| async move { agent_plan_approve_impl(&state, &sid, Some(text), mode).await },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
+                    if res.is_err() {
+                        this.save_backup_draft_for_session(&sid_check, &backup.draft, cx);
+                    }
                     return;
                 }
                 match res {
@@ -68,9 +78,7 @@ impl ChatView {
                         ));
                     }
                     Err(e) => {
-                        this.pending_draft_sync = Some(
-                            super::composer_triggers_tokens::PendingComposerDraft::plain(note),
-                        );
+                        this.restore_composer_backup(backup);
                         this.status_msg = Some((Tone::Danger, e.message().to_owned()));
                     }
                 }

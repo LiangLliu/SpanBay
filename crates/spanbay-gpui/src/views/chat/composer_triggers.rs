@@ -1,23 +1,15 @@
 //! Composer `/` and `@` trigger state machine, selection handlers,
 //! and off-UI-thread workspace file & SpanBay object search.
 
-use std::cell::Cell;
-use std::collections::HashMap;
 use std::ops::Range;
-use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{Bounds, Context, Pixels, ScrollHandle, Task, Window};
-use spanbay_desktop::core::agent::dto::ContextRef;
-use spanbay_desktop::core::app::{
-    MAX_CONTEXTS_PER_MESSAGE, WorkspaceSearchEntry, workspace_search_files_impl,
-};
-use spanbay_desktop::core::model::hub::HubPart;
+use gpui_kit::{Context, Point, ScrollHandle, Window};
+use spanbay_desktop::core::app::{MAX_CONTEXTS_PER_MESSAGE, workspace_search_files_impl};
 use spanbay_desktop::state::{
-    ActiveTrigger, CachedSpanBayObjects, ComposerChipMeta, DismissedTrigger, SlashActionId,
-    SpanBayObjectGroup, TriggerKind, context_ref_cache_key, format_at_drill_in_token,
-    load_spanbay_objects_snapshot, parse_at_query, parse_trigger_token,
-    parse_trigger_token_allowing_trailing_space,
+    ComposerChipMeta, DismissedTrigger, SlashActionId, TriggerKind, context_ref_cache_key,
+    format_at_drill_in_token, is_trigger_left_boundary, load_spanbay_objects_snapshot,
+    parse_at_query, parse_trigger_token, parse_trigger_token_allowing_trailing_space,
 };
 
 use crate::bridge::spawn_blocking_into;
@@ -26,66 +18,16 @@ use crate::ui::{
 };
 
 use super::ChatView;
-pub use super::composer_triggers_rank::{TriggerDisplayGroup, TriggerDisplayRow, TriggerRowAction};
+pub use super::composer_triggers_rank::{
+    ComposerTriggersState, TriggerDisplayGroup, TriggerDisplayRow, TriggerRowAction,
+};
 use super::composer_triggers_tokens::extract_payload_from_content;
-
 /// Anti-flicker delay before showing the workspace file loading strip.
 const FILE_LOADING_DELAY: Duration = Duration::from_millis(200);
 /// Typing debounce before hitting the disk walker for non-empty `@` queries.
 const FILE_SEARCH_DEBOUNCE: Duration = Duration::from_millis(45);
 /// Workspace file search result cap per query.
 const FILE_SEARCH_LIMIT: u32 = 50;
-
-/// Full composer trigger + inline chip hover state owned by [`ChatView`].
-#[derive(Default)]
-pub struct ComposerTriggersState {
-    pub active: Option<ActiveTrigger>,
-    pub dismissed: Option<DismissedTrigger>,
-    pub cat_filter: Option<SpanBayObjectGroup>,
-    pub groups: Vec<TriggerDisplayGroup>,
-    pub flat_actions: Vec<TriggerRowAction>,
-    pub flat_row_ids: Vec<String>,
-    pub scroll_child_indices: Vec<usize>,
-    pub active_idx: Option<usize>,
-    pub scroll_handle: ScrollHandle,
-    pub composer_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Currently hovered inline chip keyed by `(token_id, byte_range)` to prevent adjacent-chip flicker.
-    pub hovered_chip: Option<(String, Range<usize>, ComposerChipMeta, Bounds<Pixels>)>,
-    pub file_results: Vec<WorkspaceSearchEntry>,
-    /// Folder prefix of the search that produced `file_results`, used to drop stale rows on drill-in.
-    pub file_results_dir_prefix: Option<String>,
-    /// Remembers rich chip display labels/methods/sizes by `ContextRef` key for queued-turn backfill.
-    pub chip_meta_cache: HashMap<String, ComposerChipMeta>,
-    pub last_file_query: Option<(String, String)>,
-    pub search_epoch: u64,
-    pub search_in_flight: bool,
-    pub loading_shown: bool,
-    pub debounce_task: Option<Task<()>>,
-    pub loading_timer_task: Option<Task<()>>,
-    pub search_task: Option<Task<()>>,
-    pub object_cache: Option<CachedSpanBayObjects>,
-    pub objects_epoch: u64,
-    pub objects_task: Option<Task<()>>,
-    pub allow_empty_slash_before_space: bool,
-    /// `true` once the user moves selection via keyboard/hover so async updates preserve their pick.
-    pub selection_pinned_by_user: bool,
-    /// Set during `capture_action(Escape)` while IME is composing so bubble `on_action(Escape)`
-    /// stops `Escape` after the textarea unmarks text without closing outer sheets/overlays.
-    pub ime_escape_consumed: bool,
-    pub last_observed: (String, usize, usize, bool),
-    /// Non-chip `ContextRef` variants preserved losslessly while editing a queued turn.
-    pub editing_queue_preserved_contexts: Vec<ContextRef>,
-    /// Non-text `HubPart`s (images/PDFs) preserved losslessly while editing a queued turn.
-    pub editing_queue_preserved_parts: Vec<HubPart>,
-    pub queue_edit_lookup_epoch: u64,
-}
-
-impl ComposerTriggersState {
-    #[must_use]
-    pub fn is_open(&self) -> bool {
-        self.active.is_some()
-    }
-}
 
 impl ChatView {
     /// Returns the active session's non-empty bound workspace folder, if any.
@@ -171,11 +113,19 @@ impl ChatView {
 
         let was_open = self.triggers.is_open();
         let prev_kind = self.triggers.active.as_ref().map(|a| a.kind);
+        let query_changed = prev_kind != Some(tok.kind)
+            || self
+                .triggers
+                .active
+                .as_ref()
+                .is_none_or(|a| a.query != tok.query);
         if prev_kind != Some(tok.kind) && tok.kind != TriggerKind::At {
             self.triggers.cat_filter = None;
         }
         self.triggers.active = Some(tok.clone());
-
+        if query_changed {
+            self.reset_trigger_scroll();
+        }
         if tok.kind == TriggerKind::At {
             if !was_open
                 || prev_kind != Some(TriggerKind::At)
@@ -209,9 +159,16 @@ impl ChatView {
         self.triggers.file_results.clear();
         self.triggers.file_results_dir_prefix = None;
         self.triggers.active_idx = None;
+        self.reset_trigger_scroll();
         self.invalidate_trigger_object_cache();
         self.cancel_file_search();
         cx.notify();
+    }
+
+    /// Resets the trigger popup scroll container back to the top (clearing any pending item scroll).
+    pub fn reset_trigger_scroll(&mut self) {
+        self.triggers.scroll_handle.set_offset(Point::default());
+        self.triggers.scroll_handle = ScrollHandle::new();
     }
 
     /// Resets transient trigger UI and drops in-flight queries on session or binding changes.
@@ -219,6 +176,8 @@ impl ChatView {
         self.close_trigger_popup(false, cx);
         self.triggers.dismissed = None;
         self.triggers.hovered_chip = None;
+        self.triggers.last_disambiguated_file_chip_ids.clear();
+        self.triggers.pending_synthetic_chip_fold = false;
         self.triggers.last_observed = (String::new(), 0, 0, false);
     }
 
@@ -246,6 +205,7 @@ impl ChatView {
     /// Exits category drill-in back to the top-level `@` list.
     pub fn exit_category_filter(&mut self, cx: &mut Context<Self>) {
         if self.triggers.cat_filter.take().is_some() {
+            self.reset_trigger_scroll();
             self.rebuild_trigger_candidates(false, cx);
             cx.notify();
         }
@@ -253,6 +213,9 @@ impl ChatView {
 
     /// Footer `/ 技能` button: focuses existing `/` menu if active, else inserts `/` and opens it.
     pub fn insert_slash_from_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if textarea_is_composing(&self.composer, window, cx) {
+            return;
+        }
         if self
             .triggers
             .active
@@ -277,7 +240,7 @@ impl ChatView {
                 && !before
                     .chars()
                     .next_back()
-                    .is_some_and(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'))
+                    .is_some_and(is_trigger_left_boundary)
                 && !state.tokens().iter().any(|t| t.range().end == cursor);
             if needs_space { " /" } else { "/" }
         };
@@ -340,6 +303,7 @@ impl ChatView {
         match action {
             TriggerRowAction::OpenCategory(group) => {
                 self.triggers.cat_filter = Some(group);
+                self.reset_trigger_scroll();
                 self.rebuild_trigger_candidates(false, cx);
                 cx.notify();
             }

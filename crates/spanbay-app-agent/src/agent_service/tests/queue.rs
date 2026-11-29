@@ -262,3 +262,43 @@ fn queued_and_edited_turns_persist_and_resolve_contexts() {
     )));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn corrupt_queued_context_ref_errors_and_requeues_without_silent_drop() {
+    use crate::agent::model::QueuedContent;
+    use crate::agent_service::run::{dispatch_next, queued_parts};
+
+    let state = state();
+    let chat = session(&state, "CorruptCtx");
+    let bad_content = QueuedContent {
+        parts: parts("please inspect"),
+        skills: Vec::new(),
+        contexts: vec![serde_json::json!({"kind": "not_a_real_context_kind"})],
+    };
+
+    let err = queued_parts(&state, &chat.id, &bad_content).unwrap_err();
+    assert!(
+        matches!(err, AppError::Validation { .. }),
+        "corrupt queued ContextRef must surface an error, got: {err:?}"
+    );
+
+    // Enqueue the corrupt turn directly and dispatch: it must be requeued + queue paused rather
+    // than dispatched with its context silently dropped.
+    state
+        .store()
+        .requeue_front(&chat.id, &bad_content)
+        .expect("seed corrupt queued turn");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(dispatch_next(&state, &chat.id));
+
+    let remaining = agent_queue_list_impl(&state, &chat.id).expect("list queue");
+    assert_eq!(remaining.len(), 1, "turn must remain queued on corrupt ctx");
+    assert_eq!(remaining[0].contexts, bad_content.contexts);
+    assert!(
+        state.agent.runs.queue_paused(&chat.id),
+        "queue must pause instead of dropping corrupt attachment"
+    );
+}

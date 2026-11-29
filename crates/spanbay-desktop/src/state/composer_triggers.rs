@@ -247,15 +247,27 @@ impl ComposerChipMeta {
     /// Plain-text representation stored in the textarea buffer at the token's byte range.
     #[must_use]
     pub fn raw_text(&self) -> String {
-        let raw = match self {
-            Self::Skill { name, .. } => format!("/{}", sanitize_token_field(name)),
+        match self {
+            Self::Skill { name, .. } => {
+                let n = sanitize_token_field(name);
+                if n.is_empty() {
+                    "/skill".to_owned()
+                } else {
+                    format!("/{n}")
+                }
+            }
             Self::File {
                 path,
                 line_start,
                 line_end,
                 ..
             } => {
-                let p = sanitize_token_field(path);
+                let clean = sanitize_token_field(path);
+                let p = if clean.is_empty() {
+                    "file"
+                } else {
+                    clean.as_str()
+                };
                 match format_line_range(*line_start, *line_end) {
                     Some(r) => format!("@{p}:{r}"),
                     None => format!("@{p}"),
@@ -264,51 +276,77 @@ impl ComposerChipMeta {
             Self::Folder { path } => {
                 let clean = sanitize_token_field(path);
                 let trimmed = clean.trim_end_matches('/');
-                format!("@{trimmed}/")
+                if trimmed.is_empty() {
+                    "@folder/".to_owned()
+                } else {
+                    format!("@{trimmed}/")
+                }
             }
             Self::Request { method, name, .. } => {
                 let m = sanitize_token_field(method).to_ascii_uppercase();
                 let n = sanitize_token_field(name);
-                if m.is_empty() {
-                    format!("@{n}")
-                } else {
-                    format!("@{m} {n}")
+                match (m.is_empty(), n.is_empty()) {
+                    (false, false) => format!("@{m} {n}"),
+                    (false, true) => format!("@{m}"),
+                    (true, false) => format!("@{n}"),
+                    (true, true) => "@request".to_owned(),
                 }
             }
-            Self::History { name, .. }
-            | Self::Environment { name, .. }
-            | Self::Flow { name, .. }
-            | Self::MockServer { name, .. }
-            | Self::ChatSession { name, .. } => format!("@{}", sanitize_token_field(name)),
-        };
-        if raw.len() <= 1 {
-            "@ref".to_owned()
-        } else {
-            raw
+            Self::History { name, .. } => fallback_at_text(name, "history"),
+            Self::Environment { name, .. } => fallback_at_text(name, "env"),
+            Self::Flow { name, .. } => fallback_at_text(name, "flow"),
+            Self::MockServer { name, .. } => fallback_at_text(name, "mock"),
+            Self::ChatSession { name, .. } => fallback_at_text(name, "chat"),
         }
     }
 
     /// Default compact chip label (before same-name file disambiguation).
     #[must_use]
     pub fn base_label(&self) -> String {
-        let label = match self {
-            Self::Skill { name, .. } => format!("/{}", sanitize_token_field(name)),
-            Self::File { path, .. } => split_file_path(&sanitize_token_field(path)).0.to_owned(),
+        match self {
+            Self::Skill { name, .. } => {
+                let n = sanitize_token_field(name);
+                if n.is_empty() {
+                    "/skill".to_owned()
+                } else {
+                    format!("/{n}")
+                }
+            }
+            Self::File { path, .. } => {
+                let clean = sanitize_token_field(path);
+                let base = split_file_path(&clean).0;
+                if base.is_empty() {
+                    "file".to_owned()
+                } else {
+                    base.to_owned()
+                }
+            }
             Self::Folder { path } => {
                 let clean = sanitize_token_field(path);
-                format!("{}/", clean.trim_end_matches('/'))
+                let trimmed = clean.trim_end_matches('/');
+                if trimmed.is_empty() {
+                    "folder/".to_owned()
+                } else {
+                    format!("{trimmed}/")
+                }
             }
-            Self::Request { name, .. }
-            | Self::History { name, .. }
-            | Self::Environment { name, .. }
-            | Self::Flow { name, .. }
-            | Self::MockServer { name, .. }
-            | Self::ChatSession { name, .. } => sanitize_token_field(name),
-        };
-        if label.is_empty() {
-            "ref".to_owned()
-        } else {
-            label
+            Self::Request { method, name, .. } => {
+                let n = sanitize_token_field(name);
+                if !n.is_empty() {
+                    return n;
+                }
+                let m = sanitize_token_field(method).to_ascii_uppercase();
+                if m.is_empty() {
+                    "request".to_owned()
+                } else {
+                    m
+                }
+            }
+            Self::History { name, .. } => fallback_label(name, "history"),
+            Self::Environment { name, .. } => fallback_label(name, "env"),
+            Self::Flow { name, .. } => fallback_label(name, "flow"),
+            Self::MockServer { name, .. } => fallback_label(name, "mock"),
+            Self::ChatSession { name, .. } => fallback_label(name, "chat"),
         }
     }
 
@@ -442,30 +480,86 @@ pub fn format_kib(bytes: u64) -> String {
     }
 }
 
+fn fallback_at_text(name: &str, fallback: &str) -> String {
+    let clean = sanitize_token_field(name);
+    if clean.is_empty() {
+        format!("@{fallback}")
+    } else {
+        format!("@{clean}")
+    }
+}
+
+fn fallback_label(name: &str, fallback: &str) -> String {
+    let clean = sanitize_token_field(name);
+    if clean.is_empty() {
+        fallback.to_owned()
+    } else {
+        clean
+    }
+}
+
+fn is_opener_char(ch: char) -> bool {
+    matches!(ch, '(' | '[' | '{' | '（' | '【' | '「' | '『')
+}
+
+fn matching_opener(closer: char) -> Option<char> {
+    match closer {
+        ')' => Some('('),
+        ']' => Some('['),
+        '}' => Some('{'),
+        '）' => Some('（'),
+        '】' => Some('【'),
+        '」' => Some('「'),
+        '』' => Some('『'),
+        _ => None,
+    }
+}
+
+/// Returns `true` when `ch` is a valid left boundary immediately before `/` or `@`
+/// (whitespace or ASCII/full-width opening brackets).
+#[must_use]
+pub fn is_trigger_left_boundary(ch: char) -> bool {
+    ch.is_whitespace() || is_opener_char(ch)
+}
+
 fn is_boundary_char(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '(' | '[' | '{')
+    is_trigger_left_boundary(ch)
 }
 
 fn is_right_boundary_char(ch: char) -> bool {
     ch.is_whitespace()
+        || matching_opener(ch).is_some()
         || matches!(
             ch,
-            ')' | ']'
-                | '}'
-                | ','
-                | ';'
-                | '!'
-                | '?'
-                | '，'
-                | '。'
-                | '、'
-                | '；'
-                | '！'
-                | '？'
-                | '）'
-                | '】'
-                | '」'
+            ',' | ';' | '!' | '?' | '，' | '。' | '、' | '；' | '！' | '？'
         )
+}
+
+/// Returns `true` if `query` contains a closing bracket with no matching opener inside `query`
+/// (e.g. `(@foo)` or `/plan)` with caret after `)`). Balanced inner pairs like `file(1).rs`
+/// and quoted `@"..."` payloads are allowed.
+fn has_unmatched_closer(query: &str) -> bool {
+    let to_scan = if let Some(after_open) = query.strip_prefix('"') {
+        match after_open.find('"') {
+            Some(close_ix) => &after_open[close_ix + 1..],
+            None => return false,
+        }
+    } else {
+        query
+    };
+    let mut stack: Vec<char> = Vec::new();
+    for ch in to_scan.chars() {
+        if is_opener_char(ch) {
+            stack.push(ch);
+        } else if let Some(expected) = matching_opener(ch) {
+            if stack.last().copied() == Some(expected) {
+                stack.pop();
+            } else {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Formats an `@` folder drill-in token, escaping spaces as `\ ` so the trigger stays active.
@@ -589,11 +683,11 @@ fn parse_trigger_token_inner(
         return None;
     }
 
-    // Locate trigger char: either after leading opening brackets (`(@router`, `[/rev`),
-    // or right after an opening bracket inside a call expression (`check(@router`).
+    // Locate trigger char: either after leading opening brackets (`(@router`, `[/rev`, `（@foo`),
+    // or right after an opening bracket inside a call expression (`check(@router`, `fn(@file(1).rs`).
     let mut trig_rel = 0usize;
     for (idx, ch) in word.char_indices() {
-        if matches!(ch, '(' | '[' | '{') {
+        if is_opener_char(ch) {
             trig_rel = idx + ch.len_utf8();
         } else {
             break;
@@ -603,15 +697,15 @@ fn parse_trigger_token_inner(
     let trig_offset = if matches!(first_ch, '/' | '@') {
         trig_rel
     } else {
-        // Check for `ident(@query` where opening bracket immediately precedes `/` or `@`.
+        // Scan backward across all openers so inner `(` like `fn(@file(1).rs` does not mask `(@`.
         let mut found = None;
         for (idx, ch) in word.char_indices().rev() {
-            if matches!(ch, '(' | '[' | '{') {
+            if is_opener_char(ch) {
                 let after = idx + ch.len_utf8();
                 if matches!(word[after..].chars().next(), Some('/' | '@')) {
                     found = Some(after);
+                    break;
                 }
-                break;
             }
         }
         found?
@@ -646,6 +740,14 @@ fn parse_trigger_token_inner(
         return None;
     }
 
+    // Reject `@@foo` / `@@` (`@` preceded by `@` must not trigger).
+    if kind == TriggerKind::At && query.starts_with('@') {
+        return None;
+    }
+    // Reject unmatched closing brackets inside the token (`(@foo)`, `/plan)` with caret after `)`).
+    if has_unmatched_closer(query) {
+        return None;
+    }
     // Reject `/` containing another `/` (e.g. `/usr/bin` path) or any whitespace.
     if kind == TriggerKind::Slash && (query.contains('/') || query.chars().any(char::is_whitespace))
     {
@@ -707,20 +809,24 @@ pub struct ParsedAtQuery {
     pub range_display: Option<String>,
 }
 
-/// Parses an `@` trigger query into search text + optional line range (`:N`, `:N-M`, `:N-`).
+/// Parses an `@` trigger query into search text + optional line range (`:N` or `:N-M`, `1 <= N <= M`).
 ///
 /// Hosts and IP:port patterns (e.g. `127.0.0.1:4020`, `localhost:8080`, `api.acme.dev:443`)
-/// are never misinterpreted as line ranges.
+/// are never misinterpreted as line ranges, and a leading `/` (`@/refunds`) stays a query rather
+/// than a root folder drill-in.
 #[must_use]
 pub fn parse_at_query(raw_query: &str) -> ParsedAtQuery {
     let unescaped = unescape_at_query(raw_query);
     let trimmed = unescaped.trim();
     let (base, line_start, line_end) = split_line_range_suffix(trimmed);
     let range_display = format_line_range(line_start, line_end);
-    let dir_prefix = base
-        .rfind('/')
-        .map(|slash| base[..=slash].to_owned())
-        .filter(|p| !p.is_empty());
+    let dir_prefix = if base.starts_with('/') {
+        None
+    } else {
+        base.rfind('/')
+            .map(|slash| base[..=slash].to_owned())
+            .filter(|p| !p.is_empty())
+    };
     ParsedAtQuery {
         search_query: base.to_owned(),
         dir_prefix,
@@ -765,6 +871,14 @@ fn looks_like_file_path_for_range(prefix: &str) -> bool {
     )
 }
 
+fn parse_positive_u32(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = s.parse::<u32>().ok()?;
+    (n >= 1).then_some(n)
+}
+
 fn split_line_range_suffix(raw: &str) -> (&str, Option<u32>, Option<u32>) {
     let Some((prefix, suffix)) = raw.rsplit_once(':') else {
         return (raw, None, None);
@@ -772,31 +886,17 @@ fn split_line_range_suffix(raw: &str) -> (&str, Option<u32>, Option<u32>) {
     if !looks_like_file_path_for_range(prefix) {
         return (raw, None, None);
     }
-    // Keep matching the file while the user has just typed the trailing `:`.
-    if suffix.is_empty() {
-        return (prefix, None, None);
-    }
     if let Some((start_s, end_s)) = suffix.split_once('-') {
-        let Ok(start) = start_s.parse::<u32>() else {
+        let (Some(start), Some(end)) = (parse_positive_u32(start_s), parse_positive_u32(end_s))
+        else {
             return (raw, None, None);
         };
-        if start == 0 {
-            return (raw, None, None);
-        }
-        if end_s.is_empty() {
-            return (prefix, Some(start), None);
-        }
-        let Ok(end) = end_s.parse::<u32>() else {
-            return (raw, None, None);
-        };
-        if end == 0 || start > end {
+        if start > end {
             return (raw, None, None);
         }
         return (prefix, Some(start), Some(end));
     }
-    if let Ok(line) = suffix.parse::<u32>()
-        && line >= 1
-    {
+    if let Some(line) = parse_positive_u32(suffix) {
         return (prefix, Some(line), Some(line));
     }
     (raw, None, None)
@@ -939,6 +1039,9 @@ fn is_word_sep(ch: char) -> bool {
 }
 
 /// Computes character-level highlight indices and whether a match in `text` is strong.
+///
+/// Maps Unicode case-folding expansions (such as `'İ'` -> `['i', '\u{0307}']`) back to original
+/// character positions in `text` and prefers word-start matches over mid-word occurrences.
 #[must_use]
 pub fn match_text_indices(text: &str, query: &str) -> Option<(Vec<usize>, bool, i64)> {
     let q = query.trim().to_lowercase();
@@ -946,52 +1049,105 @@ pub fn match_text_indices(text: &str, query: &str) -> Option<(Vec<usize>, bool, 
         return Some((Vec::new(), true, 0));
     }
     let text_chars: Vec<char> = text.chars().collect();
-    let lower_chars: Vec<char> = text_chars
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
+    let mut folded: Vec<char> = Vec::with_capacity(text_chars.len());
+    let mut orig_idx: Vec<usize> = Vec::with_capacity(text_chars.len());
+    for (ci, &ch) in text_chars.iter().enumerate() {
+        for lc in ch.to_lowercase() {
+            folded.push(lc);
+            orig_idx.push(ci);
+        }
+    }
     let q_chars: Vec<char> = q.chars().collect();
-    if q_chars.len() > lower_chars.len() {
+    if q_chars.len() > folded.len() {
         return None;
     }
 
-    // Contiguous substring search on char slices (exact Unicode-safe char indices).
-    for start in 0..=lower_chars.len() - q_chars.len() {
-        if lower_chars[start..start + q_chars.len()] == q_chars[..] {
-            let indices: Vec<usize> = (start..start + q_chars.len()).collect();
-            let word_start = start == 0 || is_word_sep(lower_chars[start - 1]);
-            let bonus = if start == 0 {
-                60
-            } else if word_start {
-                35
+    let is_orig_word_start = |orig_i: usize| orig_i == 0 || is_word_sep(text_chars[orig_i - 1]);
+    let is_folded_word_start = |fi: usize| {
+        let oi = orig_idx[fi];
+        (fi == 0 || orig_idx[fi - 1] != oi) && is_orig_word_start(oi)
+    };
+
+    // Contiguous substring search across all occurrences, preferring start-of-string > word-start > mid-word.
+    let mut best_contig: Option<(u8, i64, usize)> = None;
+    for start in 0..=folded.len() - q_chars.len() {
+        if folded[start..start + q_chars.len()] == q_chars[..] {
+            let first_orig = orig_idx[start];
+            let (rank, base_bonus) = if first_orig == 0 && start == 0 {
+                (2u8, 60i64)
+            } else if is_folded_word_start(start) {
+                (1u8, 35i64)
             } else {
-                10
-            } - (start as i64).min(30);
-            return Some((indices, true, bonus));
+                (0u8, 10i64)
+            };
+            let bonus = base_bonus - (first_orig as i64).min(30);
+            if best_contig.is_none_or(|(br, bb, _)| (rank, bonus) > (br, bb)) {
+                best_contig = Some((rank, bonus, start));
+            }
         }
     }
+    if let Some((_, bonus, start)) = best_contig {
+        let mut indices = Vec::with_capacity(q_chars.len());
+        for &oi in &orig_idx[start..start + q_chars.len()] {
+            if indices.last().copied() != Some(oi) {
+                indices.push(oi);
+            }
+        }
+        return Some((indices, true, bonus));
+    }
 
-    // Ordered subsequence fallback.
-    let mut qi = 0usize;
-    let mut indices = Vec::with_capacity(q_chars.len());
-    for (ti, &ch) in lower_chars.iter().enumerate() {
-        if ch == q_chars[qi] {
-            indices.push(ti);
-            qi += 1;
-            if qi == q_chars.len() {
+    // Ordered subsequence fallback: backward suffix reachability + forward word-start preference.
+    let mut max_pos = vec![0usize; q_chars.len()];
+    let mut qi = q_chars.len();
+    for fi in (0..folded.len()).rev() {
+        if qi > 0 && folded[fi] == q_chars[qi - 1] {
+            qi -= 1;
+            max_pos[qi] = fi;
+            if qi == 0 {
                 break;
             }
         }
     }
-    if qi < q_chars.len() {
+    if qi > 0 {
         return None;
+    }
+
+    let mut folded_picks = Vec::with_capacity(q_chars.len());
+    let mut search_from = 0usize;
+    for (step, &qch) in q_chars.iter().enumerate() {
+        let limit = max_pos[step];
+        let mut picked = None;
+        let mut first_any = None;
+        for (offset, &ch) in folded[search_from..=limit].iter().enumerate() {
+            let fi = search_from + offset;
+            if ch == qch {
+                if first_any.is_none() {
+                    first_any = Some(fi);
+                }
+                if is_folded_word_start(fi) {
+                    picked = Some(fi);
+                    break;
+                }
+            }
+        }
+        let chosen = picked.or(first_any)?;
+        folded_picks.push(chosen);
+        search_from = chosen + 1;
+    }
+
+    let mut indices = Vec::with_capacity(folded_picks.len());
+    for fi in folded_picks {
+        let oi = orig_idx[fi];
+        if indices.last().copied() != Some(oi) {
+            indices.push(oi);
+        }
     }
 
     let mut consecutive = 0usize;
     let mut word_starts = 0usize;
     let mut total_gap = 0usize;
     for (i, &idx) in indices.iter().enumerate() {
-        if idx == 0 || is_word_sep(lower_chars[idx - 1]) {
+        if is_orig_word_start(idx) {
             word_starts += 1;
         }
         if i > 0 {
@@ -1002,7 +1158,7 @@ pub fn match_text_indices(text: &str, query: &str) -> Option<(Vec<usize>, bool, 
             }
         }
     }
-    let q_len = q_chars.len();
+    let q_len = indices.len().max(1);
     let strong = (word_starts >= q_len.min(2) && total_gap <= q_len * 4)
         || (q_len >= 2 && consecutive >= q_len - 1 && total_gap <= 2);
     let bonus = (word_starts as i64) * 18 + (consecutive as i64) * 12 - (total_gap as i64) * 4;
@@ -1427,17 +1583,18 @@ mod tests {
         assert_eq!(single.line_end, Some(42));
         assert_eq!(single.range_display.as_deref(), Some("42"));
 
-        let typing = parse_at_query("router.rs:10-");
-        assert_eq!(typing.search_query, "router.rs");
-        assert_eq!(typing.line_start, Some(10));
-        assert_eq!(typing.line_end, None);
-
-        let colon = parse_at_query("router.rs:");
-        assert_eq!(colon.search_query, "router.rs");
-        assert_eq!(colon.line_start, None);
-
-        // Invalid: 0-based, reversed, non-numeric, empty path.
-        for raw in ["router.rs:0", "router.rs:20-10", "router.rs:abc", ":10-20"] {
+        // Invalid: trailing colon, open-ended range, 0-based, reversed, leading `+`, non-numeric, empty path.
+        for raw in [
+            "router.rs:",
+            "router.rs:10-",
+            "router.rs:0",
+            "router.rs:20-10",
+            "router.rs:+10",
+            "router.rs:+10-20",
+            "router.rs:10-+20",
+            "router.rs:abc",
+            ":10-20",
+        ] {
             let bad = parse_at_query(raw);
             assert_eq!(bad.line_start, None, "must ignore invalid range in {raw}");
             assert_eq!(bad.line_end, None, "must ignore invalid range in {raw}");
@@ -1688,5 +1845,174 @@ mod tests {
             assert_eq!(parsed.line_end, None, "{host} must not parse as line range");
             assert_eq!(parsed.search_query, host);
         }
+    }
+
+    #[test]
+    fn trigger_boundaries_table_driven_brackets_double_at_fullwidth_and_esc_survival() {
+        type BoundaryCase<'a> = (&'a str, usize, Option<(TriggerKind, &'a str, usize)>);
+        let cases: &[BoundaryCase<'_>] = &[
+            // Esc + typing `)` leaves caret after `)` -> must NOT trigger.
+            ("/plan)", 6, None),
+            ("(/plan)", 7, None),
+            // `(@foo)` with caret after `)` -> must NOT trigger; before `)` -> triggers.
+            ("(@foo)", 6, None),
+            ("(@foo)", 5, Some((TriggerKind::At, "foo", 1))),
+            ("[@foo]", 6, None),
+            ("{@foo}", 6, None),
+            // `@@foo` and `@@` -> `@` preceded by `@` must NOT trigger.
+            ("@@foo", 5, None),
+            ("@@", 2, None),
+            ("(@@foo", 6, None),
+            ("check @@foo", 11, None),
+            // `(` inside the token after the trigger start (`fn(@file(1).rs`).
+            (
+                "fn(@file(1).rs",
+                14,
+                Some((TriggerKind::At, "file(1).rs", 3)),
+            ),
+            (
+                "fn(@file(1).rs)",
+                14,
+                Some((TriggerKind::At, "file(1).rs", 3)),
+            ),
+            ("fn(@file(1).rs)", 15, None),
+            ("fn(@file(1", 10, Some((TriggerKind::At, "file(1", 3))),
+            // Full-width openers `（【「『` and matching closers.
+            (
+                "（@foo",
+                "（@foo".len(),
+                Some((TriggerKind::At, "foo", "（".len())),
+            ),
+            (
+                "【@foo",
+                "【@foo".len(),
+                Some((TriggerKind::At, "foo", "【".len())),
+            ),
+            (
+                "「/plan",
+                "「/plan".len(),
+                Some((TriggerKind::Slash, "plan", "「".len())),
+            ),
+            (
+                "『@src/a.rs",
+                "『@src/a.rs".len(),
+                Some((TriggerKind::At, "src/a.rs", "『".len())),
+            ),
+            (
+                "看（@foo",
+                "看（@foo".len(),
+                Some((TriggerKind::At, "foo", "看（".len())),
+            ),
+            ("（@foo）", "（@foo）".len(), None),
+            (
+                "（@foo）",
+                "（@foo".len(),
+                Some((TriggerKind::At, "foo", "（".len())),
+            ),
+            ("『@foo』", "『@foo』".len(), None),
+            (
+                "『@foo』",
+                "『@foo".len(),
+                Some((TriggerKind::At, "foo", "『".len())),
+            ),
+        ];
+        for &(input, cursor, expected) in cases {
+            let got = parse_trigger_token(input, cursor, &[]);
+            match expected {
+                None => assert!(
+                    got.is_none(),
+                    "expected None for ({input:?}, cursor={cursor}), got {got:?}"
+                ),
+                Some((kind, query, start)) => {
+                    let tok = got.unwrap_or_else(|| {
+                        panic!("expected Some for ({input:?}, cursor={cursor}), got None")
+                    });
+                    assert_eq!(tok.kind, kind, "kind mismatch for {input:?}");
+                    assert_eq!(tok.query, query, "query mismatch for {input:?}");
+                    assert_eq!(tok.range.start, start, "start mismatch for {input:?}");
+                }
+            }
+        }
+
+        // `/plan` + Esc + typing `)` must keep dismissal intact and never reopen popup.
+        let active = parse_trigger_token("/plan", 5, &[]).expect("/plan");
+        let dismissed = DismissedTrigger::from_active(&active);
+        assert!(dismissed.still_present_in("/plan)"));
+        assert!(parse_trigger_token("/plan)", 6, &[]).is_none());
+        let back_left = parse_trigger_token("/plan)", 5, &[]).expect("before )");
+        assert!(dismissed.matches(&back_left));
+    }
+
+    #[test]
+    fn at_query_leading_slash_unicode_case_fold_word_start_and_empty_chip_raw_text() {
+        // Leading `/` after `@` is a query, never a root `dir_prefix`.
+        for q in ["/refunds", "/v1/refunds", "/"] {
+            let parsed = parse_at_query(q);
+            assert_eq!(parsed.dir_prefix, None, "@{q} must not set dir_prefix");
+            assert_eq!(parsed.search_query, q);
+        }
+        assert_eq!(
+            parse_at_query("src/refunds").dir_prefix.as_deref(),
+            Some("src/")
+        );
+
+        // Turkish capital dotted I (`İ`, U+0130) self-match and index mapping.
+        let (idx_self, strong_self, _) = match_text_indices("İ", "İ").expect("İ must self-match");
+        assert_eq!(idx_self, vec![0]);
+        assert!(strong_self);
+        let (idx_ist, _, _) = match_text_indices("İstanbul", "İs").expect("İstanbul must match İs");
+        assert_eq!(idx_ist, vec![0, 1]);
+        let (idx_tan, _, _) =
+            match_text_indices("İstanbul", "tan").expect("İstanbul must match tan");
+        assert_eq!(idx_tan, vec![2, 3, 4]);
+
+        // Prefer word-start matches over earlier mid-word matches (contiguous and subsequence).
+        let (contig_idx, _, _) =
+            match_text_indices("foobar_bar", "bar").expect("contiguous word-start");
+        assert_eq!(contig_idx, vec![7, 8, 9]);
+        let (sub_idx, _, _) =
+            match_text_indices("af_foo_bar", "fb").expect("subsequence word-start");
+        assert_eq!(sub_idx, vec![3, 7]);
+
+        // Empty Skill / Request / File / Folder edge cases produce sane, non-empty, trimmed text.
+        let empty_skill = ComposerChipMeta::Skill {
+            name: " \t ".into(),
+            description: String::new(),
+        };
+        assert_eq!(empty_skill.raw_text(), "/skill");
+        assert_eq!(empty_skill.base_label(), "/skill");
+
+        let empty_req_with_method = ComposerChipMeta::Request {
+            workspace_id: "w".into(),
+            request_id: "r".into(),
+            method: "post".into(),
+            name: "  ".into(),
+            detail: String::new(),
+        };
+        assert_eq!(empty_req_with_method.raw_text(), "@POST");
+        assert_eq!(empty_req_with_method.base_label(), "POST");
+
+        let empty_req_all = ComposerChipMeta::Request {
+            workspace_id: "w".into(),
+            request_id: "r".into(),
+            method: "".into(),
+            name: "\n".into(),
+            detail: String::new(),
+        };
+        assert_eq!(empty_req_all.raw_text(), "@request");
+        assert_eq!(empty_req_all.base_label(), "request");
+
+        let empty_file_range = ComposerChipMeta::File {
+            path: " ".into(),
+            line_start: Some(10),
+            line_end: Some(20),
+            bytes: None,
+        };
+        assert_eq!(empty_file_range.raw_text(), "@file:10-20");
+        assert_eq!(empty_file_range.base_label(), "file");
+
+        let empty_folder = ComposerChipMeta::Folder { path: "///".into() };
+        assert_eq!(empty_folder.raw_text(), "@folder/");
+        assert_eq!(empty_folder.base_label(), "folder/");
     }
 }

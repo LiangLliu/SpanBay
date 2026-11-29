@@ -319,11 +319,11 @@ pub fn approval_reason(workspace: &Path, path: &Path, for_write: bool) -> Option
         .collect();
     let is = |name: &OsStr, expected: &str| name.eq_ignore_ascii_case(expected);
     let last = names.last().and_then(|name| name.to_str()).unwrap_or("");
-    if last
-        .as_bytes()
-        .get(..4)
-        .is_some_and(|head| head.eq_ignore_ascii_case(b".env"))
-    {
+    if names.iter().any(|name| {
+        name.as_encoded_bytes()
+            .get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case(b".env"))
+    }) {
         return Some(format!(
             "'{}' is an environment file that may hold secrets",
             relative_display(workspace, path)

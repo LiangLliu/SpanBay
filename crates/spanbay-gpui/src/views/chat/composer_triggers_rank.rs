@@ -1,18 +1,27 @@
 //! Thin Layer 3 view adapter converting Layer 2 `/` and `@` rankings into display rows.
 
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 
-use gpui_kit::App;
+use gpui_kit::{App, Bounds, Context, Pixels, ScrollHandle, SharedString, Task, Window};
+use spanbay_desktop::core::agent::dto::ContextRef;
+use spanbay_desktop::core::app::WorkspaceSearchEntry;
+use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::state::{
-    ComposerChipMeta, RankAtInput, RankedAtGroupKind, RankedAtRowKind, SlashActionId,
-    SlashActionInput, SlashCandidateKind, SlashGroupId, SlashSkillInput, SpanBayObjectGroup,
-    TriggerKind, initial_active_index, parse_at_query, rank_at_groups, rank_slash_groups,
+    ActiveTrigger, CachedSpanBayObjects, ComposerChipMeta, DismissedTrigger, RankAtInput,
+    RankedAtGroupKind, RankedAtRowKind, SlashActionId, SlashActionInput, SlashCandidateKind,
+    SlashGroupId, SlashSkillInput, SpanBayObjectGroup, TriggerKind, initial_active_index,
+    parse_at_query, rank_at_groups, rank_slash_groups,
 };
 
+use crate::bridge::runtime;
 use crate::ui::UiIcon;
 
 use super::ChatView;
-
+use super::composer_triggers_tokens::{ComposerSubmitBackup, PendingComposerDraft};
 /// Actionable item represented by one selectable row in the trigger popup.
 #[derive(Debug, Clone)]
 pub enum TriggerRowAction {
@@ -45,7 +54,206 @@ pub struct TriggerDisplayGroup {
     pub header: String,
     pub rows: Vec<TriggerDisplayRow>,
 }
+
+/// Full composer trigger + inline chip hover state owned by [`ChatView`].
+#[derive(Default)]
+pub struct ComposerTriggersState {
+    pub active: Option<ActiveTrigger>,
+    pub dismissed: Option<DismissedTrigger>,
+    pub cat_filter: Option<SpanBayObjectGroup>,
+    pub groups: Vec<TriggerDisplayGroup>,
+    pub flat_actions: Vec<TriggerRowAction>,
+    pub flat_row_ids: Vec<String>,
+    pub scroll_child_indices: Vec<usize>,
+    pub active_idx: Option<usize>,
+    pub scroll_handle: ScrollHandle,
+    pub composer_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Currently hovered inline chip keyed by `(token_id, byte_range)` to prevent adjacent-chip flicker.
+    pub hovered_chip: Option<(String, Range<usize>, ComposerChipMeta, Bounds<Pixels>)>,
+    pub file_results: Vec<WorkspaceSearchEntry>,
+    /// Folder prefix of the search that produced `file_results`, used to drop stale rows on drill-in.
+    pub file_results_dir_prefix: Option<String>,
+    /// Remembers rich chip display labels/methods/sizes by `ContextRef` key for queued-turn backfill.
+    pub chip_meta_cache: HashMap<String, ComposerChipMeta>,
+    /// Cached list of file-chip token IDs from the last disambiguation pass to avoid O(T*N) scans per keystroke.
+    pub last_disambiguated_file_chip_ids: Vec<SharedString>,
+    /// Set when off-thread queued-turn hydration resolved a synthetic chip whose raw text exists in the buffer.
+    pub pending_synthetic_chip_fold: bool,
+    pub last_file_query: Option<(String, String)>,
+    pub search_epoch: u64,
+    pub search_in_flight: bool,
+    pub loading_shown: bool,
+    pub debounce_task: Option<Task<()>>,
+    pub loading_timer_task: Option<Task<()>>,
+    pub search_task: Option<Task<()>>,
+    pub object_cache: Option<CachedSpanBayObjects>,
+    pub objects_epoch: u64,
+    pub objects_task: Option<Task<()>>,
+    pub allow_empty_slash_before_space: bool,
+    /// `true` once the user moves selection via keyboard/hover so async updates preserve their pick.
+    pub selection_pinned_by_user: bool,
+    /// Set during `capture_action(Escape)` while IME is composing so bubble `on_action(Escape)`
+    /// stops `Escape` after the textarea unmarks text without closing outer sheets/overlays.
+    pub ime_escape_consumed: bool,
+    pub last_observed: (String, usize, usize, bool),
+    /// Non-chip `ContextRef` variants preserved losslessly while editing a queued turn.
+    pub editing_queue_preserved_contexts: Vec<ContextRef>,
+    /// Non-text `HubPart`s (images/PDFs) preserved losslessly while editing a queued turn.
+    pub editing_queue_preserved_parts: Vec<HubPart>,
+    /// Prior unsent composer draft (text, chips, attachments) saved when entering queued-turn edit mode.
+    pub editing_queue_prior_draft: Option<ComposerSubmitBackup>,
+    pub queue_edit_lookup_epoch: u64,
+}
+
+impl ComposerTriggersState {
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.active.is_some()
+    }
+}
 impl ChatView {
+    /// Persists a failed background session's backup draft into `self.drafts` without disturbing
+    /// whichever session is currently open in the composer.
+    pub fn save_backup_draft_for_session(
+        &mut self,
+        session_id: &str,
+        draft: &PendingComposerDraft,
+        cx: &App,
+    ) {
+        if session_id.is_empty() {
+            return;
+        }
+        if self
+            .drafts
+            .get(session_id)
+            .is_none_or(|s| s.trim().is_empty())
+            && self.drafts.get_tokens(session_id).is_empty()
+        {
+            self.drafts
+                .set_with_tokens(session_id, draft.text.clone(), draft.tokens.clone());
+            runtime(cx).save_chat_drafts(&self.drafts);
+        }
+    }
+
+    /// Exits queued-turn edit mode and restores the prior composer draft when the queued item
+    /// being edited has been removed, cleared, or auto-dequeued.
+    pub fn reconcile_editing_queue_id(&mut self, cx: &mut Context<Self>) {
+        let Some(editing_id) = self.editing_queue_id.as_deref() else {
+            return;
+        };
+        if self.thread.queued_turns.iter().any(|q| q.id == editing_id) {
+            return;
+        }
+        self.editing_queue_id = None;
+        self.triggers.queue_edit_lookup_epoch =
+            self.triggers.queue_edit_lookup_epoch.wrapping_add(1);
+        self.triggers.editing_queue_preserved_contexts.clear();
+        self.triggers.editing_queue_preserved_parts.clear();
+        self.triggers.pending_synthetic_chip_fold = false;
+        self.close_trigger_popup(false, cx);
+        if let Some(prior) = self.triggers.editing_queue_prior_draft.take() {
+            self.pending_attachments = prior.attachments;
+            self.pending_draft_sync = Some(prior.draft);
+        } else {
+            self.pending_attachments.clear();
+            self.pending_draft_sync = Some(PendingComposerDraft::plain(String::new()));
+        }
+        cx.notify();
+    }
+
+    /// Applies deferred composer updates (`pending_placeholder_reset`, `pending_draft_sync`,
+    /// and synthetic-chip folding) inside `render` where `&mut Window` is available.
+    pub(super) fn apply_pending_composer_updates(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending_placeholder_reset {
+            self.pending_placeholder_reset = false;
+            self.reset_composer_placeholder(window, cx);
+        }
+        if let Some(draft) = self.pending_draft_sync.take() {
+            let content = draft.into_input_content();
+            self.composer
+                .update(cx, |c, cx| c.set_value(content, window, cx));
+            self.triggers.last_disambiguated_file_chip_ids.clear();
+            self.recompute_file_chip_disambiguation(cx);
+        }
+        if self.triggers.pending_synthetic_chip_fold {
+            self.fold_resolved_synthetic_chips(window, cx);
+        }
+    }
+    pub fn begin_edit_queued_turn(
+        &mut self,
+        queue_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = self
+            .thread
+            .queued_turns
+            .iter()
+            .find(|q| q.id == queue_id)
+            .cloned()
+        else {
+            return;
+        };
+        let (content, reconstructed) = self.rebuild_queued_turn_content(&item);
+        if self.editing_queue_id.is_none() {
+            let prior_draft = self.capture_composer_draft(cx);
+            let prior_atts = std::mem::take(&mut self.pending_attachments);
+            self.triggers.editing_queue_prior_draft = Some(ComposerSubmitBackup {
+                draft: prior_draft,
+                attachments: prior_atts,
+                diff_comments: Vec::new(),
+            });
+        } else {
+            self.pending_attachments.clear();
+        }
+        self.editing_queue_id = Some(queue_id.clone());
+        self.triggers.pending_synthetic_chip_fold = false;
+        self.triggers.editing_queue_preserved_contexts = reconstructed.preserved_contexts;
+        self.triggers.editing_queue_preserved_parts = item
+            .parts
+            .iter()
+            .filter(|p| !matches!(p, HubPart::Text { .. }))
+            .cloned()
+            .collect();
+        self.composer
+            .update(cx, |c, cx| c.set_value(content, window, cx));
+        crate::ui::textarea_move_cursor_to_end(&self.composer, window, cx);
+        self.triggers.last_disambiguated_file_chip_ids.clear();
+        self.recompute_file_chip_disambiguation(cx);
+        self.hydrate_editing_queued_turn_async(
+            queue_id,
+            reconstructed.unresolved_refs,
+            reconstructed.non_text_attachment_ids,
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn cancel_edit_queued_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_queue_id.take().is_some() {
+            self.triggers.queue_edit_lookup_epoch =
+                self.triggers.queue_edit_lookup_epoch.wrapping_add(1);
+            self.triggers.editing_queue_preserved_contexts.clear();
+            self.triggers.editing_queue_preserved_parts.clear();
+            self.triggers.pending_synthetic_chip_fold = false;
+            self.close_trigger_popup(false, cx);
+            let (content, atts) = match self.triggers.editing_queue_prior_draft.take() {
+                Some(prior) => (prior.draft.into_input_content(), prior.attachments),
+                None => (crate::ui::InputContent::new(""), Vec::new()),
+            };
+            self.pending_attachments = atts;
+            self.composer
+                .update(cx, |c, cx| c.set_value(content, window, cx));
+            self.triggers.last_disambiguated_file_chip_ids.clear();
+            self.recompute_file_chip_disambiguation(cx);
+            cx.notify();
+        }
+    }
+
     /// Recomputes displayed candidate groups, flat actions, scroll child indices, and active row.
     ///
     /// When `preserve_selection` is `true` (async file/object updates), keeps the user's current

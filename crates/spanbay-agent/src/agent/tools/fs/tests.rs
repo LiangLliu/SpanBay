@@ -338,7 +338,15 @@ fn a_workspace_that_is_a_protected_directory_is_denied() {
 fn protected_files_ask_even_under_auto_all() {
     let ws = Path::new("/w");
     let reason = |path: &str, write: bool| approval_reason(ws, &ws.join(path), write);
-    for path in [".env", ".env.local", "sub/.env.production", ".ENV"] {
+    for path in [
+        ".env",
+        ".env.local",
+        "sub/.env.production",
+        ".ENV",
+        ".env.d/secret",
+        "sub/.ENV.d/nested/key",
+        "a/.envrc.d/x",
+    ] {
         assert!(reason(path, false).is_some(), "read {path}");
         assert!(reason(path, true).is_some(), "write {path}");
     }
@@ -361,7 +369,7 @@ fn protected_files_ask_even_under_auto_all() {
         ".gitignore",
         ".git/HEAD",
         "environment.md",
-        "a/.envrc.d/x",
+        "a/env.d/x",
         "id_rsa.pub",
         "docs/identity.md",
     ] {

@@ -246,34 +246,46 @@ fn resolve_drill_dir(root: &Path, guard: &PathGuard, prefix: &str) -> Option<(Pa
     Some((canonical, depth))
 }
 
+/// Builds a directory-scoped `ignore::gitignore::Gitignore` matcher anchored at `dir` from any
+/// existing ignore files in `files` (ordered lowest to highest precedence).
+fn load_dir_gitignore(dir: &Path, files: &[&str]) -> Option<ignore::gitignore::Gitignore> {
+    let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
+    let mut added = false;
+    for file in files {
+        let path = dir.join(file);
+        if path.is_file() {
+            let _ = builder.add(path);
+            added = true;
+        }
+    }
+    added.then(|| builder.build().ok()).flatten()
+}
+
 /// Whether `dir` (or any directory component between `root` and `dir`) is ignored by `.gitignore`,
-/// `.ignore`, or `.git/info/exclude` below `root`.
+/// `.ignore`, or `.git/info/exclude` below `root`, anchoring each ignore file at its own
+/// directory (matching `ignore::WalkBuilder` / git semantics).
 pub(super) fn is_dir_ignored(root: &Path, dir: &Path) -> bool {
     let Ok(relative) = dir.strip_prefix(root) else {
         return false;
     };
-    let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
-    for file in [".gitignore", ".ignore", ".git/info/exclude"] {
-        let path = root.join(file);
-        if path.is_file() {
-            let _ = builder.add(path);
-        }
+    let mut matchers = Vec::new();
+    if let Some(root_matcher) =
+        load_dir_gitignore(root, &[".git/info/exclude", ".gitignore", ".ignore"])
+    {
+        matchers.push(root_matcher);
     }
     let mut current = root.to_path_buf();
     for component in relative.components() {
         current.push(component);
-        if let Ok(matcher) = builder.build()
-            && matcher
-                .matched_path_or_any_parents(&current, true)
-                .is_ignore()
-        {
-            return true;
-        }
-        for file in [".gitignore", ".ignore"] {
-            let path = current.join(file);
-            if path.is_file() {
-                let _ = builder.add(path);
+        for matcher in matchers.iter().rev() {
+            match matcher.matched(&current, true) {
+                ignore::Match::Ignore(_) => return true,
+                ignore::Match::Whitelist(_) => break,
+                ignore::Match::None => {}
             }
+        }
+        if let Some(sub_matcher) = load_dir_gitignore(&current, &[".gitignore", ".ignore"]) {
+            matchers.push(sub_matcher);
         }
     }
     false
@@ -990,6 +1002,39 @@ mod tests {
                 kind: WorkspaceEntryKind::File,
                 size: Some(12),
             }
+        );
+    }
+
+    #[test]
+    fn nested_gitignore_anchors_rules_to_its_own_directory_and_supports_negation() {
+        let folder = Folder::new("nested-gitignore");
+        folder.file(".gitignore", "ignored_everywhere/\n");
+        folder.file(".git/info/exclude", "/root_private/\n");
+        folder.file("root_private/a.txt", "x");
+        folder.file("sub/root_private/a.txt", "x");
+        folder.file("sub/.gitignore", "/secrets/\n!ignored_everywhere/\n");
+        folder.file("sub/secrets/key.txt", "k");
+        folder.file("sub/nested/secrets/ok.txt", "ok");
+        folder.file("secrets/ok.txt", "ok");
+        folder.file("ignored_everywhere/nope.txt", "n");
+        folder.file("sub/ignored_everywhere/kept.txt", "y");
+
+        let root = fs::canonicalize(&folder.0).unwrap();
+        // `/secrets/` in `sub/.gitignore` ignores `sub/secrets`, not root `secrets` or `sub/nested/secrets`.
+        assert!(is_dir_ignored(&root, &root.join("sub/secrets")));
+        assert!(!is_dir_ignored(&root, &root.join("secrets")));
+        assert!(!is_dir_ignored(&root, &root.join("sub/nested/secrets")));
+        // `/root_private/` in `.git/info/exclude` is anchored at repo root.
+        assert!(is_dir_ignored(&root, &root.join("root_private")));
+        assert!(!is_dir_ignored(&root, &root.join("sub/root_private")));
+        // `!ignored_everywhere/` in `sub/.gitignore` overrides root `ignored_everywhere/`.
+        assert!(is_dir_ignored(&root, &root.join("ignored_everywhere")));
+        assert!(!is_dir_ignored(&root, &root.join("sub/ignored_everywhere")));
+        // Drill-in search respects nested anchored `.gitignore` too.
+        assert!(search(&folder, "sub/secrets/", None).is_empty());
+        assert_eq!(
+            search_paths(&folder, "sub/nested/secrets/", None),
+            ["sub/nested/secrets/ok.txt"]
         );
     }
 }

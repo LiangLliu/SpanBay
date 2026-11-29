@@ -7,7 +7,6 @@ use std::ops::Range;
 use spanbay_core::agent::dto::ContextRef;
 use spanbay_core::agent::model::{
     AgentMessage, AgentSessionSummary, AgentSkill, QueuedTurn, context_block_label,
-    user_visible_text,
 };
 use spanbay_core::app::{EnvironmentDto, WorkspaceEntryKind, WorkspaceSearchEntry};
 use spanbay_core::model::hub::{HubDocumentSource, HubImage, HubPart};
@@ -16,13 +15,16 @@ use crate::persistence::PersistedDraftToken;
 
 use super::composer_triggers::{
     ComposerChipMeta, ParsedAtQuery, SpanBayObjectGroup, context_ref_cache_key, elide_middle_dir,
-    match_text_indices, parse_at_query, sanitize_token_field, score_candidate, split_file_path,
+    is_trigger_left_boundary, match_text_indices, parse_at_query, sanitize_token_field,
+    score_candidate, split_file_path,
 };
 use super::composer_triggers_data::CachedSpanBayObjects;
 
 /// Maximum ranked SpanBay object rows returned per group after full-list scoring.
 const MAX_OBJECT_ROWS_PER_GROUP: usize = 60;
-
+/// Atomic inline token backing text used for cold-cache or unmatched reconstructed chips so the
+/// composer buffer never contains synthetic human-readable placeholders like `@req · req-refu… `.
+pub const SYNTHETIC_CHIP_SENTINEL: &str = "\u{FFFC}";
 /// One structured mention parsed from a `<context kind="…" label="…">…</context>` part
 /// inside a persisted user message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,82 +41,181 @@ pub struct UserMessageDisplay {
     pub mentions: Vec<UserMessageMention>,
 }
 
-/// Parses a single legacy `HubPart::Text` string if it is a generated `<context ...>` block,
-/// using core's [`context_block_label`] validator.
+/// Parses a single legacy `HubPart::Text` string if it matches the exact core-emitted
+/// `<context kind="…" [id="…"] label="…">\n…body…</context>` format.
+///
+/// Rejects user-typed prose such as unclosed `<context ...>\n...`, text trailing after
+/// `</context>`, unescaped internal `</context>`, unknown kinds, or empty labels/ids.
 #[must_use]
 pub fn parse_context_block(text: &str) -> Option<UserMessageMention> {
+    let (head, rest) = text.split_once('\n')?;
+    let body = rest.strip_suffix("</context>")?;
+    // Core's `context_payload::tagged` escapes internal `</context>` to `<\/context>`.
+    if body.contains("</context>") {
+        return None;
+    }
     let label = context_block_label(text)?;
-    let head = text.lines().next()?;
-    let kind = extract_xml_attr(head, "kind")?;
-    let id = extract_xml_attr(head, "id");
+    if label.is_empty() {
+        return None;
+    }
+    let after_kind = head.strip_prefix("<context kind=\"")?;
+    let (kind, tail) = after_kind.split_once('"')?;
+    if !matches!(
+        kind,
+        "file"
+            | "folder"
+            | "request"
+            | "history"
+            | "environment"
+            | "flow"
+            | "mock_server"
+            | "chat_session"
+            | "gateway"
+            | "probe"
+            | "assertion"
+    ) {
+        return None;
+    }
+    let id = if let Some(after_id) = tail.strip_prefix(" id=\"") {
+        let (id_val, after_id_close) = after_id.split_once('"')?;
+        if id_val.is_empty() || !after_id_close.starts_with(" label=\"") {
+            return None;
+        }
+        Some(id_val.to_owned())
+    } else if tail.starts_with(" label=\"") {
+        None
+    } else {
+        return None;
+    };
     Some(UserMessageMention {
         kind: kind.to_owned(),
-        id: id.map(str::to_owned),
+        id,
         label: label.to_owned(),
     })
 }
 
-fn extract_xml_attr<'a>(head: &'a str, name: &str) -> Option<&'a str> {
-    let needle = format!(" {name}=\"");
-    let start = head.find(&needle)? + needle.len();
-    let rest = head.get(start..)?;
-    let end = rest.find('"')?;
-    Some(&rest[..end])
-}
-
-/// Splits a persisted [`AgentMessage`] into user-authored text (via core's
-/// [`AgentMessage::user_visible_text`]) and structured mention chips (preferring
-/// `msg.meta.contexts`, falling back to legacy `<context>` XML blocks).
+/// Splits a persisted [`AgentMessage`] into user-authored text and structured mention chips.
+///
+/// When `msg.meta.contexts` is present, only the parts matching `meta.contexts` are treated as
+/// context blocks so user-typed `<context ...>` text in prose is never swallowed. For legacy
+/// messages without `meta.contexts`, falls back to strict [`parse_context_block`] matching.
 #[must_use]
 pub fn split_agent_message_display(msg: &AgentMessage) -> UserMessageDisplay {
-    let user_text = msg.user_visible_text();
-    let mentions = if !msg.meta.contexts.is_empty() {
-        msg.meta
-            .contexts
+    if msg.meta.contexts.is_empty() {
+        return split_user_message_parts(&msg.parts);
+    }
+    let mentions: Vec<UserMessageMention> = msg
+        .meta
+        .contexts
+        .iter()
+        .map(|c| UserMessageMention {
+            kind: c.kind.clone(),
+            id: c.id.clone(),
+            label: c.label.clone(),
+        })
+        .collect();
+    let ctx_count = mentions.len();
+    let tail_start = msg.parts.len().saturating_sub(ctx_count);
+    let tail_matches = msg.parts.len() >= ctx_count
+        && msg.parts[tail_start..]
             .iter()
-            .map(|c| UserMessageMention {
-                kind: c.kind.clone(),
-                id: c.id.clone(),
-                label: c.label.clone(),
+            .zip(mentions.iter())
+            .all(|(part, expected)| match part {
+                HubPart::Text { text, .. } => parse_context_block(text).as_ref() == Some(expected),
+                _ => false,
+            });
+
+    let user_text = if tail_matches {
+        msg.parts[..tail_start]
+            .iter()
+            .filter_map(|p| match p {
+                HubPart::Text { text, .. } => Some(text.as_str()),
+                _ => None,
             })
-            .collect()
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
+        // Fallback when parts layout differs: match at most one part per `meta.contexts` entry.
+        let mut remaining = mentions.clone();
         msg.parts
             .iter()
             .filter_map(|p| match p {
-                HubPart::Text { text, .. } => parse_context_block(text),
+                HubPart::Text { text, .. } => {
+                    if let Some(parsed) = parse_context_block(text)
+                        && let Some(pos) = remaining.iter().position(|m| m == &parsed)
+                    {
+                        remaining.remove(pos);
+                        return None;
+                    }
+                    Some(text.as_str())
+                }
                 _ => None,
             })
-            .collect()
+            .collect::<Vec<_>>()
+            .join("\n")
     };
+
     UserMessageDisplay {
         user_text,
         mentions,
     }
 }
 
-/// Splits raw message `parts` into user-authored prose (via core's [`user_visible_text`])
-/// and legacy `<context>` mentions.
+/// Splits raw legacy message `parts` (without `meta.contexts`) into user-authored prose
+/// and strict core-formatted `<context>` mentions.
 #[must_use]
 pub fn split_user_message_parts(parts: &[HubPart]) -> UserMessageDisplay {
-    let user_text = user_visible_text(parts);
-    let mentions = parts
-        .iter()
-        .filter_map(|part| match part {
-            HubPart::Text { text, .. } => parse_context_block(text),
-            _ => None,
-        })
-        .collect();
+    let mut user_chunks: Vec<&str> = Vec::new();
+    let mut mentions: Vec<UserMessageMention> = Vec::new();
+    for part in parts {
+        if let HubPart::Text { text, .. } = part {
+            if let Some(mention) = parse_context_block(text) {
+                mentions.push(mention);
+            } else {
+                user_chunks.push(text.as_str());
+            }
+        }
+    }
     UserMessageDisplay {
-        user_text,
+        user_text: user_chunks.join("\n"),
         mentions,
     }
 }
 
-/// Returns only the user-authored text from message `parts`, excluding `<context>` blocks.
+/// Returns only the user-authored text from legacy message `parts`, excluding strict `<context>` blocks.
 #[must_use]
 pub fn user_authored_text(parts: &[HubPart]) -> String {
-    user_visible_text(parts)
+    split_user_message_parts(parts).user_text
+}
+
+/// Removes the given sorted/unsorted synthetic token byte ranges from `text` so user-submitted
+/// text never contains [`SYNTHETIC_CHIP_SENTINEL`] placeholders.
+#[must_use]
+pub fn strip_synthetic_chip_ranges(text: &str, synthetic_ranges: &[Range<usize>]) -> String {
+    if synthetic_ranges.is_empty() {
+        return text.to_owned();
+    }
+    let mut ranges: Vec<Range<usize>> = synthetic_ranges
+        .iter()
+        .filter(|r| {
+            r.start < r.end
+                && r.end <= text.len()
+                && text.is_char_boundary(r.start)
+                && text.is_char_boundary(r.end)
+        })
+        .cloned()
+        .collect();
+    ranges.sort_by_key(|r| (r.start, r.end));
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    for r in ranges {
+        if r.start >= cursor {
+            out.push_str(&text[cursor..r.start]);
+            cursor = r.end;
+        }
+    }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 /// One ranked `@` candidate item produced by Layer 2 before GPUI view decoration.
@@ -362,10 +463,10 @@ fn build_file_rows(
             }
         };
 
-        let secondary = if let Some(prefix) = drill_prefix {
-            prefix.to_owned()
-        } else if dir.is_empty() {
-            input.root_label.to_owned()
+        let secondary = if dir.is_empty() {
+            drill_prefix
+                .map(str::to_owned)
+                .unwrap_or_else(|| input.root_label.to_owned())
         } else {
             format!("{}/", elide_middle_dir(dir, 34))
         };
@@ -568,7 +669,7 @@ pub fn reconstruct_queued_turn_draft(
     }
 
     let mut occupied: Vec<Range<usize>> = Vec::new();
-    let mut planned: Vec<(Range<usize>, ComposerChipMeta)> = Vec::new();
+    let mut planned: Vec<(Range<usize>, ComposerChipMeta, bool)> = Vec::new();
     let mut to_prepend: Vec<ComposerChipMeta> = Vec::new();
 
     for (meta, is_cold_generic) in metas {
@@ -576,7 +677,7 @@ pub fn reconstruct_queued_turn_draft(
             let needle = meta.raw_text();
             if let Some(range) = find_unoccupied_bounded(&text, &needle, &occupied) {
                 occupied.push(range.clone());
-                planned.push((range, meta));
+                planned.push((range, meta, false));
                 continue;
             }
         }
@@ -587,35 +688,36 @@ pub fn reconstruct_queued_turn_draft(
         let mut prefix = String::new();
         let mut prepended = Vec::new();
         for meta in to_prepend {
-            let raw = meta.raw_text();
             let start = prefix.len();
-            prefix.push_str(&raw);
+            prefix.push_str(SYNTHETIC_CHIP_SENTINEL);
             let end = prefix.len();
-            prefix.push(' ');
-            prepended.push((start..end, meta));
+            prepended.push((start..end, meta, true));
         }
         let shift = prefix.len();
         prefix.push_str(&text);
         text = prefix;
-        for (r, _) in &mut planned {
+        for (r, _, _) in &mut planned {
             r.start += shift;
             r.end += shift;
         }
         planned.extend(prepended);
     }
 
-    planned.sort_by_key(|(r, _)| r.start);
+    planned.sort_by_key(|(r, _, _)| r.start);
     let tokens: Vec<PersistedDraftToken> = planned
         .into_iter()
-        .map(|(range, meta)| PersistedDraftToken {
+        .map(|(range, meta, is_synthetic)| PersistedDraftToken {
             start: range.start,
             end: range.end,
             id: meta.to_token_id(),
-            text: meta.raw_text(),
+            text: if is_synthetic {
+                SYNTHETIC_CHIP_SENTINEL.to_owned()
+            } else {
+                meta.raw_text()
+            },
             label: meta.base_label(),
         })
         .collect();
-
     ReconstructedQueuedDraft {
         text,
         tokens,
@@ -742,7 +844,7 @@ fn meta_for_context_ref(
 
 /// Finds an unoccupied occurrence of `needle` in `text` sitting on clean token boundaries
 /// (so `@src/` never matches inside `@src/router.rs`).
-fn find_unoccupied_bounded(
+pub fn find_unoccupied_bounded(
     text: &str,
     needle: &str,
     occupied: &[Range<usize>],
@@ -758,7 +860,7 @@ fn find_unoccupied_bounded(
             || text[..start]
                 .chars()
                 .next_back()
-                .is_some_and(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'))
+                .is_some_and(is_trigger_left_boundary)
             || occupied.iter().any(|r| r.end == start);
         let right_ok = end == text.len()
             || text[end..].chars().next().is_some_and(|c| {
@@ -774,9 +876,13 @@ fn find_unoccupied_bounded(
                             | '，'
                             | '。'
                             | '、'
+                            | '；'
+                            | '！'
+                            | '？'
                             | '）'
                             | '】'
                             | '」'
+                            | '』'
                     )
             });
         if left_ok && right_ok && !occupied.iter().any(|r| r.start < end && start < r.end) {
@@ -910,13 +1016,28 @@ mod tests {
         let folder_tok = draft
             .tokens
             .iter()
-            .find(|t| t.text == "@src/")
+            .find(|t| {
+                ComposerChipMeta::from_token_id(&t.id)
+                    == Some(ComposerChipMeta::Folder { path: "src".into() })
+            })
             .expect("folder token");
         assert!(
             folder_tok.end <= file_tok.start || file_tok.end <= folder_tok.start,
             "folder and file tokens must never overlap"
         );
-        // Non-text attachments must be captured for lossless save.
+        // Cold-cache / unmatched chips must NEVER inject synthetic human text into the user buffer.
+        assert!(!draft.text.contains("req · "));
+        assert!(!draft.text.contains("hist · "));
+        let synth_ranges: Vec<Range<usize>> = draft
+            .tokens
+            .iter()
+            .filter(|t| t.text == SYNTHETIC_CHIP_SENTINEL)
+            .map(|t| t.start..t.end)
+            .collect();
+        assert_eq!(
+            strip_synthetic_chip_ranges(&draft.text, &synth_ranges),
+            "@POST Create Order and @GET List Orders @src/router.rs:10-20"
+        );
         assert_eq!(
             draft.non_text_attachment_ids,
             vec!["att-img-1".to_owned(), "att-pdf-2".to_owned()]
@@ -1071,5 +1192,116 @@ mod tests {
             assert_eq!(groups[0].rows[0].name, expected_name);
             assert!(groups[0].rows[0].strong);
         }
+    }
+
+    #[test]
+    fn file_rows_preserve_nested_subdir_and_leading_slash_does_not_drill_root() {
+        let files = vec![
+            WorkspaceSearchEntry {
+                path: "src/nested/deep/refunds.rs".into(),
+                kind: WorkspaceEntryKind::File,
+                size: Some(420),
+            },
+            WorkspaceSearchEntry {
+                path: "src/lib.rs".into(),
+                kind: WorkspaceEntryKind::File,
+                size: Some(120),
+            },
+        ];
+        let drilled = rank_at_groups(&RankAtInput {
+            raw_query: "src/refunds",
+            dir_bound: true,
+            root_label: "repo",
+            cat_filter: None,
+            file_results: &files,
+            file_results_dir_prefix: Some("src/"),
+            search_in_flight: false,
+            object_cache: None,
+        });
+        assert_eq!(drilled[0].kind, RankedAtGroupKind::InsideDir("src/".into()));
+        assert_eq!(
+            drilled[0].rows[0].secondary, "src/nested/deep/",
+            "nested subdir must not be overwritten with drill_prefix"
+        );
+
+        // `@/refunds` must NOT create an InsideDir("/") group.
+        let slash_q = rank_at_groups(&RankAtInput {
+            raw_query: "/refunds",
+            dir_bound: true,
+            root_label: "repo",
+            cat_filter: None,
+            file_results: &files,
+            file_results_dir_prefix: None,
+            search_in_flight: false,
+            object_cache: None,
+        });
+        assert!(
+            !slash_q
+                .iter()
+                .any(|g| matches!(g.kind, RankedAtGroupKind::InsideDir(_))),
+            "@/refunds must not be treated as InsideDir(\"/\")"
+        );
+    }
+
+    #[test]
+    fn user_typed_multiline_context_tag_in_prose_is_not_swallowed() {
+        use spanbay_core::agent::model::{AgentMessageMeta, AgentRole, MessageContextRef};
+
+        // 1. Structured message: user prose literally contains a full `<context ...>` block,
+        //    plus a real attached context block matching `meta.contexts`.
+        let user_prose = "<context kind=\"file\" label=\"fake.rs\">\nuser pasted xml\n</context>";
+        let attached = "<context kind=\"file\" label=\"src/real.rs\">\nreal body\n</context>";
+        let structured_msg = AgentMessage {
+            id: "m-struct".into(),
+            session_id: "s1".into(),
+            seq: 1,
+            role: AgentRole::User,
+            parts: vec![HubPart::text(user_prose), HubPart::text(attached)],
+            usage: None,
+            model: None,
+            error: None,
+            run_id: None,
+            parent_id: None,
+            branch_index: 0,
+            partial: false,
+            cost_micro_usd: 0,
+            cost_currency: None,
+            meta: AgentMessageMeta {
+                contexts: vec![MessageContextRef {
+                    kind: "file".into(),
+                    label: "src/real.rs".into(),
+                    id: None,
+                }],
+                ..Default::default()
+            },
+            branch_siblings: Vec::new(),
+            attachments: Vec::new(),
+            created_at_ms: 1,
+        };
+        let disp = split_agent_message_display(&structured_msg);
+        assert_eq!(disp.user_text, user_prose);
+        assert_eq!(disp.mentions.len(), 1);
+        assert_eq!(disp.mentions[0].label, "src/real.rs");
+
+        // 2. Legacy message (no meta.contexts): unclosed multi-line `<context ...>\n...`,
+        //    prose after `</context>`, and unknown kinds are NOT swallowed.
+        let unclosed = "<context kind=\"file\" label=\"foo.rs\">\nwhy does this fail?";
+        let trailing_prose =
+            "<context kind=\"file\" label=\"foo.rs\">\ncode\n</context>\nexplain this";
+        let unknown_kind = "<context kind=\"custom_tag\" label=\"foo\">\nbody\n</context>";
+        let legacy_real = "<context kind=\"file\" label=\"src/ok.rs\">\nok\n</context>";
+        let legacy_parts = vec![
+            HubPart::text(unclosed),
+            HubPart::text(trailing_prose),
+            HubPart::text(unknown_kind),
+            HubPart::text(legacy_real),
+        ];
+        let legacy_disp = split_user_message_parts(&legacy_parts);
+        assert_eq!(
+            legacy_disp.user_text,
+            format!("{unclosed}\n{trailing_prose}\n{unknown_kind}")
+        );
+        assert_eq!(legacy_disp.mentions.len(), 1);
+        assert_eq!(legacy_disp.mentions[0].label, "src/ok.rs");
     }
 }

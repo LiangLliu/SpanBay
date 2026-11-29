@@ -98,7 +98,7 @@ impl ChatView {
             diff_comments: diff_comments_backup,
         };
         self.close_trigger_popup(false, cx);
-        if self.submitting || self.is_run_active() {
+        if self.is_submitting() || self.is_run_active() {
             if !self.thread.session_id.is_empty() {
                 self.composer
                     .update(cx, |c, cx| c.set_value("", window, cx));
@@ -111,8 +111,9 @@ impl ChatView {
 
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
+        let sid = self.thread.session_id.clone();
         let attachment_ids: Vec<String> = backup.attachments.iter().map(|a| a.id.clone()).collect();
-        self.submitting = true;
+        self.submitting_sessions.insert(sid.clone());
         self.plan_revising = false;
         self.last_approval_notice = None;
         self.run_started_at = Some(Instant::now());
@@ -135,7 +136,6 @@ impl ChatView {
         self.list_state.set_follow_mode(FollowMode::Tail);
         cx.notify();
 
-        let sid = self.thread.session_id.clone();
         if sid.is_empty() {
             let text_for_run = text;
             let active_ws = self.active_workspace_id.clone();
@@ -169,12 +169,19 @@ impl ChatView {
                     Ok::<_, spanbay_desktop::core::error::AppError>((session, envs, ws_info))
                 },
                 move |this, res, cx| {
+                    this.submitting_sessions.remove("");
                     if this.stream_epoch != epoch || !this.thread.session_id.is_empty() {
+                        if let Ok((session, _, _)) = res {
+                            this.save_backup_draft_for_session(&session.id, &backup.draft, cx);
+                            this.refresh_catalog(cx);
+                        }
+                        cx.notify();
                         return;
                     }
                     match res {
                         Ok((session, envs, ws_info)) => {
                             let id = session.id.clone();
+                            this.submitting_sessions.insert(id.clone());
                             this.thread = ChatThreadState::new(id.clone(), session.title.clone());
                             this.environments = envs;
                             this.workspace_info = ws_info;
@@ -195,7 +202,6 @@ impl ChatView {
                             );
                         }
                         Err(err) => {
-                            this.submitting = false;
                             this.run_started_at = None;
                             this.tick_task = None;
                             this.pending_user_text = None;
@@ -353,6 +359,7 @@ impl ChatView {
                 (res, auto_session, provisional_title, bound_refresh)
             },
             move |this, (res, auto_session, provisional_title, bound_refresh), cx| {
+                this.submitting_sessions.remove(&sid_for_cb);
                 if let Some((bound_session, envs)) = bound_refresh
                     && this.thread.session_id == bound_session.id
                 {
@@ -395,14 +402,14 @@ impl ChatView {
                                     0,
                                 ));
                             }
-                            this.submitting = false;
                         }
                     }
                     Err(err) => {
                         if this.thread.session_id != sid_for_cb {
+                            this.save_backup_draft_for_session(&sid_for_cb, &backup.draft, cx);
+                            cx.notify();
                             return;
                         }
-                        this.submitting = false;
                         this.run_started_at = None;
                         this.tick_task = None;
                         this.pending_user_text = None;
@@ -429,7 +436,7 @@ impl ChatView {
             .map(|r| r.run_id.clone());
         let sid = self.thread.session_id.clone();
         if active_run_id.is_none() && sid.is_empty() {
-            self.submitting = false;
+            self.submitting_sessions.remove("");
             self.tick_task = None;
             cx.notify();
             return;

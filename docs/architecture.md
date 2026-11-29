@@ -387,7 +387,7 @@ Flow 运行前只看得到环境里的变量，所以每一步发送前再按这
 
 系统提示由基础部分、`ai.agent.global_instructions`、对话说明及受信任文件夹的 `AGENTS.md`/`CLAUDE.md` 拼成。网页抓取、搜索、MCP、`send_request` 结果和子智能体报告入模型前清洗隐藏字符并包随机 id 外部数据信封，防伪造闭合。
 
-未受信任文件夹（`folder_pinned` 不符）的文件/shell 工具结果与 `@` 文件/目录提及同样清洗并包信封；指令与技能仅在受信任文件夹注入，变动重问。
+未受信任文件夹（`folder_pinned` 不符）的文件/shell 工具结果与 `@` 文件/目录提及，以及历史、对话、网关、断言等外部上下文同样清洗并包信封；指令与技能仅在受信任文件夹注入，变动重问。
 
 `@` 提及由核心重验（≤ 20 项）：文件/目录经 `check_workspace`/`PathGuard` 限于绑定 `workspace_dir`，搜索同限且排除敏感路径与大小写无关 `.git`/`node_modules`/`target`。打开前用 `lstat` 拒非普通文件，敏感文件退 `read_file` 审批提示，内联经 Vault 脱敏（单文件 ≤ 100 KiB、单消息 ≤ 256 KiB，耗尽不读）。SpanBay 对象须属绑定工作区，经 Vault 脱敏先截断再闭合（≤ 8 KiB）；上下文块记于 `meta.contexts`，不进 `seen_hosts`。
 

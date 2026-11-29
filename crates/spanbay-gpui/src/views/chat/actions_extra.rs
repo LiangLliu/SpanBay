@@ -325,11 +325,15 @@ impl ChatView {
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
+                    if res.is_err() {
+                        this.save_backup_draft_for_session(&sid_check, &backup.draft, cx);
+                    }
                     return;
                 }
                 match res {
                     Ok(q) => {
                         this.thread.queued_turns = q;
+                        this.reconcile_editing_queue_id(cx);
                         this.status_msg =
                             Some((Tone::Accent, crate::ui::tr(cx).chat().act_queued().into()));
                     }
@@ -379,6 +383,9 @@ impl ChatView {
             move |state| agent_run_steer_impl(state, &run_id, &text, &att_ids, skills, &contexts),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
+                    if !matches!(res, Ok(true)) {
+                        this.save_backup_draft_for_session(&sid_check, &backup.draft, cx);
+                    }
                     return;
                 }
                 match res {
@@ -419,6 +426,7 @@ impl ChatView {
                 if let Ok(q) = res {
                     this.thread.queued_turns = q;
                     this.thread.queue_paused = false;
+                    this.reconcile_editing_queue_id(cx);
                 }
                 cx.notify();
             },

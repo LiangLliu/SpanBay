@@ -202,7 +202,8 @@ window.PD.renderDialogSpec = (id, state) => {
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   let sniffOrigin = "";
   try {
     if (sniffUrl.trim()) sniffOrigin = new URL(sniffUrl.trim()).origin;

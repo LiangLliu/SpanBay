@@ -2,20 +2,25 @@
 //! send-time `(text, skills, contexts)` extraction, and lossless queued-turn edit helpers.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
-use gpui_kit::{App, Context};
+use gpui_kit::{App, Context, SharedString, Window};
 use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::agent::model::{AgentAttachment, QueuedTurn};
 use spanbay_desktop::core::app::agent_attachment_get_impl;
 use spanbay_desktop::core::model::hub::{HubDocumentSource, HubImage, HubPart};
 use spanbay_desktop::persistence::PersistedDraftToken;
 use spanbay_desktop::state::{
-    ComposerChipMeta, ReconstructedQueuedDraft, context_ref_cache_key, disambiguate_file_labels,
-    format_line_range, reconstruct_queued_turn_draft, resolve_context_ref_metas,
+    ComposerChipMeta, ReconstructedQueuedDraft, SYNTHETIC_CHIP_SENTINEL, context_ref_cache_key,
+    disambiguate_file_labels, find_unoccupied_bounded, format_line_range,
+    reconstruct_queued_turn_draft, resolve_context_ref_metas, strip_synthetic_chip_ranges,
 };
 
 use crate::bridge::{runtime, spawn_blocking_into};
-use crate::ui::{InlineToken, InputContent};
+use crate::ui::{
+    InlineToken, InputContent, textarea_has_selection, textarea_is_composing,
+    textarea_replace_utf8_range, textarea_set_cursor_utf8,
+};
 
 use super::ChatView;
 use super::types::DiffCommentChip;
@@ -74,6 +79,9 @@ pub fn snapshot_composer_tokens(content: &InputContent) -> Vec<PersistedDraftTok
 }
 
 /// Extracts `(trimmed_text, skills, contexts, persisted_tokens)` from an [`InputContent`].
+///
+/// Synthetic cold-cache placeholder tokens ([`SYNTHETIC_CHIP_SENTINEL`]) still yield their
+/// structured `skills` / `contexts` while their sentinel bytes are stripped from `trimmed_text`.
 #[must_use]
 pub fn extract_payload_from_content(
     content: &InputContent,
@@ -83,10 +91,13 @@ pub fn extract_payload_from_content(
     Vec<ContextRef>,
     Vec<PersistedDraftToken>,
 ) {
-    let text = content.text().trim().to_owned();
     let mut skills = Vec::new();
     let mut contexts = Vec::new();
+    let mut synthetic_ranges: Vec<Range<usize>> = Vec::new();
     for span in content.tokens() {
+        if span.token().text().as_ref() == SYNTHETIC_CHIP_SENTINEL {
+            synthetic_ranges.push(span.range());
+        }
         let Some(meta) = ComposerChipMeta::from_token_id(span.token().id()) else {
             continue;
         };
@@ -100,10 +111,18 @@ pub fn extract_payload_from_content(
             contexts.push(ctx_ref);
         }
     }
+    let raw_without_sentinels = strip_synthetic_chip_ranges(content.text(), &synthetic_ranges);
+    let text = raw_without_sentinels.trim().to_owned();
     (text, skills, contexts, snapshot_composer_tokens(content))
 }
 
 impl ChatView {
+    /// Returns `true` when the currently displayed session has an in-flight async submit.
+    #[must_use]
+    pub fn is_submitting(&self) -> bool {
+        self.submitting_sessions.contains(&self.thread.session_id)
+    }
+
     /// Returns `true` when there is nothing to submit (text, diff comments, attachments, contexts, skills).
     #[must_use]
     pub fn is_submit_empty(
@@ -155,10 +174,15 @@ impl ChatView {
         if session_id.is_empty() {
             return;
         }
-        let draft = self
-            .pending_draft_sync
-            .clone()
-            .unwrap_or_else(|| self.capture_composer_draft(cx));
+        let draft = if self.editing_queue_id.is_some()
+            && let Some(prior) = &self.triggers.editing_queue_prior_draft
+        {
+            prior.draft.clone()
+        } else {
+            self.pending_draft_sync
+                .clone()
+                .unwrap_or_else(|| self.capture_composer_draft(cx))
+        };
         self.drafts
             .set_with_tokens(session_id, draft.text, draft.tokens);
         runtime(cx).save_chat_drafts(&self.drafts);
@@ -311,6 +335,7 @@ impl ChatView {
             return;
         }
         let mut changed = false;
+        let mut should_fold = false;
         let mut rebuilt = InputContent::new(content.text().clone());
         for span in spans {
             let upgraded = ComposerChipMeta::from_token_id(span.token().id())
@@ -319,6 +344,9 @@ impl ChatView {
                 .and_then(|k| resolved.get(&k));
             let tok = if let Some(rich) = upgraded {
                 changed = true;
+                if span.token().text().as_ref() == SYNTHETIC_CHIP_SENTINEL {
+                    should_fold = true;
+                }
                 InlineToken::new(rich.to_token_id(), span.token().text().clone())
                     .with_label(rich.base_label())
             } else {
@@ -338,42 +366,137 @@ impl ChatView {
                 let _ = c.set_tokens(rebuilt, cx);
             });
         }
+        if should_fold {
+            self.triggers.pending_synthetic_chip_fold = true;
+        }
+    }
+
+    /// Folds hydrated synthetic sentinel chips (`\u{FFFC}`) onto matching mention text already
+    /// present in the buffer (e.g. `@POST /refunds`), removing the sentinel without disturbing
+    /// user edits or cursor position.
+    pub fn fold_resolved_synthetic_chips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if textarea_is_composing(&self.composer, window, cx)
+            || textarea_has_selection(&self.composer, cx)
+        {
+            return;
+        }
+        self.triggers.pending_synthetic_chip_fold = false;
+        let mut cursor = self.composer.read(cx).cursor();
+        let mut folded_any = false;
+
+        loop {
+            let content = self.composer.read(cx).content();
+            let spans = content.tokens();
+            let occupied: Vec<Range<usize>> = spans.iter().map(|s| s.range()).collect();
+            let candidate = spans.iter().find_map(|span| {
+                if span.token().text().as_ref() != SYNTHETIC_CHIP_SENTINEL {
+                    return None;
+                }
+                let meta = ComposerChipMeta::from_token_id(span.token().id())?;
+                let raw = meta.raw_text();
+                let target = find_unoccupied_bounded(content.text(), &raw, &occupied)?;
+                // Never attach over the active caret position.
+                if target.start < cursor && cursor < target.end {
+                    return None;
+                }
+                Some((span.range(), meta, raw))
+            });
+            let Some((synth_range, meta, raw)) = candidate else {
+                break;
+            };
+            textarea_replace_utf8_range(&self.composer, synth_range.clone(), "", window, cx);
+            if cursor >= synth_range.end {
+                cursor -= synth_range.len();
+            } else if cursor > synth_range.start {
+                cursor = synth_range.start;
+            }
+            textarea_set_cursor_utf8(&self.composer, cursor, window, cx);
+
+            let after = self.composer.read(cx).content();
+            let after_occupied: Vec<Range<usize>> =
+                after.tokens().iter().map(|s| s.range()).collect();
+            if let Some(target_range) = find_unoccupied_bounded(after.text(), &raw, &after_occupied)
+            {
+                let tok = InlineToken::new(meta.to_token_id(), raw).with_label(meta.base_label());
+                if let Ok(rebuilt) = after.with_token(target_range, tok) {
+                    self.composer.update(cx, |c, cx| {
+                        let _ = c.set_tokens(rebuilt, cx);
+                    });
+                    folded_any = true;
+                }
+            }
+        }
+        if folded_any {
+            self.triggers.last_disambiguated_file_chip_ids.clear();
+            self.recompute_file_chip_disambiguation(cx);
+        }
     }
 
     /// Recomputes minimal disambiguating labels for all inline file tokens in the composer,
-    /// never dropping chips even if a path contains control characters or is empty.
+    /// short-circuiting in O(T) without grapheme scans when the set of file chip IDs is unchanged.
     pub fn recompute_file_chip_disambiguation(&mut self, cx: &mut Context<Self>) {
         let content = self.composer.read(cx).content();
         let spans = content.tokens();
         if spans.is_empty() {
+            self.triggers.last_disambiguated_file_chip_ids.clear();
             return;
         }
-        let mut file_paths: Vec<(usize, String)> = Vec::new();
-        for (idx, span) in spans.iter().enumerate() {
-            if let Some(ComposerChipMeta::File { path, .. }) =
-                ComposerChipMeta::from_token_id(span.token().id())
-            {
-                file_paths.push((idx, path));
+
+        // Cache key = ordered file chip IDs. Compare without allocating on the hot keystroke path.
+        let cached = &self.triggers.last_disambiguated_file_chip_ids;
+        let mut file_id_count = 0usize;
+        let mut cache_matches = true;
+        for span in spans {
+            let id = span.token().id();
+            if is_candidate_file_chip_id(id.as_ref()) {
+                if cached.get(file_id_count) != Some(id) {
+                    cache_matches = false;
+                }
+                file_id_count += 1;
             }
         }
+        if cache_matches && file_id_count == cached.len() {
+            return;
+        }
+
+        let mut new_cache: Vec<SharedString> = Vec::with_capacity(file_id_count);
+        let mut file_paths: Vec<(usize, String)> = Vec::with_capacity(file_id_count);
+        for (idx, span) in spans.iter().enumerate() {
+            let id = span.token().id();
+            if is_candidate_file_chip_id(id.as_ref()) {
+                new_cache.push(id.clone());
+                if let Some(ComposerChipMeta::File { path, .. }) =
+                    ComposerChipMeta::from_token_id(id.as_ref())
+                {
+                    file_paths.push((idx, path));
+                }
+            }
+        }
+        self.triggers.last_disambiguated_file_chip_ids = new_cache;
         if file_paths.is_empty() {
             return;
         }
+
         let borrowed: Vec<(usize, &str)> =
             file_paths.iter().map(|(i, p)| (*i, p.as_str())).collect();
         let label_map: HashMap<usize, String> =
             disambiguate_file_labels(&borrowed).into_iter().collect();
 
-        let mut changed = false;
+        let any_changed = spans.iter().enumerate().any(|(idx, span)| {
+            label_map
+                .get(&idx)
+                .is_some_and(|new_label| new_label.as_str() != span.token().label().as_ref())
+        });
+        if !any_changed {
+            return;
+        }
+
         let mut rebuilt = InputContent::new(content.text().clone());
         for (idx, span) in spans.iter().enumerate() {
             let new_label = label_map
                 .get(&idx)
                 .map(String::as_str)
                 .unwrap_or_else(|| span.token().label().as_ref());
-            if new_label != span.token().label().as_ref() {
-                changed = true;
-            }
             let tok = InlineToken::new(span.token().id().clone(), span.token().text().clone())
                 .with_label(new_label.to_owned());
             if let Ok(next) = rebuilt.clone().with_token(span.range(), tok) {
@@ -385,12 +508,14 @@ impl ChatView {
                 rebuilt = next;
             }
         }
-        if changed {
-            self.composer.update(cx, |c, cx| {
-                let _ = c.set_tokens(rebuilt, cx);
-            });
-        }
+        self.composer.update(cx, |c, cx| {
+            let _ = c.set_tokens(rebuilt, cx);
+        });
     }
+}
+
+fn is_candidate_file_chip_id(id: &str) -> bool {
+    id.contains("\"file\"")
 }
 
 /// Extracts the `attachment_id` from an attachment-ref `HubPart`, if present.
