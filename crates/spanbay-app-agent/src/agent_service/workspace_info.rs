@@ -6,17 +6,18 @@
 //! blocking pool.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use crate::agent::git_head::read_head;
 use crate::agent::instructions::select;
 use crate::agent::skills::discover_skills;
-use crate::agent::tools::fs::PathGuard;
-use crate::error::AppError;
-
+use crate::agent::tools::fs::{PathGuard, canonical_workspace};
 use crate::app::{AppState, command_error};
+use crate::error::AppError;
 
 /// Skill folders of a workspace, relative to it (the folders `agent::skills` scans).
 const WORKSPACE_SKILL_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
@@ -49,6 +50,26 @@ pub struct WorkspaceSkillDir {
     pub dir: String,
     /// Skills found in it.
     pub skills: u32,
+}
+
+/// Whether a workspace search hit is a regular file or a directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceEntryKind {
+    File,
+    Dir,
+}
+
+/// One file or directory hit from [`workspace_search_files_impl`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceSearchEntry {
+    /// Workspace-relative path with `/` separators (no leading or trailing `/`).
+    pub path: String,
+    /// Whether `path` is a file or a directory.
+    pub kind: WorkspaceEntryKind,
+    /// Byte size for regular files (from walk metadata without following symlinks); `None` for dirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 /// What `agent_workspace_info` reports about a folder.
@@ -174,49 +195,135 @@ fn is_subsequence(needle: &str, haystack: &str) -> bool {
     needle.chars().all(|c| rest.any(|h| h == c))
 }
 
-struct Search<'a> {
-    root: &'a Path,
-    guard: &'a PathGuard,
-    /// Lowercased query; empty matches every file.
-    query: &'a str,
-    visited: usize,
-    found: Vec<(u8, String)>,
+/// Resolves a relative directory `prefix` below `root` without following any symlink, rejecting
+/// `..`, skipped directories, and `PathGuard`-denied locations. Returns `None` when the folder
+/// does not exist or cannot be drilled into.
+fn resolve_drill_dir(root: &Path, guard: &PathGuard, prefix: &str) -> Option<(PathBuf, usize)> {
+    if prefix.is_empty() {
+        return Some((root.to_path_buf(), 0));
+    }
+    let mut current = root.to_path_buf();
+    let mut depth = 0usize;
+    for component in Path::new(prefix).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(name) => {
+                if SKIPPED_DIRS.iter().any(|skip| name == *skip) {
+                    return None;
+                }
+                current.push(name);
+                let meta = fs::symlink_metadata(&current).ok()?;
+                if meta.file_type().is_symlink() || !meta.is_dir() || guard.denies(&current) {
+                    return None;
+                }
+                depth += 1;
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    let canonical = fs::canonicalize(&current).ok()?;
+    if !canonical.starts_with(root)
+        || !canonical.is_dir()
+        || guard.denies(&canonical)
+        || is_dir_ignored(root, &canonical)
+    {
+        return None;
+    }
+    Some((canonical, depth))
 }
 
-impl Search<'_> {
-    /// Walks `dir` in name order; returns `true` when a cap ended the search.
-    fn walk(&mut self, dir: &Path, depth: usize) -> bool {
-        let Ok(read) = fs::read_dir(dir) else {
-            return false;
-        };
-        let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
-        entries.sort_by_key(fs::DirEntry::file_name);
-        for entry in entries {
-            self.visited += 1;
-            if self.visited > MAX_VISITED || self.found.len() >= MAX_MATCHES {
-                return true;
-            }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if kind.is_symlink() || self.guard.denies(&path) {
-                continue;
-            }
-            if kind.is_dir() {
-                let skipped = SKIPPED_DIRS.iter().any(|skip| entry.file_name() == *skip);
-                if !skipped && depth < MAX_DEPTH && self.walk(&path, depth + 1) {
-                    return true;
-                }
-            } else if kind.is_file() {
-                let relative = relative_slashed(self.root, &path);
-                if let Some(rank) = match_rank(&relative, self.query) {
-                    self.found.push((rank, relative));
-                }
+/// Whether `dir` (or any directory component between `root` and `dir`) is ignored by `.gitignore`,
+/// `.ignore`, or `.git/info/exclude` below `root`.
+fn is_dir_ignored(root: &Path, dir: &Path) -> bool {
+    let Ok(relative) = dir.strip_prefix(root) else {
+        return false;
+    };
+    let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
+    for file in [".gitignore", ".ignore", ".git/info/exclude"] {
+        let path = root.join(file);
+        if path.is_file() {
+            let _ = builder.add(path);
+        }
+    }
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        if let Ok(matcher) = builder.build()
+            && matcher
+                .matched_path_or_any_parents(&current, true)
+                .is_ignore()
+        {
+            return true;
+        }
+        for file in [".gitignore", ".ignore"] {
+            let path = current.join(file);
+            if path.is_file() {
+                let _ = builder.add(path);
             }
         }
-        false
     }
+    false
+}
+
+/// Parsed search mode for `workspace_search_files_impl`.
+enum SearchPlan {
+    /// Direct children of `dir` (empty rest after trailing `/`), sorted directories first.
+    DirectChildren { dir: PathBuf },
+    /// Recursive fuzzy search below `walk_root` matching `query` against paths relative to
+    /// `walk_root`, capped at `max_depth`.
+    Fuzzy {
+        walk_root: PathBuf,
+        max_depth: usize,
+        query: String,
+    },
+    /// A trailing-`/` drill-in target that does not exist or is disallowed.
+    Empty,
+}
+
+fn plan_search(root: &Path, guard: &PathGuard, raw_query: &str) -> SearchPlan {
+    let normalized = raw_query.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return SearchPlan::Fuzzy {
+            walk_root: root.to_path_buf(),
+            max_depth: MAX_DEPTH + 1,
+            query: String::new(),
+        };
+    }
+    let explicit_dir = normalized.ends_with('/');
+    let mut trimmed = normalized.as_str();
+    while let Some(rest) = trimmed.strip_prefix("./") {
+        trimmed = rest;
+    }
+    trimmed = trimmed.trim_start_matches('/');
+    if explicit_dir {
+        let prefix = trimmed.trim_end_matches('/');
+        return match resolve_drill_dir(root, guard, prefix) {
+            Some((dir, _)) => SearchPlan::DirectChildren { dir },
+            None => SearchPlan::Empty,
+        };
+    }
+    if let Some((prefix, rest)) = trimmed.rsplit_once('/') {
+        let prefix = prefix.trim_end_matches('/');
+        if !prefix.is_empty()
+            && let Some((dir, depth)) = resolve_drill_dir(root, guard, prefix)
+        {
+            return SearchPlan::Fuzzy {
+                walk_root: dir,
+                max_depth: (MAX_DEPTH + 1).saturating_sub(depth).max(1),
+                query: rest.to_lowercase(),
+            };
+        }
+    }
+    SearchPlan::Fuzzy {
+        walk_root: root.to_path_buf(),
+        max_depth: MAX_DEPTH + 1,
+        query: trimmed.to_lowercase(),
+    }
+}
+
+struct RankedEntry {
+    rank: u8,
+    entry: WorkspaceSearchEntry,
 }
 
 /// `path` below `root` with `/` separators.
@@ -229,47 +336,167 @@ fn relative_slashed(root: &Path, path: &Path) -> String {
     parts.join("/")
 }
 
-/// Files below `path` whose relative path fuzzy-matches `query` (case-insensitive subsequence;
-/// name hits before path hits, then shorter paths first), at most `limit` (default 50, cap 200).
-/// An empty query lists every file, shortest path first. Symlinks, `.git`, `node_modules`, `target` and the
-/// locations no agent may touch are skipped, and a huge tree is cut off (50,000 entries).
+/// Walks `walk_root` with `ignore::WalkBuilder`, respecting `.gitignore`/`.ignore` (also outside
+/// git repositories), skipping symlinks, `SKIPPED_DIRS`, and `PathGuard`-denied locations.
+fn run_walk(
+    root: &Path,
+    walk_root: &Path,
+    guard: &PathGuard,
+    max_depth: usize,
+    direct_children: bool,
+    query: &str,
+) -> Vec<RankedEntry> {
+    let visited = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&visited);
+    let filter_guard = guard.clone();
+    let walker = ignore::WalkBuilder::new(walk_root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(false)
+        .git_exclude(true)
+        .ignore(true)
+        .parents(true)
+        .require_git(false)
+        .follow_links(false)
+        .max_depth(Some(max_depth))
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if seen.fetch_add(1, Ordering::Relaxed) >= MAX_VISITED {
+                return true;
+            }
+            let Some(ft) = entry.file_type() else {
+                return false;
+            };
+            if ft.is_symlink() || filter_guard.denies(entry.path()) {
+                return false;
+            }
+            if ft.is_dir() && SKIPPED_DIRS.iter().any(|skip| entry.file_name() == *skip) {
+                return false;
+            }
+            true
+        })
+        .build();
+
+    let prefix_strip = (walk_root != root).then(|| {
+        let mut prefix = relative_slashed(root, walk_root);
+        prefix.push('/');
+        prefix
+    });
+    let mut found = Vec::new();
+    for result in walker {
+        let Ok(entry) = result else { continue };
+        if entry.depth() == 0 {
+            continue;
+        }
+        if visited.load(Ordering::Relaxed) > MAX_VISITED || found.len() >= MAX_MATCHES {
+            break;
+        }
+        let Some(ft) = entry.file_type() else {
+            continue;
+        };
+        let kind = if ft.is_dir() {
+            WorkspaceEntryKind::Dir
+        } else if ft.is_file() {
+            WorkspaceEntryKind::File
+        } else {
+            continue;
+        };
+        let relative = relative_slashed(root, entry.path());
+        let rank = if direct_children || query.is_empty() {
+            0
+        } else {
+            let subject = prefix_strip
+                .as_deref()
+                .and_then(|prefix| relative.strip_prefix(prefix))
+                .unwrap_or(&relative);
+            let Some(rank) = match_rank(subject, query) else {
+                continue;
+            };
+            rank
+        };
+        let size = (kind == WorkspaceEntryKind::File)
+            .then(|| entry.metadata().ok().map(|m| m.len()))
+            .flatten();
+        found.push(RankedEntry {
+            rank,
+            entry: WorkspaceSearchEntry {
+                path: relative,
+                kind,
+                size,
+            },
+        });
+    }
+    found
+}
+
+/// Files and folders below `path` matching `query` for `@` mentions, at most `limit` (default 50,
+/// cap 200).
+///
+/// Respects `.gitignore` and `.ignore` (including outside git repositories), never follows
+/// symlinks, and skips `.git`, `node_modules`, `target` and [`PathGuard`]-denied locations. A
+/// query ending with `/` drills into that directory and lists its direct children sorted
+/// directories-first; a prefix like `src/ma` searches under `src/`. Otherwise fuzzy-matches across
+/// the workspace (name hits before path hits, shorter paths first) under visit/match caps.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a relative or missing folder or a query over 200 characters.
+/// [`AppError::Validation`] for a relative, missing or denied folder, or a query over 200 chars.
 pub fn workspace_search_files_impl(
     state: &AppState,
     path: &str,
     query: &str,
     limit: Option<u32>,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<WorkspaceSearchEntry>, AppError> {
     let folder = require_absolute(path)?;
     if query.chars().count() > MAX_QUERY_CHARS {
         return Err(AppError::validation(format!(
             "the search text is longer than {MAX_QUERY_CHARS} characters"
         )));
     }
-    let root = fs::canonicalize(folder)
-        .ok()
-        .filter(|root| root.is_dir())
-        .ok_or_else(|| AppError::validation(format!("{path} is not an accessible folder")))?;
+    let root = canonical_workspace(folder)?;
     let guard = PathGuard::for_process(state.data_dirs().map(|dirs| dirs.root.as_path()));
-    let query = query.trim().to_lowercase();
-    let mut search = Search {
-        root: &root,
-        guard: &guard,
-        query: &query,
-        visited: 0,
-        found: Vec::new(),
-    };
-    search.walk(&root, 0);
-    let mut found = search.found;
-    found.sort_by(|a, b| (a.0, a.1.len(), &a.1).cmp(&(b.0, b.1.len(), &b.1)));
+    if guard.denies(&root) {
+        return Err(AppError::validation(format!(
+            "{path} is a protected location and cannot be searched"
+        )));
+    }
     let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
-    Ok(found
-        .into_iter()
-        .take(limit)
-        .map(|(_, path)| path)
-        .collect())
+    let mut found = match plan_search(&root, &guard, query) {
+        SearchPlan::Empty => return Ok(Vec::new()),
+        SearchPlan::DirectChildren { dir } => {
+            let mut entries = run_walk(&root, &dir, &guard, 1, true, "");
+            entries.sort_by(|a, b| {
+                (a.entry.kind != WorkspaceEntryKind::Dir, &a.entry.path)
+                    .cmp(&(b.entry.kind != WorkspaceEntryKind::Dir, &b.entry.path))
+            });
+            entries
+        }
+        SearchPlan::Fuzzy {
+            walk_root,
+            max_depth,
+            query,
+        } => {
+            let mut entries = run_walk(&root, &walk_root, &guard, max_depth, false, &query);
+            entries.sort_by(|a, b| {
+                (
+                    a.rank,
+                    a.entry.path.len(),
+                    a.entry.kind != WorkspaceEntryKind::Dir,
+                    &a.entry.path,
+                )
+                    .cmp(&(
+                        b.rank,
+                        b.entry.path.len(),
+                        b.entry.kind != WorkspaceEntryKind::Dir,
+                        &b.entry.path,
+                    ))
+            });
+            entries
+        }
+    };
+    found.truncate(limit);
+    Ok(found.into_iter().map(|item| item.entry).collect())
 }
 
 #[cfg(test)]
@@ -409,13 +636,20 @@ mod tests {
         );
     }
 
-    fn search(folder: &Folder, query: &str, limit: Option<u32>) -> Vec<String> {
+    fn search(folder: &Folder, query: &str, limit: Option<u32>) -> Vec<WorkspaceSearchEntry> {
         let state = AppState::open_in_memory().unwrap();
         workspace_search_files_impl(&state, folder.path(), query, limit).unwrap()
     }
 
+    fn search_paths(folder: &Folder, query: &str, limit: Option<u32>) -> Vec<String> {
+        search(folder, query, limit)
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect()
+    }
+
     #[test]
-    fn search_ranks_name_hits_first_and_skips_bulky_and_linked_folders() {
+    fn search_ranks_name_hits_first_returns_dirs_and_skips_bulky_and_linked_folders() {
         let folder = Folder::new("search");
         folder.file("src/app/main.rs", "");
         folder.file("src/app/domain/model.rs", "");
@@ -427,21 +661,123 @@ mod tests {
         outside.file("main.rs", "");
         symlink(&outside.0, folder.0.join("linked")).unwrap();
 
-        // Name substring hits first (shorter path first), then a path-only substring hit.
+        // Name substring hits first (shorter path first, including matching dir `src/app/domain`),
+        // then a path-only substring hit.
         assert_eq!(
             search(&folder, "MAIN", None),
             [
-                "src/app/main.rs",
-                "docs/main-notes.md",
-                "src/app/domain/model.rs"
+                WorkspaceSearchEntry {
+                    path: "src/app/domain".into(),
+                    kind: WorkspaceEntryKind::Dir,
+                    size: None,
+                },
+                WorkspaceSearchEntry {
+                    path: "src/app/main.rs".into(),
+                    kind: WorkspaceEntryKind::File,
+                    size: Some(0),
+                },
+                WorkspaceSearchEntry {
+                    path: "docs/main-notes.md".into(),
+                    kind: WorkspaceEntryKind::File,
+                    size: Some(0),
+                },
+                WorkspaceSearchEntry {
+                    path: "src/app/domain/model.rs".into(),
+                    kind: WorkspaceEntryKind::File,
+                    size: Some(0),
+                },
             ]
         );
         assert_eq!(
-            search(&folder, "adm", None),
-            ["src/app/domain/model.rs"],
+            search_paths(&folder, "adm", None),
+            ["src/app/domain", "src/app/domain/model.rs"],
             "subsequence over the whole path"
         );
         assert!(search(&folder, "zzz", None).is_empty());
+    }
+
+    #[test]
+    fn search_respects_gitignore_and_ignore_outside_git_repos() {
+        let folder = Folder::new("gitignore");
+        folder.file(".gitignore", "dist/\n*.log\n");
+        folder.file(".ignore", "scratch.txt\n");
+        folder.file("src/lib.rs", "");
+        folder.file("dist/bundle.js", "");
+        folder.file("debug.log", "");
+        folder.file("scratch.txt", "");
+
+        let paths = search_paths(&folder, "", None);
+        assert!(paths.contains(&"src".to_owned()));
+        assert!(paths.contains(&"src/lib.rs".to_owned()));
+        assert!(!paths.iter().any(|path| path.contains("dist")));
+        assert!(!paths.iter().any(|path| path.ends_with(".log")));
+        assert!(!paths.iter().any(|path| path == "scratch.txt"));
+        // Drilling directly into an ignored directory does not leak its ignored files.
+        assert!(search(&folder, "dist/", None).is_empty());
+    }
+
+    #[test]
+    fn search_drills_into_directories_dirs_first_and_rejects_escapes() {
+        let folder = Folder::new("drill");
+        folder.file("src/z_file.rs", "hello");
+        folder.file("src/a_file.rs", "ab");
+        folder.file("src/sub_b/deep.rs", "");
+        folder.file("src/sub_a/nested/file.rs", "");
+        folder.file("other/main.rs", "");
+        let outside = Folder::new("drill-out");
+        outside.file("secret.txt", "");
+        symlink(&outside.0, folder.0.join("src/link_dir")).unwrap();
+
+        // Empty rest after trailing `/` lists direct children only, dirs first, skipping symlinks.
+        assert_eq!(
+            search(&folder, "src/", None),
+            [
+                WorkspaceSearchEntry {
+                    path: "src/sub_a".into(),
+                    kind: WorkspaceEntryKind::Dir,
+                    size: None,
+                },
+                WorkspaceSearchEntry {
+                    path: "src/sub_b".into(),
+                    kind: WorkspaceEntryKind::Dir,
+                    size: None,
+                },
+                WorkspaceSearchEntry {
+                    path: "src/a_file.rs".into(),
+                    kind: WorkspaceEntryKind::File,
+                    size: Some(2),
+                },
+                WorkspaceSearchEntry {
+                    path: "src/z_file.rs".into(),
+                    kind: WorkspaceEntryKind::File,
+                    size: Some(5),
+                },
+            ]
+        );
+        // Non-empty rest searches recursively under the directory prefix only.
+        assert_eq!(
+            search_paths(&folder, "src/deep", None),
+            ["src/sub_b/deep.rs"]
+        );
+        // Root `/` lists top-level direct children dirs-first.
+        assert_eq!(
+            search(&folder, "/", None),
+            [
+                WorkspaceSearchEntry {
+                    path: "other".into(),
+                    kind: WorkspaceEntryKind::Dir,
+                    size: None,
+                },
+                WorkspaceSearchEntry {
+                    path: "src".into(),
+                    kind: WorkspaceEntryKind::Dir,
+                    size: None,
+                },
+            ]
+        );
+        // Path escapes and symlinked drill-in targets yield nothing.
+        assert!(search(&folder, "../", None).is_empty());
+        assert!(search(&folder, "src/link_dir/", None).is_empty());
     }
 
     #[test]
@@ -450,9 +786,9 @@ mod tests {
         for name in ["c.txt", "a.txt", "b.txt"] {
             folder.file(name, "");
         }
-        assert_eq!(search(&folder, "", Some(2)), ["a.txt", "b.txt"]);
+        assert_eq!(search_paths(&folder, "", Some(2)), ["a.txt", "b.txt"]);
         assert_eq!(
-            search(&folder, "", Some(0)),
+            search_paths(&folder, "", Some(0)),
             ["a.txt"],
             "a limit of 0 is raised to 1"
         );

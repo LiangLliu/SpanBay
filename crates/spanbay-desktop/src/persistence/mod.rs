@@ -118,12 +118,24 @@ impl UiLocalState {
     }
 }
 
+/// Persisted atomic inline token span inside a chat composer draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedDraftToken {
+    pub start: usize,
+    pub end: usize,
+    pub id: String,
+    pub text: String,
+    pub label: String,
+}
+
 /// Persisted unsent chat composer drafts keyed by `session_id` (or `"__new__"`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatDraftsStore {
     pub version: u32,
     pub drafts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub draft_tokens: BTreeMap<String, Vec<PersistedDraftToken>>,
 }
 
 impl Default for ChatDraftsStore {
@@ -131,6 +143,7 @@ impl Default for ChatDraftsStore {
         Self {
             version: 1,
             drafts: BTreeMap::new(),
+            draft_tokens: BTreeMap::new(),
         }
     }
 }
@@ -145,16 +158,36 @@ impl ChatDraftsStore {
     }
 
     pub fn set(&mut self, session_id: &str, text: String) {
-        if text.trim().is_empty() {
+        self.set_with_tokens(session_id, text, Vec::new());
+    }
+
+    pub fn set_with_tokens(
+        &mut self,
+        session_id: &str,
+        text: String,
+        tokens: Vec<PersistedDraftToken>,
+    ) {
+        if text.trim().is_empty() && tokens.is_empty() {
             self.drafts.remove(session_id);
+            self.draft_tokens.remove(session_id);
         } else {
             self.drafts.insert(session_id.to_owned(), text);
+            if tokens.is_empty() {
+                self.draft_tokens.remove(session_id);
+            } else {
+                self.draft_tokens.insert(session_id.to_owned(), tokens);
+            }
         }
     }
 
     #[must_use]
     pub fn get(&self, session_id: &str) -> Option<&str> {
         self.drafts.get(session_id).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn get_tokens(&self, session_id: &str) -> &[PersistedDraftToken] {
+        self.draft_tokens.get(session_id).map_or(&[], Vec::as_slice)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
@@ -245,14 +278,22 @@ mod tests {
 
         let draft_path = dir.join("chat_drafts.json");
         let mut drafts = ChatDraftsStore::default();
-        drafts.set("s1", "hello draft".into());
+        let tok = PersistedDraftToken {
+            start: 6,
+            end: 17,
+            id: r#"{"k":"file","path":"src/lib.rs"}"#.into(),
+            text: "@src/lib.rs".into(),
+            label: "lib.rs".into(),
+        };
+        drafts.set_with_tokens("s1", "check @src/lib.rs".into(), vec![tok.clone()]);
         drafts.set("s2", "   ".into());
         drafts.save(&draft_path).unwrap();
         let loaded_drafts = ChatDraftsStore::load_or_default(&draft_path);
         assert_eq!(loaded_drafts.version, 1);
-        assert_eq!(loaded_drafts.get("s1"), Some("hello draft"));
+        assert_eq!(loaded_drafts.get("s1"), Some("check @src/lib.rs"));
+        assert_eq!(loaded_drafts.get_tokens("s1"), &[tok]);
         assert_eq!(loaded_drafts.get("s2"), None);
-
+        assert!(loaded_drafts.get_tokens("s2").is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

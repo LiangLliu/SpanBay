@@ -1142,12 +1142,14 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <div id="cs-dock" class="cs-dock"></div>
 
                 <div class="composer-card">
+                  <div id="chat-trigger-popup" class="ct-popup" role="listbox" aria-label="输入自动补全" hidden></div>
+                  <div id="chat-chip-tooltip" class="ct-tooltip" role="tooltip" hidden></div>
                   <div id="chat-edit-banner" class="cs-edit-banner" hidden></div>
                   <div id="chat-composer-chips" class="cs-comp-chips" hidden></div>
-                  <textarea id="chat-composer-input" class="composer-input" rows="2" placeholder="输入消息或编码任务… (↵ 发送 · @ 引用文件 · / 技能)"></textarea>
+                  <div id="chat-composer-input" class="composer-input ct-editor" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" data-placeholder="输入消息或编码任务… (↵ 发送 · @ 引用文件 · / 技能)"></div>
                   <div class="composer-bar">
                     <button class="btn-icon" data-cs="attach-demo" title="添加附件、截图或工作区请求 (+)">+</button>
-                    <button class="btn-icon mono" data-cs="toggle-skill-pop" title="调用技能或斜杠命令 (/)">/</button>
+                    <button id="chat-skills-btn" class="btn btn-sm btn-ghost mono ct-slash-btn" data-cs="trigger-slash" title="调用技能或斜杠命令 (/)">/ 技能</button>
                     <button id="chat-perm-chip" class="tag tag-ok" data-popover="chat-perm" title="切换执行与权限模式 (⌘⇧M)">自动批准只读 ▾</button>
                     <span id="cs-ctx-slot" class="cs-ctx-wrap ml-auto"></span>
                     <button id="chat-model-label" class="btn btn-sm btn-ghost mono" data-cs="toggle-model-pop" title="选择模型、推理强度与联网开关">deepseek-v4-pro · 低 ▾</button>
@@ -2056,6 +2058,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
   <script src="./js/overlays.js"></script>
   <script src="./js/app.js"></script>
   <script src="./js/data-chat-states.js"></script>
+  <script src="./js/chat-triggers.js"></script>
   <script src="./js/chat-states.js"></script>
 </body>
 </html>

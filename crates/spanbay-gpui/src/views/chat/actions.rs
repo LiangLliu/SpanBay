@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use gpui_kit::{Context, FollowMode, Window};
 use spanbay_desktop::core::agent::approvals::ApprovalAnswer;
-use spanbay_desktop::core::agent::dto::AgentRunInput;
+use spanbay_desktop::core::agent::dto::{AgentRunInput, ContextRef, ContextUse};
 use spanbay_desktop::core::agent::model::{
     AgentRole, AgentRunStatus, AgentSessionInput, AgentSessionPatch, AgentTarget, ApprovalDecision,
     ApprovalScope,
@@ -22,6 +22,7 @@ use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::actions_extra::resolve_active_binding;
+use super::composer_triggers_tokens::PendingComposerDraft;
 use super::types::LastApprovalNotice;
 use super::{ChatView, ModelOption, ProviderChatMeta};
 pub(super) fn load_model_options(
@@ -89,12 +90,7 @@ impl ChatView {
     ) {
         let prev_sid = self.thread.session_id.clone();
         if !prev_sid.is_empty() && (!self.thread.messages.is_empty() || self.is_run_active()) {
-            let current_text = self
-                .pending_draft_sync
-                .take()
-                .unwrap_or_else(|| self.composer.read(cx).value().to_string());
-            self.drafts.set(&prev_sid, current_text);
-            runtime(cx).save_chat_drafts(&self.drafts);
+            self.save_composer_draft_for(&prev_sid, cx);
             self.reset_session_view(String::new(), None, cx);
         }
         self.composer
@@ -111,21 +107,9 @@ impl ChatView {
             self.save_edited_queued_turn(window, cx);
             return;
         }
-        let mut text = self.composer.read(cx).value().trim().to_owned();
-        if !self.diff_comments.is_empty() {
-            let prefix: String = self
-                .diff_comments
-                .drain(..)
-                .map(|c| format!("> @{}:{} — {}", c.path, c.line, c.comment))
-                .collect::<Vec<_>>()
-                .join("\n");
-            text = if text.is_empty() {
-                prefix
-            } else {
-                format!("{prefix}\n\n{text}")
-            };
-        }
-        if text.is_empty() && self.pending_attachments.is_empty() {
+        let (raw_text, skills, contexts, draft_backup) = self.extract_composer_payload(cx);
+        let text = self.prepend_diff_comments(raw_text);
+        if text.is_empty() && self.pending_attachments.is_empty() && contexts.is_empty() {
             return;
         }
         // A waiting plan or question takes the text as a revision (design §7), not a queued turn.
@@ -133,11 +117,12 @@ impl ChatView {
             self.steer_active_run(window, cx);
             return;
         }
+        self.close_trigger_popup(false, cx);
         if self.submitting || self.is_run_active() {
             if !self.thread.session_id.is_empty() {
                 self.composer
                     .update(cx, |c, cx| c.set_value("", window, cx));
-                self.enqueue_turn(text, cx);
+                self.enqueue_turn(text, skills, contexts, cx);
             }
             return;
         }
@@ -146,8 +131,6 @@ impl ChatView {
             .update(cx, |c, cx| c.set_value("", window, cx));
         let attachment_ids: Vec<String> =
             self.pending_attachments.drain(..).map(|a| a.id).collect();
-        let skills = std::mem::take(&mut self.selected_skills);
-
         self.submitting = true;
         self.plan_revising = false;
         self.last_approval_notice = None;
@@ -224,6 +207,8 @@ impl ChatView {
                                 text_for_run,
                                 attachment_ids,
                                 skills,
+                                contexts,
+                                draft_backup,
                                 want_plan,
                                 cx,
                             );
@@ -233,7 +218,7 @@ impl ChatView {
                             this.run_started_at = None;
                             this.tick_task = None;
                             this.pending_user_text = None;
-                            this.pending_draft_sync = Some(text_for_run);
+                            this.pending_draft_sync = Some(draft_backup);
                             let msg = err.message().to_owned();
                             this.thread.last_error = Some(RunError {
                                 message: msg.clone(),
@@ -252,19 +237,30 @@ impl ChatView {
         self.drafts.set(&sid, String::new());
         runtime(cx).save_chat_drafts(&self.drafts);
         self.ensure_subscribed(&sid, cx);
-        self.dispatch_run(sid, text, attachment_ids, skills, false, cx);
+        self.dispatch_run(
+            sid,
+            text,
+            attachment_ids,
+            skills,
+            contexts,
+            draft_backup,
+            false,
+            cx,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn dispatch_run(
         &mut self,
         sid: String,
         text: String,
         attachment_ids: Vec<String>,
         skills: Vec<String>,
+        contexts: Vec<ContextRef>,
+        draft_backup: PendingComposerDraft,
         enable_plan: bool,
         cx: &mut Context<Self>,
     ) {
-        let original_text = text.clone();
         let needs_model = self.session.as_ref().is_none_or(|s| s.target.is_none());
         let needs_binding = self
             .session
@@ -340,8 +336,8 @@ impl ChatView {
                     skills,
                     workspace_id: run_ws_id,
                     environment_id: run_env_id,
-                    contexts: Vec::new(),
-                    context_use: Default::default(),
+                    contexts,
+                    context_use: ContextUse::Mention,
                 };
                 let res = agent_run_start_impl(&state, input).await;
                 let mut provisional_title = None;
@@ -429,7 +425,7 @@ impl ChatView {
                         this.run_started_at = None;
                         this.tick_task = None;
                         this.pending_user_text = None;
-                        this.pending_draft_sync = Some(original_text);
+                        this.pending_draft_sync = Some(draft_backup);
                         let msg = err.message().to_owned();
                         this.thread.last_error = Some(RunError {
                             message: msg.clone(),

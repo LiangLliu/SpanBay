@@ -11,13 +11,17 @@ use spanbay_desktop::core::app::agent_queue_update_impl;
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, alert_banner, badge, borderless_multiline, btn_danger,
-    btn_ghost, btn_icon, btn_primary, h_row, icon_xs, palette, round_icon_btn, to_hsla, v_col,
+    ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger, btn_ghost, btn_icon,
+    btn_primary, h_row, icon_xs, palette, round_icon_btn, to_hsla, v_col,
 };
 
 use super::ChatView;
 use super::approval_card::{approval_tone, render_approval_gate, render_approval_result};
-use super::composer_popovers::{render_model_popover, render_perm_popover, render_skills_popover};
+use super::composer_popovers::{render_model_popover, render_perm_popover};
+use super::composer_triggers_ui::{
+    render_composer_textarea_with_triggers, render_slash_trigger_button,
+    wrap_composer_card_for_triggers,
+};
 use super::context_meter::render_context_meter;
 use super::gates::render_human_gate;
 use super::gates_extra::render_cost_pause;
@@ -30,24 +34,20 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.thread.queued_turns.iter().find(|q| q.id == queue_id) else {
+        let Some(item) = self
+            .thread
+            .queued_turns
+            .iter()
+            .find(|q| q.id == queue_id)
+            .cloned()
+        else {
             return;
         };
-        let text: String = item
-            .parts
-            .iter()
-            .filter_map(|part| match part {
-                spanbay_desktop::core::model::hub::HubPart::Text { text, .. } => {
-                    Some(text.as_str())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let content = self.rebuild_queued_turn_content(&item);
         self.editing_queue_id = Some(queue_id);
-        self.selected_skills.clone_from(&item.skills);
         self.composer
-            .update(cx, |c, cx| c.set_value(text, window, cx));
+            .update(cx, |c, cx| c.set_value(content, window, cx));
+        self.recompute_file_chip_disambiguation(cx);
         cx.notify();
     }
 
@@ -64,20 +64,22 @@ impl ChatView {
             return;
         };
         let sid = self.thread.session_id.clone();
-        let text = self.composer.read(cx).value().trim().to_owned();
-        if sid.is_empty() || (text.is_empty() && self.pending_attachments.is_empty()) {
+        let (text, skills, contexts, _) = self.extract_composer_payload(cx);
+        if sid.is_empty()
+            || (text.is_empty() && self.pending_attachments.is_empty() && contexts.is_empty())
+        {
             cx.notify();
             return;
         }
+        self.close_trigger_popup(false, cx);
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
-        let skills = std::mem::take(&mut self.selected_skills);
         let atts = std::mem::take(&mut self.pending_attachments);
         let parts = attachment_parts(&atts, &text);
         let sid_check = sid.clone();
         let task = spawn_blocking_into(
             cx,
-            move |state| agent_queue_update_impl(state, &sid, &qid, parts, skills, &[]),
+            move |state| agent_queue_update_impl(state, &sid, &qid, parts, skills, &contexts),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -233,10 +235,7 @@ pub fn render_dock(
         );
     }
 
-    if !view.pending_attachments.is_empty()
-        || !view.selected_skills.is_empty()
-        || !view.diff_comments.is_empty()
-    {
+    if !view.pending_attachments.is_empty() || !view.diff_comments.is_empty() {
         let mut chips = h_row().gap(px(4.0)).flex_wrap();
         for att in &view.pending_attachments {
             let aid = att.id.clone();
@@ -261,33 +260,6 @@ pub fn render_dock(
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.pending_attachments.retain(|a| a.id != aid);
-                            cx.notify();
-                        })),
-                    ),
-            );
-        }
-        for sk in &view.selected_skills {
-            let sname = sk.clone();
-            chips = chips.child(
-                h_row()
-                    .gap(px(4.0))
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(6.0))
-                    .bg(to_hsla(p.accent_soft))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(to_hsla(p.accent_ink))
-                            .child(format!("/{sk}")),
-                    )
-                    .child(
-                        btn_icon(
-                            SharedString::from(format!("chat-sk-rm-{sk}")),
-                            UiIcon::Close,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_skills.retain(|s| s != &sname);
                             cx.notify();
                         })),
                     ),
@@ -325,7 +297,7 @@ pub fn render_dock(
     }
 
     composer_card = composer_card
-        .child(borderless_multiline(&view.composer))
+        .child(render_composer_textarea_with_triggers(view, cx))
         .child(
             h_row()
                 .justify_between()
@@ -342,7 +314,7 @@ pub fn render_dock(
                                 .tooltip(ch.composer_attach_files())
                                 .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx))),
                         )
-                        .child(render_skills_popover(view, cx))
+                        .child(render_slash_trigger_button(view, cx))
                         .child(render_perm_popover(view, perm_mode, cx)),
                 )
                 .child(
@@ -395,6 +367,7 @@ pub fn render_dock(
                 ),
         );
 
+    let has_tray = tray.is_some();
     let card = v_col()
         .w_full()
         .rounded(px(14.0))
@@ -403,7 +376,12 @@ pub fn render_dock(
         .border_color(to_hsla(p.line_strong.composite_over(p.surface)))
         .shadow_sm()
         .children(tray)
-        .child(composer_card);
+        .child(wrap_composer_card_for_triggers(
+            view,
+            composer_card,
+            has_tray,
+            cx,
+        ));
     super::chat_column(v_col().pt(px(6.0)).pb(px(10.0)).child(card)).flex_none()
 }
 

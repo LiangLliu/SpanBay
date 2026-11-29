@@ -182,3 +182,83 @@ fn a_deleted_chat_keeps_its_queue_for_restore_and_loses_it_on_purge() {
         .expect("purge");
     assert!(state.store().list_queue(&chat.id).expect("rows").is_empty());
 }
+
+#[test]
+fn queued_and_edited_turns_persist_and_resolve_contexts() {
+    use crate::agent::dto::ContextRef;
+    use crate::agent::model::AgentSessionPatch;
+    use crate::agent_service::{agent_session_update_impl, run::queued_parts};
+
+    let state = state();
+    let dir = std::fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!("spanbay-qctx-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("note.txt"), "queued file body\n").unwrap();
+
+    let chat = session(&state, "QueueCtx");
+    agent_session_update_impl(
+        &state,
+        &chat.id,
+        AgentSessionPatch {
+            workspace_dir: Some(dir.to_str().unwrap().to_owned()),
+            ..AgentSessionPatch::default()
+        },
+    )
+    .expect("bind workspace");
+    state.agent.runs.pause_queue(&chat.id);
+
+    let initial_ctx = vec![ContextRef::File {
+        path: "note.txt".into(),
+        line_start: None,
+        line_end: None,
+    }];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    // Context-only queued turn persists its ContextRef across list and update.
+    let added = rt
+        .block_on(agent_queue_add_impl(
+            &state,
+            &chat.id,
+            Vec::new(),
+            Vec::new(),
+            &initial_ctx,
+        ))
+        .expect("add context-only turn");
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].contexts.len(), 1);
+
+    let updated_ctx = vec![ContextRef::File {
+        path: "note.txt".into(),
+        line_start: Some(1),
+        line_end: Some(1),
+    }];
+    let updated = agent_queue_update_impl(
+        &state,
+        &chat.id,
+        &added[0].id,
+        parts("check this"),
+        Vec::new(),
+        &updated_ctx,
+    )
+    .expect("update with contexts");
+    assert_eq!(updated[0].contexts.len(), 1);
+    let listed = agent_queue_list_impl(&state, &chat.id).expect("list");
+    assert_eq!(listed[0].contexts, updated[0].contexts);
+
+    // Resolving queued_parts reads the file via the session's bound workspace_dir.
+    let content = crate::agent::model::QueuedContent {
+        parts: listed[0].parts.clone(),
+        skills: listed[0].skills.clone(),
+        contexts: listed[0].contexts.clone(),
+    };
+    let resolved = queued_parts(&state, &chat.id, &content).expect("resolve queued parts");
+    assert!(resolved.iter().any(|part| matches!(
+        part,
+        HubPart::Text { text, .. } if text.contains("<context kind=\"file\"") && text.contains("queued file body")
+    )));
+    let _ = std::fs::remove_dir_all(&dir);
+}

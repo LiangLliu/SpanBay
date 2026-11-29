@@ -47,6 +47,7 @@ pub use gateway::QueryGatewayLogTool;
 pub use get_request::GetRequestTool;
 pub use list::ListRequestsTool;
 pub use probe::RunProbeTool;
+pub(crate) use redact::is_credential_row;
 pub use redact::{NamedSecret, is_credential_header, redact_for_model};
 pub use send::SendRequestTool;
 pub use trace::GetTraceTool;

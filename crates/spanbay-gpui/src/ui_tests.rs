@@ -5891,4 +5891,604 @@ mod gpui_integration {
 
         rt.shutdown_blocking();
     }
+    #[gpui_kit::test]
+    fn chat_composer_triggers_slash_at_chips_keys_and_contexts(cx: &mut TestAppContext) {
+        use crate::views::chat::{ChatView, TranscriptDensity};
+        use spanbay_desktop::core::agent::dto::ContextRef;
+        use spanbay_desktop::core::agent::model::{AgentRunStatus, AgentSessionInput, AgentSkill};
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::state::{TriggerKind, provisional_run_summary};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+
+        // Create a real workspace folder with a nested file for `@` search & folder drill-in.
+        let folder = std::env::temp_dir().join(format!(
+            "spanbay-composer-triggers-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("src")).expect("create src dir");
+        let router_body: String = (1..=30).map(|i| format!("// line {i}\n")).collect();
+        std::fs::write(folder.join("src/router.rs"), router_body).expect("write router.rs");
+
+        let created = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Trigger Test Chat".into()),
+                workspace_dir: Some(folder.to_string_lossy().into_owned()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session");
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.session.as_ref().is_some_and(|s| s.id == created.id) && v.workspace_info.is_some()
+            }),
+            "initial ChatView auto-open must settle before trigger assertions"
+        );
+
+        // Seed one enabled skill and focus the composer textarea.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.available_skills = vec![AgentSkill {
+                    name: "rust-review".into(),
+                    description: "Rust safety checklist".into(),
+                    path: "/tmp/rust-review".into(),
+                    origin: "managed".into(),
+                    enabled: true,
+                }];
+                v.composer.update(cx, |c, cx| c.focus(window, cx));
+                cx.notify();
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+
+        // 1. Typing `/` opens the trigger menu.
+        visual.simulate_keystrokes("/");
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let v = view.read(cx);
+            assert!(v.triggers.is_open(), "typing `/` must open trigger popup");
+            assert_eq!(
+                v.triggers.active.as_ref().map(|a| a.kind),
+                Some(TriggerKind::Slash)
+            );
+            assert!(
+                v.triggers.flat_actions.len() >= 7,
+                "expected 6 actions + 1 enabled skill"
+            );
+        });
+
+        // 2. Typing `density` and pressing Enter runs the action, clears text, and does NOT send.
+        visual.simulate_input("density");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(view.read(cx).triggers.is_open());
+            assert_eq!(view.read(cx).density, TranscriptDensity::Normal);
+        });
+        visual.simulate_keystrokes("enter");
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let v = view.read(cx);
+            assert!(!v.triggers.is_open(), "popup must close after action");
+            assert_eq!(
+                v.density,
+                TranscriptDensity::Verbose,
+                "Enter on /density must execute cycle_density"
+            );
+            assert_eq!(
+                v.composer.read(cx).value().as_str(),
+                "",
+                "action execution must remove typed `/density`"
+            );
+            assert!(
+                !v.submitting && v.pending_user_text.is_none(),
+                "Enter while popup is open must NOT send a chat message"
+            );
+        });
+
+        // 3. Esc dismisses and does NOT reopen on caret movement until token is edited.
+        visual.simulate_input("/plan");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(view.read(cx).triggers.is_open());
+        });
+        visual.simulate_keystrokes("escape");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(!view.read(cx).triggers.is_open(), "Esc must dismiss popup");
+            assert!(view.read(cx).triggers.dismissed.is_some());
+        });
+        visual.simulate_keystrokes("left");
+        visual.simulate_keystrokes("right");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                !view.read(cx).triggers.is_open(),
+                "dismissed token must stay closed until edited"
+            );
+            // Clear composer for next phase.
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("", window, cx);
+                    c.focus(window, cx);
+                });
+            });
+            window.refresh();
+        });
+
+        // 4. `@` file search, folder Tab drill-in, file chip with line range, and Backspace atomic removal.
+        visual.simulate_keystrokes("@");
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.triggers.is_open()
+                    && !v.triggers.search_in_flight
+                    && !v.triggers.file_results.is_empty()
+            }),
+            "bound dir top-level search must return src/"
+        );
+        // Tab on `src/` folder drills in keeping popup open.
+        visual.simulate_keystrokes("tab");
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.triggers.is_open()
+                    && v.composer.read(cx).value().as_str() == "@src/"
+                    && v.triggers
+                        .file_results
+                        .iter()
+                        .any(|r| r.path == "src/router.rs" && r.size.is_some_and(|s| s > 0))
+            }),
+            "Tab on src/ must drill into @src/ and list router.rs"
+        );
+        // Append `:10-20` and press Enter to insert an inline atomic file chip.
+        visual.simulate_input("router.rs:10-20");
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.triggers.is_open()
+                    && !v.triggers.search_in_flight
+                    && v.triggers.active_idx.is_some()
+            }),
+            "filtered @src/router.rs:10-20 must highlight router.rs"
+        );
+        visual.simulate_keystrokes("enter");
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(
+                !view.read(cx).triggers.is_open(),
+                "selecting file chip must close popup"
+            );
+            assert!(
+                !view.read(cx).submitting && view.read(cx).pending_user_text.is_none(),
+                "Enter selecting file chip must NOT send"
+            );
+            assert_eq!(view.read(cx).composer.read(cx).tokens().len(), 1);
+            let (_, _, contexts, _) = view.update(cx, |v, cx| v.extract_composer_payload(cx));
+            assert_eq!(
+                contexts,
+                vec![ContextRef::File {
+                    path: "src/router.rs".into(),
+                    line_start: Some(10),
+                    line_end: Some(20),
+                }]
+            );
+        });
+
+        // Backspace deletes trailing space, then removes the chip atomically.
+        visual.simulate_keystrokes("backspace");
+        visual.simulate_keystrokes("backspace");
+        visual.update(|window, cx| {
+            window.refresh();
+            let v = view.read(cx);
+            assert!(
+                v.composer.read(cx).tokens().is_empty(),
+                "Backspace must remove the inline chip atomically"
+            );
+            assert_eq!(v.composer.read(cx).value().as_str(), "");
+        });
+
+        // 5. Re-select file chip + skill chip, send through enqueue_turn, verify ContextRef::File persisted,
+        //    and verify queued-turn edit backfill restores the inline tokens.
+        visual.simulate_input("@src/router.rs:10-20");
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.triggers.is_open()
+                    && !v.triggers.search_in_flight
+                    && v.triggers.active_idx.is_some()
+            }),
+            "file match must be ready before Enter"
+        );
+        visual.simulate_keystrokes("enter");
+        visual.simulate_input("/rust");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(view.read(cx).triggers.is_open());
+        });
+        visual.simulate_keystrokes("enter");
+        visual.simulate_input("check retry");
+
+        visual.update(|window, cx| {
+            window.refresh();
+            view.update(cx, |v, cx| {
+                // Mark run active so send_message routes through enqueue_turn and persists ContextRef in SQLite.
+                v.thread.active_run = Some(provisional_run_summary(
+                    "run-trigger-1".into(),
+                    created.id.clone(),
+                    AgentRunStatus::Running,
+                    None,
+                    None,
+                    1,
+                ));
+                v.send_message(window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| !view.read(cx).thread.queued_turns.is_empty()),
+            "sending with file + skill chips while active must persist queued turn"
+        );
+        visual.update(|window, cx| {
+            let q = view
+                .read(cx)
+                .thread
+                .queued_turns
+                .first()
+                .expect("queued turn")
+                .clone();
+            assert_eq!(q.skills, vec!["rust-review".to_owned()]);
+            let decoded: Vec<ContextRef> = q
+                .contexts
+                .iter()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect();
+            assert_eq!(
+                decoded,
+                vec![ContextRef::File {
+                    path: "src/router.rs".into(),
+                    line_start: Some(10),
+                    line_end: Some(20),
+                }],
+                "queued turn must persist ContextRef::File with line range"
+            );
+            // Backfilling the queued turn for editing must restore both inline tokens.
+            view.update(cx, |v, cx| {
+                v.begin_edit_queued_turn(q.id.clone(), window, cx);
+            });
+            let (_, back_skills, back_contexts, _) =
+                view.update(cx, |v, cx| v.extract_composer_payload(cx));
+            assert_eq!(back_skills, vec!["rust-review".to_owned()]);
+            assert_eq!(back_contexts, decoded);
+            assert_eq!(view.read(cx).composer.read(cx).tokens().len(), 2);
+        });
+
+        let _ = std::fs::remove_dir_all(&folder);
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_trigger_popup_esc_closes_only_popup_not_outer_overlay(cx: &mut TestAppContext) {
+        use crate::app::actions::bind_app_shortcuts;
+        use crate::ui::WindowExt as _;
+        use std::collections::BTreeMap;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let (host, rx) = GpuiHostWindow::pair();
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            // Bind real application shortcuts (`escape` -> global `CloseOverlay`).
+            bind_app_shortcuts(&BTreeMap::new(), cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+        visual.run_until_parked();
+
+        let chat = visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.navigate(NavModule::Chat, cx);
+                s.open_utility(UtilityDialog::Diagnostics, window, cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(
+                window.has_active_sheet(cx),
+                "Diagnostics sheet overlay must be open"
+            );
+            let chat = shell
+                .read(cx)
+                .modules
+                .chat
+                .clone()
+                .expect("mounted ChatView");
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| c.focus(window, cx));
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            chat
+        });
+
+        // Type `/` -> trigger popup opens while Diagnostics sheet is also open.
+        visual.simulate_keystrokes("/");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(chat.read(cx).triggers.is_open());
+            assert!(window.has_active_sheet(cx));
+        });
+
+        // First Esc: closes ONLY the trigger popup; outer sheet remains open.
+        visual.simulate_keystrokes("escape");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                !chat.read(cx).triggers.is_open(),
+                "first Esc must dismiss trigger popup"
+            );
+            assert!(
+                window.has_active_sheet(cx),
+                "first Esc must NOT close outer Diagnostics sheet"
+            );
+        });
+
+        // Second Esc: trigger popup is closed, so CloseOverlay reaches AppShell and closes sheet.
+        visual.simulate_keystrokes("escape");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                !window.has_active_sheet(cx),
+                "second Esc must close outer Diagnostics sheet"
+            );
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_queued_turn_request_chip_edit_roundtrip_warm_and_cold_cache(cx: &mut TestAppContext) {
+        use crate::views::chat::ChatView;
+        use spanbay_desktop::core::agent::dto::ContextRef;
+        use spanbay_desktop::core::agent::model::{AgentRunStatus, AgentSessionInput};
+        use spanbay_desktop::core::app::{
+            SaveRequestInput, agent_session_create_impl, request_save_impl,
+        };
+        use spanbay_desktop::core::model::ai_request::RequestMode;
+        use spanbay_desktop::core::model::{
+            AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
+        };
+        use spanbay_desktop::state::{ComposerChipMeta, provisional_run_summary};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        workspace_create_impl(rt.state(), "ws-q-req".into(), "Queue Req WS".into())
+            .expect("create workspace");
+        request_save_impl(
+            rt.state(),
+            SaveRequestInput {
+                id: "req-refunds-1".into(),
+                workspace_id: "ws-q-req".into(),
+                collection_id: None,
+                folder_id: None,
+                name: "/refunds".into(),
+                protocol: ProtocolKind::HttpRest,
+                method: HttpMethod::Post,
+                url: "https://api.acme.dev/v1/refunds".into(),
+                query_params: Vec::new(),
+                path_variables: Vec::new(),
+                headers: Vec::new(),
+                auth: AuthConfig::None,
+                body: RequestBody::None,
+                network_options: NetworkOptions::default(),
+                assertions: Vec::new(),
+                description: String::new(),
+                pre_request_script: String::new(),
+                test_script: String::new(),
+                position: 0,
+                mode: RequestMode::Http,
+                ai: None,
+                examples: None,
+            },
+        )
+        .expect("seed request");
+
+        let created = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Queue Request Chip Chat".into()),
+                spanbay_workspace_id: Some("ws-q-req".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session");
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(
+            wait_for(visual, &|cx| {
+                view.read(cx)
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.id == created.id)
+            }),
+            "initial session must open"
+        );
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| c.focus(window, cx));
+            });
+            window.refresh();
+        });
+
+        // Select the Request chip via `@refunds` (no folder bound -> SpanBay objects only).
+        visual.simulate_input("@refunds");
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.triggers.is_open()
+                    && v.triggers.object_cache.is_some()
+                    && v.triggers.active_idx.is_some()
+            }),
+            "SpanBay request object must match @refunds"
+        );
+        visual.simulate_keystrokes("enter");
+        visual.simulate_input("recheck 429");
+
+        // Send while run active -> persists QueuedTurn with ContextRef::Request.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.thread.active_run = Some(provisional_run_summary(
+                    "run-q-req-1".into(),
+                    created.id.clone(),
+                    AgentRunStatus::Running,
+                    None,
+                    None,
+                    1,
+                ));
+                v.send_message(window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| !view.read(cx).thread.queued_turns.is_empty()),
+            "queued turn with Request chip must persist"
+        );
+
+        let expected_ref = ContextRef::Request {
+            workspace_id: "ws-q-req".into(),
+            request_id: "req-refunds-1".into(),
+        };
+
+        // Warm-cache edit backfill: preserves POST /refunds chip with zero duplicate `@<id>` text.
+        let q_id = visual.update(|window, cx| {
+            let q = view.read(cx).thread.queued_turns[0].clone();
+            view.update(cx, |v, cx| {
+                v.begin_edit_queued_turn(q.id.clone(), window, cx);
+            });
+            let text = view.read(cx).composer.read(cx).value().to_string();
+            assert_eq!(text, "@POST /refunds recheck 429");
+            assert!(
+                !text.contains("req-refunds-1"),
+                "warm backfill must not leak raw request id"
+            );
+            let tokens = view.read(cx).composer.read(cx).tokens().to_vec();
+            assert_eq!(tokens.len(), 1);
+            assert_eq!(tokens[0].token().label().as_str(), "/refunds");
+            let (_, _, ctxs, _) = view.update(cx, |v, cx| v.extract_composer_payload(cx));
+            assert_eq!(ctxs, vec![expected_ref.clone()]);
+            q.id
+        });
+
+        // Cold-cache edit backfill (simulates restart): adopts `@POST /refunds` without prepending `@req-refunds-1`.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.triggers.chip_meta_cache.clear();
+                v.triggers.object_cache = None;
+                v.begin_edit_queued_turn(q_id.clone(), window, cx);
+            });
+            let text = view.read(cx).composer.read(cx).value().to_string();
+            assert_eq!(
+                text, "@POST /refunds recheck 429",
+                "cold backfill must adopt existing mention without prepending duplicate @id"
+            );
+            let tokens = view.read(cx).composer.read(cx).tokens().to_vec();
+            assert_eq!(tokens.len(), 1);
+            let meta = ComposerChipMeta::from_token_id(tokens[0].token().id())
+                .expect("valid request chip meta");
+            assert_eq!(meta.to_context_ref(), Some(expected_ref.clone()));
+            // Save edited queued turn and confirm ContextRef::Request persists back to SQLite.
+            view.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| c.insert(" now", window, cx));
+                v.save_edited_queued_turn(window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                view.read(cx).editing_queue_id.is_none()
+                    && view.read(cx).thread.queued_turns.first().is_some_and(|q| {
+                        q.parts.iter().any(|p| {
+                            matches!(
+                                p,
+                                spanbay_desktop::core::model::hub::HubPart::Text { text, .. }
+                                    if text.contains("recheck 429")
+                            )
+                        })
+                    })
+            }),
+            "edited queued turn must save"
+        );
+        visual.update(|_, cx| {
+            let q = &view.read(cx).thread.queued_turns[0];
+            let decoded: Vec<ContextRef> = q
+                .contexts
+                .iter()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect();
+            assert_eq!(decoded, vec![expected_ref]);
+        });
+
+        rt.shutdown_blocking();
+    }
 }

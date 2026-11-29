@@ -17,6 +17,9 @@
     col: $("#chat-thread-scroll .chat-col"),
     dock: $(".chat-dock", mod),
     composer: $("#chat-composer-input"),
+    triggerPop: $("#chat-trigger-popup"),
+    chipTip: $("#chat-chip-tooltip"),
+    slashBtn: $("#chat-skills-btn"),
     chips: $("#chat-composer-chips"),
     editBanner: $("#chat-edit-banner"),
     permBtn: $("#chat-perm-chip"),
@@ -63,6 +66,70 @@
   let composerChips = [];
 
   const clearTimers = () => { timers.forEach(clearInterval); timers = []; };
+
+  // ── Composer "/" & "@" Trigger Autocomplete Controller ───────────────────
+  const trig = window.PD.ChatTriggers?.createController({
+    editor: el.composer,
+    popup: el.triggerPop,
+    tooltip: el.chipTip,
+    onAction: (actionId) => {
+      const isEn = CS.lang === "en";
+      switch (actionId) {
+        case "new":
+          go("welcome");
+          ov()?.toast(isEn ? "Started a new chat" : "已新建空白对话");
+          break;
+        case "compact":
+          ov()?.toast(isEn ? "Compacted earlier turns (freed 14,200 tokens)" : "已压缩早期历史上下文（释放 14,200 token）");
+          break;
+        case "plan":
+          go("plan");
+          ov()?.toast(isEn ? "Switched to Plan mode" : "已切换为 Plan 模式");
+          break;
+        case "open-review":
+          rvState.open = !rvState.open;
+          syncReviewPanel();
+          break;
+        case "density": {
+          const order = ["compact", "normal", "verbose"];
+          viewMode = order[(order.indexOf(viewMode) + 1) % order.length];
+          syncHeaderI18n();
+          ov()?.toast(isEn ? `Trace view: ${t(`head.${viewMode}`)}` : `已切换过程视图为「${t(`head.${viewMode}`)}」`);
+          break;
+        }
+        case "clear-queue":
+          queueItems = [];
+          dock.innerHTML = current?.dock ? current.dock(variant) : "";
+          ov()?.toast(isEn ? "Cleared queued messages" : "已清空待发队列");
+          break;
+        default:
+          break;
+      }
+    },
+    onBindDir: () => {
+      const tagBtn = el.head.querySelector('[data-popover="chat-ws"]');
+      if (tagBtn) tagBtn.textContent = "Billing · ~/me/SpanBay (main) ▾";
+      ov()?.toast(CS.lang === "en" ? "Bound directory ~/me/SpanBay" : "已绑定目录 ~/me/SpanBay");
+    },
+    onSend: (txt) => {
+      el.composer.value = "";
+      const isEn = CS.lang === "en";
+      ov()?.toast(isEn ? `Sent as plain text: "${txt.slice(0, 28)}"` : `已按原文发送：「${txt.slice(0, 28)}」`);
+    },
+  });
+
+  const compactTurnThread = () => `
+    <div class="turn-block">
+      ${frag.userWithAtts()}
+      ${frag.asstTurn({
+        id: "t-ct-demo",
+        collapsed: true,
+        foldSummary: t("turn.fold", { d: "11.4s", e: 2, f: 3, s: 2 }),
+        spineHtml: frag.fullSpine(false),
+        mdHtml: frag.markdownAnswer(),
+        changesHtml: frag.changesSummaryCard(),
+      })}
+    </div>`;
 
   // ── Older turns for `history` state (auto-collapsed into 1-line "Worked for Ns") ─
   const OLDER_TURNS = [
@@ -628,12 +695,154 @@
         </div>`,
     },
 
+    // 16–25. Composer "/" & "@" Trigger Autocomplete & Inline Atomic Chips
+    {
+      id: "slash",
+      group: "6 输入框触发补全（/ & @）",
+      title: "16. / 触发空查询：动作（6 项）+ 技能（固定顺序 · 覆盖停靠区）",
+      ref: "plan §2 · design §3.4",
+      note: "弹窗紧贴输入框正上方且与输入框同宽对齐；默认「动作」→「技能」固定顺序，至多 8 行可见并支持滚动；切换变体可验证覆盖停靠区效果",
+      variants: [["clean", "标准空查询 (/)"], ["over-dock", "覆盖停靠区（队列+任务条在下方）"]],
+      dock: (v) => (v === "over-dock" ? `${CS.queueBarHtml(queueItems, false)}${CS.workStripHtml({ steps: 3, secs: 9, showTodos: true, todosOpen: true })}` : ""),
+      thread: compactTurnThread,
+      after: (v) => {
+        if (v === "over-dock") trig?.openPreset({ trigger: "/", query: "rev", text: "/rev" });
+        else trig?.openPreset({ trigger: "/", query: "", text: "/" });
+      },
+    },
+    {
+      id: "slash-filter",
+      group: "6 输入框触发补全（/ & @）",
+      title: "17. / 模糊过滤：最佳命中组置顶 & 弱匹配不预高亮",
+      ref: "plan §2.2 · design §3.4",
+      note: "键入 /rev 时技能 rust-review 分数最高，技能组自动升至动作组之上并高亮命中字符；弱匹配变体不预高亮任何行，按 ↵ 原文发送",
+      variants: [["strong", "强匹配 (/rev · 技能组置顶)"], ["weak", "弱匹配 (/rv · 不预高亮)"]],
+      thread: compactTurnThread,
+      after: (v) => {
+        if (v === "weak") trig?.openPreset({ trigger: "/", query: "rv", text: "/rv", weak: true });
+        else trig?.openPreset({ trigger: "/", query: "rev", text: "/rev" });
+      },
+    },
+    {
+      id: "slash-nomatch",
+      group: "6 输入框触发补全（/ & @）",
+      title: "18. / 无匹配空态（Enter 按原文发送）",
+      ref: "plan §2.2 · design §3.4",
+      note: "无任何动作或技能命中时展示「没有匹配 \"/xyzfoo\"」，不高亮任何行，按 ↵ 原文发送，Esc 关闭且同一 token 未编辑前不复弹",
+      thread: compactTurnThread,
+      after: () => { trig?.openPreset({ trigger: "/", query: "xyzfoo", text: "/xyzfoo" }); },
+    },
+    {
+      id: "at",
+      group: "6 输入框触发补全（/ & @）",
+      title: "19. @ 空查询（已绑目录）：顶层文件/目录 + 6 类 SpanBay 对象",
+      ref: "plan §3.1 · design §3.4",
+      note: "已绑定目录时列出 gitignore 过滤后的顶层目录/文件，下方列出请求、历史记录、环境、流程、Mock 服务、对话 6 类对象入口",
+      thread: compactTurnThread,
+      after: () => { trig?.openPreset({ trigger: "@", query: "", text: "@", dirBound: true }); },
+    },
+    {
+      id: "at-files",
+      group: "6 输入框触发补全（/ & @）",
+      title: "20. @ 模糊过滤：文件/目录 + SpanBay 对象与长路径中间省略",
+      ref: "plan §3.2 · design §3.4",
+      note: "跨工作区文件与 SpanBay 对象统一模糊检索；命中字符高亮，长父路径省略中间目录保留完整文件名，右侧显式标注类型徽标",
+      thread: compactTurnThread,
+      after: () => {
+        const prefix = CS.lang === "en" ? "Check backoff logic in @rou" : "检查退避逻辑 @rou";
+        trig?.openPreset({ trigger: "@", query: "rou", text: prefix, dirBound: true });
+      },
+    },
+    {
+      id: "at-folder",
+      group: "6 输入框触发补全（/ & @）",
+      title: "21. @ 文件夹钻入（Tab 进目录 @src/，Enter 选目录）",
+      ref: "plan §3.3 · design §3.4",
+      note: "在目录行按 Tab 展开子级并保持弹窗开启（@src/），继续按 Tab 可逐级深入；按 ↵ 则直接将该目录插入为文件夹芯片",
+      thread: compactTurnThread,
+      after: () => { trig?.openPreset({ trigger: "@", query: "src/", text: "@src/", dirBound: true }); },
+    },
+    {
+      id: "at-loading",
+      group: "6 输入框触发补全（/ & @）",
+      title: "22. @ 异步搜索延迟加载态（>200ms 显示加载条 · 保留旧结果）",
+      ref: "plan §3.4 · design §3.4",
+      note: "超过 200ms 未返回新结果时显示顶部加载提示，同时保留上一组候选列表避免闪白或误显无匹配",
+      thread: compactTurnThread,
+      after: () => { trig?.openPreset({ trigger: "@", query: "failover", oldQuery: "rou", text: "@failover", dirBound: true, loading: true }); },
+    },
+    {
+      id: "at-empty",
+      group: "6 输入框触发补全（/ & @）",
+      title: "23. @ 无匹配空态",
+      ref: "plan §3.4 · design §3.4",
+      note: "无任何文件、目录或 SpanBay 对象匹配时清晰回显查询串",
+      thread: compactTurnThread,
+      after: () => { trig?.openPreset({ trigger: "@", query: "nonexistent_xyz", text: "@nonexistent_xyz", dirBound: true }); },
+    },
+    {
+      id: "at-nodir",
+      group: "6 输入框触发补全（/ & @）",
+      title: "24. @ 未绑定目录：仅展示 SpanBay 对象 + 绑定目录提示行",
+      ref: "plan §3.5 · design §3.4",
+      note: "未绑定本地目录时仅列出 SpanBay 对象，顶部提供弱化提示行「绑定目录后可引用文件」及绑定按钮（可点击体验）",
+      head: () => defaultHeadHtml.replace(/Billing · ~\/me\/SpanBay \(main\) ▾/, t("head.nodir")),
+      thread: compactTurnThread,
+      after: () => { trig?.openPreset({ trigger: "@", query: "", text: "@", dirBound: false }); },
+    },
+    {
+      id: "chips",
+      group: "6 输入框触发补全（/ & @）",
+      title: "25. 行内原子芯片混排与悬停 Tooltip（消歧 / 行号 / ≤100 KiB 规则）",
+      ref: "plan §4 · design §3.4",
+      note: "支持文本流中混排技能、同名消歧文件（a/mod.rs & b/mod.rs）、行号范围、大文件、文件夹与请求芯片；Backspace 整块删除；悬停任意芯片查看完整路径与载荷规则",
+      variants: [["small", "悬停 ≤100 KiB 文件 (附全文)"], ["large", "悬停 >100 KiB 文件 (仅附路径)"]],
+      thread: compactTurnThread,
+      after: (v) => {
+        const isEn = CS.lang === "en";
+        const pinLarge = v === "large";
+        trig?.setRichContent(isEn ? [
+          "Use ",
+          { kind: "skill", name: "rust-review", descZh: "Rust 安全、性能与所有权审查清单", descEn: "Rust safety, performance & ownership checklist" },
+          " to compare ",
+          { kind: "file", path: "crates/spanbay-store/src/storage/a/mod.rs", bytes: 4920 },
+          " and ",
+          { kind: "file", path: "crates/spanbay-store/src/storage/b/mod.rs", bytes: 5430 },
+          " with ",
+          { kind: "file", path: "crates/spanbay-core/src/llm/router.rs", range: "10-20", bytes: 14540, pinnedTip: !pinLarge },
+          ", inspect ",
+          { kind: "folder", path: "src/llm/" },
+          " + ",
+          { kind: "file", path: "logs/gateway-log-1106.json", bytes: 214016, pinnedTip: pinLarge },
+          ", then re-run ",
+          { kind: "request", method: "POST", name: "/refunds", secZh: "Billing · Staging · https://api.acme.dev/v1/refunds", secEn: "Billing · Staging · https://api.acme.dev/v1/refunds" },
+          ".",
+        ] : [
+          "请用 ",
+          { kind: "skill", name: "rust-review", descZh: "Rust 安全、性能与所有权审查清单", descEn: "Rust safety, performance & ownership checklist" },
+          " 对比 ",
+          { kind: "file", path: "crates/spanbay-store/src/storage/a/mod.rs", bytes: 4920 },
+          " 和 ",
+          { kind: "file", path: "crates/spanbay-store/src/storage/b/mod.rs", bytes: 5430 },
+          " 与 ",
+          { kind: "file", path: "crates/spanbay-core/src/llm/router.rs", range: "10-20", bytes: 14540, pinnedTip: !pinLarge },
+          "，核对 ",
+          { kind: "folder", path: "src/llm/" },
+          " 与 ",
+          { kind: "file", path: "logs/gateway-log-1106.json", bytes: 214016, pinnedTip: pinLarge },
+          "，再复测 ",
+          { kind: "request", method: "POST", name: "/refunds", secZh: "Billing · Staging · https://api.acme.dev/v1/refunds", secEn: "Billing · Staging · https://api.acme.dev/v1/refunds" },
+          "。",
+        ]);
+      },
+    },
+
     // 16. Unified Status & Tool Label Legend
     {
       id: "legend",
-      group: "6 规范图例",
-      title: "16. 统一状态表与各工具精确中英单行文案图例",
-      ref: "spec §4.2 · design §6",
+      group: "7 规范图例",
+      title: "26. 统一状态表、工具文案与触发补全图例",
+      ref: "spec §4.2 · plan · design §3.4 & §6",
       note: "汇总 14 种状态的形状/词色/双语文案，以及参照 Codex/Claude Code/ZCode 核定的工具单行文案规范",
       thread: () => CS.legend(),
       after: () => { el.scroller.scrollTop = 0; },
@@ -702,6 +911,7 @@
 
     const isRunning = Boolean(s.running);
     el.composer.placeholder = isRunning ? t("composer.ph_run") : t("composer.ph");
+    if (el.slashBtn) el.slashBtn.textContent = t("composer.slash_btn");
     if (isRunning) {
       el.sendSlot.innerHTML = `
         <button class="btn btn-sm" data-cs="queue-add" title="排入下一轮队列 (↵)">排队 ↵</button>
@@ -752,6 +962,7 @@
     const s = byId[id] || byId.turn;
     clearTimers();
     closeViewer();
+    trig?.reset();
     revise = false;
     earlierPages = 0;
     editingQueueIdx = null;
@@ -1198,10 +1409,9 @@
         renderComposerExtras(current, variant);
         ov()?.toast("已添加附件芯片 router-bench.json");
         break;
+      case "trigger-slash":
       case "toggle-skill-pop":
-        composerChips.push({ kind: "skill", label: "/api-test-author" });
-        renderComposerExtras(current, variant);
-        ov()?.toast("已挂载技能 /api-test-author");
+        trig?.insertSlashFromButton();
         break;
       case "toggle-model-pop": {
         $(".cs-ctx-pop")?.remove();
@@ -1359,6 +1569,7 @@
       if (e.key === "Enter") { e.preventDefault(); qg.querySelectorAll('[data-cs="resolve-gate"]')[1].click(); return; }
     }
     if (e.target === el.composer && e.key === "Enter" && !e.shiftKey) {
+      if (trig?.isOpen()) return;
       if (editingQueueIdx !== null) {
         e.preventDefault();
         $('[data-cs="save-edit-queue"]')?.click();
@@ -1377,7 +1588,7 @@
       }
     }
     if (e.target === el.bar?.querySelector("select")) return;
-    if (!e.target.closest("input, textarea, select") && (e.key === "[" || e.key === "]") && current) {
+    if (!e.target.closest("input, textarea, select, [contenteditable]") && (e.key === "[" || e.key === "]") && current) {
       step(e.key === "]" ? 1 : -1);
     }
   }, true);

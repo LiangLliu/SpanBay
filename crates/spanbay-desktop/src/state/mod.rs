@@ -2,6 +2,8 @@
 //! and stream reducers.
 
 pub mod chat_reducer;
+pub mod composer_triggers;
+pub mod composer_triggers_data;
 pub mod flow_graph;
 pub mod palette;
 pub mod process_graph;
@@ -14,6 +16,17 @@ pub use chat_reducer::{
     ApprovalResolution, BatchEffects, ChatNotice, ChatThreadState, LiveApproval, LiveCostPause,
     LiveFileChange, LiveSubagent, LiveSubagentTool, LiveToolCall, LiveToolMeta, RunError, RunMeter,
     decode_inline_image, is_pending_placeholder_parts, provisional_run_summary,
+};
+pub use composer_triggers::{
+    ActiveTrigger, ComposerChipMeta, DismissedTrigger, FILE_INLINE_LIMIT_BYTES, ParsedAtQuery,
+    RankedSlashGroup, RankedSlashRow, SlashActionId, SlashActionInput, SlashCandidateKind,
+    SlashGroupId, SlashSkillInput, SpanBayObjectGroup, TriggerKind, TriggerMatch,
+    context_ref_cache_key, disambiguate_file_labels, elide_middle_dir, format_kib,
+    format_line_range, initial_active_index, match_text_indices, parse_at_query,
+    parse_trigger_token, rank_slash_groups, sanitize_token_field, score_candidate, split_file_path,
+};
+pub use composer_triggers_data::{
+    CachedSpanBayObjects, SpanBayObjectItem, load_spanbay_objects_snapshot,
 };
 pub use flow_graph::{
     FLOW_CARD_ALERT_H, FLOW_CARD_H, FLOW_CARD_W, FLOW_COND_W, FLOW_JOIN_H, FLOW_JOIN_W,

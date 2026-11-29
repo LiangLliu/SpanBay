@@ -101,7 +101,7 @@ pub(super) fn is_credential_param(name: &str) -> bool {
 
 /// Whether the value of row `name` is a credential a person or the model must not read as a
 /// literal: a credential header (also the `x-…-token` style names) or query parameter.
-pub(super) fn is_credential_row(name: &str, header: bool) -> bool {
+pub(crate) fn is_credential_row(name: &str, header: bool) -> bool {
     if header {
         is_credential_header(name) || crate::secrets::is_secret_header_name(name)
     } else {

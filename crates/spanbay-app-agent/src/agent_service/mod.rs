@@ -71,7 +71,9 @@ pub use config::{
     agent_tool_list_impl,
 };
 pub use context_breakdown::{ContextBreakdown, agent_context_breakdown_impl};
-pub use context_payload::agent_context_preview_impl;
+pub use context_payload::{
+    FILE_INLINE_MAX_BYTES, MESSAGE_FILE_INLINE_BUDGET, agent_context_preview_impl,
+};
 pub use plan::{
     PLAN_APPROVED_TEXT, agent_plan_approve_impl, agent_plan_get_impl, agent_plan_set_impl,
 };
@@ -121,5 +123,6 @@ pub use work::{
     app_running_work_impl,
 };
 pub use workspace_info::{
-    WorkspaceInfo, WorkspaceSkillDir, agent_workspace_info_impl, workspace_search_files_impl,
+    WorkspaceEntryKind, WorkspaceInfo, WorkspaceSearchEntry, WorkspaceSkillDir,
+    agent_workspace_info_impl, workspace_search_files_impl,
 };

@@ -65,3 +65,78 @@ fn a_file_change_names_its_folder_only_when_it_is_known() {
     row.folder = Some("/work/a".to_owned());
     assert_eq!(serde_json::to_value(&row).unwrap()["folder"], "/work/a");
 }
+
+#[test]
+fn mention_context_refs_and_workspace_search_entries_have_expected_wire_shapes() {
+    use spanbay_core::agent::dto::ContextRef;
+    use spanbay_core::app::{WorkspaceEntryKind, WorkspaceSearchEntry};
+
+    let file = ContextRef::File {
+        path: "src/main.rs".into(),
+        line_start: Some(10),
+        line_end: Some(20),
+    };
+    assert_eq!(
+        serde_json::to_value(&file).unwrap(),
+        json!({"kind": "file", "path": "src/main.rs", "line_start": 10, "line_end": 20})
+    );
+    let file_whole: ContextRef =
+        serde_json::from_value(json!({"kind": "file", "path": "README.md"})).unwrap();
+    assert_eq!(
+        serde_json::to_value(&file_whole).unwrap(),
+        json!({"kind": "file", "path": "README.md"})
+    );
+    for (value, expected_kind) in [
+        (ContextRef::Folder { path: "src".into() }, "folder"),
+        (
+            ContextRef::Environment {
+                workspace_id: "ws_1".into(),
+                environment_id: "env_1".into(),
+            },
+            "environment",
+        ),
+        (
+            ContextRef::Flow {
+                workspace_id: "ws_1".into(),
+                flow_id: "fl_1".into(),
+            },
+            "flow",
+        ),
+        (
+            ContextRef::MockServer {
+                workspace_id: "ws_1".into(),
+                mock_server_id: "mk_1".into(),
+            },
+            "mock_server",
+        ),
+        (
+            ContextRef::ChatSession {
+                session_id: "as_1".into(),
+            },
+            "chat_session",
+        ),
+    ] {
+        let serialized = serde_json::to_value(&value).unwrap();
+        assert_eq!(serialized["kind"], expected_kind);
+        let roundtrip: ContextRef = serde_json::from_value(serialized).unwrap();
+        assert_eq!(roundtrip, value);
+    }
+    let entry = WorkspaceSearchEntry {
+        path: "src/app".into(),
+        kind: WorkspaceEntryKind::Dir,
+        size: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&entry).unwrap(),
+        json!({"path": "src/app", "kind": "dir"})
+    );
+    let file_entry = WorkspaceSearchEntry {
+        path: "src/app/main.rs".into(),
+        kind: WorkspaceEntryKind::File,
+        size: Some(42),
+    };
+    assert_eq!(
+        serde_json::to_value(&file_entry).unwrap(),
+        json!({"path": "src/app/main.rs", "kind": "file", "size": 42})
+    );
+}

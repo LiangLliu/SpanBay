@@ -17,7 +17,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::ChatThreadState;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::ChatView;
@@ -295,7 +295,7 @@ impl ChatView {
         self.environments.clear();
         self.session_costs.clear();
         self.pending_attachments.clear();
-        self.selected_skills.clear();
+        self.reset_trigger_state(cx);
         self.question_draft_choices.clear();
         self.question_other_inputs.clear();
         self.plan_gate_show_markdown.clear();
@@ -339,19 +339,11 @@ impl ChatView {
     ) {
         let prev_sid = self.thread.session_id.clone();
         if !prev_sid.is_empty() && prev_sid != session_id {
-            // If a prior switch hadn't rendered yet, `pending_draft_sync` holds `prev_sid`'s
-            // true draft while `composer` still holds the session before it (A -> B -> C).
-            let current_text = self
-                .pending_draft_sync
-                .take()
-                .unwrap_or_else(|| self.composer.read(cx).value().to_string());
-            self.drafts.set(&prev_sid, current_text);
-            runtime(cx).save_chat_drafts(&self.drafts);
+            self.save_composer_draft_for(&prev_sid, cx);
         }
 
         self.reset_session_view(session_id.clone(), around_message_id.clone(), cx);
-        self.pending_draft_sync = Some(self.drafts.get(&session_id).unwrap_or_default().to_owned());
-
+        self.queue_load_draft_for(&session_id);
         self.snapshot_and_subscribe_page(
             AgentPageRequest {
                 around_message_id,
@@ -476,6 +468,7 @@ impl ChatView {
                             this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
                             if let Some(info) = ws_info {
                                 this.workspace_info = info;
+                                this.reset_trigger_state(cx);
                             }
                             if invalidates_context {
                                 this.context_breakdown = None;

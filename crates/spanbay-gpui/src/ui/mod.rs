@@ -4,6 +4,7 @@
 //! `cargo xtask check-arch`). Upgrading or replacing `gpui-component` touches only this module.
 
 pub mod assets;
+pub mod composer_triggers;
 pub mod dag_canvas;
 pub mod data;
 pub mod dialog;
@@ -32,7 +33,11 @@ pub use gpui_kit::component::{
     collapsible::Collapsible,
     dialog::{AlertDialog, Dialog, DialogButtonProps},
     diff::{Diff, DiffFile, DiffState},
-    input::{EditorState, InputEvent, InputState, TextareaState},
+    input::{
+        EditorState, Enter, Escape, IndentInline, InlineToken, InlineTokenContext,
+        InlineTokenHoverEvent, InlineTokenSpan, InputContent, InputEvent, InputState, MoveDown,
+        MoveUp, TextareaState,
+    },
     popover::{Popover, PopoverState},
     progress::Progress,
     resizable::{ResizablePanelGroup, h_resizable, resizable_panel, v_resizable},
@@ -45,6 +50,13 @@ pub use gpui_kit::component::{
 };
 
 pub use assets::{APP_ICON_PNG_BYTES, SpanBayAssets};
+pub use composer_triggers::{
+    ChipVisualKind, TRIGGER_LIST_MAX_HEIGHT_PX, TriggerRowProps, borderless_multiline_with_tokens,
+    chip_tooltip_overlay, highlighted_label, inline_chip_element, measure_element_bounds,
+    textarea_is_composing, textarea_replace_utf8_range, trigger_empty_state,
+    trigger_folder_crumb_bar, trigger_group_header, trigger_loading_bar, trigger_no_dir_banner,
+    trigger_popup_frame, trigger_popup_row,
+};
 pub use dag_canvas::{
     DagEdgeDraw, ProcessGuideDraw, ProcessLaneDraw, dag_edge_canvas, process_stage_canvas,
 };

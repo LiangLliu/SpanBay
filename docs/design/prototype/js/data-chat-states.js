@@ -158,6 +158,8 @@ window.PD = window.PD || {};
       "media.remote": "远程图片 · {host}",
       "composer.ph": "输入消息或编码任务… (↵ 发送 · @ 引用文件 · / 技能)",
       "composer.ph_run": "输入补充指令… (↵ 加入待发队列 · ⌘↵ 立即插队引导当前轮)",
+      "composer.slash_btn": "/ 技能",
+      "head.nodir": "Billing · 未绑定目录 ▾",
     },
     en: {
       "pane.title": "Chats", "pane.new": "+ New", "pane.search": "Search chats…",
@@ -297,6 +299,8 @@ window.PD = window.PD || {};
       "media.remote": "Remote image · {host}",
       "composer.ph": "Ask or describe a coding task… (↵ send · @ mention · / skills)",
       "composer.ph_run": "Type follow-up… (↵ queue for next turn · ⌘↵ steer current run immediately)",
+      "composer.slash_btn": "/ Skills",
+      "head.nodir": "Billing · No folder bound ▾",
     },
   };
   const t = (k, a = {}) => String(L[CS.lang][k] ?? L.zh[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => (a[n] ?? `{${n}}`));
@@ -1185,6 +1189,20 @@ window.PD = window.PD || {};
           <tr><td>文件编辑</td><td><code>● 编辑 crates/.../router.rs +18 −4 [查看差异]</code></td><td><code>● Edited crates/.../router.rs (+18 −4) [Diff]</code></td><td class="text-muted">始终单列露出路径与行数；点击在右侧审查面板打开 Diff</td></tr>
           <tr><td>终端命令</td><td><code>● 已运行 $ cargo test · 9.2s</code> / <code>◆ 未能运行命令 $ cargo build · 退出码 101</code></td><td><code>● Ran $ cargo test · 9.2s</code> / <code>◆ Exited (status 101) $ cargo build</code></td><td class="text-muted">退出码 0 折叠输出；非零退出码自动展开尾部错误</td></tr>
           <tr><td>待办更新</td><td>仅在输入框上方：<code>▸ 任务 3/7 · 当前：运行 router 单测</code></td><td>Composer strip only: <code>▸ Tasks 3/7 · Now: Run router unit tests</code></td><td class="text-muted">流内完全隐藏 <code>todo_write</code>，彻底消除「已工作 0ms · 1步」噪音</td></tr>
+        </tbody></table>
+
+        <div class="row-between" style="margin-top:12px"><b>3. 输入框触发补全（/ 与 @）与行内原子芯片状态索引</b><span class="fs-2xs text-muted">详见 .overhaul/composer-triggers-plan.md · docs/design.md §3.4</span></div>
+        <table class="cs-legend"><thead><tr><th>状态 ID</th><th>触发与场景</th><th>核心规则说明</th><th>快捷预览</th></tr></thead><tbody>
+          <tr><td><code>slash</code></td><td><code>/</code> 空查询</td><td class="text-muted">固定分组顺序：「动作」（6 项即时执行并清空输入）→「技能」（插行内 <code>/skill</code> 芯片）；至多 8 行 + 滚动，覆盖停靠区</td><td><button class="btn btn-sm" data-cs-go="slash">打开</button></td></tr>
+          <tr><td><code>slash-filter</code></td><td><code>/rev</code> 过滤 / 弱匹配</td><td class="text-muted">按最佳命中把最相关分组置顶并高亮字符；弱匹配（变体 <code>weak</code>）取消预高亮，<code>↵</code> 按原文发送</td><td><button class="btn btn-sm" data-cs-go="slash-filter">打开</button></td></tr>
+          <tr><td><code>slash-nomatch</code></td><td><code>/xyzfoo</code> 无匹配</td><td class="text-muted">展示「没有匹配 "/xyzfoo"」，不高亮任何行，<code>↵</code> 原文发送</td><td><button class="btn btn-sm" data-cs-go="slash-nomatch">打开</button></td></tr>
+          <tr><td><code>at</code></td><td><code>@</code> 空查询（已绑目录）</td><td class="text-muted">顶层目录/文件（遵守 <code>.gitignore</code>）+ 6 类 SpanBay 对象入口（请求、历史、环境、流程、Mock、对话）</td><td><button class="btn btn-sm" data-cs-go="at">打开</button></td></tr>
+          <tr><td><code>at-files</code></td><td><code>@rou</code> 模糊检索</td><td class="text-muted">跨文件/文件夹与 SpanBay 对象模糊匹配，长父路径中间省略保留文件名，右对齐类型徽标</td><td><button class="btn btn-sm" data-cs-go="at-files">打开</button></td></tr>
+          <tr><td><code>at-folder</code></td><td><code>@src/</code> 目录钻入</td><td class="text-muted">目录行按 <code>Tab</code> 向下钻入并保持弹窗打开，按 <code>↵</code> 直接选中目录本身</td><td><button class="btn btn-sm" data-cs-go="at-folder">打开</button></td></tr>
+          <tr><td><code>at-loading</code></td><td><code>@failover</code> 延迟加载</td><td class="text-muted">超过 200ms 才显示加载条，同时保留旧结果防闪烁</td><td><button class="btn btn-sm" data-cs-go="at-loading">打开</button></td></tr>
+          <tr><td><code>at-empty</code></td><td><code>@nonexistent_xyz</code> 无匹配</td><td class="text-muted">展示「没有匹配 "@nonexistent_xyz"」</td><td><button class="btn btn-sm" data-cs-go="at-empty">打开</button></td></tr>
+          <tr><td><code>at-nodir</code></td><td><code>@</code> 未绑定目录</td><td class="text-muted">仅显示 SpanBay 对象 + 弱化提示行「绑定目录后可引用文件」及绑定动作按钮</td><td><button class="btn btn-sm" data-cs-go="at-nodir">打开</button></td></tr>
+          <tr><td><code>chips</code></td><td>行内原子芯片 + Tooltip</td><td class="text-muted">技能、同名消歧文件（<code>a/mod.rs</code>）、行号范围（<code>router.rs:10-20</code>）、目录、请求混合排布；Backspace 整块删；Tooltip 显式说明 ≤100 KiB 附正文 / 超限仅附路径</td><td><button class="btn btn-sm" data-cs-go="chips">打开</button></td></tr>
         </tbody></table>
       </div>`;
   };

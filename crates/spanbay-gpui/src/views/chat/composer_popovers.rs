@@ -1,5 +1,5 @@
-//! Native anchored popovers for the slimmed 5-control Chat composer:
-//! Skills (`/`), unified Execution Mode (`Ask / Auto read-only / Plan / Full access`), and
+//! Native anchored popovers for the Chat composer:
+//! unified Execution Mode (`Ask / Auto read-only / Plan / Full access`), and
 //! unified Model · Reasoning Effort · Web Search selector.
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,95 +16,6 @@ use crate::ui::{
 
 use super::ChatView;
 use super::types::ChatHandoff;
-
-pub fn render_skills_popover(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoElement {
-    let skills = view.available_skills.clone();
-    let selected = view.selected_skills.clone();
-    let chat_ent = cx.entity().clone();
-    popover("chat-skills-popover")
-        .anchor(Anchor::BottomLeft)
-        .trigger(pill_btn(
-            "chat-skills-trigger",
-            if selected.is_empty() {
-                crate::ui::tr(cx)
-                    .chat()
-                    .composer_popovers_skills()
-                    .to_owned()
-            } else {
-                format!("/ {}", selected.len())
-            },
-            None,
-            !selected.is_empty(),
-        ))
-        .content(move |_, _, pop_cx| {
-            let pp = palette(pop_cx);
-            let mut m = v_col().w(px(260.0)).gap(px(3.0)).child(section_heading(
-                crate::ui::tr(pop_cx).chat().composer_popovers_skills_2(),
-                pop_cx,
-            ));
-            if skills.is_empty() {
-                m = m.child(
-                    div()
-                        .py(px(8.0))
-                        .text_xs()
-                        .text_color(to_hsla(pp.muted))
-                        .child(
-                            crate::ui::tr(pop_cx)
-                                .chat()
-                                .composer_popovers_no_skills_found_configure_in(),
-                        ),
-                );
-            } else {
-                for sk in skills.iter().filter(|s| s.enabled) {
-                    let is_sel = selected.contains(&sk.name);
-                    let sname = sk.name.clone();
-                    let ent = chat_ent.clone();
-                    let pop_h = pop_cx.entity().clone();
-                    m = m.child(
-                        list_row(
-                            SharedString::from(format!("chat-sk-opt-{}", sk.name)),
-                            is_sel,
-                            pop_cx,
-                            move |_, w, cx| {
-                                ent.update(cx, |this, cx| {
-                                    if let Some(pos) =
-                                        this.selected_skills.iter().position(|x| x == &sname)
-                                    {
-                                        this.selected_skills.remove(pos);
-                                    } else {
-                                        this.selected_skills.push(sname.clone());
-                                    }
-                                    cx.notify();
-                                });
-                                pop_h.update(cx, |s, cx| s.dismiss(w, cx));
-                            },
-                        )
-                        .justify_between()
-                        .child(
-                            v_col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(to_hsla(pp.ink))
-                                        .child(format!("/{}", sk.name)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(to_hsla(pp.muted))
-                                        .truncate()
-                                        .child(sk.description.clone()),
-                                ),
-                        )
-                        .children(is_sel.then(|| icon_xs(UiIcon::Check))),
-                    );
-                }
-            }
-            m
-        })
-}
 
 pub fn render_perm_popover(
     view: &ChatView,

@@ -10,7 +10,7 @@ use crate::agent::registry::SteerMessage;
 
 use super::host::blocking;
 use super::run::{dispatch_next, queue_changed, queued_parts, requeue_front};
-use super::sessions::{load_session, validate_user_parts};
+use super::sessions::{load_session, validate_user_parts_with_contexts};
 use crate::app::{AppState, command_error};
 
 /// A queued message's content from the command's arguments.
@@ -36,7 +36,7 @@ fn add_queue(
     session_id: &str,
     content: &QueuedContent,
 ) -> Result<Vec<QueuedTurn>, AppError> {
-    validate_user_parts(&content.parts)?;
+    validate_user_parts_with_contexts(&content.parts, !content.contexts.is_empty())?;
     load_session(state, session_id)?;
     let store = state.store();
     store
@@ -53,7 +53,7 @@ fn update_queue(
     queue_id: &str,
     content: &QueuedContent,
 ) -> Result<Vec<QueuedTurn>, AppError> {
-    validate_user_parts(&content.parts)?;
+    validate_user_parts_with_contexts(&content.parts, !content.contexts.is_empty())?;
     load_session(state, session_id)?;
     let store = state.store();
     if !store
@@ -217,7 +217,7 @@ pub async fn agent_queue_steer_impl(
             contexts: turn.contexts,
         };
         // Mentions are read before the message leaves the queue, so a failure keeps it there.
-        let parts = queued_parts(state, &content)?;
+        let parts = queued_parts(state, &id, &content)?;
         let removed = state
             .store()
             .take_queued_turn(&id, &queued)

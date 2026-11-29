@@ -469,7 +469,7 @@ fn category_base_priority(cat: PaletteCategory) -> i64 {
     }
 }
 
-fn fuzzy_score(query: &str, title: &str, keywords: &str) -> Option<i64> {
+pub(crate) fn fuzzy_score(query: &str, title: &str, keywords: &str) -> Option<i64> {
     let title_l = title.to_lowercase();
     let kw_l = keywords.to_lowercase();
     if title_l == query {

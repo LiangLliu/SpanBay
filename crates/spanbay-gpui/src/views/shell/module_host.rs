@@ -26,7 +26,7 @@ pub struct ModuleHost {
     pub(crate) flows: Option<Entity<FlowsView>>,
     pub(super) history: Option<Entity<HistoryView>>,
     pub(crate) environments: Option<Entity<EnvironmentsView>>,
-    pub(super) chat: Option<Entity<ChatView>>,
+    pub(crate) chat: Option<Entity<ChatView>>,
     pub(super) runs: Option<Entity<RunsView>>,
     pub(super) providers: Option<Entity<ProvidersView>>,
     pub(super) gateway: Option<Entity<GatewayView>>,

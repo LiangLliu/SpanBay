@@ -6,6 +6,10 @@ pub mod actions_items;
 pub mod approval_card;
 pub mod composer;
 pub mod composer_popovers;
+pub mod composer_triggers;
+pub mod composer_triggers_rank;
+pub mod composer_triggers_tokens;
+pub mod composer_triggers_ui;
 pub mod context_meter;
 pub mod gates;
 pub mod gates_extra;
@@ -120,7 +124,7 @@ pub struct ChatView {
     pub active_environment_id: Option<String>,
     pub available_skills: Vec<AgentSkill>,
     pub pending_attachments: Vec<AgentAttachment>,
-    pub selected_skills: Vec<String>,
+    pub triggers: composer_triggers::ComposerTriggersState,
     pub question_draft_choices: HashMap<String, Vec<u8>>,
     pub thread: ChatThreadState,
     pub drafts: ChatDraftsStore,
@@ -162,7 +166,7 @@ pub struct ChatView {
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<ChatHandoff>>,
     pub(super) title_generated_sessions: HashSet<String>,
-    pub(super) pending_draft_sync: Option<String>,
+    pub(super) pending_draft_sync: Option<composer_triggers_tokens::PendingComposerDraft>,
     pub(super) pending_instructions_sync: Option<String>,
     pub(super) active_sub_id: Option<u64>,
     pub(super) active_stream_sink: Option<Arc<AgentStreamSink>>,
@@ -225,7 +229,12 @@ impl ChatView {
             InputEvent::PressEnter { shift: false, .. } => {
                 this.send_message(window, cx);
             }
+            InputEvent::Change => this.sync_composer_trigger(true, window, cx),
+            InputEvent::Blur => this.close_trigger_popup(false, cx),
             _ => {}
+        });
+        let composer_obs = cx.observe_in(&composer, window, |this, _, window, cx| {
+            this.sync_composer_trigger(false, window, cx);
         });
         let search_sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
@@ -350,7 +359,7 @@ impl ChatView {
             active_environment_id: None,
             available_skills: Vec::new(),
             pending_attachments: Vec::new(),
-            selected_skills: Vec::new(),
+            triggers: composer_triggers::ComposerTriggersState::default(),
             question_draft_choices: HashMap::new(),
             thread: ChatThreadState::default(),
             drafts,
@@ -401,6 +410,7 @@ impl ChatView {
             tick_task: None,
             _subscriptions: vec![
                 enter_sub,
+                composer_obs,
                 search_sub,
                 model_search_sub,
                 question_other_sub,
@@ -437,18 +447,14 @@ impl ChatView {
     /// Persists the currently open chat session's composer draft before application exit.
     pub fn flush_active_draft(&mut self, cx: &gpui_kit::App) {
         let sid = self.thread.session_id.clone();
-        if sid.is_empty() {
-            return;
-        }
-        let text = self
-            .pending_draft_sync
-            .clone()
-            .unwrap_or_else(|| self.composer.read(cx).value().to_string());
-        self.drafts.set(&sid, text);
-        runtime(cx).save_chat_drafts(&self.drafts);
+        self.save_composer_draft_for(&sid, cx);
     }
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.triggers.is_open() {
+            self.close_trigger_popup(true, cx);
+            return true;
+        }
         if self.active_modal.take().is_some() {
             cx.notify();
             true
@@ -477,8 +483,10 @@ impl Render for ChatView {
             self.reset_composer_placeholder(window, cx);
         }
         if let Some(draft) = self.pending_draft_sync.take() {
+            let content = draft.into_input_content();
             self.composer
-                .update(cx, |c, cx| c.set_value(draft, window, cx));
+                .update(cx, |c, cx| c.set_value(content, window, cx));
+            self.recompute_file_chip_disambiguation(cx);
         }
         if let Some(inst) = self.pending_instructions_sync.take() {
             self.instructions_input

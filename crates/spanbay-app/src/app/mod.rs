@@ -151,6 +151,7 @@ pub use instance_lock::DataDirLock;
 pub use items_service::{
     TlsCertificateDto, certificate_delete_impl, certificate_list_impl, certificate_save_impl,
 };
+pub use misc_logic_service::{HistoryPageDto, history_page_impl};
 pub use mock_service::{
     mock_openapi_import_impl, mock_port_suggest_impl, mock_recording_routes_impl,
     mock_recording_set_impl, mock_route_from_log_impl, mock_server_clear_logs_impl,

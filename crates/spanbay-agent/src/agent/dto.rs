@@ -451,6 +451,48 @@ pub enum ContextRef {
         /// A summary of the response.
         response_summary: String,
     },
+    /// A workspace file resolved relative to the chat's bound `workspace_dir`.
+    File {
+        /// Workspace-relative path (re-validated by core against `workspace_dir`).
+        path: String,
+        /// Optional 1-based inclusive start line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line_start: Option<u32>,
+        /// Optional 1-based inclusive end line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line_end: Option<u32>,
+    },
+    /// A workspace directory resolved relative to the chat's bound `workspace_dir`.
+    Folder {
+        /// Workspace-relative path (re-validated by core against `workspace_dir`).
+        path: String,
+    },
+    /// A workspace environment: non-secret variables and redacted secret placeholders.
+    Environment {
+        /// Its workspace.
+        workspace_id: String,
+        /// The environment.
+        environment_id: String,
+    },
+    /// A workspace flow: metadata and concise step summary.
+    Flow {
+        /// Its workspace.
+        workspace_id: String,
+        /// The flow.
+        flow_id: String,
+    },
+    /// A workspace mock server: listener metadata and concise route summary.
+    MockServer {
+        /// Its workspace.
+        workspace_id: String,
+        /// The mock server.
+        mock_server_id: String,
+    },
+    /// Another chat session: title and short recent turn summary.
+    ChatSession {
+        /// The session id.
+        session_id: String,
+    },
 }
 
 /// A built payload: the chip's label and the tagged text the model receives.

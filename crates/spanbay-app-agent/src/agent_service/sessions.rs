@@ -89,6 +89,14 @@ fn validate_todos(todos: &[AgentTodoItem]) -> Result<(), AppError> {
 /// What a user message may hold: text, and attachments as references (a message never
 /// stores base64), at most [`MAX_ATTACHMENTS`] of them, and something to say.
 pub(super) fn validate_user_parts(parts: &[HubPart]) -> Result<(), AppError> {
+    validate_user_parts_with_contexts(parts, false)
+}
+
+/// Same as [`validate_user_parts`], allowing empty `parts` when the turn carries context mentions.
+pub(super) fn validate_user_parts_with_contexts(
+    parts: &[HubPart],
+    has_contexts: bool,
+) -> Result<(), AppError> {
     let mut attachments = 0;
     let mut has_text = false;
     for part in parts {
@@ -116,7 +124,7 @@ pub(super) fn validate_user_parts(parts: &[HubPart]) -> Result<(), AppError> {
             "a message holds at most {MAX_ATTACHMENTS} attachments"
         )));
     }
-    if !has_text && attachments == 0 {
+    if !has_text && attachments == 0 && !has_contexts {
         return Err(AppError::validation("the message cannot be blank"));
     }
     Ok(())

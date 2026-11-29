@@ -360,6 +360,11 @@ pub async fn agent_run_start_impl(
     let parts = {
         let (state, text, id) = (state.clone(), text, session_id.clone());
         blocking(&state.clone(), move |_| {
+            let workspace_dir = if contexts.is_empty() {
+                None
+            } else {
+                load_session(&state, &id)?.workspace_dir
+            };
             // A message may be nothing but the objects it hands over ("Ask agent").
             let mut parts =
                 if contexts.is_empty() || !text.trim().is_empty() || !attachment_ids.is_empty() {
@@ -369,6 +374,7 @@ pub async fn agent_run_start_impl(
                 };
             parts.extend(super::context_payload::context_parts(
                 &state,
+                workspace_dir.as_deref(),
                 &contexts,
                 context_use,
             )?);
@@ -645,11 +651,6 @@ pub fn agent_run_steer_impl(
     } else {
         Vec::new()
     };
-    parts.extend(super::context_payload::context_parts(
-        state,
-        contexts,
-        ContextUse::Mention,
-    )?);
     let Some(run) = state
         .agent
         .runs
@@ -658,6 +659,17 @@ pub fn agent_run_steer_impl(
     else {
         return Ok(false);
     };
+    let workspace_dir = if contexts.is_empty() {
+        None
+    } else {
+        load_session(state, &run.session_id)?.workspace_dir
+    };
+    parts.extend(super::context_payload::context_parts(
+        state,
+        workspace_dir.as_deref(),
+        contexts,
+        ContextUse::Mention,
+    )?);
     run.push_steer(SteerMessage { parts, skills });
     // A sub-agent waiting for an approval ends with the steer: it is stopped and the parent's
     // `task` call ends superseded, so the parent reads the new message.
@@ -766,8 +778,8 @@ pub(super) fn dispatch_next(state: &AppState, session_id: &str) -> BoxFuture<'st
             skills: turn.skills,
             contexts: turn.contexts,
         };
-        let (owner, queued) = (state.clone(), content.clone());
-        let parts = blocking(&state, move |_| queued_parts(&owner, &queued))
+        let (owner, sid, queued) = (state.clone(), session_id.clone(), content.clone());
+        let parts = blocking(&state, move |_| queued_parts(&owner, &sid, &queued))
             .await
             .and_then(|parts| parts);
         let started = match parts {
@@ -786,6 +798,7 @@ pub(super) fn dispatch_next(state: &AppState, session_id: &str) -> BoxFuture<'st
 /// The parts a queued message is sent with: its own, then the objects it mentions, read now.
 pub(super) fn queued_parts(
     state: &AppState,
+    session_id: &str,
     content: &QueuedContent,
 ) -> Result<Vec<HubPart>, AppError> {
     let contexts: Vec<ContextRef> = content
@@ -793,9 +806,15 @@ pub(super) fn queued_parts(
         .iter()
         .filter_map(|value| serde_json::from_value(value.clone()).ok())
         .collect();
+    let workspace_dir = if contexts.is_empty() {
+        None
+    } else {
+        load_session(state, session_id)?.workspace_dir
+    };
     let mut parts = content.parts.clone();
     parts.extend(super::context_payload::context_parts(
         state,
+        workspace_dir.as_deref(),
         &contexts,
         ContextUse::Mention,
     )?);

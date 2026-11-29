@@ -68,7 +68,9 @@ impl ChatView {
                         ));
                     }
                     Err(e) => {
-                        this.pending_draft_sync = Some(note);
+                        this.pending_draft_sync = Some(
+                            super::composer_triggers_tokens::PendingComposerDraft::plain(note),
+                        );
                         this.status_msg = Some((Tone::Danger, e.message().to_owned()));
                     }
                 }
