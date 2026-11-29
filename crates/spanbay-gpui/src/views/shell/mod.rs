@@ -44,8 +44,8 @@ use crate::app::actions::{
 use crate::bridge::{runtime, subscribe_stream_into};
 use crate::platform::{GpuiHostWindow, HostCommand};
 use crate::ui::{
-    InputState, WindowExt as _, apply_language, apply_theme, h_row, palette as active_palette,
-    resolve_is_dark, sync_window_scale, to_hsla, tr, v_col,
+    InputState, apply_language, apply_theme, h_row, palette as active_palette, resolve_is_dark,
+    sync_window_scale, to_hsla, tr, v_col,
 };
 use crate::views::runs::WorkflowMonitorModal;
 use crate::views::utility::{DiagnosticsHandoff, DiagnosticsSheet, ImportExportModal};
@@ -504,27 +504,7 @@ impl Render for AppShell {
                 this.navigate(NavModule::Settings, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
-                if this.dismiss_quit_confirm(cx) {
-                    return;
-                }
-                if this
-                    .workflow_modal
-                    .update(cx, |m, cx| m.dismiss_inner_or_close(cx))
-                {
-                    cx.notify();
-                    return;
-                }
-                if window.has_active_sheet(cx) {
-                    window.close_sheet(cx);
-                    return;
-                }
-                if this
-                    .modules
-                    .dismiss_active_modal(this.state.active_module, cx)
-                {
-                    return;
-                }
-                this.close_overlays(cx);
+                this.handle_close_overlay(window, cx);
             }))
             .on_action(cx.listener(
                 |this, _: &SaveActive, w, cx| match this.state.active_module {

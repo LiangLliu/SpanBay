@@ -591,6 +591,11 @@
   font-size: 11.5px;
   color: var(--ink-1);
 }
+.ct-back-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+}
 .ct-list {
   max-height: 316px;
   overflow-y: auto;
@@ -787,6 +792,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
   height: 21px;
   padding: 0 6px;
   margin: 0 2px;
@@ -830,6 +836,10 @@
 .ct-chip-lbl {
   font-family: var(--font-mono);
   font-size: 11.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ct-chip-range {
   color: var(--accent-ink);
@@ -850,6 +860,7 @@
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-pop);
   pointer-events: none;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -858,13 +869,18 @@
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-1);
-  word-break: break-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ct-tip-meta {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   font-size: 11px;
   color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ct-tip-sep {
+  margin: 0 5px;
 }

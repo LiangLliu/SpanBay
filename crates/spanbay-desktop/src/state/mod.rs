@@ -3,6 +3,7 @@
 
 pub mod chat_reducer;
 pub mod composer_triggers;
+pub mod composer_triggers_at;
 pub mod composer_triggers_data;
 pub mod flow_graph;
 pub mod palette;
@@ -21,12 +22,20 @@ pub use composer_triggers::{
     ActiveTrigger, ComposerChipMeta, DismissedTrigger, FILE_INLINE_LIMIT_BYTES, ParsedAtQuery,
     RankedSlashGroup, RankedSlashRow, SlashActionId, SlashActionInput, SlashCandidateKind,
     SlashGroupId, SlashSkillInput, SpanBayObjectGroup, TriggerKind, TriggerMatch,
-    context_ref_cache_key, disambiguate_file_labels, elide_middle_dir, format_kib,
-    format_line_range, initial_active_index, match_text_indices, parse_at_query,
-    parse_trigger_token, rank_slash_groups, sanitize_token_field, score_candidate, split_file_path,
+    context_ref_cache_key, disambiguate_file_labels, elide_middle_dir, format_at_drill_in_token,
+    format_kib, format_line_range, initial_active_index, match_text_indices, parse_at_query,
+    parse_trigger_token, parse_trigger_token_allowing_trailing_space, rank_slash_groups,
+    sanitize_token_field, score_candidate, split_file_path, unescape_at_query,
+};
+pub use composer_triggers_at::{
+    RankAtInput, RankedAtGroup, RankedAtGroupKind, RankedAtRow, RankedAtRowKind,
+    ReconstructedQueuedDraft, UserMessageDisplay, UserMessageMention, parse_context_block,
+    rank_at_groups, reconstruct_queued_turn_draft, short_ref_id, split_agent_message_display,
+    split_user_message_parts, user_authored_text,
 };
 pub use composer_triggers_data::{
     CachedSpanBayObjects, SpanBayObjectItem, load_spanbay_objects_snapshot,
+    resolve_context_ref_metas,
 };
 pub use flow_graph::{
     FLOW_CARD_ALERT_H, FLOW_CARD_H, FLOW_CARD_W, FLOW_COND_W, FLOW_JOIN_H, FLOW_JOIN_W,

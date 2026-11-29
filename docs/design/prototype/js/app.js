@@ -65,9 +65,9 @@
   const SUBTAB_CONTENT = buildSubtabs(DEFAULT_TAB_HTML);
 
   const ENV_META = {
-    Local: { color: "slate", badge: "默认基准", cls: "tag", meta: "无变量覆盖 · 继承工作区 Globals" },
-    Staging: { color: "green", badge: "● 当前生效", cls: "tag tag-ok", meta: "10 个变量（2 个秘密 · 1 项本机覆盖）" },
-    Production: { color: "red", badge: "▲ 发送前确认", cls: "tag tag-warn", meta: "8 个变量（3 个秘密 · 环境代理已设）" },
+    Local: { color: "slate", badge: "默认基准", cls: "tag", meta: "无变量覆盖 · 继承工作区全局变量" },
+    Staging: { color: "green", badge: "● 当前生效", cls: "tag tag-ok", meta: "10 个变量（2 个机密 · 1 项本机覆盖）" },
+    Production: { color: "red", badge: "▲ 发送前确认", cls: "tag tag-warn", meta: "8 个变量（3 个机密 · 环境代理已设）" },
   };
 
   function setSubTab(group, tab) {
@@ -239,7 +239,7 @@
     const isStandalone = ["global-profiles", "global-vault", "globals", "cookies", "certs"].includes(tab);
     if (byId("env-detail-seg")) byId("env-detail-seg").hidden = isStandalone;
     if (isStandalone && tab !== "global-profiles") {
-      const titles = { "global-vault": "全局变量库（Global Vault）", globals: "工作区 Globals", cookies: "工作区 Cookie 罐", certs: "工作区 TLS 证书" };
+      const titles = { "global-vault": "全局变量库（Global Vault）", globals: "工作区全局变量", cookies: "工作区 Cookie", certs: "工作区 TLS 证书" };
       if (byId("env-work-title")) byId("env-work-title").textContent = titles[tab] || tab;
       if (byId("env-work-dot")) byId("env-work-dot").hidden = true;
       if (byId("env-color-picker")) byId("env-color-picker").hidden = true;
@@ -416,13 +416,13 @@
         .join("");
       body.innerHTML = `
         <div class="card-panel">
-          <div class="card-panel-head"><span>节点类型与泳道归属</span><span class="tag">${node.kind === "condition" ? "条件分支" : node.kind === "join" ? "并行汇合" : "HTTP 请求"}</span></div>
+          <div class="card-panel-head"><span>步骤类型与泳道归属</span><span class="tag">${node.kind === "condition" ? "条件分支" : node.kind === "join" ? "并行汇合" : "HTTP 请求"}</span></div>
           <div class="row-wrap">${laneChips}</div>
           <span class="fs-2xs text-muted">提示：也可直接在画布中跨泳道拖拽卡片自动改归属。</span>
         </div>
         <div class="card-panel">
           <div class="card-panel-head"><span>上游依赖 (depends_on)</span><span class="tag">${deps.length} 个</span></div>
-          <div class="row-wrap">${deps.length ? deps.map((d) => `<span class="tag">${d}</span>`).join("") : `<span class="text-muted">入口节点（无上游依赖）</span>`}</div>
+          <div class="row-wrap">${deps.length ? deps.map((d) => `<span class="tag">${d}</span>`).join("") : `<span class="text-muted">入口步骤（无上游依赖）</span>`}</div>
         </div>
         ${branchesHtml}`;
     } else if (flowUi.inspTab === "result") {
@@ -435,7 +435,7 @@
         </div>
         <div class="card-panel">
           <div class="card-panel-head"><span>响应快照（统一 PayloadViewer）</span><button type="button" class="text-accent" data-nav-to="history">查看历史 ↗</button></div>
-          ${renderPayloadBlock(node.body || "// 控制节点（无 HTTP 响应体）")}
+          ${renderPayloadBlock(node.body || "// 控制步骤（无 HTTP 响应体）")}
         </div>`;
     } else {
       body.innerHTML = `
@@ -505,7 +505,7 @@
         const toNode = model.nodes.find((n) => n.id === toId);
         model.nodes.push({
           id: newId, order: model.nodes.length, kind: "request", lane: fromNode?.lane || model.lanes[0]?.id,
-          method: "GET", title: `校验节点 #${idx}`, subtitle: "/api/check/state", metric: "等待", status: "idle",
+          method: "GET", title: `校验步骤 #${idx}`, subtitle: "/api/check/state", metric: "等待", status: "idle",
           startMs: (fromNode?.startMs || 0) + (fromNode?.durationMs || 80), durationMs: 60,
           pills: [{ text: "在线插入", tone: "accent" }], extract: "—", assert: "status == 200",
           retry: "不重试", dependsOn: [fromId], body: "// 新增内联检查步骤",
@@ -745,7 +745,7 @@
       if (kind === "condition") {
         flowUi.model.nodes.push({ ...base, kind: "condition", title: `条件路由 #${idx}`, subtitle: "待配置分支规则", metric: "路由", branches: [{ label: "默认分支", expr: "true", targets: [], matched: false }] });
       } else if (kind === "join") {
-        flowUi.model.nodes.push({ ...base, kind: "join", title: `并发汇合 #${idx}`, subtitle: "等待上游并行节点", metric: "屏障" });
+        flowUi.model.nodes.push({ ...base, kind: "join", title: `并发汇合 #${idx}`, subtitle: "等待上游并行步骤", metric: "屏障" });
       } else {
         flowUi.model.nodes.push({ ...base, kind: "request", method: kind === "saved" ? "GET" : "POST", title: kind === "saved" ? `引用请求 #${idx}` : `内联步骤 #${idx}`, subtitle: kind === "saved" ? "/api/orders/{{order_id}}" : "/api/custom/step", metric: "等待", extract: "—", assert: "status == 200", retry: "不重试", body: "// 尚未运行" });
       }
@@ -753,7 +753,7 @@
       flowUi.selectedId = newId;
       flowUi.inspTab = kind === "condition" || kind === "join" ? "topology" : "config";
       renderFlowsWorkbench();
-      ov()?.toast(`已添加节点「${flowUi.model.nodes[flowUi.model.nodes.length - 1].title}」`);
+      ov()?.toast(`已添加步骤「${flowUi.model.nodes[flowUi.model.nodes.length - 1].title}」`);
       return;
     }
 
@@ -1003,7 +1003,7 @@
         if (byId("env-dotenv-box")) byId("env-dotenv-box").hidden = true;
         document.querySelectorAll("#env-edit-mode-seg [data-env-edit-mode]").forEach((b) => b.classList.toggle("active", b.dataset.envEditMode === "table"));
         markEnvDirty(true);
-        ov()?.toast("已应用批量 .env 到草稿（保留已有秘密与本机覆盖，按 ⌘S 保存）");
+        ov()?.toast("已应用批量 .env 到草稿（保留已有机密与本机覆盖，按 ⌘S 保存）");
         break;
       }
       case "save-env-draft": {

@@ -11,17 +11,16 @@ use spanbay_desktop::state::{
 
 use crate::app::actions::CloseOverlay;
 use crate::ui::{
-    ChipVisualKind, Enter, Escape, IndentInline, MoveDown, MoveUp, TriggerRowProps, UiIcon,
-    borderless_multiline_with_tokens, chip_tooltip_overlay, inline_chip_element,
-    measure_element_bounds, pill_btn, textarea_is_composing, trigger_empty_state,
-    trigger_folder_crumb_bar, trigger_group_header, trigger_loading_bar, trigger_no_dir_banner,
-    trigger_popup_frame, trigger_popup_row,
+    Backspace, ChipVisualKind, Enter, Escape, IndentInline, MoveDown, MoveUp, TriggerRowProps,
+    UiIcon, borderless_multiline_with_tokens, chip_tooltip_overlay, inline_chip_element,
+    measure_element_bounds, pill_btn, textarea_is_composing, trigger_category_crumb_bar,
+    trigger_empty_state, trigger_folder_crumb_bar, trigger_group_header, trigger_loading_bar,
+    trigger_no_dir_banner, trigger_popup_frame, trigger_popup_row,
 };
 
 use super::ChatView;
+use super::composer_triggers_rank::object_group_header;
 use super::composer_triggers_tokens::format_chip_file_tooltip_path;
-
-/// Renders the composer textarea wrapped with inline atomic token styling, hover tooltips,
 /// and capture-phase keyboard routing for the trigger autocomplete popup.
 pub fn render_composer_textarea_with_triggers(
     view: &ChatView,
@@ -128,16 +127,22 @@ pub fn render_composer_textarea_with_triggers(
             }
         },
         move |ev, _, cx| {
-            let meta = ComposerChipMeta::from_token_id(ev.token().id());
+            let tok_id = ev.token().id().to_string();
+            let range = ev.range();
+            let meta = ComposerChipMeta::from_token_id(&tok_id);
             let bounds = ev.bounds();
             let hovered = ev.is_hovered();
             chat_for_hover.update(cx, |this, cx| {
                 if hovered {
                     if let Some(m) = meta {
-                        this.triggers.hovered_chip = Some((m, bounds));
+                        this.triggers.hovered_chip = Some((tok_id, range, m, bounds));
                         cx.notify();
                     }
-                } else if this.triggers.hovered_chip.is_some() {
+                } else if this.triggers.hovered_chip.as_ref().is_some_and(
+                    |(cur_id, cur_range, _, _)| cur_id == &tok_id && cur_range == &range,
+                ) {
+                    // Only clear if the leaving token is still the active hovered chip, preventing
+                    // flicker when moving directly between adjacent chips.
                     this.triggers.hovered_chip = None;
                     cx.notify();
                 }
@@ -168,8 +173,9 @@ pub fn render_composer_textarea_with_triggers(
             }
         }))
         .capture_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
+            // During IME composition, never stop propagation so Escape still reaches the textarea/IME
+            // (AppShell's CloseOverlay handler also yields during composition without closing overlays).
             if textarea_is_composing(&this.composer, window, cx) {
-                cx.stop_propagation();
                 return;
             }
             if this.triggers.is_open() {
@@ -179,10 +185,33 @@ pub fn render_composer_textarea_with_triggers(
         }))
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
             if textarea_is_composing(&this.composer, window, cx) {
+                this.triggers.ime_escape_consumed = true;
                 return;
             }
             if this.triggers.is_open() {
                 this.close_trigger_popup(true, cx);
+                cx.stop_propagation();
+            }
+        }))
+        .on_action(cx.listener(|this, _: &Escape, _, cx| {
+            if this.triggers.ime_escape_consumed {
+                this.triggers.ime_escape_consumed = false;
+                // Consume after TextareaState::escape() unmarked IME so outer Sheets stay open.
+                return;
+            }
+            cx.propagate();
+        }))
+        .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
+            if this.triggers.is_open()
+                && this.triggers.cat_filter.is_some()
+                && !textarea_is_composing(&this.composer, window, cx)
+                && this
+                    .triggers
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.query.is_empty())
+            {
+                this.exit_category_filter(cx);
                 cx.stop_propagation();
             }
         }))
@@ -285,17 +314,35 @@ fn render_trigger_popup(
         .then(|| trigger_loading_bar(ch.triggers_loading().into(), cx).into_any_element());
 
     let parsed_at = (active.kind == TriggerKind::At).then(|| parse_at_query(&active.query));
-    let crumb_bar = parsed_at
-        .as_ref()
-        .filter(|p| dir_bound && p.dir_prefix.is_some())
-        .map(|_| {
-            trigger_folder_crumb_bar(
-                SharedString::from(format!("@{}", active.query)),
-                ch.triggers_folder_crumb_hint().into(),
+    let crumb_bar = if active.kind == TriggerKind::At
+        && let Some(cat) = view.triggers.cat_filter
+    {
+        let on_back = cx.listener(|this, _, _, cx| {
+            this.exit_category_filter(cx);
+        });
+        Some(
+            trigger_category_crumb_bar(
+                ch.triggers_cat_back().into(),
+                object_group_header(cat, cx).into(),
+                ch.triggers_cat_crumb_hint().into(),
+                on_back,
                 cx,
             )
-            .into_any_element()
-        });
+            .into_any_element(),
+        )
+    } else {
+        parsed_at
+            .as_ref()
+            .filter(|p| dir_bound && p.dir_prefix.is_some())
+            .map(|_| {
+                trigger_folder_crumb_bar(
+                    SharedString::from(format!("@{}", active.query)),
+                    ch.triggers_folder_crumb_hint().into(),
+                    cx,
+                )
+                .into_any_element()
+            })
+    };
 
     let mut list_children: Vec<AnyElement> = Vec::new();
     if active.kind == TriggerKind::At && !dir_bound {
@@ -317,15 +364,30 @@ fn render_trigger_popup(
     if view.triggers.groups.is_empty()
         && !(active.kind == TriggerKind::At && view.triggers.search_in_flight)
     {
-        let full_query = format!("{}{}", active.kind.as_char(), active.query);
-        let sub = match active.kind {
-            TriggerKind::Slash => ch.triggers_no_match_slash_sub(),
-            TriggerKind::At => ch.triggers_no_match_at_sub(),
-        };
-        list_children.push(
-            trigger_empty_state(ch.triggers_no_match(&full_query).into(), sub.into(), cx)
+        if active.kind == TriggerKind::At
+            && active.query.trim().is_empty()
+            && let Some(cat) = view.triggers.cat_filter
+        {
+            let cat_name = object_group_header(cat, cx);
+            list_children.push(
+                trigger_empty_state(
+                    ch.triggers_cat_empty(&cat_name).into(),
+                    ch.triggers_cat_crumb_hint().into(),
+                    cx,
+                )
                 .into_any_element(),
-        );
+            );
+        } else {
+            let full_query = format!("{}{}", active.kind.as_char(), active.query);
+            let sub = match active.kind {
+                TriggerKind::Slash => ch.triggers_no_match_slash_sub(),
+                TriggerKind::At => ch.triggers_no_match_at_sub(),
+            };
+            list_children.push(
+                trigger_empty_state(ch.triggers_no_match(&full_query).into(), sub.into(), cx)
+                    .into_any_element(),
+            );
+        }
     } else {
         let mut flat_ix = 0usize;
         for group in &view.triggers.groups {
@@ -343,6 +405,7 @@ fn render_trigger_popup(
                 let on_hover = cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered && this.triggers.active_idx != Some(row_ix) {
                         this.triggers.active_idx = Some(row_ix);
+                        this.triggers.selection_pinned_by_user = true;
                         cx.notify();
                     }
                 });
@@ -393,7 +456,11 @@ fn render_trigger_popup(
 }
 
 fn render_hovered_chip_tooltip(view: &ChatView, cx: &App) -> Option<AnyElement> {
-    let (meta, bounds) = view.triggers.hovered_chip.as_ref()?;
+    // Never render a chip tooltip above an open trigger autocomplete popup.
+    if view.triggers.is_open() {
+        return None;
+    }
+    let (_, _, meta, bounds) = view.triggers.hovered_chip.as_ref()?;
     let ch = crate::ui::tr(cx).chat();
     let (primary, secondary) = match meta {
         ComposerChipMeta::File {
@@ -412,7 +479,7 @@ fn render_hovered_chip_tooltip(view: &ChatView, cx: &App) -> Option<AnyElement> 
                     Some(false),
                     format!("{} · {}", format_kib(b), ch.triggers_tip_file_inline()),
                 ),
-                None => (Some(false), ch.triggers_tip_file_inline().to_owned()),
+                None => (None, ch.triggers_tip_file_unknown_size().to_owned()),
             };
             (full, Some((SharedString::from(note), over)))
         }

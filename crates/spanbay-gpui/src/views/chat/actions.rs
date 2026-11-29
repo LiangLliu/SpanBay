@@ -22,9 +22,10 @@ use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::actions_extra::resolve_active_binding;
-use super::composer_triggers_tokens::PendingComposerDraft;
+use super::composer_triggers_tokens::ComposerSubmitBackup;
 use super::types::LastApprovalNotice;
 use super::{ChatView, ModelOption, ProviderChatMeta};
+
 pub(super) fn load_model_options(
     state: &AppState,
 ) -> (Vec<ModelOption>, HashMap<String, ProviderChatMeta>) {
@@ -70,67 +71,47 @@ pub(super) fn resolve_fallback_target(state: &AppState) -> Option<AgentTarget> {
 }
 
 impl ChatView {
-    pub fn apply_starter(
-        &mut self,
-        text: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.composer
-            .update(cx, |c, cx| c.set_value(text, window, cx));
-        cx.notify();
-    }
-
-    pub fn accept_handoff_draft(
-        &mut self,
-        title: String,
-        context_markdown: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prev_sid = self.thread.session_id.clone();
-        if !prev_sid.is_empty() && (!self.thread.messages.is_empty() || self.is_run_active()) {
-            self.save_composer_draft_for(&prev_sid, cx);
-            self.reset_session_view(String::new(), None, cx);
-        }
-        self.composer
-            .update(cx, |c, cx| c.set_value(context_markdown, window, cx));
-        self.status_msg = Some((
-            Tone::Accent,
-            crate::ui::tr(cx).chat().act_context_attached(&title),
-        ));
-        cx.notify();
-    }
-
     pub fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing_queue_id.is_some() {
             self.save_edited_queued_turn(window, cx);
             return;
         }
         let (raw_text, skills, contexts, draft_backup) = self.extract_composer_payload(cx);
-        let text = self.prepend_diff_comments(raw_text);
-        if text.is_empty() && self.pending_attachments.is_empty() && contexts.is_empty() {
+        if raw_text.is_empty()
+            && self.diff_comments.is_empty()
+            && self.pending_attachments.is_empty()
+            && contexts.is_empty()
+            && skills.is_empty()
+        {
             return;
         }
-        // A waiting plan or question takes the text as a revision (design §7), not a queued turn.
+        // Route to steer BEFORE consuming diff_comments so open plan/question gates receive them.
         if !self.thread.open_gates.is_empty() {
             self.steer_active_run(window, cx);
             return;
         }
+        let (text, diff_comments_backup) = self.prepend_diff_comments_with_backup(raw_text);
+        let atts_backup = std::mem::take(&mut self.pending_attachments);
+        let backup = ComposerSubmitBackup {
+            draft: draft_backup,
+            attachments: atts_backup,
+            diff_comments: diff_comments_backup,
+        };
         self.close_trigger_popup(false, cx);
         if self.submitting || self.is_run_active() {
             if !self.thread.session_id.is_empty() {
                 self.composer
                     .update(cx, |c, cx| c.set_value("", window, cx));
-                self.enqueue_turn(text, skills, contexts, cx);
+                self.enqueue_turn(text, skills, contexts, backup, cx);
+            } else {
+                self.restore_composer_backup(backup);
             }
             return;
         }
 
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
-        let attachment_ids: Vec<String> =
-            self.pending_attachments.drain(..).map(|a| a.id).collect();
+        let attachment_ids: Vec<String> = backup.attachments.iter().map(|a| a.id.clone()).collect();
         self.submitting = true;
         self.plan_revising = false;
         self.last_approval_notice = None;
@@ -208,7 +189,7 @@ impl ChatView {
                                 attachment_ids,
                                 skills,
                                 contexts,
-                                draft_backup,
+                                backup,
                                 want_plan,
                                 cx,
                             );
@@ -218,7 +199,7 @@ impl ChatView {
                             this.run_started_at = None;
                             this.tick_task = None;
                             this.pending_user_text = None;
-                            this.pending_draft_sync = Some(draft_backup);
+                            this.restore_composer_backup(backup);
                             let msg = err.message().to_owned();
                             this.thread.last_error = Some(RunError {
                                 message: msg.clone(),
@@ -243,7 +224,7 @@ impl ChatView {
             attachment_ids,
             skills,
             contexts,
-            draft_backup,
+            backup,
             false,
             cx,
         );
@@ -257,7 +238,7 @@ impl ChatView {
         attachment_ids: Vec<String>,
         skills: Vec<String>,
         contexts: Vec<ContextRef>,
-        draft_backup: PendingComposerDraft,
+        backup: ComposerSubmitBackup,
         enable_plan: bool,
         cx: &mut Context<Self>,
     ) {
@@ -425,7 +406,7 @@ impl ChatView {
                         this.run_started_at = None;
                         this.tick_task = None;
                         this.pending_user_text = None;
-                        this.pending_draft_sync = Some(draft_backup);
+                        this.restore_composer_backup(backup);
                         let msg = err.message().to_owned();
                         this.thread.last_error = Some(RunError {
                             message: msg.clone(),
@@ -439,7 +420,6 @@ impl ChatView {
         );
         self._tasks.push(task);
     }
-
     pub fn stop_active_run(&mut self, cx: &mut Context<Self>) {
         let active_run_id = self
             .thread

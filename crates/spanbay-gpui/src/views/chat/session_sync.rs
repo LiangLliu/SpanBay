@@ -310,8 +310,9 @@ impl ChatView {
         self.review_comment_target = None;
         self.diff_comments.clear();
         self.editing_queue_id = None;
+        self.triggers.editing_queue_preserved_contexts.clear();
+        self.triggers.editing_queue_preserved_parts.clear();
         self.status_msg = None;
-        self.submitting = false;
         self.run_started_at = None;
         self.tick_task = None;
         self.pending_user_text = None;

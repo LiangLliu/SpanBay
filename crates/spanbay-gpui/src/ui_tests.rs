@@ -6441,23 +6441,33 @@ mod gpui_integration {
             q.id
         });
 
-        // Cold-cache edit backfill (simulates restart): adopts `@POST /refunds` without prepending `@req-refunds-1`.
+        // Cold-cache edit backfill (simulates restart): rebuilds chip directly from structured
+        // `contexts` without fragile text-matching, hydrates display label off-thread, and saves losslessly.
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
                 v.triggers.chip_meta_cache.clear();
                 v.triggers.object_cache = None;
                 v.begin_edit_queued_turn(q_id.clone(), window, cx);
             });
-            let text = view.read(cx).composer.read(cx).value().to_string();
-            assert_eq!(
-                text, "@POST /refunds recheck 429",
-                "cold backfill must adopt existing mention without prepending duplicate @id"
-            );
             let tokens = view.read(cx).composer.read(cx).tokens().to_vec();
             assert_eq!(tokens.len(), 1);
             let meta = ComposerChipMeta::from_token_id(tokens[0].token().id())
                 .expect("valid request chip meta");
             assert_eq!(meta.to_context_ref(), Some(expected_ref.clone()));
+        });
+        // Off-thread backfill upgrades the cold-cache chip label to the real request name.
+        assert!(
+            wait_for(visual, &|cx| {
+                view.read(cx)
+                    .composer
+                    .read(cx)
+                    .tokens()
+                    .first()
+                    .is_some_and(|t| t.token().label().as_str() == "/refunds")
+            }),
+            "cold-cache edit must hydrate request display label off-thread"
+        );
+        visual.update(|window, cx| {
             // Save edited queued turn and confirm ContextRef::Request persists back to SQLite.
             view.update(cx, |v, cx| {
                 v.composer.update(cx, |c, cx| c.insert(" now", window, cx));
@@ -6489,6 +6499,747 @@ mod gpui_integration {
             assert_eq!(decoded, vec![expected_ref]);
         });
 
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_user_bubble_separates_context_xml_from_user_text_and_edit(cx: &mut TestAppContext) {
+        use crate::views::chat::{ChatModal, ChatView};
+        use spanbay_desktop::core::agent::model::{
+            AgentMessage, AgentMessageMeta, AgentRole, MessageContextRef,
+        };
+        use spanbay_desktop::core::app::MAX_CONTEXTS_PER_MESSAGE;
+        use spanbay_desktop::core::model::hub::HubPart;
+        use spanbay_desktop::state::{ComposerChipMeta, split_agent_message_display};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        visual.run_until_parked();
+
+        let msg = AgentMessage {
+            id: "msg-ctx-1".into(),
+            session_id: "sess-ctx-1".into(),
+            seq: 1,
+            role: AgentRole::User,
+            parts: vec![
+                HubPart::text("Explain the retry bug"),
+                HubPart::text(
+                    "<context kind=\"file\" label=\"src/router.rs:10-20\">\nfn retry() { /* 200 KiB */ }\n</context>",
+                ),
+            ],
+            usage: None,
+            model: None,
+            error: None,
+            run_id: None,
+            parent_id: None,
+            branch_index: 0,
+            partial: false,
+            cost_micro_usd: 0,
+            cost_currency: None,
+            meta: AgentMessageMeta {
+                contexts: vec![MessageContextRef {
+                    kind: "file".into(),
+                    label: "src/router.rs:10-20".into(),
+                    id: None,
+                }],
+                ..Default::default()
+            },
+            branch_siblings: Vec::new(),
+            attachments: Vec::new(),
+            created_at_ms: 1,
+        };
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.thread.session_id = "sess-ctx-1".into();
+                v.thread.messages = vec![msg.clone()];
+                v.thread.messages_version = v.thread.messages_version.wrapping_add(1);
+                v.turn_inputs_version = v.turn_inputs_version.wrapping_add(1);
+                cx.notify();
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+
+            let disp = split_agent_message_display(&msg);
+            assert_eq!(disp.user_text, "Explain the retry bug");
+            assert!(!disp.user_text.contains("<context"));
+            assert_eq!(disp.mentions.len(), 1);
+            assert_eq!(disp.mentions[0].kind, "file");
+            assert_eq!(disp.mentions[0].label, "src/router.rs:10-20");
+
+            // Opening Edit modal for this message populates user text only, never raw XML.
+            view.update(cx, |v, cx| {
+                let user_only = split_agent_message_display(&v.thread.messages[0]).user_text;
+                v.modal_textarea
+                    .update(cx, |s, cx| s.set_value(user_only, window, cx));
+                v.active_modal = Some(ChatModal::EditMessage {
+                    message_id: msg.id.clone(),
+                });
+                cx.notify();
+            });
+            window.refresh();
+            let edit_val = view.read(cx).modal_textarea.read(cx).value().to_string();
+            assert_eq!(edit_val, "Explain the retry bug");
+            assert!(!edit_val.contains("<context"));
+
+            // Guard against attaching a 21st context chip (`MAX_CONTEXTS_PER_MESSAGE`).
+            view.update(cx, |v, cx| {
+                let mut text = String::new();
+                let mut spans = Vec::new();
+                for i in 0..MAX_CONTEXTS_PER_MESSAGE {
+                    let meta = ComposerChipMeta::File {
+                        path: format!("src/f{i}.rs"),
+                        line_start: None,
+                        line_end: None,
+                        bytes: Some(10),
+                    };
+                    let start = text.len();
+                    let raw = meta.raw_text();
+                    text.push_str(&raw);
+                    let end = text.len();
+                    text.push(' ');
+                    spans.push((start..end, meta));
+                }
+                let trigger_start = text.len();
+                text.push_str("@extra");
+                let trigger_end = text.len();
+                let mut content = crate::ui::InputContent::new(text);
+                for (range, meta) in spans {
+                    let tok = crate::ui::InlineToken::new(meta.to_token_id(), meta.raw_text())
+                        .with_label(meta.base_label());
+                    content = content.with_token(range, tok).expect("valid token");
+                }
+                v.composer
+                    .update(cx, |c, cx| c.set_value(content, window, cx));
+                v.triggers.active = Some(spanbay_desktop::state::ActiveTrigger {
+                    kind: spanbay_desktop::state::TriggerKind::At,
+                    query: "extra".into(),
+                    range: trigger_start..trigger_end,
+                    occurrence: 0,
+                });
+                v.triggers.flat_actions = vec![
+                    crate::views::chat::composer_triggers::TriggerRowAction::InsertChip(
+                        ComposerChipMeta::File {
+                            path: "src/f_overflow.rs".into(),
+                            line_start: None,
+                            line_end: None,
+                            bytes: Some(10),
+                        },
+                    ),
+                ];
+                v.apply_trigger_selection(0, false, window, cx);
+            });
+            assert_eq!(
+                view.read(cx).composer.read(cx).tokens().len(),
+                MAX_CONTEXTS_PER_MESSAGE,
+                "21st context chip must be rejected"
+            );
+            assert!(
+                view.read(cx).status_msg.is_some(),
+                "exceeding MAX_CONTEXTS_PER_MESSAGE must surface a warning"
+            );
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::ui::InlineToken;
+        use crate::views::chat::{ChatView, DiffCommentChip};
+        use spanbay_desktop::core::agent::dto::ContextRef;
+        use spanbay_desktop::core::agent::model::{
+            AgentRunStatus, AgentSessionInput, HumanGateBody, HumanGateDto, HumanGateKind,
+            MAX_QUEUED_TURNS,
+        };
+        use spanbay_desktop::core::app::{
+            agent_attachment_put_bytes_impl, agent_queue_add_impl, agent_queue_remove_impl,
+            agent_session_create_impl,
+        };
+        use spanbay_desktop::core::model::hub::{HubDocument, HubDocumentSource, HubPart};
+        use spanbay_desktop::state::{ComposerChipMeta, provisional_run_summary};
+
+        cx.background_executor.allow_parking();
+        let data_dir = std::env::temp_dir().join(format!(
+            "spanbay-lost-input-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let rt = Arc::new(DesktopRuntime::open_at(&data_dir).expect("disk runtime"));
+        let settings = settings_get_impl(rt.state());
+        let created = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Lost Input Regression Chat".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session");
+
+        // Store a real attachment so queued-turn edit preserves non-text HubParts.
+        let att = agent_attachment_put_bytes_impl(
+            rt.state(),
+            "spec.txt",
+            "text/plain",
+            b"hello spec",
+            None,
+        )
+        .expect("put attachment");
+
+        // Seed 1 queued turn carrying a PDF/text attachment + History & Flow ContextRefs.
+        let seed_contexts = vec![
+            ContextRef::History {
+                workspace_id: "ws-1".into(),
+                history_id: "hist-999999".into(),
+            },
+            ContextRef::Flow {
+                workspace_id: "ws-1".into(),
+                flow_id: "flow-888888".into(),
+            },
+        ];
+        let seed_parts = vec![
+            HubPart::text("inspect flow"),
+            HubPart::Document {
+                document: HubDocument {
+                    media_type: att.media_type.clone(),
+                    name: Some(att.name.clone()),
+                    source: HubDocumentSource::AttachmentRef {
+                        attachment_id: att.id.clone(),
+                    },
+                },
+            },
+        ];
+        let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
+            rt.state(),
+            &created.id,
+            seed_parts,
+            Vec::new(),
+            &seed_contexts,
+        ));
+        // Fill the remaining queue slots so enqueueing another turn fails with queue-full.
+        for i in 1..MAX_QUEUED_TURNS {
+            let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
+                rt.state(),
+                &created.id,
+                vec![HubPart::text(format!("filler {i}"))],
+                Vec::new(),
+                &[],
+            ));
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                v.session.as_ref().is_some_and(|s| s.id == created.id)
+                    && !v.thread.queued_turns.is_empty()
+            }),
+            "session and seeded queue must load"
+        );
+
+        // 1. Editing queued turn #0 on cold cache preserves History+Flow ContextRefs AND its attachment.
+        let q0_id = visual.update(|window, cx| {
+            let q0 = view.read(cx).thread.queued_turns[0].clone();
+            view.update(cx, |v, cx| {
+                v.triggers.chip_meta_cache.clear();
+                v.begin_edit_queued_turn(q0.id.clone(), window, cx);
+            });
+            let (_, _, ctxs, _) = view.update(cx, |v, cx| v.extract_composer_payload(cx));
+            assert_eq!(
+                ctxs.len(),
+                2,
+                "cold-cache edit must rebuild both History and Flow chips"
+            );
+            q0.id
+        });
+        assert!(
+            wait_for(visual, &|cx| {
+                view.read(cx)
+                    .pending_attachments
+                    .iter()
+                    .any(|a| a.id == att.id)
+            }),
+            "queued turn edit must hydrate existing attachment chip"
+        );
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| v.save_edited_queued_turn(window, cx));
+        });
+        assert!(
+            wait_for(visual, &|cx| view.read(cx).editing_queue_id.is_none()),
+            "saving edited queued turn must succeed"
+        );
+        visual.update(|_, cx| {
+            let q0 = &view.read(cx).thread.queued_turns[0];
+            let has_doc = q0
+                .parts
+                .iter()
+                .any(|p| matches!(p, HubPart::Document { .. }));
+            assert!(
+                has_doc,
+                "saving edited queued turn must preserve existing attachment part"
+            );
+            let decoded: Vec<ContextRef> = q0
+                .contexts
+                .iter()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect();
+            assert_eq!(
+                decoded, seed_contexts,
+                "saving edited queued turn must be lossless"
+            );
+        });
+
+        // 2. Failed save-edit (item removed/already started running) restores draft + attachments.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.begin_edit_queued_turn(q0_id.clone(), window, cx)
+            });
+        });
+        assert!(wait_for(visual, &|cx| !view
+            .read(cx)
+            .pending_attachments
+            .is_empty()));
+        let _ = agent_queue_remove_impl(rt.state(), &created.id, &q0_id);
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.status_msg = None;
+                v.composer
+                    .update(cx, |c, cx| c.insert(" edited-text", window, cx));
+                v.save_edited_queued_turn(window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| view.read(cx).status_msg.is_some()),
+            "failed queue update must surface error and restore draft backup"
+        );
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(
+                view.read(cx)
+                    .composer
+                    .read(cx)
+                    .value()
+                    .contains("edited-text"),
+                "restored draft must retain user edits"
+            );
+            assert!(
+                !view.read(cx).pending_attachments.is_empty(),
+                "restored draft must retain attachments"
+            );
+        });
+
+        // 3. Re-fill queue to max and verify enqueue failure restores text, tokens, attachments, and diff comments.
+        let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
+            rt.state(),
+            &created.id,
+            vec![HubPart::text("refill")],
+            Vec::new(),
+            &[],
+        ));
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.editing_queue_id = None;
+                v.thread.active_run = Some(provisional_run_summary(
+                    "run-full-1".into(),
+                    created.id.clone(),
+                    AgentRunStatus::Running,
+                    None,
+                    None,
+                    1,
+                ));
+                let meta = ComposerChipMeta::File {
+                    path: "src/lib.rs".into(),
+                    line_start: None,
+                    line_end: None,
+                    bytes: Some(100),
+                };
+                let tok = InlineToken::new(meta.to_token_id(), meta.raw_text())
+                    .with_label(meta.base_label());
+                let content = crate::ui::InputContent::new("@src/lib.rs keep me")
+                    .with_token(0..11, tok)
+                    .expect("token");
+                v.composer
+                    .update(cx, |c, cx| c.set_value(content, window, cx));
+                v.pending_attachments = vec![att.clone()];
+                v.diff_comments = vec![DiffCommentChip {
+                    path: "src/lib.rs".into(),
+                    line: 12,
+                    comment: "do not lose".into(),
+                }];
+                v.status_msg = None;
+                v.send_message(window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| view.read(cx).status_msg.is_some()),
+            "queue-full enqueue failure must restore composer backup"
+        );
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let v = view.read(cx);
+            assert_eq!(v.composer.read(cx).value().as_str(), "@src/lib.rs keep me");
+            assert_eq!(v.composer.read(cx).tokens().len(), 1);
+            assert_eq!(v.pending_attachments.len(), 1);
+            assert_eq!(v.diff_comments.len(), 1);
+            assert_eq!(v.diff_comments[0].comment, "do not lose");
+        });
+
+        // 4. Open human gate: send_message routes to steer_active_run BEFORE draining diff_comments,
+        //    and when steer returns Ok(false) (no live run handle) diff_comments are restored intact.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.thread.open_gates = vec![(
+                    "run-gate-1".into(),
+                    HumanGateDto {
+                        id: "gate-1".into(),
+                        run_id: "run-gate-1".into(),
+                        call_id: "call-1".into(),
+                        kind: HumanGateKind::Plan,
+                        created_at_ms: 1_000,
+                        body: HumanGateBody::Plan {
+                            title: Some("Plan".into()),
+                            markdown: "step 1".into(),
+                            steps: 1,
+                            tasks: Vec::new(),
+                        },
+                    },
+                )];
+                v.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                v.pending_attachments.clear();
+                v.diff_comments = vec![DiffCommentChip {
+                    path: "src/main.rs".into(),
+                    line: 5,
+                    comment: "keep on gate steer".into(),
+                }];
+                v.send_message(window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, &|cx| !view.read(cx).diff_comments.is_empty()),
+            "gate-routed steer must receive and restore diff_comments on failure instead of losing them"
+        );
+        visual.update(|_, cx| {
+            assert_eq!(view.read(cx).diff_comments[0].comment, "keep on gate steer");
+        });
+        let _ = std::fs::remove_dir_all(&data_dir);
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_composer_ime_guards_selection_slash_button_tab_and_category_back(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::app::actions::bind_app_shortcuts;
+        use crate::ui::WindowExt as _;
+        use gpui_kit::EntityInputHandler as _;
+        use spanbay_desktop::core::agent::model::AgentSessionInput;
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::state::SpanBayObjectGroup;
+        use std::collections::BTreeMap;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let folder = std::env::temp_dir().join(format!(
+            "spanbay-composer-ime-reg-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("My Docs")).expect("create dir with space");
+        std::fs::write(folder.join("My Docs/notes.md"), "hello").expect("write notes.md");
+
+        let created = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("IME & Trigger Regression".into()),
+                workspace_dir: Some(folder.to_string_lossy().into_owned()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session");
+
+        let (host, rx) = GpuiHostWindow::pair();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_app_shortcuts(&BTreeMap::new(), cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+        });
+
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+        visual.run_until_parked();
+
+        let chat = visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.navigate(NavModule::Chat, cx);
+                s.open_utility(UtilityDialog::Diagnostics, window, cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            shell
+                .read(cx)
+                .modules
+                .chat
+                .clone()
+                .expect("mounted ChatView")
+        });
+
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        pred: &dyn Fn(&gpui_kit::App) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(std::time::Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| pred(cx)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(wait_for(visual, &|cx| {
+            chat.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == created.id)
+        }));
+
+        // 1. IME composition: Enter must NOT send, Escape cancels IME without closing outer sheet,
+        //    and clicking a popup row during composition is safely ignored.
+        visual.update(|window, cx| {
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.focus(window, cx);
+                    c.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+                });
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(chat.update(cx, |v, cx| v.is_composer_composing(window, cx)));
+        });
+        visual.simulate_keystrokes("enter");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                !chat.read(cx).submitting && chat.read(cx).pending_user_text.is_none(),
+                "Enter during IME composition must NOT send"
+            );
+            // Re-enter IME composition to test clicking a popup row and pressing Escape while composing.
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.focus(window, cx);
+                    c.replace_and_mark_text_in_range(None, "pinyin", None, window, cx);
+                });
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(
+                window.has_active_sheet(cx),
+                "sheet must still be open before escape"
+            );
+            assert!(
+                chat.update(cx, |v, cx| v.is_composer_composing(window, cx)),
+                "composer must be composing before escape"
+            );
+            // Clicking a popup row during IME composition must safely no-op without slicing mid-char.
+            chat.update(cx, |v, cx| v.apply_trigger_selection(0, false, window, cx));
+        });
+        visual.simulate_keystrokes("escape");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                !chat.update(cx, |v, cx| v.is_composer_composing(window, cx)),
+                "Escape during IME composition must reach textarea and unmark composition"
+            );
+            assert!(
+                window.has_active_sheet(cx),
+                "Escape during IME composition must NOT close AppShell sheet overlay"
+            );
+            // Close sheet before testing trigger UI.
+            window.close_sheet(cx);
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("", window, cx);
+                    c.focus(window, cx);
+                });
+            });
+            window.refresh();
+        });
+
+        // 2. `/ Skills` button repeated clicks must NOT insert `/ / /`; works before space;
+        //    Tab on `/` action must NOT execute it.
+        visual.update(|window, cx| {
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.set_value(" foo", window, cx);
+                    c.set_selected_range_with_direction(0..0, false, cx);
+                });
+                v.insert_slash_from_button(window, cx);
+                v.insert_slash_from_button(window, cx);
+            });
+            window.refresh();
+            let v = chat.read(cx);
+            assert!(v.triggers.is_open(), "/ button before space must open menu");
+            assert_eq!(
+                v.composer.read(cx).value().as_str(),
+                "/ foo",
+                "repeated / button clicks must not insert / / /"
+            );
+        });
+        // Tab on first `/` action (`New chat`) must NOT execute or close popup.
+        let before_sid = visual.update(|_, cx| chat.read(cx).thread.session_id.clone());
+        visual.simulate_keystrokes("tab");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert_eq!(chat.read(cx).thread.session_id, before_sid);
+            assert!(
+                chat.read(cx).triggers.is_open(),
+                "Tab on slash action must not execute or dismiss"
+            );
+        });
+        // Esc dismisses and must survive appending `)` and moving left by one.
+        visual.update(|window, cx| {
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("/plan", window, cx);
+                    c.set_selected_range_with_direction(5..5, false, cx);
+                    c.focus(window, cx);
+                });
+                v.sync_composer_trigger(true, window, cx);
+            });
+            window.refresh();
+            assert!(chat.read(cx).triggers.is_open());
+        });
+        visual.simulate_keystrokes("escape");
+        visual.simulate_input(")");
+        visual.simulate_keystrokes("left");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(
+                !chat.read(cx).triggers.is_open(),
+                "Esc dismissal must survive appending `)` and moving caret left"
+            );
+            // Select-all (`0..len`) must close popup and never re-open while selection is non-empty.
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("/plan", window, cx);
+                    let len = c.value().len();
+                    c.set_selected_range_with_direction(0..len, false, cx);
+                });
+                v.sync_composer_trigger(false, window, cx);
+            });
+            window.refresh();
+            assert!(
+                !chat.read(cx).triggers.is_open(),
+                "non-empty selection must never keep trigger popup open"
+            );
+        });
+
+        // 3. Dir with spaces (`My Docs/`) Tab drill-in keeps popup open; category Backspace exits.
+        visual.update(|window, cx| {
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("", window, cx);
+                    c.focus(window, cx);
+                });
+            });
+            window.refresh();
+        });
+        visual.simulate_keystrokes("@");
+        assert!(wait_for(visual, &|cx| {
+            let v = chat.read(cx);
+            v.triggers.is_open()
+                && !v.triggers.search_in_flight
+                && v.triggers.file_results.iter().any(|e| e.path == "My Docs")
+        }));
+        visual.simulate_keystrokes("tab");
+        assert!(
+            wait_for(visual, &|cx| {
+                let v = chat.read(cx);
+                v.triggers.is_open()
+                    && v.composer.read(cx).value().as_str() == "@My\\ Docs/"
+                    && v.triggers
+                        .file_results
+                        .iter()
+                        .any(|e| e.path == "My Docs/notes.md")
+            }),
+            "Tab on dir with spaces must insert escaped @My\\ Docs/ and stay open"
+        );
+
+        // Category drill-in + Backspace on empty sub-query returns to all categories.
+        visual.update(|window, cx| {
+            chat.update(cx, |v, cx| {
+                v.composer.update(cx, |c, cx| {
+                    c.set_value("@", window, cx);
+                    c.set_selected_range_with_direction(1..1, false, cx);
+                });
+                v.sync_composer_trigger(true, window, cx);
+                v.triggers.cat_filter = Some(SpanBayObjectGroup::Flows);
+                v.rebuild_trigger_candidates(false, cx);
+            });
+            window.refresh();
+            assert_eq!(
+                chat.read(cx).triggers.cat_filter,
+                Some(SpanBayObjectGroup::Flows)
+            );
+        });
+        visual.simulate_keystrokes("backspace");
+        visual.update(|window, cx| {
+            window.refresh();
+            assert_eq!(
+                chat.read(cx).triggers.cat_filter,
+                None,
+                "Backspace on empty category query must return to top-level @ list"
+            );
+            assert!(chat.read(cx).triggers.is_open());
+        });
+
+        let _ = std::fs::remove_dir_all(&folder);
         rt.shutdown_blocking();
     }
 }

@@ -9,7 +9,7 @@ pub const MIN_REDACTION_CHARS: usize = 8;
 
 /// How a pattern match is masked.
 #[derive(Clone, Copy)]
-enum Mask {
+pub(super) enum Mask {
     /// The whole match.
     Whole,
     /// Everything after capture group 1 (the key and its separator).
@@ -38,7 +38,7 @@ fn compound_key_pattern() -> String {
 /// R1: header names whose value is always removed, compared case-insensitively. The
 /// one list every sink uses (the text patterns below and the header-aware capture redaction);
 /// [`is_secret_header_name`] adds the custom `x-…-token` style names.
-pub const REDACT_HEADERS: [&str; 9] = [
+pub const REDACT_HEADERS: [&str; 10] = [
     "authorization",
     "proxy-authorization",
     "x-api-key",
@@ -46,6 +46,7 @@ pub const REDACT_HEADERS: [&str; 9] = [
     "api-key",
     "x-auth-token",
     "x-amz-security-token",
+    "private-token",
     "cookie",
     "set-cookie",
 ];
@@ -134,27 +135,37 @@ pub(super) const PATTERN_COUNT: usize = 8;
 /// headers (R1, also as JSON or query fields; the value runs to the end of the line, or is one
 /// quoted string), URL query parameters (R2), form keys, JSON keys (R3), `Bearer` values (R7),
 /// token shapes (R4 to R7). Applying it twice changes nothing.
-pub(super) static PATTERNS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(compile_patterns);
+pub(super) static PATTERNS: LazyLock<Vec<(Regex, Mask)>> = LazyLock::new(compile_patterns);
 
-pub(super) fn compile_patterns() -> Vec<(Regex, String)> {
+/// Whether `value` is a single `{{variable}}` / `{{secret:name}}` template placeholder.
+fn is_template_placeholder(value: &str) -> bool {
+    value
+        .strip_prefix("{{")
+        .and_then(|rest| rest.strip_suffix("}}"))
+        .is_some_and(|inner| !inner.is_empty() && !inner.contains('{') && !inner.contains('}'))
+}
+
+pub(super) fn compile_patterns() -> Vec<(Regex, Mask)> {
     let headers = REDACT_HEADERS.join("|");
     let query_keys = REDACT_QUERY_KEYS.join("|");
     let key = compound_key_pattern();
+    let hyphen_header =
+        format!(r"[a-z0-9][a-z0-9-]*-(?:{KEY_CORES})(?:[_.-]?(?:access[_.-]?key|key|id|value))?");
     [
         (PEM_PRIVATE_KEY.to_owned(), Mask::Whole),
         (
             format!(
-                r#"(?i)(["']?\b(?:{headers}|x-{key})\b["']?\s*[:=]\s*)(?:(")(?:[^"\\\r\n]|\\.)*"|(')(?:[^'\\\r\n]|\\.)*'|[^\s{{\[][^\r\n]*)"#
+                r#"(?i)(["']?\b(?:{headers}|{hyphen_header})\b["']?\s*[:=]\s*)(?:(")(?:[^"\\\r\n]|\\.)*"|(')(?:[^'\\\r\n]|\\.)*'|[^\s{{\[][^\r\n]*)"#
             ),
             Mask::KeepQuotes,
         ),
         (
-            format!(r#"(?i)([?&](?:{query_keys}|secret)=)[^&#\s"'<>]*"#),
+            format!(r#"(?im)((?:^|[?&])(?:{query_keys}|secret)=)[^&#\s"'<>]+"#),
             Mask::AfterKey,
         ),
         (
             format!(
-                r#"(?i)\b({key}=)(?:(")(?:[^"\\\r\n]|\\.)*"|(')(?:[^'\\\r\n]|\\.)*'|[^&#\s"'<>]*)"#
+                r#"(?i)\b({key}[ \t]*=[ \t]*)(?:(")(?:[^"\\\r\n]|\\.)*"|(')(?:[^'\\\r\n]|\\.)*'|[^&#\s"'<>]+)"#
             ),
             Mask::KeepQuotes,
         ),
@@ -174,37 +185,59 @@ pub(super) fn compile_patterns() -> Vec<(Regex, String)> {
         (token_shapes(), Mask::Whole),
     ]
     .into_iter()
-    .filter_map(|(pattern, mask)| {
-        let template = match mask {
-            Mask::Whole => REDACTED.to_owned(),
-            Mask::AfterKey => format!("${{1}}{REDACTED}"),
-            Mask::QuotedAfterKey => format!("${{1}}\"{REDACTED}\""),
-            Mask::KeepQuotes => format!("${{1}}${{2}}${{3}}{REDACTED}${{2}}${{3}}"),
-        };
-        Regex::new(&pattern).ok().map(|regex| (regex, template))
-    })
+    .filter_map(|(pattern, mask)| Regex::new(&pattern).ok().map(|regex| (regex, mask)))
     .collect()
 }
 
 /// Replaces every known secret value (plus its URL-encoded and JSON-escaped forms, for needles of
 /// at least [`MIN_REDACTION_CHARS`] characters), then masks the rest of the corpus: credential
-/// headers and fields (`Authorization`, `x-api-key`, `Cookie`, `X-Auth-Token`, …), URL query
-/// parameters, form and JSON credential keys, `Bearer` values and well-known token shapes
-/// (provider keys, GitHub/Slack/AWS tokens, `pd_…`/`pdk_…` gateway tokens, JWTs), with
-/// [`REDACTED`]. Finally every URL path segment that is a run of at least
-/// [`MIN_OPAQUE_SEGMENT_CHARS`] characters of `[A-Za-z0-9_-]` (an embedded key or account id,
-/// as in `https://host/v1/<token>/balance`) becomes [`ELIDED`].
+/// headers and fields (`Authorization`, `x-api-key`, `Cookie`, `X-Auth-Token`, `Private-Token`,
+/// …), URL query and form parameters, key=value and JSON credential keys, `Bearer` values and
+/// well-known token shapes (provider keys, GitHub/Slack/AWS tokens, `pd_…`/`pdk_…` gateway tokens,
+/// JWTs), with [`REDACTED`]. Finally every URL's embedded userinfo password is masked and every
+/// opaque URL path segment of at least [`MIN_OPAQUE_SEGMENT_CHARS`] characters becomes [`ELIDED`].
 #[must_use]
 pub fn redact_secrets(text: &str, needles: &[String]) -> String {
     let mut out = redact_known_values(text, needles).into_owned();
-    for (pattern, template) in PATTERNS.iter() {
-        if let Cow::Owned(masked) = pattern.replace_all(&out, template.as_str()) {
+    for (pattern, mask) in PATTERNS.iter() {
+        let replaced = match mask {
+            Mask::Whole => pattern.replace_all(&out, REDACTED),
+            Mask::AfterKey => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+                let full = &caps[0];
+                let prefix = &caps[1];
+                let value = &full[prefix.len()..];
+                if is_template_placeholder(value) {
+                    full.to_owned()
+                } else {
+                    format!("{prefix}{REDACTED}")
+                }
+            }),
+            Mask::QuotedAfterKey => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+                format!("{}\"{REDACTED}\"", &caps[1])
+            }),
+            Mask::KeepQuotes => pattern.replace_all(&out, |caps: &regex::Captures<'_>| {
+                let full = &caps[0];
+                let prefix = &caps[1];
+                let quote = caps
+                    .get(2)
+                    .or_else(|| caps.get(3))
+                    .map_or("", |m| m.as_str());
+                if quote.is_empty() {
+                    let value = &full[prefix.len()..];
+                    if is_template_placeholder(value) || value.trim() == "<redacted>" {
+                        return full.to_owned();
+                    }
+                }
+                format!("{prefix}{quote}{REDACTED}{quote}")
+            }),
+        };
+        if let Cow::Owned(masked) = replaced {
             out = masked;
         }
     }
     if let Some(urls) = URL_PATTERN.as_ref()
         && let Cow::Owned(masked) = urls.replace_all(&out, |found: &regex::Captures<'_>| {
-            mask_path_segments(&found[0])
+            mask_url_secrets(&found[0])
         })
     {
         out = masked;
@@ -283,27 +316,56 @@ pub const MIN_OPAQUE_SEGMENT_CHARS: usize = 24;
 static URL_PATTERN: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>()\[\]{},;]+"#).ok());
 
-/// `url` with each opaque path segment elided (see [`redact_url_path`]); the scheme, authority,
-/// query and fragment are kept.
-fn mask_path_segments(url: &str) -> String {
+/// `url` with any embedded authority password masked to [`REDACTED`] and each opaque path segment
+/// elided (see [`redact_url_path`]); scheme, host, query and fragment are kept.
+fn mask_url_secrets(url: &str) -> String {
     let Some(scheme_end) = url.find("://") else {
         return url.to_owned();
     };
     let authority_start = scheme_end + 3;
-    let Some(path_offset) = url[authority_start..].find(['/', '?', '#']) else {
-        return url.to_owned();
+    let authority_end = url[authority_start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |offset| authority_start + offset);
+    let authority = &url[authority_start..authority_end];
+    let masked_authority = if let Some(at) = authority.rfind('@')
+        && let Some(colon) = authority[..at].find(':')
+    {
+        let pass = &authority[colon + 1..at];
+        if !pass.is_empty()
+            && pass != REDACTED
+            && pass != crate::proxy_url::MASK
+            && !is_template_placeholder(pass)
+        {
+            Cow::Owned(format!(
+                "{}:{REDACTED}{}",
+                &authority[..colon],
+                &authority[at..]
+            ))
+        } else {
+            Cow::Borrowed(authority)
+        }
+    } else {
+        Cow::Borrowed(authority)
     };
-    let path_start = authority_start + path_offset;
-    if !url[path_start..].starts_with('/') {
+
+    let tail = &url[authority_end..];
+    if !tail.starts_with('/') {
+        return match masked_authority {
+            Cow::Borrowed(_) => url.to_owned(),
+            Cow::Owned(auth) => format!("{}{auth}{tail}", &url[..authority_start]),
+        };
+    }
+    let path_end = tail.find(['?', '#']).unwrap_or(tail.len());
+    let path = &tail[..path_end];
+    let redacted_path = redact_url_path(path);
+    if matches!(masked_authority, Cow::Borrowed(_)) && redacted_path == path {
         return url.to_owned();
     }
-    let path_end = url[path_start..]
-        .find(['?', '#'])
-        .map_or(url.len(), |end| path_start + end);
     let mut out = String::with_capacity(url.len());
-    out.push_str(&url[..path_start]);
-    out.push_str(&redact_url_path(&url[path_start..path_end]));
-    out.push_str(&url[path_end..]);
+    out.push_str(&url[..authority_start]);
+    out.push_str(&masked_authority);
+    out.push_str(&redacted_path);
+    out.push_str(&tail[path_end..]);
     out
 }
 
@@ -400,6 +462,11 @@ fn key_is_in(key: &str, keys: &[&str]) -> bool {
 /// Whether `key` names a credential: one of [`JSON_CREDENTIAL_KEYS`], or an identifier that ends
 /// in a credential word, optionally followed by one of [`KEY_ENDINGS`] (`DB_PASSWORD`,
 /// `id_token`, `secretAccessKey`, `x-relay-token`). `max_tokens` and `token_type` are not.
+#[must_use]
+pub fn is_credential_key_name(key: &str) -> bool {
+    key_is_credential(key)
+}
+
 pub(super) fn key_is_credential(key: &str) -> bool {
     if key_is_in(key, &JSON_CREDENTIAL_KEYS) {
         return true;

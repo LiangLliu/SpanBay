@@ -40,15 +40,17 @@ use std::sync::Arc;
 
 use crate::agent::tools::ToolRegistry;
 
-pub use common::{all_secrets, workspace_secrets};
+pub use common::{all_secrets, vault_redaction_needles, workspace_secrets};
 pub use create::CreateRequestTool;
 pub use environments::ListEnvironmentsTool;
 pub use gateway::QueryGatewayLogTool;
 pub use get_request::GetRequestTool;
 pub use list::ListRequestsTool;
 pub use probe::RunProbeTool;
-pub(crate) use redact::is_credential_row;
-pub use redact::{NamedSecret, is_credential_header, redact_for_model};
+pub use redact::{
+    NamedSecret, is_credential_header, redact_for_model, redact_for_model_with_needles,
+};
+pub(crate) use redact::{is_credential_row, row_value_shown, template_only};
 pub use send::SendRequestTool;
 pub use trace::GetTraceTool;
 

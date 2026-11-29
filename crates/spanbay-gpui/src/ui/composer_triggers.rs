@@ -37,6 +37,10 @@ pub fn textarea_is_composing(
     state.update(cx, |s, cx| s.marked_text_range(window, cx).is_some())
 }
 
+/// Returns `true` when the textarea has a non-empty text selection (e.g. `Cmd+A` or drag-select).
+pub fn textarea_has_selection(state: &Entity<TextareaState>, cx: &App) -> bool {
+    !state.read(cx).selected_range().is_empty()
+}
 /// Replaces a UTF-8 byte range in `TextareaState` with `replacement`, preserving undo history
 /// and existing inline tokens outside `range`.
 pub fn textarea_replace_utf8_range(
@@ -326,6 +330,101 @@ pub fn trigger_folder_crumb_bar(crumb: SharedString, hint: SharedString, cx: &Ap
                 .text_color(to_hsla(p.faint))
                 .child(hint),
         )
+}
+
+/// Category drill-in header strip with clickable back action and Backspace hint.
+#[must_use]
+pub fn trigger_category_crumb_bar(
+    back_label: SharedString,
+    category_label: SharedString,
+    hint: SharedString,
+    on_back: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let p = palette(cx);
+    let hover_bg = to_hsla(p.hover.composite_over(p.pane));
+    h_row()
+        .w_full()
+        .flex_shrink_0()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .bg(to_hsla(p.pane))
+        .border_b_1()
+        .border_color(to_hsla(p.line.composite_over(p.pane)))
+        .child(
+            h_row()
+                .gap(px(6.0))
+                .min_w_0()
+                .child(
+                    div()
+                        .id("chat-trigger-cat-back")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(to_hsla(p.accent_ink))
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_mouse_down(gpui_kit::MouseButton::Left, on_back)
+                        .child(icon_xs(UiIcon::ArrowLeft))
+                        .child(back_label),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(to_hsla(p.ink))
+                        .truncate()
+                        .child(category_label),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(11.0))
+                .text_color(to_hsla(p.faint))
+                .child(hint),
+        )
+}
+
+/// Compact mention chip rendered inside a sent user message bubble for `<context>` attachments.
+#[must_use]
+pub fn user_message_context_chip(glyph: UiIcon, label: SharedString, cx: &App) -> AnyElement {
+    let p = palette(cx);
+    h_row()
+        .gap(px(4.0))
+        .max_w(px(320.0))
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded(px(5.0))
+        .bg(to_hsla(p.pane))
+        .border_1()
+        .border_color(to_hsla(p.line_strong.composite_over(p.pane)))
+        .text_size(px(11.0))
+        .font_family(mono_font_family(cx))
+        .text_color(to_hsla(p.ink_2))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(to_hsla(p.muted))
+                .child(icon_xs(glyph)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(label),
+        )
+        .into_any_element()
 }
 
 /// Subtle top banner shown inside `@` when no workspace directory is bound.
@@ -694,6 +793,7 @@ pub fn chip_tooltip_overlay(
     let p = palette(cx);
     let mut box_el = v_col()
         .max_w(px(440.0))
+        .overflow_hidden()
         .px(px(10.0))
         .py(px(6.0))
         .gap(px(2.0))
@@ -704,6 +804,10 @@ pub fn chip_tooltip_overlay(
         .shadow_md()
         .child(
             div()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .font_family(mono_font_family(cx))
@@ -717,7 +821,16 @@ pub fn chip_tooltip_overlay(
             Some(false) => to_hsla(p.ok),
             None => to_hsla(p.muted),
         };
-        box_el = box_el.child(div().text_size(px(11.0)).text_color(color).child(meta));
+        box_el = box_el.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(px(11.0))
+                .text_color(color)
+                .child(meta),
+        );
     }
 
     let pos = point(chip_bounds.origin.x, chip_bounds.origin.y - px(8.0));

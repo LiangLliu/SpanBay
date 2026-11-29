@@ -15,7 +15,7 @@ window.PD = window.PD || {};
       group: "通用", title: "通用", changed: 0,
       html: () => [
         sec("语言", row("界面语言", "即时切换界面文案与排版规则。", seg(["简体中文", "English"], 0))),
-        sec("启动", row("启动时恢复会话", "重新打开上次退出时的工作区与请求标签页。", sw(true))),
+        sec("启动", row("启动时恢复对话", "重新打开上次退出时的工作区与请求标签页。", sw(true))),
         sec("后台信号", [
           row("窗口不在前台时发送系统通知", "用于等待审批、提问、计划或耗时超过 30 秒的运行。", seg(["关闭", "仅需要你时", "含长运行完成"], 1)),
           row("Dock 图标弹跳提醒", "待审批数量始终显示在 Dock 角标上。", sw(true)),
@@ -31,7 +31,7 @@ window.PD = window.PD || {};
           <button class="btn btn-sm" data-modal="restore-page">全部恢复</button>
         </div>
         <div id="shortcuts-rows">${sec("全局", [
-          row("打开命令面板", "搜索请求、服务商、设置与全部命令。", `<span class="kbd">⌘K</span>`),
+          row("打开搜索或跳转", "搜索请求、服务商、设置与全部命令。", `<span class="kbd">⌘K</span>`),
           row("折叠或展开侧栏", "切换 220 px 完整侧栏与 54 px 图标窄轨。", `<span class="kbd">⌘B</span>`),
           row("打开设置", "快速进入设置或返回原模块。", `<span class="kbd">⌘,</span>`),
           row("切换底部控制台", "展开或收起请求工作台底部的执行日志控制台。", `<span class="kbd">⌘J</span>`),
@@ -56,8 +56,8 @@ window.PD = window.PD || {};
           row("编辑语法高亮上限", "超过该体积暂停语法高亮以保证输入流畅。", num("512", "KB")),
         ].join("")),
         sec("响应与大体积正文", [
-          row("查看高亮上限", "响应正文超过该体积切换为纯文本虚拟视图。", num("2", "MB")),
-          row("响应正文最大缓存", "单次响应落盘缓存的最大字节数。", num("64", "MB")),
+          row("查看高亮上限", "响应体超过该体积切换为纯文本虚拟视图。", num("2", "MB")),
+          row("响应体最大缓存", "单次响应落盘缓存的最大字节数。", num("64", "MB")),
           row("内联阈值 / 预览字节", "大于内联阈值的正文按句柄流式预览，不整体塞入界面状态。", num("256", "KB")),
         ].join("")),
       ].join(""),
@@ -81,7 +81,7 @@ window.PD = window.PD || {};
           row("默认响应延迟", "新建路由时的默认模拟耗时。", num("0", "ms"), "新建时取值"),
           row("默认开启 CORS", "为本地前端联调自动附加跨域响应头。", sw(true), "新建时取值"),
         ].join("")),
-        sec("流量日志", row("每个服务保留的命中条数", "同时作用于正在运行的 Mock 服务内存环形日志。", num("500", "条"))),
+        sec("流量", row("每个服务保留的命中条数", "同时作用于正在运行的 Mock 服务内存环形流量。", num("500", "条"))),
       ].join(""),
     },
     data: {
@@ -96,8 +96,8 @@ window.PD = window.PD || {};
           row("对话回收站保留", "删除的对话在彻底清除前保留的天数。", `<button class="select-pill" data-toast="回收站保留：14 天">14 天 ▾</button>`),
         ].join("")),
         sec("同步文件夹", [
-          row("本地文件夹同步目录", "将集合、环境、Mock 与流程导出为可读 JSON 以便 Git 协作（不含秘密值）。", `<button class="btn btn-sm" data-toast="已打开目录选择器（仅导出非秘密定义）">选择同步目录…</button>`, "仅这台电脑"),
-          row("变更时自动导出", "保存工作区定义后自动写入同步目录。", sw(false)),
+          row("本地文件夹同步目录", "将集合、环境、Mock 与流程导出为可读 JSON 以便 Git 协作（不含机密值）。", `<button class="btn btn-sm" data-toast="已打开目录选择器（仅导出非机密定义）">选择同步目录…</button>`, "仅这台电脑"),
+          row("更改时自动导出", "保存工作区定义后自动写入同步目录。", sw(false)),
         ].join("")),
       ].join(""),
     },
@@ -108,7 +108,7 @@ window.PD = window.PD || {};
           row("默认模型", "新建对话时自动选中的主模型或网关别名。", `<button class="select-pill mono" data-popover="chat-model">deepseek-v4-pro ▾</button>`),
           row("主备用链", "主模型失败或超时后的自动回退顺序。", `<span class="tag mono">kimi-k2.6</span> <span class="text-faint">→</span> <span class="tag mono">claude-sonnet-5-5</span>`),
           row("默认思考力度", "支持推理强度的模型按此默认档位运行。", seg(["自动", "低", "中", "高"], 0)),
-          row("默认项目目录", "新对话自动绑定的工作目录。", `<button class="btn btn-sm" data-toast="已打开默认项目目录选择器">~/me/SpanBay</button>`, "仅这台电脑"),
+          row("默认项目文件夹", "新对话自动绑定的项目文件夹。", `<button class="btn btn-sm" data-toast="已打开默认项目文件夹选择器">~/me/SpanBay</button>`, "仅这台电脑"),
           row("自动命名对话", "首轮对话结束后自动生成简短标题。", sw(true)),
         ].join("")),
         sec("上下文窗口", [
@@ -125,20 +125,20 @@ window.PD = window.PD || {};
     },
     "ai/personalization": {
       group: "智能体", title: "个性化", changed: 0,
-      html: () => sec("我的说明（全局指令）", `
+      html: () => sec("我的说明", `
         <p class="set-row-desc">所有对话共用的一段固定偏好说明（上限 4,000 字符），会作为用户偏好附加在系统提示之后。</p>
         <textarea class="code-box w-full" style="height:140px;resize:vertical;outline:none">回答优先使用简洁中文；涉及接口排错时先给出根因定位，再给出最小复现步骤与修改建议。</textarea>
-        <div class="row-between fs-2xs text-muted"><span>46 / 4000 字符</span><button class="btn btn-sm" data-toast="已保存全局个性化指令">立即保存</button></div>`, false, true),
+        <div class="row-between fs-2xs text-muted"><span>46 / 4000 字符</span><button class="btn btn-sm" data-toast="已保存我的说明">立即保存</button></div>`, false, true),
     },
     "ai/memory": {
       group: "智能体", title: "项目指令与信任", changed: 0,
-      html: () => sec("已信任的项目目录", `
-        <p class="set-row-desc">SpanBay 仅从已明确信任的目录读取项目指令（AGENTS.md / CLAUDE.md）与项目内技能，不做静默跨项目记忆。</p>
+      html: () => sec("已信任的文件夹", `
+        <p class="set-row-desc">SpanBay 仅从已明确信任的文件夹读取项目指令（AGENTS.md / CLAUDE.md）与项目内技能，不做静默跨项目记忆。</p>
         <table class="kv-table">
           <thead><tr><th>目录路径</th><th>读取内容</th><th>授权时间</th><th style="width:92px">操作</th></tr></thead>
           <tbody>
-            <tr><td class="mono">~/me/SpanBay</td><td><span class="tag">AGENTS.md</span> <span class="tag">2 项技能</span></td><td class="text-muted">今天 09:10</td><td><button class="btn btn-sm btn-danger" data-toast="已撤销 ~/me/SpanBay 的信任授权" data-toast-tone="warn">撤销信任</button></td></tr>
-            <tr><td class="mono">~/work/billing-api</td><td><span class="tag">AGENTS.md</span></td><td class="text-muted">3 天前</td><td><button class="btn btn-sm btn-danger" data-toast="已撤销 ~/work/billing-api 的信任授权" data-toast-tone="warn">撤销信任</button></td></tr>
+            <tr><td class="mono">~/me/SpanBay</td><td><span class="tag">AGENTS.md</span> <span class="tag">2 项技能</span></td><td class="text-muted">今天 09:10</td><td><button class="btn btn-sm btn-danger" data-toast="已取消 ~/me/SpanBay 的信任授权" data-toast-tone="warn">取消信任</button></td></tr>
+            <tr><td class="mono">~/work/billing-api</td><td><span class="tag">AGENTS.md</span></td><td class="text-muted">3 天前</td><td><button class="btn btn-sm btn-danger" data-toast="已取消 ~/work/billing-api 的信任授权" data-toast-tone="warn">取消信任</button></td></tr>
           </tbody>
         </table>`, false, true),
     },
@@ -148,7 +148,7 @@ window.PD = window.PD || {};
         sec("并发与内置类型", [
           row("单次运行最大子智能体数", "限制主智能体一次可派生的并发子任务数量。", num("4", "个")),
           row("Explore（只读探索）", "仅具备搜索、读文件等只读工具，无网络写入权限。", `<button class="select-pill mono" data-popover="chat-model">deepseek-v4-flash ▾</button>`),
-          row("General（通用执行）", "继承主会话权限评估顺序与沙箱约束。", `<button class="select-pill mono" data-popover="chat-model">跟随主模型 ▾</button>`),
+          row("General（通用执行）", "继承主对话权限评估顺序与沙箱约束。", `<button class="select-pill mono" data-popover="chat-model">跟随主模型 ▾</button>`),
         ].join("")),
       ].join(""),
     },
@@ -159,8 +159,8 @@ window.PD = window.PD || {};
           <table class="kv-table">
             <thead><tr><th>工具</th><th>用途说明</th><th style="width:150px">默认策略</th></tr></thead>
             <tbody>
-              <tr><td class="mono">read_file / grep</td><td>读取与搜索工作区文件</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 总是允许 / 总是询问 / 禁止">跟随模式 ▾</button></td></tr>
-              <tr><td class="mono">edit_file / write_file</td><td>修改或新建本地文件（编辑前自动快照）</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 总是允许 / 总是询问 / 禁止">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">read_file / grep</td><td>读取与搜索项目文件夹文件</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 总是允许 / 总是询问 / 阻止">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">edit_file / write_file</td><td>修改或新建本地文件（编辑前自动快照）</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 总是允许 / 总是询问 / 阻止">跟随模式 ▾</button></td></tr>
               <tr><td class="mono">shell</td><td>在 OS 沙箱内执行终端命令</td><td><button class="select-pill" data-toast="shell 默认策略：总是询问">总是询问 ▾</button></td></tr>
               <tr><td class="mono">send_request</td><td>执行工作区 HTTP 请求（受生产环境确认约束）</td><td><button class="select-pill" data-toast="send_request 默认策略：跟随模式">跟随模式 ▾</button></td></tr>
             </tbody>

@@ -8,8 +8,9 @@ use crate::llm::hub::HubPart;
 
 use crate::agent::registry::SteerMessage;
 
+use super::context_payload::MAX_CONTEXTS_PER_MESSAGE;
 use super::host::blocking;
-use super::run::{dispatch_next, queue_changed, queued_parts, requeue_front};
+use super::run::{dispatch_next, queue_changed, queued_context_parts, requeue_front};
 use super::sessions::{load_session, validate_user_parts_with_contexts};
 use crate::app::{AppState, command_error};
 
@@ -36,6 +37,12 @@ fn add_queue(
     session_id: &str,
     content: &QueuedContent,
 ) -> Result<Vec<QueuedTurn>, AppError> {
+    if content.contexts.len() > MAX_CONTEXTS_PER_MESSAGE {
+        return Err(AppError::validation(format!(
+            "A message can attach at most {MAX_CONTEXTS_PER_MESSAGE} context items (got {}).",
+            content.contexts.len()
+        )));
+    }
     validate_user_parts_with_contexts(&content.parts, !content.contexts.is_empty())?;
     load_session(state, session_id)?;
     let store = state.store();
@@ -53,6 +60,12 @@ fn update_queue(
     queue_id: &str,
     content: &QueuedContent,
 ) -> Result<Vec<QueuedTurn>, AppError> {
+    if content.contexts.len() > MAX_CONTEXTS_PER_MESSAGE {
+        return Err(AppError::validation(format!(
+            "A message can attach at most {MAX_CONTEXTS_PER_MESSAGE} context items (got {}).",
+            content.contexts.len()
+        )));
+    }
     validate_user_parts_with_contexts(&content.parts, !content.contexts.is_empty())?;
     load_session(state, session_id)?;
     let store = state.store();
@@ -217,13 +230,16 @@ pub async fn agent_queue_steer_impl(
             contexts: turn.contexts,
         };
         // Mentions are read before the message leaves the queue, so a failure keeps it there.
-        let parts = queued_parts(state, &id, &content)?;
+        let (context_parts, context_meta) = queued_context_parts(state, &id, &content)?;
         let removed = state
             .store()
             .take_queued_turn(&id, &queued)
             .map_err(command_error)?;
         Ok::<_, AppError>(removed.map(|_| SteerMessage {
-            parts,
+            parts: content.parts,
+            context_parts,
+            context_meta,
+            contexts: content.contexts,
             skills: content.skills,
         }))
     })
@@ -231,22 +247,22 @@ pub async fn agent_queue_steer_impl(
     let Some(message) = taken else {
         return Ok(false);
     };
-    run.push_steer(message);
-    queue_changed(state, session_id);
-    if run.status().is_active() {
-        return Ok(true);
+    match run.try_push_steer(message) {
+        Ok(()) => {
+            queue_changed(state, session_id);
+            Ok(true)
+        }
+        Err(steer) => {
+            // The run ended before the steer could be accepted: restore the ORIGINAL user parts
+            // and `ContextRef`s at the front of the queue (never the expanded `<context>` XML).
+            let content = QueuedContent {
+                parts: steer.parts,
+                skills: steer.skills,
+                contexts: steer.contexts,
+            };
+            requeue_front(state, session_id, content).await;
+            queue_changed(state, session_id);
+            Ok(false)
+        }
     }
-    // The run ended between the check and the push: whatever its finish did not take is put back.
-    let late = run.take_steer();
-    for steer in late.into_iter().rev() {
-        let content = QueuedContent {
-            parts: steer.parts,
-            skills: steer.skills,
-            // `parts` already carry the resolved mentions; re-reading them would add them twice.
-            contexts: Vec::new(),
-        };
-        requeue_front(state, session_id, content).await;
-    }
-    queue_changed(state, session_id);
-    Ok(false)
 }

@@ -24,7 +24,7 @@ use crate::agent::gate::{GateAnswer, GateKind};
 use crate::agent::model::{
     AgentEnvelope, AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult,
     AgentRunStatus, AgentRunSummary, AgentSession, AgentStopReason, AgentTarget, FileChange,
-    FileChangeStatus, QueuedContent, QueuedTurn,
+    FileChangeStatus, MessageContextRef, QueuedContent, QueuedTurn,
 };
 use crate::agent::registry::{ActiveRun, CostDecision, SteerMessage};
 use crate::agent::runner::{CompactionPolicy, CostCap, RunHost, RunInput, run_agent};
@@ -142,6 +142,7 @@ enum Turn {
     New {
         parts: Vec<HubPart>,
         skills: Vec<String>,
+        contexts: Vec<MessageContextRef>,
     },
     /// A message `prepare_edit` or `prepare_retry` already stored.
     Stored(Box<AgentMessage>),
@@ -233,7 +234,11 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
         let settings = state.settings();
         let mut title = None;
         let user = match turn {
-            Turn::New { parts, skills } => {
+            Turn::New {
+                parts,
+                skills,
+                contexts,
+            } => {
                 let parts = background_exit_notes(state, session_id)
                     .into_iter()
                     .chain(parts)
@@ -264,6 +269,7 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                 let mut message =
                     new_message(session_id, Some(&run.run_id), AgentRole::User, parts);
                 message.meta.skills = skills;
+                message.meta.contexts = contexts;
                 store_user_message(state, &message)?
             }
             Turn::Stored(message) => *message,
@@ -357,14 +363,19 @@ pub async fn agent_run_start_impl(
         contexts,
         context_use,
     } = input;
-    let parts = {
+    let (parts, context_meta) = {
         let (state, text, id) = (state.clone(), text, session_id.clone());
         blocking(&state.clone(), move |_| {
-            let workspace_dir = if contexts.is_empty() {
+            let session = if contexts.is_empty() {
                 None
             } else {
-                load_session(&state, &id)?.workspace_dir
+                Some(load_session(&state, &id)?)
             };
+            let workspace_dir = session.as_ref().and_then(|s| s.workspace_dir.as_deref());
+            let bound_workspace_id = session
+                .as_ref()
+                .and_then(|s| s.spanbay_workspace_id.as_deref())
+                .or(workspace_id.as_deref());
             // A message may be nothing but the objects it hands over ("Ask agent").
             let mut parts =
                 if contexts.is_empty() || !text.trim().is_empty() || !attachment_ids.is_empty() {
@@ -372,25 +383,36 @@ pub async fn agent_run_start_impl(
                 } else {
                     Vec::new()
                 };
-            parts.extend(super::context_payload::context_parts(
+            let (ctx_parts, ctx_meta) = super::context_payload::context_parts(
                 &state,
-                workspace_dir.as_deref(),
+                workspace_dir,
+                bound_workspace_id,
                 &contexts,
                 context_use,
-            )?);
+            )?;
+            parts.extend(ctx_parts);
             bind_workspace(
                 &state,
                 &id,
                 workspace_id.as_deref(),
                 environment_id.as_deref(),
             )?;
-            Ok::<_, AppError>(parts)
+            Ok::<_, AppError>((parts, ctx_meta))
         })
         .await??
     };
     // The user is in this chat: what it finished earlier is no longer news.
     super::board::session_seen(state, &session_id).await;
-    launch(state, &session_id, Turn::New { parts, skills }).await
+    launch(
+        state,
+        &session_id,
+        Turn::New {
+            parts,
+            skills,
+            contexts: context_meta,
+        },
+    )
+    .await
 }
 
 /// Binds the chat to the SpanBay workspace and environment that are active now when it has none
@@ -645,8 +667,7 @@ pub fn agent_run_steer_impl(
     skills: Vec<String>,
     contexts: &[ContextRef],
 ) -> Result<bool, AppError> {
-    let mut parts = if contexts.is_empty() || !text.trim().is_empty() || !attachment_ids.is_empty()
-    {
+    let parts = if contexts.is_empty() || !text.trim().is_empty() || !attachment_ids.is_empty() {
         user_parts(state, text, attachment_ids)?
     } else {
         Vec::new()
@@ -659,18 +680,36 @@ pub fn agent_run_steer_impl(
     else {
         return Ok(false);
     };
-    let workspace_dir = if contexts.is_empty() {
-        None
+    let (context_parts, context_meta) = if contexts.is_empty() {
+        (Vec::new(), Vec::new())
     } else {
-        load_session(state, &run.session_id)?.workspace_dir
+        let session = load_session(state, &run.session_id)?;
+        super::context_payload::context_parts(
+            state,
+            session.workspace_dir.as_deref(),
+            session.spanbay_workspace_id.as_deref(),
+            contexts,
+            ContextUse::Mention,
+        )?
     };
-    parts.extend(super::context_payload::context_parts(
-        state,
-        workspace_dir.as_deref(),
-        contexts,
-        ContextUse::Mention,
-    )?);
-    run.push_steer(SteerMessage { parts, skills });
+    let raw_contexts: Vec<serde_json::Value> = contexts
+        .iter()
+        .filter_map(|ctx| serde_json::to_value(ctx).ok())
+        .collect();
+    // Atomic check-and-push: if the run ended while contexts were read, refuse cleanly so the
+    // caller keeps the draft instead of silently dropping it into a finished run.
+    if run
+        .try_push_steer(SteerMessage {
+            parts,
+            context_parts,
+            context_meta,
+            contexts: raw_contexts,
+            skills,
+        })
+        .is_err()
+    {
+        return Ok(false);
+    }
     // A sub-agent waiting for an approval ends with the steer: it is stopped and the parent's
     // `task` call ends superseded, so the parent reads the new message.
     for child in state.agent.runs.active_runs() {
@@ -779,13 +818,27 @@ pub(super) fn dispatch_next(state: &AppState, session_id: &str) -> BoxFuture<'st
             contexts: turn.contexts,
         };
         let (owner, sid, queued) = (state.clone(), session_id.clone(), content.clone());
-        let parts = blocking(&state, move |_| queued_parts(&owner, &sid, &queued))
-            .await
-            .and_then(|parts| parts);
-        let started = match parts {
-            Ok(parts) => {
+        let resolved = blocking(&state, move |_| {
+            let (ctx_parts, ctx_meta) = queued_context_parts(&owner, &sid, &queued)?;
+            let mut parts = queued.parts;
+            parts.extend(ctx_parts);
+            Ok::<_, AppError>((parts, ctx_meta))
+        })
+        .await
+        .and_then(|res| res);
+        let started = match resolved {
+            Ok((parts, contexts)) => {
                 let skills = content.skills.clone();
-                launch(&state, &session_id, Turn::New { parts, skills }).await
+                launch(
+                    &state,
+                    &session_id,
+                    Turn::New {
+                        parts,
+                        skills,
+                        contexts,
+                    },
+                )
+                .await
             }
             Err(error) => Err(error),
         };
@@ -795,29 +848,41 @@ pub(super) fn dispatch_next(state: &AppState, session_id: &str) -> BoxFuture<'st
     })
 }
 
-/// The parts a queued message is sent with: its own, then the objects it mentions, read now.
-pub(super) fn queued_parts(
+/// Expands the `ContextRef`s of a queued message against the session's bound workspace/folder,
+/// returning the `<context>` parts and their structural metadata (separate from `content.parts`).
+pub(super) fn queued_context_parts(
     state: &AppState,
     session_id: &str,
     content: &QueuedContent,
-) -> Result<Vec<HubPart>, AppError> {
+) -> Result<(Vec<HubPart>, Vec<MessageContextRef>), AppError> {
+    if content.contexts.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let contexts: Vec<ContextRef> = content
         .contexts
         .iter()
         .filter_map(|value| serde_json::from_value(value.clone()).ok())
         .collect();
-    let workspace_dir = if contexts.is_empty() {
-        None
-    } else {
-        load_session(state, session_id)?.workspace_dir
-    };
-    let mut parts = content.parts.clone();
-    parts.extend(super::context_payload::context_parts(
+    let session = load_session(state, session_id)?;
+    super::context_payload::context_parts(
         state,
-        workspace_dir.as_deref(),
+        session.workspace_dir.as_deref(),
+        session.spanbay_workspace_id.as_deref(),
         &contexts,
         ContextUse::Mention,
-    )?);
+    )
+}
+
+/// The parts a queued message is sent with: its own, then the objects it mentions, read now.
+#[cfg(test)]
+pub(super) fn queued_parts(
+    state: &AppState,
+    session_id: &str,
+    content: &QueuedContent,
+) -> Result<Vec<HubPart>, AppError> {
+    let (ctx_parts, _) = queued_context_parts(state, session_id, content)?;
+    let mut parts = content.parts.clone();
+    parts.extend(ctx_parts);
     Ok(parts)
 }
 
@@ -1055,15 +1120,17 @@ pub(super) async fn finish(
     .await;
 
     let main = run.kind == AgentRunKind::Main;
+    // Atomically close the steer queue and drain unconsumed steers so no concurrent `try_push_steer`
+    // can land after finish. Re-queue the ORIGINAL user parts + `ContextRef`s, never expanded XML.
+    let unconsumed = run.close_and_take_steer();
     if main {
-        // Steers the run ended before taking wait at the front of the queue.
-        for steer in run.take_steer().into_iter().rev() {
+        for steer in unconsumed.into_iter().rev() {
             let (id, content) = (
                 run.session_id.clone(),
                 QueuedContent {
                     parts: steer.parts,
                     skills: steer.skills,
-                    contexts: Vec::new(),
+                    contexts: steer.contexts,
                 },
             );
             let _ = blocking(state, move |state| {

@@ -472,27 +472,34 @@ fn category_base_priority(cat: PaletteCategory) -> i64 {
 pub(crate) fn fuzzy_score(query: &str, title: &str, keywords: &str) -> Option<i64> {
     let title_l = title.to_lowercase();
     let kw_l = keywords.to_lowercase();
-    if title_l == query {
-        return Some(1_000);
+    let title_score = score_single_field(query, &title_l, true);
+    let kw_score = score_single_field(query, &kw_l, false);
+    match (title_score, kw_score) {
+        (Some(t), Some(k)) => Some(t.max(k)),
+        (Some(t), None) => Some(t),
+        (None, Some(k)) => Some(k),
+        (None, None) => None,
     }
-    if title_l.starts_with(query) {
-        return Some(800);
+}
+
+fn score_single_field(query: &str, field_lower: &str, is_title: bool) -> Option<i64> {
+    if field_lower.is_empty() {
+        return None;
     }
-    if title_l.contains(query) {
-        return Some(600);
+    if field_lower == query {
+        return Some(if is_title { 1_000 } else { 700 });
     }
-    if kw_l.contains(query) {
-        return Some(400);
+    if field_lower.starts_with(query) {
+        return Some(if is_title { 800 } else { 550 });
     }
-    // Subsequence match over combined haystack.
+    if field_lower.contains(query) {
+        return Some(if is_title { 600 } else { 400 });
+    }
+    // Ordered subsequence strictly within this single field (never across title + keywords).
     let mut chars = query.chars().peekable();
     let mut consecutive = 0_i64;
-    let mut score = 100_i64;
-    for ch in title_l
-        .chars()
-        .chain(std::iter::once(' '))
-        .chain(kw_l.chars())
-    {
+    let mut score = if is_title { 120_i64 } else { 80_i64 };
+    for ch in field_lower.chars() {
         if chars.peek() == Some(&ch) {
             chars.next();
             consecutive += 1;

@@ -5,6 +5,9 @@
 //! comes from `.git/HEAD`. Everything here blocks on the disk, so a shell calls it from the
 //! blocking pool.
 
+use std::cmp::Ordering as CmpOrdering;
+use std::collections::BinaryHeap;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -15,25 +18,27 @@ use serde::{Deserialize, Serialize};
 use crate::agent::git_head::read_head;
 use crate::agent::instructions::select;
 use crate::agent::skills::discover_skills;
-use crate::agent::tools::fs::{PathGuard, canonical_workspace};
+use crate::agent::tools::fs::{PathGuard, approval_reason, canonical_workspace, check_workspace};
 use crate::app::{AppState, command_error};
 use crate::error::AppError;
-
 /// Skill folders of a workspace, relative to it (the folders `agent::skills` scans).
 const WORKSPACE_SKILL_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
 
-/// Directories no walk descends into (the file tools' skip list).
+/// Directories no walk descends into (the file tools' skip list, matched ASCII case-insensitively).
 const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
+
+/// Whether `name` is one of [`SKIPPED_DIRS`] (ASCII case-insensitive for macOS APFS/HFS+).
+fn is_skipped_dir(name: &OsStr) -> bool {
+    SKIPPED_DIRS
+        .iter()
+        .any(|skip| name.eq_ignore_ascii_case(skip))
+}
 
 /// Directory entries one search looks at before it gives up on a huge tree.
 const MAX_VISITED: usize = 50_000;
 
 /// Deepest directory nesting a search follows.
 const MAX_DEPTH: usize = 24;
-
-/// Matches collected before ranking; the walk stops here.
-const MAX_MATCHES: usize = 2_000;
-
 /// Results returned when the caller gives no limit.
 const DEFAULT_LIMIT: u32 = 50;
 
@@ -173,21 +178,25 @@ pub fn agent_workspace_info_impl(state: &AppState, path: &str) -> Result<Workspa
     Ok(info)
 }
 
-/// Rank of a match (lower is better): the query as a substring of the file name, of the path, then
-/// as a subsequence of the name, of the path; `None` when it is not even a subsequence.
+/// Rank of a match (lower is better): exact file name, substring of the file name, substring of
+/// the path, subsequence of the name, subsequence of the path; `None` when it is not even a
+/// subsequence.
 fn match_rank(path: &str, query: &str) -> Option<u8> {
     let path = path.to_lowercase();
     let name = path.rsplit('/').next().unwrap_or(&path);
-    if name.contains(query) {
+    if name == query {
         return Some(0);
     }
-    if path.contains(query) {
+    if name.contains(query) {
         return Some(1);
     }
-    if is_subsequence(query, name) {
+    if path.contains(query) {
         return Some(2);
     }
-    is_subsequence(query, &path).then_some(3)
+    if is_subsequence(query, name) {
+        return Some(3);
+    }
+    is_subsequence(query, &path).then_some(4)
 }
 
 fn is_subsequence(needle: &str, haystack: &str) -> bool {
@@ -208,12 +217,16 @@ fn resolve_drill_dir(root: &Path, guard: &PathGuard, prefix: &str) -> Option<(Pa
         match component {
             Component::CurDir => {}
             Component::Normal(name) => {
-                if SKIPPED_DIRS.iter().any(|skip| name == *skip) {
+                if is_skipped_dir(name) {
                     return None;
                 }
                 current.push(name);
                 let meta = fs::symlink_metadata(&current).ok()?;
-                if meta.file_type().is_symlink() || !meta.is_dir() || guard.denies(&current) {
+                if meta.file_type().is_symlink()
+                    || !meta.is_dir()
+                    || guard.denies(&current)
+                    || approval_reason(root, &current, false).is_some()
+                {
                     return None;
                 }
                 depth += 1;
@@ -225,6 +238,7 @@ fn resolve_drill_dir(root: &Path, guard: &PathGuard, prefix: &str) -> Option<(Pa
     if !canonical.starts_with(root)
         || !canonical.is_dir()
         || guard.denies(&canonical)
+        || approval_reason(root, &canonical, false).is_some()
         || is_dir_ignored(root, &canonical)
     {
         return None;
@@ -234,7 +248,7 @@ fn resolve_drill_dir(root: &Path, guard: &PathGuard, prefix: &str) -> Option<(Pa
 
 /// Whether `dir` (or any directory component between `root` and `dir`) is ignored by `.gitignore`,
 /// `.ignore`, or `.git/info/exclude` below `root`.
-fn is_dir_ignored(root: &Path, dir: &Path) -> bool {
+pub(super) fn is_dir_ignored(root: &Path, dir: &Path) -> bool {
     let Ok(relative) = dir.strip_prefix(root) else {
         return false;
     };
@@ -321,9 +335,48 @@ fn plan_search(root: &Path, guard: &PathGuard, raw_query: &str) -> SearchPlan {
     }
 }
 
-struct RankedEntry {
+/// Lightweight walk candidate ranked BEFORE calling `symlink_metadata` so only the returned page
+/// pays for `lstat` syscalls.
+#[derive(Debug, Eq)]
+struct Candidate {
     rank: u8,
-    entry: WorkspaceSearchEntry,
+    direct_children: bool,
+    path: String,
+    full_path: PathBuf,
+    kind: WorkspaceEntryKind,
+}
+
+impl Candidate {
+    fn key(&self) -> (u8, usize, bool, &str) {
+        (
+            self.rank,
+            if self.direct_children {
+                0
+            } else {
+                self.path.len()
+            },
+            self.kind != WorkspaceEntryKind::Dir,
+            self.path.as_str(),
+        )
+    }
+}
+
+impl PartialEq for Candidate {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Ord for Candidate {
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        self.key().cmp(&other.key())
+    }
+}
+
+impl PartialOrd for Candidate {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// `path` below `root` with `/` separators.
@@ -337,7 +390,9 @@ fn relative_slashed(root: &Path, path: &Path) -> String {
 }
 
 /// Walks `walk_root` with `ignore::WalkBuilder`, respecting `.gitignore`/`.ignore` (also outside
-/// git repositories), skipping symlinks, `SKIPPED_DIRS`, and `PathGuard`-denied locations.
+/// git repositories), skipping symlinks, case-insensitive `SKIPPED_DIRS`, `PathGuard`-denied
+/// locations, and sensitive files/dirs (`approval_reason`). Keeps only the top `limit` ranked
+/// candidates in a bounded max-heap and stats ONLY the returned page afterwards.
 fn run_walk(
     root: &Path,
     walk_root: &Path,
@@ -345,10 +400,12 @@ fn run_walk(
     max_depth: usize,
     direct_children: bool,
     query: &str,
-) -> Vec<RankedEntry> {
+    limit: usize,
+) -> Vec<WorkspaceSearchEntry> {
     let visited = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&visited);
     let filter_guard = guard.clone();
+    let filter_root = root.to_path_buf();
     let walker = ignore::WalkBuilder::new(walk_root)
         .hidden(false)
         .git_ignore(true)
@@ -372,7 +429,10 @@ fn run_walk(
             if ft.is_symlink() || filter_guard.denies(entry.path()) {
                 return false;
             }
-            if ft.is_dir() && SKIPPED_DIRS.iter().any(|skip| entry.file_name() == *skip) {
+            if ft.is_dir() && is_skipped_dir(entry.file_name()) {
+                return false;
+            }
+            if approval_reason(&filter_root, entry.path(), false).is_some() {
                 return false;
             }
             true
@@ -384,13 +444,13 @@ fn run_walk(
         prefix.push('/');
         prefix
     });
-    let mut found = Vec::new();
+    let mut top: BinaryHeap<Candidate> = BinaryHeap::with_capacity(limit + 1);
     for result in walker {
         let Ok(entry) = result else { continue };
         if entry.depth() == 0 {
             continue;
         }
-        if visited.load(Ordering::Relaxed) > MAX_VISITED || found.len() >= MAX_MATCHES {
+        if visited.load(Ordering::Relaxed) > MAX_VISITED {
             break;
         }
         let Some(ft) = entry.file_type() else {
@@ -416,32 +476,58 @@ fn run_walk(
             };
             rank
         };
-        let size = (kind == WorkspaceEntryKind::File)
-            .then(|| entry.metadata().ok().map(|m| m.len()))
-            .flatten();
-        found.push(RankedEntry {
+        let candidate = Candidate {
             rank,
-            entry: WorkspaceSearchEntry {
-                path: relative,
-                kind,
-                size,
-            },
-        });
+            direct_children,
+            path: relative,
+            full_path: entry.into_path(),
+            kind,
+        };
+        if top.len() < limit {
+            top.push(candidate);
+        } else if let Some(worst) = top.peek()
+            && candidate < *worst
+        {
+            top.pop();
+            top.push(candidate);
+        }
     }
-    found
+    // Stat ONLY the returned page (up to `limit` entries) after ranking completes.
+    top.into_sorted_vec()
+        .into_iter()
+        .map(|cand| {
+            let size = (cand.kind == WorkspaceEntryKind::File)
+                .then(|| {
+                    fs::symlink_metadata(&cand.full_path)
+                        .ok()
+                        .filter(|meta| meta.file_type().is_file())
+                        .map(|meta| meta.len())
+                })
+                .flatten();
+            WorkspaceSearchEntry {
+                path: cand.path,
+                kind: cand.kind,
+                size,
+            }
+        })
+        .collect()
 }
 
 /// Files and folders below `path` matching `query` for `@` mentions, at most `limit` (default 50,
 /// cap 200).
 ///
-/// Respects `.gitignore` and `.ignore` (including outside git repositories), never follows
-/// symlinks, and skips `.git`, `node_modules`, `target` and [`PathGuard`]-denied locations. A
-/// query ending with `/` drills into that directory and lists its direct children sorted
-/// directories-first; a prefix like `src/ma` searches under `src/`. Otherwise fuzzy-matches across
-/// the workspace (name hits before path hits, shorter paths first) under visit/match caps.
+/// `path` must pass [`check_workspace`] and match a folder bound to a chat session (never `/` or
+/// `$HOME`). Respects `.gitignore` and `.ignore` (including outside git repositories), never
+/// follows symlinks, and skips `.git`, `node_modules`, `target` (case-insensitively), sensitive
+/// files/dirs (`approval_reason`), and [`PathGuard`]-denied locations. A query ending with `/`
+/// drills into that directory and lists its direct children sorted directories-first; a prefix
+/// like `src/ma` searches under `src/`. Otherwise fuzzy-matches across the workspace (exact name,
+/// name substring, path substring, subsequence; shorter paths first) under the visit cap and stats
+/// only the returned page.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a relative, missing or denied folder, or a query over 200 chars.
+/// [`AppError::Validation`] for a relative, missing, unbound, disallowed or denied folder, or a
+/// query over 200 chars.
 pub fn workspace_search_files_impl(
     state: &AppState,
     path: &str,
@@ -455,48 +541,43 @@ pub fn workspace_search_files_impl(
         )));
     }
     let root = canonical_workspace(folder)?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    check_workspace(&root, home.as_deref(), None)?;
     let guard = PathGuard::for_process(state.data_dirs().map(|dirs| dirs.root.as_path()));
     if guard.denies(&root) {
         return Err(AppError::validation(format!(
             "{path} is a protected location and cannot be searched"
         )));
     }
+    let key = crate::platform::normalize_display_path(&root);
+    let bound_folders = state
+        .store()
+        .agent_session_folders()
+        .map_err(command_error)?;
+    let is_bound = bound_folders.iter().any(|dir| {
+        dir == &key
+            || fs::canonicalize(dir)
+                .ok()
+                .is_some_and(|canon| canon == root)
+    });
+    if !is_bound {
+        return Err(AppError::validation(
+            "only a folder bound to a chat session can be searched",
+        ));
+    }
     let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
-    let mut found = match plan_search(&root, &guard, query) {
+    let entries = match plan_search(&root, &guard, query) {
         SearchPlan::Empty => return Ok(Vec::new()),
-        SearchPlan::DirectChildren { dir } => {
-            let mut entries = run_walk(&root, &dir, &guard, 1, true, "");
-            entries.sort_by(|a, b| {
-                (a.entry.kind != WorkspaceEntryKind::Dir, &a.entry.path)
-                    .cmp(&(b.entry.kind != WorkspaceEntryKind::Dir, &b.entry.path))
-            });
-            entries
-        }
+        SearchPlan::DirectChildren { dir } => run_walk(&root, &dir, &guard, 1, true, "", limit),
         SearchPlan::Fuzzy {
             walk_root,
             max_depth,
             query,
-        } => {
-            let mut entries = run_walk(&root, &walk_root, &guard, max_depth, false, &query);
-            entries.sort_by(|a, b| {
-                (
-                    a.rank,
-                    a.entry.path.len(),
-                    a.entry.kind != WorkspaceEntryKind::Dir,
-                    &a.entry.path,
-                )
-                    .cmp(&(
-                        b.rank,
-                        b.entry.path.len(),
-                        b.entry.kind != WorkspaceEntryKind::Dir,
-                        &b.entry.path,
-                    ))
-            });
-            entries
-        }
+        } => run_walk(&root, &walk_root, &guard, max_depth, false, &query, limit),
     };
-    found.truncate(limit);
-    Ok(found.into_iter().map(|item| item.entry).collect())
+    Ok(entries)
 }
 
 #[cfg(test)]
@@ -636,8 +717,21 @@ mod tests {
         );
     }
 
-    fn search(folder: &Folder, query: &str, limit: Option<u32>) -> Vec<WorkspaceSearchEntry> {
+    fn bound_state(folder: &Folder) -> AppState {
         let state = AppState::open_in_memory().unwrap();
+        crate::agent_service::agent_session_create_impl(
+            &state,
+            crate::agent::model::AgentSessionInput {
+                workspace_dir: Some(folder.path().to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        state
+    }
+
+    fn search(folder: &Folder, query: &str, limit: Option<u32>) -> Vec<WorkspaceSearchEntry> {
+        let state = bound_state(folder);
         workspace_search_files_impl(&state, folder.path(), query, limit).unwrap()
     }
 
@@ -807,5 +901,95 @@ mod tests {
             workspace_search_files_impl(&state, gone.to_str().unwrap(), "a", None),
             Err(AppError::Validation { .. })
         ));
+    }
+
+    #[test]
+    fn search_requires_bound_workspace_and_rejects_root_or_home() {
+        let state = AppState::open_in_memory().unwrap();
+        let folder = Folder::new("unbound");
+        folder.file("src/main.rs", "fn main() {}");
+        // Unbound folder is rejected.
+        assert!(matches!(
+            workspace_search_files_impl(&state, folder.path(), "", None),
+            Err(AppError::Validation { .. })
+        ));
+        // Filesystem root and $HOME are always rejected by check_workspace.
+        assert!(matches!(
+            workspace_search_files_impl(&state, "/", "", None),
+            Err(AppError::Validation { .. })
+        ));
+        if let Some(home) = std::env::var_os("HOME").and_then(|v| v.into_string().ok()) {
+            assert!(matches!(
+                workspace_search_files_impl(&state, &home, "", None),
+                Err(AppError::Validation { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn search_excludes_sensitive_files_and_case_insensitive_skipped_dirs() {
+        let folder = Folder::new("sensitive-skip");
+        folder.file("src/app.rs", "fn main() {}");
+        folder.file(".env", "SECRET=1");
+        folder.file(".env.local", "SECRET=2");
+        folder.file(".env.d/override", "SECRET=3");
+        folder.file("keys/id_rsa", "private");
+        folder.file("keys/id_rsa.pub", "public");
+        folder.file("certs/server.pem", "pem");
+        folder.file(".npmrc", "//reg/:_authToken=abc");
+        folder.file(".docker/config.json", "{}");
+        folder.file(".GIT/config", "[core]");
+        folder.file("NODE_MODULES/pkg/index.js", "");
+        folder.file("Target/debug/bin", "");
+
+        let paths = search_paths(&folder, "", Some(200));
+        assert!(paths.contains(&"src/app.rs".to_owned()), "{paths:?}");
+        assert!(paths.contains(&"keys/id_rsa.pub".to_owned()), "{paths:?}");
+        for hidden in [
+            ".env",
+            ".env.local",
+            ".env.d",
+            "keys/id_rsa",
+            "certs/server.pem",
+            ".npmrc",
+            ".docker/config.json",
+            ".GIT/config",
+            "NODE_MODULES/pkg/index.js",
+            "Target/debug/bin",
+        ] {
+            assert!(
+                !paths.iter().any(|p| p == hidden),
+                "must not list {hidden}: {paths:?}"
+            );
+        }
+        // Direct drill-in into case-variant skipped or sensitive dirs yields nothing.
+        assert!(search(&folder, ".GIT/", None).is_empty());
+        assert!(search(&folder, "NODE_MODULES/", None).is_empty());
+        assert!(search(&folder, "Target/", None).is_empty());
+        assert!(search(&folder, ".env.d/", None).is_empty());
+    }
+
+    #[test]
+    fn search_ranks_exact_hit_first_even_beyond_2000_lower_ranked_matches() {
+        let folder = Folder::new("rank-exact");
+        // Create >2,000 lower-ranked subsequence matches before the exact hit in `z/`.
+        let bulk = folder.0.join("a_bulk");
+        fs::create_dir_all(&bulk).unwrap();
+        for i in 0..2_050 {
+            let name = format!("m_{i:04}_a_i_n._r_s.txt");
+            fs::write(bulk.join(name), "").unwrap();
+        }
+        folder.file("z_dir/main.rs", "fn main() {}");
+
+        let results = search(&folder, "main.rs", Some(5));
+        assert_eq!(results.len(), 5);
+        assert_eq!(
+            results[0],
+            WorkspaceSearchEntry {
+                path: "z_dir/main.rs".into(),
+                kind: WorkspaceEntryKind::File,
+                size: Some(12),
+            }
+        );
     }
 }

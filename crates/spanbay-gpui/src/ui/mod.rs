@@ -34,7 +34,7 @@ pub use gpui_kit::component::{
     dialog::{AlertDialog, Dialog, DialogButtonProps},
     diff::{Diff, DiffFile, DiffState},
     input::{
-        EditorState, Enter, Escape, IndentInline, InlineToken, InlineTokenContext,
+        Backspace, EditorState, Enter, Escape, IndentInline, InlineToken, InlineTokenContext,
         InlineTokenHoverEvent, InlineTokenSpan, InputContent, InputEvent, InputState, MoveDown,
         MoveUp, TextareaState,
     },
@@ -53,9 +53,10 @@ pub use assets::{APP_ICON_PNG_BYTES, SpanBayAssets};
 pub use composer_triggers::{
     ChipVisualKind, TRIGGER_LIST_MAX_HEIGHT_PX, TriggerRowProps, borderless_multiline_with_tokens,
     chip_tooltip_overlay, highlighted_label, inline_chip_element, measure_element_bounds,
-    textarea_is_composing, textarea_replace_utf8_range, trigger_empty_state,
-    trigger_folder_crumb_bar, trigger_group_header, trigger_loading_bar, trigger_no_dir_banner,
-    trigger_popup_frame, trigger_popup_row,
+    textarea_has_selection, textarea_is_composing, textarea_replace_utf8_range,
+    trigger_category_crumb_bar, trigger_empty_state, trigger_folder_crumb_bar,
+    trigger_group_header, trigger_loading_bar, trigger_no_dir_banner, trigger_popup_frame,
+    trigger_popup_row, user_message_context_chip,
 };
 pub use dag_canvas::{
     DagEdgeDraw, ProcessGuideDraw, ProcessLaneDraw, dag_edge_canvas, process_stage_canvas,

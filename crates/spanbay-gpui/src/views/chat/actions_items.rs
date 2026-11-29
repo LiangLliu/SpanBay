@@ -10,8 +10,9 @@ use spanbay_desktop::core::agent::model::AgentSessionFilter;
 use spanbay_desktop::core::app::{
     AgentPageRequest, agent_change_keep_impl, agent_change_undo_impl, agent_changes_list_impl,
     agent_context_compact_impl, agent_process_kill_impl, agent_process_list_impl,
-    agent_session_branch_impl, agent_session_delete_message_impl, agent_session_get_impl,
-    agent_session_list_impl, agent_tool_output_read_impl, open_path_impl,
+    agent_queue_clear_impl, agent_queue_remove_impl, agent_session_branch_impl,
+    agent_session_delete_message_impl, agent_session_get_impl, agent_session_list_impl,
+    agent_tool_output_read_impl, open_path_impl,
 };
 use spanbay_desktop::services::resolve_workspace_open_target;
 use spanbay_desktop::state::clean_tool_output_for_modal;
@@ -532,6 +533,50 @@ impl ChatView {
                         }
                     }
                     this.trash_next_cursor = page.next_cursor;
+                }
+                cx.notify();
+            },
+        );
+        self._tasks.push(task);
+    }
+
+    pub fn queue_remove(&mut self, queue_id: String, cx: &mut Context<Self>) {
+        let sid = self.thread.session_id.clone();
+        if sid.is_empty() {
+            return;
+        }
+        let sid_check = sid.clone();
+        let task = spawn_blocking_into(
+            cx,
+            move |state| agent_queue_remove_impl(state, &sid, &queue_id),
+            move |this, res, cx| {
+                if this.thread.session_id != sid_check {
+                    return;
+                }
+                if let Ok(q) = res {
+                    this.thread.queued_turns = q;
+                }
+                cx.notify();
+            },
+        );
+        self._tasks.push(task);
+    }
+
+    pub fn queue_clear(&mut self, cx: &mut Context<Self>) {
+        let sid = self.thread.session_id.clone();
+        if sid.is_empty() {
+            return;
+        }
+        let sid_check = sid.clone();
+        let task = spawn_blocking_into(
+            cx,
+            move |state| agent_queue_clear_impl(state, &sid),
+            move |this, res, cx| {
+                if this.thread.session_id != sid_check {
+                    return;
+                }
+                if let Ok(q) = res {
+                    this.thread.queued_turns = q;
                 }
                 cx.notify();
             },

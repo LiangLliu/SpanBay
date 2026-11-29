@@ -4,7 +4,7 @@
 window.PD = window.PD || {};
 
 (() => {
-  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const CS = () => window.PD.CS;
   const lang = () => CS()?.lang || "zh";
   const bi = (zh, en) => (lang() === "en" ? en : zh);
@@ -36,50 +36,87 @@ window.PD = window.PD || {};
 
   // ── Bilingual Dataset (Actions, Skills, Workspace Files, SpanBay Objects) ─
   const ACTIONS = [
-    { id: "new", icon: "plus", zh: "新建对话", en: "New chat", descZh: "开启空白对话并保留当前绑定", descEn: "Start a fresh thread with current binding", aliases: ["new", "clear", "xinjian", "新建"] },
-    { id: "compact", icon: "compact", zh: "压缩上下文", en: "Compact context", descZh: "总结早期回合释放上下文窗口", descEn: "Summarize earlier turns to free window", aliases: ["compact", "compress", "yasuo", "压缩"] },
-    { id: "plan", icon: "plan", zh: "Plan 模式", en: "Plan mode", descZh: "仅分析与规划方案，批准后再改文件", descEn: "Plan steps first without editing files", aliases: ["plan", "jihua", "计划"] },
-    { id: "open-review", icon: "review", zh: "打开审查", en: "Open review", descZh: "开关右侧代码变更 Diff 审查面板", descEn: "Toggle right-side code diff review panel", aliases: ["review", "diff", "shencha", "审查"] },
-    { id: "density", icon: "density", zh: "过程详略", en: "Trace detail", descZh: "轮换紧凑 / 常规 / 详细过程视图", descEn: "Cycle Compact / Normal / Verbose view", aliases: ["density", "verbose", "compact", "detail", "详略"] },
-    { id: "clear-queue", icon: "trash", zh: "清空队列", en: "Clear queue", descZh: "移除全部待发排队消息", descEn: "Remove all queued follow-up messages", aliases: ["clear-queue", "queue", "qingkong", "队列"] },
+    { id: "new", icon: "plus", zh: "新建对话", en: "New chat", descZh: "开启空白对话并保留当前绑定", descEn: "Start a new chat keeping current bindings", aliases: ["new", "clear", "xinjian", "新建"] },
+    { id: "compact", icon: "compact", zh: "压缩上下文", en: "Compact context", descZh: "压缩早期轮次以释放上下文窗口", descEn: "Compact earlier turns to free context window", aliases: ["compact", "compress", "yasuo", "压缩"] },
+    { id: "plan", icon: "plan", zh: "计划", en: "Plan", descZh: "仅分析与规划方案，确认后再改文件", descEn: "Analyze and plan first before editing files", aliases: ["plan", "jihua", "计划"] },
+    { id: "open-review", icon: "review", zh: "打开审查", en: "Open review", descZh: "开关右侧改动审查面板", descEn: "Toggle right-side changes review panel", aliases: ["review", "diff", "shencha", "审查"] },
+    { id: "density", icon: "density", zh: "过程详略", en: "Trace detail", descZh: "轮换紧凑 / 常规 / 详细过程视图", descEn: "Cycle Compact, Normal and Verbose trace views", aliases: ["density", "verbose", "compact", "detail", "详略"] },
+    { id: "clear-queue", icon: "trash", zh: "清空队列", en: "Clear queue", descZh: "移除全部待发消息", descEn: "Remove all pending messages", aliases: ["clear-queue", "queue", "qingkong", "队列"] },
   ];
 
   const SKILLS = [
-    { id: "rust-review", name: "rust-review", descZh: "Rust 安全、性能与所有权审查清单", descEn: "Rust safety, performance & ownership checklist", path: "~/.agents/skills/rust-review/SKILL.md" },
-    { id: "api-test-author", name: "api-test-author", descZh: "依据 OpenAPI 与失败响应生成断言脚本", descEn: "Generate assertion tests from OpenAPI & failures", path: "~/.agents/skills/api-test-author/SKILL.md" },
-    { id: "gateway-429-triage", name: "gateway-429-triage", descZh: "排查上游 429 限流与 Retry-After 退避策略", descEn: "Triage upstream 429 limits & Retry-After backoff", path: "~/me/SpanBay/.agents/skills/gateway-429-triage/SKILL.md" },
-    { id: "sql-migration-audit", name: "sql-migration-audit", descZh: "核查 SQLite 基线 schema 与热点索引", descEn: "Audit SQLite baseline schema & hot query indexes", path: "~/.claude/skills/sql-migration-audit/SKILL.md" },
-    { id: "i18n-sync", name: "i18n-sync", descZh: "校验 locales 中英键对齐与排版间距", descEn: "Verify zh-CN / en locale key parity & spacing", path: "~/me/SpanBay/.agents/skills/i18n-sync/SKILL.md" },
+    { id: "rust-review", name: "rust-review", descZh: "Rust 安全、性能与所有权审查清单", descEn: "Rust safety, performance and ownership checklist", path: "~/.agents/skills/rust-review/SKILL.md" },
+    { id: "api-test-author", name: "api-test-author", descZh: "依据 OpenAPI 与失败响应生成断言脚本", descEn: "Generate assertion tests from OpenAPI and failures", path: "~/.agents/skills/api-test-author/SKILL.md" },
+    { id: "gateway-429-triage", name: "gateway-429-triage", descZh: "排查上游 429 限流与 Retry-After 退避策略", descEn: "Triage upstream 429 limits and Retry-After backoff", path: "~/me/SpanBay/.agents/skills/gateway-429-triage/SKILL.md" },
+    { id: "sql-migration-audit", name: "sql-migration-audit", descZh: "核查 SQLite 基线 schema 与热点索引", descEn: "Audit SQLite baseline schema and hot query indexes", path: "~/.claude/skills/sql-migration-audit/SKILL.md" },
+    { id: "i18n-sync", name: "i18n-sync", descZh: "校验 locales 中英键对齐与排版间距", descEn: "Verify zh-CN / en locale key parity and spacing", path: "~/me/SpanBay/.agents/skills/i18n-sync/SKILL.md" },
   ];
 
   // Gitignore-aware bound directory tree (excludes .git/, target/, node_modules/)
   const WORKSPACE_ENTRIES = [
-    { kind: "folder", path: "src/", top: true, metaZh: "14 个文件", metaEn: "14 files" },
-    { kind: "folder", path: "crates/", top: true, metaZh: "17 个 crate", metaEn: "17 crates" },
-    { kind: "folder", path: "docs/", top: true, metaZh: "设计、架构与手册", metaEn: "Design, arch & manual" },
-    { kind: "folder", path: "locales/", top: true, metaZh: "14 域双语词表", metaEn: "14 bilingual domains" },
+    { kind: "folder", path: "src/", top: true, metaZh: "7 个条目", metaEn: "7 items" },
+    { kind: "folder", path: "crates/", top: true, metaZh: "4 个 crate", metaEn: "4 crates" },
+    { kind: "folder", path: "docs/", top: true, metaZh: "设计、架构与手册", metaEn: "Design, architecture and manual" },
+    { kind: "folder", path: "locales/", top: true, metaZh: "双语词表", metaEn: "Bilingual locales" },
+    { kind: "folder", path: "logs/", top: true, metaZh: "1 个文件", metaEn: "1 file" },
     { kind: "file", path: "Cargo.toml", top: true, bytes: 4300 },
     { kind: "file", path: "AGENTS.md", top: true, bytes: 11880 },
     // Direct children of src/
-    { kind: "folder", path: "src/llm/", parent: "src/", metaZh: "6 个文件", metaEn: "6 files" },
-    { kind: "folder", path: "src/storage/", parent: "src/", metaZh: "5 个文件", metaEn: "5 files" },
-    { kind: "folder", path: "src/views/", parent: "src/", metaZh: "9 个文件", metaEn: "9 files" },
+    { kind: "folder", path: "src/llm/", parent: "src/", metaZh: "4 个文件", metaEn: "4 files" },
+    { kind: "folder", path: "src/storage/", parent: "src/", metaZh: "3 个文件", metaEn: "3 files" },
+    { kind: "folder", path: "src/views/", parent: "src/", metaZh: "3 个文件", metaEn: "3 files" },
     { kind: "file", path: "src/router.rs", parent: "src/", bytes: 14540 },
     { kind: "file", path: "src/config.rs", parent: "src/", bytes: 8910 },
     { kind: "file", path: "src/main.rs", parent: "src/", bytes: 3480 },
     { kind: "file", path: "src/mod.rs", parent: "src/", bytes: 2150 },
-    // Direct children of src/llm/
+    // Direct children of src/llm/, src/storage/, src/views/
     { kind: "file", path: "src/llm/router.rs", parent: "src/llm/", bytes: 14540 },
     { kind: "file", path: "src/llm/failover.rs", parent: "src/llm/", bytes: 9830 },
     { kind: "file", path: "src/llm/retry_after.rs", parent: "src/llm/", bytes: 6240 },
     { kind: "file", path: "src/llm/mod.rs", parent: "src/llm/", bytes: 1840 },
-    // Deep workspace paths (tests middle-dir path elision & same-name disambiguation)
+    { kind: "file", path: "src/storage/schema.rs", parent: "src/storage/", bytes: 7620 },
+    { kind: "file", path: "src/storage/pool.rs", parent: "src/storage/", bytes: 5180 },
+    { kind: "file", path: "src/storage/secrets.rs", parent: "src/storage/", bytes: 4120 },
+    { kind: "file", path: "src/views/chat.rs", parent: "src/views/", bytes: 11200 },
+    { kind: "file", path: "src/views/composer.rs", parent: "src/views/", bytes: 8450 },
+    { kind: "file", path: "src/views/mod.rs", parent: "src/views/", bytes: 1920 },
+    // Direct children of crates/ and nested workspace crates
+    { kind: "folder", path: "crates/spanbay-core/", parent: "crates/", metaZh: "2 个条目", metaEn: "2 items" },
+    { kind: "folder", path: "crates/spanbay-app-agent/", parent: "crates/", metaZh: "1 个目录", metaEn: "1 folder" },
+    { kind: "folder", path: "crates/spanbay-gpui/", parent: "crates/", metaZh: "1 个目录", metaEn: "1 folder" },
+    { kind: "folder", path: "crates/spanbay-store/", parent: "crates/", metaZh: "1 个目录", metaEn: "1 folder" },
+    { kind: "file", path: "crates/spanbay-core/Cargo.toml", parent: "crates/spanbay-core/", bytes: 2410 },
+    { kind: "folder", path: "crates/spanbay-core/src/", parent: "crates/spanbay-core/", metaZh: "2 个条目", metaEn: "2 items" },
+    { kind: "file", path: "crates/spanbay-core/src/lib.rs", parent: "crates/spanbay-core/src/", bytes: 4860 },
+    { kind: "folder", path: "crates/spanbay-core/src/llm/", parent: "crates/spanbay-core/src/", metaZh: "2 个文件", metaEn: "2 files" },
     { kind: "file", path: "crates/spanbay-core/src/llm/router.rs", parent: "crates/spanbay-core/src/llm/", bytes: 14540 },
+    { kind: "file", path: "crates/spanbay-core/src/llm/tests.rs", parent: "crates/spanbay-core/src/llm/", bytes: 9120 },
+    { kind: "folder", path: "crates/spanbay-app-agent/src/", parent: "crates/spanbay-app-agent/", metaZh: "1 个目录", metaEn: "1 folder" },
+    { kind: "folder", path: "crates/spanbay-app-agent/src/agent_service/", parent: "crates/spanbay-app-agent/src/", metaZh: "2 个文件", metaEn: "2 files" },
     { kind: "file", path: "crates/spanbay-app-agent/src/agent_service/router_failover_policy.rs", parent: "crates/spanbay-app-agent/src/agent_service/", bytes: 18840 },
     { kind: "file", path: "crates/spanbay-app-agent/src/agent_service/context_payload.rs", parent: "crates/spanbay-app-agent/src/agent_service/", bytes: 16690 },
+    { kind: "folder", path: "crates/spanbay-gpui/src/", parent: "crates/spanbay-gpui/", metaZh: "1 个目录", metaEn: "1 folder" },
+    { kind: "folder", path: "crates/spanbay-gpui/src/views/", parent: "crates/spanbay-gpui/src/", metaZh: "1 个目录", metaEn: "1 folder" },
+    { kind: "folder", path: "crates/spanbay-gpui/src/views/chat/", parent: "crates/spanbay-gpui/src/views/", metaZh: "1 个文件", metaEn: "1 file" },
     { kind: "file", path: "crates/spanbay-gpui/src/views/chat/composer_triggers.rs", parent: "crates/spanbay-gpui/src/views/chat/", bytes: 12390 },
+    { kind: "folder", path: "crates/spanbay-store/src/", parent: "crates/spanbay-store/", metaZh: "1 个目录", metaEn: "1 folder" },
+    { kind: "folder", path: "crates/spanbay-store/src/storage/", parent: "crates/spanbay-store/src/", metaZh: "2 个目录", metaEn: "2 folders" },
+    { kind: "folder", path: "crates/spanbay-store/src/storage/a/", parent: "crates/spanbay-store/src/storage/", metaZh: "1 个文件", metaEn: "1 file" },
+    { kind: "folder", path: "crates/spanbay-store/src/storage/b/", parent: "crates/spanbay-store/src/storage/", metaZh: "1 个文件", metaEn: "1 file" },
     { kind: "file", path: "crates/spanbay-store/src/storage/a/mod.rs", parent: "crates/spanbay-store/src/storage/a/", bytes: 4920 },
     { kind: "file", path: "crates/spanbay-store/src/storage/b/mod.rs", parent: "crates/spanbay-store/src/storage/b/", bytes: 5430 },
+    // Direct children of docs/, locales/, logs/
+    { kind: "file", path: "docs/design.md", parent: "docs/", bytes: 35200 },
+    { kind: "file", path: "docs/product.md", parent: "docs/", bytes: 55600 },
+    { kind: "file", path: "docs/architecture.md", parent: "docs/", bytes: 61400 },
+    { kind: "folder", path: "docs/reference/", parent: "docs/", metaZh: "1 个文件", metaEn: "1 file" },
+    { kind: "file", path: "docs/reference/glossary.md", parent: "docs/reference/", bytes: 19400 },
+    { kind: "folder", path: "locales/chat/", parent: "locales/", metaZh: "2 个文件", metaEn: "2 files" },
+    { kind: "folder", path: "locales/common/", parent: "locales/", metaZh: "2 个文件", metaEn: "2 files" },
+    { kind: "file", path: "locales/chat/zh-CN.json", parent: "locales/chat/", bytes: 28600 },
+    { kind: "file", path: "locales/chat/en.json", parent: "locales/chat/", bytes: 26400 },
+    { kind: "file", path: "locales/common/zh-CN.json", parent: "locales/common/", bytes: 8200 },
+    { kind: "file", path: "locales/common/en.json", parent: "locales/common/", bytes: 7800 },
     { kind: "file", path: "logs/gateway-log-1106.json", parent: "logs/", bytes: 214016 },
   ];
 
@@ -93,7 +130,7 @@ window.PD = window.PD || {};
       ],
     },
     {
-      id: "history", icon: "history", zh: "历史记录", en: "History", badgeZh: "历史", badgeEn: "History",
+      id: "history", icon: "history", zh: "历史", en: "History", badgeZh: "历史", badgeEn: "History",
       items: [
         { id: "hist-429", name: "POST /refunds · 429", secZh: "2 分钟前 · 812ms · retry-after: 2", secEn: "2m ago · 812ms · retry-after: 2" },
         { id: "hist-200", name: "GET /v1/invoices/inv_91 · 200", secZh: "14 分钟前 · 142ms · 4.1 KB", secEn: "14m ago · 142ms · 4.1 KB" },
@@ -102,9 +139,9 @@ window.PD = window.PD || {};
     {
       id: "environments", icon: "env", zh: "环境", en: "Environments", badgeZh: "环境", badgeEn: "Env",
       items: [
-        { id: "env-staging", name: "Staging", secZh: "10 个变量 · 2 个秘密 · 当前生效", secEn: "10 vars · 2 secrets · Active" },
-        { id: "env-prod", name: "Production", secZh: "8 个变量 · 3 个秘密 · 发送前确认", secEn: "8 vars · 3 secrets · Confirm send" },
-        { id: "env-local", name: "Local", secZh: "默认基准 · 继承 Globals", secEn: "Default baseline · inherits Globals" },
+        { id: "env-staging", name: "Staging", secZh: "10 个变量 · 2 个机密 · 当前生效", secEn: "10 vars · 2 secrets · Active" },
+        { id: "env-prod", name: "Production", secZh: "8 个变量 · 3 个机密 · 发送前确认", secEn: "8 vars · 3 secrets · Confirm send" },
+        { id: "env-local", name: "Local", secZh: "默认基准 · 继承全局变量", secEn: "Default baseline · inherits Globals" },
       ],
     },
     {
@@ -115,17 +152,17 @@ window.PD = window.PD || {};
       ],
     },
     {
-      id: "mocks", icon: "mock", zh: "Mock 服务", en: "Mock Servers", badgeZh: "Mock", badgeEn: "Mock",
+      id: "mocks", icon: "mock", zh: "Mock 服务", en: "Mock servers", badgeZh: "Mock", badgeEn: "Mock",
       items: [
         { id: "mock-stripe", name: "Stripe Sandbox", secZh: "127.0.0.1:4020 · 运行中 · 12 路由", secEn: "127.0.0.1:4020 · Running · 12 routes" },
         { id: "mock-429", name: "Upstream 429 Sim", secZh: "127.0.0.1:4021 · 运行中 · Retry-After", secEn: "127.0.0.1:4021 · Running · Retry-After" },
       ],
     },
     {
-      id: "chats", icon: "chat", zh: "对话", en: "Chats", badgeZh: "对话", badgeEn: "Chat",
+      id: "chats", icon: "chat", zh: "对话", en: "Chat", badgeZh: "对话", badgeEn: "Chat",
       items: [
         { id: "chat-route", nameZh: "网关备用路由切换规则", nameEn: "Gateway fallback routing rules", secZh: "1 小时前 · 已置顶 · 8 轮", secEn: "1h ago · Pinned · 8 turns" },
-        { id: "chat-ttft", nameZh: "中转站首字延迟对比分析", nameEn: "Relay TTFT latency comparison", secZh: "2 分钟前 · 4 轮", secEn: "2m ago · 4 turns" },
+        { id: "chat-ttft", nameZh: "中转站首 token 延迟对比分析", nameEn: "Relay TTFT latency comparison", secZh: "2 分钟前 · 4 轮", secEn: "2m ago · 4 turns" },
       ],
     },
   ];
@@ -221,7 +258,7 @@ window.PD = window.PD || {};
   }
 
   /** Parse active `/` or `@` trigger directly before caret in a text string. */
-  function parseTriggerToken(textBeforeCaret, precededByChip = false) {
+  function parseTriggerToken(textBeforeCaret, prevBoundary = false) {
     if (!textBeforeCaret) return null;
     // Walk backward until whitespace or line break
     let i = textBeforeCaret.length - 1;
@@ -239,7 +276,8 @@ window.PD = window.PD || {};
     if (ch !== "/" && ch !== "@") return null;
 
     const absStart = wordStart + trigOffset;
-    const prevChar = absStart > 0 ? textBeforeCaret[absStart - 1] : (precededByChip ? " " : "");
+    const boundaryHint = prevBoundary === true ? " " : prevBoundary === false ? "" : String(prevBoundary || "");
+    const prevChar = absStart > 0 ? textBeforeCaret[absStart - 1] : boundaryHint;
     if (!isBoundaryChar(prevChar)) return null;
 
     const query = word.slice(trigOffset + 1);
@@ -276,29 +314,66 @@ window.PD = window.PD || {};
     let dismissed = null;     // { trigger, query, occurrence }
     let loadingState = { active: false, shown: false, timer: null };
     let pinnedTooltipChip = null;
+    let currentTipChip = null;
+    let tipHideTimer = null;
     let catFilter = null;     // when drilling into a SpanBay category from empty `@`
     let presetMode = null;    // locked UI preset overrides for review states
+    let composing = false;    // IME composition guard
 
     // ── Value / Placeholder Compatibility Bridge for app.js & chat-states.js ─
-    function getPlainText() {
+    const isBlockTag = (tag) => /^(DIV|P|LI|BLOCKQUOTE|H[1-6])$/.test(tag);
+    function extractNodeText(node) {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent || "";
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      if (node.classList.contains("ct-chip")) return node.dataset.ctRaw || node.textContent || "";
+      if (node.tagName === "BR") return "\n";
+
+      const children = [...node.childNodes];
+      // Normalize single trailing sentinel <br> inserted by contenteditable
+      let end = children.length;
+      while (end > 0) {
+        const last = children[end - 1];
+        if (last.nodeType === Node.TEXT_NODE && last.textContent === "") { end--; continue; }
+        if (last.nodeType === Node.ELEMENT_NODE && last.tagName === "BR") { end--; break; }
+        break;
+      }
+
       let out = "";
-      editor.childNodes.forEach((n) => {
-        if (n.nodeType === Node.TEXT_NODE) out += n.textContent;
-        else if (n.nodeType === Node.ELEMENT_NODE) {
-          if (n.classList.contains("ct-chip")) out += n.dataset.ctRaw || n.textContent;
-          else if (n.tagName === "BR") out += "\n";
-          else out += n.textContent;
+      for (let i = 0; i < end; i++) {
+        const c = children[i];
+        if (c.nodeType === Node.ELEMENT_NODE && isBlockTag(c.tagName)) {
+          if (out.length > 0 && !out.endsWith("\n")) out += "\n";
+          out += extractNodeText(c);
+          if (i < end - 1 && !out.endsWith("\n")) out += "\n";
+        } else {
+          out += extractNodeText(c);
         }
-      });
+      }
       return out;
+    }
+    function getPlainText() {
+      return extractNodeText(editor);
     }
     function setPlainText(str) {
       editor.textContent = str || "";
+      if (document.activeElement === editor) {
+        const r = document.createRange();
+        r.selectNodeContents(editor);
+        r.collapse(false);
+        const s = window.getSelection();
+        s?.removeAllRanges();
+        s?.addRange(r);
+      }
       syncEmptyAttr();
       closePopup(false);
     }
     function syncEmptyAttr() {
-      const hasContent = editor.querySelector(".ct-chip") || getPlainText().length > 0;
+      const hasChip = Boolean(editor.querySelector(".ct-chip"));
+      const text = getPlainText();
+      if (!hasChip && text.length === 0 && editor.firstChild) {
+        editor.innerHTML = "";
+      }
+      const hasContent = hasChip || text.length > 0;
       editor.dataset.empty = hasContent ? "0" : "1";
     }
     if (!Object.getOwnPropertyDescriptor(editor, "value")) {
@@ -330,7 +405,8 @@ window.PD = window.PD || {};
       if (spec.descZh) span.dataset.ctDescZh = spec.descZh;
       if (spec.descEn) span.dataset.ctDescEn = spec.descEn;
       if (spec.pinnedTip) span.dataset.ctPinTip = "1";
-      span.dataset.ctRaw = spec.kind === "skill" ? `/${spec.name}` : `@${spec.path || spec.name}`;
+      const rangeSuffix = spec.kind === "file" && spec.range ? `:${spec.range}` : "";
+      span.dataset.ctRaw = spec.kind === "skill" ? `/${spec.name}` : `@${spec.path || spec.name}${rangeSuffix}`;
       renderChipInner(span, spec.displayLabel);
       return span;
     }
@@ -342,7 +418,7 @@ window.PD = window.PD || {};
         span.innerHTML = `${ICONS.skill("ct-chip-ico")}<span class="ct-chip-lbl">/${esc(span.dataset.ctName)}</span>`;
       } else if (kind === "request") {
         const m = (span.dataset.ctMethod || "GET").toUpperCase();
-        const mCls = `m-${m.toLowerCase()}`;
+        const mCls = `m-${m.toLowerCase().replace(/[^a-z0-9-]/g, "")}`;
         span.innerHTML = `<span class="${mCls} ct-chip-method">${esc(m)}</span><span class="ct-chip-lbl">${esc(span.dataset.ctName)}</span>`;
       } else if (kind === "folder") {
         span.innerHTML = `${ICONS.folder("ct-chip-ico")}<span class="ct-chip-lbl">${esc(labelOverride || span.dataset.ctPath)}</span>`;
@@ -355,7 +431,7 @@ window.PD = window.PD || {};
       }
     }
 
-    /** Recompute minimal disambiguating path labels for file chips sharing the same basename. */
+    /** Recompute minimal disambiguating path labels only for distinct paths sharing a basename. */
     function recomputeDisambiguation() {
       const fileChips = [...editor.querySelectorAll('.ct-chip[data-ct-chip="file"]')];
       const byBase = new Map();
@@ -365,18 +441,20 @@ window.PD = window.PD || {};
         byBase.get(base).push(chip);
       });
       byBase.forEach((list, base) => {
-        if (list.length <= 1) {
+        const uniquePaths = [...new Set(list.map((c) => c.dataset.ctPath))];
+        if (uniquePaths.length <= 1) {
           list.forEach((c) => renderChipInner(c, base));
           return;
         }
-        // Compute minimal trailing segments that distinguish all files in this group
-        const segsList = list.map((c) => c.dataset.ctPath.split("/").filter(Boolean));
-        list.forEach((c, idx) => {
-          const segs = segsList[idx];
+        // Compute minimal trailing segments that distinguish distinct file paths in this group
+        const segsByPath = new Map(uniquePaths.map((p) => [p, p.split("/").filter(Boolean)]));
+        list.forEach((c) => {
+          const myPath = c.dataset.ctPath;
+          const segs = segsByPath.get(myPath);
           let take = 2;
           while (take < segs.length) {
             const label = segs.slice(-take).join("/");
-            const dup = segsList.some((other, j) => j !== idx && other.slice(-take).join("/") === label);
+            const dup = uniquePaths.some((op) => op !== myPath && segsByPath.get(op).slice(-take).join("/") === label);
             if (!dup) break;
             take++;
           }
@@ -399,12 +477,12 @@ window.PD = window.PD || {};
           : bi("≤100 KiB，发送时附加文件内容", "≤100 KiB — attaches file content");
         return `
           <div class="ct-tip-path mono">${esc(path)}${range ? `:${esc(range)}` : ""}</div>
-          <div class="ct-tip-meta"><span>${esc(sizeStr)}</span><span>·</span><span class="${overLimit ? "text-warn" : "text-ok"}">${esc(payloadNote)}</span></div>`;
+          <div class="ct-tip-meta"><span>${esc(sizeStr)}</span><span class="ct-tip-sep">·</span><span class="${overLimit ? "text-warn" : "text-ok"}">${esc(payloadNote)}</span></div>`;
       }
       if (kind === "folder") {
         return `
           <div class="ct-tip-path mono">~/me/SpanBay/${esc(path)}</div>
-          <div class="ct-tip-meta">${esc(bi("文件夹 · 发送时附目录清单", "Folder · attaches directory listing"))}</div>`;
+          <div class="ct-tip-meta">${esc(bi("项目文件夹 · 发送时附目录清单", "Project folder · attaches directory listing"))}</div>`;
       }
       if (kind === "skill") {
         const desc = bi(chip.dataset.ctDescZh || "", chip.dataset.ctDescEn || "");
@@ -426,8 +504,16 @@ window.PD = window.PD || {};
 
     function showTooltipFor(chip) {
       if (!chip || !tooltip) return;
-      tooltip.innerHTML = buildTooltipHtml(chip);
-      tooltip.hidden = false;
+      if (!popup.hidden) {
+        tooltip.hidden = true;
+        currentTipChip = null;
+        return;
+      }
+      if (currentTipChip !== chip || tooltip.hidden) {
+        currentTipChip = chip;
+        tooltip.innerHTML = buildTooltipHtml(chip);
+        tooltip.hidden = false;
+      }
       const card = editor.closest(".composer-card");
       if (!card) return;
       const cardRect = card.getBoundingClientRect();
@@ -444,10 +530,11 @@ window.PD = window.PD || {};
 
     function hideTooltip() {
       if (!tooltip) return;
-      if (pinnedTooltipChip && editor.contains(pinnedTooltipChip)) {
+      if (popup.hidden && pinnedTooltipChip && editor.contains(pinnedTooltipChip)) {
         showTooltipFor(pinnedTooltipChip);
         return;
       }
+      currentTipChip = null;
       tooltip.hidden = true;
     }
 
@@ -536,15 +623,17 @@ window.PD = window.PD || {};
             .filter(Boolean);
           return rows.length ? [{ id: grp.id, label: bi(grp.zh, grp.en), bestScore: 100, rows }] : [];
         }
+        catFilter = null;
       }
 
-      // Folder drill-in mode: query ends with `/` or contains a known folder prefix when dirBound
+      // Folder drill-in mode: stay scoped to known folder prefix when dirBound
       if (dirBound && q.includes("/")) {
         const lastSlash = q.lastIndexOf("/");
         const dirPrefix = q.slice(0, lastSlash + 1);
         const subQuery = q.slice(lastSlash + 1);
+        const isKnownFolder = WORKSPACE_ENTRIES.some((e) => e.kind === "folder" && e.path === dirPrefix);
         const directChildren = WORKSPACE_ENTRIES.filter((e) => e.parent === dirPrefix);
-        if (directChildren.length) {
+        if (isKnownFolder || directChildren.length) {
           const rows = [];
           directChildren.forEach((e) => {
             const { name } = splitFilePath(e.path);
@@ -580,14 +669,17 @@ window.PD = window.PD || {};
               score: 100, strong: true, data: e,
             };
           });
-          out.push({ id: "files", label: bi("文件与文件夹", "Files & Folders"), bestScore: 100, rows: topRows });
-          const catRows = OBJECT_GROUPS.map((g) => ({
-            type: "category", catId: g.id, icon: g.icon,
-            name: bi(g.zh, g.en), nameHtml: esc(bi(g.zh, g.en)),
-            sec: bi(`${g.items.length} 项 · 按 Tab 或 ↵ 进入`, `${g.items.length} items · Tab or ↵ to browse`),
-            badge: `${g.items.length} ›`, score: 80, strong: true, data: g,
-          }));
-          out.push({ id: "spanbay-cats", label: bi("SpanBay 对象", "SpanBay Objects"), bestScore: 80, rows: catRows });
+          out.push({ id: "files", label: bi("文件与文件夹", "Files and folders"), bestScore: 100, rows: topRows });
+          const catRows = OBJECT_GROUPS.map((g) => {
+            const cnt = g.items.length;
+            return {
+              type: "category", catId: g.id, icon: g.icon,
+              name: bi(g.zh, g.en), nameHtml: esc(bi(g.zh, g.en)),
+              sec: bi(`${cnt} 项 · 按 Tab 或 ↵ 进入`, `${cnt} ${cnt === 1 ? "item" : "items"} · Tab or ↵ to browse`),
+              badge: `${cnt} ›`, score: 80, strong: true, data: g,
+            };
+          });
+          out.push({ id: "spanbay-cats", label: bi("SpanBay 对象", "SpanBay objects"), bestScore: 80, rows: catRows });
         } else {
           // No directory bound: show SpanBay objects directly (expanded by group)
           OBJECT_GROUPS.forEach((g) => {
@@ -630,7 +722,7 @@ window.PD = window.PD || {};
         });
         fileRows.sort((a, b) => b.score - a.score);
         if (fileRows.length) {
-          out.push({ id: "files", label: bi("文件与文件夹", "Files & Folders"), bestScore: fileRows[0].score, rows: fileRows });
+          out.push({ id: "files", label: bi("文件与文件夹", "Files and folders"), bestScore: fileRows[0].score, rows: fileRows });
         }
       }
 
@@ -665,10 +757,21 @@ window.PD = window.PD || {};
         popup.hidden = true;
         return;
       }
+      clearTimeout(tipHideTimer);
+      tipHideTimer = null;
+      if (tooltip) { tooltip.hidden = true; currentTipChip = null; }
+
       const trig = presetMode?.trigger || activeTrigger.trigger;
       const query = presetMode?.query ?? activeTrigger.query;
       const showNoDirBanner = trig === "@" && !dirBound;
       const isLoadingShown = presetMode?.loading || loadingState.shown;
+      const activeCat = trig === "@" && catFilter ? OBJECT_GROUPS.find((g) => g.id === catFilter) : null;
+      const dirSlash = trig === "@" && dirBound && !activeCat ? query.lastIndexOf("/") : -1;
+      const dirPrefix = dirSlash >= 0 ? query.slice(0, dirSlash + 1) : "";
+      const inFolderDrill = Boolean(dirPrefix) && (
+        WORKSPACE_ENTRIES.some((e) => e.kind === "folder" && e.path === dirPrefix) ||
+        groups.some((g) => g.id === "folder-children")
+      );
 
       let flatIdx = 0;
       items = [];
@@ -678,16 +781,26 @@ window.PD = window.PD || {};
         listHtml += `
           <div class="ct-nodir-row">
             ${ICONS.folderOff("ct-ico ct-nodir-ico")}
-            <span class="ct-nodir-text">${esc(bi("绑定目录后可引用文件", "Bind a folder to mention files"))}</span>
-            <button type="button" class="btn btn-sm ct-nodir-btn" data-ct="bind-dir">${esc(bi("绑定目录…", "Bind folder…"))}</button>
+            <span class="ct-nodir-text">${esc(bi("绑定项目文件夹后可引用文件", "Bind a project folder to mention files"))}</span>
+            <button type="button" class="btn btn-sm ct-nodir-btn" data-ct="bind-dir">${esc(bi("绑定文件夹…", "Bind folder…"))}</button>
           </div>`;
       }
 
       if (groups.length === 0) {
-        const emptyText = bi(`没有匹配 "${trig}${query}"`, `No matches for "${trig}${query}"`);
-        const emptySub = trig === "/"
-          ? bi("按 ↵ 将按原文发送，按 Esc 关闭", "Press ↵ to send as plain text, or Esc to close")
-          : bi("换个文件名片段或 SpanBay 对象名称试试", "Try another file fragment or SpanBay object name");
+        let emptyText;
+        let emptySub;
+        if (activeCat && activeCat.items.length === 0) {
+          emptyText = bi(`「${activeCat.zh}」暂无可用项`, `No items in ${activeCat.en}`);
+          emptySub = bi("按 Backspace 返回上一级，或按 Esc 关闭", "Press Backspace to go back, or Esc to close");
+        } else if (activeCat) {
+          emptyText = bi(`「${activeCat.zh}」中没有匹配「${query}」`, `No matches for "${query}" in ${activeCat.en}`);
+          emptySub = bi("按 Backspace 修改关键词或返回上一级", "Press Backspace to edit query or go back");
+        } else {
+          emptyText = bi(`没有匹配「${trig}${query}」`, `No matches for "${trig}${query}"`);
+          emptySub = trig === "/"
+            ? bi("按 ↵ 将按原文发送，按 Esc 关闭", "Press ↵ to send as plain text, or Esc to close")
+            : bi("换个文件名片段或 SpanBay 对象名称试试", "Try another file fragment or SpanBay object name");
+        }
         listHtml += `
           <div class="ct-empty">
             <div class="ct-empty-title">${esc(emptyText)}</div>
@@ -700,7 +813,8 @@ window.PD = window.PD || {};
             const idx = flatIdx++;
             items.push(r);
             const active = idx === activeIdx;
-            const methodHtml = r.method ? `<span class="m-${r.method.toLowerCase()} ct-row-method">${esc(r.method)}</span>` : "";
+            const mCls = r.method ? `m-${String(r.method).toLowerCase().replace(/[^a-z0-9-]/g, "")}` : "";
+            const methodHtml = r.method ? `<span class="${mCls} ct-row-method">${esc(r.method)}</span>` : "";
             const icoHtml = (ICONS[r.icon] || ICONS.file)("ct-ico");
             const rangeHtml = r.range ? `<span class="ct-row-range">:${esc(r.range)}</span>` : "";
             listHtml += `
@@ -715,22 +829,25 @@ window.PD = window.PD || {};
       }
 
       const loadingBar = isLoadingShown
-        ? `<div class="ct-loading-bar"><span class="dot dot-run" aria-hidden="true"></span><span>${esc(bi("正在搜索工作区文件…（先显示已有结果）", "Searching workspace files… (showing previous results)"))}</span></div>`
+        ? `<div class="ct-loading-bar"><span class="dot dot-run" aria-hidden="true"></span><span>${esc(bi("正在搜索项目文件夹…（先显示已有结果）", "Searching project folder… (showing previous results)"))}</span></div>`
         : "";
 
       const weakNote = items.length > 0 && activeIdx === -1
         ? `<span class="ct-weak-pill">${esc(bi("无强匹配 · ↵ 按原文发送", "Weak match · ↵ sends text"))}</span>`
         : "";
 
-      const folderCrumb = trig === "@" && query.includes("/") && dirBound
-        ? `<div class="ct-crumb-bar"><span class="mono">@${esc(query)}</span><span class="text-faint">${esc(bi("Tab 钻入子目录 · ↵ 选中当前项", "Tab drills into subfolder · ↵ selects item"))}</span></div>`
-        : "";
+      let crumbBar = "";
+      if (activeCat) {
+        crumbBar = `<div class="ct-crumb-bar"><button type="button" class="btn btn-sm btn-ghost ct-back-btn" data-ct="cat-back">← ${esc(bi("返回", "Back"))}</button><span class="fw-600">${esc(bi(activeCat.zh, activeCat.en))}</span><span class="text-faint ml-auto">${esc(bi("Backspace 返回上一级", "Backspace to go back"))}</span></div>`;
+      } else if (inFolderDrill) {
+        crumbBar = `<div class="ct-crumb-bar"><span class="mono">@${esc(query)}</span><span class="text-faint">${esc(bi("Tab 钻入子目录 · ↵ 选中当前项", "Tab opens subfolder · ↵ selects item"))}</span></div>`;
+      }
 
-      const hint = bi("↑↓ 移动 · Tab 补全/进入文件夹 · ↵ 确认 · Esc 关闭", "↑↓ Move · Tab Complete/Open folder · ↵ Confirm · Esc Close");
+      const hint = bi("↑↓ 移动 · Tab 补全/进入文件夹 · ↵ 确认 · Esc 关闭", "↑↓ move · Tab complete or open folder · ↵ confirm · Esc close");
 
       popup.innerHTML = `
         ${loadingBar}
-        ${folderCrumb}
+        ${crumbBar}
         <div class="ct-list" role="presentation">${listHtml}</div>
         <div class="ct-foot">
           <span class="ct-hint">${esc(hint)}</span>
@@ -769,19 +886,46 @@ window.PD = window.PD || {};
       catFilter = null;
       presetMode = null;
       popup.hidden = true;
+      if (pinnedTooltipChip && editor.contains(pinnedTooltipChip)) {
+        requestAnimationFrame(() => { if (popup.hidden) showTooltipFor(pinnedTooltipChip); });
+      }
     }
 
     // ── Caret & Token Manipulation ───────────────────────────────────────────
+    function prevBoundaryForTextNode(node) {
+      let prev = node.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && prev.textContent === "") prev = prev.previousSibling;
+      if (!prev) return "";
+      if (prev.nodeType === Node.TEXT_NODE) return prev.textContent.slice(-1);
+      if (prev.nodeType === Node.ELEMENT_NODE && prev.classList?.contains("ct-chip")) return " ";
+      return "";
+    }
+
     function getCaretContext() {
       const sel = window.getSelection();
       if (!sel || !sel.rangeCount) return null;
       const range = sel.getRangeAt(0);
+      if (!range.collapsed) return null;
       if (!editor.contains(range.startContainer)) return null;
       if (range.startContainer.nodeType === Node.TEXT_NODE) {
         const node = range.startContainer;
-        const prevSib = node.previousSibling;
-        const precededByChip = Boolean(prevSib && prevSib.nodeType === Node.ELEMENT_NODE && prevSib.classList?.contains("ct-chip"));
-        return { node, offset: range.startOffset, textBefore: node.textContent.slice(0, range.startOffset), precededByChip };
+        return {
+          node,
+          offset: range.startOffset,
+          textBefore: node.textContent.slice(0, range.startOffset),
+          prevBoundary: prevBoundaryForTextNode(node),
+        };
+      }
+      if (range.startContainer === editor && range.startOffset > 0) {
+        const prev = editor.childNodes[range.startOffset - 1];
+        if (prev?.nodeType === Node.TEXT_NODE) {
+          return {
+            node: prev,
+            offset: prev.textContent.length,
+            textBefore: prev.textContent,
+            prevBoundary: prevBoundaryForTextNode(prev),
+          };
+        }
       }
       return null;
     }
@@ -832,7 +976,16 @@ window.PD = window.PD || {};
       if (item.type === "category") {
         catFilter = item.catId;
         presetMode = null;
-        updateFromQuery("@", "", {});
+        if (activeTrigger?.node && editor.contains(activeTrigger.node)) {
+          editor.focus();
+          const r = document.createRange();
+          r.setStart(activeTrigger.node, activeTrigger.end);
+          r.collapse(true);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(r);
+        }
+        updateFromQuery("@", activeTrigger?.query || "", {});
         return;
       }
 
@@ -859,8 +1012,9 @@ window.PD = window.PD || {};
         return;
       }
 
-      // `/` Action -> execute immediately & clear typed `/xxx`
+      // `/` Action -> execute only on Enter/click, never on Tab
       if (item.type === "action") {
+        if (isTab) return;
         replaceActiveToken((beforeNode) => {
           if (beforeNode) placeCaretAfter(beforeNode);
         });
@@ -868,7 +1022,6 @@ window.PD = window.PD || {};
         onAction(item.id, item);
         return;
       }
-
       // Insert inline atomic chip (Skill, File, Folder, or SpanBay Object)
       let spec;
       if (item.type === "skill") {
@@ -908,13 +1061,14 @@ window.PD = window.PD || {};
 
     function detectFromEditor() {
       presetMode = null;
+      recomputeDisambiguation();
       syncEmptyAttr();
       const ctx = getCaretContext();
       if (!ctx) {
         if (!popup.hidden) closePopup(false);
         return;
       }
-      const tok = parseTriggerToken(ctx.textBefore, ctx.precededByChip);
+      const tok = parseTriggerToken(ctx.textBefore, ctx.prevBoundary);
       if (!tok) {
         dismissed = null;
         if (!popup.hidden) closePopup(false);
@@ -931,31 +1085,161 @@ window.PD = window.PD || {};
       updateFromQuery(tok.trigger, tok.query, {});
     }
 
+    function syncCaretInOpenPopup() {
+      if (popup.hidden || composing) return;
+      if (document.activeElement !== editor) return;
+      const ctx = getCaretContext();
+      if (!ctx) {
+        closePopup(false);
+        return;
+      }
+      const tok = parseTriggerToken(ctx.textBefore, ctx.prevBoundary);
+      if (!tok) {
+        dismissed = null;
+        closePopup(false);
+        return;
+      }
+      if (
+        presetMode &&
+        tok.trigger === presetMode.trigger &&
+        tok.query === presetMode.query
+      ) {
+        return;
+      }
+      if (
+        !activeTrigger ||
+        tok.trigger !== activeTrigger.trigger ||
+        tok.query !== activeTrigger.query ||
+        tok.start !== activeTrigger.start ||
+        ctx.node !== activeTrigger.node
+      ) {
+        detectFromEditor();
+      }
+    }
+
     // ── Event Listeners ──────────────────────────────────────────────────────
-    editor.addEventListener("input", detectFromEditor);
+    editor.addEventListener("compositionstart", () => { composing = true; });
+    editor.addEventListener("compositionend", () => {
+      composing = false;
+      detectFromEditor();
+    });
+    editor.addEventListener("input", (e) => {
+      if (composing || e.isComposing) return;
+      detectFromEditor();
+    });
     editor.addEventListener("click", () => {
-      if (!presetMode) detectFromEditor();
+      if (composing) return;
+      if (presetMode) {
+        const ctx = getCaretContext();
+        const tok = ctx ? parseTriggerToken(ctx.textBefore, ctx.prevBoundary) : null;
+        if (!tok) { closePopup(false); return; }
+        if (tok.trigger === presetMode.trigger && tok.query === presetMode.query) return;
+      }
+      detectFromEditor();
+    });
+    editor.addEventListener("keyup", (e) => {
+      if (composing || e.isComposing || e.keyCode === 229) return;
+      if (!popup.hidden && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(e.key)) {
+        if (!popup.hidden) syncCaretInOpenPopup();
+      }
+    });
+    document.addEventListener("selectionchange", syncCaretInOpenPopup);
+
+    // Plain-text only paste inside contenteditable composer
+    editor.addEventListener("paste", (e) => {
+      e.preventDefault();
+      const raw = e.clipboardData?.getData("text/plain") ?? "";
+      const text = raw.replace(/\r\n?/g, "\n");
+      if (!text) return;
+      const sel = window.getSelection();
+      let range;
+      if (sel && sel.rangeCount && editor.contains(sel.getRangeAt(0).startContainer)) {
+        range = sel.getRangeAt(0);
+      } else {
+        range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+      range.deleteContents();
+      if (range.startContainer.nodeType === Node.TEXT_NODE) {
+        const node = range.startContainer;
+        const off = range.startOffset;
+        node.textContent = node.textContent.slice(0, off) + text + node.textContent.slice(off);
+        const r = document.createRange();
+        r.setStart(node, off + text.length);
+        r.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(r);
+      } else {
+        const container = range.startContainer;
+        const idx = range.startOffset;
+        const prev = idx > 0 ? container.childNodes[idx - 1] : null;
+        const next = container.childNodes[idx] || null;
+        if (prev?.nodeType === Node.TEXT_NODE) {
+          const off = prev.textContent.length;
+          const tail = next?.nodeType === Node.TEXT_NODE ? next.textContent : "";
+          if (next?.nodeType === Node.TEXT_NODE) next.remove();
+          prev.textContent += text + tail;
+          const r = document.createRange();
+          r.setStart(prev, off + text.length);
+          r.collapse(true);
+          sel?.removeAllRanges();
+          sel?.addRange(r);
+        } else if (next?.nodeType === Node.TEXT_NODE) {
+          next.textContent = text + next.textContent;
+          const r = document.createRange();
+          r.setStart(next, text.length);
+          r.collapse(true);
+          sel?.removeAllRanges();
+          sel?.addRange(r);
+        } else {
+          const tNode = document.createTextNode(text);
+          range.insertNode(tNode);
+          placeCaretAfter(tNode);
+        }
+      }
+      recomputeDisambiguation();
+      detectFromEditor();
     });
 
     editor.addEventListener("keydown", (e) => {
+      if (composing || e.isComposing || e.keyCode === 229) return;
+      const plain = !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+
+      // Backspace on empty sub-query inside SpanBay category drill-in returns to top level
+      if (e.key === "Backspace" && plain && !popup.hidden && catFilter) {
+        const ctx = getCaretContext();
+        const tok = ctx ? parseTriggerToken(ctx.textBefore, ctx.prevBoundary) : null;
+        if (tok && tok.trigger === "@" && tok.query === "") {
+          e.preventDefault();
+          catFilter = null;
+          updateFromQuery("@", "", {});
+          return;
+        }
+      }
+
       // Atomic chip deletion on Backspace
-      if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === "Backspace" && plain) {
         const sel = window.getSelection();
         if (sel && sel.isCollapsed && sel.rangeCount) {
           const r = sel.getRangeAt(0);
           let chipToRemove = null;
           if (r.startContainer === editor && r.startOffset > 0) {
-            const prev = editor.childNodes[r.startOffset - 1];
+            let prev = editor.childNodes[r.startOffset - 1];
+            while (prev && prev.nodeType === Node.TEXT_NODE && prev.textContent === "") prev = prev.previousSibling;
             if (prev?.classList?.contains("ct-chip")) chipToRemove = prev;
           } else if (r.startContainer.nodeType === Node.TEXT_NODE && r.startOffset === 0) {
-            const prev = r.startContainer.previousSibling;
+            let prev = r.startContainer.previousSibling;
+            while (prev && prev.nodeType === Node.TEXT_NODE && prev.textContent === "") prev = prev.previousSibling;
             if (prev?.classList?.contains("ct-chip")) chipToRemove = prev;
-          } else if (r.startContainer.nodeType === Node.TEXT_NODE && r.startOffset === 1 && r.startContainer.textContent === " ") {
-            // Optional convenience: if caret is right after single space following chip, let Backspace delete space first; next deletes chip.
           }
           if (chipToRemove) {
             e.preventDefault();
             if (chipToRemove === pinnedTooltipChip) pinnedTooltipChip = null;
+            if (chipToRemove === currentTipChip) currentTipChip = null;
             chipToRemove.remove();
             recomputeDisambiguation();
             hideTooltip();
@@ -965,9 +1249,11 @@ window.PD = window.PD || {};
         }
       }
 
-      // Keyboard navigation when trigger popup is open
+      // Keyboard navigation when trigger popup is open (never hijack Shift+Tab or Cmd+Enter)
       if (!popup.hidden) {
-        if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
+        const isDown = (e.key === "ArrowDown" && plain) || (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "n");
+        const isUp = (e.key === "ArrowUp" && plain) || (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "p");
+        if (isDown) {
           if (items.length) {
             e.preventDefault();
             activeIdx = activeIdx < 0 ? 0 : (activeIdx + 1) % items.length;
@@ -975,7 +1261,7 @@ window.PD = window.PD || {};
           }
           return;
         }
-        if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
+        if (isUp) {
           if (items.length) {
             e.preventDefault();
             activeIdx = activeIdx <= 0 ? items.length - 1 : activeIdx - 1;
@@ -983,13 +1269,13 @@ window.PD = window.PD || {};
           }
           return;
         }
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && plain) {
           e.preventDefault();
           e.stopImmediatePropagation();
           closePopup(true);
           return;
         }
-        if (e.key === "Tab") {
+        if (e.key === "Tab" && plain) {
           if (items.length) {
             e.preventDefault();
             const pick = activeIdx >= 0 ? activeIdx : 0;
@@ -997,7 +1283,7 @@ window.PD = window.PD || {};
           }
           return;
         }
-        if (e.key === "Enter" && !e.shiftKey) {
+        if (e.key === "Enter" && plain) {
           if (activeIdx >= 0 && items[activeIdx]) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -1018,13 +1304,31 @@ window.PD = window.PD || {};
       e.preventDefault();
     });
     popup.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.target.closest('[data-ct="cat-back"]')) {
+        catFilter = null;
+        updateFromQuery("@", activeTrigger?.query || "", {});
+        return;
+      }
       const bindBtn = e.target.closest('[data-ct="bind-dir"]');
       if (bindBtn) {
         dirBound = true;
         presetMode = null;
         onBindDir();
-        if (activeTrigger) updateFromQuery("@", activeTrigger.query, {});
-        else openPreset({ trigger: "@", query: "", dirBound: true });
+        if (activeTrigger) {
+          if (activeTrigger.node && editor.contains(activeTrigger.node)) {
+            editor.focus();
+            const r = document.createRange();
+            r.setStart(activeTrigger.node, activeTrigger.end);
+            r.collapse(true);
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(r);
+          }
+          updateFromQuery("@", activeTrigger.query, {});
+        } else {
+          openPreset({ trigger: "@", query: "", dirBound: true });
+        }
         return;
       }
       const row = e.target.closest(".ct-row[data-ct-idx]");
@@ -1045,14 +1349,32 @@ window.PD = window.PD || {};
       }
     });
 
-    // Hover tooltip on inline chips
+    // Hover tooltip on inline chips (debounced hide avoids flicker across adjacent chips)
     editor.addEventListener("mouseover", (e) => {
       const chip = e.target.closest(".ct-chip");
-      if (chip) showTooltipFor(chip);
+      if (chip) {
+        clearTimeout(tipHideTimer);
+        tipHideTimer = null;
+        showTooltipFor(chip);
+      }
     });
     editor.addEventListener("mouseout", (e) => {
       const chip = e.target.closest(".ct-chip");
-      if (chip && !chip.contains(e.relatedTarget)) hideTooltip();
+      if (chip && !chip.contains(e.relatedTarget)) {
+        if (e.relatedTarget?.closest?.(".ct-chip")) return;
+        clearTimeout(tipHideTimer);
+        tipHideTimer = setTimeout(() => {
+          tipHideTimer = null;
+          hideTooltip();
+        }, 80);
+      }
+    });
+    editor.addEventListener("mouseleave", () => {
+      clearTimeout(tipHideTimer);
+      tipHideTimer = setTimeout(() => {
+        tipHideTimer = null;
+        hideTooltip();
+      }, 80);
     });
 
     document.addEventListener("click", (e) => {
@@ -1060,25 +1382,40 @@ window.PD = window.PD || {};
         closePopup(false);
       }
     });
-
     // ── Public API for chat-states.js Review States & Footer "/" Button ──────
     function insertSlashFromButton() {
       presetMode = null;
       dismissed = null;
       editor.focus();
       const raw = getPlainText();
+      if (!editor.querySelector(".ct-chip") && raw.length === 0 && editor.firstChild) {
+        editor.innerHTML = "";
+      }
       const prefix = raw.length > 0 && !/\s$/.test(raw) ? " /" : "/";
-      const tNode = document.createTextNode(prefix);
-      editor.appendChild(tNode);
+      const last = editor.lastChild;
+      let tNode;
+      let start;
+      if (last && last.nodeType === Node.TEXT_NODE) {
+        start = last.textContent.length + prefix.length - 1;
+        last.textContent += prefix;
+        tNode = last;
+      } else {
+        tNode = document.createTextNode(prefix);
+        editor.appendChild(tNode);
+        start = prefix.length - 1;
+      }
       placeCaretAfter(tNode);
       syncEmptyAttr();
-      activeTrigger = { trigger: "/", query: "", start: prefix.length - 1, end: prefix.length, occurrence: 0, node: tNode };
+      activeTrigger = { trigger: "/", query: "", start, end: start + 1, occurrence: 0, node: tNode };
       updateFromQuery("/", "", {});
     }
 
     function openPreset(cfg) {
+      clearTimeout(tipHideTimer);
+      tipHideTimer = null;
       closePopup(false);
       pinnedTooltipChip = null;
+      currentTipChip = null;
       tooltip.hidden = true;
       dirBound = cfg.dirBound !== false;
       const text = cfg.text ?? `${cfg.trigger}${cfg.query || ""}`;
@@ -1107,8 +1444,11 @@ window.PD = window.PD || {};
     }
 
     function setRichContent(parts) {
+      clearTimeout(tipHideTimer);
+      tipHideTimer = null;
       closePopup(false);
       pinnedTooltipChip = null;
+      currentTipChip = null;
       tooltip.hidden = true;
       editor.innerHTML = "";
       parts.forEach((p) => {
@@ -1128,8 +1468,11 @@ window.PD = window.PD || {};
     }
 
     function reset() {
+      clearTimeout(tipHideTimer);
+      tipHideTimer = null;
       closePopup(false);
       pinnedTooltipChip = null;
+      currentTipChip = null;
       tooltip.hidden = true;
       dirBound = true;
       editor.innerHTML = "";
@@ -1146,6 +1489,7 @@ window.PD = window.PD || {};
       closePopup,
       setDirBound: (b) => { dirBound = Boolean(b); },
       isOpen: () => !popup.hidden,
+      isComposing: () => composing,
       parseTriggerToken,
     };
   }

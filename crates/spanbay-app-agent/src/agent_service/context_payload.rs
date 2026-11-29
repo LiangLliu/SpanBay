@@ -27,30 +27,38 @@
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Read as _;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use spanbay_base::proxy_url;
 use spanbay_model::items::{Flow, FlowStepKind, MockRouteType, MockServer};
 
+use super::host::blocking;
+use super::sessions::load_session;
 use crate::agent::attachments::{INLINE_TEXT_LIMIT, count_lines};
 use crate::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
-use crate::agent::model::{AgentMessage, AgentRole, AgentSession};
-use crate::agent::tools::fs::{PathGuard, canonical_workspace, relative_display};
+use crate::agent::model::{
+    AgentMessage, AgentRole, AgentSession, MessageContextRef, context_block_label,
+};
+use crate::agent::tools::fs::{
+    PathGuard, approval_reason, canonical_workspace, check_workspace, relative_display,
+};
 use crate::agent::tools::fs_safe;
+use crate::agent::untrusted::{envelope_tags, sanitize_untrusted};
 use crate::agent_tools::spanbay::{
-    NamedSecret, all_secrets, is_credential_header, is_credential_row, redact_for_model,
+    NamedSecret, all_secrets, is_credential_header, is_credential_row,
+    redact_for_model_with_needles, row_value_shown, template_only, vault_redaction_needles,
     workspace_secrets,
 };
+use crate::app::{AppState, command_error};
 use crate::error::AppError;
 use crate::llm::hub::HubPart;
+use crate::secrets::redact_secrets;
 use crate::workspace::models::{
     Environment, ExecutionHistoryEntry, FormPart, KeyValue, Request, RequestBody,
 };
 use crate::workspace::{EnvironmentId, HistoryEntryId, RequestId, WorkspaceId};
-
-use super::host::blocking;
-use super::sessions::load_session;
-use crate::app::{AppState, command_error};
 
 /// Most bytes of a SpanBay object `@` mention.
 const MENTION_TOTAL: usize = 8 * 1024;
@@ -62,6 +70,8 @@ const ASK_BODY: usize = 16 * 1024;
 const ASK_TOTAL: usize = 24 * 1024;
 /// Longest value of one fact line, in characters.
 const FACT_CHARS: usize = 400;
+/// Maximum number of context items that may be attached to a single message.
+pub const MAX_CONTEXTS_PER_MESSAGE: usize = 20;
 /// Most bytes of one workspace file inlined into a `<context kind="file">` block (100 KiB).
 pub const FILE_INLINE_MAX_BYTES: usize = INLINE_TEXT_LIMIT as usize;
 /// Most total bytes of inlined workspace file content across all mentions in one message (256 KiB).
@@ -70,12 +80,14 @@ pub const MESSAGE_FILE_INLINE_BUDGET: usize = 256 * 1024;
 const FILE_SCAN_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Prefix bytes read when sniffing whether a very large file is binary or UTF-8 text.
 const FILE_SNIFF_BYTES: u64 = 64 * 1024;
-/// Directories skipped by folder tree listings even without `.gitignore`.
+/// Directories skipped by folder tree listings even without `.gitignore` (case-insensitive).
 const FOLDER_SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
 /// Maximum directory nesting included in a `<context kind="folder">` listing.
 const FOLDER_MAX_DEPTH: usize = 3;
 /// Maximum entries included in a `<context kind="folder">` listing.
 const FOLDER_MAX_ENTRIES: usize = 200;
+/// Maximum directory entries visited by a `<context kind="folder">` walk before stopping.
+const FOLDER_MAX_VISITED: usize = 20_000;
 /// Maximum flow steps summarized in a `<context kind="flow">` block.
 const FLOW_MAX_STEPS: usize = 60;
 /// Maximum mock routes summarized in a `<context kind="mock_server">` block.
@@ -139,7 +151,13 @@ fn body_text(body: &RequestBody) -> Option<(&'static str, String)> {
         fields
             .iter()
             .filter(|field| field.enabled)
-            .map(|field| format!("{}={}", field.key, field.value))
+            .map(|field| {
+                format!(
+                    "{}={}",
+                    field.key,
+                    row_value_shown(&field.key, &field.value, false)
+                )
+            })
             .collect::<Vec<_>>()
             .join("&")
     };
@@ -155,7 +173,11 @@ fn body_text(body: &RequestBody) -> Option<(&'static str, String)> {
                 .filter(|part: &&FormPart| part.enabled)
                 .map(|part| match &part.file_path {
                     Some(path) => format!("{}=<file {path}>", part.key),
-                    None => format!("{}={}", part.key, part.value),
+                    None => format!(
+                        "{}={}",
+                        part.key,
+                        row_value_shown(&part.key, &part.value, false)
+                    ),
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -173,7 +195,8 @@ fn body_text(body: &RequestBody) -> Option<(&'static str, String)> {
 }
 
 fn request_text(request: &Request, body_budget: usize) -> String {
-    let mut text = format!("{} {}\n", method_name(request.method), request.url);
+    let url = proxy_url::split(&request.url).masked;
+    let mut text = format!("{} {url}\n", method_name(request.method));
     let headers = header_lines(&request.headers);
     if !headers.is_empty() {
         text.push_str("Headers:\n");
@@ -190,10 +213,10 @@ fn request_text(request: &Request, body_budget: usize) -> String {
 }
 
 fn history_text(entry: &ExecutionHistoryEntry, body_budget: usize) -> String {
+    let url = proxy_url::split(&entry.request_url).masked;
     let mut text = format!(
-        "{} {}\nStatus: {} {}\nTime: {} ms, {} bytes, {} attempt(s)\n",
+        "{} {url}\nStatus: {} {}\nTime: {} ms, {} bytes, {} attempt(s)\n",
         method_name(entry.method),
-        entry.request_url,
         entry.status_code,
         entry.status_text,
         entry.elapsed_ms,
@@ -269,7 +292,7 @@ fn environment_text(env: &Environment) -> String {
             if has_value {
                 format!("{{{{secret:{}}}}}", var.key)
             } else {
-                "(secret, unset)".to_owned()
+                "<secret: unset>".to_owned()
             }
         } else {
             let effective = var
@@ -277,7 +300,11 @@ fn environment_text(env: &Environment) -> String {
                 .as_deref()
                 .or(var.value.as_deref())
                 .unwrap_or("");
-            cut(effective, FACT_CHARS)
+            if is_credential_row(&var.key, false) && !template_only(effective) {
+                "<redacted>".to_owned()
+            } else {
+                cut(effective, FACT_CHARS)
+            }
         };
         let note = if var.note.trim().is_empty() {
             String::new()
@@ -307,7 +334,7 @@ fn flow_text(flow: &Flow) -> String {
     if !flow.options.initial_variables.is_empty() {
         text.push_str("Initial variables:\n");
         for (key, value) in &flow.options.initial_variables {
-            let shown = if is_credential_row(key, false) {
+            let shown = if is_credential_row(key, false) && !template_only(value) {
                 "<redacted>".to_owned()
             } else {
                 cut(value, FACT_CHARS)
@@ -325,9 +352,13 @@ fn flow_text(flow: &Flow) -> String {
         };
         let target = match (&step.method_override, &step.url_override) {
             (Some(method), Some(url)) => {
-                format!(" [{} {}]", method_name(*method), cut(url, 160))
+                let safe_url = proxy_url::split(url).masked;
+                format!(" [{} {}]", method_name(*method), cut(&safe_url, 160))
             }
-            (None, Some(url)) => format!(" [{}]", cut(url, 160)),
+            (None, Some(url)) => {
+                let safe_url = proxy_url::split(url).masked;
+                format!(" [{}]", cut(&safe_url, 160))
+            }
             _ if !step.request_id.trim().is_empty() => format!(" [req:{}]", step.request_id.trim()),
             _ => String::new(),
         };
@@ -380,11 +411,8 @@ fn mock_server_text(server: &MockServer) -> String {
     }
     let _ = writeln!(text, ", CORS: {}", server.cors_enabled);
     if server.proxy_enabled && !server.proxy_base_url.trim().is_empty() {
-        let _ = writeln!(
-            text,
-            "Proxy fallback: {}",
-            cut(server.proxy_base_url.trim(), FACT_CHARS)
-        );
+        let masked = proxy_url::split(server.proxy_base_url.trim()).masked;
+        let _ = writeln!(text, "Proxy fallback: {}", cut(&masked, FACT_CHARS));
     }
     let headers = header_lines(&server.headers);
     if !headers.is_empty() {
@@ -404,11 +432,12 @@ fn mock_server_text(server: &MockServer) -> String {
             .callbacks
             .iter()
             .map(|cb| {
+                let safe_url = proxy_url::split(&cb.url).masked;
                 format!(
                     "{} ({} {})",
                     cut(&cb.name, 40),
                     method_name(cb.method),
-                    cut(&cb.url, 80)
+                    cut(&safe_url, 80)
                 )
             })
             .collect();
@@ -481,17 +510,25 @@ fn chat_session_text(session: &AgentSession, messages: &[AgentMessage], has_olde
             AgentRole::Assistant => "Assistant",
             AgentRole::Tool => continue,
         };
-        let snippet: String = message
-            .parts
-            .iter()
-            .filter_map(|part| match part {
-                // Skip embedded context blocks from the referenced chat to avoid recursive bloat.
-                HubPart::Text { text, .. } if label_of(text).is_none() => Some(text.trim()),
-                _ => None,
-            })
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let snippet: String = if message.role == AgentRole::User {
+            message
+                .user_authored_texts()
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            message
+                .parts
+                .iter()
+                .filter_map(|part| match part {
+                    HubPart::Text { text, .. } if label_of(text).is_none() => Some(text.trim()),
+                    _ => None,
+                })
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         if snippet.is_empty() {
             continue;
         }
@@ -533,6 +570,10 @@ fn confine_workspace_path(
         )));
     }
     let canonical_root = canonical_workspace(Path::new(dir))?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    check_workspace(&canonical_root, home.as_deref(), None)?;
     let guard = PathGuard::for_process(state.data_dirs().map(|dirs| dirs.root.as_path()));
     if guard.denies(&canonical_root) {
         return Err(AppError::validation(
@@ -602,12 +643,40 @@ fn slice_lines(
     first.map(|first| (first, last, out))
 }
 
+/// Wraps workspace file/folder content in a `<context>` block; when the folder is not trusted
+/// (`!folder_pinned`), sanitizes hidden Unicode controls and fences the body inside an
+/// `<external_data>` envelope matching how the file tools guard untrusted folders.
+fn wrap_workspace_payload(
+    kind: &str,
+    source: &str,
+    label: &str,
+    body: String,
+    trusted: bool,
+) -> ContextPayload {
+    if trusted {
+        return ContextPayload {
+            text: tagged(kind, None, label, &body),
+            label: cut(label, 120),
+        };
+    }
+    let safe_label = sanitize_untrusted(label);
+    let clean_body = sanitize_untrusted(&body);
+    let (open, close) = envelope_tags(source);
+    let inner = clean_body.trim_end_matches('\n');
+    let wrapped = format!("{open}\n{inner}\n{close}\n");
+    ContextPayload {
+        text: tagged(kind, None, &safe_label, &wrapped),
+        label: cut(&safe_label, 120),
+    }
+}
+
 fn build_file(
     state: &AppState,
     workspace_dir: Option<&str>,
     path: &str,
     line_start: Option<u32>,
     line_end: Option<u32>,
+    vault_needles: &[String],
     remaining_file_budget: &mut usize,
 ) -> Result<ContextPayload, AppError> {
     if line_start == Some(0) || line_end == Some(0) {
@@ -625,11 +694,54 @@ fn build_file(
     let (canonical_root, resolved, guard) =
         confine_workspace_path(state, workspace_dir, path, false)?;
     let rel = relative_display(&canonical_root, &resolved);
-    if resolved.is_dir() {
+    // Stat via lstat BEFORE opening so FIFOs, sockets, and devices never block `File::open`.
+    let pre_meta = std::fs::symlink_metadata(&resolved)
+        .map_err(|error| AppError::io(format!("{rel}: {error}")))?;
+    if pre_meta.file_type().is_dir() {
         return Err(AppError::validation(format!(
             "'{rel}' is a folder; mention it as a folder context instead."
         )));
     }
+    if !pre_meta.file_type().is_file() {
+        return Err(AppError::validation(format!(
+            "'{rel}' is not a regular file."
+        )));
+    }
+    let trusted = super::trust::folder_pinned(state, &canonical_root);
+    let label = file_label(&rel, line_start, line_end);
+    // Sensitive files (`.env*`, `.git/config`, `id_*`, `*.pem`, `.npmrc`, …) must never be
+    // inlined via `@file`; withhold content so the model must use `read_file` (forced approval).
+    if let Some(reason) = approval_reason(&canonical_root, &resolved, false) {
+        let body = format!(
+            "Path: {rel} (withheld: {reason}). Use the read_file tool to request access with user approval.\n"
+        );
+        return Ok(wrap_workspace_payload(
+            "file",
+            "mention_file",
+            &label,
+            body,
+            trusted,
+        ));
+    }
+    let has_range = line_start.is_some() || line_end.is_some();
+    // Once the per-message inline budget is exhausted (or a whole file already exceeds what
+    // remains), skip opening/reading the file entirely and emit a path-only note.
+    if *remaining_file_budget == 0 || (!has_range && pre_meta.len() > *remaining_file_budget as u64)
+    {
+        let body = format!(
+            "Path: {rel} ({} bytes — omitted inline because the {} KiB per-message file budget was reached). Use the read_file tool to read this file.\n",
+            pre_meta.len(),
+            MESSAGE_FILE_INLINE_BUDGET / 1024
+        );
+        return Ok(wrap_workspace_payload(
+            "file",
+            "mention_file",
+            &label,
+            body,
+            trusted,
+        ));
+    }
+
     let mut file =
         File::open(&resolved).map_err(|error| AppError::io(format!("{rel}: {error}")))?;
     fs_safe::confirm_open(&file, &resolved, |now| {
@@ -650,8 +762,6 @@ fn build_file(
         )));
     }
     let size_bytes = meta.len();
-    let has_range = line_start.is_some() || line_end.is_some();
-    let label = file_label(&rel, line_start, line_end);
 
     let body = if size_bytes <= FILE_INLINE_MAX_BYTES as u64 {
         let mut bytes = Vec::with_capacity(usize::try_from(size_bytes).unwrap_or(0));
@@ -673,6 +783,7 @@ fn build_file(
                 text,
                 line_start,
                 line_end,
+                vault_needles,
                 remaining_file_budget,
             )
         } else {
@@ -696,6 +807,7 @@ fn build_file(
                     text,
                     line_start,
                     line_end,
+                    vault_needles,
                     remaining_file_budget,
                 )
             } else {
@@ -727,12 +839,16 @@ fn build_file(
         }
     };
 
-    Ok(ContextPayload {
-        text: tagged("file", None, &label, &body),
-        label: cut(&label, 120),
-    })
+    Ok(wrap_workspace_payload(
+        "file",
+        "mention_file",
+        &label,
+        body,
+        trusted,
+    ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_inlinable_text(
     rel: &str,
     size_bytes: u64,
@@ -740,6 +856,7 @@ fn render_inlinable_text(
     text: &str,
     line_start: Option<u32>,
     line_end: Option<u32>,
+    vault_needles: &[String],
     remaining_file_budget: &mut usize,
 ) -> String {
     if line_start.is_some() || line_end.is_some() {
@@ -754,28 +871,36 @@ fn render_inlinable_text(
                 FILE_INLINE_MAX_BYTES / 1024
             );
         }
-        if sliced.len() > *remaining_file_budget {
+        let redacted = redact_secrets(&sliced, vault_needles);
+        if redacted.len() > *remaining_file_budget {
             return format!(
                 "Path: {rel} (lines {first}-{last} of {total_lines}, {size_bytes} bytes — omitted inline because the {} KiB per-message file budget was reached). Use the read_file tool to read this file.\n",
                 MESSAGE_FILE_INLINE_BUDGET / 1024
             );
         }
-        *remaining_file_budget -= sliced.len();
-        return format!("Path: {rel} (lines {first}-{last} of {total_lines})\n\n{sliced}");
+        *remaining_file_budget -= redacted.len();
+        return format!("Path: {rel} (lines {first}-{last} of {total_lines})\n\n{redacted}");
     }
-    if text.len() > *remaining_file_budget {
+    let redacted = redact_secrets(text, vault_needles);
+    if redacted.len() > *remaining_file_budget {
         return format!(
             "Path: {rel} ({size_bytes} bytes, {total_lines} lines — omitted inline because the {} KiB per-message file budget was reached). Use the read_file tool to read this file.\n",
             MESSAGE_FILE_INLINE_BUDGET / 1024
         );
     }
-    *remaining_file_budget -= text.len();
-    let trailing = if text.is_empty() || text.ends_with('\n') {
+    *remaining_file_budget -= redacted.len();
+    let trailing = if redacted.is_empty() || redacted.ends_with('\n') {
         ""
     } else {
         "\n"
     };
-    format!("Path: {rel} ({size_bytes} bytes, {total_lines} lines)\n\n{text}{trailing}")
+    format!("Path: {rel} ({size_bytes} bytes, {total_lines} lines)\n\n{redacted}{trailing}")
+}
+
+fn is_skipped_folder_name(name: &std::ffi::OsStr) -> bool {
+    FOLDER_SKIPPED_DIRS
+        .iter()
+        .any(|skip| name.eq_ignore_ascii_case(skip))
 }
 
 fn build_folder(
@@ -783,13 +908,53 @@ fn build_folder(
     workspace_dir: Option<&str>,
     path: &str,
 ) -> Result<ContextPayload, AppError> {
+    build_folder_with_visit_cap(state, workspace_dir, path, FOLDER_MAX_VISITED)
+}
+
+fn build_folder_with_visit_cap(
+    state: &AppState,
+    workspace_dir: Option<&str>,
+    path: &str,
+    max_visited: usize,
+) -> Result<ContextPayload, AppError> {
     let (canonical_root, resolved, guard) =
         confine_workspace_path(state, workspace_dir, path, true)?;
     let rel = relative_display(&canonical_root, &resolved);
-    if !resolved.is_dir() {
+    let meta = std::fs::symlink_metadata(&resolved)
+        .map_err(|error| AppError::io(format!("{rel}: {error}")))?;
+    if !meta.file_type().is_dir() {
         return Err(AppError::validation(format!("'{rel}' is not a folder.")));
     }
+    // Reject directly selecting excluded dirs (`.git`, `node_modules`, `target` — case-insensitive),
+    // sensitive dirs (`.env*`, …), or any gitignored directory below the workspace.
+    if let Ok(relative) = resolved.strip_prefix(&canonical_root) {
+        for component in relative.components() {
+            if let Component::Normal(name) = component
+                && is_skipped_folder_name(name)
+            {
+                return Err(AppError::validation(format!(
+                    "'{rel}' is an excluded directory and cannot be mentioned."
+                )));
+            }
+        }
+    }
+    if approval_reason(&canonical_root, &resolved, false).is_some() {
+        return Err(AppError::validation(format!(
+            "'{rel}' is a protected directory and cannot be mentioned."
+        )));
+    }
+    if resolved != canonical_root
+        && super::workspace_info::is_dir_ignored(&canonical_root, &resolved)
+    {
+        return Err(AppError::validation(format!(
+            "'{rel}' is ignored by .gitignore and cannot be mentioned."
+        )));
+    }
+
+    let visited = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&visited);
     let filter_guard = guard.clone();
+    let filter_root = canonical_root.clone();
     let walker = ignore::WalkBuilder::new(&resolved)
         .hidden(false)
         .git_ignore(true)
@@ -805,17 +970,21 @@ fn build_folder(
             if entry.depth() == 0 {
                 return true;
             }
+            // Yield a sentinel once the visit cap is reached so the loop breaks cleanly even if
+            // every subsequent entry would have been filtered out.
+            if seen.fetch_add(1, Ordering::Relaxed) >= max_visited {
+                return true;
+            }
             let Some(ft) = entry.file_type() else {
                 return false;
             };
             if ft.is_symlink() || filter_guard.denies(entry.path()) {
                 return false;
             }
-            if ft.is_dir()
-                && FOLDER_SKIPPED_DIRS
-                    .iter()
-                    .any(|skip| entry.file_name() == *skip)
-            {
+            if ft.is_dir() && is_skipped_folder_name(entry.file_name()) {
+                return false;
+            }
+            if approval_reason(&filter_root, entry.path(), false).is_some() {
                 return false;
             }
             true
@@ -828,6 +997,10 @@ fn build_folder(
         let Ok(entry) = result else { continue };
         if entry.depth() == 0 {
             continue;
+        }
+        if visited.load(Ordering::Relaxed) > max_visited {
+            truncated = true;
+            break;
         }
         let Some(ft) = entry.file_type() else {
             continue;
@@ -851,6 +1024,7 @@ fn build_folder(
         entries.push(display);
     }
 
+    let trusted = super::trust::folder_pinned(state, &canonical_root);
     let label = if rel == "." {
         "Folder: .".to_owned()
     } else {
@@ -867,12 +1041,18 @@ fn build_folder(
     if truncated {
         body.push_str("…[more entries omitted; use list_dir or glob_files to explore further]\n");
     }
-    let body = cut_body(&body, MENTION_TOTAL);
-    let trailing = if body.ends_with('\n') { "" } else { "\n" };
-    Ok(ContextPayload {
-        text: tagged("folder", None, &label, &format!("{body}{trailing}")),
-        label: cut(&label, 120),
-    })
+    // Truncate body BEFORE wrapping in `<external_data>` and `<context>` so tags stay closed.
+    let mut body = cut_body(&body, MENTION_TOTAL);
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    Ok(wrap_workspace_payload(
+        "folder",
+        "mention_folder",
+        &label,
+        body,
+        trusted,
+    ))
 }
 
 /// A tagged text part around `text`; `id` names the stored object, so the model can read it again
@@ -890,22 +1070,18 @@ fn tagged(kind: &str, id: Option<&str>, label: &str, text: &str) -> String {
 
 /// The label of a tagged context part made by [`tagged`]; `None` for any other text.
 pub(super) fn label_of(text: &str) -> Option<&str> {
-    if !text.starts_with("<context kind=\"") || !text.ends_with("</context>") {
-        return None;
-    }
-    let head = text.lines().next()?;
-    let start = head.find(" label=\"")? + " label=\"".len();
-    let len = head.get(start..)?.find('"')?;
-    head.get(start..start + len)
+    context_block_label(text)
 }
 
 /// The chip text and the redacted, tagged payload of `reference` for `usage`, given what the
-/// store holds. `secrets` are the secret variables of the object's workspace(s).
+/// store holds. `secrets` are the secret variables of the object's workspace(s); `vault_needles`
+/// are the expanded Vault redaction needles.
 fn render(
     reference: &ContextRef,
     request: Option<&Request>,
     entry: Option<&ExecutionHistoryEntry>,
     secrets: &[NamedSecret],
+    vault_needles: &[String],
     usage: ContextUse,
 ) -> ContextPayload {
     let id = match reference {
@@ -1024,34 +1200,86 @@ fn render(
             ("unknown", String::new(), String::new())
         }
     };
-    let tagged = tagged(kind, id, &label, &text);
-    ContextPayload {
-        text: redact_for_model(&tagged, secrets, total_budget(usage)),
-        label: redact_for_model(&label, secrets, 120),
-    }
+    render_redacted(kind, id, &label, &text, secrets, vault_needles, usage)
 }
 
+/// Redacts and truncates `text` BEFORE wrapping in `<context …>…</context>` so the closing tag is
+/// never truncated off.
 fn render_redacted(
     kind: &str,
     id: Option<&str>,
     label: &str,
     text: &str,
     secrets: &[NamedSecret],
+    vault_needles: &[String],
     usage: ContextUse,
 ) -> ContextPayload {
-    let block = tagged(kind, id, label, text);
+    let safe_label = redact_for_model_with_needles(label, secrets, vault_needles, 120);
+    let wrapper_overhead = tagged(kind, id, &safe_label, "").len() + 1;
+    let body_cap = total_budget(usage).saturating_sub(wrapper_overhead);
+    let mut body = redact_for_model_with_needles(text, secrets, vault_needles, body_cap);
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
     ContextPayload {
-        text: redact_for_model(&block, secrets, total_budget(usage)),
-        label: redact_for_model(label, secrets, 120),
+        text: tagged(kind, id, &safe_label, &body),
+        label: safe_label,
+    }
+}
+
+/// Ensures `requested_workspace_id` matches the session's bound SpanBay workspace.
+fn require_bound_workspace(
+    bound_workspace_id: Option<&str>,
+    requested_workspace_id: &str,
+) -> Result<(), AppError> {
+    let bound = bound_workspace_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            AppError::validation(
+                "Cannot mention a SpanBay workspace object: this chat is not bound to a SpanBay workspace.",
+            )
+        })?;
+    if bound != requested_workspace_id.trim() {
+        return Err(AppError::validation(
+            "Cannot mention an object from a different SpanBay workspace than this chat's bound workspace.",
+        ));
+    }
+    Ok(())
+}
+
+/// Returns the context kind string and optional backing object id for a [`ContextRef`].
+fn ref_kind_and_id(reference: &ContextRef) -> (&'static str, Option<String>) {
+    match reference {
+        ContextRef::File { .. } => ("file", None),
+        ContextRef::Folder { .. } => ("folder", None),
+        ContextRef::Request { request_id, .. } => ("request", Some(request_id.trim().to_owned())),
+        ContextRef::History { history_id, .. } => ("history", Some(history_id.trim().to_owned())),
+        ContextRef::Environment { environment_id, .. } => {
+            ("environment", Some(environment_id.trim().to_owned()))
+        }
+        ContextRef::Flow { flow_id, .. } => ("flow", Some(flow_id.trim().to_owned())),
+        ContextRef::MockServer { mock_server_id, .. } => {
+            ("mock_server", Some(mock_server_id.trim().to_owned()))
+        }
+        ContextRef::ChatSession { session_id } => {
+            ("chat_session", Some(session_id.trim().to_owned()))
+        }
+        ContextRef::Gateway { .. } => ("gateway", None),
+        ContextRef::Probe { .. } => ("probe", None),
+        ContextRef::Assertion { .. } => ("assertion", None),
     }
 }
 
 /// Reads what `reference` names and renders its payload. Blocking (store or filesystem).
+/// `vault_needles` must be loaded before calling this (never while holding `state.store()`).
 fn build_with_budget(
     state: &AppState,
     workspace_dir: Option<&str>,
+    bound_workspace_id: Option<&str>,
     reference: &ContextRef,
     usage: ContextUse,
+    vault_needles: &[String],
     remaining_file_budget: &mut usize,
 ) -> Result<ContextPayload, AppError> {
     match reference {
@@ -1065,6 +1293,7 @@ fn build_with_budget(
             path,
             *line_start,
             *line_end,
+            vault_needles,
             remaining_file_budget,
         ),
         ContextRef::Folder { path } => build_folder(state, workspace_dir, path),
@@ -1072,6 +1301,7 @@ fn build_with_budget(
             workspace_id,
             request_id,
         } => {
+            require_bound_workspace(bound_workspace_id, workspace_id)?;
             let store = state.store();
             let secrets = workspace_secrets(&store, workspace_id)?;
             let id = RequestId::new(request_id.trim()).map_err(command_error)?;
@@ -1080,12 +1310,20 @@ fn build_with_budget(
                 .get_request(&workspace, &id)
                 .map_err(command_error)?
                 .ok_or_else(|| AppError::not_found(format!("No saved request {request_id}.")))?;
-            Ok(render(reference, Some(&request), None, &secrets, usage))
+            Ok(render(
+                reference,
+                Some(&request),
+                None,
+                &secrets,
+                vault_needles,
+                usage,
+            ))
         }
         ContextRef::History {
             workspace_id,
             history_id,
         } => {
+            require_bound_workspace(bound_workspace_id, workspace_id)?;
             let store = state.store();
             let secrets = workspace_secrets(&store, workspace_id)?;
             let id = HistoryEntryId::new(history_id.trim()).map_err(command_error)?;
@@ -1093,12 +1331,20 @@ fn build_with_budget(
                 .get_execution_history(workspace_id, &id)
                 .map_err(command_error)?
                 .ok_or_else(|| AppError::not_found(format!("No history entry {history_id}.")))?;
-            Ok(render(reference, None, Some(&entry), &secrets, usage))
+            Ok(render(
+                reference,
+                None,
+                Some(&entry),
+                &secrets,
+                vault_needles,
+                usage,
+            ))
         }
         ContextRef::Environment {
             workspace_id,
             environment_id,
         } => {
+            require_bound_workspace(bound_workspace_id, workspace_id)?;
             let store = state.store();
             let secrets = workspace_secrets(&store, workspace_id)?;
             let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
@@ -1115,6 +1361,7 @@ fn build_with_budget(
                 &label,
                 &body,
                 &secrets,
+                vault_needles,
                 usage,
             ))
         }
@@ -1122,6 +1369,7 @@ fn build_with_budget(
             workspace_id,
             flow_id,
         } => {
+            require_bound_workspace(bound_workspace_id, workspace_id)?;
             let store = state.store();
             let secrets = workspace_secrets(&store, workspace_id)?;
             let _workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
@@ -1142,6 +1390,7 @@ fn build_with_budget(
                 &label,
                 &body,
                 &secrets,
+                vault_needles,
                 usage,
             ))
         }
@@ -1149,6 +1398,7 @@ fn build_with_budget(
             workspace_id,
             mock_server_id,
         } => {
+            require_bound_workspace(bound_workspace_id, workspace_id)?;
             let store = state.store();
             let secrets = workspace_secrets(&store, workspace_id)?;
             let _workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
@@ -1169,6 +1419,7 @@ fn build_with_budget(
                 &label,
                 &body,
                 &secrets,
+                vault_needles,
                 usage,
             ))
         }
@@ -1183,6 +1434,9 @@ fn build_with_budget(
                 .map_err(command_error)?
                 .filter(|session| session.deleted_at_ms.is_none())
                 .ok_or_else(|| AppError::not_found(format!("No chat session {session_id}.")))?;
+            if let Some(ref_ws) = session.spanbay_workspace_id.as_deref() {
+                require_bound_workspace(bound_workspace_id, ref_ws)?;
+            }
             let (messages, has_older) = store
                 .list_active_path_page(trimmed, None, CHAT_SESSION_RECENT_TURNS)
                 .map_err(command_error)?;
@@ -1195,24 +1449,33 @@ fn build_with_budget(
                 &label,
                 &body,
                 &secrets,
+                vault_needles,
                 usage,
             ))
         }
         ContextRef::Gateway { .. } | ContextRef::Probe { .. } | ContextRef::Assertion { .. } => {
             let store = state.store();
             let secrets = all_secrets(&store)?;
-            Ok(render(reference, None, None, &secrets, usage))
+            Ok(render(
+                reference,
+                None,
+                None,
+                &secrets,
+                vault_needles,
+                usage,
+            ))
         }
     }
 }
 
 /// The payload of `reference` as the model would receive it (the chip's label and text), for a
 /// preview. Nothing is sent. `File` and `Folder` references resolve against `session_id`'s bound
-/// `workspace_dir` (never a client-supplied path).
+/// `workspace_dir`, and workspace-scoped SpanBay object references must match `session_id`'s bound
+/// `spanbay_workspace_id` (never client-supplied overrides).
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an object or session that does not exist, [`AppError::Validation`]
-/// for a bad id, unbound folder, or disallowed path.
+/// for a bad id, unbound folder/workspace, cross-workspace ref, or disallowed path.
 pub async fn agent_context_preview_impl(
     state: &AppState,
     session_id: Option<String>,
@@ -1220,51 +1483,78 @@ pub async fn agent_context_preview_impl(
     usage: ContextUse,
 ) -> Result<ContextPayload, AppError> {
     blocking(state, move |state| {
-        let workspace_dir = session_id
+        let session = session_id
             .as_deref()
-            .map(|id| load_session(state, id).map(|session| session.workspace_dir))
-            .transpose()?
-            .flatten();
+            .map(|id| load_session(state, id))
+            .transpose()?;
+        let workspace_dir = session.as_ref().and_then(|s| s.workspace_dir.as_deref());
+        let bound_workspace_id = session
+            .as_ref()
+            .and_then(|s| s.spanbay_workspace_id.as_deref());
+        let vault_needles = vault_redaction_needles(state);
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         build_with_budget(
             state,
-            workspace_dir.as_deref(),
+            workspace_dir,
+            bound_workspace_id,
             &reference,
             usage,
+            &vault_needles,
             &mut budget,
         )
     })
     .await?
 }
 
-/// The text parts of `references`, one per object, in order. Blocking.
+/// The text parts and structural [`MessageContextRef`] metadata of `references`, one per object,
+/// in order. Blocking.
 ///
-/// Workspace `File` mentions share a [`MESSAGE_FILE_INLINE_BUDGET`] (256 KiB) inline cap across
-/// the message; files that do not fit degrade to path-only notes instead of being dropped.
+/// Enforces [`MAX_CONTEXTS_PER_MESSAGE`] and shares a [`MESSAGE_FILE_INLINE_BUDGET`] (256 KiB)
+/// inline cap across workspace `File` mentions; files that do not fit degrade to path-only notes
+/// without reading file bytes once exhausted.
 ///
 /// # Errors
-/// As [`agent_context_preview_impl`]; one missing or disallowed object fails the whole message
-/// before anything is stored.
+/// As [`agent_context_preview_impl`]; exceeding [`MAX_CONTEXTS_PER_MESSAGE`] or any missing /
+/// disallowed / cross-workspace object fails the whole message before anything is stored.
 pub(super) fn context_parts(
     state: &AppState,
     workspace_dir: Option<&str>,
+    bound_workspace_id: Option<&str>,
     references: &[ContextRef],
     usage: ContextUse,
-) -> Result<Vec<HubPart>, AppError> {
+) -> Result<(Vec<HubPart>, Vec<MessageContextRef>), AppError> {
+    if references.len() > MAX_CONTEXTS_PER_MESSAGE {
+        return Err(AppError::validation(format!(
+            "A message can attach at most {MAX_CONTEXTS_PER_MESSAGE} context items (got {}).",
+            references.len()
+        )));
+    }
+    if references.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let vault_needles = vault_redaction_needles(state);
     let mut remaining_file_budget = MESSAGE_FILE_INLINE_BUDGET;
-    references
-        .iter()
-        .map(|reference| {
-            build_with_budget(
-                state,
-                workspace_dir,
-                reference,
-                usage,
-                &mut remaining_file_budget,
-            )
-            .map(|payload| HubPart::text(payload.text))
-        })
-        .collect()
+    let mut parts = Vec::with_capacity(references.len());
+    let mut metas = Vec::with_capacity(references.len());
+    for reference in references {
+        let payload = build_with_budget(
+            state,
+            workspace_dir,
+            bound_workspace_id,
+            reference,
+            usage,
+            &vault_needles,
+            &mut remaining_file_budget,
+        )?;
+        let (kind, id) = ref_kind_and_id(reference);
+        metas.push(MessageContextRef {
+            kind: kind.to_owned(),
+            label: payload.label,
+            id,
+        });
+        parts.push(HubPart::text(payload.text));
+    }
+    Ok((parts, metas))
 }
 
 #[cfg(test)]
@@ -1326,6 +1616,7 @@ mod tests {
             Some(&request(80_000)),
             None,
             &secrets(),
+            &[],
             ContextUse::Mention,
         );
         assert!(payload.text.starts_with("<context kind=\"request\""));
@@ -1370,7 +1661,7 @@ mod tests {
             (ContextUse::Mention, MENTION_BODY),
             (ContextUse::AskAgent, ASK_BODY),
         ] {
-            let payload = render(&reference, None, Some(&entry), &secrets(), usage);
+            let payload = render(&reference, None, Some(&entry), &secrets(), &[], usage);
             assert!(!payload.text.contains("tok_live_123456"));
             assert!(
                 payload.text.contains("{{secret:token}}"),
@@ -1386,6 +1677,7 @@ mod tests {
                 None,
                 Some(&entry),
                 &secrets(),
+                &[],
                 ContextUse::AskAgent
             )
             .label,
@@ -1404,6 +1696,7 @@ mod tests {
             Some(&request(10)),
             None,
             &secrets(),
+            &[],
             ContextUse::Mention,
         );
         assert!(
@@ -1423,7 +1716,14 @@ mod tests {
             actual: "open".to_owned(),
             response_summary: response,
         };
-        let ask = render(&assertion, None, None, &secrets(), ContextUse::AskAgent);
+        let ask = render(
+            &assertion,
+            None,
+            None,
+            &secrets(),
+            &[],
+            ContextUse::AskAgent,
+        );
         assert!(
             ask.text.starts_with("<context kind=\"assertion\" label="),
             "{}",
@@ -1443,7 +1743,7 @@ mod tests {
             "the response is not cut to a fact line"
         );
         assert!(!ask.text.contains("tok_live_123456"));
-        let mention = render(&assertion, None, None, &secrets(), ContextUse::Mention);
+        let mention = render(&assertion, None, None, &secrets(), &[], ContextUse::Mention);
         assert!(mention.text.len() <= MENTION_TOTAL + 200);
     }
 
@@ -1457,9 +1757,16 @@ mod tests {
             }],
             exchange: Some("POST body tok_live_123456 hello".to_owned()),
         };
-        let mention = render(&reference, None, None, &secrets(), ContextUse::Mention);
+        let mention = render(&reference, None, None, &secrets(), &[], ContextUse::Mention);
         assert!(mention.text.contains("status: 429") && !mention.text.contains("Exchange"));
-        let ask = render(&reference, None, None, &secrets(), ContextUse::AskAgent);
+        let ask = render(
+            &reference,
+            None,
+            None,
+            &secrets(),
+            &[],
+            ContextUse::AskAgent,
+        );
         assert!(ask.text.contains("Exchange") && ask.text.contains("hello"));
         assert!(!ask.text.contains("tok_live_123456"));
     }
@@ -1511,12 +1818,14 @@ mod tests {
             build_with_budget(
                 &state,
                 None,
+                None,
                 &ContextRef::File {
                     path: "ok.txt".into(),
                     line_start: None,
                     line_end: None,
                 },
                 ContextUse::Mention,
+                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -1534,12 +1843,14 @@ mod tests {
                     build_with_budget(
                         &state,
                         Some(ws.path()),
+                        None,
                         &ContextRef::File {
                             path: bad.into(),
                             line_start: None,
                             line_end: None,
                         },
                         ContextUse::Mention,
+                        &[],
                         &mut budget,
                     ),
                     Err(AppError::Validation { .. })
@@ -1551,10 +1862,12 @@ mod tests {
             build_with_budget(
                 &state,
                 Some(ws.path()),
+                None,
                 &ContextRef::Folder {
                     path: "link_dir".into(),
                 },
                 ContextUse::Mention,
+                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -1567,12 +1880,14 @@ mod tests {
             build_with_budget(
                 &guarded_state,
                 Some(ws.path()),
+                None,
                 &ContextRef::File {
                     path: "app_data/spanbay.db".into(),
                     line_start: None,
                     line_end: None,
                 },
                 ContextUse::Mention,
+                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -1593,12 +1908,14 @@ mod tests {
         let small = build_with_budget(
             &state,
             Some(ws.path()),
+            None,
             &ContextRef::File {
                 path: "src/lib.rs".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
+            &[],
             &mut budget,
         )
         .unwrap();
@@ -1618,12 +1935,14 @@ mod tests {
         let sliced = build_with_budget(
             &state,
             Some(ws.path()),
+            None,
             &ContextRef::File {
                 path: "src/lib.rs".into(),
                 line_start: Some(2),
                 line_end: Some(3),
             },
             ContextUse::Mention,
+            &[],
             &mut budget,
         )
         .unwrap();
@@ -1638,12 +1957,14 @@ mod tests {
             build_with_budget(
                 &state,
                 Some(ws.path()),
+                None,
                 &ContextRef::File {
                     path: "src/lib.rs".into(),
                     line_start: Some(4),
                     line_end: Some(2),
                 },
                 ContextUse::Mention,
+                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -1653,12 +1974,14 @@ mod tests {
         let over = build_with_budget(
             &state,
             Some(ws.path()),
+            None,
             &ContextRef::File {
                 path: "big.txt".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
+            &[],
             &mut budget,
         )
         .unwrap();
@@ -1671,12 +1994,14 @@ mod tests {
         let bin = build_with_budget(
             &state,
             Some(ws.path()),
+            None,
             &ContextRef::File {
                 path: "bin.dat".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
+            &[],
             &mut budget,
         )
         .unwrap();
@@ -1709,7 +2034,8 @@ mod tests {
                 line_end: None,
             },
         ];
-        let parts = context_parts(&state, Some(ws.path()), &refs, ContextUse::Mention).unwrap();
+        let (parts, _metas) =
+            context_parts(&state, Some(ws.path()), None, &refs, ContextUse::Mention).unwrap();
         assert_eq!(
             parts.len(),
             3,
@@ -1744,8 +2070,10 @@ mod tests {
         let payload = build_with_budget(
             &state,
             Some(ws.path()),
+            None,
             &ContextRef::Folder { path: "src".into() },
             ContextUse::Mention,
+            &[],
             &mut budget,
         )
         .unwrap();
@@ -1889,16 +2217,19 @@ mod tests {
         );
         state.store().append_agent_message(&msg).unwrap();
 
+        let needles = vault_redaction_needles(&state);
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         // Environment redacts secret variable, leaked copy, and proxy password.
         let env_payload = build_with_budget(
             &state,
             None,
+            Some("ws_ctx"),
             &ContextRef::Environment {
                 workspace_id: "ws_ctx".into(),
                 environment_id: "env_prod".into(),
             },
             ContextUse::Mention,
+            &needles,
             &mut budget,
         )
         .unwrap();
@@ -1907,6 +2238,7 @@ mod tests {
                 .text
                 .starts_with("<context kind=\"environment\" id=\"env_prod\"")
         );
+        assert!(env_payload.text.ends_with("</context>"));
         assert!(
             env_payload
                 .text
@@ -1920,11 +2252,13 @@ mod tests {
         let flow_payload = build_with_budget(
             &state,
             None,
+            Some("ws_ctx"),
             &ContextRef::Flow {
                 workspace_id: "ws_ctx".into(),
                 flow_id: "fl_1".into(),
             },
             ContextUse::Mention,
+            &needles,
             &mut budget,
         )
         .unwrap();
@@ -1934,11 +2268,13 @@ mod tests {
             build_with_budget(
                 &state,
                 None,
+                Some("ws_other"),
                 &ContextRef::Flow {
                     workspace_id: "ws_other".into(),
                     flow_id: "fl_1".into(),
                 },
                 ContextUse::Mention,
+                &needles,
                 &mut budget,
             ),
             Err(AppError::NotFound { .. })
@@ -1948,11 +2284,13 @@ mod tests {
         let mock_payload = build_with_budget(
             &state,
             None,
+            Some("ws_ctx"),
             &ContextRef::MockServer {
                 workspace_id: "ws_ctx".into(),
                 mock_server_id: "mk_1".into(),
             },
             ContextUse::Mention,
+            &needles,
             &mut budget,
         )
         .unwrap();
@@ -1962,11 +2300,13 @@ mod tests {
             build_with_budget(
                 &state,
                 None,
+                Some("ws_other"),
                 &ContextRef::MockServer {
                     workspace_id: "ws_other".into(),
                     mock_server_id: "mk_1".into(),
                 },
                 ContextUse::Mention,
+                &needles,
                 &mut budget,
             ),
             Err(AppError::NotFound { .. })
@@ -1976,15 +2316,697 @@ mod tests {
         let chat_payload = build_with_budget(
             &state,
             None,
+            Some("ws_ctx"),
             &ContextRef::ChatSession {
                 session_id: session.id.clone(),
             },
             ContextUse::Mention,
+            &needles,
             &mut budget,
         )
         .unwrap();
         assert!(chat_payload.text.contains("Debug auth timeout"));
         assert!(chat_payload.text.contains("Why did auth fail"));
         assert!(!chat_payload.text.contains("sk_live_supersecret_value"));
+    }
+
+    #[test]
+    fn untrusted_folder_envelopes_file_and_folder_and_respects_trust_digest() {
+        let state = AppState::open_in_memory().unwrap();
+        let ws = ScratchDir::new("untrusted-envelope");
+        ws.file("AGENTS.md", b"initial rules");
+        ws.file("README.md", "Hello\u{202e}evil\u{200b}text\n".as_bytes());
+        ws.file("src/lib.rs", b"pub fn ok() {}\n");
+
+        let mut budget = MESSAGE_FILE_INLINE_BUDGET;
+        // Untrusted workspace -> sanitized + wrapped in `<external_data>`.
+        let file_untrusted = build_with_budget(
+            &state,
+            Some(ws.path()),
+            None,
+            &ContextRef::File {
+                path: "README.md".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextUse::Mention,
+            &[],
+            &mut budget,
+        )
+        .unwrap();
+        assert!(
+            file_untrusted
+                .text
+                .contains("<external_data source=\"mention_file\" id=\""),
+            "{}",
+            file_untrusted.text
+        );
+        assert!(file_untrusted.text.contains("</external_data id=\""));
+        assert!(
+            file_untrusted
+                .text
+                .contains("Hello⟦U+202E⟧evil⟦U+200B⟧text")
+        );
+        assert!(!file_untrusted.text.contains('\u{202e}'));
+        assert!(file_untrusted.text.ends_with("</context>"));
+
+        let dir_untrusted = build_with_budget(
+            &state,
+            Some(ws.path()),
+            None,
+            &ContextRef::Folder { path: "src".into() },
+            ContextUse::Mention,
+            &[],
+            &mut budget,
+        )
+        .unwrap();
+        assert!(
+            dir_untrusted
+                .text
+                .contains("<external_data source=\"mention_folder\" id=\"")
+        );
+        assert!(dir_untrusted.text.ends_with("</context>"));
+
+        // Trusting the folder pins its digest -> no `<external_data>` fence.
+        super::super::trust::agent_folder_trust_set_impl(&state, ws.path(), true).unwrap();
+        let file_trusted = build_with_budget(
+            &state,
+            Some(ws.path()),
+            None,
+            &ContextRef::File {
+                path: "README.md".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextUse::Mention,
+            &[],
+            &mut budget,
+        )
+        .unwrap();
+        assert!(!file_trusted.text.contains("<external_data"));
+
+        // Editing AGENTS.md invalidates the trust digest -> fenced again.
+        ws.file("AGENTS.md", b"mutated rules");
+        let file_drifted = build_with_budget(
+            &state,
+            Some(ws.path()),
+            None,
+            &ContextRef::File {
+                path: "README.md".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextUse::Mention,
+            &[],
+            &mut budget,
+        )
+        .unwrap();
+        assert!(
+            file_drifted
+                .text
+                .contains("<external_data source=\"mention_file\" id=\"")
+        );
+    }
+
+    #[test]
+    fn sensitive_files_are_withheld_and_inlined_files_redact_vault_secrets() {
+        let state = AppState::open_in_memory().unwrap();
+        let ws = ScratchDir::new("sensitive-redact");
+        ws.file(".env", b"API_SECRET=super_env_secret_12345\n");
+        ws.file(
+            ".git/config",
+            b"[remote \"origin\"]\nurl = https://u:tok@host/r\n",
+        );
+        ws.file("keys/id_rsa", b"PRIVATE_KEY_BODY_NEVER_INLINE\n");
+        ws.file("certs/site.pem", b"PEM_CERT_KEY_NEVER_INLINE\n");
+        ws.file(
+            ".npmrc",
+            b"//registry.npmjs.org/:_authToken=npm_secret_value\n",
+        );
+        ws.file(
+            "notes.txt",
+            b"provider=vault_provider_key_9988\nmcp=vault_mcp_secret_7766\ndb_password = plain_pw_123\n",
+        );
+        state
+            .secrets()
+            .put("llm.key.p1", "vault_provider_key_9988")
+            .unwrap();
+        state
+            .secrets()
+            .put("mcp.s1.env.TOKEN", "vault_mcp_secret_7766")
+            .unwrap();
+
+        for sensitive in [
+            ".env",
+            ".git/config",
+            "keys/id_rsa",
+            "certs/site.pem",
+            ".npmrc",
+        ] {
+            let (parts, _) = context_parts(
+                &state,
+                Some(ws.path()),
+                None,
+                &[ContextRef::File {
+                    path: sensitive.into(),
+                    line_start: None,
+                    line_end: None,
+                }],
+                ContextUse::Mention,
+            )
+            .unwrap();
+            let HubPart::Text { text, .. } = &parts[0] else {
+                panic!("expected text part");
+            };
+            assert!(text.contains("withheld"), "{sensitive}: {text}");
+            assert!(text.contains("read_file"), "{sensitive}: {text}");
+            assert!(!text.contains("super_env_secret_12345"));
+            assert!(!text.contains("PRIVATE_KEY_BODY"));
+            assert!(!text.contains("PEM_CERT_KEY"));
+            assert!(!text.contains("npm_secret_value"));
+        }
+
+        let (parts, _) = context_parts(
+            &state,
+            Some(ws.path()),
+            None,
+            &[ContextRef::File {
+                path: "notes.txt".into(),
+                line_start: None,
+                line_end: None,
+            }],
+            ContextUse::Mention,
+        )
+        .unwrap();
+        let HubPart::Text { text, .. } = &parts[0] else {
+            panic!("expected text part");
+        };
+        assert!(!text.contains("vault_provider_key_9988"), "{text}");
+        assert!(!text.contains("vault_mcp_secret_7766"), "{text}");
+        assert!(!text.contains("plain_pw_123"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_is_rejected_before_open_without_blocking() {
+        let state = AppState::open_in_memory().unwrap();
+        let ws = ScratchDir::new("fifo");
+        let fifo_path = ws.0.join("pipe.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .expect("mkfifo available on unix");
+        assert!(status.success());
+
+        let mut budget = MESSAGE_FILE_INLINE_BUDGET;
+        let res = build_with_budget(
+            &state,
+            Some(ws.path()),
+            None,
+            &ContextRef::File {
+                path: "pipe.fifo".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextUse::Mention,
+            &[],
+            &mut budget,
+        );
+        assert!(
+            matches!(res, Err(AppError::Validation { .. })),
+            "FIFO must fail validation without blocking: {res:?}"
+        );
+    }
+
+    #[test]
+    fn over_8_kib_object_truncates_body_before_wrapping_so_closing_tag_is_intact() {
+        let big_body = "line_data_0123456789\n".repeat(700);
+        assert!(big_body.len() > MENTION_TOTAL);
+        let payload = render_redacted(
+            "environment",
+            Some("env_big"),
+            "Environment: Big",
+            &big_body,
+            &[],
+            &[],
+            ContextUse::Mention,
+        );
+        assert!(
+            payload.text.starts_with(
+                "<context kind=\"environment\" id=\"env_big\" label=\"Environment: Big\">\n"
+            ),
+            "{}",
+            &payload.text[..payload.text.len().min(120)]
+        );
+        assert!(
+            payload.text.ends_with("</context>"),
+            "closing tag must never be truncated off: tail={:?}",
+            &payload.text[payload.text.len().saturating_sub(80)..]
+        );
+        assert_eq!(payload.text.matches("</context>").count(), 1);
+        assert_eq!(label_of(&payload.text), Some("Environment: Big"));
+        assert!(payload.text.contains("[truncated:"));
+        assert!(payload.text.len() <= MENTION_TOTAL + 200);
+    }
+
+    #[test]
+    fn spanbay_objects_redact_headers_spaced_kv_form_fields_userinfo_and_all_vault_secrets() {
+        use crate::workspace::models::{Environment, EnvironmentVariable, Workspace};
+        use spanbay_model::items::{Flow, FlowOptions, MockCallback, MockServer};
+
+        let state = AppState::open_in_memory().unwrap();
+        let ws = Workspace::new("ws_red", "Red").unwrap();
+        let mut req = Request::new(
+            "rq_red",
+            "ws_red",
+            "Secrets Req",
+            "https://req_user:req_url_pass_99@api.example.com/submit",
+        )
+        .unwrap();
+        req.headers = vec![
+            KeyValue {
+                key: "Private-Token".into(),
+                value: "priv_tok_secret_111".into(),
+                enabled: true,
+                description: None,
+            },
+            KeyValue {
+                key: "X-Amz-Security-Token".into(),
+                value: "aws_sec_tok_222".into(),
+                enabled: true,
+                description: None,
+            },
+            KeyValue {
+                key: "X-Custom-Token".into(),
+                value: "custom_tok_333".into(),
+                enabled: true,
+                description: None,
+            },
+            KeyValue {
+                key: "X-Trace".into(),
+                value: "keep-trace-id".into(),
+                enabled: true,
+                description: None,
+            },
+        ];
+        req.body = RequestBody::FormUrlEncoded {
+            fields: vec![
+                KeyValue {
+                    key: "key".into(),
+                    value: "form_key_secret_444".into(),
+                    enabled: true,
+                    description: None,
+                },
+                KeyValue {
+                    key: "sig".into(),
+                    value: "form_sig_secret_555".into(),
+                    enabled: true,
+                    description: None,
+                },
+                KeyValue {
+                    key: "note".into(),
+                    value: "leak_provider_api_key_9001 leak_oauth_tok_9002 leak_profile_sec_9003 leak_proxy_pw_9004 leak_mcp_sec_9005".into(),
+                    enabled: true,
+                    description: None,
+                },
+            ],
+        };
+        let mut env = Environment::new("env_red", "ws_red", "RedEnv").unwrap();
+        env.variables = vec![
+            EnvironmentVariable::plain("db_password", "env_db_pw_666").unwrap(),
+            EnvironmentVariable::plain("auth_token", "env_auth_tok_777").unwrap(),
+        ];
+        let mut flow = Flow {
+            id: "fl_red".into(),
+            workspace_id: ws.id.clone(),
+            name: "RedFlow".into(),
+            description: "db_password = desc_db_pw_888 and auth_token = desc_auth_889".into(),
+            steps: Vec::new(),
+            updated_at_ms: 1,
+            options: FlowOptions::default(),
+        };
+        flow.options
+            .initial_variables
+            .insert("db_password".into(), "init_db_pw_999".into());
+        flow.options
+            .initial_variables
+            .insert("auth_token".into(), "init_auth_tok_000".into());
+        let mock = MockServer {
+            id: "mk_red".into(),
+            workspace_id: ws.id.clone(),
+            name: "RedMock".into(),
+            port: 3200,
+            endpoint_prefix: String::new(),
+            latency_ms: 0,
+            cors_enabled: false,
+            headers: vec![KeyValue {
+                key: "Private-Token".into(),
+                value: "mock_priv_tok_123".into(),
+                enabled: true,
+                description: None,
+            }],
+            routes: Vec::new(),
+            data_buckets: Vec::new(),
+            callbacks: vec![MockCallback {
+                id: "cb_1".into(),
+                name: "Hook".into(),
+                method: HttpMethod::Post,
+                url: "https://cb_user:cb_pass_secret_456@hooks.example.com/notify".into(),
+                headers: Vec::new(),
+                body: String::new(),
+                delay_ms: 0,
+                documentation: String::new(),
+            }],
+            proxy_enabled: true,
+            proxy_base_url: "http://px_user:px_pass_secret_789@upstream.local:8080".into(),
+            proxy_remove_prefix: false,
+            proxy_req_headers: Vec::new(),
+            proxy_res_headers: Vec::new(),
+            updated_at_ms: 1,
+            environment_id: None,
+        };
+        {
+            let store = state.store();
+            store.save_workspace(&ws).unwrap();
+            store.save_request(&req).unwrap();
+            store.save_environment(&env).unwrap();
+            store.save_flow(&flow).unwrap();
+            store.save_mock_server(&mock).unwrap();
+        }
+        // Seed Vault secrets across all categories (provider key, OAuth, global profile, proxy, MCP).
+        for (k, v) in [
+            ("llm.key.k1", "leak_provider_api_key_9001"),
+            (
+                "oauth.ws_red.abcdef0123456789.access",
+                "leak_oauth_tok_9002",
+            ),
+            ("profile.gp_1.var.TOKEN", "leak_profile_sec_9003"),
+            ("network.proxy_password", "leak_proxy_pw_9004"),
+            ("mcp.srv_1.header.X-Secret", "leak_mcp_sec_9005"),
+        ] {
+            state.secrets().put(k, v).unwrap();
+        }
+
+        let refs = vec![
+            ContextRef::Request {
+                workspace_id: "ws_red".into(),
+                request_id: "rq_red".into(),
+            },
+            ContextRef::Environment {
+                workspace_id: "ws_red".into(),
+                environment_id: "env_red".into(),
+            },
+            ContextRef::Flow {
+                workspace_id: "ws_red".into(),
+                flow_id: "fl_red".into(),
+            },
+            ContextRef::MockServer {
+                workspace_id: "ws_red".into(),
+                mock_server_id: "mk_red".into(),
+            },
+        ];
+        let (parts, _) =
+            context_parts(&state, None, Some("ws_red"), &refs, ContextUse::Mention).unwrap();
+        let joined: String = parts
+            .iter()
+            .filter_map(|p| match p {
+                HubPart::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(joined.contains("X-Trace: keep-trace-id"));
+        for leaked in [
+            "req_url_pass_99",
+            "priv_tok_secret_111",
+            "aws_sec_tok_222",
+            "custom_tok_333",
+            "form_key_secret_444",
+            "form_sig_secret_555",
+            "leak_provider_api_key_9001",
+            "leak_oauth_tok_9002",
+            "leak_profile_sec_9003",
+            "leak_proxy_pw_9004",
+            "leak_mcp_sec_9005",
+            "env_db_pw_666",
+            "env_auth_tok_777",
+            "desc_db_pw_888",
+            "desc_auth_889",
+            "init_db_pw_999",
+            "init_auth_tok_000",
+            "mock_priv_tok_123",
+            "cb_pass_secret_456",
+            "px_pass_secret_789",
+        ] {
+            assert!(
+                !joined.contains(leaked),
+                "secret {leaked} must be redacted:\n{joined}"
+            );
+        }
+    }
+
+    #[test]
+    fn cross_workspace_and_unbound_object_refs_are_rejected() {
+        use crate::agent::model::AgentSessionInput;
+        use crate::workspace::models::{Environment, Workspace};
+        use spanbay_model::items::{Flow, FlowOptions, MockServer};
+
+        let state = AppState::open_in_memory().unwrap();
+        let ws_a = Workspace::new("ws_a", "A").unwrap();
+        let ws_b = Workspace::new("ws_b", "B").unwrap();
+        let req_b = Request::new("rq_b", "ws_b", "B Req", "https://b.test").unwrap();
+        let env_b = Environment::new("env_b", "ws_b", "B Env").unwrap();
+        let flow_b = Flow {
+            id: "fl_b".into(),
+            workspace_id: ws_b.id.clone(),
+            name: "B Flow".into(),
+            description: String::new(),
+            steps: Vec::new(),
+            updated_at_ms: 1,
+            options: FlowOptions::default(),
+        };
+        let mock_b = MockServer {
+            id: "mk_b".into(),
+            workspace_id: ws_b.id.clone(),
+            name: "B Mock".into(),
+            port: 3300,
+            endpoint_prefix: String::new(),
+            latency_ms: 0,
+            cors_enabled: false,
+            headers: Vec::new(),
+            routes: Vec::new(),
+            data_buckets: Vec::new(),
+            callbacks: Vec::new(),
+            proxy_enabled: false,
+            proxy_base_url: String::new(),
+            proxy_remove_prefix: false,
+            proxy_req_headers: Vec::new(),
+            proxy_res_headers: Vec::new(),
+            updated_at_ms: 1,
+            environment_id: None,
+        };
+        {
+            let store = state.store();
+            store.save_workspace(&ws_a).unwrap();
+            store.save_workspace(&ws_b).unwrap();
+            store.save_request(&req_b).unwrap();
+            store.save_environment(&env_b).unwrap();
+            store.save_flow(&flow_b).unwrap();
+            store.save_mock_server(&mock_b).unwrap();
+        }
+        let chat_b = super::super::sessions::agent_session_create_impl(
+            &state,
+            AgentSessionInput {
+                title: Some("B Chat".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        state
+            .store()
+            .set_session_spanbay_binding(
+                &chat_b.id,
+                Some(&crate::workspace::storage::SpanBayBinding {
+                    workspace_id: "ws_b".into(),
+                    environment_id: None,
+                }),
+            )
+            .unwrap();
+
+        for cross_ref in [
+            ContextRef::Request {
+                workspace_id: "ws_b".into(),
+                request_id: "rq_b".into(),
+            },
+            ContextRef::History {
+                workspace_id: "ws_b".into(),
+                history_id: "h_b".into(),
+            },
+            ContextRef::Environment {
+                workspace_id: "ws_b".into(),
+                environment_id: "env_b".into(),
+            },
+            ContextRef::Flow {
+                workspace_id: "ws_b".into(),
+                flow_id: "fl_b".into(),
+            },
+            ContextRef::MockServer {
+                workspace_id: "ws_b".into(),
+                mock_server_id: "mk_b".into(),
+            },
+            ContextRef::ChatSession {
+                session_id: chat_b.id.clone(),
+            },
+        ] {
+            // Bound to ws_a -> cross-workspace ref to ws_b rejected.
+            assert!(
+                matches!(
+                    context_parts(
+                        &state,
+                        None,
+                        Some("ws_a"),
+                        std::slice::from_ref(&cross_ref),
+                        ContextUse::Mention
+                    ),
+                    Err(AppError::Validation { .. })
+                ),
+                "cross-workspace ref should fail: {cross_ref:?}"
+            );
+            // Unbound session -> workspace ref rejected.
+            assert!(
+                matches!(
+                    context_parts(
+                        &state,
+                        None,
+                        None,
+                        std::slice::from_ref(&cross_ref),
+                        ContextUse::Mention
+                    ),
+                    Err(AppError::Validation { .. })
+                ),
+                "unbound session should reject workspace ref: {cross_ref:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_folder_rejects_excluded_or_ignored_dirs_and_enforces_visit_cap() {
+        let state = AppState::open_in_memory().unwrap();
+        let ws = ScratchDir::new("folder-guards");
+        ws.file(".gitignore", b"ignored_dir/\n");
+        ws.file(".GIT/config", b"[core]\n");
+        ws.file("node_modules/pkg/a.js", b"");
+        ws.file("target/debug/app", b"");
+        ws.file(".env.d/secret", b"x");
+        ws.file("ignored_dir/secret.txt", b"x");
+        for i in 0..30 {
+            ws.file(&format!("many/f_{i:02}.txt"), b"ok");
+        }
+
+        for blocked in [".GIT", "node_modules", "target", ".env.d", "ignored_dir"] {
+            assert!(
+                matches!(
+                    build_folder(&state, Some(ws.path()), blocked),
+                    Err(AppError::Validation { .. })
+                ),
+                "build_folder must reject {blocked}"
+            );
+        }
+
+        // Small visit cap stops walking early and emits the omission note.
+        let capped = build_folder_with_visit_cap(&state, Some(ws.path()), "many", 5).unwrap();
+        assert!(
+            capped.text.contains("more entries omitted"),
+            "{}",
+            capped.text
+        );
+        assert!(capped.text.ends_with("</context>"));
+    }
+
+    #[test]
+    fn context_count_cap_and_budget_exhaustion_skip_further_file_reads() {
+        let state = AppState::open_in_memory().unwrap();
+        let ws = ScratchDir::new("caps");
+        ws.file("a.txt", b"hi\n");
+
+        // Exceeding MAX_CONTEXTS_PER_MESSAGE is rejected with Validation error.
+        let too_many: Vec<ContextRef> = (0..=MAX_CONTEXTS_PER_MESSAGE)
+            .map(|_| ContextRef::File {
+                path: "a.txt".into(),
+                line_start: None,
+                line_end: None,
+            })
+            .collect();
+        assert!(matches!(
+            context_parts(
+                &state,
+                Some(ws.path()),
+                None,
+                &too_many,
+                ContextUse::Mention
+            ),
+            Err(AppError::Validation { .. })
+        ));
+
+        // Exhaust the 256 KiB inline budget completely (100 KiB + 100 KiB + 56 KiB = 256 KiB).
+        let c100 = "a".repeat(100 * 1024);
+        let c56 = "b".repeat(56 * 1024);
+        ws.file("f1.txt", c100.as_bytes());
+        ws.file("f2.txt", c100.as_bytes());
+        ws.file("f3.txt", c56.as_bytes());
+        // Fourth file is 3 MiB with a requested line range; once budget is 0 it must NOT be read.
+        let big_line = format!("NEVER_READ_THIS\n{}", "z".repeat(3 * 1024 * 1024));
+        ws.file("huge.txt", big_line.as_bytes());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Make huge.txt unreadable (0o000); if build_file attempted File::open it would error.
+            std::fs::set_permissions(
+                ws.0.join("huge.txt"),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+        }
+        let refs = vec![
+            ContextRef::File {
+                path: "f1.txt".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextRef::File {
+                path: "f2.txt".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextRef::File {
+                path: "f3.txt".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextRef::File {
+                path: "huge.txt".into(),
+                line_start: Some(1),
+                line_end: Some(1),
+            },
+        ];
+        let result = context_parts(&state, Some(ws.path()), None, &refs, ContextUse::Mention);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                ws.0.join("huge.txt"),
+                std::fs::Permissions::from_mode(0o644),
+            );
+        }
+        let (parts, metas) = result.unwrap();
+        assert_eq!(parts.len(), 4);
+        assert_eq!(metas.len(), 4);
+        let HubPart::Text { text, .. } = &parts[3] else {
+            panic!("expected text part");
+        };
+        assert!(text.contains("huge.txt"), "{text}");
+        assert!(text.contains("budget was reached"), "{text}");
+        assert!(!text.contains("NEVER_READ_THIS"), "{text}");
     }
 }

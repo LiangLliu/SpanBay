@@ -127,7 +127,12 @@ window.SpanBayOverlays = (() => {
     if (!host) return;
     const el = document.createElement("div");
     el.className = `toast-item ${tone}`;
-    el.innerHTML = `<span class="dot dot-${tone === "bad" ? "bad" : tone === "warn" ? "warn" : "ok"}"></span><span class="toast-msg">${msg}</span>`;
+    const dot = document.createElement("span");
+    dot.className = `dot dot-${tone === "bad" ? "bad" : tone === "warn" ? "warn" : "ok"}`;
+    const body = document.createElement("span");
+    body.className = "toast-msg";
+    body.textContent = String(msg ?? "");
+    el.append(dot, body);
     if (undo) {
       const btn = document.createElement("button");
       btn.className = "btn btn-sm";
@@ -492,7 +497,7 @@ window.SpanBayOverlays = (() => {
       ui.qvTenantResolved = true;
       const btn = byId("req-vars-btn");
       if (btn) btn.innerHTML = "变量 (6)";
-      toast(t.dataset.qvDefine === "env" ? "已在当前环境快速定义「tenant_id」" : "已在工作区 Globals 快速定义「tenant_id」");
+      toast(t.dataset.qvDefine === "env" ? "已在当前环境快速定义「tenant_id」" : "已在工作区全局变量快速定义「tenant_id」");
       if (ui.lastPopAnchor) openPopover("var-inspect", ui.lastPopAnchor);
       return;
     }

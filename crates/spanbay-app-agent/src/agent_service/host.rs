@@ -843,25 +843,29 @@ impl RunHost for ServiceHost {
             self.session.parent_session_id.clone(),
             self.resolved().skills.clone(),
         );
-        let (messages, parent_user_texts, used) = blocking(&self.state, move |state| {
+        let (messages, user_texts, parent_user_texts, used) = blocking(&self.state, move |state| {
             let store = state.store();
             let mut messages = store.list_model_history(&id).map_err(command_error)?;
+            // Collect user-authored text BEFORE `attach_skills` and excluding both structurally
+            // marked `meta.contexts` and legacy `<context ...>` blocks so mentioned external files
+            // or HTTP history can never inject trusted hosts into `seen_hosts`.
+            let user_texts: Vec<String> = messages
+                .iter()
+                .filter(|m| m.role == AgentRole::User && !m.meta.system)
+                .flat_map(|m| m.user_authored_texts().map(str::to_owned))
+                .collect();
             let parent_user_texts: Vec<String> = match parent_id {
                 Some(pid) => store
                     .list_model_history(&pid)
                     .unwrap_or_default()
-                    .into_iter()
-                    .filter(|m| m.role == AgentRole::User)
-                    .flat_map(|m| m.parts)
-                    .filter_map(|p| match p {
-                        HubPart::Text { text, .. } => Some(text),
-                        _ => None,
-                    })
+                    .iter()
+                    .filter(|m| m.role == AgentRole::User && !m.meta.system)
+                    .flat_map(|m| m.user_authored_texts().map(str::to_owned))
                     .collect(),
                 None => Vec::new(),
             };
             let used = super::skill_delivery::attach_skills(&mut messages, &skills);
-            Ok::<_, AppError>((messages, parent_user_texts, used))
+            Ok::<_, AppError>((messages, user_texts, parent_user_texts, used))
         })
         .await??;
         *self
@@ -876,12 +880,8 @@ impl RunHost for ServiceHost {
             for text in &parent_user_texts {
                 seen.note_text(text);
             }
-            for message in messages.iter().filter(|m| m.role == AgentRole::User) {
-                for part in &message.parts {
-                    if let HubPart::Text { text, .. } = part {
-                        seen.note_text(text);
-                    }
-                }
+            for text in &user_texts {
+                seen.note_text(text);
             }
         }
         Ok(messages
@@ -948,14 +948,17 @@ impl RunHost for ServiceHost {
         }
         let available = self.resolved().skills.clone();
         for steer in steers {
+            let mut parts = steer.parts;
+            parts.extend(steer.context_parts);
             let mut message = new_message(
                 &self.session.id,
                 Some(&self.run.run_id),
                 AgentRole::User,
-                steer.parts,
+                parts,
             );
             message.meta.steered = true;
             message.meta.skills = steer.skills;
+            message.meta.contexts = steer.context_meta;
             let skills = available.clone();
             let (stored, skills_undelivered) = blocking(&self.state, move |state| {
                 let undelivered = crate::agent::skills::render_skill_blocks(

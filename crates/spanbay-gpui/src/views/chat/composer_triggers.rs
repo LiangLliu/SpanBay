@@ -8,17 +8,26 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{Bounds, Context, Pixels, ScrollHandle, Task, Window};
-use spanbay_desktop::core::app::{WorkspaceSearchEntry, workspace_search_files_impl};
+use spanbay_desktop::core::agent::dto::ContextRef;
+use spanbay_desktop::core::app::{
+    MAX_CONTEXTS_PER_MESSAGE, WorkspaceSearchEntry, workspace_search_files_impl,
+};
+use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::state::{
     ActiveTrigger, CachedSpanBayObjects, ComposerChipMeta, DismissedTrigger, SlashActionId,
-    SpanBayObjectGroup, TriggerKind, context_ref_cache_key, load_spanbay_objects_snapshot,
-    parse_at_query, parse_trigger_token,
+    SpanBayObjectGroup, TriggerKind, context_ref_cache_key, format_at_drill_in_token,
+    load_spanbay_objects_snapshot, parse_at_query, parse_trigger_token,
+    parse_trigger_token_allowing_trailing_space,
 };
 
 use crate::bridge::spawn_blocking_into;
-use crate::ui::{InlineToken, UiIcon, textarea_is_composing, textarea_replace_utf8_range};
+use crate::ui::{
+    InlineToken, Tone, textarea_has_selection, textarea_is_composing, textarea_replace_utf8_range,
+};
 
 use super::ChatView;
+pub use super::composer_triggers_rank::{TriggerDisplayGroup, TriggerDisplayRow, TriggerRowAction};
+use super::composer_triggers_tokens::extract_payload_from_content;
 
 /// Anti-flicker delay before showing the workspace file loading strip.
 const FILE_LOADING_DELAY: Duration = Duration::from_millis(200);
@@ -27,52 +36,24 @@ const FILE_SEARCH_DEBOUNCE: Duration = Duration::from_millis(45);
 /// Workspace file search result cap per query.
 const FILE_SEARCH_LIMIT: u32 = 50;
 
-/// Actionable item represented by one selectable row in the trigger popup.
-#[derive(Debug, Clone)]
-pub enum TriggerRowAction {
-    SlashAction(SlashActionId),
-    InsertChip(ComposerChipMeta),
-    OpenCategory(SpanBayObjectGroup),
-    Folder { path: String },
-}
-
-/// Flat rendered row metadata stored in `ComposerTriggersState` so keyboard navigation is O(1).
-#[derive(Debug, Clone)]
-pub struct TriggerDisplayRow {
-    pub id_key: String,
-    pub glyph: UiIcon,
-    pub http_method: Option<String>,
-    pub name: String,
-    pub highlight_indices: Vec<usize>,
-    pub name_mono: bool,
-    pub range_suffix: Option<String>,
-    pub secondary: String,
-    pub secondary_mono: bool,
-    pub badge: String,
-    pub strong: bool,
-    pub action: TriggerRowAction,
-}
-
-/// One rendered group section in the trigger popup.
-#[derive(Debug, Clone)]
-pub struct TriggerDisplayGroup {
-    pub header: String,
-    pub rows: Vec<TriggerDisplayRow>,
-}
-
 /// Full composer trigger + inline chip hover state owned by [`ChatView`].
+#[derive(Default)]
 pub struct ComposerTriggersState {
     pub active: Option<ActiveTrigger>,
     pub dismissed: Option<DismissedTrigger>,
     pub cat_filter: Option<SpanBayObjectGroup>,
     pub groups: Vec<TriggerDisplayGroup>,
     pub flat_actions: Vec<TriggerRowAction>,
+    pub flat_row_ids: Vec<String>,
     pub scroll_child_indices: Vec<usize>,
     pub active_idx: Option<usize>,
     pub scroll_handle: ScrollHandle,
     pub composer_bounds: Rc<Cell<Bounds<Pixels>>>,
-    pub hovered_chip: Option<(ComposerChipMeta, Bounds<Pixels>)>,
+    /// Currently hovered inline chip keyed by `(token_id, byte_range)` to prevent adjacent-chip flicker.
+    pub hovered_chip: Option<(String, Range<usize>, ComposerChipMeta, Bounds<Pixels>)>,
     pub file_results: Vec<WorkspaceSearchEntry>,
+    /// Folder prefix of the search that produced `file_results`, used to drop stale rows on drill-in.
+    pub file_results_dir_prefix: Option<String>,
     /// Remembers rich chip display labels/methods/sizes by `ContextRef` key for queued-turn backfill.
     pub chip_meta_cache: HashMap<String, ComposerChipMeta>,
     pub last_file_query: Option<(String, String)>,
@@ -85,37 +66,18 @@ pub struct ComposerTriggersState {
     pub object_cache: Option<CachedSpanBayObjects>,
     pub objects_epoch: u64,
     pub objects_task: Option<Task<()>>,
-    pub last_observed: (String, usize, usize),
-}
-
-impl Default for ComposerTriggersState {
-    fn default() -> Self {
-        Self {
-            active: None,
-            dismissed: None,
-            cat_filter: None,
-            groups: Vec::new(),
-            flat_actions: Vec::new(),
-            scroll_child_indices: Vec::new(),
-            active_idx: None,
-            scroll_handle: ScrollHandle::default(),
-            composer_bounds: Rc::new(Cell::new(Bounds::default())),
-            hovered_chip: None,
-            file_results: Vec::new(),
-            chip_meta_cache: HashMap::new(),
-            last_file_query: None,
-            search_epoch: 0,
-            search_in_flight: false,
-            loading_shown: false,
-            debounce_task: None,
-            loading_timer_task: None,
-            search_task: None,
-            object_cache: None,
-            objects_epoch: 0,
-            objects_task: None,
-            last_observed: (String::new(), 0, 0),
-        }
-    }
+    pub allow_empty_slash_before_space: bool,
+    /// `true` once the user moves selection via keyboard/hover so async updates preserve their pick.
+    pub selection_pinned_by_user: bool,
+    /// Set during `capture_action(Escape)` while IME is composing so bubble `on_action(Escape)`
+    /// stops `Escape` after the textarea unmarks text without closing outer sheets/overlays.
+    pub ime_escape_consumed: bool,
+    pub last_observed: (String, usize, usize, bool),
+    /// Non-chip `ContextRef` variants preserved losslessly while editing a queued turn.
+    pub editing_queue_preserved_contexts: Vec<ContextRef>,
+    /// Non-text `HubPart`s (images/PDFs) preserved losslessly while editing a queued turn.
+    pub editing_queue_preserved_parts: Vec<HubPart>,
+    pub queue_edit_lookup_epoch: u64,
 }
 
 impl ComposerTriggersState {
@@ -149,39 +111,62 @@ impl ChatView {
             self.recompute_file_chip_disambiguation(cx);
         }
 
-        let (text, cursor, token_ranges) = {
+        let (text, cursor, token_ranges, has_selection) = {
             let state = self.composer.read(cx);
             let text = state.value().to_string();
             let cursor = state.cursor();
             let ranges: Vec<Range<usize>> = state.tokens().iter().map(|s| s.range()).collect();
-            (text, cursor, ranges)
+            let has_sel = textarea_has_selection(&self.composer, cx);
+            (text, cursor, ranges, has_sel)
         };
-        let snapshot = (text.clone(), cursor, token_ranges.len());
+        let snapshot = (text.clone(), cursor, token_ranges.len(), has_selection);
         if !text_edited && self.triggers.last_observed == snapshot {
             return;
         }
         self.triggers.last_observed = snapshot;
 
-        let Some(tok) = parse_trigger_token(&text, cursor, &token_ranges) else {
-            if text_edited {
-                self.triggers.dismissed = None;
+        // Keep Esc dismissal alive while the exact token at `start` is unchanged (e.g. after
+        // appending `)` or moving the caret), and clear it only when the token text edits.
+        if text_edited
+            && let Some(dismissed) = &self.triggers.dismissed
+            && !dismissed.still_present_in(&text)
+        {
+            self.triggers.dismissed = None;
+        }
+
+        // Never open the popup while a non-empty text selection (e.g. Cmd+A) is active.
+        if has_selection {
+            self.triggers.allow_empty_slash_before_space = false;
+            if self.triggers.is_open() {
+                self.close_trigger_popup(false, cx);
             }
+            return;
+        }
+
+        let allow_before_space = self.triggers.allow_empty_slash_before_space;
+        let tok_opt = if allow_before_space {
+            parse_trigger_token_allowing_trailing_space(&text, cursor, &token_ranges)
+        } else {
+            parse_trigger_token(&text, cursor, &token_ranges)
+        };
+        let Some(tok) = tok_opt else {
+            self.triggers.allow_empty_slash_before_space = false;
             if self.triggers.is_open() {
                 self.close_trigger_popup(false, cx);
             }
             return;
         };
+        if tok.kind != TriggerKind::Slash || !tok.query.is_empty() {
+            self.triggers.allow_empty_slash_before_space = false;
+        }
 
-        if let Some(dismissed) = &self.triggers.dismissed {
-            if dismissed.matches(&tok) {
-                if self.triggers.is_open() {
-                    self.close_trigger_popup(false, cx);
-                }
-                return;
+        if let Some(dismissed) = &self.triggers.dismissed
+            && dismissed.matches(&tok)
+        {
+            if self.triggers.is_open() {
+                self.close_trigger_popup(false, cx);
             }
-            if text_edited {
-                self.triggers.dismissed = None;
-            }
+            return;
         }
 
         let was_open = self.triggers.is_open();
@@ -201,9 +186,10 @@ impl ChatView {
             self.schedule_workspace_file_search(&tok.query, cx);
         } else {
             self.cancel_file_search();
+            self.cancel_object_load();
         }
 
-        self.rebuild_trigger_candidates(cx);
+        self.rebuild_trigger_candidates(false, cx);
         cx.notify();
     }
 
@@ -214,14 +200,16 @@ impl ChatView {
         }
         self.triggers.active = None;
         self.triggers.cat_filter = None;
+        self.triggers.allow_empty_slash_before_space = false;
+        self.triggers.selection_pinned_by_user = false;
         self.triggers.groups.clear();
         self.triggers.flat_actions.clear();
+        self.triggers.flat_row_ids.clear();
         self.triggers.scroll_child_indices.clear();
         self.triggers.file_results.clear();
+        self.triggers.file_results_dir_prefix = None;
         self.triggers.active_idx = None;
-        self.triggers.object_cache = None;
-        self.triggers.objects_task = None;
-        self.triggers.objects_epoch = self.triggers.objects_epoch.wrapping_add(1);
+        self.invalidate_trigger_object_cache();
         self.cancel_file_search();
         cx.notify();
     }
@@ -231,7 +219,18 @@ impl ChatView {
         self.close_trigger_popup(false, cx);
         self.triggers.dismissed = None;
         self.triggers.hovered_chip = None;
-        self.triggers.last_observed = (String::new(), 0, 0);
+        self.triggers.last_observed = (String::new(), 0, 0, false);
+    }
+
+    /// Drops cached SpanBay objects and cancels any in-flight load (e.g. on workspace switch).
+    pub fn invalidate_trigger_object_cache(&mut self) {
+        self.triggers.object_cache = None;
+        self.cancel_object_load();
+    }
+
+    fn cancel_object_load(&mut self) {
+        self.triggers.objects_task = None;
+        self.triggers.objects_epoch = self.triggers.objects_epoch.wrapping_add(1);
     }
 
     fn cancel_file_search(&mut self) {
@@ -244,14 +243,36 @@ impl ChatView {
         self.triggers.last_file_query = None;
     }
 
-    /// Footer `/ 技能` button: inserts `/` at caret and opens the trigger menu.
+    /// Exits category drill-in back to the top-level `@` list.
+    pub fn exit_category_filter(&mut self, cx: &mut Context<Self>) {
+        if self.triggers.cat_filter.take().is_some() {
+            self.rebuild_trigger_candidates(false, cx);
+            cx.notify();
+        }
+    }
+
+    /// Footer `/ 技能` button: focuses existing `/` menu if active, else inserts `/` and opens it.
     pub fn insert_slash_from_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .triggers
+            .active
+            .as_ref()
+            .is_some_and(|a| a.kind == TriggerKind::Slash)
+        {
+            self.composer.update(cx, |c, cx| c.focus(window, cx));
+            cx.notify();
+            return;
+        }
         self.triggers.dismissed = None;
         let insert_str = {
             let state = self.composer.read(cx);
             let text = state.value();
             let cursor = state.cursor().min(text.len());
-            let before = &text[..cursor];
+            let before = if text.is_char_boundary(cursor) {
+                &text[..cursor]
+            } else {
+                ""
+            };
             let needs_space = !before.is_empty()
                 && !before
                     .chars()
@@ -260,14 +281,13 @@ impl ChatView {
                 && !state.tokens().iter().any(|t| t.range().end == cursor);
             if needs_space { " /" } else { "/" }
         };
+        self.triggers.allow_empty_slash_before_space = true;
         self.composer.update(cx, |c, cx| {
             c.focus(window, cx);
             c.insert(insert_str, window, cx);
         });
         self.sync_composer_trigger(true, window, cx);
     }
-
-    /// Moves the highlighted candidate row up (`delta = -1`) or down (`delta = 1`), wrapping.
     pub fn move_trigger_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let len = self.triggers.flat_actions.len();
         if len == 0 {
@@ -292,13 +312,15 @@ impl ChatView {
             }
         };
         self.triggers.active_idx = Some(next);
+        self.triggers.selection_pinned_by_user = true;
         if let Some(&child_ix) = self.triggers.scroll_child_indices.get(next) {
             self.triggers.scroll_handle.scroll_to_item(child_ix);
         }
         cx.notify();
     }
 
-    /// Accepts row `idx` (Enter / Tab / Click). `is_tab == true` drills into folders.
+    /// Accepts row `idx` (Enter / Tab / Click). `is_tab == true` drills into folders and never
+    /// executes destructive/immediate `/` actions.
     pub fn apply_trigger_selection(
         &mut self,
         idx: usize,
@@ -306,6 +328,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if textarea_is_composing(&self.composer, window, cx) {
+            return;
+        }
         let Some(action) = self.triggers.flat_actions.get(idx).cloned() else {
             return;
         };
@@ -315,11 +340,11 @@ impl ChatView {
         match action {
             TriggerRowAction::OpenCategory(group) => {
                 self.triggers.cat_filter = Some(group);
-                self.rebuild_trigger_candidates(cx);
+                self.rebuild_trigger_candidates(false, cx);
                 cx.notify();
             }
             TriggerRowAction::Folder { path } if is_tab => {
-                let next_tok = format!("@{}/", path.trim_end_matches('/'));
+                let next_tok = format_at_drill_in_token(&path);
                 textarea_replace_utf8_range(&self.composer, active.range, &next_tok, window, cx);
                 self.composer.update(cx, |c, cx| c.focus(window, cx));
                 self.sync_composer_trigger(true, window, cx);
@@ -332,6 +357,9 @@ impl ChatView {
             }
             TriggerRowAction::InsertChip(meta) => {
                 self.insert_chip_for_trigger(active.range, meta, window, cx);
+            }
+            TriggerRowAction::SlashAction(_) if is_tab => {
+                // Tab never executes immediate/destructive `/` actions; Enter or click executes.
             }
             TriggerRowAction::SlashAction(act_id) => {
                 textarea_replace_utf8_range(&self.composer, active.range, "", window, cx);
@@ -349,6 +377,39 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if textarea_is_composing(&self.composer, window, cx) {
+            return;
+        }
+        if let Some(ctx_ref) = meta.to_context_ref() {
+            let content = self.composer.read(cx).content();
+            let (_, _, existing_contexts, _) = extract_payload_from_content(&content);
+            if !existing_contexts.contains(&ctx_ref)
+                && existing_contexts.len() >= MAX_CONTEXTS_PER_MESSAGE
+            {
+                self.status_msg = Some((
+                    Tone::Warning,
+                    crate::ui::tr(cx)
+                        .chat()
+                        .triggers_context_limit(MAX_CONTEXTS_PER_MESSAGE),
+                ));
+                self.close_trigger_popup(false, cx);
+                return;
+            }
+        }
+        let needs_space = {
+            let text = self.composer.read(cx).value();
+            if range.start > range.end
+                || range.end > text.len()
+                || !text.is_char_boundary(range.start)
+                || !text.is_char_boundary(range.end)
+            {
+                return;
+            }
+            !text[range.end..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace)
+        };
         if let Some(key) = meta
             .to_context_ref()
             .and_then(|r| context_ref_cache_key(&r))
@@ -357,22 +418,19 @@ impl ChatView {
         }
         let token =
             InlineToken::new(meta.to_token_id(), meta.raw_text()).with_label(meta.base_label());
-        let needs_space = {
-            let text = self.composer.read(cx).value();
-            let end = range.end.min(text.len());
-            !text[end..].chars().next().is_some_and(char::is_whitespace)
-        };
-        self.composer.update(cx, |c, cx| {
-            let _ = c.replace_range_with_token(range, token, window, cx);
-            if needs_space {
+        let inserted = self.composer.update(cx, |c, cx| {
+            let ok = c.replace_range_with_token(range, token, window, cx).is_ok();
+            if ok && needs_space {
                 c.insert(" ", window, cx);
             }
             c.focus(window, cx);
+            ok
         });
-        self.recompute_file_chip_disambiguation(cx);
-        self.close_trigger_popup(false, cx);
+        if inserted {
+            self.recompute_file_chip_disambiguation(cx);
+            self.close_trigger_popup(false, cx);
+        }
     }
-
     fn run_slash_action(&mut self, action: SlashActionId, cx: &mut Context<Self>) {
         match action {
             SlashActionId::NewChat => {
@@ -401,9 +459,11 @@ impl ChatView {
         let Some(dir) = self.bound_workspace_dir().map(str::to_owned) else {
             self.cancel_file_search();
             self.triggers.file_results.clear();
+            self.triggers.file_results_dir_prefix = None;
             return;
         };
         let parsed = parse_at_query(raw_query);
+        let target_dir_prefix = parsed.dir_prefix.clone();
         let backend_query = if parsed.search_query.is_empty() {
             "/".to_owned()
         } else {
@@ -453,6 +513,7 @@ impl ChatView {
                 let query_bg = backend_query.clone();
                 let cb_sid = expected_sid.clone();
                 let cb_dir = expected_dir.clone();
+                let cb_prefix = target_dir_prefix.clone();
                 let task = spawn_blocking_into(
                     cx,
                     move |state| {
@@ -473,11 +534,12 @@ impl ChatView {
                         this.triggers.search_in_flight = false;
                         this.triggers.loading_shown = false;
                         this.triggers.loading_timer_task = None;
+                        this.triggers.file_results_dir_prefix = cb_prefix;
                         match res {
                             Ok(rows) => this.triggers.file_results = rows,
                             Err(_) => this.triggers.file_results.clear(),
                         }
-                        this.rebuild_trigger_candidates(cx);
+                        this.rebuild_trigger_candidates(true, cx);
                         cx.notify();
                     },
                 );
@@ -485,7 +547,6 @@ impl ChatView {
             });
         }));
     }
-
     fn load_spanbay_objects_async(&mut self, cx: &mut Context<Self>) {
         self.triggers.objects_epoch = self.triggers.objects_epoch.wrapping_add(1);
         let epoch = self.triggers.objects_epoch;
@@ -527,7 +588,7 @@ impl ChatView {
                     }
                 }
                 this.triggers.object_cache = Some(cache);
-                this.rebuild_trigger_candidates(cx);
+                this.rebuild_trigger_candidates(true, cx);
                 cx.notify();
             },
         );

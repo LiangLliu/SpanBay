@@ -44,19 +44,10 @@ impl std::fmt::Debug for NamedSecret {
 }
 
 /// Whether `name` is a header whose value is a credential or a session identifier.
+/// Unified on [`crate::secrets::is_secret_header_name`] so every header classifier agrees.
 #[must_use]
 pub fn is_credential_header(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "authorization"
-            | "proxy-authorization"
-            | "cookie"
-            | "set-cookie"
-            | "x-api-key"
-            | "api-key"
-            | "x-goog-api-key"
-            | "x-auth-token"
-    )
+    crate::secrets::is_secret_header_name(name)
 }
 
 /// The value of header `name` as the model may see it: `<redacted>` for a credential header.
@@ -74,7 +65,7 @@ static TEMPLATE_ONLY: LazyLock<Option<Regex>> =
 
 /// Whether `value` is empty or only a `{{variable}}`, optionally behind a scheme word (`Bearer`):
 /// a reference shows no secret, so it may be shown as written.
-pub(super) fn template_only(value: &str) -> bool {
+pub(crate) fn template_only(value: &str) -> bool {
     let value = value.trim();
     value.is_empty()
         || TEMPLATE_ONLY
@@ -100,18 +91,19 @@ pub(super) fn is_credential_param(name: &str) -> bool {
 }
 
 /// Whether the value of row `name` is a credential a person or the model must not read as a
-/// literal: a credential header (also the `x-…-token` style names) or query parameter.
+/// literal: a credential header (also the `x-…-token` / `private-token` style names), query
+/// parameter, or compound credential key (`db_password`, `auth_token`, …).
 pub(crate) fn is_credential_row(name: &str, header: bool) -> bool {
     if header {
-        is_credential_header(name) || crate::secrets::is_secret_header_name(name)
+        is_credential_header(name)
     } else {
-        is_credential_param(name)
+        is_credential_param(name) || crate::secrets::is_credential_key_name(name)
     }
 }
 
 /// A row value for a diff or a definition: a `{{variable}}` reference as written, any other
 /// value of a credential row as `<redacted>`.
-pub(super) fn row_value_shown(name: &str, value: &str, header: bool) -> String {
+pub(crate) fn row_value_shown(name: &str, value: &str, header: bool) -> String {
     if is_credential_row(name, header) && !template_only(value) {
         REDACTED_HEADER.to_owned()
     } else {
@@ -124,8 +116,20 @@ pub(super) fn row_value_shown(name: &str, value: &str, header: bool) -> String {
 /// Idempotent apart from the cap, and pure: nothing is read from the environment.
 #[must_use]
 pub fn redact_for_model(text: &str, secrets: &[NamedSecret], cap_bytes: usize) -> String {
+    redact_for_model_with_needles(text, secrets, &[], cap_bytes)
+}
+
+/// As [`redact_for_model`], also scrubbing all Vault `vault_needles` (from
+/// [`super::common::vault_redaction_needles`], matching the agent tool output redactor).
+#[must_use]
+pub fn redact_for_model_with_needles(
+    text: &str,
+    secrets: &[NamedSecret],
+    vault_needles: &[String],
+    cap_bytes: usize,
+) -> String {
     let masked = mask_secret_values(text, secrets);
-    let masked = redact_secrets(&masked, &[]);
+    let masked = redact_secrets(&masked, vault_needles);
     let masked = match CREDENTIAL_HEADER_MASK.as_ref() {
         Some(pattern) => pattern
             .replace_all(&masked, format!("${{1}}{REDACTED_HEADER}"))
@@ -138,8 +142,9 @@ pub fn redact_for_model(text: &str, secrets: &[NamedSecret], cap_bytes: usize) -
 /// The corpus masks a credential header value with [`REDACTED`]; the model sees the word
 /// `<redacted>` instead.
 static CREDENTIAL_HEADER_MASK: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    let headers = crate::secrets::REDACT_HEADERS.join("|");
     Regex::new(&format!(
-        r#"(?i)(\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key)\b["']?\s*[:=]\s*["']?){REDACTED}"#
+        r#"(?i)(\b(?:{headers})\b["']?\s*[:=]\s*["']?){REDACTED}"#
     ))
     .ok()
 });

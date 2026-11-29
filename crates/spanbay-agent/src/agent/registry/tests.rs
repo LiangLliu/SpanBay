@@ -456,6 +456,41 @@ async fn steer_messages_queue_up_and_wake_a_waiter() {
     active.steered().await;
 }
 
+#[test]
+fn try_push_steer_rejects_after_close_or_terminal_status() {
+    let active = run("r_steer_race", "s");
+    assert!(
+        active
+            .try_push_steer(SteerMessage {
+                parts: vec![HubPart::text("before finish")],
+                ..SteerMessage::default()
+            })
+            .is_ok()
+    );
+    // Closing drains the queued steer and rejects every later push atomically.
+    let drained = active.close_and_take_steer();
+    assert_eq!(drained.len(), 1);
+    let rejected = active
+        .try_push_steer(SteerMessage {
+            parts: vec![HubPart::text("after close")],
+            ..SteerMessage::default()
+        })
+        .unwrap_err();
+    assert_eq!(rejected.parts, vec![HubPart::text("after close")]);
+
+    // Terminal status alone also rejects new steers before close_and_take_steer runs.
+    let finished = run("r_steer_done", "s");
+    finished.update(|summary| summary.status = AgentRunStatus::Completed);
+    assert!(
+        finished
+            .try_push_steer(SteerMessage {
+                parts: vec![HubPart::text("too late")],
+                ..SteerMessage::default()
+            })
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn the_cost_gate_delivers_one_decision() {
     use crate::agent::gate::{

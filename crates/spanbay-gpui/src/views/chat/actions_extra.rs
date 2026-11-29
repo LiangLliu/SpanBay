@@ -12,10 +12,10 @@ use spanbay_desktop::core::agent::tools::ask_user::check_answer;
 use spanbay_desktop::core::app::{
     AppState, PickedKind, agent_attachment_describe_path_impl, agent_attachment_put_bytes_impl,
     agent_attachment_put_path_impl, agent_attachment_read_image_impl, agent_plan_set_impl,
-    agent_question_answer_impl, agent_queue_add_impl, agent_queue_clear_impl,
-    agent_queue_remove_impl, agent_queue_resume_impl, agent_queue_steer_impl, agent_run_steer_impl,
-    agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_list_impl,
-    agent_session_restore_impl, environment_list_impl, workspace_list_impl,
+    agent_question_answer_impl, agent_queue_add_impl, agent_queue_resume_impl,
+    agent_queue_steer_impl, agent_run_steer_impl, agent_session_bind_spanbay_impl,
+    agent_session_create_impl, agent_session_list_impl, agent_session_restore_impl,
+    environment_list_impl, workspace_list_impl,
 };
 use spanbay_desktop::services::{FilePickerSpec, HostDialog, RfdDialog};
 use spanbay_desktop::state::RunError;
@@ -25,8 +25,8 @@ use crate::ui::Tone;
 
 use super::ChatView;
 use super::actions::resolve_fallback_target;
+use super::composer_triggers_tokens::ComposerSubmitBackup;
 use super::types::ChatSidebarMode;
-
 /// Validates `preferred_ws` / `preferred_env` against the live store so session creation and
 /// run start bind to the active SpanBay workspace (and only an environment that belongs to it)
 /// without failing if either was deleted or switched.
@@ -308,15 +308,16 @@ impl ChatView {
         text: String,
         skills: Vec<String>,
         contexts: Vec<ContextRef>,
+        backup: ComposerSubmitBackup,
         cx: &mut Context<Self>,
     ) {
         let sid = self.thread.session_id.clone();
         if sid.is_empty() {
+            self.restore_composer_backup(backup);
             return;
         }
         let sid_check = sid.clone();
-        let atts = std::mem::take(&mut self.pending_attachments);
-        let parts = attachment_parts(&atts, &text);
+        let parts = attachment_parts(&backup.attachments, &text);
         let task = spawn_async_into(
             cx,
             move |state| async move {
@@ -332,7 +333,10 @@ impl ChatView {
                         this.status_msg =
                             Some((Tone::Accent, crate::ui::tr(cx).chat().act_queued().into()));
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => {
+                        this.restore_composer_backup(backup);
+                        this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                    }
                 }
                 cx.notify();
             },
@@ -353,17 +357,22 @@ impl ChatView {
             return;
         };
         let (raw_text, skills, contexts, draft_backup) = self.extract_composer_payload(cx);
-        let text = self.prepend_diff_comments(raw_text);
-        if text.is_empty() && self.pending_attachments.is_empty() && contexts.is_empty() {
+        if self.is_submit_empty(&raw_text, &skills, &contexts) {
             return;
         }
+        let (text, diff_comments_backup) = self.prepend_diff_comments_with_backup(raw_text);
+        let atts = std::mem::take(&mut self.pending_attachments);
+        let att_ids: Vec<String> = atts.iter().map(|a| a.id.clone()).collect();
+        let backup = ComposerSubmitBackup {
+            draft: draft_backup,
+            attachments: atts,
+            diff_comments: diff_comments_backup,
+        };
         self.close_trigger_popup(false, cx);
         self.plan_revising = false;
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
         self.reset_composer_placeholder(window, cx);
-        let atts = std::mem::take(&mut self.pending_attachments);
-        let att_ids: Vec<String> = atts.iter().map(|a| a.id.clone()).collect();
         let sid_check = self.thread.session_id.clone();
         let task = spawn_blocking_into(
             cx,
@@ -378,17 +387,14 @@ impl ChatView {
                             Some((Tone::Accent, crate::ui::tr(cx).chat().act_steered().into()));
                     }
                     Ok(false) => {
-                        this.pending_draft_sync = Some(draft_backup);
-                        this.pending_attachments = atts;
+                        this.restore_composer_backup(backup);
                         this.status_msg = Some((
                             Tone::Warning,
                             crate::ui::tr(cx).chat().act_no_active_run().into(),
                         ));
                     }
                     Err(e) => {
-                        // Nothing was delivered: give the message back instead of losing it.
-                        this.pending_draft_sync = Some(draft_backup);
-                        this.pending_attachments = atts;
+                        this.restore_composer_backup(backup);
                         this.status_msg = Some((Tone::Danger, e.message().to_owned()));
                     }
                 }
@@ -397,7 +403,6 @@ impl ChatView {
         );
         self._tasks.push(task);
     }
-
     pub fn queue_resume(&mut self, cx: &mut Context<Self>) {
         let sid = self.thread.session_id.clone();
         if sid.is_empty() {
@@ -434,52 +439,17 @@ impl ChatView {
                 if this.thread.session_id != sid_check {
                     return;
                 }
-                if let Err(e) = res {
-                    this.status_msg = Some((Tone::Danger, e.message().to_owned()));
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub fn queue_remove(&mut self, queue_id: String, cx: &mut Context<Self>) {
-        let sid = self.thread.session_id.clone();
-        if sid.is_empty() {
-            return;
-        }
-        let sid_check = sid.clone();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| agent_queue_remove_impl(state, &sid, &queue_id),
-            move |this, res, cx| {
-                if this.thread.session_id != sid_check {
-                    return;
-                }
-                if let Ok(q) = res {
-                    this.thread.queued_turns = q;
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub fn queue_clear(&mut self, cx: &mut Context<Self>) {
-        let sid = self.thread.session_id.clone();
-        if sid.is_empty() {
-            return;
-        }
-        let sid_check = sid.clone();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| agent_queue_clear_impl(state, &sid),
-            move |this, res, cx| {
-                if this.thread.session_id != sid_check {
-                    return;
-                }
-                if let Ok(q) = res {
-                    this.thread.queued_turns = q;
+                match res {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        this.status_msg = Some((
+                            Tone::Warning,
+                            crate::ui::tr(cx).chat().act_no_active_run().into(),
+                        ));
+                    }
+                    Err(e) => {
+                        this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                    }
                 }
                 cx.notify();
             },

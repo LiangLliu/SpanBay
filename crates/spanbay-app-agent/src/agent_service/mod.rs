@@ -40,6 +40,7 @@ mod untracked;
 mod work;
 mod workspace_info;
 
+pub use crate::agent::model::{MessageContextRef, context_block_label, user_visible_text};
 pub use approval::{agent_approval_answer_impl, agent_question_answer_impl};
 pub(crate) use attachments::store_for;
 pub use attachments::{
@@ -72,7 +73,8 @@ pub use config::{
 };
 pub use context_breakdown::{ContextBreakdown, agent_context_breakdown_impl};
 pub use context_payload::{
-    FILE_INLINE_MAX_BYTES, MESSAGE_FILE_INLINE_BUDGET, agent_context_preview_impl,
+    FILE_INLINE_MAX_BYTES, MAX_CONTEXTS_PER_MESSAGE, MESSAGE_FILE_INLINE_BUDGET,
+    agent_context_preview_impl,
 };
 pub use plan::{
     PLAN_APPROVED_TEXT, agent_plan_approve_impl, agent_plan_get_impl, agent_plan_set_impl,

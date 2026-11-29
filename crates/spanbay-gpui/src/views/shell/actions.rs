@@ -11,12 +11,13 @@ use spanbay_desktop::core::model::settings::{
 use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::state::{NavModule, ToastKind};
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
-use crate::ui::{InputEvent, InputState, apply_language, palette as active_palette, tr};
-use crate::views::runs::WorkflowTab;
-
 use super::AppShell;
 use super::module_host::ModuleHost;
+use crate::bridge::{spawn_async_into, spawn_blocking_into};
+use crate::ui::{
+    InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette, tr,
+};
+use crate::views::runs::WorkflowTab;
 
 impl ModuleHost {
     /// Dispatches workspace-level Requests shortcuts to the mounted Requests view.
@@ -319,6 +320,41 @@ impl AppShell {
             m.open_for_session(session_id, run_id, initial_tab, cx);
         });
         cx.notify();
+    }
+
+    /// Handles global `CloseOverlay` (`Esc`). During an active IME composition in the chat
+    /// composer, propagates without closing overlays so `Escape` reaches the textarea/IME.
+    pub fn handle_close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .modules
+            .chat
+            .as_ref()
+            .is_some_and(|c| c.update(cx, |v, cx| v.is_composer_composing(window, cx)))
+        {
+            cx.propagate();
+            return;
+        }
+        if self.dismiss_quit_confirm(cx) {
+            return;
+        }
+        if self
+            .workflow_modal
+            .update(cx, |m, cx| m.dismiss_inner_or_close(cx))
+        {
+            cx.notify();
+            return;
+        }
+        if window.has_active_sheet(cx) {
+            window.close_sheet(cx);
+            return;
+        }
+        if self
+            .modules
+            .dismiss_active_modal(self.state.active_module, cx)
+        {
+            return;
+        }
+        self.close_overlays(cx);
     }
 
     /// `⌘⇧A` shortcut: toggles the active chat's 90% Workflow Monitor modal when inside `Chat`,

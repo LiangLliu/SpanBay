@@ -1068,12 +1068,5 @@ fn compute_plan_revision_ctx(
 }
 
 fn extract_plain_text(parts: &[HubPart]) -> String {
-    parts
-        .iter()
-        .filter_map(|p| match p {
-            HubPart::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    crate::state::user_authored_text(parts)
 }

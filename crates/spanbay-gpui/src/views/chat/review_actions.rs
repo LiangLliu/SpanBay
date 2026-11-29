@@ -533,6 +533,7 @@ impl ChatView {
         self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
         self.active_environment_id = env_id;
         if ws_changed {
+            self.invalidate_trigger_object_cache();
             self.refresh_catalog(cx);
         }
         cx.notify();
@@ -545,6 +546,7 @@ impl ChatView {
         self.active_workspace_id = workspace_id;
         self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
         self.active_environment_id = None;
+        self.invalidate_trigger_object_cache();
         self.refresh_catalog(cx);
         cx.notify();
     }

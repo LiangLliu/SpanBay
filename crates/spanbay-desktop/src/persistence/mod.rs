@@ -5,13 +5,13 @@
 //!   pane widths, command palette frecency, and open request tab ids;
 //! - `chat_drafts.json`: unsent message text per session.
 
+use serde::{Deserialize, Serialize};
+use spanbay_core::error::AppError;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-
-use serde::{Deserialize, Serialize};
-use spanbay_core::error::AppError;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::state::{NavModule, SettingsSection};
 use crate::theme::{AccentChoice, PaletteId, SyntaxThemeId, ThemePreferences};
@@ -151,10 +151,65 @@ impl Default for ChatDraftsStore {
 impl ChatDraftsStore {
     #[must_use]
     pub fn load_or_default(path: &Path) -> Self {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .unwrap_or_default()
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        if let Ok(mut store) = serde_json::from_str::<Self>(&raw) {
+            store.sanitize_all_tokens();
+            return store;
+        }
+        // Per-draft fallback: salvage valid drafts/tokens instead of resetting the entire store.
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return Self::default();
+        };
+        let mut store = Self::default();
+        if let Some(v) = val.get("version").and_then(serde_json::Value::as_u64) {
+            store.version = u32::try_from(v).unwrap_or(1);
+        }
+        if let Some(obj) = val.get("drafts").and_then(serde_json::Value::as_object) {
+            for (sid, text_val) in obj {
+                if let Some(text) = text_val.as_str() {
+                    store.drafts.insert(sid.clone(), text.to_owned());
+                }
+            }
+        }
+        if let Some(obj) = val
+            .get("draft_tokens")
+            .and_then(serde_json::Value::as_object)
+        {
+            for (sid, list_val) in obj {
+                let Some(arr) = list_val.as_array() else {
+                    continue;
+                };
+                let parsed: Vec<PersistedDraftToken> = arr
+                    .iter()
+                    .filter_map(|item| {
+                        serde_json::from_value::<PersistedDraftToken>(item.clone()).ok()
+                    })
+                    .collect();
+                if !parsed.is_empty() {
+                    store.draft_tokens.insert(sid.clone(), parsed);
+                }
+            }
+        }
+        store.sanitize_all_tokens();
+        store
+    }
+
+    fn sanitize_all_tokens(&mut self) {
+        let keys: Vec<String> = self.draft_tokens.keys().cloned().collect();
+        for sid in keys {
+            let Some(text) = self.drafts.get(&sid) else {
+                self.draft_tokens.remove(&sid);
+                continue;
+            };
+            if let Some(tokens) = self.draft_tokens.get_mut(&sid) {
+                *tokens = sanitize_draft_tokens(text, std::mem::take(tokens));
+                if tokens.is_empty() {
+                    self.draft_tokens.remove(&sid);
+                }
+            }
+        }
     }
 
     pub fn set(&mut self, session_id: &str, text: String) {
@@ -167,15 +222,17 @@ impl ChatDraftsStore {
         text: String,
         tokens: Vec<PersistedDraftToken>,
     ) {
-        if text.trim().is_empty() && tokens.is_empty() {
+        let clean_tokens = sanitize_draft_tokens(&text, tokens);
+        if text.trim().is_empty() && clean_tokens.is_empty() {
             self.drafts.remove(session_id);
             self.draft_tokens.remove(session_id);
         } else {
             self.drafts.insert(session_id.to_owned(), text);
-            if tokens.is_empty() {
+            if clean_tokens.is_empty() {
                 self.draft_tokens.remove(session_id);
             } else {
-                self.draft_tokens.insert(session_id.to_owned(), tokens);
+                self.draft_tokens
+                    .insert(session_id.to_owned(), clean_tokens);
             }
         }
     }
@@ -197,20 +254,61 @@ impl ChatDraftsStore {
     }
 }
 
+/// Validates persisted token ranges against `text`, keeping only sorted, non-overlapping,
+/// char-boundary-aligned tokens whose slice matches `tok.text`.
+fn sanitize_draft_tokens(text: &str, tokens: Vec<PersistedDraftToken>) -> Vec<PersistedDraftToken> {
+    let mut valid: Vec<PersistedDraftToken> = tokens
+        .into_iter()
+        .filter(|tok| {
+            tok.start < tok.end
+                && tok.end <= text.len()
+                && text.is_char_boundary(tok.start)
+                && text.is_char_boundary(tok.end)
+                && !tok.id.trim().is_empty()
+                && !tok.label.is_empty()
+                && text[tok.start..tok.end] == tok.text
+        })
+        .collect();
+    valid.sort_by_key(|t| (t.start, t.end));
+    let mut out: Vec<PersistedDraftToken> = Vec::with_capacity(valid.len());
+    let mut last_end = 0usize;
+    for tok in valid {
+        if tok.start >= last_end {
+            last_end = tok.end;
+            out.push(tok);
+        }
+    }
+    out
+}
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| AppError::io(format!("create {}: {e}", parent.display())))?;
     }
-    let tmp = path.with_extension("json.tmp");
-    let mut file = open_private_file(&tmp)?;
-    file.write_all(bytes)
-        .map_err(|e| AppError::io(format!("write {}: {e}", tmp.display())))?;
-    file.sync_all()
-        .map_err(|e| AppError::io(format!("sync {}: {e}", tmp.display())))?;
-    drop(file);
-    fs::rename(&tmp, path).map_err(|e| AppError::io(format!("rename {}: {e}", path.display())))?;
-    Ok(())
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("state.json");
+    let tmp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let write_res = (|| -> Result<(), AppError> {
+        let mut file = open_private_file(&tmp)?;
+        file.write_all(bytes)
+            .map_err(|e| AppError::io(format!("write {}: {e}", tmp.display())))?;
+        file.sync_all()
+            .map_err(|e| AppError::io(format!("sync {}: {e}", tmp.display())))?;
+        drop(file);
+        fs::rename(&tmp, path)
+            .map_err(|e| AppError::io(format!("rename {}: {e}", path.display())))?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res
 }
 
 #[cfg(unix)]
@@ -294,6 +392,70 @@ mod tests {
         assert_eq!(loaded_drafts.get_tokens("s1"), &[tok]);
         assert_eq!(loaded_drafts.get("s2"), None);
         assert!(loaded_drafts.get_tokens("s2").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn chat_drafts_store_sanitizes_bad_tokens_per_draft_without_resetting_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "spanbay-desktop-draft-sanitize-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat_drafts.json");
+
+        // Contains one healthy draft (`s_good`), one draft with out-of-bounds/mid-UTF8/overlapping/
+        // unsorted tokens (`s_mixed`), and one malformed token entry that cannot deserialize.
+        let raw = r#"{
+            "version": 1,
+            "drafts": {
+                "s_good": "check @src/lib.rs",
+                "s_mixed": "中文 @a.rs @b.rs"
+            },
+            "draft_tokens": {
+                "s_good": [
+                    { "start": 6, "end": 17, "id": "{\"k\":\"file\",\"path\":\"src/lib.rs\"}", "text": "@src/lib.rs", "label": "lib.rs" }
+                ],
+                "s_mixed": [
+                    { "start": 1, "end": 2, "id": "bad-utf8", "text": "x", "label": "x" },
+                    { "start": 13, "end": 18, "id": "tok-b", "text": "@b.rs", "label": "b.rs" },
+                    { "start": 7, "end": 12, "id": "tok-a", "text": "@a.rs", "label": "a.rs" },
+                    { "start": 8, "end": 14, "id": "tok-overlap", "text": "a.rs @", "label": "ov" },
+                    { "start": 0, "end": 999, "id": "tok-oob", "text": "oob", "label": "oob" },
+                    { "not_a_token": true }
+                ],
+                "s_orphan": [
+                    { "start": 0, "end": 3, "id": "x", "text": "abc", "label": "abc" }
+                ]
+            }
+        }"#;
+        fs::write(&path, raw).unwrap();
+
+        let loaded = ChatDraftsStore::load_or_default(&path);
+        assert_eq!(loaded.get("s_good"), Some("check @src/lib.rs"));
+        assert_eq!(loaded.get_tokens("s_good").len(), 1);
+        assert_eq!(loaded.get("s_mixed"), Some("中文 @a.rs @b.rs"));
+        let mixed_toks = loaded.get_tokens("s_mixed");
+        assert_eq!(mixed_toks.len(), 2);
+        assert_eq!(mixed_toks[0].id, "tok-a");
+        assert_eq!(mixed_toks[1].id, "tok-b");
+        assert!(loaded.get_tokens("s_orphan").is_empty());
+
+        // Atomic saves use unique temp names and leave zero leftover `.tmp` files.
+        loaded.save(&path).unwrap();
+        loaded.save(&path).unwrap();
+        let leftover_tmps: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

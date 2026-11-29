@@ -77,7 +77,7 @@ window.PD = window.PD || {};
   window.PD.USAGE_DIMS = {
     model: () => `
       <table class="kv-table">
-        <thead><tr><th>模型（点击下钻调用日志）</th><th>服务商</th><th class="text-right">调用次数</th><th class="text-right">失败</th><th class="text-right">平均首字</th><th class="text-right">总 token（含缓存）</th><th class="text-right">估算费用</th></tr></thead>
+        <thead><tr><th>模型（点击下钻调用日志）</th><th>服务商</th><th class="text-right">调用次数</th><th class="text-right">失败</th><th class="text-right">平均 TTFT</th><th class="text-right">总 token（含缓存）</th><th class="text-right">估算费用</th></tr></thead>
         <tbody>
           <tr class="clickable" data-usage-view="calls"><td class="mono text-accent">deepseek-v4-pro</td><td>DeepSeek</td><td class="mono text-right">540</td><td class="mono text-right text-muted">9</td><td class="mono text-right">412 ms</td><td class="mono text-right">2.31M (38%)</td><td class="mono text-right">¥18.60</td></tr>
           <tr class="clickable" data-usage-view="calls"><td class="mono text-accent">claude-sonnet-5-5</td><td>Anthropic</td><td class="mono text-right">218</td><td class="mono text-right text-warn">18</td><td class="mono text-right">690 ms</td><td class="mono text-right">1.14M (29%)</td><td class="mono text-right">¥19.40</td></tr>
@@ -88,7 +88,7 @@ window.PD = window.PD || {};
       </table>`,
     provider: () => `
       <table class="kv-table">
-        <thead><tr><th>服务商</th><th class="text-right">调用次数</th><th class="text-right">失败率</th><th class="text-right">中位首字 / P95</th><th class="text-right">总 Token</th><th class="text-right">估算费用</th></tr></thead>
+        <thead><tr><th>服务商</th><th class="text-right">调用次数</th><th class="text-right">失败率</th><th class="text-right">中位 TTFT / P95</th><th class="text-right">总 token</th><th class="text-right">估算费用</th></tr></thead>
         <tbody>
           <tr class="clickable" data-usage-view="calls"><td class="text-accent fw-600">DeepSeek</td><td class="mono text-right">952</td><td class="mono text-right text-ok">1.2%</td><td class="mono text-right">340 ms / 890 ms</td><td class="mono text-right">3.50M</td><td class="mono text-right">¥22.22</td></tr>
           <tr class="clickable" data-usage-view="calls"><td class="text-accent fw-600">Anthropic</td><td class="mono text-right">218</td><td class="mono text-right text-warn">8.3%</td><td class="mono text-right">690 ms / 1.84 s</td><td class="mono text-right">1.14M</td><td class="mono text-right">¥19.40</td></tr>
@@ -97,7 +97,7 @@ window.PD = window.PD || {};
       </table>`,
     source: () => `
       <table class="kv-table">
-        <thead><tr><th>调用来源</th><th class="text-right">调用次数</th><th class="text-right">占比</th><th class="text-right">总 Token</th><th class="text-right">估算费用</th></tr></thead>
+        <thead><tr><th>调用来源</th><th class="text-right">调用次数</th><th class="text-right">占比</th><th class="text-right">总 token</th><th class="text-right">估算费用</th></tr></thead>
         <tbody>
           <tr class="clickable" data-usage-view="calls"><td class="text-accent fw-600">智能体对话（含子智能体）</td><td class="mono text-right">689</td><td class="mono text-right">53.7%</td><td class="mono text-right">2.84M</td><td class="mono text-right">¥24.90</td></tr>
           <tr class="clickable" data-usage-view="calls"><td class="text-accent fw-600">本地网关转发 (:4141)</td><td class="mono text-right">412</td><td class="mono text-right">32.1%</td><td class="mono text-right">1.76M</td><td class="mono text-right">¥15.82</td></tr>
@@ -191,15 +191,15 @@ window.PD = window.PD || {};
     "global-vault": () => `
       <div class="col-stack">
         <div class="inline-banner">
-          <span><b>应用级全局变量库（Global Vault）：</b>在所有工作区、AI 服务商配置/密钥、本地网关及 MCP 服务器中均可通过 <code>{{global.KEY}}</code> 显式复用；秘密值明文存于 <code>&lt;db&gt;.secrets</code>（0600），同步导出时自动剥离。</span>
-          <button class="btn btn-sm" data-modal="global-host-confirm">模拟主机变更确认…</button>
+          <span><b>应用级全局变量库（Global Vault）：</b>在所有工作区、AI 服务商配置/密钥、本地网关及 MCP 服务器中均可通过 <code>{{global.KEY}}</code> 显式复用；机密值明文存于 <code>&lt;db&gt;.secrets</code>（0600），同步导出时自动剥离。</span>
+          <button class="btn btn-sm" data-modal="global-host-confirm">模拟主机更改确认…</button>
         </div>
         <table class="kv-table">
           <thead><tr><th style="width:32px"></th><th style="width:22%">变量名（{{global.KEY}}）</th><th>当前值</th><th style="width:15%">静态引用</th><th style="width:20%">备注</th></tr></thead>
           <tbody>
             <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">RELAY_BASE_URL</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">https://relay.acme.dev</td><td><span class="tag tag-accent" title="服务商: relay.acme.dev (1) · 请求: 1">2 处引用</span></td><td class="text-muted">中转站根地址</td></tr>
-            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">RELAY_API_KEY <span class="tag tag-warn" style="height:17px">秘密</span></td><td class="mono text-muted">••••••7f3c <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已复制全局秘密 RELAY_API_KEY">复制</button></td><td><span class="tag tag-accent" title="服务商密钥: key_relay_main (1)">1 处引用</span></td><td class="text-muted">全局复用中转密钥</td></tr>
-            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">GITHUB_MCP_TOKEN <span class="tag tag-warn" style="height:17px">秘密</span></td><td class="mono text-muted">••••••4b9e <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已复制全局秘密 GITHUB_MCP_TOKEN">复制</button></td><td><span class="tag tag-accent" title="MCP 服务器: github (1)">1 处引用</span></td><td class="text-muted">MCP HTTP 鉴权</td></tr>
+            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">RELAY_API_KEY <span class="tag tag-warn" style="height:17px">机密</span></td><td class="mono text-muted">••••••7f3c <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已复制全局机密 RELAY_API_KEY">复制</button></td><td><span class="tag tag-accent" title="服务商密钥: key_relay_main (1)">1 处引用</span></td><td class="text-muted">全局复用中转密钥</td></tr>
+            <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">GITHUB_MCP_TOKEN <span class="tag tag-warn" style="height:17px">机密</span></td><td class="mono text-muted">••••••4b9e <button class="btn btn-sm btn-ghost" style="height:19px;padding:0 5px" data-toast="已复制全局机密 GITHUB_MCP_TOKEN">复制</button></td><td><span class="tag tag-accent" title="MCP 服务器: github (1)">1 处引用</span></td><td class="text-muted">MCP HTTP 鉴权</td></tr>
             <tr><td class="text-center"><span class="check-box checked">✓</span></td><td class="mono">CORP_TENANT</td><td class="mono inline-edit-cell" data-action="inline-edit-cell">acme-prod</td><td><span class="tag tag-accent" title="服务商头: relay.acme.dev · 请求: 2">3 处引用</span></td><td class="text-muted">公司默认租户</td></tr>
           </tbody>
         </table>
@@ -210,10 +210,10 @@ window.PD = window.PD || {};
         <table class="kv-table">
           <thead><tr><th>变量名</th><th>生效值</th><th>生效来源</th><th>被覆盖的更低层</th></tr></thead>
           <tbody>
-            <tr><td class="mono">base_url</td><td class="mono">http://127.0.0.1:4010</td><td><span class="tag tag-accent">本机覆盖 (Staging)</span></td><td class="text-faint">Staging 共享值 (billing.staging.acme.dev) → 工作区 Globals</td></tr>
+            <tr><td class="mono">base_url</td><td class="mono">http://127.0.0.1:4010</td><td><span class="tag tag-accent">本机覆盖 (Staging)</span></td><td class="text-faint">Staging 共享值 (billing.staging.acme.dev) → 工作区全局变量</td></tr>
             <tr><td class="mono">api_version</td><td class="mono">2026-10-01</td><td><span class="tag tag-ok">当前环境：Staging</span></td><td class="text-faint">—</td></tr>
             <tr><td class="mono">token</td><td class="mono">••••••••••••</td><td><span class="tag tag-warn">保险库 (0600)</span></td><td class="text-faint">—</td></tr>
-            <tr><td class="mono">trace_header</td><td class="mono">pd-local-dev</td><td><span class="tag">工作区 Globals</span></td><td class="text-faint">—</td></tr>
+            <tr><td class="mono">trace_header</td><td class="mono">pd-local-dev</td><td><span class="tag">工作区全局变量</span></td><td class="text-faint">—</td></tr>
             <tr><td class="mono">{{global.RELAY_BASE_URL}}</td><td class="mono">https://relay.internal.acme.dev</td><td><span class="tag tag-accent">全局情景：公司 VPN</span></td><td class="text-faint">全局变量库 (https://relay.acme.dev)</td></tr>
             <tr><td class="mono">{{global.CORP_TENANT}}</td><td class="mono">acme-hq</td><td><span class="tag tag-accent">全局情景：公司 VPN</span></td><td class="text-faint">全局变量库 (acme-prod)</td></tr>
           </tbody>
@@ -249,7 +249,7 @@ window.PD = window.PD || {};
       </table>`,
     cookies: () => `
       <div class="col-stack">
-        <div class="row-between"><span class="set-row-desc">工作区 Cookie 罐（6 条有效；Flow 独立会话不写回此处）</span><button class="btn btn-sm btn-danger" data-toast="已清空当前工作区 Cookie 罐" data-toast-tone="warn">清空全部 Cookie</button></div>
+        <div class="row-between"><span class="set-row-desc">工作区 Cookie（6 条有效；流程独立会话不写回此处）</span><button class="btn btn-sm btn-danger" data-toast="已清空当前工作区 Cookie" data-toast-tone="warn">清空全部 Cookie</button></div>
         <table class="kv-table">
           <thead><tr><th>域名</th><th>名称</th><th>路径</th><th>标记</th><th>过期时间</th></tr></thead>
           <tbody>
@@ -339,7 +339,7 @@ window.PD = window.PD || {};
           <div class="card-panel">
             <div class="card-panel-head"><b>本请求附加项与全局来源</b><button class="btn btn-sm" data-nav-to="settings" data-set-page="network">网络设置 ↗</button></div>
             <div class="set-row" style="padding:5px 0"><span>总时限（含重定向与正文）</span>${num("", "不限")}</div>
-            <div class="set-row" style="padding:5px 0"><span>携带工作区 Cookie 罐</span>${sw(true)}</div>
+            <div class="set-row" style="padding:5px 0"><span>携带工作区 Cookie</span>${sw(true)}</div>
             <div class="set-row" style="padding:5px 0;border:0"><span>自动 URL 编码</span>${sw(true)}</div>
           </div>
         </div>`,
@@ -365,7 +365,7 @@ window.PD = window.PD || {};
         </table></div>`,
       cookies: () => `
         <div class="kv-wrap col-stack-sm" style="padding:10px 14px">
-          <div class="row-between fs-xs"><span class="tag tag-ok">● 已存入工作区 Cookie 罐</span><span class="text-muted">0 条 Set-Cookie 被拒绝</span></div>
+          <div class="row-between fs-xs"><span class="tag tag-ok">● 已存入工作区 Cookie</span><span class="text-muted">0 条 Set-Cookie 被拒绝</span></div>
           <table class="kv-table">
             <thead><tr><th>名称</th><th>值</th><th>域 / 路径</th><th>属性</th></tr></thead>
             <tbody>
@@ -407,7 +407,7 @@ window.PD = window.PD || {};
       tools: () => `<div class="card-panel"><div class="card-panel-head"><span>Function Calling 工具定义（0 个）</span><button class="btn btn-sm" data-toast="已插入示例 JSON Schema 工具定义">+ 添加函数工具</button></div><p class="set-row-desc">在此定义 OpenAI / Anthropic 工具 Schema，发送时自动按协议编码。</p></div>`,
       raw: () => `<div class="code-box" style="white-space:pre">{\n  "model": "deepseek-v4-flash",\n  "stream": true,\n  "messages": [\n    { "role": "system", "content": "You are a terse assistant." },\n    { "role": "user", "content": "Reply with the single word pong." }\n  ]\n}</div>`,
       assert: () => `<div class="list-row" style="background:var(--ok-soft);border-color:var(--ok-border)"><span class="tag tag-ok">通过</span><b class="mono">reply.trim().toLowerCase() == "pong"</b></div>`,
-      scripts: () => `<div class="code-box" style="white-space:pre">// 校验首字延迟不超过 1000 ms\npm.expect(pm.ai.ttftMs).to.be.below(1000);</div>`,
+      scripts: () => `<div class="code-box" style="white-space:pre">// 校验首 token 延迟不超过 1000 ms\npm.expect(pm.ai.ttftMs).to.be.below(1000);</div>`,
     },
     "ai-resp": {
       merged: () => DEFAULT_TAB_HTML["ai-resp"],
@@ -425,9 +425,9 @@ window.PD = window.PD || {};
         </table></div>`,
       raw: () => `<div class="code-view" style="white-space:pre">data: {"id":"chatcmpl-01J9","choices":[{"delta":{"role":"assistant"}}]}\ndata: {"id":"chatcmpl-01J9","choices":[{"delta":{"content":"p"}}]}\ndata: {"id":"chatcmpl-01J9","choices":[{"delta":{"content":"ong"}}]}\ndata: {"id":"chatcmpl-01J9","choices":[{"finish_reason":"stop"}]}\ndata: [DONE]</div>`,
       headers: () => `<div class="kv-wrap"><table class="kv-table"><thead><tr><th>响应头</th><th>值</th></tr></thead><tbody><tr><td class="mono">content-type</td><td class="mono">text/event-stream; charset=utf-8</td></tr><tr><td class="mono">x-ds-trace-id</td><td class="mono">ds_01J9X9A2M7</td></tr></tbody></table></div>`,
-      timing: () => `<div class="pad-pane"><div class="card-panel"><div class="card-panel-head"><span>流式阶段耗时</span><span class="mono">612 ms</span></div><div class="row-center fs-xs" style="gap:18px"><span>建连：<b>48 ms</b></span><span>首字 (TTFT)：<b>233 ms</b></span><span>生成吞吐：<b>5.3 tok/s</b></span></div></div></div>`,
+      timing: () => `<div class="pad-pane"><div class="card-panel"><div class="card-panel-head"><span>流式阶段耗时</span><span class="mono">612 ms</span></div><div class="row-center fs-xs" style="gap:18px"><span>建连：<b>48 ms</b></span><span>首 token 延迟 (TTFT)：<b>233 ms</b></span><span>生成吞吐：<b>5.3 tok/s</b></span></div></div></div>`,
       tests: () => `<div class="pad-pane"><div class="list-row" style="background:var(--ok-soft);border-color:var(--ok-border)"><span class="tag tag-ok">通过</span><b class="mono">reply == "pong" · ttft &lt; 1000ms</b></div></div>`,
-      usage: () => `<div class="pad-pane"><div class="card-panel"><div class="card-panel-head"><span>Token 与目录估算费用</span><span class="mono fw-600">¥0.00002</span></div><div class="fs-xs text-muted">输入 9 tok (¥0.50/1M) + 输出 2 tok (¥2.00/1M)</div></div></div>`,
+      usage: () => `<div class="pad-pane"><div class="card-panel"><div class="card-panel-head"><span>token 与目录估算费用</span><span class="mono fw-600">¥0.00002</span></div><div class="fs-xs text-muted">输入 9 tok (¥0.50/1M) + 输出 2 tok (¥2.00/1M)</div></div></div>`,
     },
     "mock-main": {
       routes: () => DEFAULT_TAB_HTML["mock-main"],
@@ -464,7 +464,7 @@ window.PD = window.PD || {};
         </div>`,
       traffic: () => `
         <div class="card-panel" style="grid-column:1 / -1">
-          <div class="card-panel-head"><span>完整流量日志（环形保留最近 500 条 · 点击任意行查看请求与回调载荷）</span><button class="btn btn-sm" data-toast="已清空当前 Mock 流量日志">清空日志</button></div>
+          <div class="card-panel-head"><span>完整流量（环形保留最近 500 条 · 点击任意行查看请求与回调载荷）</span><button class="btn btn-sm" data-toast="已清空当前 Mock 流量">清空流量</button></div>
           <table class="kv-table">
             <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>命中分支</th><th>响应</th><th>回调</th><th class="text-right">耗时</th></tr></thead>
             <tbody>
@@ -495,14 +495,14 @@ window.PD = window.PD || {};
             <div class="field-col"><span class="field-label">端口</span><div class="input-box"><input value="4010" /></div></div>
             <div class="field-col"><span class="field-label">基础路径前缀</span><div class="input-box"><input value="/v1" /></div></div>
           </div>
-          <div class="row-center" style="justify-content:flex-end"><button class="btn btn-sm btn-primary" data-toast="已保存 Mock 服务设置（端口变更将在下次重启生效）">保存设置</button></div>
+          <div class="row-center" style="justify-content:flex-end"><button class="btn btn-sm btn-primary" data-toast="已保存 Mock 服务设置（端口更改将在下次重启生效）">保存设置</button></div>
         </div>`,
     },
     "hist-resp": {
       body: () => DEFAULT_TAB_HTML["hist-resp"],
       headers: () => `<div class="kv-wrap"><table class="kv-table"><thead><tr><th>响应头</th><th>值</th></tr></thead><tbody><tr><td class="mono">status</td><td class="mono">202 Accepted</td></tr><tr><td class="mono">retry-after</td><td class="mono">5</td></tr><tr><td class="mono">x-request-id</td><td class="mono">req_01J9X7Q2W1</td></tr><tr><td class="mono">content-type</td><td class="mono">application/json; charset=utf-8</td></tr></tbody></table></div>`,
       req: () => `<div class="code-view" style="white-space:pre">POST https://billing.staging.acme.dev/refunds HTTP/2\nAuthorization: Bearer •••••••••••• (已脱敏)\nContent-Type: application/json\nIdempotency-Key: stg-9f2a1c\n\n{\n  "invoice_id": "inv_01J9X3K2P8",\n  "amount": 12400,\n  "reason": "duplicate"\n}</div>`,
-      def: () => `<div class="code-view" style="white-space:pre">POST {{base_url}}/refunds\n认证：继承集合 Bearer {{token}}\n断言：status == 200（发送时快照，原集合请求后续改动不影响此历史记录）</div>`,
+      def: () => `<div class="code-view" style="white-space:pre">POST {{base_url}}/refunds\n认证：继承集合 Bearer {{token}}\n断言：status == 200（发送时快照，原集合请求后续改动不影响此记录）</div>`,
       trace: () => `<div class="pad-pane"><div class="card-panel"><div class="card-panel-head"><span>总耗时 512 ms（HTTP/2 · 复用连接）</span><span class="tag tag-warn">异步受理</span></div><div class="fs-xs text-muted">DNS 6 ms → TCP/TLS 44 ms → 等待首包 451 ms → 接收正文 11 ms</div></div></div>`,
       tests: () => `<div class="pad-pane col-stack-sm"><div class="list-row" style="background:var(--bad-soft);border-color:var(--bad-border)"><span class="tag tag-bad">未通过</span><b class="mono">status == 200</b><span class="ml-auto fs-2xs text-bad">实际收到 202 Accepted</span></div><div class="list-row" style="background:var(--ok-soft);border-color:var(--ok-border)"><span class="tag tag-ok">通过</span><b class="mono">$.refund_id 存在</b><span class="ml-auto fs-2xs text-muted">"re_01J9X7Q2W1"</span></div></div>`,
     },
@@ -523,7 +523,7 @@ window.PD = window.PD || {};
         <div class="card-panel">
           <div class="card-panel-head"><span>上下文窗口占用</span><span class="mono">38%</span></div>
           <div class="prog-track" style="height:6px;max-width:none"><div class="prog-fill" style="width:38%"></div></div>
-          <div class="fs-2xs text-muted">48,640 / 128,000 Token（自动压缩阈值 80%）</div>
+          <div class="fs-2xs text-muted">48,640 / 128,000 token（自动压缩阈值 80%）</div>
           <div><button class="btn btn-sm" data-toast="已手动压缩早期上下文（释放 19% 窗口）">立即压缩上下文</button></div>
         </div>`,
       opts: () => `
@@ -566,7 +566,7 @@ window.PD = window.PD || {};
           </div>
           <div class="card-panel">
             <table class="kv-table">
-              <thead><tr><th style="width:74px">时间</th><th style="width:136px">客户端</th><th>模型与路由</th><th style="width:88px">协议模式</th><th style="width:110px">状态</th><th style="width:108px">首字 / 总耗时</th></tr></thead>
+              <thead><tr><th style="width:74px">时间</th><th style="width:136px">客户端</th><th>模型与路由</th><th style="width:88px">协议模式</th><th style="width:110px">状态</th><th style="width:108px">TTFT / 总耗时</th></tr></thead>
               <tbody>
                 <tr class="clickable" data-drawer="call-detail"><td class="mono text-muted">14:32:04</td><td><b>Claude Code</b></td><td class="mono">DeepSeek/v4-pro</td><td><span class="tag tag-accent">转码</span></td><td><span class="tag tag-ok">200</span></td><td class="mono">388ms / 1.4s</td></tr>
                 <tr class="clickable" data-drawer="call-detail"><td class="mono text-muted">14:29:51</td><td><b>Codex CLI</b></td><td class="mono">DeepSeek/v4-pro → kimi-k2.6</td><td><span class="tag">直通</span></td><td><span class="tag tag-warn">200 · 故障转移</span></td><td class="mono">612ms / 2.1s</td></tr>
@@ -616,7 +616,7 @@ window.PD = window.PD || {};
             <div class="input-box sunken" style="width:280px"><input data-filter-rows="#prov-models-rows tr" placeholder="筛选模型 ID…" /></div>
             <div class="row-center" style="gap:6px">
               <button class="btn btn-sm" data-toast="已刷新 relay.acme.dev 模型目录">刷新模型</button>
-              <button class="btn btn-sm btn-primary" data-modal="benchmark-cost">基准测试全部…</button>
+              <button class="btn btn-sm btn-primary" data-modal="benchmark-cost">探测全部…</button>
               <button class="btn btn-sm" data-toast="已展开手动添加模型输入框">+ 添加模型</button>
             </div>
           </div>

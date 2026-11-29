@@ -4,6 +4,7 @@
 (() => {
   const CS = window.PD.CS;
   const { t, banner, frag } = CS;
+  const esc = CS.esc || ((s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"));
   const $ = (s, r = document) => r.querySelector(s);
   const ov = () => window.SpanBayOverlays;
   const mod = $('.module-view[data-module="chat"]');
@@ -80,11 +81,11 @@
           ov()?.toast(isEn ? "Started a new chat" : "已新建空白对话");
           break;
         case "compact":
-          ov()?.toast(isEn ? "Compacted earlier turns (freed 14,200 tokens)" : "已压缩早期历史上下文（释放 14,200 token）");
+          ov()?.toast(isEn ? "Compacted earlier turns (freed 14,200 tokens)" : "已压缩早期轮次上下文（释放 14,200 token）");
           break;
         case "plan":
           go("plan");
-          ov()?.toast(isEn ? "Switched to Plan mode" : "已切换为 Plan 模式");
+          ov()?.toast(isEn ? "Switched to plan" : "已切换为「计划（只读）」");
           break;
         case "open-review":
           rvState.open = !rvState.open;
@@ -241,9 +242,9 @@
     {
       id: "running",
       group: "1 核心对话流",
-      title: "2. 运行中回合：实时探索组、思考、计时与插队/可编辑队列",
+      title: "2. 运行中轮：实时探索组、思考、计时与引导/可编辑待发队列",
       ref: "spec §3 · §8",
-      note: "连续只读实时聚合为「正在探索…」；待发队列支持点「编辑 ✎」载入输入框原位修改，或点「立即插队 ⌘↵」注入当前轮",
+      note: "连续只读实时聚合为「正在探索…」；待发队列支持点「编辑 ✎」载入输入框原位修改，或点「立即引导 ⌘↵」注入当前轮",
       variants: [["streaming", "流式生成中 + 待发队列"], ["thinking", "刚发送（思考中…）"]],
       running: true,
       thread: (v) => `
@@ -283,9 +284,9 @@
     {
       id: "turn",
       group: "1 核心对话流",
-      title: "3. 已完成多步回合：步骤合并、单次模型头、展开 vs 收拢",
+      title: "3. 已完成多步轮：步骤合并、单次模型头、展开 vs 收拢",
       ref: "spec §3 · §4 · §5",
-      note: "一轮只有一个模型头、一张变更卡、一条悬停操作栏；切换变体或顶栏「紧凑/常规/详细」对比折叠效果",
+      note: "一轮只有一个模型头、一张改动汇总卡、一条悬停操作栏；切换变体或顶栏「紧凑/常规/详细」对比折叠效果",
       variants: [["expanded", "常规（当前轮展开步骤）"], ["collapsed", "紧凑（收拢为已工作 11.4s ›）"], ["verbose", "详细（全展开含内联 Diff）"]],
       thread: (v) => {
         const isCollapsed = v === "collapsed" || viewMode === "compact";
@@ -310,8 +311,7 @@
     {
       id: "review",
       group: "2 代码审查与工具",
-      title: "4. 变更汇总卡 + 右侧审查面板（逐块回滚 & 行内批注 & 安全撤销预检）",
-      ref: "spec §10",
+      title: "4. 改动汇总卡 + 右侧审查面板（逐块回滚 & 行内批注 & 安全撤销预检）",
       note: "右侧并排打开 Diff 审查栏：点「撤销此块 ↺」回滚单个 Hunk；点行号「+」添加批注芯片到输入框；切换变体看 SHA-256 冲突预检",
       variants: [["diff", "右侧 Diff 审查面板打开"], ["undo", "安全撤销冲突预检（SHA-256）"]],
       openReview: true,
@@ -400,7 +400,7 @@
         <div class="turn-block">
           ${frag.userWithAtts()}
           <div class="asst-turn">
-            <div class="asst-turn-head"><span class="asst-model">deepseek-v4-pro</span><span class="asst-effort">计划模式</span></div>
+            <div class="asst-turn-head"><span class="asst-model">deepseek-v4-pro</span><span class="asst-effort">计划（只读）</span></div>
             <div class="asst-spine">
               ${frag.exploreGroup({ id: "exp-pl", files: 3, searches: 2 })}
               <div class="sp-row" id="cs-plan-block">
@@ -436,9 +436,8 @@
     // 9. Subagents Parallel & Child Chat
     {
       id: "subagents",
-      group: "4 智能体、待办与长会话",
-      title: "9. 并行子智能体与子会话（Parallel Subagents）",
-      ref: "spec §4 · §12",
+      group: "4 智能体、待办与长对话",
+      title: "9. 并行子智能体与子对话（Parallel Sub-agents）",
       note: "显式标注每个子智能体的模型与角色（如 deepseek-v4-flash · 探索）；点击展开工具步骤或进入子对话",
       variants: [["parallel", "主对话：并行子智能体 ×2"], ["child", "子对话：带返回父对话顶栏"]],
       head: (v) =>
@@ -474,7 +473,7 @@
                 id: "t-sub",
                 dur: "18.4s",
                 spineHtml: `${frag.thinkRow("th-sub", "1.1", "派发两个并行子智能体：一个用快速模型统计日志 429 分布，另一个探测备用路由延迟。")}${CS.subagentsCard()}`,
-                mdHtml: `<div class="cs-md"><p>两个子智能体已完成日志排查与备用节点首字延迟对比。</p></div>`,
+                mdHtml: `<div class="cs-md"><p>两个子智能体已完成日志排查与备用节点首 token 延迟对比。</p></div>`,
               })}
             </div>`,
     },
@@ -482,7 +481,7 @@
     // 10. Todos (Shown in ONE place only — above composer)
     {
       id: "todos",
-      group: "4 智能体、待办与长会话",
+      group: "4 智能体、待办与长对话",
       title: "10. 待办进度条：全局唯一位置（流内静默 todo_write）",
       ref: "spec §1.2 · §4 · §8.1",
       note: "流内彻底不再为 todo_write 生成「已工作 0ms · 1步」卡片；唯一进度条固定在输入框上方，可展开查看 7 项任务",
@@ -505,7 +504,7 @@
     {
       id: "cost",
       group: "3 审批与人工关卡",
-      title: "11. 费用/Token 预算暂停关卡（Budget Pause Gate）",
+      title: "11. 费用/token 预算暂停关卡（Budget Pause Gate）",
       ref: "spec §7.4",
       note: "展示主智能体/子智能体/压缩费用构成、下一次暂停阈值及未计价模型说明",
       thread: () => `
@@ -526,7 +525,7 @@
     // 12. Error + Retry, Cancelled, Max Steps, Degraded & Compaction
     {
       id: "error",
-      group: "4 智能体、待办与长会话",
+      group: "4 智能体、待办与长对话",
       title: "12. 错误横幅与重试、已取消、步数上限、流重连与上下文压缩",
       ref: "spec §3.2 · §5.2",
       note: "切换上方变体查看：模型全部失败 / 密钥被拒 / 超出上下文窗口 / 已取消（带队列暂停） / 达步数上限 / 实时压缩与备用切换提示",
@@ -562,7 +561,7 @@
                 collapsed: true,
                 foldSummary: t("turn.fold", { d: "3m 10s", e: 2, f: 8, s: 6 }),
                 spineHtml: frag.fullSpine(false),
-                mdHtml: `<div class="cs-md"><p>已完成 <code>router.rs</code> 与 <code>tests.rs</code> 的修改，还差最后一项集成基准测试未执行。</p></div>`,
+                mdHtml: `<div class="cs-md"><p>已完成 <code>router.rs</code> 与 <code>tests.rs</code> 的改动，还差最后一项集成性能测试未执行。</p></div>`,
                 extraHtml: `<div class="cs-end">${CS.dot("warn")}<span>${t("end.max_steps", { n: 20 })}</span></div>`,
                 stopChip: frag.tag("已到步数上限", "warn"),
                 costTxt: "3m 10s · 94k token · $0.14",
@@ -607,7 +606,7 @@
     // 13. Long History with Older Turns Auto-Collapsed
     {
       id: "history",
-      group: "4 智能体、待办与长会话",
+      group: "4 智能体、待办与长对话",
       title: "13. 长对话历史：旧轮次自动收拢为「已工作 Ns ›」+ 加载更早 + 跳到最新",
       ref: "spec §3 · §5.1",
       note: "前 4 轮已完成对话自动收拢为单行「▸ 已工作 Ns · 已探索…」（点任意一轮可展开步骤），最新第 5 轮保持展开；点顶部「加载更早」视口不跳动",
@@ -639,9 +638,9 @@
     {
       id: "hover",
       group: "5 外框操作与输入框",
-      title: "14. 悬停消息操作栏与回合 7 项指标明细浮层（Hover Chrome & Metrics）",
+      title: "14. 悬停消息操作栏与轮次 7 项指标明细浮层（Hover Chrome & Metrics）",
       ref: "spec §6",
-      note: "平时隐藏操作按钮与冗长指标；悬停时显示用户操作（编辑并重发/分支）与助手回合操作（复制/重试/分支/执行图），点击右侧胶囊弹出 7 项指标卡",
+      note: "平时隐藏操作按钮与冗长指标；悬停时显示用户操作（编辑并重发/分支）与智能体轮操作（复制/重试/分支/执行图），点击右侧胶囊弹出 7 项指标卡",
       thread: () => `
         <div class="turn-block">
           ${frag.userWithAtts({ forceHover: true })}
@@ -728,7 +727,7 @@
       group: "6 输入框触发补全（/ & @）",
       title: "18. / 无匹配空态（Enter 按原文发送）",
       ref: "plan §2.2 · design §3.4",
-      note: "无任何动作或技能命中时展示「没有匹配 \"/xyzfoo\"」，不高亮任何行，按 ↵ 原文发送，Esc 关闭且同一 token 未编辑前不复弹",
+      note: "无任何动作或技能命中时展示「没有匹配「/xyzfoo」」，不高亮任何行，按 ↵ 原文发送，Esc 关闭且同一 token 未编辑前不复弹",
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "/", query: "xyzfoo", text: "/xyzfoo" }); },
     },
@@ -737,7 +736,7 @@
       group: "6 输入框触发补全（/ & @）",
       title: "19. @ 空查询（已绑目录）：顶层文件/目录 + 6 类 SpanBay 对象",
       ref: "plan §3.1 · design §3.4",
-      note: "已绑定目录时列出 gitignore 过滤后的顶层目录/文件，下方列出请求、历史记录、环境、流程、Mock 服务、对话 6 类对象入口",
+      note: "已绑定项目文件夹时列出遵循 .gitignore 的顶层目录与文件，下方列出请求、历史、环境、流程、Mock 服务、对话 6 类对象入口",
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "@", query: "", text: "@", dirBound: true }); },
     },
@@ -785,7 +784,7 @@
       group: "6 输入框触发补全（/ & @）",
       title: "24. @ 未绑定目录：仅展示 SpanBay 对象 + 绑定目录提示行",
       ref: "plan §3.5 · design §3.4",
-      note: "未绑定本地目录时仅列出 SpanBay 对象，顶部提供弱化提示行「绑定目录后可引用文件」及绑定按钮（可点击体验）",
+      note: "未绑定项目文件夹时仅列出 SpanBay 对象，顶部提供弱化提示行「绑定项目文件夹后可引用文件」及绑定按钮（可点击体验）",
       head: () => defaultHeadHtml.replace(/Billing · ~\/me\/SpanBay \(main\) ▾/, t("head.nodir")),
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "@", query: "", text: "@", dirBound: false }); },
@@ -795,7 +794,7 @@
       group: "6 输入框触发补全（/ & @）",
       title: "25. 行内原子芯片混排与悬停 Tooltip（消歧 / 行号 / ≤100 KiB 规则）",
       ref: "plan §4 · design §3.4",
-      note: "支持文本流中混排技能、同名消歧文件（a/mod.rs & b/mod.rs）、行号范围、大文件、文件夹与请求芯片；Backspace 整块删除；悬停任意芯片查看完整路径与载荷规则",
+      note: "支持文本流中混排技能、同名消歧文件（a/mod.rs 与 b/mod.rs）、行号范围、大文件、文件夹与请求芯片；Backspace 整块删除；悬停任意芯片查看完整路径与载荷规则",
       variants: [["small", "悬停 ≤100 KiB 文件 (附全文)"], ["large", "悬停 >100 KiB 文件 (仅附路径)"]],
       thread: compactTurnThread,
       after: (v) => {
@@ -915,7 +914,7 @@
     if (isRunning) {
       el.sendSlot.innerHTML = `
         <button class="btn btn-sm" data-cs="queue-add" title="排入下一轮队列 (↵)">排队 ↵</button>
-        <button class="btn btn-sm" data-cs="steer-send" title="立即插队引导当前回合 (⌘↵)">插队 ⌘↵</button>
+        <button class="btn btn-sm" data-cs="steer-send" title="立即引导当前轮 (⌘↵)">引导 ⌘↵</button>
         <button class="btn btn-sm btn-danger" data-cs="stop-run" title="停止当前运行">■ ${t("run.stop")}</button>`;
     } else {
       el.sendSlot.innerHTML = `<button class="send-circle" data-action="send-chat" title="发送 (↵)">↑</button>`;
@@ -1090,7 +1089,7 @@
   // ── Plan Revise ───────────────────────────────────────────────────────────
   function stampPlan(text, approved) {
     const box = $("#cs-plan-stamps");
-    if (box) box.insertAdjacentHTML("beforeend", `<div class="cs-plan-stamp">${approved ? t("plan.stamp_approved") : t("plan.stamp_revise", { text })}</div>`);
+    if (box) box.insertAdjacentHTML("beforeend", `<div class="cs-plan-stamp">${approved ? t("plan.stamp_approved") : t("plan.stamp_revise", { text: esc(text) })}</div>`);
     const w = $("#cs-plan-block .cs-word");
     if (w) { w.className = "cs-word"; w.textContent = approved ? t("st.completed") : t("st.running"); }
     $("[data-cs-plan-gate]")?.remove();
@@ -1248,7 +1247,7 @@
         syncReviewPanel();
         const cardEl = $("#cs-turn-changes");
         if (cardEl) cardEl.outerHTML = frag.changesSummaryCard({ fileStates: rvState.fileStates });
-        ov()?.toast("已标记该文件变更为「已保留」");
+        ov()?.toast("已标记该文件改动为「已保留」");
         break;
       }
       case "rv-undo-file": {
@@ -1257,14 +1256,14 @@
         syncReviewPanel();
         const cardEl = $("#cs-turn-changes");
         if (cardEl) cardEl.outerHTML = frag.changesSummaryCard({ fileStates: rvState.fileStates });
-        ov()?.toast("已安全撤销该文件的修改（SHA-256 校验通过）");
+        ov()?.toast("已安全撤销该文件的改动（SHA-256 校验通过）");
         break;
       }
       case "rv-keep-all":
         rvState.fileStates = ["kept", "kept"];
         syncReviewPanel();
         if ($("#cs-turn-changes")) $("#cs-turn-changes").outerHTML = frag.changesSummaryCard({ fileStates: rvState.fileStates });
-        ov()?.toast("已保留本轮全部 2 个文件变更");
+        ov()?.toast("已保留本轮全部 2 个文件改动");
         break;
       case "undo-turn-prompt": {
         const cardEl = $("#cs-turn-changes");
@@ -1301,11 +1300,11 @@
         el.composer.value = tgt.dataset.csText || USER_429;
         el.editBanner.hidden = false;
         el.editBanner.innerHTML = `
-          <span><b>正在编辑历史指令</b> · 此轮包含 2 个文件修改</span>
+          <span><b>正在编辑历史指令</b> · 此轮包含 2 个文件改动</span>
           <div class="row-center" style="gap:6px">
             <button class="btn btn-sm" data-cs="cancel-edit-queue">${t("common.cancel")}</button>
             <button class="btn btn-sm" data-cs="submit-user-edit" data-cs-undo="0">仅重发指令</button>
-            <button class="btn btn-sm btn-primary" data-cs="submit-user-edit" data-cs-undo="1">撤销文件修改并重发 (↵)</button>
+            <button class="btn btn-sm btn-primary" data-cs="submit-user-edit" data-cs-undo="1">撤销文件改动并重发 (↵)</button>
           </div>`;
         el.composer.focus();
         break;
@@ -1314,7 +1313,7 @@
         const undoFirst = tgt.dataset.csUndo === "1";
         el.editBanner.hidden = true;
         el.composer.value = "";
-        ov()?.toast(undoFirst ? "已回滚本轮 2 个文件修改并重新发起对话" : "已保留当前磁盘文件并重新发起对话");
+        ov()?.toast(undoFirst ? "已回滚本轮 2 个文件改动并重新发起对话" : "已保留当前磁盘文件并重新发起对话");
         go("running", "streaming");
         break;
       }
@@ -1356,7 +1355,7 @@
         el.composer.value = "";
         dock.innerHTML = current.dock ? current.dock(variant) : "";
         renderComposerExtras(current, variant);
-        ov()?.toast("已原位更新待发队列消息（agent_queue_update）");
+        ov()?.toast("已原位更新待发消息（agent_queue_update）");
         break;
       }
       case "queue-steer": {
@@ -1365,9 +1364,9 @@
         dock.innerHTML = current.dock ? current.dock(variant) : "";
         const spine = $("#cs-running-spine");
         if (spine && item) {
-          spine.insertAdjacentHTML("beforeend", `<div class="sp-steer-note"><span>↳</span><b>已插队引导当前轮：</b><span>「${item.text}」</span></div>`);
+          spine.insertAdjacentHTML("beforeend", `<div class="sp-steer-note"><span>↳</span><b>已插队引导当前轮：</b><span>「${esc(item.text)}」</span></div>`);
         }
-        ov()?.toast("已将该消息立即注入当前运行回合（Steer）");
+        ov()?.toast("已将该消息立即注入当前运行轮（Steer）");
         break;
       }
       case "queue-remove": {
@@ -1381,7 +1380,7 @@
         queueItems.push({ id: `q-${Date.now()}`, text: txt });
         el.composer.value = "";
         dock.innerHTML = current.dock ? current.dock(variant) : "";
-        ov()?.toast("已加入待发队列（当前回合结束后自动发送）");
+        ov()?.toast("已加入待发队列（当前轮结束后自动发送）");
         break;
       }
       case "steer-send": {
@@ -1389,9 +1388,9 @@
         el.composer.value = "";
         const spine = $("#cs-running-spine");
         if (spine) {
-          spine.insertAdjacentHTML("beforeend", `<div class="sp-steer-note"><span>↳</span><b>已插队引导当前轮：</b><span>「${txt}」</span></div>`);
+          spine.insertAdjacentHTML("beforeend", `<div class="sp-steer-note"><span>↳</span><b>已插队引导当前轮：</b><span>「${esc(txt)}」</span></div>`);
         }
-        ov()?.toast("已立即注入当前回合（下一步前生效）");
+        ov()?.toast("已立即注入当前轮（下一步前生效）");
         break;
       }
       case "stop-run":
@@ -1453,10 +1452,11 @@
       case "deny-cancel": closeDeny(id); break;
       case "deny-confirm": {
         const reason = card(id)?.querySelector("[data-cs-deny-input]")?.value.trim();
-        const audit = reason
-          ? t("audit.denied", { cmd: "<code>$ cargo test …</code>", reason })
+        const safeReason = reason ? esc(reason) : "";
+        const audit = safeReason
+          ? t("audit.denied", { cmd: "<code>$ cargo test …</code>", reason: safeReason })
           : t("appr.resolved_deny_none");
-        resolveCard(id, reason ? `${t("appr.resolved_deny")}：「${reason}」` : t("appr.resolved_deny_none"), audit);
+        resolveCard(id, safeReason ? `${t("appr.resolved_deny")}：「${safeReason}」` : t("appr.resolved_deny_none"), audit);
         break;
       }
       case "allow": {
@@ -1509,6 +1509,7 @@
 
   // ── Keyboard Shortcuts (Capture phase) ────────────────────────────────────
   document.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229 || (e.target === el.composer && trig?.isComposing?.())) return;
     if (e.key === "Escape" && viewer) { closeViewer(); e.stopImmediatePropagation(); return; }
     if (e.key === "Escape" && ($(".cs-ctx-pop") || $(".cs-model-pop") || $("#cs-turn-metrics-pop"))) {
       $(".cs-ctx-pop")?.remove();
@@ -1569,7 +1570,7 @@
       if (e.key === "Enter") { e.preventDefault(); qg.querySelectorAll('[data-cs="resolve-gate"]')[1].click(); return; }
     }
     if (e.target === el.composer && e.key === "Enter" && !e.shiftKey) {
-      if (trig?.isOpen()) return;
+      if (trig?.isOpen() && !e.metaKey && !e.ctrlKey) return;
       if (editingQueueIdx !== null) {
         e.preventDefault();
         $('[data-cs="save-edit-queue"]')?.click();

@@ -18,7 +18,7 @@ use crate::agent::model::{AgentEvent, AgentRole, AgentTarget};
 use crate::app::{AppState, command_error, current_time_ms};
 use crate::error::AppError;
 use crate::llm::client::{CallMeta, CallPurpose, ChatTarget};
-use crate::llm::hub::{HubPart, HubRequest};
+use crate::llm::hub::HubRequest;
 
 use super::host::blocking;
 use super::sessions::load_session;
@@ -263,17 +263,17 @@ fn extract_prompt_for_title(messages: &[crate::agent::model::AgentMessage]) -> S
     let mut context_label: Option<String> = None;
     for msg in messages {
         if msg.role == AgentRole::User {
-            for part in &msg.parts {
-                if let HubPart::Text { text, .. } = part {
-                    if let Some(label) = super::context_payload::label_of(text) {
-                        context_label.get_or_insert_with(|| label.to_owned());
-                    } else if !text.trim().is_empty() {
-                        if !user_text.is_empty() {
-                            user_text.push('\n');
-                        }
-                        user_text.push_str(text.trim());
+            for text in msg.user_authored_texts() {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    if !user_text.is_empty() {
+                        user_text.push('\n');
                     }
+                    user_text.push_str(trimmed);
                 }
+            }
+            if context_label.is_none() {
+                context_label = msg.context_labels().into_iter().next();
             }
             if !user_text.is_empty() || context_label.is_some() {
                 break;

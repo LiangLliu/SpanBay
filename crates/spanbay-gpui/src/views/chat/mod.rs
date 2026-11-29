@@ -42,8 +42,8 @@ use std::time::Instant;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, TextareaState, Tone, h_resizable, palette, resizable_panel, to_hsla,
-    v_col,
+    InputEvent, InputState, TextareaState, Tone, h_resizable, palette, resizable_panel,
+    textarea_is_composing, to_hsla, v_col,
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, FollowMode,
@@ -219,14 +219,16 @@ impl ChatView {
         let enter_sub = cx.subscribe_in(&composer, window, |this, _, ev, window, cx| match ev {
             InputEvent::PressEnter {
                 secondary: true, ..
-            } => {
+            } if !textarea_is_composing(&this.composer, window, cx) => {
                 if this.is_run_active() {
                     this.steer_active_run(window, cx);
                 } else {
                     this.send_message(window, cx);
                 }
             }
-            InputEvent::PressEnter { shift: false, .. } => {
+            InputEvent::PressEnter { shift: false, .. }
+                if !textarea_is_composing(&this.composer, window, cx) =>
+            {
                 this.send_message(window, cx);
             }
             InputEvent::Change => this.sync_composer_trigger(true, window, cx),
@@ -448,6 +450,12 @@ impl ChatView {
     pub fn flush_active_draft(&mut self, cx: &gpui_kit::App) {
         let sid = self.thread.session_id.clone();
         self.save_composer_draft_for(&sid, cx);
+    }
+
+    /// Returns `true` when the chat composer is focused and inside an active IME composition.
+    pub fn is_composer_composing(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.composer.read(cx).focus_handle(cx).is_focused(window)
+            && textarea_is_composing(&self.composer, window, cx)
     }
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {

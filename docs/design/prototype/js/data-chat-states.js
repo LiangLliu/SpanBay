@@ -5,7 +5,7 @@ window.PD = window.PD || {};
 
 (() => {
   const CS = (window.PD.CS = { lang: "zh" });
-
+  const esc = (CS.esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"));
   // ── Bilingual UI strings (zh-CN + en) ──────────────────────────────────────
   const L = {
     zh: {
@@ -57,23 +57,23 @@ window.PD = window.PD || {};
       "met.title": "本轮调用与消耗明细", "met.route": "实际服务模型",
       "met.steps": "模型步数与工具", "met.steps_val": "3 步 · 7 次工具调用（已隐藏 1 次 todo_write）",
       "met.in_out": "输入 / 输出", "met.reason_cache": "推理 / 缓存命中",
-      "met.ctx": "上下文窗口峰值", "met.speed": "首字 / 生成速度", "met.cost": "本轮估算费用",
+      "met.ctx": "上下文窗口峰值", "met.speed": "TTFT / 生成速度", "met.cost": "本轮估算费用",
 
       // Post-turn Changes Card & Safe Undo Modal
       "chg.title": "{n} 个文件已更改", "chg.undone_title": "{n} 个文件已更改 · 已撤销",
-      "chg.undo_turn": "撤销本轮修改", "chg.review_btn": "审查变更 ▸",
+      "chg.undo_turn": "撤销本轮改动", "chg.review_btn": "审查改动 ▸",
       "chg.st_pending": "待审阅", "chg.st_kept": "已保留", "chg.st_undone": "已撤销", "chg.st_conflict": "外部已改",
       "chg.kind_edit": "编辑", "chg.kind_add": "新建",
       "chg.untracked_warn": "另有 1 个文件由命令在文件工具外修改（Cargo.lock），自动撤销将忽略它。",
-      "undo.modal_title": "撤销本轮文件修改预检（SHA-256 校验）",
+      "undo.modal_title": "撤销本轮文件改动预检（SHA-256 校验）",
       "undo.safe": "可安全撤销 (1)", "undo.conflict": "不能安全撤销 (1 · 文件已被外部修改)",
       "undo.ignored": "已忽略 (1 · bash/shell 命令修改)",
       "undo.safe_only": "仅撤销安全文件 (1)", "undo.force_all": "强制覆盖还原全部 (2)",
 
       // Right Review Panel
-      "rv.title": "审查变更", "rv.scope_turn": "本轮", "rv.scope_all": "本对话",
+      "rv.title": "审查改动", "rv.scope_turn": "本轮", "rv.scope_all": "本对话",
       "rv.keep_all": "全部保留", "rv.undo_all": "全部撤销",
-      "rv.net_diff": "本轮净变更", "rv.per_edit": "单次编辑 (2)",
+      "rv.net_diff": "本轮净改动", "rv.per_edit": "单次编辑 (2)",
       "rv.keep": "保留", "rv.undo": "撤销", "rv.revert_hunk": "撤销此块",
       "rv.hunk_reverted": "已撤销此代码块",
       "rv.comment_ph": "输入对此行的修改意见（按 ↵ 挂入底部输入框，支持多处批注批量发回）…",
@@ -98,7 +98,7 @@ window.PD = window.PD || {};
       "sb.seatbelt": "Seatbelt 沙箱内运行", "sb.none": "不在系统沙箱中运行",
       "why.url_provenance": "此主机未在对话、附件或已批准调用中出现过",
       "why.shell_remote": "命令将向远端仓库推送代码",
-      "appr.cwd": "工作目录：{cwd}", "appr.waited": "已等待 {t}",
+      "appr.cwd": "项目文件夹：{cwd}", "appr.waited": "已等待 {t}",
       "appr.resolved_allow": "✓ 已允许（{scope}），智能体继续运行",
       "appr.resolved_deny": "□ 已拒绝，反馈已交给智能体继续调整",
       "appr.resolved_deny_none": "□ 已拒绝（未附反馈）",
@@ -117,7 +117,7 @@ window.PD = window.PD || {};
       // Running, Queue & Todos
       "run.stop": "停止运行", "run.step": "第 {steps} 步 · {s}s",
       "queue.title": "待发队列 ({n})", "queue.steer_now": "立即插队 ⌘↵",
-      "queue.edit": "编辑 ✎", "queue.editing": "正在编辑排队消息 #{i}（按 ↵ 保存回队列）",
+      "queue.edit": "编辑 ✎", "queue.editing": "正在编辑待发消息 #{i}（按 ↵ 保存回待发）",
       "queue.paused": "队列已暂停 · 停止后不会自动发送 · 待发 {n} 条", "queue.resume": "继续并发送",
       "todos.summary": "任务 {done}/{total}", "todos.current": "当前：{c}",
 
@@ -128,7 +128,7 @@ window.PD = window.PD || {};
 
       // Errors & Notices
       "end.cancelled": "已取消 · 运行了 {d} · {steps} 步 · 改动 {files} 个文件 · {cost}",
-      "end.review": "审查变更 ▸",
+      "end.review": "审查改动 ▸",
       "end.max_steps": "已到步数上限（{n} 步）：最后一步写出了已完成项与剩余工作",
       "fail.all_targets_failed": "此对话路由到的模型全部失败",
       "fail.key_rejected": "服务商拒绝了该密钥",
@@ -140,7 +140,7 @@ window.PD = window.PD || {};
       "fail.generic": "运行失败",
       "notice.retrying": "模型调用失败（{reason}），{delay} 秒后重试（第 {attempt}/{of} 次）。",
       "notice.fallback": "{from} 失败（{reason}），已自动切至备用模型 {to} 回答。",
-      "notice.untracked": "本回合有 {n} 个文件在文件工具之外被改动：{paths}。",
+      "notice.untracked": "本轮有 {n} 个文件在文件工具之外被改动：{paths}。",
       "notice.full_access_off": "应用重启后此对话的「完全权限」已复位为「自动批准只读」。",
       "notice.dismiss": "知道了",
       "skills.unavailable": "技能 /{name} 在此对话中不可用，未发送",
@@ -170,7 +170,7 @@ window.PD = window.PD || {};
 
       "st.pending": "Pending", "st.queued": "Queued", "st.running": "Running", "st.completed": "Completed",
       "st.failed": "Failed", "st.interrupted": "Interrupted", "st.blocked": "Blocked", "st.timed_out": "Timed out",
-      "st.denied": "Denied", "st.cancelled": "Cancelled", "st.expired": "Expired", "st.superseded": "Superseded",
+      "st.denied": "Denied", "st.cancelled": "Canceled", "st.expired": "Expired", "st.superseded": "Superseded",
       "st.skipped": "Skipped", "st.wait.approval": "Awaiting approval", "st.wait.plan": "Awaiting confirmation",
       "st.wait.question": "Awaiting answer", "st.wait.cost": "Cost pause",
 
@@ -269,7 +269,7 @@ window.PD = window.PD || {};
       "sub.stop": "Stop", "sub.steps": "Tool steps",
       "sub.back": "← Back to parent · {title}", "sub.child_of": "Sub-agent chat",
 
-      "end.cancelled": "Cancelled · ran for {d} · {steps} steps · {files} files changed · {cost}",
+      "end.cancelled": "Canceled · ran for {d} · {steps} steps · {files} files changed · {cost}",
       "end.review": "Review changes ▸",
       "end.max_steps": "Step limit reached ({n} steps): the last step summarises completed and remaining work",
       "fail.all_targets_failed": "Every model this chat routes to failed",
@@ -358,8 +358,8 @@ window.PD = window.PD || {};
   };
   const thumb = (key) => `<button class="cs-thumb" data-cs="viewer" data-cs-media="${key}" title="${CS.MEDIA[key].name}">${CS.MEDIA[key].svg()}</button>`;
   const chip = (name, sub = "", cls = "", rmAttr = "") =>
-    `<span class="cs-chip ${cls}">${name}${sub ? `<span class="sub">${sub}</span>` : ""}${rmAttr ? `<button class="rm" ${rmAttr} title="${t("common.close")}">×</button>` : ""}</span>`;
-  const linkChip = (name, url) => `<button class="cs-chip link" data-toast="由核心校验后在系统浏览器打开：${url}" title="${url}">${name}</button>`;
+    `<span class="cs-chip ${cls}">${esc(name)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}${rmAttr ? `<button class="rm" ${rmAttr} title="${t("common.close")}">×</button>` : ""}</span>`;
+  const linkChip = (name, url) => `<button class="cs-chip link" data-toast="由核心校验后在系统浏览器打开：${esc(url)}" title="${esc(url)}">${esc(name)}</button>`;
 
   // ── Redesigned Turn Primitives (One Turn = One Block, No Assistant Bubbles) ─
   const USER_429 = "网关这两天老是 429，日志在附件里，截图是 Claude Code 那边的报错，帮查是上游限流还是 router 熔断太敏感，并修复它。";
@@ -369,12 +369,12 @@ window.PD = window.PD || {};
       ${atts}
       <div class="user-turn-row">
         <div class="turn-hover-actions" role="toolbar" aria-label="用户消息操作">
-          <button class="turn-act-btn" data-cs="copy-text" data-cs-text="${text.replace(/"/g, "&quot;")}">${t("act.copy")}</button>
-          <button class="turn-act-btn" data-cs="edit-user-msg" data-cs-text="${text.replace(/"/g, "&quot;")}">${t("act.edit_resend")}</button>
-          <button class="turn-act-btn" data-toast="已从此处创建分支会话（继承此前上下文与文件状态）">${t("act.fork")}</button>
+          <button class="turn-act-btn" data-cs="copy-text" data-cs-text="${esc(text)}">${t("act.copy")}</button>
+          <button class="turn-act-btn" data-cs="edit-user-msg" data-cs-text="${esc(text)}">${t("act.edit_resend")}</button>
+          <button class="turn-act-btn" data-toast="已从此处创建分支对话（继承此前上下文与文件状态）">${t("act.fork")}</button>
           <button class="turn-act-btn" data-toast="已删除此轮对话">${t("act.delete")}</button>
         </div>
-        <div class="user-bubble">${text}</div>
+        <div class="user-bubble">${esc(text)}</div>
       </div>
       ${warnLines}
     </div>`;
@@ -588,14 +588,14 @@ window.PD = window.PD || {};
         ${changesHtml}
         ${extraHtml}
         <div class="asst-turn-foot">
-          <div class="turn-hover-actions" role="toolbar" aria-label="助手回合操作" style="width:100%">
+          <div class="turn-hover-actions" role="toolbar" aria-label="智能体轮操作" style="width:100%">
             <button class="turn-act-btn" data-cs="copy-turn">${t("act.copy")}</button>
             <button class="turn-act-btn" data-cs="retry">${t("act.retry")}</button>
-            <button class="turn-act-btn" data-toast="已从本轮创建分支会话">${t("act.fork")}</button>
+            <button class="turn-act-btn" data-toast="已从本轮创建分支对话">${t("act.fork")}</button>
             <button class="turn-act-btn" data-modal="run-monitor" data-rm-run-idx="0">${t("act.workflow")}</button>
             <button class="turn-act-btn" data-toast="已删除此轮回复">${t("act.delete")}</button>
             <span class="row-center ml-auto" style="gap:6px;position:relative">
-              <button class="turn-metrics-pill" data-cs="toggle-turn-metrics" title="点击查看本轮 Token、速度与费用明细">${costTxt} ⓘ</button>
+              <button class="turn-metrics-pill" data-cs="toggle-turn-metrics" title="点击查看本轮 token、速度与费用明细">${costTxt} ⓘ</button>
               ${metricsOpen ? metricsPopover() : ""}
             </span>
           </div>
@@ -816,7 +816,7 @@ window.PD = window.PD || {};
           <div class="cs-queue-row">
             <span class="tag tag-accent">${t("queue.title", { n: items.length })}</span>
             <span class="mono text-faint">#${idx + 1}</span>
-            <span class="flex-1 truncate text-ink1">${item.text}</span>
+            <span class="flex-1 truncate text-ink1">${esc(item.text)}</span>
             <button class="btn btn-sm btn-ghost text-accent" data-cs="queue-steer" data-cs-idx="${idx}">${t("queue.steer_now")}</button>
             <button class="btn btn-sm btn-ghost" data-cs="queue-edit" data-cs-idx="${idx}">${t("queue.edit")}</button>
             <button class="btn-icon" data-cs="queue-remove" data-cs-idx="${idx}" title="${t("common.close")}">×</button>
@@ -1036,7 +1036,7 @@ window.PD = window.PD || {};
     spRow({ id: "st-ok", st: "completed", title: "读取 <code>crates/spanbay-core/src/llm/router.rs</code>", meta: "第 180–260 行 · 0.1s" }),
     shellRow({ id: "st-fail", st: "failed", cmd: "cargo build --offline", dur: "3.4s", exitCode: 101, lines: [["err", "error: no matching package named `retry-after` found"]] }),
     spRow({ id: "st-int", st: "interrupted", title: "运行 <code>$ cargo bench router</code>", meta: "—", detail: `<span class="text-muted">应用在命令结束前退出；重启后标为已中断，无退出码。</span>` }),
-    spRow({ id: "st-blk", st: "blocked", title: "删除 <code>~/.ssh/known_hosts</code>", detail: `<span class="text-muted">硬阻止：路径在项目目录外且属敏感凭据目录，直接拒绝且不弹审批卡。</span>`, open: true, badDetail: true }),
+    spRow({ id: "st-blk", st: "blocked", title: "删除 <code>~/.ssh/known_hosts</code>", detail: `<span class="text-muted">硬阻止：路径在项目文件夹外且属敏感凭据目录，直接拒绝且不弹审批卡。</span>`, open: true, badDetail: true }),
     spRow({ id: "st-to", st: "timed_out", title: "抓取 <code>status.relay.acme.dev</code>", detail: `<span class="text-muted">后台无人值守 600 秒未回答审批，调用未执行。</span>` }),
     spRow({ id: "st-deny", st: "denied", title: "运行 <code>$ git push origin main</code>", detail: `<span class="text-ink2">拒绝原因（已交给模型）：先别推送，等我审完右侧 Diff。</span>` }),
     spRow({ id: "st-can", st: "cancelled", title: "运行 <code>$ cargo clippy -p spanbay-core</code>", meta: "4.1s", detail: `<span class="text-muted">你点击了停止运行；进程组已终止。</span>` }),
@@ -1050,7 +1050,7 @@ window.PD = window.PD || {};
       <div class="cs-sub-head">
         <span class="text-accent">⑂</span>
         <span>${t("sub.parallel", { n: 2 })}</span>
-        <span class="fs-2xs text-muted fw-400">显式标注子智能体模型与角色 · 完整对话可在右侧或子会话查看</span>
+        <span class="fs-2xs text-muted fw-400">显式标注子智能体模型与角色 · 完整对话可在右侧或子对话查看</span>
       </div>
       <div style="padding:4px 8px">
         ${spRow({
@@ -1098,8 +1098,8 @@ window.PD = window.PD || {};
           <b>排查网关 429 熔断</b>
           <span>分析网关调用日志与 router.rs 分支，遵循 Retry-After 退避并补齐单测</span>
         </button>
-        <button class="cs-starter" data-cs="fill-starter" data-cs-text="对比 relay.acme.dev 与 DeepSeek 官方端点的首字延迟（TTFT），给出主备路由建议。">
-          <b>审计服务商首字延迟</b>
+        <button class="cs-starter" data-cs="fill-starter" data-cs-text="对比 relay.acme.dev 与 DeepSeek 官方端点的首 token 延迟（TTFT），给出主备路由建议。">
+          <b>审计服务商首 token 延迟</b>
           <span>并行派生探索子智能体，核对各上游模型探测证据与备用链</span>
         </button>
         <button class="cs-starter" data-cs="fill-starter" data-cs-text="检查 Billing platform 工作区里 POST /refunds 请求的断言失败原因，并生成修复补丁。">
@@ -1155,7 +1155,7 @@ window.PD = window.PD || {};
       <div class="list-group-head"><span>${t("search.matches")}</span><span>3</span></div>
       ${hit("修复网关 429 熔断与退避", "…上游每次都带了 <b>retry-after</b>: 2，但 router.rs 把 429 和 5xx…", false)}
       ${hit("网关备用路由切换规则", "…首个内容事件前遵循 <b>Retry-After</b>，之后锁定目标不再切换…", false)}
-      ${hit("中转站首字延迟对比分析", "…HTTP/1.1 429 Too Many Requests\\n<b>retry-after</b>: 5…", true)}`;
+      ${hit("中转站首 token 延迟对比分析", "…HTTP/1.1 429 Too Many Requests\\n<b>retry-after</b>: 5…", true)}`;
   };
 
   CS.legend = () => {
@@ -1195,13 +1195,13 @@ window.PD = window.PD || {};
         <table class="cs-legend"><thead><tr><th>状态 ID</th><th>触发与场景</th><th>核心规则说明</th><th>快捷预览</th></tr></thead><tbody>
           <tr><td><code>slash</code></td><td><code>/</code> 空查询</td><td class="text-muted">固定分组顺序：「动作」（6 项即时执行并清空输入）→「技能」（插行内 <code>/skill</code> 芯片）；至多 8 行 + 滚动，覆盖停靠区</td><td><button class="btn btn-sm" data-cs-go="slash">打开</button></td></tr>
           <tr><td><code>slash-filter</code></td><td><code>/rev</code> 过滤 / 弱匹配</td><td class="text-muted">按最佳命中把最相关分组置顶并高亮字符；弱匹配（变体 <code>weak</code>）取消预高亮，<code>↵</code> 按原文发送</td><td><button class="btn btn-sm" data-cs-go="slash-filter">打开</button></td></tr>
-          <tr><td><code>slash-nomatch</code></td><td><code>/xyzfoo</code> 无匹配</td><td class="text-muted">展示「没有匹配 "/xyzfoo"」，不高亮任何行，<code>↵</code> 原文发送</td><td><button class="btn btn-sm" data-cs-go="slash-nomatch">打开</button></td></tr>
-          <tr><td><code>at</code></td><td><code>@</code> 空查询（已绑目录）</td><td class="text-muted">顶层目录/文件（遵守 <code>.gitignore</code>）+ 6 类 SpanBay 对象入口（请求、历史、环境、流程、Mock、对话）</td><td><button class="btn btn-sm" data-cs-go="at">打开</button></td></tr>
+          <tr><td><code>slash-nomatch</code></td><td><code>/xyzfoo</code> 无匹配</td><td class="text-muted">展示「没有匹配「/xyzfoo」」，不高亮任何行，<code>↵</code> 原文发送</td><td><button class="btn btn-sm" data-cs-go="slash-nomatch">打开</button></td></tr>
+          <tr><td><code>at</code></td><td><code>@</code> 空查询（已绑目录）</td><td class="text-muted">顶层目录/文件（遵守 <code>.gitignore</code>）+ 6 类 SpanBay 对象入口（请求、历史、环境、流程、Mock 服务、对话）</td><td><button class="btn btn-sm" data-cs-go="at">打开</button></td></tr>
           <tr><td><code>at-files</code></td><td><code>@rou</code> 模糊检索</td><td class="text-muted">跨文件/文件夹与 SpanBay 对象模糊匹配，长父路径中间省略保留文件名，右对齐类型徽标</td><td><button class="btn btn-sm" data-cs-go="at-files">打开</button></td></tr>
           <tr><td><code>at-folder</code></td><td><code>@src/</code> 目录钻入</td><td class="text-muted">目录行按 <code>Tab</code> 向下钻入并保持弹窗打开，按 <code>↵</code> 直接选中目录本身</td><td><button class="btn btn-sm" data-cs-go="at-folder">打开</button></td></tr>
           <tr><td><code>at-loading</code></td><td><code>@failover</code> 延迟加载</td><td class="text-muted">超过 200ms 才显示加载条，同时保留旧结果防闪烁</td><td><button class="btn btn-sm" data-cs-go="at-loading">打开</button></td></tr>
-          <tr><td><code>at-empty</code></td><td><code>@nonexistent_xyz</code> 无匹配</td><td class="text-muted">展示「没有匹配 "@nonexistent_xyz"」</td><td><button class="btn btn-sm" data-cs-go="at-empty">打开</button></td></tr>
-          <tr><td><code>at-nodir</code></td><td><code>@</code> 未绑定目录</td><td class="text-muted">仅显示 SpanBay 对象 + 弱化提示行「绑定目录后可引用文件」及绑定动作按钮</td><td><button class="btn btn-sm" data-cs-go="at-nodir">打开</button></td></tr>
+          <tr><td><code>at-empty</code></td><td><code>@nonexistent_xyz</code> 无匹配</td><td class="text-muted">展示「没有匹配「@nonexistent_xyz」」</td><td><button class="btn btn-sm" data-cs-go="at-empty">打开</button></td></tr>
+          <tr><td><code>at-nodir</code></td><td><code>@</code> 未绑定目录</td><td class="text-muted">仅显示 SpanBay 对象 + 弱化提示行「绑定项目文件夹后可引用文件」及绑定动作按钮</td><td><button class="btn btn-sm" data-cs-go="at-nodir">打开</button></td></tr>
           <tr><td><code>chips</code></td><td>行内原子芯片 + Tooltip</td><td class="text-muted">技能、同名消歧文件（<code>a/mod.rs</code>）、行号范围（<code>router.rs:10-20</code>）、目录、请求混合排布；Backspace 整块删；Tooltip 显式说明 ≤100 KiB 附正文 / 超限仅附路径</td><td><button class="btn btn-sm" data-cs-go="chips">打开</button></td></tr>
         </tbody></table>
       </div>`;

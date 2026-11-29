@@ -807,3 +807,50 @@ fn mask_secrets_masks_longer_values_first_and_skips_empty() {
     );
     assert_eq!(mask_secrets("plain", &[String::new()]), "plain");
 }
+
+#[test]
+fn headers_spaced_assignments_form_keys_and_url_userinfo_are_redacted() {
+    check(&[
+        ("Private-Token: glpat-short123", "Private-Token: <R>"),
+        (
+            "X-Amz-Security-Token: AQoDYXdz",
+            "X-Amz-Security-Token: <R>",
+        ),
+        ("Auth-Token: tok-999", "Auth-Token: <R>"),
+        ("db_password = my_secret_pw", "db_password = <R>"),
+        ("auth_token = tok_abc_123", "auth_token = <R>"),
+        (
+            "api_key = {{secret:api_key}}",
+            "api_key = {{secret:api_key}}",
+        ),
+        ("db_password = <redacted>", "db_password = <redacted>"),
+        (
+            "key=my_api_key&sig=hmac_sig_99&page=1",
+            "key=<R>&sig=<R>&page=1",
+        ),
+        (
+            "key=my_api_key\nsig=hmac_sig_99\nuser=alice",
+            "key=<R>\nsig=<R>\nuser=alice",
+        ),
+        (
+            "http://user:secret_pass@proxy.local:8080/api",
+            "http://user:<R>@proxy.local:8080/api",
+        ),
+        (
+            "https://admin:hunter2@hooks.example.com:8443",
+            "https://admin:<R>@hooks.example.com:8443",
+        ),
+        (
+            "http://user:****@proxy.local:8080",
+            "http://user:****@proxy.local:8080",
+        ),
+        (
+            "https://example.com/users/alice@example.com",
+            "https://example.com/users/alice@example.com",
+        ),
+    ]);
+    assert!(is_secret_header_name("Private-Token"));
+    assert!(is_secret_header_name("X-Amz-Security-Token"));
+    assert!(is_credential_key_name("db_password"));
+    assert!(is_credential_key_name("auth_token"));
+}

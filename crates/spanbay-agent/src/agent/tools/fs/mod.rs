@@ -38,7 +38,8 @@ pub use change::{
 pub use diff::unified_diff;
 pub use hashes::ReadHashes;
 pub use paths::{
-    PathGuard, canonical_workspace, check_workspace, relative_display, resolve_workspace_path,
+    PathGuard, approval_reason, canonical_workspace, check_workspace, relative_display,
+    resolve_workspace_path,
 };
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;

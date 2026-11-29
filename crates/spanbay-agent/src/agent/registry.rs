@@ -140,12 +140,25 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A message the user sent into a running turn (`agent_run_steer`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SteerMessage {
-    /// Text and attachment references, as for any user message.
+    /// Original user-authored parts (text and attachment references, without expanded contexts).
     pub parts: Vec<HubPart>,
+    /// Expanded `<context>` text parts built when the steer was accepted; appended when consumed
+    /// by the active run and never re-queued into the session queue.
+    pub context_parts: Vec<HubPart>,
+    /// Structural metadata for `context_parts`, persisted on `AgentMessageMeta::contexts`.
+    pub context_meta: Vec<crate::agent::model::MessageContextRef>,
+    /// Original serialized `ContextRef`s, preserved when an unconsumed steer is re-queued.
+    pub contexts: Vec<serde_json::Value>,
     /// Skills attached to it, written to the stored message's `meta.skills`.
     pub skills: Vec<String>,
 }
 
+/// Steer queue guarded together with a closed flag so a steer cannot be pushed after run finish.
+#[derive(Default)]
+struct SteerQueue {
+    messages: VecDeque<SteerMessage>,
+    closed: bool,
+}
 /// What the user decided at the cost cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CostDecision {
@@ -170,7 +183,7 @@ pub struct ActiveRun {
     /// Cancels the run; a sub-agent's token is a child of its parent's.
     pub cancel: CancelToken,
     summary: Mutex<AgentRunSummary>,
-    steer: Mutex<VecDeque<SteerMessage>>,
+    steer: Mutex<SteerQueue>,
     steer_notify: Notify,
     /// What the run and its sub-agents have spent, by currency (millionths); never summed across.
     spend: Mutex<Vec<(String, i64)>>,
@@ -217,7 +230,7 @@ impl ActiveRun {
             ),
             cancel,
             summary: Mutex::new(summary),
-            steer: Mutex::new(VecDeque::new()),
+            steer: Mutex::new(SteerQueue::default()),
             steer_notify: Notify::new(),
             spend: Mutex::new(Vec::new()),
             ledger: Mutex::default(),
@@ -279,22 +292,53 @@ impl ActiveRun {
         lock(&self.summary).status
     }
 
+    /// Atomically queues a user message if the run is still active and its steer queue has not
+    /// been closed by finish; otherwise returns `Err(message)` so the caller never drops it.
+    ///
+    /// Lock order: `summary` -> `steer` (nothing ever acquires `summary` while holding `steer`).
+    ///
+    /// # Errors
+    /// Returns the unqueued [`SteerMessage`] when the run is no longer active or already closed.
+    pub fn try_push_steer(&self, message: SteerMessage) -> Result<(), SteerMessage> {
+        let summary = lock(&self.summary);
+        if !summary.status.is_active() {
+            return Err(message);
+        }
+        let mut steer = lock(&self.steer);
+        if steer.closed {
+            return Err(message);
+        }
+        steer.messages.push_back(message);
+        drop(steer);
+        drop(summary);
+        self.steer_notify.notify_waiters();
+        Ok(())
+    }
+
     /// Queues a user message for the next step boundary and wakes a waiting approval.
     pub fn push_steer(&self, message: SteerMessage) {
-        lock(&self.steer).push_back(message);
-        self.steer_notify.notify_waiters();
+        let _ = self.try_push_steer(message);
     }
 
     /// Takes every queued steer message, oldest first.
     #[must_use]
     pub fn take_steer(&self) -> Vec<SteerMessage> {
-        lock(&self.steer).drain(..).collect()
+        lock(&self.steer).messages.drain(..).collect()
+    }
+
+    /// Atomically closes the steer queue and drains any remaining unconsumed steers, oldest first.
+    /// Every subsequent [`ActiveRun::try_push_steer`] is guaranteed to return `Err`.
+    #[must_use]
+    pub fn close_and_take_steer(&self) -> Vec<SteerMessage> {
+        let mut steer = lock(&self.steer);
+        steer.closed = true;
+        steer.messages.drain(..).collect()
     }
 
     /// Whether a steer message is queued.
     #[must_use]
     pub fn has_steer(&self) -> bool {
-        !lock(&self.steer).is_empty()
+        !lock(&self.steer).messages.is_empty()
     }
 
     /// Resolves when a steer message is queued (at once when one already is).

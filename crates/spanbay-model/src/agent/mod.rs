@@ -398,6 +398,19 @@ pub struct SkillUndelivered {
     pub reason: SkillUndeliveredReason,
 }
 
+/// Structural record of one context block attached to a user message (`@` mention or "Ask agent").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageContextRef {
+    /// Context kind (`"file"`, `"folder"`, `"request"`, `"history"`, `"environment"`,
+    /// `"flow"`, `"mock_server"`, `"chat_session"`, `"gateway"`, `"probe"`, `"assertion"`).
+    pub kind: String,
+    /// Human-readable chip label (redacted).
+    pub label: String,
+    /// Backing object id when the context names a stored SpanBay object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
 /// What a message carries besides its parts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -436,6 +449,10 @@ pub struct AgentMessageMeta {
     /// The structured failure class of that failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<AgentFailure>,
+    /// Context blocks attached to this message (`@` mentions / "Ask agent"), matching the
+    /// trailing `contexts.len()` parts of `AgentMessage::parts` in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contexts: Vec<MessageContextRef>,
 }
 
 /// One stored message of a session. Messages form a tree: `parent_id` links to the previous
@@ -488,11 +505,90 @@ pub struct AgentMessage {
     pub created_at_ms: i64,
 }
 
+/// Returns the label of a tagged `<context kind="…" [id="…"] label="…">` block produced by
+/// `context_payload::tagged`, or `None` for ordinary user prose. Accepts both well-formed
+/// (`</context>`-terminated) blocks and legacy truncated blocks whose first line is a complete
+/// context header followed by a newline.
+#[must_use]
+pub fn context_block_label(text: &str) -> Option<&str> {
+    let (head, _rest) = text.split_once('\n')?;
+    let after_kind = head.strip_prefix("<context kind=\"")?;
+    let (kind, rest) = after_kind.split_once('"')?;
+    if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        return None;
+    }
+    let after_label = rest.strip_prefix(" label=\"").or_else(|| {
+        let after_id = rest.strip_prefix(" id=\"")?;
+        let (_, tail) = after_id.split_once('"')?;
+        tail.strip_prefix(" label=\"")
+    })?;
+    let label = after_label.strip_suffix("\">")?;
+    if label.contains('"') {
+        return None;
+    }
+    Some(label)
+}
+
+/// Joins the user-authored text parts of `parts` (excluding rendered `<context>` blocks) with
+/// newlines, for UI message bubbles, copy actions, and editing.
+#[must_use]
+pub fn user_visible_text(parts: &[HubPart]) -> String {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            HubPart::Text { text, .. } if context_block_label(text).is_none() => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl AgentMessage {
     /// A message that opens a turn: written by the user as a new instruction, not a steer.
     #[must_use]
     pub fn is_turn_boundary(&self) -> bool {
         self.role == AgentRole::User && !self.meta.steered && !self.meta.system
+    }
+
+    /// User-authored text parts of this message: structurally excludes the trailing
+    /// `meta.contexts.len()` context parts and also filters legacy `<context ...>` blocks.
+    pub fn user_authored_texts(&self) -> impl Iterator<Item = &str> {
+        let limit = self.parts.len().saturating_sub(self.meta.contexts.len());
+        self.parts[..limit].iter().filter_map(|part| match part {
+            HubPart::Text { text, .. } if context_block_label(text).is_none() => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+    }
+
+    /// User-authored text of this message without attached `<context>` payloads.
+    #[must_use]
+    pub fn user_visible_text(&self) -> String {
+        self.user_authored_texts().collect::<Vec<_>>().join("\n")
+    }
+
+    /// Human-readable labels of context blocks attached to this message: structural
+    /// `meta.contexts` when present, falling back to parsed legacy `<context>` tags.
+    #[must_use]
+    pub fn context_labels(&self) -> Vec<String> {
+        if !self.meta.contexts.is_empty() {
+            return self
+                .meta
+                .contexts
+                .iter()
+                .map(|ctx| ctx.label.clone())
+                .collect();
+        }
+        self.parts
+            .iter()
+            .filter_map(|part| match part {
+                HubPart::Text { text, .. } => context_block_label(text).map(str::to_owned),
+                _ => None,
+            })
+            .collect()
     }
 }
 

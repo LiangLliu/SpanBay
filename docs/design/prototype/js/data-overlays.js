@@ -64,7 +64,7 @@ window.PD.POPOVER_TEMPLATES = {
     const cur = window.PD?.envUi?.activeEnv || "Staging";
     return `
       <div class="pop-head"><span>当前工作区环境（单源同步）</span><button class="text-accent" data-nav-to="environments">管理 ↗</button></div>
-      <button class="pop-opt${cur === "" ? " active" : ""}" data-pick-env="" data-env-color="slate"><span class="dot dot-idle"></span><div class="pop-opt-col"><span>无环境</span><span class="pop-opt-sub">仅使用全局与工作区 Globals</span></div>${cur === "" ? "<span>✓</span>" : ""}</button>
+      <button class="pop-opt${cur === "" ? " active" : ""}" data-pick-env="" data-env-color="slate"><span class="dot dot-idle"></span><div class="pop-opt-col"><span>无环境</span><span class="pop-opt-sub">仅使用全局与工作区全局变量</span></div>${cur === "" ? "<span>✓</span>" : ""}</button>
       <button class="pop-opt${cur === "Local" ? " active" : ""}" data-pick-env="Local" data-env-color="slate"><span class="ec-dot ec-slate"></span><div class="pop-opt-col"><span>Local</span><span class="pop-opt-sub">无变量覆盖</span></div>${cur === "Local" ? "<span>✓</span>" : ""}</button>
       <button class="pop-opt${cur === "Staging" ? " active" : ""}" data-pick-env="Staging" data-env-color="green"><span class="ec-dot ec-green"></span><div class="pop-opt-col"><span>Staging</span><span class="pop-opt-sub">10 个变量 · 含 1 项本机覆盖</span></div>${cur === "Staging" ? "<span>✓</span>" : ""}</button>
       <button class="pop-opt${cur === "Production" ? " active" : ""}" data-pick-env="Production" data-env-color="red"><span class="ec-dot ec-red"></span><div class="pop-opt-col"><span>Production</span><span class="pop-opt-sub">环境代理已设 · 发送前确认</span></div><span class="tag tag-warn">确认</span></button>`;
@@ -83,14 +83,14 @@ window.PD.POPOVER_TEMPLATES = {
   "global-ref-pick": () => `
     <div class="pop-head"><span>插入全局变量引用 {{global.KEY}}</span><button class="text-accent" data-nav-to="environments" data-env-tab="global-vault">管理 ↗</button></div>
     <button class="pop-opt" data-insert-global-ref="RELAY_BASE_URL"><div class="pop-opt-col"><span class="mono">{{global.RELAY_BASE_URL}}</span><span class="pop-opt-sub">https://relay.internal.acme.dev（公司 VPN 覆盖）</span></div></button>
-    <button class="pop-opt" data-insert-global-ref="RELAY_API_KEY"><div class="pop-opt-col"><span class="mono">{{global.RELAY_API_KEY}}</span><span class="pop-opt-sub">••••••7f3c</span></div><span class="tag tag-warn">秘密</span></button>
-    <button class="pop-opt" data-insert-global-ref="GITHUB_MCP_TOKEN"><div class="pop-opt-col"><span class="mono">{{global.GITHUB_MCP_TOKEN}}</span><span class="pop-opt-sub">••••••4b9e</span></div><span class="tag tag-warn">秘密</span></button>
+    <button class="pop-opt" data-insert-global-ref="RELAY_API_KEY"><div class="pop-opt-col"><span class="mono">{{global.RELAY_API_KEY}}</span><span class="pop-opt-sub">••••••7f3c</span></div><span class="tag tag-warn">机密</span></button>
+    <button class="pop-opt" data-insert-global-ref="GITHUB_MCP_TOKEN"><div class="pop-opt-col"><span class="mono">{{global.GITHUB_MCP_TOKEN}}</span><span class="pop-opt-sub">••••••4b9e</span></div><span class="tag tag-warn">机密</span></button>
     <button class="pop-opt" data-insert-global-ref="CORP_TENANT"><div class="pop-opt-col"><span class="mono">{{global.CORP_TENANT}}</span><span class="pop-opt-sub">acme-hq</span></div></button>`,
   "chat-perm": () => `
     <div class="pop-head"><span>此对话权限模式</span><button class="text-accent" data-nav-to="settings" data-set-page="ai/permissions">评估顺序 ↗</button></div>
     <button class="pop-opt" data-pick-perm="每次询问" data-perm-tone=""><span class="dot dot-idle"></span><div class="pop-opt-col"><span>每次询问</span><span class="pop-opt-sub">所有读写与命令工具均先由你批准</span></div></button>
     <button class="pop-opt active" data-pick-perm="自动批准只读" data-perm-tone="ok"><span class="dot dot-ok"></span><div class="pop-opt-col"><span>自动批准只读</span><span class="pop-opt-sub">读文件/搜索自动放行，修改与命令须确认</span></div><span>✓</span></button>
-    <button class="pop-opt" data-pick-perm="计划模式" data-perm-tone="accent"><span class="dot" style="background:var(--accent)"></span><div class="pop-opt-col"><span>计划模式（Plan）</span><span class="pop-opt-sub">先产出可编辑方案，待你批准后再动手</span></div></button>
+    <button class="pop-opt" data-pick-perm="计划（只读）" data-perm-tone="accent"><span class="dot" style="background:var(--accent)"></span><div class="pop-opt-col"><span>计划</span><span class="pop-opt-sub">仅做只读分析，先产出可编辑方案，待你批准后再动手</span></div></button>
     <div class="pop-sep"></div>
     <button class="pop-opt" data-modal="full-access"><span class="dot dot-warn"></span><div class="pop-opt-col"><span class="text-warn fw-600">完全权限（Full access）…</span><span class="pop-opt-sub">仍保留硬阻止、强制询问与 OS 沙箱</span></div></button>`,
   "chat-model": () => `
@@ -101,9 +101,9 @@ window.PD.POPOVER_TEMPLATES = {
     <button class="pop-opt" data-pick-model="Ollama/qwen3-coder:30b"><div class="pop-opt-col"><span class="mono">Ollama/qwen3-coder:30b</span><span class="pop-opt-sub">本地免费 · 127.0.0.1</span></div><span class="mono text-muted">38ms</span></button>`,
   "chat-ws": () => `
     <div class="pop-head"><span>对话上下文绑定</span></div>
-    <div style="padding:6px 8px;font-size:11.5px;color:var(--ink-3);line-height:1.5">已绑定工作区 <b class="text-ink1">Billing platform</b> 与项目目录 <code class="text-ink1">~/me/SpanBay</code>。跨工作区读取将触发强制询问。</div>
+    <div style="padding:6px 8px;font-size:11.5px;color:var(--ink-3);line-height:1.5">已绑定工作区 <b class="text-ink1">Billing platform</b> 与项目文件夹 <code class="text-ink1">~/me/SpanBay</code>。跨工作区读取将触发强制询问。</div>
     <div class="pop-sep"></div>
-    <button class="pop-opt" data-pop-toast="已打开目录选择器（仅桌面端）">更改项目目录…</button>
+    <button class="pop-opt" data-pop-toast="已打开项目文件夹选择器（仅桌面端）">更改项目文件夹…</button>
     <button class="pop-opt" data-nav-to="settings" data-set-page="ai/memory">管理已信任目录 ↗</button>`,
   "ai-protocol": () => ["Chat Completions", "OpenAI Responses", "Anthropic Messages", "Gemini", "Embeddings"].map((p) =>
     `<button class="pop-opt" data-pick-ai-proto="${p}"><span>${p}</span></button>`
@@ -246,7 +246,7 @@ window.PD.renderDialogSpec = (id, state) => {
         <div class="seg" style="align-self:flex-start">
           <button class="${importTab === "import" ? "active" : ""}" data-import-tab="import">导入预览</button>
           <button class="${importTab === "export" ? "active" : ""}" data-import-tab="export">导出 JSON（脱敏）</button>
-          <button class="${importTab === "secrets" ? "active" : ""}" data-import-tab="secrets">明文含秘密导出…</button>
+          <button class="${importTab === "secrets" ? "active" : ""}" data-import-tab="secrets">明文含机密导出…</button>
         </div>
         ${importTab === "import" ? `
         <div class="card-panel">
@@ -255,21 +255,21 @@ window.PD.renderDialogSpec = (id, state) => {
           <div class="code-box" style="height:105px;white-space:pre">检测到 OpenAPI 3.1 规范：Billing API v2
   + 新增 4 个请求（/subscriptions, /coupons…）
   ~ 保留已有 17 个请求（按路径去重，不覆盖本地脚本）
-  • 环境变量默认跳过秘密值（0 个秘密写入）</div>
+  • 环境变量默认跳过机密值（0 个机密写入）</div>
         </div>` : importTab === "export" ? `
         <div class="card-panel">
-          <div class="card-panel-head"><span>导出内容摘要 · Billing platform</span><span class="tag tag-ok">安全：不含秘密值</span></div>
+          <div class="card-panel-head"><span>导出内容摘要 · Billing platform</span><span class="tag tag-ok">安全：不含机密值</span></div>
           <table class="kv-table">
             <thead><tr><th>对象类型</th><th>数量</th><th>导出处理</th></tr></thead>
             <tbody>
               <tr><td>集合与请求</td><td class="mono">1 集合 · 17 请求</td><td>完整导出</td></tr>
-              <tr><td>环境与变量</td><td class="mono">3 环境 · 18 变量</td><td>2 个秘密变量自动置空</td></tr>
+              <tr><td>环境与变量</td><td class="mono">3 环境 · 18 变量</td><td>2 个机密变量自动置空</td></tr>
               <tr><td>Mock 服务与流程</td><td class="mono">3 Mock · 4 流程</td><td>完整导出（不含运行日志）</td></tr>
             </tbody>
           </table>
         </div>` : `
         <div class="card-panel" style="border-color:var(--warn-border)">
-          <div class="card-panel-head"><span class="text-warn">▲ 导出文件将包含 2 个明文秘密值</span><span class="tag tag-warn">请勿提交至公开仓库</span></div>
+          <div class="card-panel-head"><span class="text-warn">▲ 导出文件将包含 2 个明文机密值</span><span class="tag tag-warn">请勿提交至公开仓库</span></div>
           <p class="set-row-desc">包含 <code>Staging.token</code> 与 <code>Production.token</code> 的明文内容，仅建议用于本机离线迁移或加密归档。</p>
           <label class="check-row" style="background:var(--warn-soft);border-color:var(--warn-border)"><input id="secret-export-ack" type="checkbox" /><span>我确认将妥善保管导出的明文 JSON 文件。</span></label>
         </div>`}`,
@@ -277,7 +277,7 @@ window.PD.renderDialogSpec = (id, state) => {
         ? `<span class="dialog-foot-note">不可信导入内容不会自动执行脚本或发起网络请求</span><button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已导入 4 个请求到 Billing API">确认应用导入</button>`
         : importTab === "export"
           ? `<span class="dialog-foot-note">导出格式兼容 SpanBay 文件夹同步规范</span><button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已导出 billing-platform.spanbay.json（已脱敏）">导出脱敏 JSON</button>`
-          : `<span class="dialog-foot-note">仅单次导出生效，不会修改默认同步设置</span><button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" id="secret-export-confirm" disabled data-dialog-done="已导出含明文秘密的备份文件" data-toast-tone="warn">导出含秘密 JSON</button>`,
+          : `<span class="dialog-foot-note">仅单次导出生效，不会修改默认同步设置</span><button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" id="secret-export-confirm" disabled data-dialog-done="已导出含明文机密的备份文件" data-toast-tone="warn">导出含机密 JSON</button>`,
     },
     "code-snippets": {
       size: "lg",
@@ -298,7 +298,7 @@ window.PD.renderDialogSpec = (id, state) => {
                 ? `import httpx\n\nresp = httpx.get(\n    "https://billing.staging.acme.dev/invoices",\n    params={"status": "open", "limit": 25},\n    headers={"Authorization": "Bearer &lt;token&gt;"},\n)`
                 : `let resp = reqwest::Client::new()\n    .get("https://billing.staging.acme.dev/invoices?status=open&amp;limit=25")\n    .bearer_auth("&lt;token&gt;")\n    .send()\n    .await?;`
         }</div>
-        <span class="set-row-desc">秘密变量 <code>{{token}}</code> 已自动脱敏为占位符 <code>&lt;token&gt;</code>，避免复制泄漏。</span>`,
+        <span class="set-row-desc">机密变量 <code>{{token}}</code> 已自动脱敏为占位符 <code>&lt;token&gt;</code>，避免复制泄漏。</span>`,
       foot: `<button class="btn" data-action="close-dialog">关闭</button><button class="btn btn-primary" data-dialog-done="已复制代码片段到剪贴板">复制代码</button>`,
     },
     "new-mock": {
@@ -336,20 +336,20 @@ window.PD.renderDialogSpec = (id, state) => {
     "unsaved-env-guard": {
       size: "sm", tone: "warn",
       title: "存在未保存的更改",
-      body: `<p>当前草稿还有尚未保存的修改。直接切换将丢失未保存的变量与网络配置。</p>`,
+      body: `<p>当前草稿还有尚未保存的更改。直接切换将丢失未保存的变量与网络配置。</p>`,
       foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-action="env-guard-discard">放弃并切换</button><button class="btn btn-primary" data-action="env-guard-save">保存并切换</button>`,
     },
     "global-host-confirm": {
       size: "sm", tone: "danger",
-      title: "确认变更服务商解析主机？",
-      body: `<p>修改全局变量 <code>{{global.RELAY_BASE_URL}}</code> 会导致服务商 <b>relay.acme.dev</b> 的解析目标主机发生变化。</p><p class="text-bad fw-600">为防止密钥泄露到新主机，确认后将自动重置该服务商的直存密钥并要求重新配置（全局引用密钥不受影响）。</p>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-dialog-done="已确认主机变更并保存全局变量库" data-toast-tone="warn">确认主机变更并保存</button>`,
+      title: "确认更改服务商解析主机？",
+      body: `<p>更改全局变量 <code>{{global.RELAY_BASE_URL}}</code> 会导致服务商 <b>relay.acme.dev</b> 的解析目标主机发生变化。</p><p class="text-bad fw-600">为防止密钥泄露到新主机，确认后将自动重置该服务商的直存密钥并要求重新配置（全局引用密钥不受影响）。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-dialog-done="已确认主机更改并保存全局变量库" data-toast-tone="warn">确认主机更改并保存</button>`,
     },
     "clear-history": {
       size: "sm", tone: "danger",
       title: "清空全部请求历史？",
-      body: `<p>此操作会永久删除当前工作区 <b>Billing platform</b> 下的 48 条请求执行记录及关联响应缓存。</p><p class="text-bad fw-600">此操作不能撤销。</p>`,
-      foot: `<button class="btn btn-danger" data-dialog-done="已清空工作区历史记录" data-toast-tone="warn">永久清空</button><button class="btn btn-primary" data-action="close-dialog">取消</button>`,
+      body: `<p>此操作会永久删除当前工作区 <b>Billing platform</b> 下的 48 条请求记录及关联响应缓存。</p><p class="text-bad fw-600">此操作不能撤销。</p>`,
+      foot: `<button class="btn btn-danger" data-dialog-done="已清空工作区历史" data-toast-tone="warn">永久清空</button><button class="btn btn-primary" data-action="close-dialog">取消</button>`,
     },
     "allow-scope": {
       title: "选择允许范围 · shell 命令",
@@ -372,12 +372,12 @@ window.PD.renderDialogSpec = (id, state) => {
     },
     "add-provider": {
       size: "lg",
-      title: "添加 AI 服务商（智能嗅探）",
+      title: "添加 AI 服务商（智能扫描）",
       body: `
         <div class="stepper">
           <span class="step-pill ${sniffStep === 1 ? "active" : "done"}"><span class="step-n">${sniffStep > 1 ? "✓" : "1"}</span>地址与密钥</span>
           <span class="step-arrow">›</span>
-          <span class="step-pill ${sniffStep === 2 ? "active" : sniffStep > 2 ? "done" : ""}"><span class="step-n">${sniffStep > 2 ? "✓" : "2"}</span>协议嗅探证据</span>
+          <span class="step-pill ${sniffStep === 2 ? "active" : sniffStep > 2 ? "done" : ""}"><span class="step-n">${sniffStep > 2 ? "✓" : "2"}</span>协议扫描证据</span>
           <span class="step-arrow">›</span>
           <span class="step-pill ${sniffStep === 3 ? "active" : ""}"><span class="step-n">3</span>审核模型并保存</span>
         </div>
@@ -423,10 +423,10 @@ window.PD.renderDialogSpec = (id, state) => {
               </div>
             ` : ""}
           </div>
-          <span class="set-row-desc">嗅探会向目标地址发送少量探测请求，可能消耗极少量 Token 或产生费用。</span>
+          <span class="set-row-desc">扫描会向目标地址发送少量探测请求，可能消耗极少量 token 或产生费用。</span>
         ` : sniffStep === 2 ? `
           <div class="card-panel">
-            <div class="card-panel-head"><span>嗅探完成 · 已识别为 new-api 0.9.7</span><span class="tag tag-ok">密钥有效</span></div>
+            <div class="card-panel-head"><span>扫描完成 · 已识别为 new-api 0.9.7</span><span class="tag tag-ok">密钥有效</span></div>
             <div class="row-between" style="padding:4px 0;border-bottom:1px solid var(--border-subtle)">
               <span class="field-label">服务商名称 <span class="text-bad fw-600">*</span></span>
               <div class="input-box sm" style="width:240px"><input id="sniff-name-step2" value="${escAttr(sniffName)}" placeholder="必填" required /></div>
@@ -443,7 +443,7 @@ window.PD.renderDialogSpec = (id, state) => {
           </div>
         ` : `
           <div class="card-panel">
-            <div class="card-panel-head"><span>审核导入的模型列表（38 个）</span><span class="tag">3 个新模型 · 4 个已禁用</span></div>
+            <div class="card-panel-head"><span>审核导入的模型列表（38 个）</span><span class="tag">3 个新模型 · 4 个已停用</span></div>
             <table class="kv-table">
               <thead><tr><th style="width:32px"></th><th>模型 ID</th><th>协议</th><th>备注</th></tr></thead>
               <tbody>
@@ -454,7 +454,7 @@ window.PD.renderDialogSpec = (id, state) => {
             </table>
           </div>`}`,
       foot: sniffStep === 1
-        ? `<button type="button" id="sniff-unverified-btn" class="btn btn-ghost" style="margin-right:auto" ${sniffMissing ? "disabled" : ""} data-dialog-done="已添加未验证服务商「${escAttr(sniffDisplayName)}」">不扫描直接添加</button><button type="button" class="btn" data-action="close-dialog">取消</button><button type="button" id="sniff-go-btn" class="btn btn-primary" ${sniffMissing ? "disabled" : ""} data-sniff-step="2">开始嗅探探测 →</button>`
+        ? `<button type="button" id="sniff-unverified-btn" class="btn btn-ghost" style="margin-right:auto" ${sniffMissing ? "disabled" : ""} data-dialog-done="已添加未验证服务商「${escAttr(sniffDisplayName)}」">不扫描直接添加</button><button type="button" class="btn" data-action="close-dialog">取消</button><button type="button" id="sniff-go-btn" class="btn btn-primary" ${sniffMissing ? "disabled" : ""} data-sniff-step="2">开始扫描探测 →</button>`
         : sniffStep === 2
           ? `<button type="button" class="btn" style="margin-right:auto" data-sniff-step="1">← 返回修改</button><button type="button" id="sniff-next-3-btn" class="btn btn-primary" ${!sniffName.trim() ? "disabled" : ""} data-sniff-step="3">下一步：审核模型 →</button>`
           : `<button type="button" class="btn" style="margin-right:auto" data-sniff-step="2">← 上一步</button><button type="button" class="btn" data-action="close-dialog">取消</button><button type="button" class="btn btn-primary" ${!sniffName.trim() ? "disabled" : ""} data-dialog-done="已添加服务商「${escAttr(sniffDisplayName)}」及 38 个模型">保存服务商</button>`,
@@ -508,14 +508,14 @@ window.PD.renderDialogSpec = (id, state) => {
     },
     "benchmark-cost": {
       size: "sm", tone: "warn",
-      title: "确认运行模型基准测试？",
+      title: "确认探测全部模型？",
       body: `
-        <p>将向 <b>relay.acme.dev</b> 下的 <b>34 个已启用模型</b>发送短探针请求，以测量可用性、首字延迟（TTFT）与吞吐速度。</p>
+        <p>将向 <b>relay.acme.dev</b> 下的 <b>34 个已启用模型</b>发送短探针请求，以测量可用性、首 token 延迟（TTFT）与吞吐速度。</p>
         <div class="card-panel" style="padding:9px 12px;font-size:12px">
           <div class="row-between"><span>预估消耗</span><b class="mono text-warn">约 ¥0.12（≈ $0.017）</b></div>
-          <div class="text-muted fs-2xs">依据：34 个模型 × 约 40 输入/输出 Token × 本地目录单价</div>
+          <div class="text-muted fs-2xs">依据：34 个模型 × 约 40 输入/输出 token × 本地目录单价</div>
         </div>`,
-      foot: `<button class="btn btn-primary" data-dialog-done="已开始基准测试（可在服务商页实时查看进度）">开始测试（约 ¥0.12）</button><button class="btn" data-action="close-dialog">取消</button>`,
+      foot: `<button class="btn btn-primary" data-dialog-done="已开始探测全部模型（可在服务商页实时查看进度）">开始探测（约 ¥0.12）</button><button class="btn" data-action="close-dialog">取消</button>`,
     },
     "add-mcp": {
       title: "添加 MCP 服务器",
@@ -551,7 +551,7 @@ window.PD.renderDialogSpec = (id, state) => {
     "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "~/me/SpanBay"] }
   }
 }</div>
-        <span class="set-row-desc">提交前将校验字段合法性与命令安全规则，秘密令牌仍存放在独立保险库中。</span>`,
+        <span class="set-row-desc">提交前将校验字段合法性与命令安全规则，机密令牌仍存放在独立保险库中。</span>`,
       foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已保存 MCP JSON 配置">校验并保存</button>`,
     },
     "restore-page": {
@@ -576,13 +576,13 @@ window.PD.renderDialogSpec = (id, state) => {
             </tbody>
           </table>
         </div>
-        <span class="set-row-desc">机密提取项自动在历史记录中脱敏，不写入运行摘要。</span>`,
+        <span class="set-row-desc">机密提取项自动在记录中脱敏，不写入运行摘要。</span>`,
       foot: `<button class="btn" data-action="close-dialog">关闭</button><button class="btn btn-primary" data-dialog-done="已保存流程初始变量">保存变量</button>`,
     },
     "flow-opts": {
       title: "流程运行与排版选项",
       body: `
-        <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">运行内隔离 Cookie 会话</span><span class="set-row-desc">仅在本次流程运行内传递 Set-Cookie，结束后丢弃，不污染工作区 Cookie 罐（HistoryOnly）。</span></div><button type="button" class="switch-ui on" data-action="toggle-switch"></button></div>
+        <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">运行内隔离 Cookie 会话</span><span class="set-row-desc">仅在本次流程运行内传递 Set-Cookie，结束后丢弃，不写入工作区 Cookie（HistoryOnly）。</span></div><button type="button" class="switch-ui on" data-action="toggle-switch"></button></div>
         <div class="set-row" style="padding:8px 0"><div class="set-row-info"><span class="set-row-label">并行分支上限</span><span class="set-row-desc">DAG 并行波次最大并发请求数（内置硬上限 8），完成后按步骤序确定性合并变量。</span></div><span class="tag mono">MAX = 8</span></div>
         <div class="set-row" style="padding:8px 0;border-bottom:0"><div class="set-row-info"><span class="set-row-label">智能默认排版</span><span class="set-row-desc">线性 5 步以上自动采用 4 步折行；含分支/并行/泳道默认横排居中。</span></div><span class="tag tag-accent">已启用</span></div>`,
       foot: `<button class="btn" data-action="close-dialog">关闭</button><button class="btn btn-primary" data-dialog-done="已保存流程运行选项">应用</button>`,
@@ -606,7 +606,7 @@ window.PD.renderDialogSpec = (id, state) => {
               <button type="button" data-rm-view="steps">步骤</button>
               <button type="button" class="active" data-rm-view="graph">执行图</button>
               <button type="button" data-rm-view="timeline">时间轴</button>
-              <button type="button" data-rm-view="changes">变更 <span class="tab-cnt">1</span></button>
+              <button type="button" data-rm-view="changes">改动 <span class="tab-cnt">1</span></button>
             </div>
             <span class="pv-bar-sep"></span>
             <div class="seg" data-rm-dir-bar>
@@ -634,7 +634,7 @@ window.PD.renderDialogSpec = (id, state) => {
     "reset-all": {
       size: "sm", tone: "danger",
       title: "重置全部 20 页设置？",
-      body: `<p>全部偏好设置将恢复为出厂默认值（不删除工作区、集合、环境、服务商与历史记录）。</p><p class="text-muted fs-xs">重置后 60 秒内可在右下角通知条一键撤销。</p>`,
+      body: `<p>全部设置将恢复为出厂默认值（不删除工作区、集合、环境、服务商与历史）。</p><p class="text-muted fs-xs">重置后 60 秒内可在右下角通知条一键撤销。</p>`,
       foot: `<button class="btn btn-danger" data-dialog-undo="已将全部设置恢复出厂默认值">确认重置全部</button><button class="btn btn-primary" data-action="close-dialog">取消</button>`,
     },
   };
@@ -692,10 +692,10 @@ Content-Type: application/json
       <div class="card-panel">
         <div class="card-panel-head"><span>延迟与费用拆解</span><span class="mono fw-600">¥0.0184</span></div>
         <div class="grid-2col fs-xs">
-          <div class="col-stack-sm" style="gap:2px"><span class="fs-2xs text-muted">首字延迟 (TTFT)</span><b class="mono">412 ms</b></div>
+          <div class="col-stack-sm" style="gap:2px"><span class="fs-2xs text-muted">首 token 延迟 (TTFT)</span><b class="mono">412 ms</b></div>
           <div class="col-stack-sm" style="gap:2px"><span class="fs-2xs text-muted">总耗时</span><b class="mono">2.84 s</b></div>
-          <div class="col-stack-sm" style="gap:2px"><span class="fs-2xs text-muted">输入 Token</span><b class="mono">6,420 <span class="text-muted" style="font-weight:400">(缓存 2,100)</span></b></div>
-          <div class="col-stack-sm" style="gap:2px"><span class="fs-2xs text-muted">输出 Token</span><b class="mono">840</b></div>
+          <div class="col-stack-sm" style="gap:2px"><span class="fs-2xs text-muted">输入 token</span><b class="mono">6,420 <span class="text-muted" style="font-weight:400">(缓存 2,100)</span></b></div>
+          <div class="col-stack-sm" style="gap:2px"><span class="fs-2xs text-muted">输出 token</span><b class="mono">840</b></div>
         </div>
       </div>
       <div class="field-col">
@@ -713,7 +713,7 @@ Content-Type: application/json
     body: `
       <div class="field-grid">
         <div class="field-col"><span class="field-label">上下文窗口</span><div class="input-box"><input value="128000" /></div></div>
-        <div class="field-col"><span class="field-label">最大输出 Token</span><div class="input-box"><input value="16384" /></div></div>
+        <div class="field-col"><span class="field-label">最大输出 token</span><div class="input-box"><input value="16384" /></div></div>
       </div>
       <div class="field-grid">
         <div class="field-col"><span class="field-label">输入单价（¥ / 1M）</span><div class="input-box"><input value="2.00" /></div></div>

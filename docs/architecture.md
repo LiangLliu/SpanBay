@@ -385,13 +385,13 @@ Flow 运行前只看得到环境里的变量，所以每一步发送前再按这
 
 队列与引导在步骤边界生效。子智能体按 `task` 的角色取 `ai.agent.role_models` 与该角色的备用链，权限不宽于父级，有自己的步骤预算，不能递归委派。花费按币种同时记到子运行与父运行，费用上限按整棵树检查；`run_probe` 的真实请求按测试台估算里已完成单元格的份额计入同一上限，经网关转发的 `send_request` 不计入（网关按客户端令牌记账，认不出发起的运行）。子运行等待人类关卡时让出根槽位。运行限制的数值只在 [PRD 规范表](product/PRD.md#run-limits-normative)维护。
 
-系统提示依次由基础部分、`ai.agent.global_instructions`、对话说明、受信任文件夹的 `AGENTS.md` 或 `CLAUDE.md` 拼成。网页抓取、搜索、MCP、`send_request` 的结果和子智能体报告进模型之前，先清洗隐藏的控制字符，再包进带随机 id 的外部数据信封，伪造的闭合标签对不上 id。
+系统提示由基础部分、`ai.agent.global_instructions`、对话说明及受信任文件夹的 `AGENTS.md`/`CLAUDE.md` 拼成。网页抓取、搜索、MCP、`send_request` 结果和子智能体报告入模型前清洗隐藏字符并包随机 id 外部数据信封，防伪造闭合。
 
-文件夹未受信任时，`read_file`、`grep`、`glob`、`list_dir`、`shell` 与 `shell_output` 的结果按来源同样处理，克隆来的仓库内容不会以普通工具结果的身份进入上下文。项目指令与技能只在受信任的文件夹注入，信任摘要覆盖实际注入的内容，任一变化都会重新询问。
+未受信任文件夹（`folder_pinned` 不符）的文件/shell 工具结果与 `@` 文件/目录提及同样清洗并包信封；指令与技能仅在受信任文件夹注入，变动重问。
 
-`@` 提及由核心重验：文件/目录经 `PathGuard` 限于 `workspace_dir`，文本单文件 ≤ 100 KiB、单消息 ≤ 256 KiB，超限/二进制退路径提示；SpanBay 对象经 `redact_for_model` 脱敏限 8 KiB。
+`@` 提及由核心重验（≤ 20 项）：文件/目录经 `check_workspace`/`PathGuard` 限于绑定 `workspace_dir`，搜索同限且排除敏感路径与大小写无关 `.git`/`node_modules`/`target`。打开前用 `lstat` 拒非普通文件，敏感文件退 `read_file` 审批提示，内联经 Vault 脱敏（单文件 ≤ 100 KiB、单消息 ≤ 256 KiB，耗尽不读）。SpanBay 对象须属绑定工作区，经 Vault 脱敏先截断再闭合（≤ 8 KiB）；上下文块记于 `meta.contexts`，不进 `seen_hosts`。
 
-工具表按本次运行注册：设置里关闭的工具不进表；对话没有绑定工作区（或绑定的工作区被删）时，发送、追踪、列出与读取请求、列出环境、创建请求这六个工具也不进表。名单是 `spanbay-app-agent` 的 `WORKSPACE_SCOPED`，经 `needs_workspace` 字段交给前端。运行中不能改绑，但工作区会被删，所以工具指纹含绑定状态，下一个步骤边界重新注册。
+工具表按次注册：禁用工具及未绑定/已删工作区时的 6 个工作区工具（`WORKSPACE_SCOPED`，经 `needs_workspace` 传前端）不进表；工具指纹含绑定状态，下个步骤边界重注册。
 
 环境块在未绑定时写 `Workspace: none` 并说明仅影响已保存 HTTP 请求与环境工具、与 `Folder` 中的本地项目文件无关。补绑后工具表变化，下一条消息的提示缓存未命中一次，这是接受的成本；历史里引用已不在表中的工具名，四个协议编码器照常编码。
 

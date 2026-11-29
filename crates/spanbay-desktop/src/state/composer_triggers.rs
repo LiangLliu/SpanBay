@@ -1,14 +1,11 @@
 //! Headless trigger parser, line-range parser, fuzzy ranker, path elision,
 //! file disambiguation, and chip metadata codec for AI Chat composer `/` and `@`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use spanbay_core::agent::dto::ContextRef;
-
-use super::palette::fuzzy_score;
-
 /// Inline text size threshold matching `context_payload::FILE_INLINE_MAX_BYTES` (100 KiB).
 pub const FILE_INLINE_LIMIT_BYTES: u64 = 100 * 1024;
 
@@ -40,12 +37,14 @@ pub struct ActiveTrigger {
     pub occurrence: usize,
 }
 
-/// Recorded `Esc` dismissal for one specific trigger token occurrence.
+/// Recorded `Esc` dismissal for one specific trigger token occurrence, keyed by start byte
+/// offset and full token content so appending punctuation (`)`) or cursor moves preserve it
+/// until the token text itself changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DismissedTrigger {
     pub kind: TriggerKind,
-    pub query: String,
-    pub occurrence: usize,
+    pub start: usize,
+    pub token_text: String,
 }
 
 impl DismissedTrigger {
@@ -53,16 +52,32 @@ impl DismissedTrigger {
     pub fn from_active(active: &ActiveTrigger) -> Self {
         Self {
             kind: active.kind,
-            query: active.query.clone(),
-            occurrence: active.occurrence,
+            start: active.range.start,
+            token_text: format!("{}{}", active.kind.as_char(), active.query),
         }
     }
 
     #[must_use]
     pub fn matches(&self, active: &ActiveTrigger) -> bool {
         self.kind == active.kind
-            && self.query == active.query
-            && self.occurrence == active.occurrence
+            && self.start == active.range.start
+            && self
+                .token_text
+                .strip_prefix(self.kind.as_char())
+                .is_some_and(|q| q == active.query)
+    }
+
+    /// Returns `true` while the exact dismissed token is still intact at `self.start` in `text`.
+    #[must_use]
+    pub fn still_present_in(&self, text: &str) -> bool {
+        if self.start > text.len() || !text.is_char_boundary(self.start) {
+            return false;
+        }
+        let rest = &text[self.start..];
+        let Some(after) = rest.strip_prefix(&self.token_text) else {
+            return false;
+        };
+        after.chars().next().is_none_or(is_right_boundary_char)
     }
 }
 
@@ -431,25 +446,107 @@ fn is_boundary_char(ch: char) -> bool {
     ch.is_whitespace() || matches!(ch, '(' | '[' | '{')
 }
 
+fn is_right_boundary_char(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            ')' | ']'
+                | '}'
+                | ','
+                | ';'
+                | '!'
+                | '?'
+                | '，'
+                | '。'
+                | '、'
+                | '；'
+                | '！'
+                | '？'
+                | '）'
+                | '】'
+                | '」'
+        )
+}
+
+/// Formats an `@` folder drill-in token, escaping spaces as `\ ` so the trigger stays active.
+#[must_use]
+pub fn format_at_drill_in_token(path: &str) -> String {
+    let clean = sanitize_token_field(path);
+    let trimmed = clean.trim_end_matches('/');
+    let escaped = trimmed.replace(' ', "\\ ");
+    format!("@{escaped}/")
+}
+
+/// Unescapes `\ ` and optional outer quotes from an `@` query fragment.
+#[must_use]
+pub fn unescape_at_query(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .map_or(trimmed, |s| s.strip_suffix('"').unwrap_or(s));
+    unquoted.replace("\\ ", " ")
+}
+
 /// Parses an active `/` or `@` trigger immediately preceding `cursor_byte` in `text`.
 ///
 /// Enforces approved boundaries:
 /// - Trigger fires only at line start, after whitespace, after `(` `[` `{`, or immediately
 ///   after an existing inline atomic token (`token_ranges`).
+/// - Token must end at caret: the char immediately after `cursor_byte` must be end-of-text,
+///   whitespace, or closing punctuation (never mid-path `/usr|/local/bin` or mid-word `@rou|ter.rs`).
 /// - Never fires when the trigger is directly followed by whitespace (`/ foo`, `@ bar`),
 ///   mid-word (`import "@scope/pkg"`, `user@example.com`, `path=/usr/bin`), inside URLs
 ///   (`https://...`), or for `/` queries containing a second `/` (`/usr/bin`).
+/// - Safely validates and clamps `token_ranges` against UTF-8 char boundaries before slicing.
 #[must_use]
 pub fn parse_trigger_token(
     text: &str,
     cursor_byte: usize,
     token_ranges: &[Range<usize>],
 ) -> Option<ActiveTrigger> {
+    parse_trigger_token_inner(text, cursor_byte, token_ranges, false)
+}
+
+/// Like [`parse_trigger_token`], but allows an empty trigger directly before whitespace
+/// (used when the user explicitly clicks the `/ Skills` button before a space).
+#[must_use]
+pub fn parse_trigger_token_allowing_trailing_space(
+    text: &str,
+    cursor_byte: usize,
+    token_ranges: &[Range<usize>],
+) -> Option<ActiveTrigger> {
+    parse_trigger_token_inner(text, cursor_byte, token_ranges, true)
+}
+
+fn parse_trigger_token_inner(
+    text: &str,
+    cursor_byte: usize,
+    token_ranges: &[Range<usize>],
+    allow_empty_before_space: bool,
+) -> Option<ActiveTrigger> {
     if cursor_byte == 0 || cursor_byte > text.len() || !text.is_char_boundary(cursor_byte) {
         return None;
     }
+    // Token must end at caret (never trigger inside `/usr|/local/bin` or `@rou|ter.rs`).
+    if let Some(next_ch) = text[cursor_byte..].chars().next()
+        && !is_right_boundary_char(next_ch)
+    {
+        return None;
+    }
+
+    // Validate and filter token_ranges against UTF-8 char boundaries before any slicing.
+    let valid_ranges: Vec<Range<usize>> = token_ranges
+        .iter()
+        .filter(|r| {
+            r.start < r.end
+                && r.end <= text.len()
+                && text.is_char_boundary(r.start)
+                && text.is_char_boundary(r.end)
+        })
+        .cloned()
+        .collect();
     // Caret strictly inside an existing atomic chip never triggers.
-    if token_ranges
+    if valid_ranges
         .iter()
         .any(|r| r.start < cursor_byte && cursor_byte < r.end)
     {
@@ -458,18 +555,33 @@ pub fn parse_trigger_token(
     let before = &text[..cursor_byte];
 
     // Stop backward scan at whitespace or the right edge of any inline chip before caret.
-    let chip_floor = token_ranges
+    let chip_floor = valid_ranges
         .iter()
         .filter(|r| r.end <= cursor_byte)
         .map(|r| r.end)
         .max()
         .unwrap_or(0);
+    if chip_floor > before.len() || !before.is_char_boundary(chip_floor) {
+        return None;
+    }
 
+    // Detect quoted `@"My Docs/..."` token before caret first.
+    let slice_after_chip = &before[chip_floor..];
     let mut word_start = chip_floor;
-    for (idx, ch) in before[chip_floor..].char_indices().rev() {
-        if ch.is_whitespace() {
-            word_start = chip_floor + idx + ch.len_utf8();
-            break;
+    if let Some(quote_start) = find_active_quoted_at_start(slice_after_chip) {
+        word_start = chip_floor + quote_start;
+    } else {
+        // Walk backward, treating `\ ` (escaped space) as part of the token for `@My\ Docs/`.
+        let mut iter = slice_after_chip.char_indices().rev().peekable();
+        while let Some((idx, ch)) = iter.next() {
+            if ch.is_whitespace() {
+                if ch == ' ' && iter.peek().is_some_and(|&(_, prev)| prev == '\\') {
+                    iter.next();
+                    continue;
+                }
+                word_start = chip_floor + idx + ch.len_utf8();
+                break;
+            }
         }
     }
     let word = &before[word_start..];
@@ -513,7 +625,7 @@ pub fn parse_trigger_token(
     };
 
     let abs_start = word_start + trig_offset;
-    let preceded_by_chip = token_ranges.iter().any(|r| r.end == abs_start);
+    let preceded_by_chip = valid_ranges.iter().any(|r| r.end == abs_start);
     if abs_start > 0 && !preceded_by_chip {
         let prev = before[..abs_start].chars().next_back()?;
         if !is_boundary_char(prev) {
@@ -522,8 +634,10 @@ pub fn parse_trigger_token(
     }
 
     let query = &word[trig_offset + trig_char.len_utf8()..];
-    // Never fire right before a space when the trigger itself has no query (`/| foo`, `@| bar`).
-    if query.is_empty()
+    // Never fire right before a space when the trigger itself has no query (`/| foo`, `@| bar`),
+    // unless explicitly requested by clicking the `/ Skills` button.
+    if !allow_empty_before_space
+        && query.is_empty()
         && text[cursor_byte..]
             .chars()
             .next()
@@ -532,8 +646,9 @@ pub fn parse_trigger_token(
         return None;
     }
 
-    // Reject `/` containing another `/` (e.g. `/usr/bin` path).
-    if kind == TriggerKind::Slash && query.contains('/') {
+    // Reject `/` containing another `/` (e.g. `/usr/bin` path) or any whitespace.
+    if kind == TriggerKind::Slash && (query.contains('/') || query.chars().any(char::is_whitespace))
+    {
         return None;
     }
 
@@ -563,11 +678,27 @@ pub fn parse_trigger_token(
     })
 }
 
+/// Detects an active `@"..."` quoted mention ending at the end of `s` (no newlines inside).
+fn find_active_quoted_at_start(s: &str) -> Option<usize> {
+    let at_q = s.rfind("@\"")?;
+    let inside = &s[at_q + 2..];
+    if inside.contains('\n') || inside.contains('\r') {
+        return None;
+    }
+    // Allow either an unclosed quote (`@"My Docs/`) or a closing quote at the very end (`@"My Docs/"`).
+    if let Some(close) = inside.find('"')
+        && close + 1 != inside.len()
+    {
+        return None;
+    }
+    Some(at_q)
+}
+
 /// Result of splitting an `@` query into its search fragment, folder drill-in prefix,
 /// and optional 1-based line range suffix (`@router.rs:10-20`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedAtQuery {
-    /// Query fragment with any valid trailing `:line` / `:start-end` removed.
+    /// Query fragment with any valid trailing `:line` / `:start-end` removed (unescaped).
     pub search_query: String,
     /// When `search_query` ends with `/` or drills into a subfolder (`src/foo`), the folder prefix (`"src/"`).
     pub dir_prefix: Option<String>,
@@ -577,9 +708,13 @@ pub struct ParsedAtQuery {
 }
 
 /// Parses an `@` trigger query into search text + optional line range (`:N`, `:N-M`, `:N-`).
+///
+/// Hosts and IP:port patterns (e.g. `127.0.0.1:4020`, `localhost:8080`, `api.acme.dev:443`)
+/// are never misinterpreted as line ranges.
 #[must_use]
 pub fn parse_at_query(raw_query: &str) -> ParsedAtQuery {
-    let trimmed = raw_query.trim();
+    let unescaped = unescape_at_query(raw_query);
+    let trimmed = unescaped.trim();
     let (base, line_start, line_end) = split_line_range_suffix(trimmed);
     let range_display = format_line_range(line_start, line_end);
     let dir_prefix = base
@@ -595,11 +730,46 @@ pub fn parse_at_query(raw_query: &str) -> ParsedAtQuery {
     }
 }
 
+fn looks_like_file_path_for_range(prefix: &str) -> bool {
+    if prefix.is_empty() || prefix.contains("://") || prefix.starts_with('[') {
+        return false;
+    }
+    // Exclude IPv4 addresses (`127.0.0.1`, `10.0.0.1`).
+    if prefix.contains('.')
+        && !prefix.contains('/')
+        && prefix
+            .split('.')
+            .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    if prefix.contains('/') {
+        return !prefix.starts_with("//") && !prefix.ends_with('/');
+    }
+    // Single filename without `/`: require a file extension and exclude common bare host TLDs.
+    let Some((stem, ext)) = prefix.rsplit_once('.') else {
+        return false;
+    };
+    if stem.is_empty()
+        || ext.is_empty()
+        || ext.len() > 10
+        || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        || !ext.bytes().any(|b| b.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    let ext_lower = ext.to_ascii_lowercase();
+    !matches!(
+        ext_lower.as_str(),
+        "com" | "net" | "org" | "dev" | "local" | "internal" | "localhost" | "lan" | "corp"
+    )
+}
+
 fn split_line_range_suffix(raw: &str) -> (&str, Option<u32>, Option<u32>) {
     let Some((prefix, suffix)) = raw.rsplit_once(':') else {
         return (raw, None, None);
     };
-    if prefix.is_empty() {
+    if !looks_like_file_path_for_range(prefix) {
         return (raw, None, None);
     }
     // Keep matching the file while the user has just typed the trailing `:`.
@@ -631,7 +801,6 @@ fn split_line_range_suffix(raw: &str) -> (&str, Option<u32>, Option<u32>) {
     }
     (raw, None, None)
 }
-
 /// Splits a workspace-relative path into `(basename, parent_dir_without_trailing_slash)`.
 #[must_use]
 pub fn split_file_path(path: &str) -> (&str, &str) {
@@ -668,13 +837,22 @@ pub fn elide_middle_dir(dir: &str, max_chars: usize) -> String {
 ///
 /// Files with unique basenames keep just their basename (`router.rs`); distinct files sharing
 /// a basename expand to the shortest trailing path suffix that distinguishes them (`a/mod.rs`,
-/// `b/mod.rs`).
+/// `b/mod.rs`). Control characters are sanitized and empty labels fall back to the sanitized
+/// full path (or `"file"`) so chips are never dropped.
 #[must_use]
 pub fn disambiguate_file_labels(files: &[(usize, &str)]) -> Vec<(usize, String)> {
-    let mut by_base: BTreeMap<&str, Vec<(usize, &str)>> = BTreeMap::new();
-    for &(idx, path) in files {
-        let (base, _) = split_file_path(path);
-        by_base.entry(base).or_default().push((idx, path));
+    let sanitized: Vec<(usize, String)> = files
+        .iter()
+        .map(|&(idx, path)| (idx, sanitize_token_field(path)))
+        .collect();
+
+    let mut by_base: BTreeMap<String, Vec<(usize, &str)>> = BTreeMap::new();
+    for (idx, clean_path) in &sanitized {
+        let (base, _) = split_file_path(clean_path);
+        by_base
+            .entry(base.to_owned())
+            .or_default()
+            .push((*idx, clean_path.as_str()));
     }
 
     let mut labels: HashMap<usize, String> = HashMap::with_capacity(files.len());
@@ -689,8 +867,8 @@ pub fn disambiguate_file_labels(files: &[(usize, &str)]) -> Vec<(usize, String)>
             seen
         };
         if distinct_paths.len() <= 1 {
-            for (idx, _) in group {
-                labels.insert(idx, base.to_owned());
+            for (idx, path) in group {
+                labels.insert(idx, non_empty_file_label(&base, path));
             }
             continue;
         }
@@ -716,24 +894,35 @@ pub fn disambiguate_file_labels(files: &[(usize, &str)]) -> Vec<(usize, String)>
                 }
                 take += 1;
             }
-            let final_label = if segs.is_empty() {
-                base.to_owned()
+            let candidate = if segs.is_empty() {
+                base.clone()
             } else {
                 segs[segs.len() - take..].join("/")
             };
-            labels.insert(idx, final_label);
+            labels.insert(idx, non_empty_file_label(&candidate, path));
         }
     }
 
-    files
+    sanitized
         .iter()
-        .map(|&(idx, path)| {
+        .map(|(idx, clean_path)| {
             let lbl = labels
-                .remove(&idx)
-                .unwrap_or_else(|| split_file_path(path).0.to_owned());
-            (idx, lbl)
+                .remove(idx)
+                .unwrap_or_else(|| non_empty_file_label(split_file_path(clean_path).0, clean_path));
+            (*idx, lbl)
         })
         .collect()
+}
+
+fn non_empty_file_label(candidate: &str, full_clean_path: &str) -> String {
+    let c = sanitize_token_field(candidate);
+    if !c.is_empty() {
+        return c;
+    }
+    if !full_clean_path.is_empty() {
+        return full_clean_path.to_owned();
+    }
+    "file".to_owned()
 }
 
 /// Fuzzy match evaluation reusing [`fuzzy_score`] plus matched character indices and strength.
@@ -820,7 +1009,12 @@ pub fn match_text_indices(text: &str, query: &str) -> Option<(Vec<usize>, bool, 
     Some((indices, strong, bonus))
 }
 
-/// Scores one candidate against `query`, reusing `palette::fuzzy_score`.
+/// Scores one candidate against `query`, evaluating `title` and `keywords` independently
+/// (never matching across concatenated `title + keywords`).
+///
+/// Strong title matches strictly outrank weak description/secondary matches; when
+/// `keyword_only_strong` is `false`, keyword/description-only hits stay weak (`strong = false`)
+/// so weak-only results are never pre-highlighted.
 #[must_use]
 pub fn score_candidate(
     query: &str,
@@ -836,26 +1030,127 @@ pub fn score_candidate(
             title_indices: Vec::new(),
         });
     }
-    let base = fuzzy_score(&q, title, keywords)?;
-    if let Some((title_indices, strong, bonus)) = match_text_indices(title, &q) {
-        let adjusted = if strong {
-            base + bonus
-        } else {
-            (base / 2) + bonus
-        };
-        return Some(TriggerMatch {
-            score: adjusted,
-            strong,
-            title_indices,
-        });
+    let title_match = score_title_field(title, &q);
+    let kw_match = if keywords.trim().is_empty() {
+        None
+    } else if keyword_only_strong {
+        score_strong_keyword_field(keywords, &q)
+    } else {
+        score_weak_description_field(keywords, &q)
+    };
+    match (title_match, kw_match) {
+        (Some(t), Some(k)) => {
+            if (t.strong, t.score) >= (k.strong, k.score) {
+                Some(t)
+            } else {
+                Some(TriggerMatch {
+                    score: k.score,
+                    strong: k.strong,
+                    title_indices: t.title_indices,
+                })
+            }
+        }
+        (Some(t), None) => Some(t),
+        (None, Some(k)) => Some(k),
+        (None, None) => None,
     }
-    // Matched via keywords/aliases/secondary metadata rather than title.
-    let kw_strong = keyword_only_strong
-        && match_text_indices(keywords, &q).is_some_and(|(_, strong, _)| strong);
-    let adjusted = if kw_strong { base } else { base.min(240) };
+}
+
+fn score_title_field(title: &str, q_lower: &str) -> Option<TriggerMatch> {
+    let (title_indices, strong, bonus) = match_text_indices(title, q_lower)?;
+    let title_l = title.to_lowercase();
+    let score = if title_l == q_lower {
+        1_000
+    } else if title_l.starts_with(q_lower) {
+        880 + bonus
+    } else if title_l.contains(q_lower) {
+        let at_word = title_indices
+            .first()
+            .is_some_and(|&i| i == 0 || title.chars().nth(i - 1).is_some_and(is_word_sep));
+        if at_word { 780 + bonus } else { 680 + bonus }
+    } else if strong {
+        500 + bonus
+    } else {
+        (180 + bonus.clamp(-80, 80)).min(260)
+    };
     Some(TriggerMatch {
-        score: adjusted,
-        strong: kw_strong,
+        score,
+        strong,
+        title_indices,
+    })
+}
+
+fn score_strong_keyword_field(keywords: &str, q_lower: &str) -> Option<TriggerMatch> {
+    // Score each unique whitespace-delimited token independently so repeated tokens never cause
+    // `/oo`, `/pp`, or `/nn` false subsequence hits.
+    let mut best: Option<(bool, i64)> = None;
+    let mut seen: HashSet<&str> = HashSet::new();
+    for token in keywords.split_whitespace() {
+        if !seen.insert(token) {
+            continue;
+        }
+        if let Some(m) = score_single_alias(token, q_lower) {
+            best = match best {
+                Some(prev) if prev >= m => Some(prev),
+                _ => Some(m),
+            };
+        }
+    }
+    // Allow matching multi-word phrases (e.g. `POST /refunds`) only when the query itself
+    // contains whitespace or `/` (never scattered single-word subsequences spanning distinct aliases).
+    if q_lower.contains(char::is_whitespace) || q_lower.contains('/') {
+        let kw_l = keywords.to_lowercase();
+        if kw_l.contains(q_lower)
+            && let Some((_, strong, bonus)) = match_text_indices(keywords, q_lower)
+        {
+            let cand = (
+                strong,
+                if kw_l.starts_with(q_lower) {
+                    740 + bonus
+                } else {
+                    580 + bonus
+                },
+            );
+            best = match best {
+                Some(prev) if prev >= cand => Some(prev),
+                _ => Some(cand),
+            };
+        }
+    }
+    best.map(|(strong, score)| TriggerMatch {
+        score,
+        strong,
+        title_indices: Vec::new(),
+    })
+}
+
+fn score_single_alias(token: &str, q_lower: &str) -> Option<(bool, i64)> {
+    let (_, strong, bonus) = match_text_indices(token, q_lower)?;
+    let tok_l = token.to_lowercase();
+    let score = if tok_l == q_lower {
+        980
+    } else if tok_l.starts_with(q_lower) {
+        740 + bonus
+    } else if tok_l.contains(q_lower) {
+        580 + bonus
+    } else if strong {
+        440 + bonus
+    } else {
+        (150 + bonus.clamp(-60, 60)).min(220)
+    };
+    Some((strong, score))
+}
+fn score_weak_description_field(desc: &str, q_lower: &str) -> Option<TriggerMatch> {
+    let (_, is_contig_or_tight, bonus) = match_text_indices(desc, q_lower)?;
+    // Description-only matches are always non-strong and strictly below strong title matches.
+    let score = if is_contig_or_tight {
+        (220 + bonus.clamp(-40, 40)).min(260)
+    } else {
+        (120 + bonus.clamp(-60, 60)).min(180)
+    };
+    Some(TriggerMatch {
+        score,
+        strong: false,
         title_indices: Vec::new(),
     })
 }
@@ -933,8 +1228,20 @@ pub fn rank_slash_groups(
             });
             continue;
         }
-        let kw = format!("{} {}", a.id.slug(), a.aliases);
-        if let Some(m) = score_candidate(q, &a.name, &kw, true) {
+        // Deduplicate slug + aliases so the English slug is never concatenated twice.
+        let mut alias_tokens: Vec<&str> = Vec::new();
+        let slug = a.id.slug();
+        alias_tokens.push(slug);
+        for tok in a.aliases.split_whitespace() {
+            if !alias_tokens
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tok))
+            {
+                alias_tokens.push(tok);
+            }
+        }
+        let dedup_aliases = alias_tokens.join(" ");
+        if let Some(m) = score_candidate(q, &a.name, &dedup_aliases, true) {
             act_rows.push(RankedSlashRow {
                 kind: SlashCandidateKind::Action(a.id),
                 display_name: a.name.clone(),
@@ -982,8 +1289,8 @@ pub fn rank_slash_groups(
     }
 
     if !q.is_empty() {
-        act_rows.sort_by_key(|a| std::cmp::Reverse(a.score));
-        skill_rows.sort_by_key(|a| std::cmp::Reverse(a.score));
+        act_rows.sort_by(|a, b| b.strong.cmp(&a.strong).then_with(|| b.score.cmp(&a.score)));
+        skill_rows.sort_by(|a, b| b.strong.cmp(&a.strong).then_with(|| b.score.cmp(&a.score)));
     }
 
     let mut groups = Vec::new();
@@ -1002,21 +1309,22 @@ pub fn rank_slash_groups(
         });
     }
     if !q.is_empty() && groups.len() > 1 {
-        groups.sort_by_key(|a| std::cmp::Reverse(a.best_score));
+        groups.sort_by(|a, b| {
+            let a_strong = a.rows.first().is_some_and(|r| r.strong);
+            let b_strong = b.rows.first().is_some_and(|r| r.strong);
+            b_strong
+                .cmp(&a_strong)
+                .then_with(|| b.best_score.cmp(&a.best_score))
+        });
     }
     groups
 }
 
-/// Computes initial highlighted row index: `None` when empty or on weak-only non-empty match.
+/// Computes initial highlighted row index: `None` when empty or when only weak/stale rows exist;
+/// otherwise selects the first strong/fresh row.
 #[must_use]
-pub fn initial_active_index(query: &str, strong_flags: &[bool]) -> Option<usize> {
-    if strong_flags.is_empty() {
-        return None;
-    }
-    if !query.trim().is_empty() && !strong_flags.iter().any(|&s| s) {
-        return None;
-    }
-    Some(0)
+pub fn initial_active_index(_query: &str, strong_flags: &[bool]) -> Option<usize> {
+    strong_flags.iter().position(|&s| s)
 }
 
 #[cfg(test)]
@@ -1208,5 +1516,177 @@ mod tests {
                 (2, "router.rs".into()),
             ]
         );
+    }
+
+    #[test]
+    fn parse_trigger_token_validates_misaligned_utf8_and_out_of_bounds_token_ranges() {
+        // CJK chars are 3 bytes each; pass mid-char and out-of-bounds token ranges.
+        let text = "中文测试 @router.rs";
+        let bad_ranges = vec![1..2, 2..5, 0..999, 100..200];
+        let tok = parse_trigger_token(text, text.len(), &bad_ranges).expect("valid @ after CJK");
+        assert_eq!(tok.kind, TriggerKind::At);
+        assert_eq!(tok.query, "router.rs");
+        // Mid-char cursor_byte returns None without panicking.
+        assert!(parse_trigger_token(text, 1, &bad_ranges).is_none());
+    }
+
+    #[test]
+    fn trigger_right_boundary_esc_dismiss_survival_and_escaped_space_dirs() {
+        // Caret mid-path or mid-word must not open.
+        assert!(parse_trigger_token("/usr/local/bin", 4, &[]).is_none());
+        assert!(parse_trigger_token("@router.rs", 4, &[]).is_none());
+        assert!(parse_trigger_token("@router.rs", 7, &[]).is_none());
+        // Closing punctuation right after caret IS a valid end boundary.
+        let tok = parse_trigger_token("(@router.rs)", 11, &[]).expect("before )");
+        assert_eq!(tok.query, "router.rs");
+
+        // Esc-dismiss survives appending `)` and moving left by one, clears only when token edits.
+        let active = parse_trigger_token("/plan", 5, &[]).expect("/plan");
+        let dismissed = DismissedTrigger::from_active(&active);
+        assert!(dismissed.still_present_in("/plan)"));
+        let after_paren_left = parse_trigger_token("/plan)", 5, &[]).expect("/plan before )");
+        assert!(dismissed.matches(&after_paren_left));
+        assert!(parse_trigger_token("/plan)", 4, &[]).is_none());
+        assert!(!dismissed.still_present_in("/pla)"));
+
+        // Dir names with spaces round-trip via escaped `\ ` and quoted `@"..."`.
+        let drill = format_at_drill_in_token("My Docs");
+        assert_eq!(drill, "@My\\ Docs/");
+        let active_dir = parse_trigger_token(&drill, drill.len(), &[]).expect("escaped dir");
+        assert_eq!(active_dir.kind, TriggerKind::At);
+        let parsed = parse_at_query(&active_dir.query);
+        assert_eq!(parsed.search_query, "My Docs/");
+        assert_eq!(parsed.dir_prefix.as_deref(), Some("My Docs/"));
+
+        let with_file = "@My\\ Docs/notes.md:10-20";
+        let active_file =
+            parse_trigger_token(with_file, with_file.len(), &[]).expect("escaped file");
+        let parsed_file = parse_at_query(&active_file.query);
+        assert_eq!(parsed_file.search_query, "My Docs/notes.md");
+        assert_eq!(parsed_file.line_start, Some(10));
+        assert_eq!(parsed_file.line_end, Some(20));
+
+        let quoted = "@\"My Docs/\"";
+        let active_quoted = parse_trigger_token(quoted, quoted.len(), &[]).expect("quoted dir");
+        assert_eq!(
+            parse_at_query(&active_quoted.query).search_query,
+            "My Docs/"
+        );
+    }
+
+    #[test]
+    fn ranking_strong_title_beats_weak_desc_zh_new_ranks_first_no_double_slug_or_cross_field() {
+        let zh_actions = vec![
+            SlashActionInput {
+                id: SlashActionId::NewChat,
+                name: "新建对话".into(),
+                description: "开启空白对话并保留当前绑定".into(),
+                aliases: "new clear xinjian 新建".into(),
+            },
+            SlashActionInput {
+                id: SlashActionId::PlanMode,
+                name: "计划".into(),
+                description: "仅分析与规划方案".into(),
+                aliases: "plan jihua 计划".into(),
+            },
+            SlashActionInput {
+                id: SlashActionId::OpenReview,
+                name: "打开审查".into(),
+                description: "开关右侧代码改动审查面板".into(),
+                aliases: "open-review review diff shencha 审查".into(),
+            },
+        ];
+        let skills = vec![
+            SlashSkillInput {
+                name: "new-endpoint".into(),
+                description: "Scaffold a new endpoint".into(),
+            },
+            SlashSkillInput {
+                name: "unrelated".into(),
+                description: "Mentions new and alpha beta in description".into(),
+            },
+        ];
+
+        // `/new` in zh must rank 新建对话 first via exact English command slug.
+        let new_hits = rank_slash_groups("new", &zh_actions, &skills);
+        assert_eq!(new_hits[0].id, SlashGroupId::Actions);
+        assert_eq!(
+            new_hits[0].rows[0].kind,
+            SlashCandidateKind::Action(SlashActionId::NewChat)
+        );
+        assert!(new_hits[0].rows[0].strong);
+
+        // Slug must not be concatenated twice: `/oo`, `/pp` must not hit `open-review`/`plan`,
+        // and `/nn` must not hit `NewChat` when aliases do not themselves contain two `n`s.
+        for bogus in ["oo", "pp"] {
+            let hits = rank_slash_groups(bogus, &zh_actions, &[]);
+            assert!(
+                hits.is_empty(),
+                "/{bogus} must not falsely match duplicated slug/aliases: {hits:?}"
+            );
+        }
+        let en_new = vec![SlashActionInput {
+            id: SlashActionId::NewChat,
+            name: "New chat".into(),
+            description: "Start fresh".into(),
+            aliases: "new clear".into(),
+        }];
+        assert!(
+            rank_slash_groups("nn", &en_new, &[]).is_empty(),
+            "/nn must not falsely match duplicated `new` slug"
+        );
+
+        // Strong title beats weak description, and weak-only description is not pre-highlighted.
+        let strong_title = score_candidate("alpha", "alpha-tool", "", false).expect("title hit");
+        let desc_only = score_candidate("alpha", "other", "uses alpha in description", false)
+            .expect("desc hit");
+        assert!(strong_title.strong);
+        assert!(!desc_only.strong);
+        assert!(strong_title.score > desc_only.score);
+        assert_eq!(initial_active_index("alpha", &[desc_only.strong]), None);
+
+        // No cross-field fuzzy matches spanning title + keywords.
+        assert!(score_candidate("ab", "alpha", "beta", true).is_none());
+        assert!(crate::state::palette::fuzzy_score("ab", "alpha", "beta").is_none());
+    }
+
+    #[test]
+    fn disambiguate_file_labels_never_drops_control_chars_or_empty_paths() {
+        let labels = disambiguate_file_labels(&[
+            (0, "a/\tmod.rs"),
+            (1, "b/\nmod.rs"),
+            (2, ""),
+            (3, "/"),
+            (4, "\u{2028}\t"),
+        ]);
+        assert_eq!(labels.len(), 5);
+        for (idx, lbl) in &labels {
+            assert!(!lbl.is_empty(), "chip {idx} label must never be empty");
+            assert!(
+                !lbl.chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')),
+                "chip {idx} label {lbl:?} must not contain control chars"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_at_query_excludes_hosts_and_ip_ports_from_line_ranges() {
+        for host in [
+            "127.0.0.1:4020",
+            "10.0.0.1:8080",
+            "localhost:3000",
+            "api.acme.dev:443",
+            "[::1]:8080",
+            "http://127.0.0.1:4020",
+        ] {
+            let parsed = parse_at_query(host);
+            assert_eq!(
+                parsed.line_start, None,
+                "{host} must not parse as line range"
+            );
+            assert_eq!(parsed.line_end, None, "{host} must not parse as line range");
+            assert_eq!(parsed.search_query, host);
+        }
     }
 }

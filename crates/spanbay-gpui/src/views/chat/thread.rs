@@ -6,17 +6,17 @@ use std::time::Instant;
 use crate::ui::{
     StatusShape, Tone, UiIcon, alert_banner, badge, btn_icon, h_row, icon_xs, labeled_divider,
     markdown_view, mono_font_family, palette, status_indicator, streaming_markdown_view, to_hsla,
-    v_col,
+    user_message_context_chip, v_col,
 };
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use spanbay_desktop::core::agent::model::{AgentMessage, SkillUndeliveredReason};
-use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::state::{
     AssistantTurnView, LiveToolCall, TranscriptDensity, TurnActivityItem,
+    split_agent_message_display,
 };
 
 use super::ChatView;
@@ -51,7 +51,9 @@ pub(super) fn render_user_message(
     cx: &mut Context<ChatView>,
 ) -> impl IntoElement {
     let p = palette(cx);
-    let text = extract_text_parts(&msg.parts);
+    let display = split_agent_message_display(msg);
+    let text = display.user_text;
+    let mentions = display.mentions;
     let txt_cp = text.clone();
     let txt_ed = text.clone();
     let mid_ed = msg.id.clone();
@@ -125,20 +127,35 @@ pub(super) fn render_user_message(
                 .justify_end()
                 .gap(px(8.0))
                 .child(actions_bar)
-                .child(
-                    div()
+                .child({
+                    let mut bubble = v_col()
                         .max_w(relative(0.75))
+                        .gap(px(6.0))
                         .px(px(14.0))
                         .py(px(8.0))
                         .rounded(px(14.0))
                         .bg(to_hsla(p.bubble_user))
                         .border_1()
-                        .border_color(to_hsla(p.line.composite_over(p.bubble_user)))
-                        .child(markdown_view(
+                        .border_color(to_hsla(p.line.composite_over(p.bubble_user)));
+                    if !mentions.is_empty() {
+                        let mut chips = h_row().gap(px(4.0)).flex_wrap();
+                        for mention in &mentions {
+                            chips = chips.child(user_message_context_chip(
+                                context_kind_icon(&mention.kind),
+                                SharedString::from(mention.label.clone()),
+                                cx,
+                            ));
+                        }
+                        bubble = bubble.child(chips);
+                    }
+                    if !text.is_empty() || mentions.is_empty() {
+                        bubble = bubble.child(markdown_view(
                             SharedString::from(format!("chat-u-{}", msg.id)),
                             text,
-                        )),
-                ),
+                        ));
+                    }
+                    bubble
+                }),
         )
         .children(view.thread.skills_undelivered.get(&msg.id).map(|skills| {
             let ch = crate::ui::tr(cx).chat();
@@ -501,13 +518,19 @@ pub fn render_assistant_turn(
     body
 }
 
-fn extract_text_parts(parts: &[HubPart]) -> String {
-    parts
-        .iter()
-        .filter_map(|p| match p {
-            HubPart::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn context_kind_icon(kind: &str) -> UiIcon {
+    match kind {
+        "file" => UiIcon::FileCode,
+        "folder" => UiIcon::Folder,
+        "request" => UiIcon::Send,
+        "history" => UiIcon::History,
+        "environment" => UiIcon::Layers,
+        "flow" => UiIcon::Workflow,
+        "mock_server" => UiIcon::Server,
+        "chat_session" => UiIcon::Chat,
+        "gateway" => UiIcon::Activity,
+        "probe" => UiIcon::Zap,
+        "assertion" => UiIcon::CircleAlert,
+        _ => UiIcon::FileText,
+    }
 }
