@@ -43,7 +43,7 @@ cargo test -p spanbay-core --test ipc_contract --locked                # 跨 cra
 
 - 单个 crate：`cargo test -p <crate> --locked`，提交前再跑 workspace 三件套。
 - 桌面宿主与状态机：`cargo test -p spanbay-desktop --locked` + `cargo xtask check-arch`。
-- GPUI 视图与主题：`cargo test -p spanbay-gpui --features test-support --locked` + `cargo xtask check-arch`。
+- GPUI 视图、交互与主题：同步更新 `docs/design/prototype/` 后跑 `node --check docs/design/prototype/js/*.js` + `cargo test -p spanbay-gpui --features test-support --locked` + `cargo xtask check-arch` + `cargo xtask docs`。
 - 色板与多语言：`cargo xtask check-tokens` + `cargo xtask check-i18n`。
 - 启动、迁移、Mock、网关、秘密：release 构建后跑 `scripts/smoke.sh target/release/spanbay`。二进制比源码旧时第一步就会因 schema 版本不符失败，需要先重建。
 
@@ -102,6 +102,9 @@ model → response, base     response → base
 
 ## 工程与性能准则
 
+- **UI 改动原型先行与视觉统一**：
+  - 凡涉及界面布局、交互流程、浮层/弹窗、导航或视觉元素的改动，**必须先更新 `docs/design/prototype/` 离线交互原型**（HTML / CSS / JS），再实现 `crates/spanbay-gpui` 代码，不得遗漏或等用户提醒后再补。
+  - 原型与 GPUI 实现保持 1:1 视觉与交互统一：GPUI 侧严格复用 `crates/spanbay-gpui/src/ui/` 语义原语与 OKLCH 色板令牌，不写散落的硬编码样式或风格割裂的临时控件。
 - **优先复用成熟开源库，拒绝重复造轮子**：实现通用能力前先查 `Cargo.lock` 已有依赖（如 `sha2`/`hmac`/`md-5`、`chrono`、`memchr`、`similar`、`ignore`/`globset`、`gpui-kit`）。仅在逻辑极简或开源库无法满足硬性安全预算（如 PDF 跨流 64 MiB 总解压上限）时保留有界自实现，并在文档中写明依据。
 - **性能优先与实测验证**：
   - SQLite：固定 SQL 形状的高频查询使用 `prepare_cached`（连接缓存上限 64）；动态拼接 `WHERE`/`IN` 变体数可能超过缓存上限的查询使用 `prepare`，避免 LRU 抖动退化。
