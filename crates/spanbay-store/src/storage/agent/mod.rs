@@ -139,17 +139,24 @@ impl WorkspaceStore {
         )? > 0)
     }
 
-    pub fn save_agent_mcp_server(&self, server: &AgentMcpServer) -> Result<(), StorageError> {
+    /// Saves `server`, atomically updating `review_fingerprint` when `review_fingerprint` is
+    /// `Some` (leaving an existing server's `review_fingerprint` untouched when `None`).
+    pub fn save_agent_mcp_server_with_review(
+        &self,
+        server: &AgentMcpServer,
+        review_fingerprint: Option<&str>,
+    ) -> Result<(), StorageError> {
         self.connection.execute(
             "
-            INSERT INTO agent_mcp_servers (id, name, transport_json, enabled, trusted, updated_at_ms)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            INSERT INTO agent_mcp_servers (id, name, transport_json, enabled, trusted, updated_at_ms, review_fingerprint)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 transport_json = excluded.transport_json,
                 enabled = excluded.enabled,
                 trusted = excluded.trusted,
-                updated_at_ms = excluded.updated_at_ms
+                updated_at_ms = excluded.updated_at_ms,
+                review_fingerprint = COALESCE(excluded.review_fingerprint, agent_mcp_servers.review_fingerprint)
             ",
             params![
                 server.id,
@@ -158,9 +165,14 @@ impl WorkspaceStore {
                 server.enabled,
                 server.trusted,
                 server.updated_at_ms,
+                review_fingerprint,
             ],
         )?;
         Ok(())
+    }
+
+    pub fn save_agent_mcp_server(&self, server: &AgentMcpServer) -> Result<(), StorageError> {
+        self.save_agent_mcp_server_with_review(server, None)
     }
 
     /// Deletes an MCP server; returns whether it existed.
@@ -187,5 +199,13 @@ impl WorkspaceStore {
             params![name, enabled],
         )?;
         Ok(())
+    }
+
+    /// Deletes the stored enabled/disabled flag for `name`; returns whether a row was removed.
+    pub fn delete_agent_skill_flag(&self, name: &str) -> Result<bool, StorageError> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM agent_skills WHERE name = ?1", params![name])?
+            > 0)
     }
 }

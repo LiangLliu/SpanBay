@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent::model::AgentToolPolicy;
-use crate::agent::permissions::{PINNED_RULES, PermissionAction, PermissionRule};
+use crate::agent::permissions::{NO_TOOL_ALLOW, PINNED_RULES, PermissionAction, PermissionRule};
 use crate::error::AppError;
 
 use crate::app::{AppState, command_error};
@@ -23,10 +23,6 @@ pub struct BlockedRule {
     pub pinned: bool,
 }
 
-/// Tools whose per-tool "Allow" is never offered: they run commands, send data out or create
-/// requests, so each call keeps asking unless a narrow rule covers it.
-const NO_TOOL_ALLOW: [&str; 4] = ["shell", "run_probe", "send_request", "create_request"];
-
 /// The global per-tool policies, by tool key.
 ///
 /// # Errors
@@ -40,8 +36,8 @@ pub fn agent_tool_policy_list_impl(state: &AppState) -> Result<Vec<AgentToolPoli
 ///
 /// # Errors
 /// [`AppError::Validation`] for a tool key outside `1..=200` characters of letters, digits and
-/// `_ . : -` (one tool, never a pattern), and for "Allow" on `shell`, `run_probe`,
-/// `send_request` or `create_request`.
+/// `_ . : -` (one tool, never a pattern), and for "Allow" on tools in [`NO_TOOL_ALLOW`] (`shell`,
+/// `run_probe`, `send_request`, `create_request`, `delete_file`, `move_file`).
 pub fn agent_tool_policy_set_impl(
     state: &AppState,
     tool_key: &str,
@@ -163,7 +159,7 @@ mod tests {
     #[test]
     fn allow_is_not_offered_for_shell_and_the_outbound_tools() {
         let state = AppState::open_in_memory().unwrap();
-        for tool in ["shell", "run_probe", "send_request", "create_request"] {
+        for tool in NO_TOOL_ALLOW {
             assert!(
                 matches!(
                     agent_tool_policy_set_impl(&state, tool, Some(PermissionAction::Allow)),

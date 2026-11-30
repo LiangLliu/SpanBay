@@ -11,7 +11,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::model::FileChange;
-use crate::agent::tools::fs::{resolve_workspace_path, unified_diff};
+use crate::agent::tools::fs::{PathGuard, canonical_workspace, unified_diff};
 use crate::crypto::sha256_hex;
 use crate::error::AppError;
 
@@ -58,7 +58,9 @@ fn after_bytes(
     if let Some(sha256) = later.and_then(|other| other.before_sha256.as_deref()) {
         return agent_blob_read_impl(state, sha256);
     }
-    let target = resolve_workspace_path(workspace, &row.path, false)?;
+    let canonical = canonical_workspace(workspace)?;
+    let target = PathGuard::for_process(state.data_dirs().map(|dirs| dirs.root.as_path()))
+        .resolve_plain(&canonical, &row.path, false)?;
     let bytes =
         std::fs::read(&target).map_err(|error| AppError::io(format!("{}: {error}", row.path)))?;
     if Some(sha256_hex(&bytes).as_str()) != row.after_sha256.as_deref() {

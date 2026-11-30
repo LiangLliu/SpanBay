@@ -11,7 +11,10 @@ use crate::ui::{
 };
 
 use super::AgentSettingsView;
-use super::widgets::{model_picker_popover, num_box, render_fallback_chain, section_card, set_row};
+use super::widgets::{
+    model_picker_popover, num_box, render_fallback_chain, render_load_state_card, section_card,
+    set_row, set_row_err,
+};
 
 pub(super) fn render_subagents(
     view: &AgentSettingsView,
@@ -29,10 +32,9 @@ pub(super) fn render_subagents(
     // ── Section 1: Concurrency & built-in subagent kinds ─────────────────────
     let reset_btn = btn_ghost(
         "agent-sub-reset",
-        crate::ui::tr(cx)
-            .settings()
-            .page_defaults_restore_defaults(),
+        crate::ui::tr(cx).settings().page_defaults_reset(),
     )
+    .icon(icon_xs(UiIcon::RotateCcw))
     .on_click(cx.listener(|this, _, window, cx| {
         this.reset_ai_keys(&["agent.max_subagents"], window, cx);
     }))
@@ -51,11 +53,13 @@ pub(super) fn render_subagents(
         Some(reset_btn),
         v_col()
             .w_full()
-            .child(set_row(
+            .child(set_row_err(
                 crate::ui::tr(cx)
                     .settings()
                     .page_subagents_max_sub_agents_per_run(),
-                None,
+                Some(SharedString::from(
+                    crate::ui::tr(cx).settings().page_defaults_local_only(),
+                )),
                 Some(SharedString::from(
                     crate::ui::tr(cx)
                         .settings()
@@ -67,6 +71,7 @@ pub(super) fn render_subagents(
                     84.0,
                     cx,
                 ),
+                view.field_errors.get("max_subagents").map(String::as_str),
                 cx,
             ))
             .child(set_row(
@@ -126,8 +131,29 @@ pub(super) fn render_subagents(
             .to_owned(),
     )
     .icon(icon_xs(UiIcon::Sparkles))
-    .on_click(cx.listener(|this, _, _, cx| this.apply_role_suggestions(cx)))
-    .into_any_element();
+    .on_click(cx.listener(|this, _, _, cx| this.apply_role_suggestions(cx)));
+    let reset_roles_btn = btn_ghost(
+        "agent-roles-reset",
+        crate::ui::tr(cx).settings().page_defaults_reset(),
+    )
+    .icon(icon_xs(UiIcon::RotateCcw))
+    .on_click(cx.listener(|this, _, window, cx| {
+        this.reset_ai_keys(
+            &[
+                "agent.role_models",
+                "agent.fallbacks.fast",
+                "agent.fallbacks.deep",
+                "agent.fallbacks.vision",
+            ],
+            window,
+            cx,
+        );
+    }));
+    let roles_actions = h_row()
+        .gap(px(6.0))
+        .child(suggest_btn)
+        .child(reset_roles_btn)
+        .into_any_element();
 
     let s_tr = crate::ui::Tr(lang).settings();
     let mut roles_rows = v_col().w_full();
@@ -164,7 +190,7 @@ pub(super) fn render_subagents(
                     .page_subagents_not_set_use_chat_model(),
             )),
             view.model_choices.clone(),
-            lang,
+            &view.model_search_input,
             move |picked, cx| {
                 let next_ref = picked.map(|c| c.id_ref());
                 ent.update(cx, |this, cx| this.set_role_model(role, next_ref, cx));
@@ -257,7 +283,7 @@ pub(super) fn render_subagents(
                                 .child(crate::ui::tr(cx).settings().page_subagents_fallbacks()),
                         )
                         .child(render_fallback_chain(
-                            view, fb_site, fb_chain, providers, lang, cx,
+                            view, fb_site, fb_chain, providers, cx,
                         )),
                 ),
             );
@@ -266,15 +292,29 @@ pub(super) fn render_subagents(
         roles_rows = roles_rows.child(role_row);
     }
 
-    let sec_roles = section_card(
-        crate::ui::Tr(lang)
-            .settings()
-            .sec_subagents_roles()
-            .to_owned(),
-        Some(suggest_btn),
-        roles_rows,
-        cx,
-    );
+    let sec_roles = if view.config.is_none() && (view.loading_block || view.load_error().is_some())
+    {
+        render_load_state_card(
+            crate::ui::Tr(lang)
+                .settings()
+                .sec_subagents_roles()
+                .to_owned(),
+            Some(roles_actions),
+            view.load_error(),
+            cx.listener(|this, _, _, cx| this.reload_all(cx)),
+            cx,
+        )
+    } else {
+        section_card(
+            crate::ui::Tr(lang)
+                .settings()
+                .sec_subagents_roles()
+                .to_owned(),
+            Some(roles_actions),
+            roles_rows,
+            cx,
+        )
+    };
 
     v_col()
         .w_full()

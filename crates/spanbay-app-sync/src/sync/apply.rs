@@ -10,7 +10,6 @@ use std::fmt::Display;
 
 use serde::de::DeserializeOwned;
 
-use crate::agent::mcp::config_fingerprint;
 use crate::app::environment_service::{first_free_environment_name, notify_environments_changed};
 use crate::app::misc_logic_service::{first_issue_error, validate_flow};
 use crate::app::mock_service::validate_mock_server;
@@ -26,8 +25,7 @@ use crate::llm::events::LlmEvent;
 use crate::llm::store;
 use crate::workspace::ai_request::{AiTarget, Relink, RequestMode, relink_provider};
 use crate::workspace::models::{Environment, EnvironmentVariable, Request, Workspace};
-use crate::workspace::storage::MCP_REVIEW_PENDING;
-use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_impl};
+use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_from_sync_impl};
 use spanbay_app_llm::import_policy::{
     ImportOptions, ImportedKey, ImportedProvider, apply_imported_provider,
 };
@@ -580,14 +578,10 @@ fn put(
             // Ids are per machine: keep the local id of the same name, never reuse one that
             // belongs to a differently named server. `enabled` and `trusted` are local decisions:
             // an existing server keeps them, a new one starts disabled and untrusted.
-            // What the user last reviewed of the server this import changes (none for a new one).
-            let mut reviewed = None;
             if let Some(same) = local.iter().find(|s| s.name == server.name) {
                 server.id.clone_from(&same.id);
                 server.enabled = same.enabled;
                 server.trusted = same.trusted;
-                let baseline = state.store().mcp_review_baseline(&same.id).map_err(text)?;
-                reviewed = Some((config_fingerprint(&same.transport), baseline));
             } else {
                 if local.iter().any(|s| s.id == server.id) {
                     server.id.clear();
@@ -595,24 +589,10 @@ fn put(
                 server.enabled = false;
                 server.trusted = false;
             }
-            let saved =
-                agent_mcp_server_save_impl(state, server, true).map_err(|e| text(e.message()))?;
-            // The save counts as the user's review: an import must not. A server whose command or
-            // headers changed (or that is new) stays "Needs review" and is not started until the
-            // user saves it; an unchanged one keeps the baseline it had.
-            let unchanged = reviewed
-                .as_ref()
-                .is_some_and(|(before, _)| *before == config_fingerprint(&saved.transport));
-            let baseline = match reviewed {
-                Some((_, baseline)) if unchanged => baseline,
-                _ => Some(MCP_REVIEW_PENDING.to_owned()),
-            };
-            if let Some(baseline) = baseline {
-                state
-                    .store()
-                    .set_mcp_review_baseline(&saved.id, &baseline)
-                    .map_err(text)?;
-            }
+            // Atomic save + MCP_REVIEW_PENDING baseline: a new or changed server is never
+            // auto-started and has zero race window where it looks reviewed.
+            let saved = agent_mcp_server_save_from_sync_impl(state, server)
+                .map_err(|e| text(e.message()))?;
             if let Some(ms) = doc.updated_at_ms {
                 state
                     .store()

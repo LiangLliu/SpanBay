@@ -333,12 +333,7 @@ pub(super) fn render_step_three(
                             .text_color(to_hsla(p.muted))
                             .child(pr.prov_sniff_sheet_steps_no_model_list_returned_enter()),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(160.0))
-                            .child(multiline_input(&sheet.manual_models_input)),
-                    ),
+                    .child(multiline_input(&sheet.manual_models_input).h(px(160.0))),
             ),
         );
     }

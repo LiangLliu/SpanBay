@@ -54,7 +54,8 @@ pub use branch_state::on_head_moved;
 pub(crate) use catalog::tool_entries;
 pub use catalog::{
     AgentSkillEntry, AgentToolEntry, PermissionRuleView, RuleInactive,
-    agent_permission_rule_views_impl, agent_skill_entries_impl, agent_tool_entries_impl,
+    agent_permission_rule_views_all_impl, agent_permission_rule_views_impl,
+    agent_skill_entries_impl, agent_tool_entries_impl,
 };
 pub use change_diff::{ChangeDiff, agent_change_diff_impl, agent_change_net_diff_impl};
 pub use changes::{
@@ -63,10 +64,10 @@ pub use changes::{
 };
 pub use config::{
     agent_mcp_last_seq, agent_mcp_server_delete_impl, agent_mcp_server_list_impl,
-    agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_impl,
-    agent_mcp_server_test_impl, agent_mcp_tool_review_impl, agent_skill_import_impl,
-    agent_skill_list_impl, agent_skill_remove_impl, agent_skill_set_enabled_impl,
-    agent_tool_list_impl,
+    agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_from_sync_impl,
+    agent_mcp_server_save_impl, agent_mcp_server_test_impl, agent_mcp_tool_review_impl,
+    agent_skill_import_impl, agent_skill_list_impl, agent_skill_remove_impl,
+    agent_skill_set_enabled_impl, agent_tool_list_impl,
 };
 pub use context_breakdown::{ContextBreakdown, agent_context_breakdown_impl};
 pub use context_payload::{

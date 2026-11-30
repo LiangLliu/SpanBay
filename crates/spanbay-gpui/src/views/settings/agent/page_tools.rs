@@ -8,12 +8,14 @@ use spanbay_desktop::core::model::settings::{Language, SearchBackend};
 
 use crate::ui::{
     Anchor, Disableable as _, Popover, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_secondary,
-    h_row, icon_xs, list_row, palette, popover, select_pill, text_input, to_hsla, toggle_switch,
-    v_col,
+    h_row, icon_xs, list_row, palette, popover, secret_input, select_pill, text_input, to_hsla,
+    toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
-use super::widgets::{section_card, section_card_flush, set_row};
+use super::widgets::{
+    render_load_state_card, section_card, section_card_flush, set_row, set_row_err,
+};
 
 pub(super) fn render_tools(
     view: &AgentSettingsView,
@@ -138,17 +140,33 @@ pub(super) fn render_tools(
         table_rows = table_rows.child(row);
     }
 
-    let mut sec_tools = v_col()
-        .w_full()
-        .gap(px(8.0))
-        .child(section_card_flush(
+    let sec_tools_card = if view.config.is_none()
+        && (view.loading_async || view.loading_block || view.load_error().is_some())
+    {
+        render_load_state_card(
+            crate::ui::tr(cx)
+                .settings()
+                .page_tools_built_in_tool_approval_policies(),
+            None,
+            view.load_error(),
+            cx.listener(|this, _, _, cx| this.reload_all(cx)),
+            cx,
+        )
+    } else {
+        section_card_flush(
             crate::ui::tr(cx)
                 .settings()
                 .page_tools_built_in_tool_approval_policies(),
             None,
             table_rows,
             cx,
-        ))
+        )
+    };
+
+    let mut sec_tools = v_col()
+        .w_full()
+        .gap(px(8.0))
+        .child(sec_tools_card)
         .child(
             div()
                 .px(px(4.0))
@@ -363,10 +381,9 @@ fn render_search_section(
 
     let reset_search_btn = btn_ghost(
         "agent-reset-search-sec",
-        crate::ui::tr(cx)
-            .settings()
-            .page_defaults_restore_defaults(),
+        crate::ui::tr(cx).settings().page_defaults_reset(),
     )
+    .icon(icon_xs(UiIcon::RotateCcw))
     .on_click(cx.listener(|this, _, window, cx| {
         this.reset_ai_keys(
             &[
@@ -444,12 +461,14 @@ fn render_search_section(
             lang,
             cx,
         ))
-        .child(set_row(
+        .child(set_row_err(
             crate::ui::Tr(lang)
                 .settings()
                 .f_ai_search_searxng_base_url()
                 .to_owned(),
-            None,
+            Some(SharedString::from(
+                crate::ui::tr(cx).settings().page_defaults_local_only(),
+            )),
             Some(SharedString::from(
                 crate::ui::Tr(lang)
                     .settings()
@@ -459,6 +478,9 @@ fn render_search_section(
             div()
                 .w(px(240.0))
                 .child(text_input(&view.searxng_url_input)),
+            view.field_errors
+                .get("searxng_base_url")
+                .map(String::as_str),
             cx,
         ))
         .child(set_row(
@@ -466,7 +488,9 @@ fn render_search_section(
                 .settings()
                 .f_ai_search_use_duckduckgo()
                 .to_owned(),
-            None,
+            Some(SharedString::from(
+                crate::ui::tr(cx).settings().page_defaults_local_only(),
+            )),
             Some(SharedString::from(
                 crate::ui::Tr(lang)
                     .settings()
@@ -494,7 +518,7 @@ fn render_search_section(
 }
 
 fn render_search_key_row(
-    _view: &AgentSettingsView,
+    view: &AgentSettingsView,
     name: &'static str,
     hint: &str,
     secret: SettingsSecret,
@@ -502,6 +526,10 @@ fn render_search_key_row(
     lang: Language,
     cx: &mut Context<AgentSettingsView>,
 ) -> gpui_kit::Div {
+    let err_key = match secret {
+        SettingsSecret::SearchTavily => "search_tavily",
+        SettingsSecret::SearchBrave => "search_brave",
+    };
     let has = !hint.is_empty();
     let label = if name == "Tavily" {
         crate::ui::Tr(lang)
@@ -522,7 +550,7 @@ fn render_search_key_row(
 
     let ctl = h_row()
         .gap(px(6.0))
-        .child(div().w(px(176.0)).child(text_input(input)))
+        .child(div().w(px(176.0)).child(secret_input(input)))
         .child(
             btn_secondary(
                 SharedString::from(format!("search-key-save-{name}")),
@@ -542,5 +570,14 @@ fn render_search_key_row(
             }))
         }));
 
-    set_row(label, None, Some(SharedString::from(desc)), ctl, cx)
+    set_row_err(
+        label,
+        Some(SharedString::from(
+            crate::ui::tr(cx).settings().page_defaults_local_only(),
+        )),
+        Some(SharedString::from(desc)),
+        ctl,
+        view.field_errors.get(err_key).map(String::as_str),
+        cx,
+    )
 }

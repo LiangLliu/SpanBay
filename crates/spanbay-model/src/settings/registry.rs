@@ -94,8 +94,7 @@ pub struct RegistryField {
     /// Fewest bytes of a text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_len: Option<u32>,
-    /// Longest text, list entry or map value, in bytes (`ai.agent.default_workspace` counts
-    /// characters).
+    /// Longest text, list entry or map value, in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_len: Option<u32>,
     /// Most list or map entries.
@@ -310,7 +309,7 @@ const TABLE: &[Row] = &[
         "ai.agent.default_effort",
         &["auto", "minimal", "low", "medium", "high", "max"],
     ),
-    text("ai.agent.default_workspace").text_len(1, 200),
+    text("ai.agent.default_workspace").text_len(1, 1024),
     flag("ai.agent.auto_title"),
     Row::new("ai.agent.approval_timeout_s", RegistryKind::DurationS).range(60, 3_600),
     int("ai.agent.max_tool_iterations", 1, 100),

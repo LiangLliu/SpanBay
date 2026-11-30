@@ -41,6 +41,7 @@ pub fn local_only_fields(section: SettingsSection) -> &'static [&'static str] {
             "agent.cost_cap_cny",
             "agent.max_concurrent_runs",
             "agent.max_tool_iterations",
+            "agent.max_subagents",
             "search.searxng_base_url",
             "search.use_duckduckgo",
             "search.tavily_key_hint",

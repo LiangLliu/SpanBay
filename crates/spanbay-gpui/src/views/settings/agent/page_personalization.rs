@@ -4,8 +4,8 @@ use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    Disableable as _, Tone, badge, btn_ghost, btn_primary, h_row, multiline_input, palette,
-    settings_sub_well, to_hsla, v_col,
+    Disableable as _, StatusShape, btn_ghost, btn_primary, h_row, multiline_input, palette,
+    status_indicator, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
@@ -39,26 +39,14 @@ pub(super) fn render_personalization(
             .page_personalization_chars(char_count, MAX_CHARS)
     };
 
-    let status_pill = if view.instructions_dirty && !over_limit {
-        Some(badge(
-            crate::ui::tr(cx)
-                .settings()
-                .page_personalization_unsaved_changes(),
-            Tone::Warning,
-            cx,
-        ))
-    } else {
-        None
-    };
-
     v_col()
         .w_full()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(section_card_padded(
             crate::ui::tr(cx)
                 .settings()
                 .page_personalization_my_instructions_global(),
-            status_pill.map(gpui_kit::IntoElement::into_any_element),
+            None,
             v_col()
                 .w_full()
                 .gap(px(12.0))
@@ -70,14 +58,7 @@ pub(super) fn render_personalization(
                             .to_owned(),
                     ),
                 )
-                .child(
-                    settings_sub_well(cx).p(px(6.0)).child(
-                        div()
-                            .w_full()
-                            .h(px(180.0))
-                            .child(multiline_input(&view.instructions_input)),
-                    ),
-                )
+                .child(multiline_input(&view.instructions_input).h(px(280.0)))
                 .child(
                     h_row()
                         .justify_between()
@@ -117,14 +98,27 @@ pub(super) fn render_personalization(
                                     )),
                                 ),
                         ),
-                ),
+                )
+                .children(view.field_errors.get("global_instructions").map(|err| {
+                    h_row()
+                        .gap(px(6.0))
+                        .child(status_indicator(StatusShape::Bad, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(to_hsla(p.bad))
+                                .child(SharedString::from(err.clone())),
+                        )
+                })),
             cx,
         ))
         .child(
             div()
                 .px(px(4.0))
                 .text_xs()
-                .text_color(to_hsla(p.faint))
+                .text_color(to_hsla(p.muted))
                 .child(crate::ui::Tr(lang).settings().pz_chat_note().to_owned()),
         )
 }

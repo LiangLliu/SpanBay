@@ -3,7 +3,7 @@
 
 use gpui_kit::{
     App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus};
 use spanbay_desktop::core::app::ProviderView;
@@ -11,9 +11,11 @@ use spanbay_desktop::core::llm::store::ProviderModel;
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    Anchor, InputState, Popover, ScrollableElement as _, StatusShape, Tone, UiIcon,
-    dismissible_banner, h_row, icon_xs, list_row, number_field, palette, popover, select_pill,
-    setting_row, settings_section, settings_section_flush, settings_section_padded, to_hsla, v_col,
+    Anchor, InputState, Popover, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner,
+    btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, dismissible_banner, h_row,
+    icon_xs, menu_option, number_field, palette, popover, search_input, select_pill, setting_row,
+    setting_row_with_error, settings_section, settings_section_flush, settings_section_padded,
+    settings_sub_well, spinner_xs, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
@@ -121,6 +123,25 @@ pub fn set_row(
     setting_row(label, meta, desc, control, cx)
 }
 
+/// Prototype `.set-row` with optional inline field error underneath.
+pub fn set_row_err(
+    label: impl Into<SharedString>,
+    meta: Option<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+    error: Option<&str>,
+    cx: &App,
+) -> gpui_kit::Div {
+    setting_row_with_error(
+        label,
+        meta,
+        desc,
+        control,
+        error.map(|e| SharedString::from(e.to_owned())),
+        cx,
+    )
+}
+
 /// Compact numeric input paired with a muted trailing unit label: delegates to `crate::ui::number_field`.
 pub fn num_box(
     input: &Entity<InputState>,
@@ -141,7 +162,45 @@ pub fn flash_banner(
     dismissible_banner("agent-flash-dismiss", tone, msg.to_owned(), on_dismiss, cx)
 }
 
-/// Scrollable bounded-height model picker popover (`provider / model`) with optional clear/auto row.
+/// Renders a card-wrapped loading or initial-load error placeholder with Retry when initial
+/// agent configuration has not arrived yet.
+pub fn render_load_state_card(
+    title: impl Into<SharedString>,
+    right: Option<gpui_kit::AnyElement>,
+    load_error: Option<&str>,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui_kit::Div {
+    let p = palette(cx);
+    let s = crate::ui::tr(cx).settings();
+    let body: gpui_kit::AnyElement = if let Some(err) = load_error {
+        let retry = btn_secondary("agent-load-retry", s.data_retry()).on_click(on_retry);
+        gpui_kit::IntoElement::into_any_element(alert_banner(
+            Tone::Danger,
+            s.agent_load_failed(err),
+            Some(gpui_kit::IntoElement::into_any_element(retry)),
+            cx,
+        ))
+    } else {
+        gpui_kit::IntoElement::into_any_element(
+            settings_sub_well(cx)
+                .h(px(120.0))
+                .items_center()
+                .justify_center()
+                .child(
+                    h_row().gap(px(8.0)).child(spinner_xs()).child(
+                        div()
+                            .text_xs()
+                            .text_color(to_hsla(p.muted))
+                            .child(s.agent_loading()),
+                    ),
+                ),
+        )
+    };
+    section_card_padded(title, right, body, cx)
+}
+
+/// Searchable scrollable model picker popover (`provider / model`) with optional clear/auto row.
 #[allow(clippy::too_many_arguments)]
 pub fn model_picker_popover(
     pop_id: impl Into<SharedString>,
@@ -150,22 +209,46 @@ pub fn model_picker_popover(
     active_ref: Option<String>,
     clear_option: Option<SharedString>,
     choices: Vec<ModelChoice>,
-    _lang: Language,
+    search_input_ent: &Entity<InputState>,
     on_pick: impl Fn(Option<ModelChoice>, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Popover {
     let pop_id_s: SharedString = pop_id.into();
     let btn_id_s: SharedString = btn_id.into();
     let active = active_ref.is_some();
+    let search_open = search_input_ent.clone();
+    let search_content = search_input_ent.clone();
 
     popover(pop_id_s.clone())
         .anchor(Anchor::TopRight)
         .trigger(select_pill(btn_id_s, trigger_label, active, cx))
+        .on_open_change(move |open, window, cx| {
+            if *open {
+                search_open.update(cx, |i, cx| {
+                    i.set_value("", window, cx);
+                    i.focus(window, cx);
+                });
+            }
+        })
         .content(move |_, _, pop_cx| {
             let pop_p = palette(pop_cx);
+            let s_pop = crate::ui::tr(pop_cx).settings();
+            let q = search_content
+                .read(pop_cx)
+                .value()
+                .trim()
+                .to_ascii_lowercase();
+            let filtered: Vec<&ModelChoice> = choices
+                .iter()
+                .filter(|c| {
+                    q.is_empty()
+                        || c.model_id.to_ascii_lowercase().contains(&q)
+                        || c.provider_name.to_ascii_lowercase().contains(&q)
+                })
+                .collect();
             let extra = usize::from(clear_option.is_some());
-            let rows_n = choices.len().min(80) + extra;
-            let list_h = ((rows_n as f32) * 30.0 + 12.0).clamp(56.0, 320.0);
+            let rows_n = (filtered.len() + extra).max(1);
+            let list_h = ((rows_n as f32) * 30.0 + 12.0).clamp(56.0, 280.0);
             let mut list = v_col().w(px(300.0)).gap(px(2.0)).p(px(4.0));
 
             if let Some(clear_lbl) = &clear_option {
@@ -173,7 +256,7 @@ pub fn model_picker_popover(
                 let on_pick_c = on_pick.clone();
                 let pop_h = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("{pop_id_s}-clear")),
                         selected,
                         pop_cx,
@@ -203,21 +286,25 @@ pub fn model_picker_popover(
                         .p(px(10.0))
                         .text_xs()
                         .text_color(to_hsla(pop_p.muted))
-                        .child(
-                            crate::ui::tr(pop_cx)
-                                .settings()
-                                .widgets_no_enabled_models_add_a(),
-                        ),
+                        .child(s_pop.widgets_no_enabled_models_add_a()),
+                );
+            } else if filtered.is_empty() {
+                list = list.child(
+                    div()
+                        .p(px(10.0))
+                        .text_xs()
+                        .text_color(to_hsla(pop_p.muted))
+                        .child(s_pop.widgets_no_matching_models()),
                 );
             } else {
-                for (i, choice) in choices.iter().take(80).enumerate() {
+                for (i, choice) in filtered.into_iter().enumerate() {
                     let id_ref = choice.id_ref();
                     let selected = active_ref.as_deref() == Some(id_ref.as_str());
                     let choice_c = choice.clone();
                     let on_pick_c = on_pick.clone();
                     let pop_h = pop_cx.entity().clone();
                     list = list.child(
-                        list_row(
+                        menu_option(
                             SharedString::from(format!("{pop_id_s}-opt-{i}")),
                             selected,
                             pop_cx,
@@ -244,12 +331,18 @@ pub fn model_picker_popover(
                 }
             }
 
-            div()
-                .id(SharedString::from(format!("{pop_id_s}-scroll")))
+            v_col()
                 .w(px(308.0))
-                .h(px(list_h))
-                .overflow_y_scrollbar()
-                .child(list)
+                .gap(px(6.0))
+                .child(search_input(&search_content, pop_cx))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{pop_id_s}-scroll")))
+                        .w_full()
+                        .h(px(list_h))
+                        .overflow_y_scrollbar()
+                        .child(list),
+                )
         })
 }
 
@@ -259,7 +352,6 @@ pub fn render_fallback_chain(
     site: &'static str,
     chain: &[String],
     providers: &[ProviderView],
-    lang: Language,
     cx: &mut Context<AgentSettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
@@ -270,10 +362,12 @@ pub fn render_fallback_chain(
             row = row.child(div().text_xs().text_color(to_hsla(p.faint)).child("→"));
         }
         let label = display_model_ref(id_ref, providers);
+        let id_rm = id_ref.clone();
         row = row.child(
             h_row()
                 .gap(px(4.0))
-                .px(px(7.0))
+                .pl(px(8.0))
+                .pr(px(3.0))
                 .py(px(2.0))
                 .rounded(px(6.0))
                 .bg(to_hsla(p.sunken))
@@ -283,15 +377,13 @@ pub fn render_fallback_chain(
                 .text_color(to_hsla(p.ink_2))
                 .child(SharedString::from(label))
                 .child(
-                    div()
-                        .id(SharedString::from(format!("fb-rm-{site}-{idx}")))
-                        .cursor_pointer()
-                        .text_color(to_hsla(p.muted))
-                        .hover(|s| s.text_color(to_hsla(p.bad)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.remove_fallback(site, idx, cx);
-                        }))
-                        .child("×"),
+                    btn_icon(
+                        SharedString::from(format!("fb-rm-{site}-{idx}")),
+                        UiIcon::Close,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remove_fallback(site, id_rm.clone(), cx);
+                    })),
                 ),
         );
     }
@@ -311,7 +403,7 @@ pub fn render_fallback_chain(
             None,
             None,
             remaining,
-            lang,
+            &view.model_search_input,
             move |picked, cx| {
                 if let Some(c) = picked {
                     let id_ref = c.id_ref();
@@ -369,4 +461,65 @@ pub(super) fn format_mcp_status(
             to_hsla(p.muted),
         ),
     }
+}
+
+/// Inline warning/danger row confirmation strip shared across MCP, Skills, and Rules tables.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn confirm_strip(
+    id_prefix: impl Into<SharedString>,
+    danger: bool,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+    confirm_label: impl Into<SharedString>,
+    on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui_kit::Div {
+    let p = palette(cx);
+    let prefix: SharedString = id_prefix.into();
+    let (bg, border, title_fg) = if danger {
+        (p.bad_soft, p.bad_line.composite_over(p.bad_soft), p.bad)
+    } else {
+        (p.warn_soft, p.warn_line.composite_over(p.warn_soft), p.warn)
+    };
+    let cancel_btn = btn_ghost(
+        SharedString::from(format!("{prefix}-cancel")),
+        crate::ui::tr(cx).common().cancel(),
+    )
+    .on_click(on_cancel);
+    let go_id = SharedString::from(format!("{prefix}-go"));
+    let go_btn = if danger {
+        btn_danger(go_id, confirm_label.into()).on_click(on_confirm)
+    } else {
+        btn_primary(go_id, confirm_label.into()).on_click(on_confirm)
+    };
+
+    h_row()
+        .justify_between()
+        .gap(px(10.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .bg(to_hsla(bg))
+        .border_t_1()
+        .border_color(to_hsla(border))
+        .child(
+            v_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(to_hsla(title_fg))
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.ink_2))
+                        .child(body.into()),
+                ),
+        )
+        .child(h_row().gap(px(6.0)).child(cancel_btn).child(go_btn))
 }

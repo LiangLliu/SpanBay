@@ -201,6 +201,85 @@ pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
     }
 }
 
+/// The user id this process runs as, read as the owner of a private probe file (no `unsafe`);
+/// cached after the first successful probe.
+#[cfg(unix)]
+pub fn own_uid() -> io::Result<u32> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    static UID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    if let Some(uid) = UID.get() {
+        return Ok(*uid);
+    }
+    let probe = std::env::temp_dir().join(format!(
+        ".spanbay-uid-{}-{}",
+        std::process::id(),
+        ATOMIC_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&probe)?;
+    let uid = file.metadata()?.uid();
+    drop(file);
+    let _ = fs::remove_file(&probe);
+    Ok(*UID.get_or_init(|| uid))
+}
+
+/// `<system temp>/<prefix>-<uid>` on Unix (`<system temp>/<prefix>` elsewhere), not created.
+pub fn private_temp_root(prefix: &str) -> io::Result<PathBuf> {
+    #[cfg(unix)]
+    let name = format!("{prefix}-{}", own_uid()?);
+    #[cfg(not(unix))]
+    let name = prefix.to_owned();
+    Ok(std::env::temp_dir().join(name))
+}
+
+/// Whether `root` is a real directory (not a symlink) owned by this user with no group/other
+/// permissions on Unix.
+#[must_use]
+pub fn is_private_root(root: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let Ok(uid) = own_uid() else { return false };
+        fs::symlink_metadata(root).is_ok_and(|meta| {
+            meta.file_type().is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o077 == 0
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        fs::symlink_metadata(root).is_ok_and(|meta| meta.file_type().is_dir())
+    }
+}
+
+/// Creates `root` (`0700` on Unix) when missing and verifies [`is_private_root`], refusing a
+/// pre-planted symlink, another user's directory, or a group/world-accessible folder in `/tmp`.
+pub fn ensure_private_root(root: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        match fs::DirBuilder::new().mode(0o700).create(root) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(root)?;
+    if is_private_root(root) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} exists but is not a private directory of this user (a link, owned by someone else or open to others); remove it",
+                root.display()
+            ),
+        ))
+    }
+}
+
 /// Keeps the staging file names of concurrent atomic writes apart.
 static ATOMIC_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -395,6 +474,19 @@ fn join_windows_segments(base: &Path, segments: &[&str]) -> PathBuf {
         }
         out
     }
+}
+
+/// Whether an upper-cased environment variable name falls below the credential security floor
+/// and must never be inherited by child processes (`shell` commands or MCP stdio servers).
+#[must_use]
+pub fn is_sensitive_env_name(upper: &str) -> bool {
+    const FLOOR_PREFIXES: [&str; 4] = ["SPANBAY_", "TAURI_", "AWS_", "AZURE_"];
+    const FLOOR_WORDS: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"];
+    upper == "SSH_AUTH_SOCK"
+        || FLOOR_PREFIXES
+            .iter()
+            .any(|prefix| upper.starts_with(prefix))
+        || FLOOR_WORDS.iter().any(|word| upper.contains(word))
 }
 
 #[cfg(test)]

@@ -9,17 +9,13 @@ use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::{
     agent_folder_trust_revoke_impl, agent_folder_trust_set_impl, agent_mcp_server_delete_impl,
     agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_impl,
-    agent_mcp_tool_review_impl, agent_permission_rule_delete_impl, agent_skill_import_impl,
-    agent_skill_remove_impl, agent_skill_set_enabled_impl, agent_tool_policy_set_impl,
-    reveal_path_impl,
+    agent_mcp_tool_review_impl, agent_permission_rule_delete_impl, agent_tool_policy_set_impl,
 };
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{Tone, WindowExt as _};
 
-use super::AgentSettingsView;
 use super::mcp_sheet::McpSheet;
-
+use super::{AgentSettingsView, McpRowConfirm};
 impl AgentSettingsView {
     // ── Trusted Folders (Memory) ─────────────────────────────────────────────
 
@@ -34,6 +30,7 @@ impl AgentSettingsView {
                     .actions_records_choose_a_project_folder_to(),
             )),
         });
+        let id = self.alloc_task_id();
         let task = cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(dir) = paths.into_iter().next()
@@ -41,13 +38,16 @@ impl AgentSettingsView {
                 let path_str = dir.to_string_lossy().into_owned();
                 let _ = weak.update(cx, |this, cx| this.trust_folder(path_str, cx));
             }
+            let _ = weak.update(cx, |this, _| {
+                this.pending_tasks.remove(&id);
+            });
         });
-        self._tasks.push(task);
+        self.pending_tasks.insert(id, task);
     }
 
     pub(super) fn trust_folder(&mut self, path: String, cx: &mut Context<Self>) {
         let display = path.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_folder_trust_set_impl(state, &path, true),
             move |this, res, cx| match res {
@@ -66,12 +66,11 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn revoke_folder_trust(&mut self, path: String, cx: &mut Context<Self>) {
         let display = path.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_folder_trust_revoke_impl(state, &path),
             move |this, res, cx| match res {
@@ -90,7 +89,6 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     // ── Tool Policies ────────────────────────────────────────────────────────
@@ -101,7 +99,7 @@ impl AgentSettingsView {
         action: Option<PermissionAction>,
         cx: &mut Context<Self>,
     ) {
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_tool_policy_set_impl(state, &tool_key, action),
             |this, res, cx| match res {
@@ -112,24 +110,25 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     // ── Permissions, Safety Rules & Shell Env ────────────────────────────────
 
     pub(super) fn delete_permission_rule(&mut self, rule_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_permission_rule_delete_impl(state, &rule_id),
             |this, res, cx| match res {
-                Ok(_) => this.reload_all(cx),
+                Ok(_) => {
+                    this.perm_rule_confirm_delete_id = None;
+                    this.reload_all(cx);
+                }
                 Err(err) => {
                     this.flash = Some((Tone::Danger, err.message().to_owned()));
                     cx.notify();
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn add_blocked_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,32 +136,72 @@ impl AgentSettingsView {
         if pat.is_empty() {
             return;
         }
-        self.blocked_cmd_input
-            .update(cx, |i, cx| i.set_value("", window, cx));
-        let mut list = self.settings.ai.agent.blocked_commands.clone();
-        if !list.contains(&pat) {
-            list.push(pat);
-            self.patch_ai(
-                serde_json::json!({ "agent": { "blocked_commands": list } }),
-                None,
-                cx,
+        let s = crate::ui::tr(cx).settings();
+        if pat.chars().count() > 200 || pat.chars().any(char::is_control) {
+            self.field_errors.insert(
+                "blocked_commands",
+                s.actions_records_err_rule_length().to_owned(),
             );
+            cx.notify();
+            return;
         }
+        if self.settings.ai.agent.blocked_commands.contains(&pat) {
+            self.field_errors.insert(
+                "blocked_commands",
+                s.actions_records_err_rule_duplicate().to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let input = self.blocked_cmd_input.clone();
+        let win_h = window.window_handle();
+        let expected = pat.clone();
+        self.mutate_ai_from_store(
+            Some("blocked_commands"),
+            move |current| {
+                let mut list = current.ai.agent.blocked_commands.clone();
+                if list.contains(&pat) {
+                    return Ok(None);
+                }
+                list.push(pat);
+                Ok(Some(
+                    serde_json::json!({ "agent": { "blocked_commands": list } }),
+                ))
+            },
+            move |_, _, cx| {
+                let _ = win_h.update(cx, |_, w, cx| {
+                    input.update(cx, |i, cx| {
+                        if i.value().trim() == expected {
+                            i.set_value("", w, cx);
+                        }
+                    });
+                });
+            },
+            cx,
+        );
     }
 
     pub(super) fn remove_blocked_command(&mut self, pattern: &str, cx: &mut Context<Self>) {
-        let list: Vec<String> = self
-            .settings
-            .ai
-            .agent
-            .blocked_commands
-            .iter()
-            .filter(|p| p.as_str() != pattern)
-            .cloned()
-            .collect();
-        self.patch_ai(
-            serde_json::json!({ "agent": { "blocked_commands": list } }),
-            None,
+        let pat = pattern.to_owned();
+        self.mutate_ai_from_store(
+            Some("blocked_commands"),
+            move |current| {
+                let list: Vec<String> = current
+                    .ai
+                    .agent
+                    .blocked_commands
+                    .iter()
+                    .filter(|p| p.as_str() != pat)
+                    .cloned()
+                    .collect();
+                if list.len() == current.ai.agent.blocked_commands.len() {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    serde_json::json!({ "agent": { "blocked_commands": list } }),
+                ))
+            },
+            |_, _, _| {},
             cx,
         );
     }
@@ -172,32 +211,75 @@ impl AgentSettingsView {
         if name.is_empty() {
             return;
         }
-        self.env_pass_input
-            .update(cx, |i, cx| i.set_value("", window, cx));
-        let mut list = self.settings.ai.agent.shell_env_passthrough.clone();
-        if !list.contains(&name) {
-            list.push(name);
-            self.patch_ai(
-                serde_json::json!({ "agent": { "shell_env_passthrough": list } }),
-                None,
-                cx,
+        let s = crate::ui::tr(cx).settings();
+        if name.chars().count() > 200
+            || name.contains('=')
+            || name.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            self.field_errors.insert(
+                "shell_env_passthrough",
+                s.actions_records_err_env_name().to_owned(),
             );
+            cx.notify();
+            return;
         }
+        if self.settings.ai.agent.shell_env_passthrough.contains(&name) {
+            self.field_errors.insert(
+                "shell_env_passthrough",
+                s.actions_records_err_env_duplicate().to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let input = self.env_pass_input.clone();
+        let win_h = window.window_handle();
+        let expected = name.clone();
+        self.mutate_ai_from_store(
+            Some("shell_env_passthrough"),
+            move |current| {
+                let mut list = current.ai.agent.shell_env_passthrough.clone();
+                if list.contains(&name) {
+                    return Ok(None);
+                }
+                list.push(name);
+                Ok(Some(
+                    serde_json::json!({ "agent": { "shell_env_passthrough": list } }),
+                ))
+            },
+            move |_, _, cx| {
+                let _ = win_h.update(cx, |_, w, cx| {
+                    input.update(cx, |i, cx| {
+                        if i.value().trim() == expected {
+                            i.set_value("", w, cx);
+                        }
+                    });
+                });
+            },
+            cx,
+        );
     }
 
     pub(super) fn remove_shell_env(&mut self, name: &str, cx: &mut Context<Self>) {
-        let list: Vec<String> = self
-            .settings
-            .ai
-            .agent
-            .shell_env_passthrough
-            .iter()
-            .filter(|n| n.as_str() != name)
-            .cloned()
-            .collect();
-        self.patch_ai(
-            serde_json::json!({ "agent": { "shell_env_passthrough": list } }),
-            None,
+        let key = name.to_owned();
+        self.mutate_ai_from_store(
+            Some("shell_env_passthrough"),
+            move |current| {
+                let list: Vec<String> = current
+                    .ai
+                    .agent
+                    .shell_env_passthrough
+                    .iter()
+                    .filter(|n| n.as_str() != key)
+                    .cloned()
+                    .collect();
+                if list.len() == current.ai.agent.shell_env_passthrough.len() {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    serde_json::json!({ "agent": { "shell_env_passthrough": list } }),
+                ))
+            },
+            |_, _, _| {},
             cx,
         );
     }
@@ -265,16 +347,16 @@ impl AgentSettingsView {
     ) {
         server.enabled = enabled;
         let sid = server.id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_mcp_server_save_impl(state, server, confirmed),
             move |this, res, cx| match res {
                 Ok(_) => {
-                    this.mcp_confirm_start_id = None;
+                    this.mcp_row_confirm = None;
                     this.reload_all(cx);
                 }
                 Err(spanbay_desktop::core::error::AppError::ConfirmationRequired { .. }) => {
-                    this.mcp_confirm_start_id = Some(sid);
+                    this.mcp_row_confirm = Some(McpRowConfirm::Start(sid));
                     cx.notify();
                 }
                 Err(err) => {
@@ -283,15 +365,15 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn review_mcp_server(&mut self, server_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_mcp_tool_review_impl(state, &server_id, &[]),
             move |this, res, cx| match res {
                 Ok(v) => {
+                    this.mcp_row_confirm = None;
                     this.flash = Some((
                         Tone::Success,
                         crate::ui::tr(cx)
@@ -306,13 +388,12 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn restart_mcp_server(&mut self, server_id: String, cx: &mut Context<Self>) {
         self.mcp_restarting_id = Some(server_id.clone());
         cx.notify();
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move { agent_mcp_server_restart_impl(&state, &server_id).await },
             |this, res, cx| {
@@ -323,15 +404,14 @@ impl AgentSettingsView {
                 this.reload_all(cx);
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn delete_mcp_server(&mut self, server_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_mcp_server_delete_impl(state, &server_id),
             move |this, res, cx| {
-                this.mcp_confirm_delete_id = None;
+                this.mcp_row_confirm = None;
                 match res {
                     Ok(_) => {
                         this.flash = Some((
@@ -350,7 +430,6 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn toggle_mcp_log(&mut self, server_id: String, cx: &mut Context<Self>) {
@@ -365,7 +444,7 @@ impl AgentSettingsView {
 
     pub(super) fn refresh_mcp_log(&mut self, server_id: String, cx: &mut Context<Self>) {
         let sid = server_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| agent_mcp_server_log_impl(state, &server_id),
             move |this, res, cx| match res {
@@ -379,181 +458,5 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
-    }
-
-    // ── Skills ───────────────────────────────────────────────────────────────
-
-    pub(super) fn rescan_skills(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
-            cx,
-            |state| {
-                let entries = spanbay_desktop::core::app::agent_skill_entries_impl(state, None)?;
-                Ok::<_, spanbay_desktop::core::error::AppError>(entries)
-            },
-            move |this, res, cx| match res {
-                Ok(entries) => {
-                    let count = entries.len();
-                    this.skill_entries = entries;
-                    this.flash = Some((
-                        Tone::Success,
-                        crate::ui::tr(cx)
-                            .settings()
-                            .actions_records_scan_finished_skill_s_found(count),
-                    ));
-                    this.reload_all(cx);
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn pick_and_add_skill_dir(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(SharedString::from(
-                crate::ui::tr(cx).settings().skills_add_title(),
-            )),
-        });
-        let task = cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(dir) = paths.into_iter().next()
-            {
-                let path_str = dir.to_string_lossy().into_owned();
-                let _ = weak.update(cx, |this, cx| {
-                    let mut dirs = this.settings.ai.agent.skill_dirs.clone();
-                    if !dirs.contains(&path_str) {
-                        dirs.push(path_str);
-                        this.patch_ai(
-                            serde_json::json!({ "agent": { "skill_dirs": dirs } }),
-                            None,
-                            cx,
-                        );
-                    }
-                });
-            }
-        });
-        self._tasks.push(task);
-    }
-
-    pub(super) fn remove_skill_dir(&mut self, path: &str, cx: &mut Context<Self>) {
-        let dirs: Vec<String> = self
-            .settings
-            .ai
-            .agent
-            .skill_dirs
-            .iter()
-            .filter(|d| d.as_str() != path)
-            .cloned()
-            .collect();
-        self.patch_ai(
-            serde_json::json!({ "agent": { "skill_dirs": dirs } }),
-            None,
-            cx,
-        );
-    }
-
-    pub(super) fn reveal_folder(&mut self, path: String, cx: &mut Context<Self>) {
-        let expanded = spanbay_desktop::core::agent::skills::expand_home(&path);
-        let abs = expanded.to_string_lossy().into_owned();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| reveal_path_impl(state, &abs),
-            |this, res, cx| {
-                if let Err(err) = res {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn pick_and_import_skill(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(SharedString::from(
-                crate::ui::tr(cx)
-                    .settings()
-                    .actions_records_choose_a_folder_containing_skill(),
-            )),
-        });
-        let task = cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(dir) = paths.into_iter().next()
-            {
-                let path_str = dir.to_string_lossy().into_owned();
-                let _ = weak.update(cx, |this, cx| {
-                    let task = spawn_blocking_into(
-                        cx,
-                        move |state| agent_skill_import_impl(state, &path_str),
-                        move |this, res, cx| match res {
-                            Ok(sk) => {
-                                this.flash = Some((
-                                    Tone::Success,
-                                    crate::ui::tr(cx)
-                                        .settings()
-                                        .actions_records_imported_skill(sk.name),
-                                ));
-                                this.reload_all(cx);
-                            }
-                            Err(err) => {
-                                this.flash = Some((Tone::Danger, err.message().to_owned()));
-                                cx.notify();
-                            }
-                        },
-                    );
-                    this._tasks.push(task);
-                });
-            }
-        });
-        self._tasks.push(task);
-    }
-
-    pub(super) fn toggle_skill(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
-            cx,
-            move |state| agent_skill_set_enabled_impl(state, &name, enabled, None),
-            |this, res, cx| match res {
-                Ok(()) => this.reload_all(cx),
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn remove_imported_skill(&mut self, name: String, cx: &mut Context<Self>) {
-        let label = name.clone();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| agent_skill_remove_impl(state, &name),
-            move |this, res, cx| match res {
-                Ok(()) => {
-                    this.flash = Some((
-                        Tone::Warning,
-                        crate::ui::tr(cx)
-                            .settings()
-                            .actions_records_removed_imported_skill(label),
-                    ));
-                    this.reload_all(cx);
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-        self._tasks.push(task);
     }
 }

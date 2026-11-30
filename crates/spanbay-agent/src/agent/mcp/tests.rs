@@ -875,14 +875,28 @@ fn tool_names_trust_hints_server_env_caps_and_secret_scrubbing() {
     let parent = [
         ("PATH", "/bin"),
         ("LC_ALL", "C"),
+        ("TMPDIR", "/shared/tmp"),
         ("OPENAI_API_KEY", "k"),
+        ("SSH_AUTH_SOCK", "/tmp/ssh.sock"),
+        ("AWS_SECRET_ACCESS_KEY", "aws"),
+        ("SPANBAY_MASTER_KEY", "mk"),
         ("EXTRA", "kept"),
     ]
     .map(|(n, v)| (OsString::from(n), OsString::from(v)));
     let env: BTreeMap<String, String> = stdio::server_env(
         parent.into_iter(),
-        &["extra".to_owned()],
-        &BTreeMap::from([("MINE".to_owned(), "1".to_owned())]),
+        &[
+            "extra".to_owned(),
+            "OPENAI_API_KEY".to_owned(),
+            "SSH_AUTH_SOCK".to_owned(),
+            "AWS_SECRET_ACCESS_KEY".to_owned(),
+            "SPANBAY_MASTER_KEY".to_owned(),
+        ],
+        &BTreeMap::from([
+            ("MINE".to_owned(), "1".to_owned()),
+            ("GITHUB_TOKEN".to_owned(), "explicit-secret".to_owned()),
+        ]),
+        Some(std::path::Path::new("/private/mcp-tmp")),
         Some("http://user:pw@proxy.test:3128"),
         None,
     )
@@ -897,10 +911,14 @@ fn tool_names_trust_hints_server_env_caps_and_secret_scrubbing() {
     assert!(
         env.contains_key("EXTRA")
             && env.contains_key("MINE")
+            && env.get("GITHUB_TOKEN").map(String::as_str) == Some("explicit-secret")
             && !env.contains_key("OPENAI_API_KEY")
+            && !env.contains_key("SSH_AUTH_SOCK")
+            && !env.contains_key("AWS_SECRET_ACCESS_KEY")
+            && !env.contains_key("SPANBAY_MASTER_KEY")
     );
+    assert_eq!(env["TMPDIR"], "/private/mcp-tmp");
     assert_eq!(env["HTTP_PROXY"], "http://proxy.test:3128");
-
     // Tool list caps and secret redaction in Debug/errors
     let items = [
         json!({"name": "fat", "description": "é".repeat(MAX_TOOL_DESCRIPTION_BYTES), "inputSchema": {"type": "object"}}),
@@ -1108,10 +1126,10 @@ async fn stdio_environment_cwd_redacted_log_ring_and_status_replay() {
     assert!(!names.iter().any(|name| name.starts_with("CARGO_")));
     assert!(names.contains(&"MCP_OWN") && names.contains(&"PATH"));
     let neutral = std::fs::canonicalize(seen["cwd"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        neutral,
-        std::fs::canonicalize(std::env::temp_dir().join("spanbay-mcp/srv_1")).unwrap()
-    );
+    let expected_dir = spanbay_base::platform::private_temp_root("spanbay-mcp")
+        .unwrap()
+        .join("srv_1");
+    assert_eq!(neutral, std::fs::canonicalize(expected_dir).unwrap());
 
     assert!(
         wait_until(|| manager
@@ -1220,6 +1238,7 @@ fn server_env_puts_the_login_path_over_the_inherited_one_and_an_explicit_path_wi
             parent.into_iter(),
             &[],
             &own,
+            None,
             None,
             Some(std::ffi::OsStr::new("/login/bin:/usr/bin")),
         );

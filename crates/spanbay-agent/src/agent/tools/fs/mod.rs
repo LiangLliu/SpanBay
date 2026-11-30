@@ -198,7 +198,9 @@ impl Env {
             )
         })?;
         let workspace = paths::canonical_workspace(dir)?;
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
         // The data root is denied per path by the guard; only `shell`, which may write the whole
         // folder, refuses a folder around it.
         paths::check_workspace(&workspace, home.as_deref(), None)?;
@@ -232,8 +234,11 @@ impl Env {
     fn inspection(&self, path: &Path, for_write: bool) -> CallInspection {
         let relative = self.relative(path);
         // A write under `.git/` is refused outright, in every mode and without a card.
-        let hard_block = (for_write && relative.split(['/', '\\']).any(|part| part == ".git"))
-            .then(|| "Blocked: the file tools never write under .git/.".to_owned());
+        let hard_block = (for_write
+            && relative
+                .split(['/', '\\'])
+                .any(|part| part.eq_ignore_ascii_case(".git")))
+        .then(|| "Blocked: the file tools never write under .git/.".to_owned());
         let always_ask = paths::approval_reason(&self.workspace, path, for_write);
         CallInspection {
             read_only: !for_write,
@@ -447,18 +452,19 @@ impl AgentTool for FsTool {
         let env = Env::from_context(ctx)?;
         // A path outside the Folder (or in a protected place) is refused in every mode, with no card.
         let candidates: Vec<(&str, bool)> = match self.kind {
-            Kind::Move => ["from", "to"]
-                .iter()
-                .map(|key| {
-                    (
-                        arguments.get(*key).and_then(Value::as_str).unwrap_or("."),
-                        true,
-                    )
-                })
-                .collect(),
+            Kind::Move => vec![
+                (
+                    arguments.get("from").and_then(Value::as_str).unwrap_or("."),
+                    false,
+                ),
+                (
+                    arguments.get("to").and_then(Value::as_str).unwrap_or("."),
+                    true,
+                ),
+            ],
             kind => vec![(
                 arguments.get("path").and_then(Value::as_str).unwrap_or("."),
-                matches!(kind, Kind::Write | Kind::Delete),
+                matches!(kind, Kind::Write),
             )],
         };
         for (candidate, for_write) in candidates {
@@ -507,7 +513,7 @@ impl AgentTool for FsTool {
                     return Err(AppError::validation(format!("'{rel}' is a directory")));
                 }
                 let existing = path.exists();
-                let diff = match ops::read_existing_text(&path, &rel) {
+                let diff = match ops::read_existing_text(&env, &path, &rel) {
                     Ok(old) => diff::unified_diff(&rel, Some(&old), &args.content, MAX_PREVIEW_BYTES),
                     Err(_) if existing => "(the existing file is binary or larger than 5 MiB; its content will be replaced)".to_owned(),
                     Err(_) => diff::unified_diff(&rel, None, &args.content, MAX_PREVIEW_BYTES),
@@ -518,7 +524,7 @@ impl AgentTool for FsTool {
                 let args: EditArgs = parse(arguments)?;
                 let path = env.resolve(&args.path, false)?;
                 let rel = env.relative(&path);
-                let old = ops::read_existing_text(&path, &rel)?;
+                let old = ops::read_existing_text(&env, &path, &rel)?;
                 let (edited, _) = ops::apply_edits(&old, &args)
                     .map_err(|message| AppError::validation(format!("{rel}: {message}")))?;
                 let diff = diff::unified_diff(&rel, Some(&old), &edited, MAX_PREVIEW_BYTES);
@@ -526,18 +532,18 @@ impl AgentTool for FsTool {
             }
             Kind::Delete => {
                 let args: DeleteArgs = parse(arguments)?;
-                let path = env.resolve(&args.path, true)?;
+                let path = env.resolve(&args.path, false)?;
                 let rel = env.relative(&path);
-                let diff = match ops::read_existing_text(&path, &rel) {
+                manage::check_deletable(&path, &rel)?;
+                let diff = match ops::read_existing_text(&env, &path, &rel) {
                     Ok(old) => diff::unified_diff(&rel, Some(&old), "", MAX_PREVIEW_BYTES),
                     Err(_) => format!("(deletes {rel})"),
                 };
-                manage::check_deletable(&path, &rel)?;
                 Ok(Self::inspect_change(&env, &path, diff, true))
             }
             Kind::Move => {
                 let args: MoveArgs = parse(arguments)?;
-                let from = env.resolve(&args.from, true)?;
+                let from = env.resolve(&args.from, false)?;
                 let to = env.resolve(&args.to, true)?;
                 let (from_rel, to_rel) = (env.relative(&from), env.relative(&to));
                 manage::check_movable(&from, &from_rel, &to, &to_rel)?;

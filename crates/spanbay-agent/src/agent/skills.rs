@@ -188,9 +188,10 @@ fn workspace_skill_roots(workspace: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The `SKILL.md` files of the skills in `workspace`'s own skill folders, as (path of the skill
-/// folder relative to the workspace, absolute `SKILL.md` path): what the folder trust digest
-/// covers (`instructions::trust_digest`). Blocking.
+/// All regular files (both `SKILL.md` and supporting files, skipping symlinks) inside the skills
+/// of `workspace`'s own skill folders, as `(workspace-relative '/' path, absolute path)`: what
+/// the folder trust digest covers (`instructions::trust_digest`). Capped at `MAX_IMPORT_FILES`
+/// files per skill. Blocking.
 #[must_use]
 pub fn workspace_skill_files(workspace: &Path) -> Vec<(String, PathBuf)> {
     let Ok(root) = fs::canonicalize(workspace) else {
@@ -198,14 +199,50 @@ pub fn workspace_skill_files(workspace: &Path) -> Vec<(String, PathBuf)> {
     };
     let roots = workspace_skill_roots(&root);
     let labels = vec![WORKSPACE_ORIGIN.to_owned(); roots.len()];
-    discover_skills(&roots, &labels)
-        .into_iter()
-        .filter_map(|skill| {
-            let dir = PathBuf::from(&skill.path);
-            let relative = dir.strip_prefix(&root).ok()?.to_string_lossy().into_owned();
-            Some((relative, dir.join(SKILL_FILE)))
-        })
-        .collect()
+    let mut out = Vec::new();
+    for skill in discover_skills(&roots, &labels) {
+        let Ok(skill_dir) = fs::canonicalize(&skill.path) else {
+            continue;
+        };
+        if !skill_dir.starts_with(&root) {
+            continue;
+        }
+        let mut stack = vec![skill_dir];
+        let mut count = 0usize;
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut children: Vec<_> = entries.flatten().collect();
+            children.sort_by_key(fs::DirEntry::file_name);
+            for entry in children {
+                if count >= MAX_IMPORT_FILES {
+                    break;
+                }
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                if meta.is_dir() {
+                    stack.push(path);
+                } else if meta.is_file()
+                    && let Ok(rel) = path.strip_prefix(&root)
+                {
+                    let relative = rel
+                        .components()
+                        .filter_map(|c| c.as_os_str().to_str())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    out.push((relative, path));
+                    count += 1;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Skills found in the configured folders (`ai.agent.skill_dirs`), the managed folder and, when

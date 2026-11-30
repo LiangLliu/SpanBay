@@ -197,8 +197,13 @@ pub(super) struct Analysis {
     pub stdin_fed: Vec<Vec<String>>,
     /// The simple commands of the outermost level, in order, with the separator after each.
     pub top: Vec<(Vec<String>, Sep)>,
+    /// Every command sequence at outer and nested (`sh -c`, `$(…)`, backticks) levels, for pipe
+    /// inspection (`curl … | sh` and user `|` blocklist patterns).
+    pub pipelines: Vec<Vec<(Vec<String>, Sep)>>,
     /// The line holds more than one command, a pipe, a redirection, a substitution or a subshell.
     pub compound: bool,
+    /// The parser saw syntax it cannot safely bound (unclosed quote or nesting past `MAX_DEPTH`).
+    pub unparseable: bool,
     /// The first command's program was written with a directory (`./git`, `/tmp/x/git`): its
     /// reduced name in `top` is then not the program an allow rule for that name approved.
     pub explicit_path: bool,
@@ -229,8 +234,10 @@ fn analyze_at(command: &str, depth: usize) -> Analysis {
     let Lexer {
         mut top,
         mut extra,
+        mut extra_pipelines,
         mut stdin_fed,
         mut compound,
+        mut unparseable,
         ..
     } = lexer;
     top.retain(|(argv, _)| !argv.is_empty());
@@ -239,13 +246,20 @@ fn analyze_at(command: &str, depth: usize) -> Analysis {
         .and_then(|(argv, _)| argv.first())
         .is_some_and(|word| word.contains('/'));
     for (argv, _) in &mut top {
-        if let Some(first) = argv.first_mut() {
+        if let Some(first) = argv.first_mut()
+            && !first.contains(['>', '<'])
+        {
             *first = file_name(first).to_owned();
         }
     }
     if top.len() > 1 {
         compound = true;
     }
+    let mut pipelines = Vec::new();
+    if !top.is_empty() {
+        pipelines.push(top.clone());
+    }
+    pipelines.append(&mut extra_pipelines);
     let mut elements = Vec::new();
     for (argv, _) in &top {
         elements.push(argv.clone());
@@ -256,16 +270,22 @@ fn analyze_at(command: &str, depth: usize) -> Analysis {
         if stripped != *argv && !stripped.is_empty() {
             elements.push(stripped.clone());
         }
-        if depth < MAX_DEPTH
-            && let Some(inner) = shell_payload(&stripped)
-        {
-            let inner = analyze_at(&inner, depth + 1);
-            if via_xargs {
-                // `xargs sh -c '…'` hands its targets to the script as `$@`, `$0` or `{}`.
-                stdin_fed.extend(inner.elements.iter().cloned());
+        if let Some(inner_cmd) = shell_payload(&stripped) {
+            if depth < MAX_DEPTH {
+                let inner = analyze_at(&inner_cmd, depth + 1);
+                if via_xargs {
+                    // `xargs sh -c '…'` hands its targets to the script as `$@`, `$0` or `{}`.
+                    stdin_fed.extend(inner.elements.iter().cloned());
+                }
+                elements.extend(inner.elements);
+                stdin_fed.extend(inner.stdin_fed);
+                pipelines.extend(inner.pipelines);
+                unparseable |= inner.unparseable;
+                compound |= inner.unparseable;
+            } else {
+                unparseable = true;
+                compound = true;
             }
-            elements.extend(inner.elements);
-            stdin_fed.extend(inner.stdin_fed);
         }
     }
     elements.append(&mut extra);
@@ -273,7 +293,9 @@ fn analyze_at(command: &str, depth: usize) -> Analysis {
         elements,
         stdin_fed,
         top,
+        pipelines,
         compound,
+        unparseable,
         explicit_path,
     }
 }
@@ -294,6 +316,13 @@ fn unwrap(argv: &[String]) -> (Vec<String>, bool) {
             rest = &rest[1..];
             continue;
         }
+        let trimmed_fd = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        if trimmed_fd.starts_with(['>', '<']) {
+            // Skip leading redirection (`>/dev/null sudo id` or `> /dev/null sudo id`).
+            let bare = trimmed_fd.trim_start_matches(['>', '<']).is_empty();
+            rest = &rest[if bare && rest.len() > 1 { 2 } else { 1 }..];
+            continue;
+        }
         let name = file_name(word);
         let Some(wrapper) = WRAPPERS.iter().find(|wrapper| wrapper.name == name) else {
             break;
@@ -312,7 +341,8 @@ fn unwrap(argv: &[String]) -> (Vec<String>, bool) {
     (stripped, via_xargs)
 }
 
-/// The command line `sh -c '<line>'` or `eval <line>` runs.
+/// The command line `sh -c '<line>'` (including clustered short options like `-ce` and `--`
+/// before the payload) or `eval <line>` runs.
 fn shell_payload(argv: &[String]) -> Option<String> {
     let first = argv.first()?.as_str();
     if first == "eval" {
@@ -321,11 +351,26 @@ fn shell_payload(argv: &[String]) -> Option<String> {
     if !SHELLS.contains(&first) {
         return None;
     }
-    let flag = argv
-        .iter()
-        .skip(1)
-        .position(|word| word.starts_with('-') && !word.starts_with("--") && word.ends_with('c'))?;
-    argv.get(flag + 2).cloned()
+    let mut has_c = false;
+    let mut i = 1;
+    while let Some(word) = argv.get(i) {
+        if word == "--" {
+            i += 1;
+            break;
+        }
+        if !(word.starts_with('-') || word.starts_with('+')) || word.len() == 1 {
+            break;
+        }
+        if word == "-o" || word == "+o" {
+            i += 2;
+            continue;
+        }
+        if !word.starts_with("--") && word.starts_with('-') && word[1..].contains('c') {
+            has_c = true;
+        }
+        i += 1;
+    }
+    has_c.then(|| argv.get(i).cloned()).flatten()
 }
 
 /// Which quoting state the lexer is in.
@@ -334,6 +379,8 @@ enum Quote {
     #[default]
     None,
     Single,
+    /// ANSI-C `$'...'`: backslash escapes the next character (so `\'` does not close it).
+    AnsiC,
     Double,
 }
 
@@ -344,8 +391,11 @@ struct Lexer {
     word: String,
     in_word: bool,
     compound: bool,
+    unparseable: bool,
     /// Commands found inside substitutions in double quotes.
     extra: Vec<Vec<String>>,
+    /// Pipelines found inside substitutions in double quotes.
+    extra_pipelines: Vec<Vec<(Vec<String>, Sep)>>,
     /// The `xargs`-run commands among them.
     stdin_fed: Vec<Vec<String>>,
 }
@@ -378,6 +428,14 @@ impl Lexer {
                         self.word.push(c);
                     }
                 }
+                Quote::AnsiC => match c {
+                    '\\' if i + 1 < chars.len() => {
+                        i += 1;
+                        self.word.push(chars[i]);
+                    }
+                    '\'' => quote = Quote::None,
+                    _ => self.word.push(c),
+                },
                 Quote::Double => match c {
                     '"' => quote = Quote::None,
                     '\\' if i + 1 < chars.len() => {
@@ -385,18 +443,35 @@ impl Lexer {
                         self.word.push(chars[i]);
                     }
                     '`' => {
-                        let (inner, next) = until(&chars, i + 1, '`');
+                        let (inner, next, closed) = until_backtick(&chars, i + 1);
+                        if !closed {
+                            self.unparseable = true;
+                        }
                         self.substitution(&inner, depth);
                         i = next;
                     }
                     '$' if chars.get(i + 1) == Some(&'(') => {
-                        let (inner, next) = until_paren(&chars, i + 2);
+                        let (inner, next, closed) = until_paren(&chars, i + 2);
+                        if !closed {
+                            self.unparseable = true;
+                        }
                         self.substitution(&inner, depth);
                         i = next;
                     }
                     _ => self.word.push(c),
                 },
                 Quote::None => match c {
+                    '#' if !self.in_word => {
+                        // Unquoted comment runs to the newline; leave `\n` to end the command.
+                        while chars.get(i + 1).is_some_and(|&next| next != '\n') {
+                            i += 1;
+                        }
+                    }
+                    '$' if chars.get(i + 1) == Some(&'\'') => {
+                        quote = Quote::AnsiC;
+                        self.in_word = true;
+                        i += 1;
+                    }
                     '\'' => {
                         quote = Quote::Single;
                         self.in_word = true;
@@ -420,6 +495,18 @@ impl Lexer {
                         };
                         self.end_command(sep);
                     }
+                    '&' if chars.get(i + 1) == Some(&'>') => {
+                        self.compound = true;
+                        self.word.push('&');
+                        self.word.push('>');
+                        self.in_word = true;
+                        i += 1;
+                    }
+                    '&' if self.word.ends_with(['>', '<']) => {
+                        self.compound = true;
+                        self.word.push('&');
+                        self.in_word = true;
+                    }
                     '&' | ';' | '\n' => self.end_command(Sep::Other),
                     // Subshells and substitutions: what is inside is a command of its own.
                     '(' | ')' | '`' => self.end_command(Sep::Other),
@@ -440,6 +527,10 @@ impl Lexer {
             }
             i += 1;
         }
+        if quote != Quote::None {
+            self.unparseable = true;
+            self.compound = true;
+        }
         self.flush_word();
         if !self.current.is_empty() {
             self.top
@@ -453,38 +544,90 @@ impl Lexer {
         if depth < MAX_DEPTH {
             let inner = analyze_at(inner, depth + 1);
             self.extra.extend(inner.elements);
+            self.extra_pipelines.extend(inner.pipelines);
             self.stdin_fed.extend(inner.stdin_fed);
+            self.unparseable |= inner.unparseable;
+        } else {
+            self.unparseable = true;
         }
     }
 }
 
-/// The text from `start` up to the next `stop` and the index of `stop` (or the end).
-fn until(chars: &[char], start: usize, stop: char) -> (String, usize) {
-    let end = chars[start.min(chars.len())..]
-        .iter()
-        .position(|c| *c == stop)
-        .map_or(chars.len(), |offset| start + offset);
-    (chars[start.min(end)..end].iter().collect(), end)
+/// The text from `start` up to the next unescaped backtick, its index, and whether it closed.
+fn until_backtick(chars: &[char], start: usize) -> (String, usize, bool) {
+    let mut out = String::new();
+    let mut i = start;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' if i + 1 < chars.len() => {
+                out.push(chars[i]);
+                i += 1;
+                out.push(chars[i]);
+            }
+            '`' => return (out, i, true),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    (out, chars.len(), false)
 }
 
-/// The text from `start` to the `)` that closes an already opened `(`, and the index of that `)`.
-fn until_paren(chars: &[char], start: usize) -> (String, usize) {
+/// Quote- and comment-aware scan from `start` to the `)` that closes an already opened `(`,
+/// returning the inner text, the index of `)`, and whether it closed.
+fn until_paren(chars: &[char], start: usize) -> (String, usize, bool) {
     let mut depth = 1_usize;
-    for (offset, c) in chars.iter().enumerate().skip(start) {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return (chars[start..offset].iter().collect(), offset);
+    let mut quote = Quote::None;
+    let mut i = start;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Quote::Single => {
+                if c == '\'' {
+                    quote = Quote::None;
                 }
             }
-            _ => {}
+            Quote::AnsiC => match c {
+                '\\' if i + 1 < chars.len() => i += 1,
+                '\'' => quote = Quote::None,
+                _ => {}
+            },
+            Quote::Double => match c {
+                '\\' if i + 1 < chars.len() => i += 1,
+                '"' => quote = Quote::None,
+                _ => {}
+            },
+            Quote::None => match c {
+                '#' if i == start
+                    || chars[i - 1].is_whitespace()
+                    || matches!(chars[i - 1], ';' | '&' | '|' | '(') =>
+                {
+                    while chars.get(i + 1).is_some_and(|&next| next != '\n') {
+                        i += 1;
+                    }
+                }
+                '$' if chars.get(i + 1) == Some(&'\'') => {
+                    quote = Quote::AnsiC;
+                    i += 1;
+                }
+                '\'' => quote = Quote::Single,
+                '"' => quote = Quote::Double,
+                '\\' if i + 1 < chars.len() => i += 1,
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (chars[start..i].iter().collect(), i, true);
+                    }
+                }
+                _ => {}
+            },
         }
+        i += 1;
     }
     (
         chars[start.min(chars.len())..].iter().collect(),
         chars.len(),
+        false,
     )
 }
 
@@ -534,12 +677,14 @@ pub(super) fn blocked_pattern<'a>(patterns: &'a [String], command: &str) -> Opti
                     .iter()
                     .any(|argv| prefix_matches(single, argv));
             }
-            analysis.top.windows(parts.len()).any(|window| {
-                window.iter().zip(&parts).all(|((argv, _), part)| {
-                    prefix_matches(part, argv) || prefix_matches(part, &strip_wrappers(argv))
-                }) && window[..window.len() - 1]
-                    .iter()
-                    .all(|(_, sep)| *sep == Sep::Pipe)
+            analysis.pipelines.iter().any(|pipe| {
+                pipe.windows(parts.len()).any(|window| {
+                    window.iter().zip(&parts).all(|((argv, _), part)| {
+                        prefix_matches(part, argv) || prefix_matches(part, &strip_wrappers(argv))
+                    }) && window[..window.len() - 1]
+                        .iter()
+                        .all(|(_, sep)| *sep == Sep::Pipe)
+                })
             })
         })
 }

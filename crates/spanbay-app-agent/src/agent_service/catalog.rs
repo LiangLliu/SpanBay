@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::model::{AgentSkill, AgentToolInfo};
 use crate::agent::permissions::{
-    PermissionRule, SafetyContext, blocked_by_safety_rules, glob_match,
+    NO_TOOL_ALLOW, PermissionRule, SafetyContext, blocked_by_safety_rules, glob_match,
 };
 use crate::agent::tools::ToolClass;
 use crate::agent::tools::shell_meta::SHELL;
@@ -23,10 +23,6 @@ use super::config::{agent_skill_list_impl, agent_tool_list_impl};
 use super::policies::agent_permission_rule_list_impl;
 use super::tools::builtin_specs;
 use crate::app::AppState;
-
-/// Tools whose standing "Allow" is never offered: they act outside the folder or on the user's
-/// own requests, so each call is approved on its own.
-const NEVER_ALLOWED: [&str; 4] = ["shell", "send_request", "create_request", "run_probe"];
 
 /// The `source` of a built-in tool in [`AgentToolInfo`].
 const BUILTIN: &str = "builtin";
@@ -75,6 +71,9 @@ pub struct PermissionRuleView {
     pub folder_exists: bool,
     /// Why the rule can never fire, if so.
     pub inactive: Option<RuleInactive>,
+    /// Title of the owning chat for chat-scoped rules, when the chat still exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_title: Option<String>,
 }
 
 /// The class of one listed tool: a built-in's declared class, or the class the MCP adapter
@@ -93,7 +92,7 @@ fn class_of(info: &AgentToolInfo, builtin: &HashMap<String, ToolClass>) -> ToolC
 /// Whether a standing "Allow" may be offered. `read_only` of an MCP tool is already the effective
 /// one: only a trusted server's hint counts.
 fn allow_offered(info: &AgentToolInfo, class: ToolClass) -> bool {
-    !NEVER_ALLOWED.contains(&info.name.as_str())
+    !NO_TOOL_ALLOW.contains(&info.name.as_str())
         && class != ToolClass::Internal
         && (info.source == BUILTIN || info.read_only)
 }
@@ -193,8 +192,50 @@ fn inactive_reason(rule: &PermissionRule, blocked: &[String]) -> Option<RuleInac
         .then_some(RuleInactive::SafetyRule)
 }
 
-/// The saved rules that can apply to a chat, with `folder_exists` and `inactive`. Without
-/// `session_id` only the global rules (those of no chat) are listed.
+/// Enriches `rules` with `folder_exists`, `inactive`, and (for chat-scoped rules) `session_title`.
+fn build_rule_views(state: &AppState, rules: Vec<PermissionRule>) -> Vec<PermissionRuleView> {
+    let blocked = state.settings().ai.agent.blocked_commands.clone();
+    let mut titles: HashMap<String, Option<String>> = HashMap::new();
+    {
+        let store = state.store();
+        for rule in &rules {
+            if let Some(sid) = rule.session_id.as_deref()
+                && !titles.contains_key(sid)
+            {
+                let title = store
+                    .get_agent_session(sid)
+                    .ok()
+                    .flatten()
+                    .filter(|s| s.deleted_at_ms.is_none() && !s.title.trim().is_empty())
+                    .map(|s| s.title);
+                titles.insert(sid.to_owned(), title);
+            }
+        }
+    }
+    rules
+        .into_iter()
+        .map(|rule| {
+            let session_title = rule
+                .session_id
+                .as_deref()
+                .and_then(|sid| titles.get(sid))
+                .cloned()
+                .flatten();
+            PermissionRuleView {
+                folder_exists: rule
+                    .workspace_dir
+                    .as_deref()
+                    .is_none_or(|dir| Path::new(dir).is_dir()),
+                inactive: inactive_reason(&rule, &blocked),
+                session_title,
+                rule,
+            }
+        })
+        .collect()
+}
+
+/// The saved rules that can apply to a chat, with `folder_exists`, `inactive`, and `session_title`.
+/// Without `session_id` only the global/folder rules (those of no chat) are listed.
 ///
 /// # Errors
 /// As [`agent_permission_rule_list_impl`].
@@ -203,20 +244,24 @@ pub fn agent_permission_rule_views_impl(
     session_id: Option<&str>,
     workspace_dir: Option<&str>,
 ) -> Result<Vec<PermissionRuleView>, AppError> {
-    let blocked = state.settings().ai.agent.blocked_commands.clone();
-    Ok(
-        agent_permission_rule_list_impl(state, session_id, workspace_dir)?
-            .into_iter()
-            .map(|rule| PermissionRuleView {
-                folder_exists: rule
-                    .workspace_dir
-                    .as_deref()
-                    .is_none_or(|dir| Path::new(dir).is_dir()),
-                inactive: inactive_reason(&rule, &blocked),
-                rule,
-            })
-            .collect(),
-    )
+    let rules = agent_permission_rule_list_impl(state, session_id, workspace_dir)?;
+    Ok(build_rule_views(state, rules))
+}
+
+/// Every saved permission rule across all folders and all chats (oldest first), with
+/// `folder_exists`, `inactive`, and `session_title` (for chat-scoped rules): what Settings ›
+/// Agent › Permissions displays so chat-scoped rules are inspectable and deletable.
+///
+/// # Errors
+/// A storage failure.
+pub fn agent_permission_rule_views_all_impl(
+    state: &AppState,
+) -> Result<Vec<PermissionRuleView>, AppError> {
+    let rules = state
+        .store()
+        .list_all_permission_rules()
+        .map_err(crate::app::command_error)?;
+    Ok(build_rule_views(state, rules))
 }
 
 #[cfg(test)]
@@ -258,7 +303,7 @@ mod tests {
         let offered = |info: &AgentToolInfo| allow_offered(info, class_of(info, &builtin));
         assert!(offered(&tool("read_file", BUILTIN, true)));
         assert!(offered(&tool("write_file", BUILTIN, false)));
-        for name in NEVER_ALLOWED {
+        for name in NO_TOOL_ALLOW {
             assert!(!offered(&tool(name, BUILTIN, false)), "{name}");
         }
         assert!(!offered(&tool("todo_write", BUILTIN, false)), "internal");
@@ -340,6 +385,17 @@ mod tests {
 
         let with_chat = agent_permission_rule_views_impl(&state, Some(&session.id), None).unwrap();
         assert_eq!(with_chat.len(), 4);
+
+        let all = agent_permission_rule_views_all_impl(&state).unwrap();
+        assert_eq!(all.len(), 4);
+        let chat_view = all
+            .iter()
+            .find(|view| view.rule.session_id.as_deref() == Some(session.id.as_str()))
+            .unwrap();
+        assert_eq!(
+            chat_view.session_title.as_deref(),
+            Some(session.title.as_str())
+        );
     }
 
     #[test]

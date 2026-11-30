@@ -1,19 +1,103 @@
-//! Settings patch, numeric commit, fallback/role, and search actions for `AgentSettingsView`.
+//! Settings patch, numeric commit, fallback/role, and personalization actions for
+//! `AgentSettingsView`.
 
 use gpui_kit::{Context, PathPromptOptions, SharedString, Window};
 use spanbay_desktop::core::agent::model::SubagentRole;
 use spanbay_desktop::core::app::{
-    SettingsSecret, ai_search_test_impl, settings_get_impl, settings_reset_section_impl,
-    settings_secret_set_impl, settings_update_impl,
+    AppState, settings_get_impl, settings_reset_section_impl, settings_update_impl,
 };
-use spanbay_desktop::core::model::settings::{SearchBackend, SettingsSection as CoreSection};
+use spanbay_desktop::core::error::AppError;
+use spanbay_desktop::core::model::settings::{Settings, SettingsSection as CoreSection};
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::bridge::runtime;
 use crate::ui::Tone;
 
 use super::AgentSettingsView;
 
 impl AgentSettingsView {
+    /// Serializes `CoreSection::Ai` writes on Tokio's pool so rapid sequential edits never
+    /// overwrite each other out of order.
+    pub(super) fn enqueue_ai_update<Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        on_done: Done,
+    ) where
+        Work: FnOnce(&AppState) -> Result<Settings, AppError> + Send + 'static,
+        Done: FnOnce(&mut Self, Result<Settings, AppError>, bool, &mut Context<Self>) + 'static,
+    {
+        self.patch_seq = self.patch_seq.wrapping_add(1);
+        let seq = self.patch_seq;
+        let prev = self.patch_queue_task.take();
+        let rt = runtime(cx);
+        let task = cx.spawn(async move |weak, cx| {
+            if let Some(prev) = prev {
+                prev.await;
+            }
+            if let Ok(res) = rt.run_state(work).await {
+                let _ = weak.update(cx, |this, cx| {
+                    let is_latest = this.patch_seq == seq;
+                    if is_latest {
+                        this.patch_queue_task = None;
+                    }
+                    on_done(this, res, is_latest, cx);
+                });
+            } else {
+                let _ = weak.update(cx, |this, _| {
+                    if this.patch_seq == seq {
+                        this.patch_queue_task = None;
+                    }
+                });
+            }
+        });
+        self.patch_queue_task = Some(task);
+    }
+
+    /// Performs a serialized read-modify-write against the latest stored `Settings`.
+    pub(super) fn mutate_ai_from_store<Build, OnOk>(
+        &mut self,
+        field_key: Option<&'static str>,
+        build_patch: Build,
+        on_ok: OnOk,
+        cx: &mut Context<Self>,
+    ) where
+        Build: FnOnce(&Settings) -> Result<Option<serde_json::Value>, AppError> + Send + 'static,
+        OnOk: FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+    {
+        self.enqueue_ai_update(
+            cx,
+            move |state| {
+                let current = settings_get_impl(state);
+                let Some(patch) = build_patch(&current)? else {
+                    return Ok(current);
+                };
+                settings_update_impl(state, CoreSection::Ai, &patch)
+            },
+            move |this, res, is_latest, cx| match res {
+                Ok(next) => {
+                    if let Some(k) = field_key {
+                        this.field_errors.remove(k);
+                    }
+                    this.settings = next;
+                    on_ok(this, is_latest, cx);
+                    if is_latest {
+                        this.reload_all(cx);
+                    } else {
+                        cx.notify();
+                    }
+                }
+                Err(err) => {
+                    if let Some(k) = field_key {
+                        this.field_errors.insert(k, err.message().to_owned());
+                    } else {
+                        this.flash = Some((Tone::Danger, err.message().to_owned()));
+                    }
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     /// Patches the `ai` settings section on Tokio's blocking pool and reloads derived views.
     pub(super) fn patch_ai(
         &mut self,
@@ -21,26 +105,28 @@ impl AgentSettingsView {
         flash_ok: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let task = spawn_blocking_into(
-            cx,
-            move |state| settings_update_impl(state, CoreSection::Ai, &patch),
-            move |this, res, cx| match res {
-                Ok(_) => {
-                    this.settings = settings_get_impl(runtime(cx).state());
-                    if let Some(msg) = flash_ok {
-                        this.flash = Some((Tone::Success, msg));
-                    } else {
-                        this.flash = None;
-                    }
-                    this.reload_all(cx);
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
+        self.patch_ai_for_field(None, patch, flash_ok, cx);
+    }
+
+    pub(super) fn patch_ai_for_field(
+        &mut self,
+        field_key: Option<&'static str>,
+        patch: serde_json::Value,
+        flash_ok: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mutate_ai_from_store(
+            field_key,
+            move |_| Ok(Some(patch)),
+            move |this, is_latest, _| {
+                if let Some(msg) = flash_ok {
+                    this.flash = Some((Tone::Success, msg));
+                } else if is_latest {
+                    this.flash = None;
                 }
             },
+            cx,
         );
-        self._tasks.push(task);
     }
 
     /// Resets specific dotted keys under `ai` back to factory defaults and syncs inputs.
@@ -52,12 +138,13 @@ impl AgentSettingsView {
     ) {
         let key_vec: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
         let win_handle = window.window_handle();
-        let task = spawn_blocking_into(
+        self.enqueue_ai_update(
             cx,
             move |state| settings_reset_section_impl(state, CoreSection::Ai, Some(key_vec)),
-            move |this, res, cx| match res {
-                Ok(_) => {
-                    this.settings = settings_get_impl(runtime(cx).state());
+            move |this, res, is_latest, cx| match res {
+                Ok(next) => {
+                    this.settings = next;
+                    this.field_errors.clear();
                     this.flash = Some((
                         Tone::Success,
                         crate::ui::tr(cx)
@@ -68,7 +155,11 @@ impl AgentSettingsView {
                     let _ = win_handle.update(cx, |_, window, cx| {
                         this.sync_inputs_from_settings(window, cx);
                     });
-                    this.reload_all(cx);
+                    if is_latest {
+                        this.reload_all(cx);
+                    } else {
+                        cx.notify();
+                    }
                 }
                 Err(err) => {
                     this.flash = Some((Tone::Danger, err.message().to_owned()));
@@ -76,7 +167,6 @@ impl AgentSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn commit_compact_pct(&mut self, cx: &mut Context<Self>) {
@@ -161,26 +251,32 @@ impl AgentSettingsView {
     ) {
         let raw = input.read(cx).value().trim().to_owned();
         let Ok(val) = raw.parse::<u64>() else {
-            self.flash = Some((
-                Tone::Danger,
+            self.field_errors.insert(
+                key,
                 crate::ui::tr(cx)
                     .settings()
                     .actions_enter_a_whole_number_between(min, max),
-            ));
+            );
             cx.notify();
             return;
         };
         if val < min || val > max {
-            self.flash = Some((
-                Tone::Danger,
+            self.field_errors.insert(
+                key,
                 crate::ui::tr(cx)
                     .settings()
                     .actions_value_must_be_between_and(min, max),
-            ));
+            );
             cx.notify();
             return;
         }
-        self.patch_ai(serde_json::json!({ "agent": { key: val } }), None, cx);
+        self.field_errors.remove(key);
+        self.patch_ai_for_field(
+            Some(key),
+            serde_json::json!({ "agent": { key: val } }),
+            None,
+            cx,
+        );
     }
 
     pub(super) fn commit_cost_usd(&mut self, cx: &mut Context<Self>) {
@@ -199,21 +295,33 @@ impl AgentSettingsView {
     ) {
         let raw = input.read(cx).value().trim().to_owned();
         if raw.is_empty() {
-            self.patch_ai(serde_json::json!({ "agent": { key: null } }), None, cx);
+            self.field_errors.remove("cost_cap");
+            self.patch_ai_for_field(
+                Some("cost_cap"),
+                serde_json::json!({ "agent": { key: null } }),
+                None,
+                cx,
+            );
             return;
         }
         match raw.parse::<f64>() {
             Ok(v) if v.is_finite() && v > 0.0 => {
-                self.patch_ai(serde_json::json!({ "agent": { key: v } }), None, cx);
+                self.field_errors.remove("cost_cap");
+                self.patch_ai_for_field(
+                    Some("cost_cap"),
+                    serde_json::json!({ "agent": { key: v } }),
+                    None,
+                    cx,
+                );
             }
             _ => {
-                self.flash = Some((
-                    Tone::Danger,
+                self.field_errors.insert(
+                    "cost_cap",
                     crate::ui::tr(cx)
                         .settings()
                         .actions_cost_cap_must_be_above()
                         .to_owned(),
-                ));
+                );
                 cx.notify();
             }
         }
@@ -222,7 +330,9 @@ impl AgentSettingsView {
     pub(super) fn commit_max_tokens(&mut self, cx: &mut Context<Self>) {
         let raw = self.max_tokens_input.read(cx).value().trim().to_owned();
         if raw.is_empty() {
-            self.patch_ai(
+            self.field_errors.remove("max_run_tokens");
+            self.patch_ai_for_field(
+                Some("max_run_tokens"),
                 serde_json::json!({ "agent": { "max_run_tokens": null } }),
                 None,
                 cx,
@@ -231,20 +341,22 @@ impl AgentSettingsView {
         }
         match raw.parse::<u64>() {
             Ok(v) if (1_000..=1_000_000_000).contains(&v) => {
-                self.patch_ai(
+                self.field_errors.remove("max_run_tokens");
+                self.patch_ai_for_field(
+                    Some("max_run_tokens"),
                     serde_json::json!({ "agent": { "max_run_tokens": v } }),
                     None,
                     cx,
                 );
             }
             _ => {
-                self.flash = Some((
-                    Tone::Danger,
+                self.field_errors.insert(
+                    "max_run_tokens",
                     crate::ui::tr(cx)
                         .settings()
                         .actions_token_limit_must_be_1()
                         .to_owned(),
-                ));
+                );
                 cx.notify();
             }
         }
@@ -263,6 +375,7 @@ impl AgentSettingsView {
             multiple: false,
             prompt: Some(prompt),
         });
+        let id = self.alloc_task_id();
         let task = cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(dir) = paths.into_iter().next()
@@ -276,8 +389,11 @@ impl AgentSettingsView {
                     );
                 });
             }
+            let _ = weak.update(cx, |this, _| {
+                this.pending_tasks.remove(&id);
+            });
         });
-        self._tasks.push(task);
+        self.pending_tasks.insert(id, task);
     }
 
     pub(super) fn add_fallback(
@@ -286,19 +402,48 @@ impl AgentSettingsView {
         id_ref: String,
         cx: &mut Context<Self>,
     ) {
-        let mut list = match site {
-            "fast" => self.settings.ai.agent.fallbacks.fast.clone(),
-            "deep" => self.settings.ai.agent.fallbacks.deep.clone(),
-            "vision" => self.settings.ai.agent.fallbacks.vision.clone(),
-            _ => self.settings.ai.agent.fallbacks.main.clone(),
+        let cur = match site {
+            "fast" => &self.settings.ai.agent.fallbacks.fast,
+            "deep" => &self.settings.ai.agent.fallbacks.deep,
+            "vision" => &self.settings.ai.agent.fallbacks.vision,
+            _ => &self.settings.ai.agent.fallbacks.main,
         };
-        if list.len() >= 5 || list.contains(&id_ref) {
+        let limit_msg = crate::ui::tr(cx)
+            .settings()
+            .actions_err_fallback_limit()
+            .to_owned();
+        if cur.len() >= 5 {
+            self.flash = Some((Tone::Warning, limit_msg));
+            cx.notify();
             return;
         }
-        list.push(id_ref);
-        self.patch_ai(
-            serde_json::json!({ "agent": { "fallbacks": { site: list } } }),
+        if cur.contains(&id_ref) {
+            self.flash = Some((
+                Tone::Warning,
+                crate::ui::tr(cx)
+                    .settings()
+                    .actions_err_fallback_exists()
+                    .to_owned(),
+            ));
+            cx.notify();
+            return;
+        }
+        self.mutate_ai_from_store(
             None,
+            move |current| {
+                let mut list = fallback_site_vec(&current.ai.agent.fallbacks, site);
+                if list.contains(&id_ref) {
+                    return Ok(None);
+                }
+                if list.len() >= 5 {
+                    return Err(AppError::validation(limit_msg));
+                }
+                list.push(id_ref);
+                Ok(Some(
+                    serde_json::json!({ "agent": { "fallbacks": { site: list } } }),
+                ))
+            },
+            |_, _, _| {},
             cx,
         );
     }
@@ -306,23 +451,24 @@ impl AgentSettingsView {
     pub(super) fn remove_fallback(
         &mut self,
         site: &'static str,
-        index: usize,
+        id_ref: String,
         cx: &mut Context<Self>,
     ) {
-        let mut list = match site {
-            "fast" => self.settings.ai.agent.fallbacks.fast.clone(),
-            "deep" => self.settings.ai.agent.fallbacks.deep.clone(),
-            "vision" => self.settings.ai.agent.fallbacks.vision.clone(),
-            _ => self.settings.ai.agent.fallbacks.main.clone(),
-        };
-        if index < list.len() {
-            list.remove(index);
-            self.patch_ai(
-                serde_json::json!({ "agent": { "fallbacks": { site: list } } }),
-                None,
-                cx,
-            );
-        }
+        self.mutate_ai_from_store(
+            None,
+            move |current| {
+                let mut list = fallback_site_vec(&current.ai.agent.fallbacks, site);
+                let Some(pos) = list.iter().position(|r| r == &id_ref) else {
+                    return Ok(None);
+                };
+                list.remove(pos);
+                Ok(Some(
+                    serde_json::json!({ "agent": { "fallbacks": { site: list } } }),
+                ))
+            },
+            |_, _, _| {},
+            cx,
+        );
     }
 
     pub(super) fn set_role_model(
@@ -376,25 +522,28 @@ impl AgentSettingsView {
         let text = self.instructions_input.read(cx).value().to_string();
         let trimmed_chars = text.trim().chars().count();
         if trimmed_chars > 4000 {
-            self.flash = Some((
-                Tone::Danger,
+            self.field_errors.insert(
+                "global_instructions",
                 crate::ui::tr(cx)
                     .settings()
                     .actions_at_most_4_000_characters(trimmed_chars),
-            ));
+            );
             cx.notify();
             return;
         }
+        self.field_errors.remove("global_instructions");
         let synced = text.clone();
         let patch = serde_json::json!({ "agent": { "global_instructions": text } });
-        let task = spawn_blocking_into(
+        self.enqueue_ai_update(
             cx,
             move |state| settings_update_impl(state, CoreSection::Ai, &patch),
-            move |this, res, cx| match res {
-                Ok(_) => {
-                    this.settings = settings_get_impl(runtime(cx).state());
+            move |this, res, _is_latest, cx| match res {
+                Ok(next) => {
+                    this.field_errors.remove("global_instructions");
+                    this.settings = next;
+                    this.instructions_dirty =
+                        this.instructions_input.read(cx).value().as_str() != synced.as_str();
                     this.instructions_synced_text = synced;
-                    this.instructions_dirty = false;
                     this.flash = Some((
                         Tone::Success,
                         crate::ui::tr(cx)
@@ -405,12 +554,12 @@ impl AgentSettingsView {
                     cx.notify();
                 }
                 Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
+                    this.field_errors
+                        .insert("global_instructions", err.message().to_owned());
                     cx.notify();
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn clear_global_instructions(
@@ -422,84 +571,16 @@ impl AgentSettingsView {
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.save_global_instructions(cx);
     }
+}
 
-    pub(super) fn commit_searxng_url(&mut self, cx: &mut Context<Self>) {
-        let url = self.searxng_url_input.read(cx).value().trim().to_owned();
-        self.patch_ai(
-            serde_json::json!({ "search": { "searxng_base_url": url } }),
-            None,
-            cx,
-        );
-    }
-
-    pub(super) fn save_search_secret(
-        &mut self,
-        secret: SettingsSecret,
-        clear: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let val = if clear {
-            String::new()
-        } else {
-            let ent = match secret {
-                SettingsSecret::SearchTavily => &self.tavily_key_input,
-                SettingsSecret::SearchBrave => &self.brave_key_input,
-            };
-            let typed = ent.read(cx).value().trim().to_owned();
-            if typed.is_empty() {
-                return;
-            }
-            ent.update(cx, |s, cx| s.set_value("", window, cx));
-            typed
-        };
-        let task = spawn_blocking_into(
-            cx,
-            move |state| settings_secret_set_impl(state, secret, &val),
-            move |this, res, cx| match res {
-                Ok(_) => {
-                    this.flash = Some((
-                        Tone::Success,
-                        if clear {
-                            crate::ui::tr(cx).settings().actions_search_key_removed()
-                        } else {
-                            crate::ui::tr(cx)
-                                .settings()
-                                .actions_search_key_saved_locally()
-                        }
-                        .to_owned(),
-                    ));
-                    this.reload_all(cx);
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn test_search_backend(&mut self, cx: &mut Context<Self>) {
-        if self.search_testing {
-            return;
-        }
-        let backend: SearchBackend = self.settings.ai.search.backend;
-        self.search_testing = true;
-        self.search_test_result = None;
-        cx.notify();
-        let task = spawn_async_into(
-            cx,
-            move |state| async move { ai_search_test_impl(&state, backend).await },
-            |this, res, cx| {
-                this.search_testing = false;
-                match res {
-                    Ok(dto) => this.search_test_result = Some(dto),
-                    Err(err) => this.flash = Some((Tone::Danger, err.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
+fn fallback_site_vec(
+    fb: &spanbay_desktop::core::model::settings::AgentFallbacks,
+    site: &str,
+) -> Vec<String> {
+    match site {
+        "fast" => fb.fast.clone(),
+        "deep" => fb.deep.clone(),
+        "vision" => fb.vision.clone(),
+        _ => fb.main.clone(),
     }
 }

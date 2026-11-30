@@ -51,8 +51,8 @@ pub fn blobs_lock() -> MutexGuard<'static, ()> {
 
 const MIB: u64 = 1024 * 1024;
 
-/// Longest edge, in pixels, of an image core accepts (read from its header): the 2,048 px the
-/// webview downscales to, plus 10 % tolerance.
+/// Longest edge, in pixels, of an image core accepts (read from its header): 2,048 px plus 10%
+/// tolerance.
 pub const MAX_IMAGE_EDGE_PX: u32 = 2250;
 
 /// What [`AttachmentStore::ingest`] stored.

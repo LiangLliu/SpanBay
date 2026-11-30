@@ -203,8 +203,8 @@ fn render_ai_messages_tab(
             .child(
                 div()
                     .flex_1()
-                    .h(px(62.0))
-                    .child(multiline_input(&view.ai_msg_new_input)),
+                    .min_w_0()
+                    .child(multiline_input(&view.ai_msg_new_input).h(px(62.0))),
             )
             .child(
                 btn_secondary(

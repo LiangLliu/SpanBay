@@ -66,8 +66,8 @@ pub use i18n::{Tr, active_language, apply_language, tr};
 pub use icons::{UiIcon, app_icon, icon, icon_xs};
 pub use layout::{
     doc_tab, master_pane, meta_pill, number_field, pane_footer, pane_header, section_header,
-    setting_row, settings_section, settings_section_flush, settings_section_padded,
-    settings_sub_well, subtab_strip, toolbar_strip,
+    setting_row, setting_row_with_error, settings_section, settings_section_flush,
+    settings_section_padded, settings_sub_well, subtab_strip, toolbar_strip,
 };
 pub use menus::{menu_divider, menu_item, menu_option, method_pill, popover_header};
 pub use pagination::{
@@ -100,9 +100,9 @@ pub use theme::{
 };
 pub use widgets::{
     StatusShape, checkbox, code_lines_preview, collapsible_box, diff_lines_preview,
-    exit_code_badge, filter_chip, image_actual, image_fit, image_thumb, kv_chip, labeled_divider,
-    pill_btn, popover, popover_full_trigger, popover_trigger_btn, progress_bar, round_icon_btn,
-    search_input, select_pill, select_pill_with_dot, slider, spinner_xs, status_indicator,
-    tab_bar_segmented, tab_bar_underline, tab_item, text_tooltip, titlebar_icon_btn,
-    titlebar_pill_btn, top_accent_card, wrap_root,
+    disclosure_row_btn, exit_code_badge, filter_chip, image_actual, image_fit, image_thumb,
+    kv_chip, labeled_divider, pill_btn, popover, popover_full_trigger, popover_trigger_btn,
+    progress_bar, round_icon_btn, search_input, select_pill, select_pill_with_dot, slider,
+    spinner_xs, status_indicator, tab_bar_segmented, tab_bar_underline, tab_item, text_tooltip,
+    titlebar_icon_btn, titlebar_pill_btn, top_accent_card, warn_pill_btn, wrap_root,
 };

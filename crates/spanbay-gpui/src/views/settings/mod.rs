@@ -427,14 +427,34 @@ impl Render for SettingsView {
                     .child(page_lbl),
             );
 
+        let page_body = dispatch::render_page_body(self, window, cx);
+        let (agent_err, agent_unsaved) = if self.active.group() == SettingsGroup::Agent
+            && let Some(ag) = &self.agent_view
+        {
+            let view = ag.read(cx);
+            (view.has_error(cx), view.has_unsaved())
+        } else {
+            (false, false)
+        };
+
         let status_pill = (self.active != SettingsSection::About).then(|| {
-            let (bg, border, fg, icon_el, text) = if self.last_save_error {
+            let (bg, border, fg, icon_el, text) = if self.last_save_error || agent_err {
                 (
                     to_hsla(p.bad_soft),
                     to_hsla(p.bad_line.composite_over(p.bad_soft)),
                     to_hsla(p.bad),
                     status_indicator(StatusShape::Bad, cx),
                     crate::ui::tr(cx).settings().settings_save_error(),
+                )
+            } else if agent_unsaved {
+                (
+                    to_hsla(p.warn_soft),
+                    to_hsla(p.warn_line.composite_over(p.warn_soft)),
+                    to_hsla(p.warn),
+                    status_indicator(StatusShape::Warn, cx),
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_personalization_unsaved_changes(),
                 )
             } else {
                 (
@@ -459,9 +479,6 @@ impl Render for SettingsView {
                 .child(icon_el)
                 .child(text)
         });
-
-        let page_body = dispatch::render_page_body(self, window, cx);
-
         let flash_banner = self.flash.clone().map(|(tone, msg)| {
             h_row()
                 .w_full()

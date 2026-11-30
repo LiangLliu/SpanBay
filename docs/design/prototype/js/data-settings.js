@@ -6,7 +6,7 @@ window.PD = window.PD || {};
   const seg = (opts, idx = 0) => `<div class="seg">${opts.map((o, i) => `<button type="button" class="${i === idx ? "active" : ""}" data-action="seg-pick">${o}</button>`).join("")}</div>`;
   const num = (v, unit = "") => `<div class="input-box" style="width:128px"><input value="${v}" class="text-right" />${unit ? `<span class="text-muted fs-2xs">${unit}</span>` : ""}</div>`;
   const row = (label, desc, ctl, meta = "") => `<div class="set-row"><div class="set-row-info"><span class="set-row-label">${label}${meta ? `<span class="set-meta-pill">${meta}</span>` : ""}</span>${desc ? `<span class="set-row-desc">${desc}</span>` : ""}</div><div>${ctl}</div></div>`;
-  const sec = (title, body, reset = true, padded = false) => `<div class="set-section"><div class="set-section-head"><span class="set-section-title">${title}</span>${reset ? `<button class="btn btn-sm btn-ghost" data-modal="restore-page">恢复本区默认值</button>` : ""}</div><div class="set-card${padded ? " set-card-pad" : ""}">${body}</div></div>`;
+  const sec = (title, body, reset = true, padded = false, rightExtra = "") => `<div class="set-section"><div class="set-section-head"><span class="set-section-title">${title}</span>${rightExtra || (reset ? `<button class="btn btn-sm btn-ghost" data-modal="restore-page">↺ 恢复默认</button>` : "")}</div><div class="set-card${padded ? " set-card-pad" : ""}">${body}</div></div>`;
 
   window.PD.ui = { sw, seg, num, row, sec };
 
@@ -94,51 +94,71 @@ window.PD = window.PD || {};
       group: "智能体", title: "默认", changed: 0,
       html: () => [
         sec("新对话默认配置", [
-          row("默认模型", "新建对话时自动选中的主模型或网关别名。", `<button class="select-pill mono" data-popover="chat-model">deepseek-v4-pro ▾</button>`),
-          row("主备用链", "主模型失败或超时后的自动回退顺序。", `<span class="tag mono">kimi-k2.6</span> <span class="text-faint">→</span> <span class="tag mono">claude-sonnet-5-5</span>`),
-          row("默认思考力度", "支持推理强度的模型按此默认档位运行。", seg(["自动", "低", "中", "高"], 0)),
-          row("默认项目目录", "新对话自动绑定的工作目录；未设置时仅在对话中按需绑定。", `<button class="btn btn-sm" data-toast="选择新对话默认文件夹">~/me/SpanBay</button>`, "仅这台电脑"),
+          row("默认模型", "新建对话时自动选中的主模型；“上次使用”跟随最近选择。", `<button class="select-pill" data-popover="chat-model">上次使用 ▾</button>`),
+          row("主备用链", "主模型失败（限流、服务端错误、超时、模型不存在）时的自动回退顺序，最多 5 个。", `<button class="select-pill" data-popover="chat-model">+ 添加备用 ▾</button>`),
+          row("默认思考力度", "支持推理强度的模型按此默认档位运行，自动按模型支持范围裁剪。", seg(["自动", "低", "中", "高"], 0)),
+          row("默认项目目录", "新对话自动绑定的工作目录（文件工具仅限目录内操作）；未设置时仅在对话中按需绑定。", `<button class="btn btn-sm" data-toast="选择新对话默认文件夹">每次询问</button>`, "仅这台电脑"),
           row("自动命名对话", "首轮对话结束后自动生成简短标题。", sw(true)),
+          row("提示缓存", "“自动”在支持缓存的目标上把提示前缀标为可缓存；“关闭”不发送缓存标记。", seg(["自动", "关闭"], 0)),
         ].join("")),
         sec("上下文窗口", [
-          row("自动压缩上下文", "接近模型上下文上限时自动摘要早期对话。", sw(true)),
-          row("触发压缩阈值", "上下文占用超过该比例时启动压缩。", num("80", "%")),
-          row("保留最近轮数", "压缩时完整保留的最近对话轮数。", num("6", "轮")),
+          row("自动压缩上下文", "接近模型上下文上限时自动摘要早期对话，保持长对话可继续运行。", sw(true)),
+          row("触发压缩阈值", "上下文占用超过该比例（50–95%）时启动压缩。", num("85", "%")),
+          row("保留最近轮数", "压缩时原文保留的最近对话轮数（1–20 轮）。", num("2", "轮")),
         ].join("")),
-        sec("运行限制与费用上限", [
-          row("单轮最大工具调用步数", "防止无限工具循环的安全上限。", num("30", "次")),
-          row("最大并发顶层运行数", "同时在后台运行的对话上限。", num("3", "个")),
-          row("单次运行费用暂停上限", "留空表示关闭；触发后弹出费用门禁由你决定是否继续。", `<div class="row-center">${num("2.0", "USD")}${num("15.0", "CNY")}</div>`),
-        ].join("")),
+        sec("运行限制与费用上限", `
+          <button type="button" class="set-row w-full" style="border:0;text-align:left" data-action="toggle-agent-limits">
+            <div class="row-center" style="gap:8px;min-width:0">
+              <span id="agent-limits-arrow" class="text-muted">▸</span>
+              <span class="set-row-label">高级运行与费用护栏</span>
+              <span class="tag">单轮 20步 · 3并发 · 费用不限</span>
+            </div>
+            <span id="agent-limits-toggle-lbl" class="fs-xs text-muted">展开配置</span>
+          </button>
+          <div id="agent-limits-body" hidden style="border-top:1px solid var(--border-subtle)">
+            ${row("单轮最大工具调用步数", "防止无限工具循环的安全上限（1–100次），触发后暂停并询问是否继续。", num("20", "次"), "仅这台电脑")}
+            ${row("最大并发顶层运行数", "同时在后台运行的对话上限（1–8个），超出的运行自动排队。", num("3", "个"), "仅这台电脑")}
+            ${row("单次运行费用暂停上限", "留空表示关闭；触发后弹出费用门禁由你决定是否继续。", `<div class="row-center">${num("", "USD")}${num("", "CNY")}</div>`, "仅这台电脑")}
+            ${row("每次运行的 Token 上限", "输入加输出 token 达到该值时暂停并询问；留空表示关闭。", num("", "token"), "仅这台电脑")}
+            ${row("最后一步写总结", "允许的最后一步不调用工具，让模型总结当前进展与停在哪里。", sw(true))}
+            ${row("附件体积上限", "图片上限（1–20 MB）与文件上限（1–100 MB），超限附件将被拒绝。", `<div class="row-center">${num("10", "MB 图")}${num("20", "MB 文件")}</div>`)}
+          </div>`),
       ].join(""),
     },
     "ai/personalization": {
       group: "智能体", title: "个性化", changed: 0,
-      html: () => sec("我的说明（全局指令）", `
-        <p class="set-row-desc">每个新对话和已有对话都会带上这段话，放在项目说明和对话说明之前。</p>
-        <textarea class="code-box w-full" style="height:140px;resize:vertical;outline:none">回答优先使用简洁中文；涉及接口排错时先给出根因定位，再给出最小复现步骤与修改建议。</textarea>
-        <div class="row-between fs-2xs text-muted"><span>46 / 4000 字符</span><button class="btn btn-sm" data-toast="已保存全局个性化说明">立即保存</button></div>`, false, true),
+      html: () => [
+        sec("我的说明（全局指令）", `
+          <p class="set-row-desc">每个新对话和已有对话都会带上这段话，放在项目说明和对话说明之前。</p>
+          <textarea class="code-box w-full" style="height:280px;resize:vertical;outline:none" placeholder="例如：用中文回答；先给结论；改代码前先说计划。"></textarea>
+          <div class="row-between fs-2xs text-muted"><span>0 / 4000 字符</span><div class="row-center" style="gap:8px"><button class="btn btn-sm btn-ghost" data-toast="已清空全局说明">清空</button><button class="btn btn-sm btn-primary" disabled data-toast="已保存全局个性化说明">立即保存</button></div></div>`, false, true),
+        `<p class="set-row-desc" style="padding:0 4px">单个对话的说明在对话右侧的「说明」面板里写，两段都会生效。</p>`,
+      ].join(""),
     },
     "ai/memory": {
       group: "智能体", title: "项目指令与信任", changed: 0,
-      html: () => sec("已信任的项目目录", `
-        <p class="set-row-desc">对话选了文件夹时，SpanBay 读取其中的 AGENTS.md（没有就读 CLAUDE.md，只读前 32 KB）和文件夹里的技能，前提是这个文件夹已被信任；文件内容变了会再问一次。</p>
-        <table class="kv-table">
-          <thead><tr><th>目录路径</th><th>读取内容</th><th>授权时间</th><th style="width:92px">操作</th></tr></thead>
-          <tbody>
-            <tr><td class="mono">~/me/SpanBay</td><td><span class="tag">AGENTS.md</span> <span class="tag">2项技能</span></td><td class="text-muted">今天 09:10</td><td><button class="btn btn-sm btn-danger" data-toast="已撤销对 ~/me/SpanBay 的信任" data-toast-tone="warn">撤销信任</button></td></tr>
-            <tr><td class="mono">~/work/billing-api</td><td><span class="tag">AGENTS.md</span></td><td class="text-muted">3 天前</td><td><button class="btn btn-sm btn-danger" data-toast="已撤销对 ~/work/billing-api 的信任" data-toast-tone="warn">撤销信任</button></td></tr>
-          </tbody>
-        </table>`, false, true),
+      html: () => [
+        sec("已信任的项目目录", `
+          <p class="set-row-desc">对话选了文件夹时，SpanBay 读取其中的 AGENTS.md（没有就读 CLAUDE.md，只读前 32 KB）和文件夹里的技能，前提是这个文件夹已被信任；文件内容变了会再问一次。</p>
+          <div class="set-sub-well" style="margin:0;align-items:center;text-align:center;padding:28px 16px">
+            <div class="fw-600">还没有信任的项目目录</div>
+            <div class="set-row-desc">还没有信任的文件夹，第一次在某个文件夹里对话时会询问。</div>
+          </div>`, false, true, `<button class="btn btn-sm btn-primary" data-toast="选择要信任的项目文件夹">+ 信任文件夹…</button>`),
+      ].join(""),
     },
     "ai/subagents": {
       group: "智能体", title: "子智能体", changed: 0,
       html: () => [
         sec("并发与内置类型", [
-          row("单次运行最大子智能体数", "限制主智能体一次可派生的并发子任务数量。", num("4", "个")),
-          row("Explore（只读探索）", "仅具备搜索、读文件等只读工具，无网络写入权限。", `<button class="select-pill mono" data-popover="chat-model">deepseek-v4-flash ▾</button>`),
-          row("General（通用执行）", "继承主对话权限评估顺序。", `<button class="select-pill mono" data-popover="chat-model">跟随主模型 ▾</button>`),
+          row("单次运行最大子智能体数", "限制主智能体一次可派生的并发子任务数量（1–8个），所有角色共用。", num("3", "个")),
+          row("Explore（只读探索）", "只能读文件、搜索和列目录。设置了“快速”角色时，用它的模型。", `<span class="tag">跟随主模型</span>`, "内置"),
+          row("General（通用执行）", "和主智能体用同样的工具（task 除外）。", `<span class="tag">跟随主模型或指定角色</span>`, "内置"),
         ].join("")),
+        sec("模型角色", [
+          row("快速", "查找、摘要、批量小改", `<button class="select-pill" data-popover="chat-model">跟随主模型（未设置） ▾</button>`),
+          row("深度思考", "难题推理、方案、复核", `<button class="select-pill" data-popover="chat-model">跟随主模型（未设置） ▾</button>`),
+          row("看图", "截图、界面图、图表", `<button class="select-pill" data-popover="chat-model">跟随主模型（未设置） ▾</button>`),
+        ].join(""), false, false, `<div class="row-center" style="gap:6px"><button class="btn btn-sm" data-toast="已按能力推荐填入角色模型">按能力推荐</button><button class="btn btn-sm btn-ghost" data-modal="restore-page">↺ 恢复默认</button></div>`),
       ].join(""),
     },
     "ai/tools": {
@@ -148,13 +168,24 @@ window.PD = window.PD || {};
           <table class="kv-table">
             <thead><tr><th>工具</th><th>用途说明</th><th style="width:150px">默认策略</th></tr></thead>
             <tbody>
-              <tr><td class="mono">read_file / grep</td><td>读取对话文件夹内的文件 / 在文件夹中搜索文件内容</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
-              <tr><td class="mono">edit_file / write_file</td><td>用补丁改动文件的一部分 / 创建或完整替换文件</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
-              <tr><td class="mono">shell</td><td>在文件夹中运行命令（串联命令总是会询问）</td><td><button class="select-pill" data-toast="shell 默认策略：始终询问">始终询问 ▾</button></td></tr>
-              <tr><td class="mono">send_request</td><td>发送已保存或新建的请求并读取响应</td><td><button class="select-pill" data-toast="send_request 默认策略：跟随模式">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">read_file <span class="tag">只读</span></td><td>读取对话文件夹内的文件。</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">grep <span class="tag">只读</span></td><td>在文件夹中搜索文件内容。</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">edit_file</td><td>用补丁改动文件的一部分。</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">write_file</td><td>创建文件，或完整替换一个文件。</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">shell</td><td>在文件夹中运行命令。串联命令总是会询问。</td><td><button class="select-pill" data-toast="shell 默认策略：跟随模式">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">send_request</td><td>发送已保存或新建的请求并读取响应。</td><td><button class="select-pill" data-toast="send_request 默认策略：跟随模式">跟随模式 ▾</button></td></tr>
+              <tr><td class="mono">web_search <span class="tag">只读</span></td><td>搜索网页并返回标题、链接和摘要。查询词可能带出数据，所以默认会询问。</td><td><button class="select-pill" data-toast="web_search 默认策略：跟随模式">跟随模式 ▾</button></td></tr>
             </tbody>
           </table>`, false, true),
-        sec("联网搜索", row("搜索后端", "配置 web_search 工具的检索提供方。", `<button class="select-pill" data-toast="当前搜索后端：DuckDuckGo / 本地配置">DuckDuckGo / 本地配置 ▾</button>`)),
+        `<p class="set-row-desc" style="padding:0 4px">这里的设置对所有对话生效，单个对话只能更严格。“跟随模式”按对话的权限模式决定是否询问。运行命令、创建请求或探测模型的工具不能设为允许，可改用已记住的规则或完全权限。</p>`,
+        `<p class="set-row-desc" style="padding:0 4px">始终可用，不需要批准：shell_kill、shell_output、task、todo_write</p>`,
+        sec("联网搜索", [
+          row("搜索后端", "网页搜索工具的搜索来源。自动会使用已配置的密钥或地址。", `<div class="row-center" style="gap:8px"><button class="select-pill" data-toast="当前搜索后端：自动（尽力而为）">自动（尽力而为） ▾</button><button class="btn btn-sm" data-toast="搜索后端不可用">测试搜索</button></div>`),
+          row("Tavily 密钥", "未设置", `<div class="row-center" style="gap:6px"><div class="input-box sm" style="width:176px"><input type="password" placeholder="tvly-…" /></div><button class="btn btn-sm" data-toast="已保存搜索密钥">保存密钥</button></div>`, "仅这台电脑"),
+          row("Brave 密钥", "未设置", `<div class="row-center" style="gap:6px"><div class="input-box sm" style="width:176px"><input type="password" placeholder="BSA…" /></div><button class="btn btn-sm" data-toast="已保存搜索密钥">保存密钥</button></div>`, "仅这台电脑"),
+          row("SearXNG 地址", "你的 SearXNG 实例地址。", `<div class="input-box sm" style="width:240px"><input placeholder="http://127.0.0.1:8080" /></div>`, "仅这台电脑"),
+          row("没有搜索密钥时使用 DuckDuckGo", "没有设置搜索密钥或地址时，把你的搜索文字发送给 DuckDuckGo。结果可能较少或失败。", sw(false), "仅这台电脑"),
+        ].join("")),
       ].join(""),
     },
     "ai/permissions": {
@@ -162,54 +193,76 @@ window.PD = window.PD || {};
       html: () => [
         sec("固定权限评估顺序（从上到下，命中即止）", `
           <div class="perm-order" style="margin-top:0">
-            <div class="perm-step"><span class="perm-ix">1</span><b>硬阻止</b><span class="text-muted">敏感系统路径、越界写入等不可覆盖的安全底线</span><span class="tag">内置</span></div>
+            <div class="perm-step"><span class="perm-ix">1</span><b>硬阻止</b><span class="text-muted">删除系统目录、读密钥文件等安全规则，完全权限也不放行</span><span class="tag">内置 · 0条</span></div>
             <div class="perm-step"><span class="perm-ix">2</span><b>阻止规则</b><span class="text-muted">工具页设为“阻止”的工具，以及存下的阻止规则</span><span class="tag">0条</span></div>
             <div class="perm-step"><span class="perm-ix">3</span><b>强制询问</b><span class="text-muted">写受保护的文件、未受信任的 MCP、生产环境、没人提过的网址</span><span class="tag">内置</span></div>
-            <div class="perm-step"><span class="perm-ix">4</span><b>文件夹内允许</b><span class="text-muted">下方记住的规则</span><button class="tag tag-accent" data-toast="当前共 2 条作用域规则（可在明细中逐条撤销）">2条</button></div>
-            <div class="perm-step"><span class="perm-ix">5</span><b>单工具允许</b><span class="text-muted">工具页设为“允许”的工具</span><span class="tag">1条</span></div>
-            <div class="perm-step"><span class="perm-ix">6</span><b>模式默认</b><span class="text-muted">新对话：自动批准只读</span><span class="text-faint">—</span></div>
-          </div>
-          <p class="set-row-desc">完全权限不降低前三层。</p>`, false, true),
+            <div class="perm-step"><span class="perm-ix">4</span><b>文件夹内允许</b><span class="text-muted">下方记住的规则</span><span class="tag">0条</span></div>
+            <div class="perm-step"><span class="perm-ix">5</span><b>单工具允许</b><span class="text-muted">工具页设为“允许”的工具</span><span class="tag">0条</span></div>
+            <div class="perm-step"><span class="perm-ix">6</span><b>模式默认</b><span class="text-muted">新对话：自动批准只读（见下方）</span><span class="tag">自动批准只读</span></div>
+          </div>`, false, true),
+        `<p class="set-row-desc" style="padding:0 4px">完全权限不降低前三层。</p>`,
         sec("默认权限", [
-          row("新对话默认权限模式", "可在单个对话底部模式芯片临时切换。", seg(["每次询问", "自动批准只读"], 1)),
-          row("无人应答审批超时", "超时后自动标记为超时未运行（不记作拒绝）。", num("600", "秒")),
-          row("Shell 命令执行超时", "单条命令最长执行时间。", num("120", "秒")),
+          row("新对话默认权限模式", "每个对话可以在输入框下方单独改；计划模式只能在对话里开。", seg(["每次询问", "自动批准只读"], 1), "仅这台电脑"),
+          row("无人应答审批超时", "只适用于没有打开对话窗口的运行。你看得到的对话不会超时。", num("600", "秒")),
+          row("Shell 命令执行超时", "命令默认最长运行多久。", num("120", "秒")),
+          row("安全规则（尽力而为）", "匹配的命令在每种权限模式下都会被拒绝。* 匹配任意参数。这只是对命令文本的过滤，可以被绕过。", `<div class="row-center" style="gap:6px"><div class="input-box sm" style="width:190px"><input placeholder="git push *" /></div><button class="btn btn-sm" data-toast="已添加安全规则">添加规则</button></div>`, "仅这台电脑"),
+          row("额外的 shell 变量", "命令在清理过的环境里运行，不含服务商密钥和网关令牌；这里列出的变量名会传进去。", `<div class="row-center" style="gap:6px"><div class="input-box sm" style="width:190px"><input placeholder="NODE_ENV" /></div><button class="btn btn-sm" data-toast="已添加变量">添加变量</button></div>`, "仅这台电脑"),
         ].join("")),
+        sec("已记住的规则", `<div class="fs-xs text-muted">没有已记住的规则。审批时选择“始终允许”会在这里添加一条。</div>`, false, true),
+        `<p class="set-row-desc" style="padding:0 4px">审批时点“始终允许”留下的规则，只匹配命令开头、每次重新检查；串联命令和高风险调用不受它影响，“阻止”优先。</p>`,
       ].join(""),
     },
     "ai/mcp": {
       group: "智能体", title: "MCP 服务器", changed: 0,
-      html: () => sec("外部工具服务器", `
-        <div class="row-center"><button class="btn btn-sm btn-primary" data-modal="add-mcp">+ 添加 MCP 服务器</button><button class="btn btn-sm" data-modal="mcp-json">编辑 JSON…</button></div>
-        <table class="kv-table">
-          <thead><tr><th>服务器</th><th>传输</th><th>状态</th><th style="width:90px">启用 / 操作</th></tr></thead>
-          <tbody>
-            <tr>
-              <td><div class="row-center" style="gap:6px"><b>github</b><span class="tag tag-warn" title="运行期间其引用的全局变量或全局网络配置已更新，重启该 MCP 服务器后生效。">需重启生效</span></div><div class="fs-2xs text-faint mono">Authorization: Bearer {{global.GITHUB_MCP_TOKEN}}</div></td>
-              <td class="mono">HTTP</td>
-              <td><span class="tag tag-ok">● 运行中 · 14个工具</span> <button class="btn btn-sm btn-ghost" data-toast="已重启 github MCP 服务器并应用最新全局上下文">重启服务器</button></td>
-              <td>${sw(true)}</td>
-            </tr>
-            <tr><td><b>filesystem</b></td><td class="mono">stdio</td><td><span class="tag tag-ok">● 已连接 · 8 个工具</span></td><td>${sw(true)}</td></tr>
-            <tr><td><b>linear</b></td><td class="mono">HTTP</td><td><span class="tag">已停用</span></td><td>${sw(false)}</td></tr>
-          </tbody>
-        </table>`, false, true),
+      html: () => [
+        sec("外部工具服务器", `
+          <table class="kv-table">
+            <thead><tr><th>服务器</th><th>传输</th><th>状态</th><th style="width:220px;text-align:right">启用 / 操作</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><div class="row-center" style="gap:6px"><b>github</b><span class="tag tag-ok">受信任</span><span class="tag tag-warn" title="运行期间其引用的全局变量或全局网络配置已更新，重启该 MCP 服务器后生效。">需重启生效</span></div><div class="fs-2xs text-faint mono">https://api.githubcopilot.com/mcp/</div></td>
+                <td class="mono">HTTP</td>
+                <td><span class="tag tag-ok">● 已连接 · 14个工具</span></td>
+                <td><div class="row-center" style="justify-content:flex-end;gap:4px"><button class="btn btn-sm btn-ghost" data-toast="已重启 github MCP 服务器">↻</button><button class="btn btn-sm btn-ghost" data-modal="add-mcp">✎</button><button class="btn btn-sm btn-ghost" data-toast="确认删除 github？">🗑</button>${sw(true)}</div></td>
+              </tr>
+              <tr>
+                <td><div class="row-center" style="gap:6px"><b>filesystem</b><span class="tag">未受信任</span></div><div class="fs-2xs text-faint mono">npx -y @modelcontextprotocol/server-filesystem</div></td>
+                <td class="mono">stdio</td>
+                <td><span class="tag tag-ok">● 已连接 · 8个工具</span></td>
+                <td><div class="row-center" style="justify-content:flex-end;gap:4px"><button class="btn btn-sm btn-ghost" data-toast="已信任 filesystem">信任</button><button class="btn btn-sm btn-ghost" data-toast="已重启 filesystem">↻</button><button class="btn btn-sm btn-ghost" data-toast="查看日志">⌘</button><button class="btn btn-sm btn-ghost" data-modal="add-mcp">✎</button><button class="btn btn-sm btn-ghost" data-toast="确认删除 filesystem？">🗑</button>${sw(true)}</div></td>
+              </tr>
+              <tr>
+                <td><div class="row-center" style="gap:6px"><b>linear</b><span class="tag">未受信任</span></div><div class="fs-2xs text-faint mono">https://mcp.linear.app/mcp</div></td>
+                <td class="mono">HTTP</td>
+                <td><span class="tag">已停用</span></td>
+                <td><div class="row-center" style="justify-content:flex-end;gap:4px"><button class="btn btn-sm btn-ghost" data-toast="已信任 linear">信任</button><button class="btn btn-sm btn-ghost" data-modal="add-mcp">✎</button><button class="btn btn-sm btn-ghost" data-toast="确认删除 linear？">🗑</button>${sw(false)}</div></td>
+              </tr>
+            </tbody>
+          </table>`, false, true, `<div class="row-center" style="gap:8px"><button class="btn btn-sm btn-primary" data-modal="add-mcp">+ 添加 MCP 服务器</button><button class="btn btn-sm" data-modal="mcp-json">编辑 JSON…</button><button class="btn btn-sm btn-ghost" data-toast="已刷新 MCP 状态">刷新</button></div>`),
+        `<p class="set-row-desc" style="padding:0 4px">通过 stdio 或 HTTP 接入的外部工具。受信任的服务器可以不询问运行它标记为只读的工具，其余工具按各自设置。</p>`,
+      ].join(""),
     },
     "ai/skills": {
       group: "智能体", title: "技能", changed: 0,
-      html: () => sec("技能目录与扫描", `
-        <div class="row-center">
-          <button class="btn btn-sm" data-toast="重新扫描完成：发现 2 项有效技能">重新扫描</button>
-          <button class="btn btn-sm btn-primary" data-toast="已打开目录选择器以添加技能目录">+ 添加目录</button>
-          <button class="btn btn-sm" data-modal="import-export">导入技能…</button>
-        </div>
-        <table class="kv-table">
-          <thead><tr><th>技能名称</th><th>来源目录</th><th>触发方式</th></tr></thead>
-          <tbody>
-            <tr><td><b>api-contract-audit</b></td><td class="mono">~/.spanbay/skills</td><td><span class="tag mono">/api-contract-audit</span></td></tr>
-            <tr><td><b>sql-migration-review</b></td><td class="mono">~/me/SpanBay/.skills</td><td><span class="tag">项目信任目录</span></td></tr>
-          </tbody>
-        </table>`, false, true),
+      html: () => [
+        sec("技能目录与扫描", `
+          <table class="kv-table">
+            <tbody>
+              <tr><td class="mono">~/.claude/skills</td><td><span class="tag">没有技能</span></td><td style="text-align:right"><button class="btn btn-sm btn-ghost">打开文件夹</button><button class="btn btn-sm btn-ghost">移除</button></td></tr>
+              <tr><td class="mono">~/.agents/skills</td><td><span class="tag tag-accent">1个技能</span></td><td style="text-align:right"><button class="btn btn-sm btn-ghost">打开文件夹</button><button class="btn btn-sm btn-ghost">移除</button></td></tr>
+            </tbody>
+          </table>`, false, true, `<div class="row-center" style="gap:8px"><button class="btn btn-sm" data-toast="扫描完成：找到 2 个技能">重新扫描</button><button class="btn btn-sm btn-primary" data-toast="选择技能文件夹">+ 添加目录</button><button class="btn btn-sm" data-toast="选择包含 SKILL.md 的文件夹">导入技能…</button><button class="btn btn-sm btn-ghost" data-modal="restore-page">↺ 恢复默认</button></div>`),
+        `<p class="set-row-desc" style="padding:0 4px">打开此页、开始对话和点重新扫描时读取这些文件夹，只读，不会改动磁盘上的文件。每个启用的技能都是对话里的 /名称 命令；想要自己的命令，就写一个技能。</p>`,
+        sec("已发现技能（2）", `
+          <table class="kv-table">
+            <thead><tr><th>技能名称</th><th>来源目录</th><th>触发方式</th><th style="width:110px;text-align:right">已启用</th></tr></thead>
+            <tbody>
+              <tr><td><b>api-contract-audit</b></td><td><span class="tag tag-accent">已导入</span></td><td><span class="tag mono">/api-contract-audit</span></td><td style="text-align:right"><div class="row-center" style="justify-content:flex-end;gap:6px"><button class="btn btn-sm btn-danger" data-toast="确认永久移除？">移除</button>${sw(true)}</div></td></tr>
+              <tr><td><b>sql-migration-review</b></td><td class="mono">~/.agents/skills</td><td><span class="tag mono">/sql-migration-review</span></td><td style="text-align:right">${sw(true)}</td></tr>
+            </tbody>
+          </table>`, false, true),
+        `<p class="set-row-desc" style="padding:0 4px">停用的技能不会出现在 / 列表中，智能体也看不到。</p>`,
+      ].join(""),
     },
     "ai/routing": {
       group: "模型", title: "重试与故障转移", changed: 0,

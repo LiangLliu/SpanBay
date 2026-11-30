@@ -162,6 +162,22 @@ fn effective_web_network(ctx: &ToolContext<'_>) -> crate::settings::NetworkSetti
         .to_llm_network_settings(&ctx.settings.network)
 }
 
+/// Host name of the search endpoint `config` actually contacts (after resolving `Auto`), used for
+/// proxy / `no_proxy` / loopback routing.
+fn search_target_host(config: &SearchConfig) -> String {
+    let endpoint = match config.resolved() {
+        Some(SearchBackend::Searxng) => config.searxng_base_url.trim(),
+        Some(SearchBackend::Brave) => config.brave_url.trim(),
+        Some(SearchBackend::Tavily) => config.tavily_url.trim(),
+        Some(SearchBackend::DuckDuckGo) => config.ddg_url.trim(),
+        Some(SearchBackend::Auto) | None => "",
+    };
+    Url::parse(endpoint)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 async fn run_search(
     ctx: &ToolContext<'_>,
     schema: &Value,
@@ -172,12 +188,8 @@ async fn run_search(
         return Ok(ToolOutput::error(refusal));
     }
     let config = search_config(crate::agent_tools::app_state(ctx), &ctx.settings.ai.search).await?;
-    // The one outbound rule (C-N1): a SearXNG on this machine or on `no_proxy` goes direct.
-    let host = Url::parse(ctx.settings.ai.search.searxng_base_url.trim())
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .filter(|_| ctx.settings.ai.search.backend == SearchBackend::Searxng)
-        .unwrap_or_default();
+    // The one outbound rule (C-N1): route against the resolved backend's host (including Auto -> SearXNG).
+    let host = search_target_host(&config);
     let network = effective_web_network(ctx);
     let proxy =
         match spanbay_base::proxy_url::route("", &network.proxy_url, &network.no_proxy, &host) {
@@ -728,5 +740,33 @@ mod tests {
             .await;
         assert!(output.is_error);
         assert_eq!(output.text_content(), AppError::cancelled().message());
+    }
+
+    #[test]
+    fn search_target_host_follows_resolved_backend_including_auto_searxng() {
+        let mut search = crate::settings::AiSearchSettings {
+            backend: SearchBackend::Auto,
+            searxng_base_url: "http://127.0.0.1:8080".to_owned(),
+            use_duckduckgo: true,
+            ..Default::default()
+        };
+        let cfg = SearchConfig::from_settings(&search, String::new(), String::new());
+        assert_eq!(search_target_host(&cfg), "127.0.0.1");
+        assert_eq!(
+            spanbay_base::proxy_url::route(
+                "",
+                "http://proxy.test:8080",
+                &[],
+                &search_target_host(&cfg),
+            ),
+            spanbay_base::proxy_url::ProxyRoute::Direct
+        );
+        let brave = SearchConfig::from_settings(&search, String::new(), "bk".to_owned());
+        assert_eq!(search_target_host(&brave), "api.search.brave.com");
+        let tavily = SearchConfig::from_settings(&search, "tk".to_owned(), String::new());
+        assert_eq!(search_target_host(&tavily), "api.tavily.com");
+        search.searxng_base_url.clear();
+        let ddg = SearchConfig::from_settings(&search, String::new(), String::new());
+        assert_eq!(search_target_host(&ddg), "html.duckduckgo.com");
     }
 }

@@ -1067,6 +1067,14 @@ fn short_name(field: &str, value: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Whether `value` is a non-empty `provider/model` reference on both sides of `/`.
+fn is_model_ref(value: &str) -> bool {
+    value
+        .trim()
+        .split_once('/')
+        .is_some_and(|(provider, model)| !provider.trim().is_empty() && !model.trim().is_empty())
+}
+
 impl AiAgentSettings {
     fn validate(&self) -> Result<(), AppError> {
         within(
@@ -1091,7 +1099,13 @@ impl AiAgentSettings {
         if let Some(tokens) = self.max_run_tokens {
             within("ai.agent.max_run_tokens", tokens, 1_000, 1_000_000_000)?;
         }
+        if self.mcp_call_timeout_s.len() > 128 {
+            return Err(AppError::validation(
+                "ai.agent.mcp_call_timeout_s must hold at most 128 entries",
+            ));
+        }
         for (server, seconds) in &self.mcp_call_timeout_s {
+            short_name("ai.agent.mcp_call_timeout_s key", server)?;
             within(
                 &format!("ai.agent.mcp_call_timeout_s.{server}"),
                 *seconds,
@@ -1134,7 +1148,17 @@ impl AiAgentSettings {
             ));
         }
         if let Some(workspace) = &self.default_workspace {
-            short_name("ai.agent.default_workspace", workspace)?;
+            let walks_up = workspace.split(['/', '\\']).any(|part| part == "..");
+            if workspace.trim().is_empty()
+                || workspace.len() > 1024
+                || workspace.chars().any(char::is_control)
+                || walks_up
+                || !std::path::Path::new(workspace).is_absolute()
+            {
+                return Err(AppError::validation(
+                    "ai.agent.default_workspace must be an absolute path up to 1024 bytes without `..` or control characters",
+                ));
+            }
         }
         if self.skill_dirs.len() > 32 {
             return Err(AppError::validation(
@@ -1162,7 +1186,7 @@ impl AiAgentSettings {
         for (role, model) in self.role_models.configured() {
             let field = format!("ai.agent.role_models.{}", role.as_str());
             short_name(&field, model)?;
-            if !model.trim().contains('/') {
+            if !is_model_ref(model) {
                 return Err(AppError::validation(format!(
                     "{field} must be a model reference `provider/model`"
                 )));
@@ -1177,7 +1201,7 @@ impl AiAgentSettings {
             }
             for (index, model) in chain.iter().enumerate() {
                 short_name(&field, model)?;
-                if !model.trim().contains('/') {
+                if !is_model_ref(model) {
                     return Err(AppError::validation(format!(
                         "{field} must hold model references `provider/model`"
                     )));
@@ -1186,6 +1210,11 @@ impl AiAgentSettings {
                     return Err(AppError::validation(format!("{field} lists {model} twice")));
                 }
             }
+        }
+        if self.default_permission_mode == ToolApproval::AutoAll {
+            return Err(AppError::validation(
+                "ai.agent.default_permission_mode cannot be auto_all (Full access is never a default)",
+            ));
         }
         if self.global_instructions.trim().chars().count() > AI_GLOBAL_INSTRUCTIONS_MAX_CHARS {
             return Err(AppError::validation(format!(
@@ -1227,7 +1256,10 @@ impl AiSearchSettings {
 /// characters, at most 1024 bytes.
 fn skill_dir(dir: &str) -> Result<(), AppError> {
     let walks_up = dir.split(['/', '\\']).any(|part| part == "..");
-    let anchored = dir.starts_with('~') || std::path::Path::new(dir).is_absolute();
+    let anchored = dir == "~"
+        || dir.starts_with("~/")
+        || dir.starts_with("~\\")
+        || std::path::Path::new(dir).is_absolute();
     if dir.len() > 1024 || dir.chars().any(char::is_control) || walks_up || !anchored {
         return Err(AppError::validation(format!(
             "ai.agent.skill_dirs entries must be absolute or start with ~, have no `..` and be at most 1024 bytes without control characters: {}",
@@ -1432,6 +1464,9 @@ impl Validate for AiSettings {
             (*timeout).clamp(60, 3600)
         };
         self.agent.max_subagents = self.agent.max_subagents.clamp(1, 8);
+        if self.agent.default_permission_mode == ToolApproval::AutoAll {
+            self.agent.default_permission_mode = ToolApproval::AutoReadOnly;
+        }
         if self.gateway.forces_token() {
             self.gateway.require_token = true;
         }

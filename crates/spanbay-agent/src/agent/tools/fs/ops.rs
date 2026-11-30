@@ -61,7 +61,7 @@ pub(super) fn io_error(rel: &str, error: &io::Error) -> AppError {
 pub(super) fn open_read(env: &Env, path: &Path, rel: &str) -> Result<File, AppError> {
     let file = File::open(path).map_err(|error| io_error(rel, &error))?;
     fs_safe::confirm_open(&file, path, |now| {
-        if now.starts_with(&env.workspace) && !env.guard.denies(now) {
+        if super::paths::path_starts_with(now, &env.workspace) && !env.guard.denies(now) {
             Ok(())
         } else {
             Err(AppError::validation(coded_error_text(
@@ -303,9 +303,15 @@ fn hash_open(file: &mut File) -> Option<String> {
     Some(sha256_hex(&bytes))
 }
 
-/// The bytes of the existing regular file `path`, at most [`MAX_WRITE_BYTES`] long.
-pub(super) fn read_existing_bytes(path: &Path, rel: &str) -> Result<Vec<u8>, AppError> {
-    let meta = fs::metadata(path).map_err(|error| io_error(rel, &error))?;
+/// The bytes and permissions of the existing regular file `path`, read from one confirmed
+/// [`open_read`] handle and capped at [`MAX_WRITE_BYTES`].
+pub(super) fn read_existing_file(
+    env: &Env,
+    path: &Path,
+    rel: &str,
+) -> Result<(Vec<u8>, fs::Permissions), AppError> {
+    let file = open_read(env, path, rel)?;
+    let meta = file.metadata().map_err(|error| io_error(rel, &error))?;
     if !meta.is_file() {
         return Err(AppError::validation(format!("'{rel}' is not a file")));
     }
@@ -314,12 +320,27 @@ pub(super) fn read_existing_bytes(path: &Path, rel: &str) -> Result<Vec<u8>, App
             "'{rel}' is larger than {MAX_WRITE_BYTES} bytes"
         )));
     }
-    fs::read(path).map_err(|error| io_error(rel, &error))
+    let permissions = meta.permissions();
+    let mut bytes = Vec::new();
+    file.take(MAX_WRITE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| io_error(rel, &error))?;
+    if bytes.len() > MAX_WRITE_BYTES {
+        return Err(AppError::validation(format!(
+            "'{rel}' is larger than {MAX_WRITE_BYTES} bytes"
+        )));
+    }
+    Ok((bytes, permissions))
+}
+
+/// The bytes of the existing regular file `path`, at most [`MAX_WRITE_BYTES`] long.
+pub(super) fn read_existing_bytes(env: &Env, path: &Path, rel: &str) -> Result<Vec<u8>, AppError> {
+    Ok(read_existing_file(env, path, rel)?.0)
 }
 
 /// The current text of the existing file `path` for an edit or a diff preview.
-pub(super) fn read_existing_text(path: &Path, rel: &str) -> Result<String, AppError> {
-    utf8(read_existing_bytes(path, rel)?, rel)
+pub(super) fn read_existing_text(env: &Env, path: &Path, rel: &str) -> Result<String, AppError> {
+    utf8(read_existing_bytes(env, path, rel)?, rel)
 }
 
 /// `bytes` as text, or a validation error naming `rel`.
@@ -379,12 +400,12 @@ fn commit(
         added,
         removed,
     };
-    before_write(&record)?;
     let inside = match env.resolve(rel, true) {
         Ok(now) if now == path => path.strip_prefix(&env.workspace).ok(),
         _ => None,
     }
     .ok_or_else(|| AppError::conflict(FOLDER_CHANGED))?;
+    before_write(&record)?;
     fs_safe::write_in(&env.workspace, inside, seen, content.as_bytes()).map_err(
         |error| match error {
             AppError::Conflict { .. } => AppError::conflict(FOLDER_CHANGED),
@@ -416,7 +437,7 @@ pub(super) fn write_file(
     }
     let seen = fs_safe::identity(&path)?;
     let before = if path.exists() {
-        let bytes = read_existing_bytes(&path, &rel)?;
+        let bytes = read_existing_bytes(env, &path, &rel)?;
         require_fresh_read(env, &path, &rel, &sha256_hex(&bytes))?;
         Some(bytes)
     } else {
@@ -474,7 +495,7 @@ pub(super) fn edit_file(
     let path = env.resolve(&args.path, false)?;
     let rel = env.relative(&path);
     let seen = fs_safe::identity(&path)?;
-    let bytes = read_existing_bytes(&path, &rel)?;
+    let bytes = read_existing_bytes(env, &path, &rel)?;
     require_fresh_read(env, &path, &rel, &sha256_hex(&bytes))?;
     let content = utf8(bytes.clone(), &rel)?;
     let (edited, count) = apply_edits(&content, args)

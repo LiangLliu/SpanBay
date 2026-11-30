@@ -1,8 +1,8 @@
 //! Settings › 智能体 › MCP 服务器 (`SettingsSection::Mcp`, prototype `ai/mcp`).
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::mcp::{
     AgentMcpServerView, McpServerStatus, McpTransportConfig, McpTrustState,
@@ -10,18 +10,21 @@ use spanbay_desktop::core::agent::mcp::{
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger,
-    btn_ghost, btn_icon, btn_primary, btn_secondary, empty_state, h_row, icon_xs, markdown_view,
-    palette, settings_sub_well, status_indicator, text_tooltip, to_hsla, toggle_switch, v_col,
+    Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_ghost,
+    btn_icon, btn_primary, btn_secondary, empty_state, h_row, icon_xs, markdown_view, palette,
+    settings_sub_well, status_indicator, text_tooltip, to_hsla, toggle_switch, v_col,
+    warn_pill_btn,
 };
 
-use super::AgentSettingsView;
-use super::widgets::{format_mcp_status, section_card_flush, section_card_padded};
+use super::widgets::{
+    confirm_strip, format_mcp_status, render_load_state_card, section_card_flush,
+    section_card_padded,
+};
+use super::{AgentSettingsView, McpRowConfirm};
 
 pub(super) fn render_mcp(
     view: &AgentSettingsView,
     lang: Language,
-    _window: &mut Window,
     cx: &mut Context<AgentSettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
@@ -65,6 +68,22 @@ pub(super) fn render_mcp(
         .text_xs()
         .text_color(to_hsla(p.muted))
         .child(crate::ui::Tr(lang).settings().sec_mcp_mcp_d().to_owned());
+
+    if view.config.is_none()
+        && (view.loading_async || view.loading_block || view.load_error().is_some())
+    {
+        return v_col()
+            .w_full()
+            .gap(px(8.0))
+            .child(render_load_state_card(
+                title,
+                Some(toolbar.into_any_element()),
+                view.load_error(),
+                cx.listener(|this, _, _, cx| this.reload_all(cx)),
+                cx,
+            ))
+            .child(desc);
+    }
 
     if servers.is_empty() {
         return v_col()
@@ -117,7 +136,7 @@ pub(super) fn render_mcp(
         )
         .child(
             div()
-                .w(px(172.0))
+                .w(px(210.0))
                 .flex_shrink_0()
                 .text_right()
                 .child(crate::ui::tr(cx).settings().page_mcp_enable_actions()),
@@ -174,8 +193,12 @@ fn render_mcp_row(
 
     let (st_shape, st_text, st_fg) = format_mcp_status(sv, lang, &p);
     let restarting = view.mcp_restarting_id.as_deref() == Some(sid.as_str());
-    let confirming_start = view.mcp_confirm_start_id.as_deref() == Some(sid.as_str());
-    let confirming_delete = view.mcp_confirm_delete_id.as_deref() == Some(sid.as_str());
+    let confirming_start =
+        matches!(&view.mcp_row_confirm, Some(McpRowConfirm::Start(id)) if id == &sid);
+    let confirming_review =
+        matches!(&view.mcp_row_confirm, Some(McpRowConfirm::Review(id)) if id == &sid);
+    let confirming_delete =
+        matches!(&view.mcp_row_confirm, Some(McpRowConfirm::Delete(id)) if id == &sid);
     let log_open = view.mcp_log_open_id.as_deref() == Some(sid.as_str());
 
     let trust_badge = match sv.trust_state {
@@ -270,18 +293,17 @@ fn render_mcp_row(
                 .child(SharedString::from(st_text)),
         );
     let status_col: gpui_kit::AnyElement = if needs_auth {
-        div()
-            .id(SharedString::from(format!("mcp-auth-{idx}")))
-            .cursor_pointer()
-            .rounded(px(5.0))
-            .px(px(4.0))
-            .py(px(2.0))
-            .bg(to_hsla(p.warn_soft))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_mcp_edit_sheet(srv_auth.clone(), window, cx);
-            }))
-            .child(status_inner)
-            .into_any_element()
+        warn_pill_btn(
+            SharedString::from(format!("mcp-auth-{idx}")),
+            status_inner,
+            cx,
+        )
+        .w(px(180.0))
+        .tooltip(crate::ui::tr(cx).settings().page_mcp_auth_click_tip())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_mcp_edit_sheet(srv_auth.clone(), window, cx);
+        }))
+        .into_any_element()
     } else {
         status_inner.into_any_element()
     };
@@ -297,14 +319,15 @@ fn render_mcp_row(
         sv.trust_state,
         None | Some(McpTrustState::Untrusted | McpTrustState::NeedsReview)
     );
-    let trust_btn_label = if sv.trust_state == Some(McpTrustState::NeedsReview) {
+    let is_drifted = sv.trust_state == Some(McpTrustState::NeedsReview);
+    let trust_btn_label = if is_drifted {
         crate::ui::Tr(lang).settings().tools_mcp_review().to_owned()
     } else {
         crate::ui::Tr(lang).settings().tools_mcp_trust().to_owned()
     };
 
     let actions_col = h_row()
-        .w(px(172.0))
+        .w(px(210.0))
         .justify_end()
         .gap(px(4.0))
         .children(needs_trust_btn.then(|| {
@@ -312,9 +335,14 @@ fn render_mcp_row(
                 SharedString::from(format!("mcp-trust-{idx}")),
                 trust_btn_label,
             )
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.review_mcp_server(sid_review.clone(), cx)),
-            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if is_drifted {
+                    this.mcp_row_confirm = Some(McpRowConfirm::Review(sid_review.clone()));
+                    cx.notify();
+                } else {
+                    this.review_mcp_server(sid_review.clone(), cx);
+                }
+            }))
         }))
         .children(srv.enabled.then(|| {
             btn_icon(SharedString::from(format!("mcp-re-{idx}")), UiIcon::Refresh)
@@ -348,7 +376,7 @@ fn render_mcp_row(
             btn_icon(SharedString::from(format!("mcp-del-{idx}")), UiIcon::Trash)
                 .tooltip(crate::ui::tr(cx).settings().page_mcp_delete_server())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.mcp_confirm_delete_id = Some(sid_del.clone());
+                    this.mcp_row_confirm = Some(McpRowConfirm::Delete(sid_del.clone()));
                     cx.notify();
                 })),
         )
@@ -378,120 +406,85 @@ fn render_mcp_row(
 
     if confirming_start {
         let srv_confirm = srv.clone();
-        wrapper = wrapper.child(
-            h_row()
-                .justify_between()
-                .gap(px(10.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .bg(to_hsla(p.warn_soft))
-                .border_t_1()
-                .border_color(to_hsla(p.warn_line.composite_over(p.warn_soft)))
-                .child(
-                    v_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(to_hsla(p.warn))
-                                .child(SharedString::from(
-                                    crate::ui::Tr(lang)
-                                        .settings()
-                                        .tools_mcp_start_title(&srv.name),
-                                )),
-                        )
-                        .child(div().text_xs().text_color(to_hsla(p.ink_2)).child(
-                            SharedString::from(format!(
-                                "{} ({transport_target})",
-                                crate::ui::Tr(lang).settings().tools_mcp_start_body()
-                            )),
-                        )),
-                )
-                .child(
-                    h_row()
-                        .gap(px(6.0))
-                        .child(
-                            btn_ghost(
-                                SharedString::from(format!("mcp-start-cancel-{idx}")),
-                                crate::ui::tr(cx).common().cancel(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.mcp_confirm_start_id = None;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            btn_primary(
-                                SharedString::from(format!("mcp-start-go-{idx}")),
-                                crate::ui::Tr(lang)
-                                    .settings()
-                                    .tools_mcp_start_confirm()
-                                    .to_owned(),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.toggle_mcp_enabled(srv_confirm.clone(), true, true, cx);
-                                },
-                            )),
-                        ),
-                ),
-        );
+        wrapper = wrapper.child(confirm_strip(
+            format!("mcp-start-{idx}"),
+            false,
+            crate::ui::Tr(lang)
+                .settings()
+                .tools_mcp_start_title(&srv.name),
+            format!(
+                "{} ({transport_target})",
+                crate::ui::Tr(lang).settings().tools_mcp_start_body()
+            ),
+            crate::ui::Tr(lang)
+                .settings()
+                .tools_mcp_start_confirm()
+                .to_owned(),
+            cx.listener(|this, _, _, cx| {
+                this.mcp_row_confirm = None;
+                cx.notify();
+            }),
+            cx.listener(move |this, _, _, cx| {
+                this.toggle_mcp_enabled(srv_confirm.clone(), true, true, cx);
+            }),
+            cx,
+        ));
+    }
+
+    if confirming_review {
+        let sid_confirm_rev = sid.clone();
+        let tools_list = sv
+            .drifted_tools
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .map(|t| t.join(", "))
+            .unwrap_or_else(|| "—".to_owned());
+        wrapper = wrapper.child(confirm_strip(
+            format!("mcp-rev-{idx}"),
+            false,
+            crate::ui::Tr(lang)
+                .settings()
+                .tools_mcp_review_title(&srv.name),
+            crate::ui::Tr(lang)
+                .settings()
+                .tools_mcp_review_body(&tools_list),
+            crate::ui::Tr(lang)
+                .settings()
+                .tools_mcp_review_confirm()
+                .to_owned(),
+            cx.listener(|this, _, _, cx| {
+                this.mcp_row_confirm = None;
+                cx.notify();
+            }),
+            cx.listener(move |this, _, _, cx| {
+                this.review_mcp_server(sid_confirm_rev.clone(), cx);
+            }),
+            cx,
+        ));
     }
 
     if confirming_delete {
         let sid_confirm_del = sid.clone();
-        wrapper = wrapper.child(
-            h_row()
-                .justify_between()
-                .gap(px(10.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .bg(to_hsla(p.bad_soft))
-                .border_t_1()
-                .border_color(to_hsla(p.bad_line.composite_over(p.bad_soft)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(to_hsla(p.bad))
-                        .child(SharedString::from(format!(
-                            "{} — {}",
-                            crate::ui::Tr(lang)
-                                .settings()
-                                .tools_mcp_delete_title(&srv.name),
-                            crate::ui::Tr(lang).settings().tools_mcp_delete_body()
-                        ))),
-                )
-                .child(
-                    h_row()
-                        .gap(px(6.0))
-                        .child(
-                            btn_ghost(
-                                SharedString::from(format!("mcp-del-cancel-{idx}")),
-                                crate::ui::tr(cx).common().cancel(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.mcp_confirm_delete_id = None;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            btn_danger(
-                                SharedString::from(format!("mcp-del-go-{idx}")),
-                                crate::ui::Tr(lang).settings().tools_mcp_delete().to_owned(),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.delete_mcp_server(sid_confirm_del.clone(), cx);
-                                },
-                            )),
-                        ),
-                ),
-        );
+        wrapper = wrapper.child(confirm_strip(
+            format!("mcp-del-{idx}"),
+            true,
+            crate::ui::Tr(lang)
+                .settings()
+                .tools_mcp_delete_title(&srv.name),
+            crate::ui::Tr(lang)
+                .settings()
+                .tools_mcp_delete_body()
+                .to_owned(),
+            crate::ui::Tr(lang).settings().tools_mcp_delete().to_owned(),
+            cx.listener(|this, _, _, cx| {
+                this.mcp_row_confirm = None;
+                cx.notify();
+            }),
+            cx.listener(move |this, _, _, cx| {
+                this.delete_mcp_server(sid_confirm_del.clone(), cx);
+            }),
+            cx,
+        ));
     }
 
     if log_open {

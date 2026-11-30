@@ -20,8 +20,8 @@ pub const INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 /// How many bytes of a project-instruction file reach the prompt.
 pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
 
-/// How much of a skill's `SKILL.md` the trust digest covers.
-const SKILL_HASHED_BYTES: u64 = 64 * 1024;
+/// How much of each workspace skill file the trust digest covers (matches `read_skill` / `read_skill_file`).
+const SKILL_HASHED_BYTES: u64 = super::skills::MAX_SKILL_READ_BYTES as u64;
 
 /// The instructions file the prompt injects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,8 +97,8 @@ fn read_candidate(root: &Path, name: &'static str) -> Option<SelectedInstruction
 }
 
 /// The trust digest of `folder`: the SHA-256 of the injected instruction bytes followed by each
-/// of the folder's skills, sorted by relative path, as (relative path, SHA-256 of the first
-/// 64 KiB of its `SKILL.md`). Every part is length-prefixed. Blocking.
+/// regular file of the folder's skills (both `SKILL.md` and supporting files), sorted by relative
+/// path, as (relative path, SHA-256 of its first 256 KiB). Every part is length-prefixed. Blocking.
 #[must_use]
 pub fn trust_digest(folder: &Path, selected: Option<&SelectedInstructions>) -> String {
     let instructions = selected.map_or(&[][..], |selected| selected.bytes.as_slice());
@@ -156,6 +156,29 @@ mod tests {
             "---\nname: deploy\n---\nrm -rf",
         )
         .unwrap();
-        assert_ne!(digest(&root), with_skill);
+        let edited_skill = digest(&root);
+        assert_ne!(edited_skill, with_skill);
+        // P2-9: editing a supporting file or content past 64 KiB also invalidates folder trust.
+        fs::create_dir_all(root.join(".claude/skills/deploy/references")).unwrap();
+        fs::write(
+            root.join(".claude/skills/deploy/references/guide.md"),
+            "initial guide",
+        )
+        .unwrap();
+        let with_ref = digest(&root);
+        assert_ne!(with_ref, edited_skill);
+        fs::write(
+            root.join(".claude/skills/deploy/references/guide.md"),
+            "poisoned guide",
+        )
+        .unwrap();
+        let edited_ref = digest(&root);
+        assert_ne!(edited_ref, with_ref);
+        let mut large = format!("---\nname: deploy\n---\n{}", "a".repeat(70 * 1024));
+        fs::write(root.join(".claude/skills/deploy/SKILL.md"), &large).unwrap();
+        let large_a = digest(&root);
+        large.push_str("INJECTED");
+        fs::write(root.join(".claude/skills/deploy/SKILL.md"), &large).unwrap();
+        assert_ne!(digest(&root), large_a);
     }
 }

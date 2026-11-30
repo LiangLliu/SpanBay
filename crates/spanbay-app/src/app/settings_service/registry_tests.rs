@@ -196,11 +196,15 @@ fn text_limits_match_the_validators() {
 
     let workspace = registry_field(&registry, "ai.agent.default_workspace");
     let (min, max) = (usize_of(workspace.min_len), usize_of(workspace.max_len));
-    accepts(&workspace.id, &Settings::default(), json!("a".repeat(max)));
+    accepts(
+        &workspace.id,
+        &Settings::default(),
+        json!(format!("/{}", "a".repeat(max - 1))),
+    );
     rejects(
         &workspace.id,
         &Settings::default(),
-        json!("a".repeat(max + 1)),
+        json!(format!("/{}", "a".repeat(max))),
     );
     rejects(&workspace.id, &Settings::default(), json!(" ".repeat(min)));
 }

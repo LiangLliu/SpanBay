@@ -46,7 +46,9 @@ impl PathGuard {
     /// Whether `path` (already canonical) is a denied location or inside one.
     #[must_use]
     pub fn denies(&self, path: &Path) -> bool {
-        self.denied.iter().any(|denied| path.starts_with(denied))
+        self.denied
+            .iter()
+            .any(|denied| path_starts_with(path, denied))
     }
 
     /// Resolves `candidate` against the workspace like [`resolve_workspace_path`], additionally
@@ -120,7 +122,7 @@ impl PathGuard {
         }
         let candidate = if candidate.is_empty() { "." } else { candidate };
         let (resolved, exists) = resolve_lenient(workspace, Path::new(candidate))?;
-        if !resolved.starts_with(workspace) {
+        if !path_starts_with(&resolved, workspace) {
             return Ok(Err((
                 true,
                 format!(
@@ -175,22 +177,30 @@ pub fn canonical_workspace(workspace_dir: &Path) -> Result<PathBuf, AppError> {
 /// # Errors
 /// [`AppError::Validation`] naming the reason.
 pub fn check_workspace(
-    canonical: &Path,
+    canonical_dir: &Path,
     home: Option<&Path>,
     data_root: Option<&Path>,
 ) -> Result<(), AppError> {
-    if canonical.parent().is_none() {
+    if canonical_dir.parent().is_none() {
         return Err(AppError::validation(
             "the workspace cannot be the filesystem root; pick a project folder",
         ));
     }
-    if home.is_some_and(|home| home.starts_with(canonical)) {
+    let home_canon = home.map(canonical);
+    let data_canon = data_root.map(canonical);
+    if home_canon
+        .as_deref()
+        .is_some_and(|h| path_starts_with(h, canonical_dir))
+        || home.is_some_and(|h| path_starts_with(h, canonical_dir))
+    {
         return Err(AppError::validation(
             "the workspace cannot be the home directory or a folder above it; pick a project folder",
         ));
     }
-    let overlaps = |path: &Path| path.starts_with(canonical) || canonical.starts_with(path);
-    if data_root.is_some_and(overlaps) {
+    let overlaps = |path: &Path| {
+        path_starts_with(path, canonical_dir) || path_starts_with(canonical_dir, path)
+    };
+    if data_canon.as_deref().is_some_and(overlaps) || data_root.is_some_and(overlaps) {
         return Err(AppError::validation(
             "the workspace cannot be SpanBay's own data directory or a folder above it",
         ));
@@ -231,20 +241,29 @@ pub fn resolve_workspace_path(
 /// each existing prefix. Returns the resolved path and whether all of it exists.
 fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, bool), AppError> {
     let mut resolved = PathBuf::new();
-    let mut exists = true;
+    let mut missing_depth = 0usize;
     if candidate.is_relative() {
         resolved.push(base);
     }
     for component in candidate.components() {
         match component {
-            Component::Prefix(_) | Component::RootDir => resolved.push(component.as_os_str()),
+            Component::Prefix(_) | Component::RootDir => {
+                resolved.push(component.as_os_str());
+                missing_depth = 0;
+            }
             Component::CurDir => {}
             Component::ParentDir => {
                 resolved.pop();
+                if missing_depth > 0 {
+                    missing_depth -= 1;
+                } else if let Ok(real) = fs::canonicalize(&resolved) {
+                    resolved = real;
+                }
             }
             Component::Normal(name) => {
                 resolved.push(name);
-                if !exists {
+                if missing_depth > 0 {
+                    missing_depth += 1;
                     continue;
                 }
                 match fs::canonicalize(&resolved) {
@@ -256,7 +275,7 @@ fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, bool), App
                                 resolved.display()
                             )));
                         }
-                        exists = false;
+                        missing_depth = 1;
                     }
                     Err(error) => {
                         return Err(AppError::validation(format!(
@@ -268,7 +287,28 @@ fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, bool), App
             }
         }
     }
-    Ok((resolved, exists))
+    Ok((resolved, missing_depth == 0))
+}
+
+/// Component-wise prefix check: ASCII case-insensitive on macOS and Windows.
+pub(super) fn path_starts_with(path: &Path, prefix: &Path) -> bool {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let mut p = path.components();
+        for pre in prefix.components() {
+            let Some(cur) = p.next() else {
+                return false;
+            };
+            if !cur.as_os_str().eq_ignore_ascii_case(pre.as_os_str()) {
+                return false;
+            }
+        }
+        true
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        path.starts_with(prefix)
+    }
 }
 
 /// The workspace-relative spelling of `path` with `/` separators (`.` for the workspace itself).

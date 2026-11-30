@@ -563,38 +563,34 @@ window.PD.renderDialogSpec = (id, state) => {
       title: "添加 MCP 服务器",
       body: `
         <div class="field-grid">
-          <div class="field-col"><span class="field-label">服务器名称</span><div class="input-box"><input placeholder="例如：postgres-readonly" /></div></div>
+          <div class="field-col"><span class="field-label">服务器名称</span><div class="input-box"><input placeholder="postgres-readonly" /></div></div>
           <div class="field-col"><span class="field-label">传输方式</span><div class="seg" style="align-self:flex-start"><button class="active" data-action="seg-pick">stdio</button><button data-action="seg-pick">Streamable HTTP</button></div></div>
         </div>
+        <div class="field-col"><span class="field-label">启动命令</span><div class="input-box"><input placeholder="npx" /></div></div>
+        <div class="field-col"><span class="field-label">命令参数（每行一个）</span><textarea class="code-box w-full" style="height:64px" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;/path"></textarea></div>
+        <div class="field-col"><span class="field-label">工作目录（可选，绝对路径）</span><div class="row-center" style="gap:6px"><div class="input-box flex-1"><input placeholder="/absolute/working/dir (optional)" /></div><button class="btn btn-sm">选择…</button></div></div>
         <div class="field-col">
-          <span class="field-label">启动命令或端点 URL（支持 {{global.KEY}}）</span>
-          <div class="row-center" style="gap:6px">
-            <div class="input-box flex-1"><input id="mcp-url-inp" placeholder="https://api.githubcopilot.com/mcp/ 或 npx -y …" /></div>
-            <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="mcp-url-inp">🌐 全局变量</button>
-          </div>
+          <span class="field-label">环境变量（每行 KEY=VALUE，存入本机保险库）</span>
+          <textarea class="code-box w-full" style="height:64px">GITHUB_MCP_TOKEN={{global.GITHUB_MCP_TOKEN}}</textarea>
+          <div class="row-between fs-2xs text-muted"><span>支持使用 {{global.KEY}} 引用全局凭据库变量（连接时动态展开）。</span><button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="mcp-env-inp">🌐 全局变量</button></div>
         </div>
-        <div class="field-col">
-          <span class="field-label">环境变量 / HTTP 请求头（每行一项，支持 {{global.KEY}}）</span>
-          <div class="row-center" style="gap:6px">
-            <div class="input-box flex-1"><input id="mcp-env-inp" value="Authorization: Bearer {{global.GITHUB_MCP_TOKEN}}" /></div>
-            <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="mcp-env-inp">🌐 全局变量</button>
-          </div>
-        </div>
-        <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">信任此服务器</span><span class="set-row-desc">未信任服务器返回的外部文本会被围栏隔离，其工具调用一律需询问。</span></div><button type="button" class="switch-ui" data-action="toggle-switch"></button></div>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已添加 MCP 服务器">保存并测试连接</button>`,
+        <div class="field-col"><span class="field-label">调用超时（秒，留空默认 120）</span><div class="input-box" style="width:120px"><input placeholder="120" /></div></div>
+        <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">信任此服务器</span><span class="set-row-desc">允许不经询问运行其标记为只读的工具；未信任服务器的工具每次都会询问。</span></div><button type="button" class="switch-ui" data-action="toggle-switch"></button></div>
+        <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">保存后立即启用</span></div><button type="button" class="switch-ui on" data-action="toggle-switch"></button></div>`,
+      foot: `<button class="btn" style="margin-right:auto" data-toast="测试连接成功">测试连接</button><button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已保存 MCP 服务器">保存</button>`,
     },
     "mcp-json": {
       size: "lg",
-      title: "编辑 MCP 服务器 JSON 配置",
+      title: "编辑 MCP JSON 配置",
       body: `
+        <span class="set-row-desc">粘贴 Claude Desktop 或 Cursor 的 mcpServers JSON 格式。导入的服务器默认停用且未受信任，秘密值以占位符或本机保险库存管。</span>
         <div class="code-box" style="height:210px;white-space:pre">{
   "mcpServers": {
-    "github": { "url": "https://api.githubcopilot.com/mcp/", "enabled": true },
-    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "~/me/SpanBay"] }
+    "github": { "url": "https://api.githubcopilot.com/mcp/", "enabled": true, "trusted": true },
+    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "~/me/SpanBay"], "enabled": false, "trusted": false }
   }
-}</div>
-        <span class="set-row-desc">提交前将校验字段合法性与命令安全规则，机密令牌仍存放在独立保险库中。</span>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已保存 MCP JSON 配置">校验并保存</button>`,
+}</div>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已保存 MCP 配置">校验并导入</button>`,
     },
     "restore-page": {
       size: "sm",

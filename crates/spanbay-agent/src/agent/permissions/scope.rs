@@ -288,11 +288,13 @@ fn denied_flag(argv: &[String], ctx: &SafetyContext<'_>) -> Option<String> {
             let value = value
                 .or_else(|| args.next().map(String::as_str))
                 .unwrap_or_default();
-            let inside = ctx.folder.is_some_and(|folder| {
-                !value.is_empty()
-                    && (value.starts_with(folder.to_string_lossy().as_ref())
-                        || (!value.starts_with('/') && !value.contains("..")))
-            });
+            let inside = ctx.folder.is_some()
+                && !value.is_empty()
+                && !value.starts_with('~')
+                && !value.starts_with("$HOME")
+                && !value.starts_with("${HOME}")
+                && !value.starts_with("/dev/")
+                && !safety::outside_folder(value, ctx);
             if !inside {
                 return Some(name.to_owned());
             }

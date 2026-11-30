@@ -69,12 +69,6 @@ const WINDOWS_ENV: [&str; 6] = [
     "TMP",
 ];
 
-/// Name prefixes that never reach a command.
-const FLOOR_PREFIXES: [&str; 4] = ["SPANBAY_", "TAURI_", "AWS_", "AZURE_"];
-
-/// Name fragments that never reach a command.
-const FLOOR_WORDS: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"];
-
 /// Values set on every command.
 const FORCED: [(&str, &str); 6] = [
     ("TERM", "dumb"),
@@ -84,15 +78,6 @@ const FORCED: [(&str, &str); 6] = [
     ("GIT_TERMINAL_PROMPT", "0"),
     ("CI", "true"),
 ];
-
-/// Whether the security floor drops the (upper-cased) name.
-fn below_floor(upper: &str) -> bool {
-    upper == "SSH_AUTH_SOCK"
-        || FLOOR_PREFIXES
-            .iter()
-            .any(|prefix| upper.starts_with(prefix))
-        || FLOOR_WORDS.iter().any(|word| upper.contains(word))
-}
 
 /// Removes `user:password@` from a proxy URL (`http://u:p@host:8080` → `http://host:8080`).
 fn strip_userinfo(url: &str) -> String {
@@ -129,7 +114,7 @@ pub(super) fn scrub_env(
                     .any(|extra| extra.eq_ignore_ascii_case(&upper));
             #[cfg(windows)]
             let allowed = allowed || WINDOWS_ENV.contains(&upper.as_str());
-            if !allowed || below_floor(&upper) {
+            if !allowed || crate::platform::is_sensitive_env_name(&upper) {
                 return None;
             }
             let value = if upper.ends_with("_PROXY") && upper != "NO_PROXY" {
@@ -253,11 +238,7 @@ const LEGACY_ROOT: &str = "spanbay-agent";
 /// `<system temp>/spanbay-agent-<uid>` (`spanbay-agent` where there are no user ids), not
 /// created.
 fn temp_root() -> Result<PathBuf, AppError> {
-    #[cfg(unix)]
-    let name = format!("{LEGACY_ROOT}-{}", own_uid()?);
-    #[cfg(not(unix))]
-    let name = LEGACY_ROOT.to_owned();
-    Ok(std::env::temp_dir().join(name))
+    Ok(crate::platform::private_temp_root(LEGACY_ROOT)?)
 }
 
 /// `<temp root>/<session_id>`, not created.
@@ -275,76 +256,4 @@ fn session_temp_path(session_id: &str) -> Result<PathBuf, AppError> {
     Ok(temp_root()?.join(session_id))
 }
 
-/// The user id this process runs as, read as the owner of a file it creates (no `unsafe`, no
-/// extra crate); cached. A failed probe is not cached.
-#[cfg(unix)]
-fn own_uid() -> Result<u32, AppError> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    static UID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    if let Some(uid) = UID.get() {
-        return Ok(*uid);
-    }
-    let io_error =
-        |error: std::io::Error| AppError::io(format!("cannot determine the current user: {error}"));
-    let probe = std::env::temp_dir().join(format!(".spanbay-uid-{}", std::process::id()));
-    let _ = std::fs::remove_file(&probe);
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&probe)
-        .map_err(io_error)?;
-    let uid = file.metadata().map_err(io_error)?.uid();
-    drop(file);
-    let _ = std::fs::remove_file(&probe);
-    Ok(*UID.get_or_init(|| uid))
-}
-
-/// Whether `root` is a real directory (not a link) of this user that nobody else can enter.
-pub(super) fn is_private_root(root: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let Ok(uid) = own_uid() else { return false };
-        std::fs::symlink_metadata(root).is_ok_and(|meta| {
-            meta.file_type().is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o077 == 0
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::symlink_metadata(root).is_ok_and(|meta| meta.file_type().is_dir())
-    }
-}
-
-/// Creates `root` (mode `0700`) when missing and checks that it is a private directory of this
-/// user ([`is_private_root`]): `create` succeeds on a directory or a link another user planted.
-///
-/// # Errors
-/// [`AppError::Io`]-style errors when it cannot be created or is not private.
-pub(super) fn ensure_private_root(root: &Path) -> Result<(), AppError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        match std::fs::DirBuilder::new().mode(0o700).create(root) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(AppError::io(format!(
-                    "cannot create {}: {error}",
-                    root.display()
-                )));
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    std::fs::create_dir_all(root)
-        .map_err(|error| AppError::io(format!("cannot create {}: {error}", root.display())))?;
-    if is_private_root(root) {
-        Ok(())
-    } else {
-        Err(AppError::io(format!(
-            "{} exists but is not a private directory of this user (a link, owned by someone else or open to others); remove it",
-            root.display()
-        )))
-    }
-}
+pub(super) use crate::platform::{ensure_private_root, is_private_root};

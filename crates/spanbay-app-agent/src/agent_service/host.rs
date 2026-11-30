@@ -115,18 +115,30 @@ const fn strictness(mode: ToolApproval) -> u8 {
 /// The permission mode in force for `session_id` now. A sub-agent's chat is never looser than its
 /// parent chat's current mode, so switching the parent to a stricter mode binds a
 /// running child at its next call. `None` when the chat is gone.
+#[cfg(test)]
 pub(super) fn session_mode(store: &WorkspaceStore, session_id: &str) -> Option<ToolApproval> {
-    let session = store.get_agent_session(session_id).ok().flatten()?;
-    let parent = session
-        .parent_session_id
-        .as_deref()
-        .and_then(|id| store.get_agent_session(id).ok().flatten());
-    Some(parent.map_or(session.permission_mode, |parent| {
+    session_mode_checked(store, session_id).ok().flatten()
+}
+
+/// Checked variant of [`session_mode`] that propagates storage failures so `plan_call` fails
+/// closed instead of silently falling back to a stale mode.
+fn session_mode_checked(
+    store: &WorkspaceStore,
+    session_id: &str,
+) -> Result<Option<ToolApproval>, crate::workspace::StorageError> {
+    let Some(session) = store.get_agent_session(session_id)? else {
+        return Ok(None);
+    };
+    let parent = match session.parent_session_id.as_deref() {
+        Some(id) => store.get_agent_session(id)?,
+        None => None,
+    };
+    Ok(Some(parent.map_or(session.permission_mode, |parent| {
         [session.permission_mode, parent.permission_mode]
             .into_iter()
             .min_by_key(|mode| strictness(*mode))
             .unwrap_or(session.permission_mode)
-    }))
+    })))
 }
 
 /// Runs `work` on the blocking pool with a clone of the state.
@@ -679,12 +691,14 @@ impl ServiceHost {
         if !root.end_wait() {
             return true;
         }
-        let limit = usize::from(self.settings.ai.agent.max_concurrent_runs);
         match self
             .state
             .agent
             .runs
-            .acquire_slot(|| limit, &self.run.cancel)
+            .acquire_slot(
+                || usize::from(self.state.settings().ai.agent.max_concurrent_runs),
+                &self.run.cancel,
+            )
             .await
         {
             Some(guard) => {
@@ -1327,18 +1341,45 @@ impl RunHost for ServiceHost {
             self.effective_chat_id().to_owned(),
             live.ai.agent.blocked_commands.clone(),
         );
-        let loaded = blocking(&self.state, move |state| {
+        let loaded = blocking(&self.state, move |state| -> Result<_, AppError> {
             let store = state.store();
-            (
-                store
-                    .list_permission_rules(Some(&rules_chat_id))
-                    .unwrap_or_default(),
-                store.list_tool_policy().unwrap_or_default(),
-                session_mode(&store, &session_id),
-            )
+            let rules = store
+                .list_permission_rules(Some(&rules_chat_id))
+                .map_err(command_error)?;
+            let policies = store.list_tool_policy().map_err(command_error)?;
+            let mode = session_mode_checked(&store, &session_id).map_err(command_error)?;
+            let data_dir = state.data_dirs().map(|dirs| {
+                std::fs::canonicalize(&dirs.root).unwrap_or_else(|_| dirs.root.clone())
+            });
+            let home = std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from)
+                .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+            Ok((rules, policies, mode, data_dir, home))
         })
         .await;
-        let (rules, policies, loaded_mode) = loaded.unwrap_or_default();
+        let (rules, policies, loaded_mode, data_dir, home) = match loaded {
+            Ok(Ok(data)) => data,
+            Ok(Err(error)) | Err(error) => {
+                spanbay_base::logging::log_line(
+                    spanbay_base::logging::LogLevel::Error,
+                    "agent.permissions",
+                    &format!(
+                        "refusing tool `{}`: failed to load permission policy: {error}",
+                        call.name
+                    ),
+                );
+                return ToolPlan {
+                    class: spec.class,
+                    risk,
+                    parallel_safe: false,
+                    verdict: Verdict::Refuse(
+                        "Blocked: permission rules could not be loaded from storage.".to_owned(),
+                    ),
+                    decided_by: Some("error:policy_load".to_owned()),
+                };
+            }
+        };
         let mode = loaded_mode.unwrap_or(self.session.permission_mode);
         if call.name == crate::agent_tools::web::FETCH_URL {
             self.guard_fetch(&mut inspection, mode);
@@ -1349,8 +1390,6 @@ impl RunHost for ServiceHost {
             .into_iter()
             .map(|policy| (policy.tool_key, policy.policy))
             .collect();
-        let data_dir = self.state.data_dirs().map(|dirs| dirs.root.clone());
-        let home = std::env::var_os("HOME").map(PathBuf::from);
         let tree_sessions: std::collections::HashSet<String> = {
             let root = self.root();
             let mut ids: std::collections::HashSet<String> = self
@@ -1659,7 +1698,7 @@ impl RunHost for ServiceHost {
     }
 
     fn approval_timeout_s(&self) -> u32 {
-        self.settings.ai.agent.approval_timeout_s
+        self.state.settings().ai.agent.approval_timeout_s
     }
 
     fn take_end_request(&self) -> bool {
@@ -1877,5 +1916,61 @@ mod live_output_tests {
         // The cut never splits a character: "h" plus the note (é is two bytes).
         assert_eq!(crossing, format!("h{LIVE_OUTPUT_CUT}"));
         assert_eq!(live_output_share(LIVE_OUTPUT_BYTES, "more".into()), None);
+    }
+
+    #[tokio::test]
+    async fn plan_call_fails_closed_when_permission_store_load_errors() {
+        let state = AppState::open_in_memory().unwrap();
+        let session = crate::agent_service::agent_session_create_impl(
+            &state,
+            crate::agent::model::AgentSessionInput {
+                permission_mode: Some(ToolApproval::AutoAll),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let run = ActiveRun::new(
+            crate::agent_service::run::initial_summary(
+                &session.id,
+                crate::agent::model::AgentRunKind::Main,
+                &crate::agent::model::AgentTarget::Named {
+                    name: "test".to_owned(),
+                },
+            ),
+            crate::cancel::CancelToken::new(),
+        );
+        state.agent.runs.register(&run).unwrap();
+        let model = ModelInfo::default();
+        let resolved = resolve(&state, &session, &model, Role::Main, false).await;
+        let host = ServiceHost::new(HostParts {
+            state: state.clone(),
+            run: Arc::clone(&run),
+            session: session.clone(),
+            settings: state.settings(),
+            resolved,
+            role: Role::Main,
+            model_label: "test/model".to_owned(),
+            model,
+            needles: Vec::new(),
+            slot: None,
+        });
+        state
+            .store()
+            .connection()
+            .execute("DROP TABLE agent_permission_rules", [])
+            .unwrap();
+        let call = ToolCall {
+            id: "call-1".to_owned(),
+            name: "todo_write".to_owned(),
+            arguments: serde_json::json!({"todos": []}).to_string(),
+        };
+        let plan = host.plan_call(&call).await;
+        assert!(
+            matches!(plan.verdict, Verdict::Refuse(_)),
+            "expected Verdict::Refuse on store error, got {:?}",
+            plan.verdict
+        );
+        assert_eq!(plan.decided_by.as_deref(), Some("error:policy_load"));
+        state.agent.runs.finish(&run.run_id);
     }
 }

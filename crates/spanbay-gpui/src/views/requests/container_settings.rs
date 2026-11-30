@@ -72,11 +72,7 @@ pub fn render_container_settings_tab(
                     .container_settings_description(),
                 cx,
             ))
-            .child(
-                div()
-                    .h(px(140.0))
-                    .child(multiline_input(&view.container_desc_input)),
-            )
+            .child(multiline_input(&view.container_desc_input).h(px(140.0)))
             .into_any_element(),
         ContainerSection::Auth => {
             let auth_kind = AuthKind::from_auth(&c.auth);

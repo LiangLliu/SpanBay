@@ -358,8 +358,23 @@
     ov()?.toast(`已前进至「${next}」`);
   }
 
+  const SET_PAGE_ALIASES = {
+    agent: "ai/agent",
+    personalization: "ai/personalization",
+    memory: "ai/memory",
+    subagents: "ai/subagents",
+    tools: "ai/tools",
+    permissions: "ai/permissions",
+    mcp: "ai/mcp",
+    skills: "ai/skills",
+    routing: "ai/routing",
+    catalog: "ai/catalog",
+    usage: "ai/usage",
+  };
+
   function setSettingsPage(pageId) {
-    const def = SETTINGS_PAGES[pageId] ? pageId : "appearance";
+    const mapped = SET_PAGE_ALIASES[pageId] || pageId;
+    const def = SETTINGS_PAGES[mapped] ? mapped : "appearance";
     state.setPage = def;
     const info = SETTINGS_PAGES[def];
     const appEl = byId("set-page-appearance");
@@ -1447,6 +1462,17 @@
         if (body) {
           body.hidden = !body.hidden;
           if (lbl) lbl.textContent = body.hidden ? "展开 ▸" : "收起 ▾";
+        }
+        break;
+      }
+      case "toggle-agent-limits": {
+        const body = byId("agent-limits-body");
+        const lbl = byId("agent-limits-toggle-lbl");
+        const arrow = byId("agent-limits-arrow");
+        if (body) {
+          body.hidden = !body.hidden;
+          if (lbl) lbl.textContent = body.hidden ? "展开配置" : "收起";
+          if (arrow) arrow.textContent = body.hidden ? "▸" : "▾";
         }
         break;
       }

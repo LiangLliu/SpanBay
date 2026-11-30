@@ -4192,13 +4192,14 @@ mod gpui_integration {
         let folder =
             std::env::temp_dir().join(format!("spanbay-rv-ui-test-{}", std::process::id(),));
         let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).expect("temp workspace dir");
-        let canonical_ws = folder.canonicalize().unwrap_or_else(|_| folder.clone());
+        let ws_dir = folder.join("ws");
+        let data_dir = folder.join("data");
+        std::fs::create_dir_all(&ws_dir).expect("temp workspace dir");
+        std::fs::create_dir_all(&data_dir).expect("create temp data dir");
+        let canonical_ws = ws_dir.canonicalize().unwrap_or_else(|_| ws_dir.clone());
         let before = "line1\nold_top\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nold_bot\nline12\n";
         let after = "line1\nnew_top\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nnew_bot\nline12\n";
         std::fs::write(canonical_ws.join("router.rs"), after).expect("write router.rs");
-        let data_dir = folder.join("data");
-        std::fs::create_dir_all(&data_dir).expect("create temp data dir");
         let rt = Arc::new(
             DesktopRuntime::open_at(&data_dir.join("spanbay.sqlite3")).expect("on-disk runtime"),
         );
@@ -10443,6 +10444,299 @@ mod gpui_integration {
                     .is_focused(window)
             );
         });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn settings_agent_8_pages_validation_and_draft_guard(cx: &mut TestAppContext) {
+        use crate::views::settings::SettingsView;
+        use spanbay_desktop::state::SettingsGroup;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(|window, cx| {
+            SettingsView::new(
+                SettingsSection::Agent,
+                spanbay_desktop::theme::ThemePreferences::default(),
+                window,
+                cx,
+            )
+        });
+        visual.run_until_parked();
+
+        for section in SettingsSection::ALL
+            .iter()
+            .copied()
+            .filter(|s| s.group() == SettingsGroup::Agent)
+        {
+            visual.update(|window, cx| {
+                view.update(cx, |v, cx| v.set_section(section, cx));
+                window.refresh();
+            });
+            visual.run_until_parked();
+        }
+
+        let agent = visual
+            .read(|cx| view.read(cx).agent_view.clone())
+            .expect("AgentSettingsView mounted");
+
+        // 1. Out-of-range numeric commit triggers inline error without persisting.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| v.set_section(SettingsSection::Agent, cx));
+            agent.update(cx, |a, cx| {
+                a.compact_pct_input.update(cx, |i, cx| {
+                    i.set_value("999", window, cx);
+                    cx.emit(crate::ui::InputEvent::Blur);
+                });
+            });
+            window.refresh();
+        });
+        visual.read(|cx| {
+            assert!(agent.read(cx).has_error(cx));
+        });
+        assert_eq!(
+            settings_get_impl(rt.state()).ai.agent.compact_threshold_pct,
+            85
+        );
+
+        // 2. Uncommitted numeric draft reverts when leaving Agent page.
+        visual.update(|window, cx| {
+            agent.update(cx, |a, cx| {
+                a.compact_pct_input
+                    .update(cx, |i, cx| i.set_value("77", window, cx));
+            });
+            view.update(cx, |v, cx| {
+                v.set_section(SettingsSection::Personalization, cx)
+            });
+            window.refresh();
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.refresh();
+            assert!(!agent.read(cx).has_error(cx));
+            assert_eq!(
+                agent.read(cx).compact_pct_input.read(cx).value().as_str(),
+                "85"
+            );
+        });
+
+        // 3. Personalization global instructions uses a real multi-line textarea filling its
+        //    280px height, inserts newlines on Enter, and keeps unsaved drafts across tab switches.
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let instr = agent.read(cx).instructions_input.clone();
+            assert!(
+                instr.read(cx).is_multi_line(),
+                "global instructions input must be multi-line"
+            );
+            let painted_h = instr.read(cx).input_bounds().size.height;
+            assert!(
+                painted_h >= gpui_kit::px(240.0),
+                "global instructions textarea must fill its 280px box instead of collapsing to one row (got {painted_h:?})"
+            );
+            instr.update(cx, |i, cx| {
+                i.focus(window, cx);
+                i.insert("Keep answers short.", window, cx);
+            });
+            window.dispatch_action(
+                Box::new(crate::ui::Enter {
+                    secondary: false,
+                    shift: false,
+                }),
+                cx,
+            );
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let instr = agent.read(cx).instructions_input.clone();
+            instr.update(cx, |i, cx| {
+                i.insert("Plan before editing.", window, cx);
+            });
+            window.refresh();
+            assert!(agent.read(cx).has_unsaved());
+            view.update(cx, |v, cx| v.set_section(SettingsSection::Tools, cx));
+            window.refresh();
+            assert!(!agent.read(cx).has_unsaved());
+            view.update(cx, |v, cx| {
+                v.set_section(SettingsSection::Personalization, cx)
+            });
+            window.refresh();
+            assert!(agent.read(cx).has_unsaved());
+            assert_eq!(
+                agent.read(cx).instructions_input.read(cx).value().as_str(),
+                "Keep answers short.\nPlan before editing."
+            );
+        });
+
+        // 4. Back-to-back list additions serialize cleanly and tasks are pruned once done.
+        let blocked_input = visual.read(|cx| agent.read(cx).blocked_cmd_input.clone());
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| v.set_section(SettingsSection::Permissions, cx));
+            blocked_input.update(cx, |i, cx| {
+                i.set_value("cmd-one *", window, cx);
+                cx.emit(crate::ui::InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                });
+            });
+        });
+        visual.update(|window, cx| {
+            blocked_input.update(cx, |i, cx| {
+                i.set_value("cmd-two *", window, cx);
+                cx.emit(crate::ui::InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                });
+            });
+            agent.update(cx, |a, cx| {
+                a.reload_all(cx);
+                a.reload_all(cx);
+            });
+        });
+        let mut settled = false;
+        for _ in 0..100 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                let a = agent.read(cx);
+                a.settings.ai.agent.blocked_commands.len() == 2
+                    && !a.is_loading()
+                    && a.pending_task_count() == 0
+            }) {
+                settled = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(settled, "back-to-back list edits and reloads should settle");
+        visual.read(|cx| {
+            let stored = settings_get_impl(rt.state());
+            assert_eq!(
+                stored.ai.agent.blocked_commands,
+                vec!["cmd-one *".to_owned(), "cmd-two *".to_owned()]
+            );
+            assert_eq!(
+                agent.read(cx).settings.ai.agent.blocked_commands,
+                vec!["cmd-one *".to_owned(), "cmd-two *".to_owned()]
+            );
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn mcp_json_import_confirms_enabled_stdio_transport_change_and_resets_trust(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::settings::agent::{AgentSettingsView, McpSheet};
+        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
+        use spanbay_desktop::core::agent::model::AgentMcpServer;
+        use spanbay_desktop::core::app::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+        use std::collections::BTreeMap;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let srv = AgentMcpServer {
+            id: "mcp-json-test".to_owned(),
+            name: "fs".to_owned(),
+            transport: McpTransportConfig::Stdio {
+                command: "npx".to_owned(),
+                args: vec!["-y".to_owned(), "srv".to_owned()],
+                env: BTreeMap::new(),
+                env_allow: vec!["AWS_REGION".to_owned()],
+                cwd: None,
+            },
+            enabled: true,
+            trusted: true,
+            updated_at_ms: 0,
+        };
+        let initial = agent_mcp_server_save_impl(rt.state(), srv, true).expect("seed mcp server");
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+
+        let mut parent_slot = None;
+        let mut sheet_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let parent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
+            let s =
+                cx.new(|cx| McpSheet::for_json(parent.clone(), vec![initial.clone()], window, cx));
+            parent_slot = Some(parent);
+            sheet_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let parent = parent_slot.expect("parent view");
+        let sheet = sheet_slot.expect("sheet view");
+        visual.run_until_parked();
+
+        // Brand-new form hides trust toggle via `is_new()`.
+        visual.update(|window, cx| {
+            let new_sheet = cx.new(|cx| McpSheet::for_new(parent.clone(), window, cx));
+            assert!(new_sheet.read(cx).is_new());
+        });
+
+        // Editing an enabled stdio server's command in JSON requires confirmation first.
+        let edited_json = r#"{"mcpServers":{"fs":{"command":"uvx","args":["-y","srv"],"env_allow":["AWS_REGION"],"enabled":true,"trusted":true}}}"#;
+        visual.update(|window, cx| {
+            sheet.update(cx, |s, cx| {
+                s.json_input
+                    .update(cx, |i, cx| i.set_value(edited_json, window, cx));
+                s.import_json(false, cx);
+            });
+        });
+        let mut confirmed_prompt = false;
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| sheet.read(cx).needs_stdio_confirm) {
+                confirmed_prompt = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            confirmed_prompt,
+            "enabled stdio transport edit in JSON must trigger needs_stdio_confirm"
+        );
+        visual.read(|cx| {
+            assert!(sheet.read(cx).error_msg.is_none());
+        });
+
+        // Confirming completes import and resets `trusted` to false on transport change.
+        visual.update(|_w, cx| {
+            sheet.update(cx, |s, cx| s.import_json(true, cx));
+        });
+        let mut saved_done = false;
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| !sheet.read(cx).saving && !sheet.read(cx).needs_stdio_confirm) {
+                saved_done = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(saved_done, "confirmed JSON import must finish cleanly");
+        let servers = agent_mcp_server_list_impl(rt.state()).expect("list servers");
+        assert_eq!(servers.len(), 1);
+        assert!(!servers[0].server.trusted);
+        assert!(servers[0].server.enabled);
+        assert!(matches!(
+            &servers[0].server.transport,
+            McpTransportConfig::Stdio { command, env_allow, .. }
+                if command == "uvx" && *env_allow == ["AWS_REGION"]
+        ));
 
         rt.shutdown_blocking();
     }

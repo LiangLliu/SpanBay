@@ -163,17 +163,17 @@ MCP stdio 服务器与 `shell` 均以当前用户权限在本机运行，不受 
 
 | Limit | Value | Range or owner |
 |---|---|---|
-| Concurrent top-level runs | 3 | Settings › AI › Agent › Limits, 1 to 8 (`MAX_CONCURRENT_RUNS`) |
-| Sub-agents (`task` calls) per run | 3 | Settings › AI › Agent › Limits, 1 to 8 (`MAX_SUBAGENTS`) |
-| Steps per run (each sub-agent has its own) | 20 | Settings › AI › Agent › Limits, 1 to 100 (`MAX_STEPS`) |
+| Concurrent top-level runs | 3 | Settings › Agent › Defaults › Run limits & caps, 1 to 8 (`MAX_CONCURRENT_RUNS`) |
+| Sub-agents (`task` calls) per run | 3 | Settings › Agent › Subagents, 1 to 8 (`MAX_SUBAGENTS`) |
+| Steps per run (each sub-agent has its own) | 20 | Settings › Agent › Defaults › Run limits & cost caps, 1 to 100 (`MAX_STEPS`) |
 | Approval wait, foreground chat | none | 前台已打开的对话不超时 |
-| Approval wait, run with no attached UI | 600 s | Settings › AI › Agent › Limits, 60 to 3,600 s (`APPROVAL_TIMEOUT_S`) |
+| Approval wait, run with no attached UI | 600 s | Settings › Agent › Permissions, 60 to 3,600 s (`APPROVAL_TIMEOUT_S`) |
 | Model stream stall | 90 s without a byte | 常量（首字节之后计时；睡眠唤醒后为 10 s，`STALL_TIMEOUT` / `WAKE_STALL_TIMEOUT`） |
 | Auto-compact threshold | 85 % of the model's maximum input | Settings › Agent，50 %–95 %；保留最近 2 轮（1–20，`AUTO_COMPACT_PCT`/`KEEP_RECENT_TURNS`） |
 | Replay buffer per run | 4,096 events or 1 MiB, whichever is smaller | 常量（运行结束后保留 10 分钟，`REPLAY_EVENTS` / `REPLAY_BYTES`） |
 | Background processes | 4 per chat, 8 app-wide, 8 hours each | 常量（`PROCESSES_PER_CHAT` / `PROCESSES_TOTAL` / `PROCESS_LIFETIME`） |
 | Queue | 5 messages per chat | 常量（`QUEUE_MESSAGES`） |
-| Cost cap per run | off | Settings › AI › Agent › Limits，按币种分别配置（USD / CNY） |
+| Cost cap per run | off | Settings › Agent › Defaults › Run limits & cost caps，按币种分别配置（USD / CNY） |
 | One tool result in the model context | min(256 KiB, 8 % window × 4 B) | 常量（单轮工具结果总和不超过窗口的 25 % × 4 B；窗口取本次会话从超限错误读到的值，未知时按 128,000 token 计） |
 | Transient retries of a model call before content | 2 | 常量（等 2 s、6 s，±25 %，或服务商的 `Retry-After`，最长 30 s，`TRANSIENT_RETRIES`） |
 | Identical tool calls before a notice to the model | 3 | 常量（同参数、同结果连续 3 次，提醒追加在该次结果末尾，`REPEAT_NOTICE_AFTER`） |

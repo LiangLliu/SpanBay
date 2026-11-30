@@ -11,7 +11,7 @@ use crate::ui::{
 
 use super::super::catalog::format::format_ago;
 use super::AgentSettingsView;
-use super::widgets::{section_card_flush, section_card_padded};
+use super::widgets::{render_load_state_card, section_card_flush, section_card_padded};
 
 pub(super) fn render_memory(
     view: &AgentSettingsView,
@@ -38,6 +38,20 @@ pub(super) fn render_memory(
             .sec_memory_trusted_d()
             .to_owned(),
     );
+
+    if view.config.is_none() && (view.loading_block || view.load_error().is_some()) {
+        return v_col()
+            .w_full()
+            .gap(px(8.0))
+            .child(render_load_state_card(
+                title,
+                Some(add_btn),
+                view.load_error(),
+                cx.listener(|this, _, _, cx| this.reload_all(cx)),
+                cx,
+            ))
+            .child(div().px(px(4.0)).child(intro));
+    }
 
     if view.trusted_folders.is_empty() {
         return section_card_padded(
@@ -101,7 +115,8 @@ pub(super) fn render_memory(
     for (idx, item) in view.trusted_folders.iter().enumerate() {
         let trust = &item.trust;
         let path = trust.path.clone();
-        let exists = item.info.as_ref().is_none_or(|i| i.exists);
+        let exists = item.info.as_ref().is_some_and(|i| i.exists);
+        let dir_missing = item.info.as_ref().is_some_and(|i| !i.exists);
         let instr_changed = item.info.as_ref().is_some_and(|i| i.instructions_changed);
         let instr_file = item.info.as_ref().and_then(|i| i.instructions_file.clone());
         let skill_count: u32 = item
@@ -156,9 +171,9 @@ pub(super) fn render_memory(
                     .truncate()
                     .child(SharedString::from(path.clone())),
             )
-            .children((!exists || instr_changed).then(|| {
+            .children((dir_missing || instr_changed).then(|| {
                 let mut warns = h_row().gap(px(6.0));
-                if !exists {
+                if dir_missing {
                     warns = warns.child(badge(
                         crate::ui::Tr(lang)
                             .settings()

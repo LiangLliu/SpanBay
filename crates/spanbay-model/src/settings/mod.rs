@@ -139,7 +139,10 @@ macro_rules! settings_sections {
                 if keys.is_empty() {
                     return Err(AppError::validation("keys must not be empty"));
                 }
-                let defaults = Self::default().section_value(section);
+                let mut defaults = Self::default().section_value(section);
+                match section {
+                    $(SettingsSection::$variant => <$ty>::extend_patch_schema(&mut defaults)),+
+                }
                 let mut value = self.section_value(section);
                 for key in keys {
                     let default = defaults
@@ -160,11 +163,30 @@ macro_rules! settings_sections {
                 let mut settings = Self::default();
                 for row in rows.iter().filter(|row| row.version <= SETTINGS_VERSION) {
                     $(if row.section == stringify!($field) {
-                        if let Ok(mut section) = serde_json::from_str::<$ty>(&row.value_json) {
-                            section.normalize_stored();
-                            if section.check().is_ok() {
-                                settings.$field = section;
+                        match serde_json::from_str::<$ty>(&row.value_json) {
+                            Ok(mut section) => {
+                                section.normalize_stored();
+                                match section.check() {
+                                    Ok(()) => settings.$field = section,
+                                    Err(error) => spanbay_base::logging::log_line(
+                                        spanbay_base::logging::LogLevel::Warn,
+                                        "settings",
+                                        &format!(
+                                            "stored `{}` settings failed validation ({}) and fell back to defaults",
+                                            row.section,
+                                            error.message()
+                                        ),
+                                    ),
+                                }
                             }
+                            Err(error) => spanbay_base::logging::log_line(
+                                spanbay_base::logging::LogLevel::Warn,
+                                "settings",
+                                &format!(
+                                    "stored `{}` settings could not be parsed ({error}) and fell back to defaults",
+                                    row.section
+                                ),
+                            ),
                         }
                     })+
                 }

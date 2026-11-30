@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use super::diff::change_counts;
-use super::ops::{FOLDER_CHANGED, io_error, read_existing_bytes};
+use super::ops::{FOLDER_CHANGED, io_error, read_existing_bytes, read_existing_file};
 use super::{AppliedWrite, BeforeWrite, DeleteArgs, Env, FileChangeRecord, MoveArgs};
 use crate::agent::tools::{FileChangeKind, ToolOutput, fs_safe};
 use spanbay_base::cancel::CancelToken;
@@ -56,8 +56,8 @@ pub(super) fn check_movable(
 
 /// The path of `path` inside the workspace, once more resolved to the same location (a folder
 /// that changed between the check and the change refuses it).
-fn inside<'a>(env: &Env, path: &'a Path, rel: &str) -> Result<&'a Path, AppError> {
-    match env.resolve(rel, true) {
+fn inside<'a>(env: &Env, path: &'a Path, rel: &str, for_write: bool) -> Result<&'a Path, AppError> {
+    match env.resolve(rel, for_write) {
         Ok(now) if now == path => path.strip_prefix(&env.workspace).ok(),
         _ => None,
     }
@@ -87,18 +87,19 @@ pub(super) fn delete_file(
     cancel: &CancelToken,
     before_write: BeforeWrite<'_>,
 ) -> Result<AppliedWrite, AppError> {
-    let path = env.resolve(&args.path, true)?;
+    let path = env.resolve(&args.path, false)?;
     let rel = env.relative(&path);
     check_deletable(&path, &rel)?;
     let seen = fs_safe::identity(&path)?;
-    let bytes = read_existing_bytes(&path, &rel)?;
+    let bytes = read_existing_bytes(env, &path, &rel)?;
     if cancel.is_cancelled() {
         return Err(AppError::cancelled());
     }
     let size = bytes.len();
     let record = removal(&rel, bytes);
+    let inside_rel = inside(env, &path, &rel, false)?;
     before_write(&record)?;
-    fs_safe::remove_in(&env.workspace, inside(env, &path, &rel)?, seen)?;
+    fs_safe::remove_in(&env.workspace, inside_rel, seen)?;
     Ok(AppliedWrite {
         output: ToolOutput::text(format!("Deleted {rel} ({size} bytes)")),
         changes: vec![record],
@@ -114,16 +115,14 @@ pub(super) fn move_file(
     cancel: &CancelToken,
     before_write: BeforeWrite<'_>,
 ) -> Result<AppliedWrite, AppError> {
-    let from = env.resolve(&args.from, true)?;
+    let from = env.resolve(&args.from, false)?;
     let to = env.resolve(&args.to, true)?;
     let (from_rel, to_rel) = (env.relative(&from), env.relative(&to));
     check_movable(&from, &from_rel, &to, &to_rel)?;
     let seen = fs_safe::identity(&from)?;
-    // The moved file keeps its mode (an executable script stays executable).
-    let permissions = std::fs::metadata(&from)
-        .map_err(|error| io_error(&from_rel, &error))?
-        .permissions();
-    let bytes = read_existing_bytes(&from, &from_rel)?;
+    // The moved file keeps its mode (an executable script stays executable), read from the same
+    // confirmed handle as its bytes.
+    let (bytes, permissions) = read_existing_file(env, &from, &from_rel)?;
     if cancel.is_cancelled() {
         return Err(AppError::cancelled());
     }
@@ -138,10 +137,10 @@ pub(super) fn move_file(
         removed: 0,
     };
     let removed = removal(&from_rel, bytes.clone());
+    let to_inside = inside(env, &to, &to_rel, true)?;
+    let from_inside = inside(env, &from, &from_rel, false)?;
     before_write(&created)?;
     before_write(&removed)?;
-    let to_inside = inside(env, &to, &to_rel)?;
-    let from_inside = inside(env, &from, &from_rel)?;
     fs_safe::create_in(&env.workspace, to_inside, &bytes, permissions).map_err(
         |error| match error {
             AppError::Conflict { .. } => AppError::conflict(FOLDER_CHANGED),

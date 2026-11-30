@@ -253,7 +253,33 @@ fn is_dynamic_allowlisted(area: &str, key: &str) -> bool {
     let Some(tool_name) = rest.strip_suffix(".d") else {
         return false;
     };
-    !tool_name.is_empty() && !tool_name.contains('.')
+    matches!(
+        tool_name,
+        "create_request"
+            | "delete_file"
+            | "edit_file"
+            | "fetch_url"
+            | "get_request"
+            | "get_trace"
+            | "glob"
+            | "grep"
+            | "list_dir"
+            | "list_environments"
+            | "list_requests"
+            | "move_file"
+            | "query_gateway_log"
+            | "read_file"
+            | "read_skill"
+            | "run_probe"
+            | "send_request"
+            | "shell"
+            | "shell_kill"
+            | "shell_output"
+            | "task"
+            | "todo_write"
+            | "web_search"
+            | "write_file"
+    )
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

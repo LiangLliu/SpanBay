@@ -206,13 +206,22 @@ impl AgentTool for McpResourceTool {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|uri| !uri.is_empty());
+            let timeout = ctx
+                .settings
+                .ai
+                .agent
+                .mcp_call_timeout_s
+                .get(&self.server_id)
+                .map_or(READ_TIMEOUT, |secs| {
+                    std::time::Duration::from_secs(u64::from(*secs))
+                });
             let parts = match uri {
                 None => connection
-                    .list_resources(READ_TIMEOUT)
+                    .list_resources(timeout)
                     .await
                     .map(|resources| vec![HubPart::text(listing(&resources))]),
                 Some(uri) => connection
-                    .read_resource(uri, READ_TIMEOUT, Some(ctx.cancel))
+                    .read_resource(uri, timeout, Some(ctx.cancel))
                     .await
                     .map(|result| result.parts),
             };

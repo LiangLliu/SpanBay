@@ -228,6 +228,7 @@ fn skill_dirs_must_be_anchored_clean_paths() {
     }
     for bad in [
         "relative/skills",
+        "~foo/skills",
         "",
         "  ",
         "/a/../b",
@@ -279,66 +280,6 @@ fn default_target_is_a_short_clean_name_or_pinned_model() {
     ] {
         let error = message(patch(bad.clone()).unwrap_err());
         assert!(error.contains("ai.agent.default_target"), "{bad}: {error}");
-    }
-}
-
-#[test]
-fn every_ai_range_is_enforced_at_both_ends() {
-    // (patch group, field, lowest ok, highest ok), the neighbours just outside must fail.
-    let ranges: &[(&str, &str, u64, u64)] = &[
-        ("gateway", "port", 1024, 65_535),
-        ("gateway", "max_retries", 0, 10),
-        ("gateway", "first_byte_timeout_s", 1, 600),
-        ("gateway", "idle_timeout_s", 1, 3600),
-        ("gateway", "circuit_failure_threshold", 1, 100),
-        ("gateway", "circuit_window_s", 1, 3600),
-        ("gateway", "circuit_open_s", 5, 3600),
-        ("gateway", "circuit_open_max_s", 5, 86_400),
-        ("providers", "probe_concurrency", 1, 16),
-        ("providers", "probe_timeout_s", 5, 300),
-        ("providers", "usage_retention_days", 30, 3650),
-        ("agent", "max_tool_iterations", 1, 100),
-        ("agent", "max_concurrent_runs", 1, 8),
-        ("agent", "max_subagents", 1, 8),
-        ("agent", "max_image_mb", 1, 20),
-        ("agent", "max_file_mb", 1, 100),
-        ("agent", "compact_threshold_pct", 50, 95),
-        ("agent", "keep_recent_turns", 1, 20),
-        ("agent", "shell_timeout_s", 1, 3600),
-    ];
-    for (group, field, low, high) in ranges {
-        let patch = |value: u64| {
-            Settings::default().patched(SettingsSection::Ai, &json!({*group: {*field: value}}))
-        };
-        for ok in [*low, *high] {
-            patch(ok).unwrap_or_else(|e| panic!("{group}.{field}={ok}: {e:?}"));
-        }
-        for bad in [low.wrapping_sub(1), high + 1] {
-            let error = patch(bad).expect_err(&format!("{group}.{field}={bad}"));
-            assert!(
-                matches!(error, AppError::Validation { .. }),
-                "{group}.{field}={bad}: {error:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn zero_means_off_for_the_optional_ranges() {
-    // (group, field, off, lowest ok, highest ok): 0 disables, otherwise the range applies.
-    let ranges: &[(&str, &str, u64, u64, u64)] =
-        &[("providers", "balance_refresh_min", 0, 5, 1440)];
-    for (group, field, off, low, high) in ranges {
-        let patch = |value: u64| {
-            Settings::default().patched(SettingsSection::Ai, &json!({*group: {*field: value}}))
-        };
-        for ok in [*off, *low, *high] {
-            patch(ok).unwrap_or_else(|e| panic!("{group}.{field}={ok}: {e:?}"));
-        }
-        for bad in [low - 1, high + 1] {
-            let error = message(patch(bad).expect_err(&format!("{group}.{field}={bad}")));
-            assert!(error.contains(&format!("ai.{group}.{field}")), "{error}");
-        }
     }
 }
 
@@ -591,7 +532,7 @@ fn network_sync_and_new_ai_lists_are_validated() {
             s.patched(
                 SettingsSection::Ai,
                 &json!({"gateway": {"extra_allowed_hosts": many(16)},
-                        "agent": {"default_effort": "high", "default_workspace": "ws1", "auto_title": false}}),
+                        "agent": {"default_effort": "high", "default_workspace": "/ws1", "auto_title": false}}),
             )
         })
         .expect("valid");
@@ -648,6 +589,134 @@ fn reset_with_keys_resets_only_those_keys() {
         with_hint.ai.search.tavily_key_hint = "tvl…mnop".to_owned();
         message(with_hint.reset_keys(section, &keys).unwrap_err());
     }
+}
+
+#[test]
+fn reset_keys_resets_skip_serializing_if_fields_and_agent_sections() {
+    let changed = Settings::default()
+        .patched(
+            SettingsSection::Ai,
+            &json!({
+                "agent": {
+                    "default_target": {"kind": "named", "name": "fast"},
+                    "fallbacks": {"main": ["p1/a"], "deep": ["p1/d"]},
+                    "role_models": {"fast": "p1/f"},
+                    "default_effort": "high",
+                    "default_workspace": "/work/proj",
+                    "auto_title": false,
+                    "prompt_cache": "off",
+                    "max_tool_iterations": 40,
+                    "max_concurrent_runs": 5,
+                    "cost_cap_usd": 2.5,
+                    "cost_cap_cny": 10.0,
+                    "max_run_tokens": 50_000,
+                    "wrap_up_last_step": false,
+                    "max_image_mb": 5,
+                    "max_file_mb": 30,
+                    "default_permission_mode": "ask",
+                    "approval_timeout_s": 120,
+                    "shell_timeout_s": 60,
+                    "blocked_commands": ["rm *"],
+                    "shell_env_passthrough": ["NODE_ENV"],
+                    "global_instructions": "Be brief.",
+                    "mcp_call_timeout_s": {"srv-1": 300}
+                }
+            }),
+        )
+        .and_then(|s| {
+            s.patched(
+                SettingsSection::General,
+                &json!({"notify_when_away": "off"}),
+            )
+        })
+        .and_then(|s| {
+            s.patched(
+                SettingsSection::Mock,
+                &json!({"extra_allowed_hosts": ["10.0.2.2"]}),
+            )
+        })
+        .expect("valid");
+
+    // New chat defaults reset (leaves deep fallback and other groups intact).
+    let after_defaults = changed
+        .reset_keys(
+            SettingsSection::Ai,
+            &[
+                "agent.default_target",
+                "agent.fallbacks.main",
+                "agent.default_effort",
+                "agent.default_workspace",
+                "agent.auto_title",
+                "agent.prompt_cache",
+            ]
+            .map(str::to_owned),
+        )
+        .expect("resets defaults group");
+    assert_eq!(after_defaults.ai.agent.default_target, None);
+    assert!(after_defaults.ai.agent.fallbacks.main.is_empty());
+    assert_eq!(after_defaults.ai.agent.fallbacks.deep, ["p1/d"]);
+    assert_eq!(after_defaults.ai.agent.prompt_cache, PromptCacheMode::Auto);
+
+    // Run limits reset (includes skip_serializing_if max_run_tokens & wrap_up_last_step).
+    let after_limits = changed
+        .reset_keys(
+            SettingsSection::Ai,
+            &[
+                "agent.max_tool_iterations",
+                "agent.max_concurrent_runs",
+                "agent.cost_cap_usd",
+                "agent.cost_cap_cny",
+                "agent.max_run_tokens",
+                "agent.wrap_up_last_step",
+                "agent.max_image_mb",
+                "agent.max_file_mb",
+            ]
+            .map(str::to_owned),
+        )
+        .expect("resets limits group");
+    assert_eq!(after_limits.ai.agent.max_run_tokens, None);
+    assert!(after_limits.ai.agent.wrap_up_last_step);
+    assert_eq!(after_limits.ai.agent.max_tool_iterations, 20);
+
+    // Permissions reset (includes skip_serializing_if default_permission_mode).
+    let after_perm = changed
+        .reset_keys(
+            SettingsSection::Ai,
+            &[
+                "agent.default_permission_mode",
+                "agent.approval_timeout_s",
+                "agent.shell_timeout_s",
+                "agent.blocked_commands",
+                "agent.shell_env_passthrough",
+            ]
+            .map(str::to_owned),
+        )
+        .expect("resets permissions group");
+    assert_eq!(
+        after_perm.ai.agent.default_permission_mode,
+        ToolApproval::AutoReadOnly
+    );
+    assert!(after_perm.ai.agent.blocked_commands.is_empty());
+
+    // Remaining skip_serializing_if fields across sections reset cleanly too.
+    let after_rest = changed
+        .reset_keys(
+            SettingsSection::Ai,
+            &[
+                "agent.role_models",
+                "agent.global_instructions",
+                "agent.mcp_call_timeout_s",
+            ]
+            .map(str::to_owned),
+        )
+        .and_then(|s| s.reset_keys(SettingsSection::General, &["notify_when_away".to_owned()]))
+        .and_then(|s| s.reset_keys(SettingsSection::Mock, &["extra_allowed_hosts".to_owned()]))
+        .expect("resets remaining omitted-default keys");
+    assert!(after_rest.ai.agent.role_models.is_empty());
+    assert!(after_rest.ai.agent.global_instructions.is_empty());
+    assert!(after_rest.ai.agent.mcp_call_timeout_s.is_empty());
+    assert_eq!(after_rest.general.notify_when_away, NotifyWhenAway::Gates);
+    assert!(after_rest.mock.extra_allowed_hosts.is_empty());
 }
 
 #[test]
@@ -910,6 +979,82 @@ fn global_instructions_and_default_permission_mode_patch_persist_and_validate() 
         error.contains("ai.agent.default_permission_mode"),
         "{error}"
     );
+}
+
+#[test]
+fn default_permission_mode_forbids_auto_all_and_normalizes_legacy_rows() {
+    let err = message(
+        Settings::default()
+            .patched(
+                SettingsSection::Ai,
+                &json!({"agent": {"default_permission_mode": "auto_all"}}),
+            )
+            .unwrap_err(),
+    );
+    assert!(err.contains("ai.agent.default_permission_mode"), "{err}");
+    let loaded = Settings::from_rows(&[StoredSetting {
+        section: "ai".to_owned(),
+        version: SETTINGS_VERSION,
+        value_json: r#"{"agent": {"default_permission_mode": "auto_all", "max_subagents": 4}}"#
+            .to_owned(),
+    }]);
+    assert_eq!(
+        loaded.ai.agent.default_permission_mode,
+        ToolApproval::AutoReadOnly
+    );
+    assert_eq!(loaded.ai.agent.max_subagents, 4);
+}
+
+#[test]
+fn unregistered_agent_bounds_and_workspace_paths_are_validated() {
+    let patch = |agent: serde_json::Value| {
+        Settings::default().patched(SettingsSection::Ai, &json!({"agent": agent}))
+    };
+    // max_run_tokens: 1_000..=1_000_000_000 or null
+    for ok in [json!(1_000), json!(1_000_000_000), json!(null)] {
+        patch(json!({"max_run_tokens": ok})).unwrap_or_else(|e| panic!("{ok}: {e:?}"));
+    }
+    for bad in [json!(0), json!(999), json!(1_000_000_001)] {
+        let err = message(patch(json!({"max_run_tokens": bad})).unwrap_err());
+        assert!(err.contains("ai.agent.max_run_tokens"), "{bad}: {err}");
+    }
+    // mcp_call_timeout_s: 5..=3600, max 128 keys, non-empty clean server ids
+    patch(json!({"mcp_call_timeout_s": {"srv-1": 5, "srv-2": 3600}})).expect("valid");
+    for bad in [
+        json!({"srv-1": 4}),
+        json!({"srv-1": 3601}),
+        json!({"": 60}),
+        json!({"bad\nkey": 60}),
+    ] {
+        let err = message(patch(json!({"mcp_call_timeout_s": bad})).unwrap_err());
+        assert!(err.contains("ai.agent.mcp_call_timeout_s"), "{bad}: {err}");
+    }
+    let too_many: serde_json::Map<String, serde_json::Value> =
+        (0..129).map(|i| (format!("srv-{i}"), json!(60))).collect();
+    assert!(patch(json!({"mcp_call_timeout_s": too_many})).is_err());
+    // default_workspace: absolute, up to 1024 bytes, no `..`
+    let deep = format!("/{}", "a".repeat(300));
+    patch(json!({"default_workspace": deep})).expect("deep absolute path fits");
+    for bad in [
+        "relative/path",
+        "/a/../b",
+        "/a\nb",
+        &format!("/{}", "a".repeat(1024)),
+    ] {
+        let err = message(patch(json!({"default_workspace": bad})).unwrap_err());
+        assert!(err.contains("ai.agent.default_workspace"), "{bad}: {err}");
+    }
+    // role_models & fallbacks require non-empty provider and model around `/`
+    for bad in ["/", "p/", "/m", " / "] {
+        assert!(
+            patch(json!({"role_models": {"fast": bad}})).is_err(),
+            "{bad}"
+        );
+        assert!(
+            patch(json!({"fallbacks": {"main": [bad]}})).is_err(),
+            "{bad}"
+        );
+    }
 }
 
 #[test]

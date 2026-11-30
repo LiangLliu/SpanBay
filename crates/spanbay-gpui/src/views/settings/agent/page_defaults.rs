@@ -1,26 +1,23 @@
 //! Settings › 智能体 › 默认 (`SettingsSection::Agent`, prototype `ai/agent`).
 
-use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
+use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::agent::model::AgentTarget;
 use spanbay_desktop::core::model::settings::{Language, PromptCacheMode, ReasoningEffortOrAuto};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_ghost, btn_secondary, h_row, icon_xs, palette, tab_bar_segmented,
-    tab_item, to_hsla, toggle_switch, v_col,
+    Tone, UiIcon, badge, btn_ghost, btn_secondary, disclosure_row_btn, h_row, icon_xs, palette,
+    tab_bar_segmented, tab_item, to_hsla, toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
 use super::widgets::{
     display_model_ref, model_picker_popover, num_box, render_fallback_chain, section_card,
-    section_card_flush, set_row,
+    section_card_flush, set_row, set_row_err,
 };
 
 pub(super) fn render_defaults(
     view: &AgentSettingsView,
-    lang: Language,
+    _lang: Language,
     cx: &mut Context<AgentSettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
@@ -47,6 +44,12 @@ pub(super) fn render_defaults(
             (Some(name.clone()), label)
         }
     };
+    let target_err = (view.config.is_some()
+        && matches!(&ag.default_target, Some(AgentTarget::Pinned { .. }))
+        && active_ref
+            .as_ref()
+            .is_some_and(|r| !view.model_choices.iter().any(|c| c.id_ref() == *r)))
+    .then(|| s.actions_err_model_unavailable());
 
     let ent_model = cx.entity().clone();
     let default_model_picker = model_picker_popover(
@@ -58,7 +61,7 @@ pub(super) fn render_defaults(
             s.page_defaults_last_used_follow_latest_choice(),
         )),
         view.model_choices.clone(),
-        lang,
+        &view.model_search_input,
         move |picked, cx| {
             let target_json = match picked {
                 None => serde_json::Value::Null,
@@ -80,7 +83,7 @@ pub(super) fn render_defaults(
     );
 
     // Fallback chain control
-    let fallback_ctl = render_fallback_chain(view, "main", &ag.fallbacks.main, providers, lang, cx);
+    let fallback_ctl = render_fallback_chain(view, "main", &ag.fallbacks.main, providers, cx);
 
     // Default reasoning effort segmented switch
     let effort_idx = match ag.default_effort {
@@ -154,38 +157,37 @@ pub(super) fn render_defaults(
             });
         });
 
-    let reset_defaults_btn = btn_ghost(
-        "agent-reset-defaults-sec",
-        s.page_defaults_restore_defaults(),
-    )
-    .on_click(cx.listener(|this, _, window, cx| {
-        this.reset_ai_keys(
-            &[
-                "agent.default_target",
-                "agent.fallbacks.main",
-                "agent.default_effort",
-                "agent.default_workspace",
-                "agent.auto_title",
-                "agent.prompt_cache",
-            ],
-            window,
-            cx,
-        );
-    }))
-    .into_any_element();
+    let reset_defaults_btn = btn_ghost("agent-reset-defaults-sec", s.page_defaults_reset())
+        .icon(icon_xs(UiIcon::RotateCcw))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.reset_ai_keys(
+                &[
+                    "agent.default_target",
+                    "agent.fallbacks.main",
+                    "agent.default_effort",
+                    "agent.default_workspace",
+                    "agent.auto_title",
+                    "agent.prompt_cache",
+                ],
+                window,
+                cx,
+            );
+        }))
+        .into_any_element();
 
     let sec_defaults = section_card(
         s.page_defaults_new_chat_defaults(),
         Some(reset_defaults_btn),
         v_col()
             .w_full()
-            .child(set_row(
+            .child(set_row_err(
                 s.f_ai_agent_default_target(),
                 None,
                 Some(SharedString::from(
                     s.page_defaults_model_a_new_chat_starts(),
                 )),
                 default_model_picker,
+                target_err,
                 cx,
             ))
             .child(set_row(
@@ -280,22 +282,28 @@ pub(super) fn render_defaults(
                 )),
                 cx,
             ))
-            .child(set_row(
+            .child(set_row_err(
                 s.page_defaults_compact_at(),
                 None,
                 Some(SharedString::from(
                     s.page_defaults_share_of_context_window_50(),
                 )),
                 num_box(&view.compact_pct_input, Some("%"), 84.0, cx),
+                view.field_errors
+                    .get("compact_threshold_pct")
+                    .map(String::as_str),
                 cx,
             ))
-            .child(set_row(
+            .child(set_row_err(
                 s.f_ai_agent_keep_recent_turns(),
                 None,
                 Some(SharedString::from(
                     s.page_defaults_recent_turns_kept_verbatim_during(),
                 )),
                 num_box(&view.keep_turns_input, Some(s.agent_unit_turns()), 84.0, cx),
+                view.field_errors
+                    .get("keep_recent_turns")
+                    .map(String::as_str),
                 cx,
             )),
         cx,
@@ -333,20 +341,10 @@ pub(super) fn render_defaults(
             );
         }));
 
-    let hover_bg = to_hsla(p.hover.composite_over(p.surface));
-    let mut disclosure_row = h_row()
-        .id("agent-limits-disclosure")
+    let disclosure_inner = h_row()
         .w_full()
         .justify_between()
         .gap(px(10.0))
-        .px(px(16.0))
-        .py(px(13.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.limits_open = !this.limits_open;
-            cx.notify();
-        }))
         .child(
             h_row()
                 .flex_1()
@@ -382,36 +380,54 @@ pub(super) fn render_defaults(
                 }),
         );
 
+    let disclosure_btn = disclosure_row_btn(
+        "agent-limits-disclosure",
+        view.limits_open,
+        disclosure_inner,
+        cx,
+    )
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.limits_open = !this.limits_open;
+        cx.notify();
+    }));
+
+    let mut disclosure_wrap = div().w_full().child(disclosure_btn);
     if view.limits_open {
-        disclosure_row = disclosure_row
+        disclosure_wrap = disclosure_wrap
             .border_b_1()
             .border_color(to_hsla(p.line.composite_over(p.surface)));
     }
 
-    let mut limits_inner = v_col().w_full().child(disclosure_row);
+    let mut limits_inner = v_col().w_full().child(disclosure_wrap);
     if view.limits_open {
         limits_inner = limits_inner.child(
             v_col()
                 .w_full()
                 .px(px(16.0))
                 .mb(px(-1.0))
-                .child(set_row(
+                .child(set_row_err(
                     s.page_defaults_max_tool_steps_per_run(),
-                    None,
+                    Some(SharedString::from(s.page_defaults_local_only())),
                     Some(SharedString::from(s.page_defaults_model_calls_per_run_1())),
                     num_box(&view.max_steps_input, Some(s.agent_unit_calls()), 84.0, cx),
+                    view.field_errors
+                        .get("max_tool_iterations")
+                        .map(String::as_str),
                     cx,
                 ))
-                .child(set_row(
+                .child(set_row_err(
                     s.page_defaults_max_concurrent_runs(),
-                    None,
+                    Some(SharedString::from(s.page_defaults_local_only())),
                     Some(SharedString::from(s.page_defaults_runs_active_at_once_1())),
                     num_box(&view.max_runs_input, Some(s.agent_unit_runs()), 84.0, cx),
+                    view.field_errors
+                        .get("max_concurrent_runs")
+                        .map(String::as_str),
                     cx,
                 ))
-                .child(set_row(
+                .child(set_row_err(
                     s.page_defaults_stop_a_run_above_cost(),
-                    None,
+                    Some(SharedString::from(s.page_defaults_local_only())),
                     Some(SharedString::from(
                         s.page_defaults_leave_empty_for_off_pauses(),
                     )),
@@ -419,15 +435,22 @@ pub(super) fn render_defaults(
                         .gap(px(10.0))
                         .child(num_box(&view.cost_usd_input, Some("USD"), 76.0, cx))
                         .child(num_box(&view.cost_cny_input, Some("CNY"), 76.0, cx)),
+                    view.field_errors.get("cost_cap").map(String::as_str),
                     cx,
                 ))
-                .child(set_row(
+                .child(set_row_err(
                     s.page_defaults_token_limit_per_run(),
                     Some(SharedString::from(s.page_defaults_local_only())),
                     Some(SharedString::from(
                         s.page_defaults_pauses_at_this_many_input(),
                     )),
-                    num_box(&view.max_tokens_input, Some("tok"), 108.0, cx),
+                    num_box(
+                        &view.max_tokens_input,
+                        Some(s.agent_unit_tokens()),
+                        108.0,
+                        cx,
+                    ),
+                    view.field_errors.get("max_run_tokens").map(String::as_str),
                     cx,
                 ))
                 .child(set_row(
@@ -447,7 +470,7 @@ pub(super) fn render_defaults(
                     )),
                     cx,
                 ))
-                .child(set_row(
+                .child(set_row_err(
                     s.page_defaults_attachment_size_image_edge(),
                     None,
                     Some(SharedString::from(s.page_defaults_limits_for_images_1_20())),
@@ -465,6 +488,10 @@ pub(super) fn render_defaults(
                             60.0,
                             cx,
                         )),
+                    view.field_errors
+                        .get("max_image_mb")
+                        .or_else(|| view.field_errors.get("max_file_mb"))
+                        .map(String::as_str),
                     cx,
                 )),
         );

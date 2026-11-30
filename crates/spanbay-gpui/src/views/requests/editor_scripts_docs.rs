@@ -208,7 +208,7 @@ pub(super) fn render_docs_tab(
             },
         )));
     } else {
-        root = root.child(div().h(px(130.0)).child(multiline_input(&view.docs_input)));
+        root = root.child(multiline_input(&view.docs_input).h(px(130.0)));
     }
 
     root = root.child(section_header(

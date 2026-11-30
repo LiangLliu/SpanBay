@@ -227,7 +227,8 @@ fn user_driven_refusals_carry_no_tool_code_line() {
     fs::create_dir_all(&outside).unwrap();
     fs::create_dir_all(&workspace).unwrap();
     symlink(&outside, workspace.join("link")).unwrap();
-    let undo = undo_file_change(&workspace, "link/new.txt", None, Some(""), true).unwrap_err();
+    let undo =
+        undo_file_change(&workspace, None, "link/new.txt", None, Some(""), true).unwrap_err();
     assert!(matches!(undo, AppError::Validation { .. }));
     assert!(!undo.message().starts_with('{'), "{undo:?}");
     assert!(undo.message().contains("outside the workspace"), "{undo:?}");
@@ -1182,12 +1183,12 @@ async fn a_deleted_file_is_journaled_and_comes_back_on_undo() {
     let workspace = canonical_workspace(fx.dir.path()).unwrap();
     let before = record.before_bytes.as_deref();
     assert_eq!(
-        undo_file_change(&workspace, "src/old.rs", before, None, false).unwrap(),
+        undo_file_change(&workspace, None, "src/old.rs", before, None, false).unwrap(),
         UndoOutcome::Restored
     );
     assert_eq!(fx.dir.read("src/old.rs"), "fn a() {}\nfn b() {}\n");
     assert_eq!(
-        undo_file_change(&workspace, "src/old.rs", before, None, false).unwrap(),
+        undo_file_change(&workspace, None, "src/old.rs", before, None, false).unwrap(),
         UndoOutcome::Conflict
     );
     // Folders and missing files are refused.
@@ -1280,4 +1281,75 @@ async fn batch_edits_apply_in_order_or_not_at_all() {
     assert_eq!(fx.dir.read("m.rs"), "let a = 10;\nlet c = 2;\n");
     let both = json!({"path": "m.rs", "old_string": "a", "new_string": "b", "edits": [{"old_string": "a", "new_string": "b"}]});
     assert!(fx.err("edit_file", both).await.contains("not both"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nonexistent_parent_cannot_bypass_symlink_canonicalization_or_git_case_guard() {
+    use std::os::unix::fs::symlink;
+
+    let outside = TempDir::new("fs-escape-outside");
+    outside.file("secret.txt", "top-secret\n");
+    let fx = Fixture::new();
+    symlink(outside.path(), fx.dir.path().join("escape_link")).unwrap();
+    let ws = canonical_workspace(fx.dir.path()).unwrap();
+    let guard = PathGuard::for_process(None);
+
+    // P0-2: missing component followed by `..` must re-enable canonicalization on `escape_link`.
+    for candidate in [
+        "nonexistent/../escape_link/secret.txt",
+        "a/b/../../escape_link/secret.txt",
+        "sub/missing/../../escape_link/new.txt",
+    ] {
+        let _ = fs::create_dir_all(fx.dir.path().join("sub"));
+        assert!(
+            matches!(guard.confine(&ws, candidate, false), Ok(Err(_))),
+            "read confine must block {candidate}"
+        );
+        assert!(
+            matches!(guard.confine(&ws, candidate, true), Ok(Err(_))),
+            "write confine must block {candidate}"
+        );
+    }
+    let read_err = fx
+        .err(
+            "read_file",
+            json!({"path": "nonexistent/../escape_link/secret.txt"}),
+        )
+        .await;
+    assert!(read_err.contains("outside the workspace"), "{read_err}");
+    let write_err = fx
+        .err(
+            "write_file",
+            json!({"path": "nonexistent/../escape_link/pwn.txt", "content": "x"}),
+        )
+        .await;
+    assert!(write_err.contains("outside the workspace"), "{write_err}");
+    assert!(!outside.path().join("pwn.txt").exists());
+
+    // P1-6: case-insensitive `.GIT` write hard-block.
+    let git_write = fx
+        .inspect(
+            "write_file",
+            json!({"path": ".GIT/hooks/post-checkout", "content": "#!/bin/sh\n"}),
+        )
+        .unwrap();
+    assert!(
+        git_write.hard_block.is_some(),
+        "uppercase .GIT write must be hard-blocked"
+    );
+
+    // P1-6: `undo_file_change` honors `data_root`.
+    let data_dir = fx.dir.path().join("spanbay-data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let err = undo_file_change(
+        &ws,
+        Some(&data_dir),
+        "spanbay-data/db.sqlite",
+        Some(b"x"),
+        None,
+        true,
+    )
+    .unwrap_err();
+    assert!(err.message().contains("protected location"), "{err:?}");
 }

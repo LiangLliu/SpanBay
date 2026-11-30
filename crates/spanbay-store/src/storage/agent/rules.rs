@@ -134,6 +134,38 @@ fn validate_rule(rule: &PermissionRule) -> Result<(), StorageError> {
     Ok(())
 }
 
+fn read_permission_rule_rows(
+    mut statement: rusqlite::CachedStatement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<PermissionRule>, StorageError> {
+    let rows = statement.query_map(params, |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, i64>(6)?,
+        ))
+    })?;
+    let mut rules = Vec::new();
+    for row in rows {
+        let (id, session_id, workspace_dir, tool_pattern, arg_pattern, action, created_at_ms) =
+            row?;
+        rules.push(PermissionRule {
+            id,
+            session_id,
+            workspace_dir,
+            tool_pattern,
+            arg_pattern,
+            action: PermissionAction::parse(&action).ok_or_else(|| invalid("action", action))?,
+            created_at_ms,
+        });
+    }
+    Ok(rules)
+}
+
 impl WorkspaceStore {
     /// The rules that can apply to `session_id`: every global rule, every workspace rule and,
     /// when given, that session's rules; oldest first.
@@ -141,7 +173,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
     ) -> Result<Vec<PermissionRule>, StorageError> {
-        let mut statement = self.connection.prepare_cached(
+        let statement = self.connection.prepare_cached(
             "
             SELECT id, session_id, workspace_dir, tool_pattern, arg_pattern, action, created_at_ms
             FROM agent_permission_rules
@@ -149,33 +181,19 @@ impl WorkspaceStore {
             ORDER BY created_at_ms, id
             ",
         )?;
-        let rows = statement.query_map(params![session_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, i64>(6)?,
-            ))
-        })?;
-        let mut rules = Vec::new();
-        for row in rows {
-            let (id, session_id, workspace_dir, tool_pattern, arg_pattern, action, created_at_ms) =
-                row?;
-            rules.push(PermissionRule {
-                id,
-                session_id,
-                workspace_dir,
-                tool_pattern,
-                arg_pattern,
-                action: PermissionAction::parse(&action)
-                    .ok_or_else(|| invalid("action", action))?,
-                created_at_ms,
-            });
-        }
-        Ok(rules)
+        read_permission_rule_rows(statement, params![session_id])
+    }
+
+    /// Every stored permission rule (folder-scoped and chat-scoped), oldest first.
+    pub fn list_all_permission_rules(&self) -> Result<Vec<PermissionRule>, StorageError> {
+        let statement = self.connection.prepare_cached(
+            "
+            SELECT id, session_id, workspace_dir, tool_pattern, arg_pattern, action, created_at_ms
+            FROM agent_permission_rules
+            ORDER BY created_at_ms, id
+            ",
+        )?;
+        read_permission_rule_rows(statement, [])
     }
 
     /// Validates and upserts a rule, returning what is stored. A blank `id` gets a fresh one and

@@ -377,14 +377,15 @@ impl McpConnection {
         timeout: Duration,
         log: Option<LogSink>,
     ) -> Result<Self, AppError> {
-        Self::connect_with_network(config, cwd, proxy, None, timeout, log).await
+        Self::connect_with_network(config, cwd, None, proxy, None, timeout, log).await
     }
 
     /// [`Self::connect_logged`] with explicit effective network configuration for HTTP MCP servers
-    /// (proxy, `no_proxy`, and custom CA bundle).
+    /// (proxy, `no_proxy`, and custom CA bundle) and an optional dedicated `TMPDIR` for stdio.
     pub async fn connect_with_network(
         config: &McpTransportConfig,
         cwd: Option<&Path>,
+        temp_dir: Option<&Path>,
         proxy: Option<&str>,
         network: Option<&spanbay_model::settings::NetworkSettings>,
         timeout: Duration,
@@ -407,6 +408,7 @@ impl McpConnection {
                     env,
                     env_allow,
                     cwd,
+                    temp_dir,
                     proxy,
                     path.as_deref(),
                     log,

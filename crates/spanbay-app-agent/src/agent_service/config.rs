@@ -81,10 +81,11 @@ pub(crate) fn server_needs_review(state: &AppState, server: &AgentMcpServer) -> 
     }
 }
 
-/// The tools of `server` whose definition no longer matches its pin, by server-side name. Only a
-/// trusted server has pins: a tool of it without one is pinned now (the user saw the tool list
-/// when trusting the server); an untrusted server has none drifted. A store failure counts
-/// every tool as drifted, so nothing is believed that cannot be checked.
+/// The tools of `server` whose definition is unpinned or no longer matches its pin, by
+/// server-side name. Only a trusted server has pins: any newly advertised or modified tool
+/// counts as drifted until the user explicitly reviews it ([`agent_mcp_tool_review_impl`]). An
+/// untrusted server has none drifted (all of its tools already ask once every time). A store
+/// failure counts every tool as drifted, so nothing is believed that cannot be checked.
 pub(crate) fn drifted_tools(
     state: &AppState,
     server: &AgentMcpServer,
@@ -97,20 +98,17 @@ pub(crate) fn drifted_tools(
     let Ok(pins) = store.mcp_tool_pins(&server.id) else {
         return tools.iter().map(|tool| tool.name.clone()).collect();
     };
-    let mut fresh = Vec::new();
-    let mut drifted = Vec::new();
-    for tool in tools {
-        let fingerprint = tool_fingerprint(tool);
-        match pins.get(&tool.name) {
-            None => fresh.push((tool.name.clone(), fingerprint)),
-            Some(pinned) if *pinned != fingerprint => drifted.push(tool.name.clone()),
-            Some(_) => {}
-        }
-    }
-    if !fresh.is_empty() && store.pin_mcp_tools(&server.id, &fresh).is_err() {
-        drifted.extend(fresh.into_iter().map(|(name, _)| name));
-    }
-    drifted
+    tools
+        .iter()
+        .filter(|tool| {
+            let fingerprint = tool_fingerprint(tool);
+            match pins.get(&tool.name) {
+                Some(pinned) => *pinned != fingerprint,
+                None => true,
+            }
+        })
+        .map(|tool| tool.name.clone())
+        .collect()
 }
 
 /// The trust state of `server` and its drifted tools (from the cached tool list).
@@ -160,6 +158,7 @@ fn server_status(state: &AppState, server: &AgentMcpServer) -> McpServerStatus {
     let global_scopes = crate::app::current_global_scopes(state).ok();
     match resolve_transport_with_globals(
         state.secrets().as_ref(),
+        &server.id,
         &server.transport,
         global_scopes.as_ref(),
     ) {
@@ -259,7 +258,11 @@ fn start_confirmation(
     };
     let unapproved = match previous {
         None => true,
-        Some(previous) => !previous.enabled || server_needs_review(state, previous),
+        Some(previous) => {
+            !previous.enabled
+                || server_needs_review(state, previous)
+                || previous.transport != server.transport
+        }
     };
     (server.enabled && unapproved).then(|| {
         format!(
@@ -316,28 +319,54 @@ pub fn agent_mcp_server_save_impl(
     }
     let secrets = state.secrets();
     externalize_transport(secrets.as_ref(), &server.id, &mut server.transport)?;
+    let new_fp = config_fingerprint(&server.transport);
+    let transport_changed = previous
+        .as_ref()
+        .is_none_or(|prev| config_fingerprint(&prev.transport) != new_fp);
+    let was_needs_review = previous
+        .as_ref()
+        .is_some_and(|prev| server_needs_review(state, prev));
+    // Never carry or grant trust across a brand-new server, a changed transport (command/args/
+    // url/cwd/env_allow/keys), or an unreviewed synced config: trusting requires explicit review
+    // of the settled server's tools.
+    if transport_changed || was_needs_review {
+        server.trusted = false;
+    }
+    // Saving is the user's review of exactly this configuration (written atomically with the row).
     state
         .store()
-        .save_agent_mcp_server(&server)
+        .save_agent_mcp_server_with_review(&server, Some(&new_fp))
         .map_err(command_error)?;
-    if let Some(previous) = previous {
+    if let Some(prev) = &previous {
         prune_server_secrets(
             secrets.as_ref(),
             &server.id,
-            &previous.transport,
+            &prev.transport,
             Some(&server.transport),
         )?;
     }
-    // Saving is the user's review of exactly this configuration.
-    state
-        .store()
-        .set_mcp_review_baseline(&server.id, &config_fingerprint(&server.transport))
-        .map_err(command_error)?;
-    if !server.trusted {
+    if !server.trusted || transport_changed || was_needs_review {
         state
             .store()
             .clear_mcp_tool_pins(&server.id)
             .map_err(command_error)?;
+    } else if !previous.as_ref().is_some_and(|prev| prev.trusted) {
+        // Transitioning untrusted -> trusted on the same unchanged transport pins only the tools
+        // already cached and visible to the user; any tool added later still requires review.
+        let pins: Vec<(String, String)> = state
+            .agent
+            .mcp
+            .cached_tools(&server.id)
+            .unwrap_or_default()
+            .iter()
+            .map(|tool| (tool.name.clone(), tool_fingerprint(tool)))
+            .collect();
+        if !pins.is_empty() {
+            state
+                .store()
+                .pin_mcp_tools(&server.id, &pins)
+                .map_err(command_error)?;
+        }
     }
     if server.enabled {
         state.agent.mcp.restart(&server.id);
@@ -345,6 +374,74 @@ pub fn agent_mcp_server_save_impl(
         state.agent.mcp.mark_disabled(&server.id);
     }
     state.sync.notify_changed();
+    Ok(server)
+}
+
+/// Saves an MCP server arriving from sync/import without counting it as reviewed by the user:
+/// writes the server row and `MCP_REVIEW_PENDING` atomically in SQLite when the server is new or
+/// its transport changed, never auto-restarting an unreviewed server.
+///
+/// # Errors
+/// Validation, conflict, and storage errors.
+pub fn agent_mcp_server_save_from_sync_impl(
+    state: &AppState,
+    mut server: AgentMcpServer,
+) -> Result<AgentMcpServer, AppError> {
+    server.name = server.name.trim().to_owned();
+    if server.name.is_empty() {
+        return Err(AppError::validation("an MCP server needs a name"));
+    }
+    validate_transport(&server.transport)?;
+    if server.id.trim().is_empty() {
+        server.id = new_entity_id("mcp");
+    }
+    server.updated_at_ms = current_time_ms();
+    let previous = {
+        let store = state.store();
+        let servers = store.list_agent_mcp_servers().map_err(command_error)?;
+        let key = mcp_name_key(&server.name);
+        if servers
+            .iter()
+            .any(|other| mcp_name_key(&other.name) == key && other.id != server.id)
+        {
+            return Err(AppError::conflict(format!(
+                "an MCP server named {} already exists (names are compared with every character \
+                 other than letters, digits and `-` read as `_`)",
+                server.name
+            )));
+        }
+        servers.into_iter().find(|other| other.id == server.id)
+    };
+    let secrets = state.secrets();
+    externalize_transport(secrets.as_ref(), &server.id, &mut server.transport)?;
+    let new_fp = config_fingerprint(&server.transport);
+    let needs_review = previous
+        .as_ref()
+        .is_none_or(|prev| config_fingerprint(&prev.transport) != new_fp);
+    let review_fp = needs_review.then_some(crate::workspace::storage::MCP_REVIEW_PENDING);
+    state
+        .store()
+        .save_agent_mcp_server_with_review(&server, review_fp)
+        .map_err(command_error)?;
+    if let Some(prev) = &previous {
+        prune_server_secrets(
+            secrets.as_ref(),
+            &server.id,
+            &prev.transport,
+            Some(&server.transport),
+        )?;
+    }
+    if !server.trusted || needs_review {
+        state
+            .store()
+            .clear_mcp_tool_pins(&server.id)
+            .map_err(command_error)?;
+    }
+    if !server.enabled {
+        state.agent.mcp.mark_disabled(&server.id);
+    } else if needs_review || server_needs_review(state, &server) {
+        state.agent.mcp.mark_needs_review(&server.id);
+    }
     Ok(server)
 }
 
@@ -421,7 +518,8 @@ pub async fn agent_mcp_server_restart_impl(
     }
     state.agent.mcp.restart(server_id);
     let outcome = async {
-        let transport = resolve_blocking(state, server.transport.clone()).await?;
+        let transport =
+            resolve_blocking(state, server.id.clone(), server.transport.clone()).await?;
         state
             .agent
             .mcp
@@ -472,13 +570,14 @@ pub fn agent_mcp_last_seq(state: &AppState) -> u64 {
 /// thread (both read from SQLite).
 async fn resolve_blocking(
     state: &AppState,
+    server_id: String,
     transport: McpTransportConfig,
 ) -> Result<McpTransportConfig, AppError> {
     let secrets = Arc::clone(state.secrets());
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let scopes = crate::app::current_global_scopes(&state)?;
-        resolve_transport_with_globals(secrets.as_ref(), &transport, Some(&scopes))
+        resolve_transport_with_globals(secrets.as_ref(), &server_id, &transport, Some(&scopes))
     })
     .await
     .map_err(|error| AppError::internal(format!("secret lookup failed: {error}")))?
@@ -498,7 +597,8 @@ pub async fn agent_mcp_server_test_impl(
     let test_id = format!("{TEST_ID_PREFIX}{}", server.id);
     state.agent.mcp.disconnect(&test_id);
     let outcome = async {
-        let transport = resolve_blocking(state, server.transport.clone()).await?;
+        let transport =
+            resolve_blocking(state, server.id.clone(), server.transport.clone()).await?;
         let connection = state
             .agent
             .mcp
@@ -647,6 +747,7 @@ pub fn agent_skill_remove_impl(state: &AppState, name: &str) -> Result<(), AppEr
         .find(|skill| skill.name == name)
         .ok_or_else(|| AppError::not_found(format!("no imported skill named {name}")))?;
     std::fs::remove_dir_all(&skill.path).map_err(|error| AppError::io(error.to_string()))?;
+    let _ = state.store().delete_agent_skill_flag(name);
     state.sync.notify_changed();
     Ok(())
 }

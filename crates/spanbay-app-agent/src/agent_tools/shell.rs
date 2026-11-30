@@ -66,8 +66,6 @@ const READ_CHUNK: usize = 8 * 1024;
 /// How long output may still arrive after the process exited (a background child can hold the
 /// pipe open); past it the leftover process group is killed.
 const EXIT_DRAIN_GRACE: Duration = Duration::from_millis(200);
-/// How long `SIGTERM` gets before `SIGKILL`.
-/// How long the process group gets to disappear after `SIGKILL`.
 /// Why a command with a secret in a URL query is refused (no card, in every mode). It
 /// never echoes the value.
 const SECRET_BLOCK: &str = "Blocked: the input contains a secret value.";

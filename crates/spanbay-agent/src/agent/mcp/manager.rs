@@ -158,13 +158,36 @@ impl McpManager {
         self.alive(server_id) && lock(&self.stale_globals).contains(server_id)
     }
 
+    /// Dedicated private temp/working directory `<system temp>/spanbay-mcp-<uid>/<server id>`
+    /// (mode `0700`, verified against symlink/foreign-owner hijacking).
+    fn server_temp_dir(server_id: &str) -> Result<PathBuf, AppError> {
+        let mut name: String = server_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if name.is_empty() {
+            name.push_str("default");
+        }
+        let root = spanbay_base::platform::private_temp_root("spanbay-mcp")?;
+        spanbay_base::platform::ensure_private_root(&root)?;
+        let dir = root.join(name);
+        spanbay_base::platform::create_private_dir_all(&dir)
+            .map_err(|error| AppError::io(format!("cannot create {}: {error}", dir.display())))?;
+        Ok(dir)
+    }
+
     /// The directory a stdio server of `server_id` runs in: the config's `cwd` when the user
-    /// declared one, else `<system temp>/spanbay-mcp/<server id>` (created, owner-only): never
-    /// the data folder, the home directory or a chat's folder. `None` for an
-    /// http server.
+    /// declared one, else `<system temp>/spanbay-mcp-<uid>/<server id>` (created, owner-only):
+    /// never the data folder, the home directory or a chat's folder. `None` for an http server.
     ///
     /// # Errors
-    /// [`AppError::Io`] when the default directory cannot be created.
+    /// [`AppError::Io`] when the default directory cannot be created or the temp root is unsafe.
     pub fn working_dir(
         server_id: &str,
         config: &McpTransportConfig,
@@ -175,26 +198,13 @@ impl McpManager {
         if let Some(cwd) = cwd.as_deref().filter(|cwd| !cwd.trim().is_empty()) {
             return Ok(Some(PathBuf::from(cwd)));
         }
-        let name: String = server_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let dir = std::env::temp_dir().join("spanbay-mcp").join(name);
-        spanbay_base::platform::create_private_dir_all(&dir)
-            .map_err(|error| AppError::io(format!("cannot create {}: {error}", dir.display())))?;
-        Ok(Some(dir))
+        Self::server_temp_dir(server_id).map(Some)
     }
 
     /// The live connection of `server_id`, connecting (outside the lock) when there is none, it
     /// died, or the resolved `config` differs from the cached one. A stdio server runs in the
-    /// directory of [`Self::working_dir`] and gets the proxy variables when `proxy` (the app's
-    /// network proxy URL) is set. A
+    /// directory of [`Self::working_dir`], receives its private per-server `TMPDIR`, and gets the
+    /// effective proxy variables (from [`Self::set_network`] when installed, else `proxy`). A
     /// racing double connect keeps the first. After a failed connect the same error is returned
     /// without retrying for 60 s, unless the config changed or [`Self::disconnect`] ran. A fresh
     /// connection invalidates the cached tool list. Status changes are published.
@@ -205,9 +215,19 @@ impl McpManager {
         proxy: Option<&str>,
         timeout: Duration,
     ) -> Result<Arc<McpConnection>, AppError> {
+        let temp_dir = matches!(config, McpTransportConfig::Stdio { .. })
+            .then(|| Self::server_temp_dir(server_id))
+            .transpose()?;
+        let cwd = match config {
+            McpTransportConfig::Stdio { cwd: Some(dir), .. } if !dir.trim().is_empty() => {
+                Some(PathBuf::from(dir))
+            }
+            McpTransportConfig::Stdio { .. } => temp_dir.clone(),
+            McpTransportConfig::Http { .. } => None,
+        };
         let key = Key {
             server_id: server_id.to_owned(),
-            cwd: Self::working_dir(server_id, config)?,
+            cwd,
         };
         if let Some(live) = self.cached(&key, config) {
             return Ok(live);
@@ -222,10 +242,16 @@ impl McpManager {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let effective_proxy = network
+            .as_ref()
+            .map(|n| n.proxy_url.trim())
+            .or(proxy.map(str::trim))
+            .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("direct"));
         let fresh = match McpConnection::connect_with_network(
             config,
             key.cwd.as_deref(),
-            proxy,
+            temp_dir.as_deref(),
+            effective_proxy,
             network.as_ref(),
             timeout,
             log,
@@ -444,7 +470,12 @@ impl McpManager {
     pub fn status_list(&self) -> Vec<McpStatusEvent> {
         let ids: Vec<String> = lock(&self.statuses)
             .iter()
-            .filter(|(_, status)| **status != McpServerStatus::Disabled)
+            .filter(|(_, status)| {
+                !matches!(
+                    status,
+                    McpServerStatus::Disabled | McpServerStatus::NeedsReview
+                )
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
@@ -493,6 +524,12 @@ impl McpManager {
     pub fn mark_disabled(&self, server_id: &str) {
         self.disconnect(server_id);
         self.publish(server_id, McpServerStatus::Disabled);
+    }
+
+    /// Stops `server_id`, clears its cached tools/failures, and publishes `NeedsReview`.
+    pub fn mark_needs_review(&self, server_id: &str) {
+        self.disconnect(server_id);
+        self.publish(server_id, McpServerStatus::NeedsReview);
     }
 
     /// Stops `server_id` and forgets its failure and cached tools; the next use reconnects.

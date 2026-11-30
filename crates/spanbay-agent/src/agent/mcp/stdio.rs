@@ -130,6 +130,7 @@ impl StdioTransport {
         env: &BTreeMap<String, String>,
         env_allow: &[String],
         cwd: Option<&Path>,
+        temp_dir: Option<&Path>,
         proxy: Option<&str>,
         login_path: Option<&OsStr>,
         log: Option<LogSink>,
@@ -138,7 +139,14 @@ impl StdioTransport {
         if command.trim().is_empty() {
             return Err(AppError::validation("MCP server command is empty"));
         }
-        let vars = server_env(std::env::vars_os(), env_allow, env, proxy, login_path);
+        let vars = server_env(
+            std::env::vars_os(),
+            env_allow,
+            env,
+            temp_dir,
+            proxy,
+            login_path,
+        );
         let mut process = Command::new(command);
         process
             .args(args)
@@ -422,13 +430,15 @@ fn spawn_error(command: &str, vars: &[(OsString, OsString)], error: &std::io::Er
 }
 
 /// The environment a stdio server starts with: the [`BASE_ENV`] variables of `parent` with `PATH`
-/// replaced by the user's `login_path` when known, then the ones `env_allow` names (never
-/// `SPANBAY_*`), then the server's own (resolved) `env`, which wins (an explicit `env.PATH`
-/// included). Nothing else of the parent leaks in.
+/// replaced by the user's `login_path` when known and `TMPDIR` pointed at `temp_dir` when given,
+/// then the ones `env_allow` names (always subject to the credential security floor), then the
+/// server's own (resolved) `env`, which wins (an explicit `env.PATH` or credential included).
+/// Nothing else of the parent leaks in.
 pub(super) fn server_env(
     parent: impl Iterator<Item = (OsString, OsString)>,
     env_allow: &[String],
     env: &BTreeMap<String, String>,
+    temp_dir: Option<&Path>,
     proxy: Option<&str>,
     login_path: Option<&OsStr>,
 ) -> Vec<(OsString, OsString)> {
@@ -444,12 +454,28 @@ pub(super) fn server_env(
             let allowed = env_allow
                 .iter()
                 .any(|allowed| allowed.eq_ignore_ascii_case(&upper));
-            (base || allowed) && !upper.starts_with("SPANBAY_")
+            (base || allowed) && !spanbay_base::platform::is_sensitive_env_name(&upper)
         })
         .collect();
     if let Some(path) = login_path {
         vars.retain(|(name, _)| !name.eq_ignore_ascii_case("PATH"));
         vars.push((OsString::from("PATH"), path.to_owned()));
+    }
+    if let Some(tmp) = temp_dir {
+        #[cfg(windows)]
+        vars.retain(|(name, _)| {
+            !name.eq_ignore_ascii_case("TMPDIR")
+                && !name.eq_ignore_ascii_case("TEMP")
+                && !name.eq_ignore_ascii_case("TMP")
+        });
+        #[cfg(not(windows))]
+        vars.retain(|(name, _)| !name.eq_ignore_ascii_case("TMPDIR"));
+        vars.push((OsString::from("TMPDIR"), tmp.as_os_str().to_owned()));
+        #[cfg(windows)]
+        {
+            vars.push((OsString::from("TEMP"), tmp.as_os_str().to_owned()));
+            vars.push((OsString::from("TMP"), tmp.as_os_str().to_owned()));
+        }
     }
     if let Some(proxy) = proxy.and_then(proxy_without_userinfo) {
         vars.extend(

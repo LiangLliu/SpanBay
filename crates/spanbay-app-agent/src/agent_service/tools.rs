@@ -55,6 +55,7 @@ async fn resolved_servers(
             .filter_map(|server| {
                 let transport = resolve_transport_with_globals(
                     secrets.as_ref(),
+                    &server.id,
                     &server.transport,
                     scopes.as_ref(),
                 )

@@ -103,7 +103,7 @@ fn private_profile(state: &AppState) -> Vec<String> {
         &json!({
             "search": { "searxng_base_url": "https://search.corp.internal" },
             "agent": {
-                "default_workspace": "client-acme-project",
+                "default_workspace": "/Users/me/client-acme-project",
                 "skill_dirs": ["/Users/me/private-skills"],
                 "blocked_commands": ["private-wipe *"],
             },

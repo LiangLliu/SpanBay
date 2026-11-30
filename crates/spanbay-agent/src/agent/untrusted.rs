@@ -7,8 +7,6 @@
 //! from a reader is not hidden from the model either. [`envelope_tags`] makes the
 //! `<external_data>` tags that wrap such text; their random id is one a page cannot guess, so it
 //! cannot close the block early.
-//! The character class is the one the approval card uses (`chat/approvals/Visible.tsx`);
-//! `visibleParity.test.ts` compares the two sources.
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -19,7 +17,7 @@ use spanbay_base::crypto::hex_lower;
 use spanbay_base::id::random_bytes;
 
 /// The characters treated as hidden, except `\n` and `\t`: `\p{Cc}` is removed, the rest is
-/// written as `⟦U+XXXX⟧`. Same class as `HIDDEN` in `src/features/chat/approvals/Visible.tsx`.
+/// written as `⟦U+XXXX⟧`.
 pub const HIDDEN_CLASS: &str = r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]";
 #[allow(clippy::expect_used)] // a constant pattern; the parity test compiles it
 static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {

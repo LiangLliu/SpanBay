@@ -400,6 +400,7 @@ fn undo_one(state: &AppState, row: &FileChange, force: bool) -> Result<FileChang
         .transpose()?;
     let outcome = undo_file_change(
         Path::new(workspace),
+        state.data_dirs().map(|dirs| dirs.root.as_path()),
         &row.path,
         before.as_deref(),
         row.after_sha256.as_deref(),
@@ -470,6 +471,7 @@ pub fn agent_change_revert_hunk_impl(
         .transpose()?;
     let outcome = revert_file_hunk(
         Path::new(workspace),
+        state.data_dirs().map(|dirs| dirs.root.as_path()),
         &row.path,
         before.as_deref(),
         row.after_sha256.as_deref(),

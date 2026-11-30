@@ -2,8 +2,8 @@
 //! importing `mcpServers` JSON.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString, Task,
-    Window,
+    AppContext as _, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString,
+    Subscription, Task, Window,
 };
 use spanbay_desktop::core::agent::mcp::McpTransportConfig;
 use spanbay_desktop::core::agent::model::{AgentMcpServer, AgentMcpTestResult};
@@ -13,7 +13,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::bridge::{spawn_async_into, spawn_blocking_into};
-use crate::ui::{InputState, TextareaState, Tone, WindowExt as _, palette};
+use crate::ui::{InputEvent, InputState, TextareaState, Tone, WindowExt as _, palette};
 
 use super::AgentSettingsView;
 use super::mcp_sheet_render::{
@@ -31,6 +31,7 @@ pub struct McpSheet {
     pub(super) is_http: bool,
     pub(super) trusted: bool,
     pub(super) enabled: bool,
+    pub(super) env_allow: Vec<String>,
     pub(super) name_input: Entity<InputState>,
     pub(super) command_input: Entity<InputState>,
     pub(super) args_input: Entity<TextareaState>,
@@ -39,14 +40,18 @@ pub struct McpSheet {
     pub(super) url_input: Entity<InputState>,
     pub(super) headers_input: Entity<TextareaState>,
     pub(super) timeout_input: Entity<InputState>,
-    pub(super) json_input: Entity<TextareaState>,
+    pub(crate) json_input: Entity<TextareaState>,
     pub(super) testing: bool,
-    pub(super) saving: bool,
-    pub(super) needs_stdio_confirm: bool,
+    pub(crate) saving: bool,
+    pub(crate) needs_stdio_confirm: bool,
+    pending_json_servers: Option<(Vec<AgentMcpServer>, usize, usize)>,
     pub(super) test_result: Option<AgentMcpTestResult>,
-    pub(super) error_msg: Option<String>,
+    pub(crate) error_msg: Option<String>,
     pending_close: bool,
-    _tasks: Vec<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+    test_task: Option<Task<()>>,
+    save_task: Option<Task<()>>,
+    cwd_task: Option<Task<()>>,
 }
 
 impl McpSheet {
@@ -76,8 +81,10 @@ impl McpSheet {
     ) -> Self {
         let mut s = Self::build_form(parent, None, None, window, cx);
         let sample = serialize_mcp_json(&existing);
-        s.json_input
-            .update(cx, |st, cx| st.set_value(sample, window, cx));
+        s.json_input.update(cx, |st, cx| {
+            st.set_value(sample, window, cx);
+            st.focus(window, cx);
+        });
         s.mode = SheetMode::Json { existing };
         s
     }
@@ -90,15 +97,15 @@ impl McpSheet {
         cx: &mut Context<Self>,
     ) -> Self {
         let editing_id = server.as_ref().map(|s| s.id.clone()).unwrap_or_default();
-        let (is_http, name, cmd, args, cwd, env_txt, url, hdr_txt, trusted, enabled) =
+        let (is_http, name, cmd, args, cwd, env_txt, env_allow, url, hdr_txt, trusted, enabled) =
             if let Some(srv) = server {
                 match srv.transport {
                     McpTransportConfig::Stdio {
                         command,
                         args,
                         env,
+                        env_allow,
                         cwd,
-                        ..
                     } => {
                         let env_lines = env
                             .into_iter()
@@ -112,6 +119,7 @@ impl McpSheet {
                             args.join("\n"),
                             cwd.unwrap_or_default(),
                             env_lines,
+                            env_allow,
                             String::new(),
                             String::new(),
                             srv.trusted,
@@ -131,6 +139,7 @@ impl McpSheet {
                             String::new(),
                             String::new(),
                             String::new(),
+                            Vec::new(),
                             url,
                             hdr_lines,
                             srv.trusted,
@@ -146,13 +155,13 @@ impl McpSheet {
                     String::new(),
                     String::new(),
                     String::new(),
+                    Vec::new(),
                     String::new(),
                     String::new(),
                     false,
                     true,
                 )
             };
-
         let mk_in = |val: String, ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph).default_value(val))
         };
@@ -160,43 +169,86 @@ impl McpSheet {
             cx.new(|cx| TextareaState::new(w, cx).placeholder(ph).default_value(val))
         };
 
+        let name_input = mk_in(name.clone(), "postgres-readonly", window, cx);
+        let command_input = mk_in(cmd, "npx", window, cx);
+        let args_input = mk_ta(
+            args,
+            "-y\n@modelcontextprotocol/server-filesystem\n/path",
+            window,
+            cx,
+        );
+        let cwd_input = mk_in(cwd, "/absolute/working/dir (optional)", window, cx);
+        let env_input = mk_ta(env_txt, "KEY=VALUE (one per line)", window, cx);
+        let url_input = mk_in(url, "https://api.example.com/mcp", window, cx);
+        let headers_input = mk_ta(
+            hdr_txt,
+            "Authorization: Bearer … (one per line)",
+            window,
+            cx,
+        );
+        let timeout_input = mk_in(
+            timeout_s.map(|v| v.to_string()).unwrap_or_default(),
+            "120",
+            window,
+            cx,
+        );
+        let json_input = mk_ta(String::new(), "{\n  \"mcpServers\": {}\n}", window, cx);
+
+        if name.trim().is_empty() {
+            name_input.update(cx, |i, cx| i.focus(window, cx));
+        } else if is_http {
+            url_input.update(cx, |i, cx| i.focus(window, cx));
+        } else {
+            command_input.update(cx, |i, cx| i.focus(window, cx));
+        }
+
+        let mut subs = Vec::new();
+        for ent in [&name_input, &command_input, &url_input, &timeout_input] {
+            subs.push(cx.subscribe(ent, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.save_form(this.needs_stdio_confirm, cx);
+                } else if matches!(ev, InputEvent::Change) && this.needs_stdio_confirm {
+                    this.needs_stdio_confirm = false;
+                    cx.notify();
+                }
+            }));
+        }
+        subs.push(cx.subscribe(&json_input, |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change)
+                && (this.needs_stdio_confirm || this.pending_json_servers.is_some())
+            {
+                this.needs_stdio_confirm = false;
+                this.pending_json_servers = None;
+                cx.notify();
+            }
+        }));
         Self {
             parent,
             mode: SheetMode::Form { editing_id },
             is_http,
             trusted,
             enabled,
-            name_input: mk_in(name, "postgres-readonly", window, cx),
-            command_input: mk_in(cmd, "npx", window, cx),
-            args_input: mk_ta(
-                args,
-                "-y\n@modelcontextprotocol/server-filesystem\n/path",
-                window,
-                cx,
-            ),
-            cwd_input: mk_in(cwd, "/absolute/working/dir (optional)", window, cx),
-            env_input: mk_ta(env_txt, "KEY=VALUE (one per line)", window, cx),
-            url_input: mk_in(url, "https://api.example.com/mcp", window, cx),
-            headers_input: mk_ta(
-                hdr_txt,
-                "Authorization: Bearer … (one per line)",
-                window,
-                cx,
-            ),
-            timeout_input: mk_in(
-                timeout_s.map(|v| v.to_string()).unwrap_or_default(),
-                "120",
-                window,
-                cx,
-            ),
-            json_input: mk_ta(String::new(), "{\n  \"mcpServers\": {}\n}", window, cx),
+            env_allow,
+            name_input,
+            command_input,
+            args_input,
+            cwd_input,
+            env_input,
+            url_input,
+            headers_input,
+            timeout_input,
+            json_input,
             testing: false,
             saving: false,
             needs_stdio_confirm: false,
+            pending_json_servers: None,
             test_result: None,
             error_msg: None,
             pending_close: false,
-            _tasks: Vec::new(),
+            _subscriptions: subs,
+            test_task: None,
+            save_task: None,
+            cwd_task: None,
         }
     }
 
@@ -216,6 +268,9 @@ impl McpSheet {
         }
     }
 
+    pub(crate) fn is_new(&self) -> bool {
+        matches!(&self.mode, SheetMode::Form { editing_id } if editing_id.is_empty())
+    }
     fn build_server(&self, cx: &gpui_kit::App) -> Result<AgentMcpServer, String> {
         let id = match &self.mode {
             SheetMode::Form { editing_id } => editing_id.clone(),
@@ -247,7 +302,7 @@ impl McpSheet {
                 command,
                 args,
                 env,
-                env_allow: Vec::new(),
+                env_allow: self.env_allow.clone(),
                 cwd,
             }
         };
@@ -289,7 +344,7 @@ impl McpSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.test_task = Some(task);
     }
 
     pub(super) fn save_form(&mut self, confirmed: bool, cx: &mut Context<Self>) {
@@ -340,7 +395,7 @@ impl McpSheet {
                         serde_json::json!({ "agent": { "mcp_call_timeout_s": { sid: null } } })
                     }
                 };
-                let _ = settings_update_impl(state, CoreSection::Ai, &patch);
+                settings_update_impl(state, CoreSection::Ai, &patch)?;
                 Ok::<AgentMcpServer, spanbay_desktop::core::error::AppError>(saved)
             },
             move |this, res, cx| {
@@ -369,26 +424,31 @@ impl McpSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.save_task = Some(task);
     }
 
-    pub(super) fn import_json(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn import_json(&mut self, confirmed: bool, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        let raw = self.json_input.read(cx).value().to_string();
-        let existing = match &self.mode {
-            SheetMode::Json { existing } => existing.clone(),
-            SheetMode::Form { .. } => return,
-        };
-        let parsed = match parse_mcp_servers_json(&raw, &existing, crate::ui::active_language(cx)) {
-            Ok(list) => list,
-            Err(msg) => {
-                self.error_msg = Some(msg);
-                cx.notify();
-                return;
-            }
-        };
+        let (parsed, added, updated) =
+            if confirmed && let Some(pending) = self.pending_json_servers.take() {
+                pending
+            } else {
+                let raw = self.json_input.read(cx).value().to_string();
+                let existing = match &self.mode {
+                    SheetMode::Json { existing } => existing.clone(),
+                    SheetMode::Form { .. } => return,
+                };
+                match parse_mcp_servers_json(&raw, &existing, crate::ui::active_language(cx)) {
+                    Ok(list) => list,
+                    Err(msg) => {
+                        self.error_msg = Some(msg);
+                        cx.notify();
+                        return;
+                    }
+                }
+            };
         if parsed.is_empty() {
             self.error_msg = Some(
                 crate::ui::tr(cx)
@@ -406,34 +466,53 @@ impl McpSheet {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let mut imported = 0usize;
-                for srv in parsed {
-                    agent_mcp_server_save_impl(state, srv, false)?;
-                    imported += 1;
+                for (idx, srv) in parsed.iter().enumerate() {
+                    if let Err(err) = agent_mcp_server_save_impl(state, srv.clone(), confirmed) {
+                        return (Err(err), parsed[idx..].to_vec(), idx > 0);
+                    }
                 }
-                Ok::<usize, spanbay_desktop::core::error::AppError>(imported)
+                (Ok(()), Vec::new(), !parsed.is_empty())
             },
-            move |this, res, cx| {
+            move |this, (res, remaining, any_saved), cx| {
                 this.saving = false;
                 match res {
-                    Ok(count) => {
+                    Ok(()) => {
+                        this.needs_stdio_confirm = false;
+                        this.pending_json_servers = None;
                         this.pending_close = true;
                         parent.update(cx, |p, cx| {
-                            let msg = crate::ui::Tr(p.settings.general.language)
-                                .settings()
-                                .mcp_sheet_imported_mcp_server_s_disabled(count);
+                            let s = crate::ui::Tr(p.settings.general.language).settings();
+                            let msg = if added > 0 && updated == 0 {
+                                s.mcp_sheet_imported_mcp_server_s_disabled(added)
+                            } else {
+                                s.mcp_sheet_saved_mcp_json(added, updated)
+                            };
                             p.flash = Some((Tone::Success, msg));
                             p.reload_all(cx);
                         });
                     }
+                    Err(spanbay_desktop::core::error::AppError::ConfirmationRequired {
+                        ..
+                    }) => {
+                        if any_saved {
+                            parent.update(cx, |p, cx| p.reload_all(cx));
+                        }
+                        this.needs_stdio_confirm = true;
+                        this.pending_json_servers = Some((remaining, added, updated));
+                    }
                     Err(err) => {
+                        if any_saved {
+                            parent.update(cx, |p, cx| p.reload_all(cx));
+                        }
+                        this.needs_stdio_confirm = false;
+                        this.pending_json_servers = None;
                         this.error_msg = Some(err.message().to_owned());
                     }
                 }
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.save_task = Some(task);
     }
 
     pub(super) fn pick_cwd(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -442,7 +521,12 @@ impl McpSheet {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Working directory".into()),
+            prompt: Some(
+                crate::ui::tr(cx)
+                    .settings()
+                    .mcp_sheet_pick_cwd_title()
+                    .into(),
+            ),
         });
         let task = cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -457,7 +541,7 @@ impl McpSheet {
                 });
             }
         });
-        self._tasks.push(task);
+        self.cwd_task = Some(task);
     }
 }
 

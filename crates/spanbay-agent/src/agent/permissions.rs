@@ -45,8 +45,6 @@ use super::model::ApprovalScope;
 use super::tools::shell_meta::SHELL;
 use super::tools::{CallInspection, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec};
 
-#[cfg(test)]
-pub use safety::validate_extra_rules;
 pub use safety::{
     BlockedBy, CommandRisk, MAX_EXTRA_RULES, OperatorHit, PINNED_RULES, PinnedRule, RiskLevel,
     SafetyContext, assess as assess_command, blocked_by as blocked_by_safety_rules,
@@ -249,12 +247,21 @@ pub fn blocked_command_pattern<'a>(extra: &'a [String], command: &str) -> Option
     command::blocked_pattern(extra, command)
 }
 
+/// Built-in tools whose standing per-tool "Allow" is never offered or honoured: they execute
+/// arbitrary commands, send outbound data, mutate saved requests, or delete/move files.
+pub const NO_TOOL_ALLOW: [&str; 6] = [
+    SHELL,
+    "run_probe",
+    "send_request",
+    "create_request",
+    "delete_file",
+    "move_file",
+];
+
 /// Tools whose per-tool "Allow" is never honoured.
 fn allow_never_offered(query: &PermissionQuery<'_>) -> bool {
-    matches!(
-        query.tool_name,
-        SHELL | "run_probe" | "send_request" | "create_request"
-    ) || (matches!(query.spec.source, ToolSource::Mcp { .. }) && !query.inspection.read_only)
+    NO_TOOL_ALLOW.contains(&query.tool_name)
+        || (matches!(query.spec.source, ToolSource::Mcp { .. }) && !query.inspection.read_only)
 }
 
 /// Decides one tool call (see the module docs for the order).
@@ -375,6 +382,9 @@ fn forced_reason(
     }
     if let Some(reason) = query.command().and_then(safety::stdin_targets_reason) {
         return Some(("stdin_targets", reason.to_owned()));
+    }
+    if let Some(reason) = query.command().and_then(safety::unparseable_reason) {
+        return Some(("unparseable_command", reason.to_owned()));
     }
     if tool_policy == Some(PermissionAction::Ask) {
         return Some((

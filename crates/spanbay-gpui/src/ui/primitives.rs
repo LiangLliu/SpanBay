@@ -105,10 +105,53 @@ pub fn secret_input(state: &Entity<InputState>) -> Div {
     ime_escape_guarded(state, Input::new(state).small().mask_toggle())
 }
 
+/// IME-Escape-guarded wrapper around `gpui-component`'s [`Textarea`] supporting explicit or
+/// parent-filling height.
+///
+/// Without an explicit height, `gpui-component`'s multi-line `Input` uses `h_auto()` and
+/// sizes to `TextareaState::rows` (which defaults to 1 line).
+#[derive(IntoElement)]
+pub struct GuardedTextarea {
+    state: Entity<TextareaState>,
+    textarea: Textarea,
+    fill_height: bool,
+}
+
+impl GuardedTextarea {
+    /// Sets a fixed height on the textarea instead of sizing from `TextareaState::rows`.
+    #[must_use]
+    pub fn h(mut self, height: gpui_kit::Pixels) -> Self {
+        self.textarea = self.textarea.h(height);
+        self
+    }
+
+    /// Fills 100% of its bounded parent container's height (`h(relative(1.0))`).
+    #[must_use]
+    pub fn h_full(mut self) -> Self {
+        self.textarea = self.textarea.h(gpui_kit::relative(1.0));
+        self.fill_height = true;
+        self
+    }
+}
+
+impl RenderOnce for GuardedTextarea {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let mut el = ime_escape_guarded(&self.state, self.textarea);
+        if self.fill_height {
+            el = el.h_full();
+        }
+        el
+    }
+}
+
 /// Multi-line ordinary text area widget (chat composer, instructions, notes).
 #[must_use]
-pub fn multiline_input(state: &Entity<TextareaState>) -> Div {
-    ime_escape_guarded(state, Textarea::new(state).small())
+pub fn multiline_input(state: &Entity<TextareaState>) -> GuardedTextarea {
+    GuardedTextarea {
+        state: state.clone(),
+        textarea: Textarea::new(state),
+        fill_height: false,
+    }
 }
 
 /// IME-Escape-guarded wrapper around `gpui-component`'s [`Editor`] preserving `.readonly(bool)`.

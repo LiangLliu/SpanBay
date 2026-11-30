@@ -132,7 +132,10 @@ pub(super) fn validate_user_parts_with_contexts(
 
 /// The canonical form of a session's folder: absolute, existing and a directory. It is what is
 /// stored, so every later comparison with the folder a tool resolves is a string comparison.
-pub(super) fn canonical_workspace_dir(dir: &str) -> Result<String, AppError> {
+pub(super) fn canonical_workspace_dir(
+    dir: &str,
+    data_root: Option<&Path>,
+) -> Result<String, AppError> {
     let path = Path::new(dir);
     if !path.is_absolute() {
         return Err(AppError::validation(format!(
@@ -147,15 +150,20 @@ pub(super) fn canonical_workspace_dir(dir: &str) -> Result<String, AppError> {
             "workspace_dir {dir} is not a folder"
         )));
     }
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    crate::agent::tools::fs::check_workspace(&canonical, home.as_deref(), None)?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from);
+    crate::agent::tools::fs::check_workspace(&canonical, home.as_deref(), data_root)?;
     Ok(normalize_display_path(&canonical))
 }
 
 /// `None` for an absent or blank folder, else its canonical form.
-fn optional_workspace_dir(dir: Option<&str>) -> Result<Option<String>, AppError> {
+fn optional_workspace_dir(
+    dir: Option<&str>,
+    data_root: Option<&Path>,
+) -> Result<Option<String>, AppError> {
     dir.filter(|dir| !dir.trim().is_empty())
-        .map(canonical_workspace_dir)
+        .map(|dir| canonical_workspace_dir(dir, data_root))
         .transpose()
 }
 
@@ -217,9 +225,10 @@ pub fn agent_session_create_impl(
 ) -> Result<AgentSession, AppError> {
     let settings = state.settings();
     let defaults = &settings.ai.agent;
+    let data_root = state.data_dirs().map(|dirs| dirs.root.as_path());
     let workspace_dir = match input.workspace_dir.as_deref() {
-        Some(dir) => optional_workspace_dir(Some(dir))?,
-        None => optional_workspace_dir(defaults.default_workspace.as_deref())
+        Some(dir) => optional_workspace_dir(Some(dir), data_root)?,
+        None => optional_workspace_dir(defaults.default_workspace.as_deref(), data_root)
             .ok()
             .flatten(),
     };
@@ -513,10 +522,11 @@ pub fn agent_session_update_impl(
     if let Some(names) = &patch.disabled_skills {
         validate_names("disabled_skills", names)?;
     }
+    let data_root = state.data_dirs().map(|dirs| dirs.root.as_path());
     let workspace_dir = patch
         .workspace_dir
         .as_deref()
-        .map(|dir| optional_workspace_dir(Some(dir)))
+        .map(|dir| optional_workspace_dir(Some(dir), data_root))
         .transpose()?;
     // A run resolves its paths against the folder it started with.
     if workspace_dir

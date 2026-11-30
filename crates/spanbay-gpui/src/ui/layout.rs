@@ -10,6 +10,7 @@ use gpui_kit::{
 use super::icons::UiIcon;
 use super::primitives::{h_row, text_input, v_col};
 use super::theme::{is_compact, palette, to_hsla};
+use super::widgets::{StatusShape, status_indicator};
 use crate::ui::InputState;
 
 /// Unified master-pane header (`title` on left, actions on right,
@@ -293,6 +294,20 @@ pub fn setting_row(
     control: impl IntoElement,
     cx: &App,
 ) -> Div {
+    setting_row_with_error(label, meta, desc, control, None, cx)
+}
+
+/// Form / settings row with label, optional metadata pill, optional helper description,
+/// right-aligned control, and an optional inline field-validation error rendered underneath.
+#[must_use]
+pub fn setting_row_with_error(
+    label: impl Into<SharedString>,
+    meta: Option<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+    error: Option<SharedString>,
+    cx: &App,
+) -> Div {
     let p = palette(cx);
     let compact = is_compact(cx);
     let title_row = h_row()
@@ -314,16 +329,35 @@ pub fn setting_row(
         left = left.child(div().text_xs().text_color(to_hsla(p.muted)).child(d));
     }
 
-    h_row()
+    let main_row = h_row()
         .w_full()
         .justify_between()
         .items_center()
         .gap(px(20.0))
+        .child(left)
+        .child(div().flex_shrink_0().child(control));
+
+    v_col()
+        .w_full()
+        .gap(px(6.0))
         .py(px(if compact { 9.0 } else { 12.5 }))
         .border_b_1()
         .border_color(to_hsla(p.line.composite_over(p.surface)))
-        .child(left)
-        .child(div().flex_shrink_0().child(control))
+        .child(main_row)
+        .children(error.filter(|e| !e.is_empty()).map(|err| {
+            h_row()
+                .w_full()
+                .gap(px(6.0))
+                .child(status_indicator(StatusShape::Bad, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(to_hsla(p.bad))
+                        .child(err),
+                )
+        }))
 }
 
 /// Compact numeric input paired with an optional muted trailing unit label (e.g., `ms`, `s`, `%`).

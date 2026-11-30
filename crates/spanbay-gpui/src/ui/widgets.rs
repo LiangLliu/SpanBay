@@ -388,6 +388,60 @@ pub fn popover_trigger_btn(id: impl Into<ElementId>, content: impl IntoElement) 
         .child(content)
 }
 
+/// Full-width ghost disclosure row button (`aria-expanded`, Tab-focusable, Enter/Space activatable).
+#[must_use]
+pub fn disclosure_row_btn(
+    id: impl Into<ElementId>,
+    expanded: bool,
+    content: impl IntoElement,
+    cx: &App,
+) -> Button {
+    let p = palette(cx);
+    let hover_bg = to_hsla(p.hover.composite_over(p.surface));
+    let fg = to_hsla(p.ink);
+    Button::new(id)
+        .ghost()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(hover_bg),
+        )
+        .aria_expanded(expanded)
+        .w_full()
+        .h_auto()
+        .px(px(16.0))
+        .py(px(13.0))
+        .rounded(px(0.0))
+        .child(content)
+}
+
+/// Interactive warning-tinted compact pill button (Tab-focusable, Enter/Space activatable).
+#[must_use]
+pub fn warn_pill_btn(id: impl Into<ElementId>, content: impl IntoElement, cx: &App) -> Button {
+    let p = palette(cx);
+    let bg = to_hsla(p.warn_soft);
+    let hover_bg = to_hsla(p.hover.composite_over(p.warn_soft));
+    let fg = to_hsla(p.warn);
+    Button::new(id)
+        .ghost()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(bg)
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(hover_bg),
+        )
+        .bg(bg)
+        .xsmall()
+        .h(px(24.0))
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(5.0))
+        .child(content)
+}
+
 /// Balanced 28x28 icon-only titlebar button with a centered 16px Lucide glyph, crisp theme-aware
 /// hover/active highlight, and optional corner status dot (e.g. Global Proxy state).
 ///

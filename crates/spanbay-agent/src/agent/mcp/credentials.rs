@@ -30,61 +30,77 @@ fn slots(config: &mut McpTransportConfig) -> Slots<'_> {
     }
 }
 
-/// Only the `mcp.` secrets: a synced or edited config must not be able to send a provider key or
-/// a search key to an MCP server by naming it in a placeholder.
-struct McpSecrets<'a>(&'a dyn SecretStore);
+/// Only `mcp.<server_id>.*` secrets: a synced or edited config must not be able to send a
+/// provider key, a search key, or another MCP server's credential by naming it in a placeholder.
+struct McpSecrets<'a> {
+    store: &'a dyn SecretStore,
+    prefix: String,
+}
+
+impl<'a> McpSecrets<'a> {
+    fn new(store: &'a dyn SecretStore, server_id: &str) -> Self {
+        Self {
+            store,
+            prefix: format!("mcp.{server_id}."),
+        }
+    }
+}
 
 impl SecretStore for McpSecrets<'_> {
     fn get(&self, secret_ref: &str) -> Result<Option<String>, AppError> {
-        if secret_ref.starts_with("mcp.") {
-            self.0.get(secret_ref)
+        if self.prefix.len() > "mcp..".len() && secret_ref.starts_with(&self.prefix) {
+            self.store.get(secret_ref)
         } else {
             Err(AppError::validation(format!(
-                "secret `{secret_ref}` cannot be used in an MCP server configuration"
+                "secret `{secret_ref}` cannot be used in this MCP server configuration"
             )))
         }
     }
 
     fn put(&self, secret_ref: &str, plaintext: &str) -> Result<SecretHint, AppError> {
-        self.0.put(secret_ref, plaintext)
+        self.store.put(secret_ref, plaintext)
     }
 
     fn delete(&self, secret_ref: &str) -> Result<bool, AppError> {
-        self.0.delete(secret_ref)
+        self.store.delete(secret_ref)
     }
 
     fn hint(&self, secret_ref: &str) -> Result<SecretHint, AppError> {
-        self.0.hint(secret_ref)
+        self.store.hint(secret_ref)
     }
 
     fn active_redaction_needles(&self) -> Vec<String> {
-        self.0.active_redaction_needles()
+        self.store.active_redaction_needles()
     }
 }
 
-/// `config` with every `{{secret:KEY}}` placeholder replaced by its stored `mcp.*` secret.
+/// `config` with every `{{secret:mcp.<server_id>.*}}` placeholder replaced by its stored secret.
 /// Calls [`resolve_transport_with_globals`] without global variable expansion.
 #[cfg(any(test, feature = "test-support"))]
 pub fn resolve_transport(
     store: &dyn SecretStore,
+    server_id: &str,
     config: &McpTransportConfig,
 ) -> Result<McpTransportConfig, AppError> {
-    resolve_transport_with_globals(store, config, None)
+    resolve_transport_with_globals(store, server_id, config, None)
 }
 
-/// `config` with every `{{secret:mcp.*}}` placeholder resolved from `store` and every explicit
-/// `{{global.KEY}}` reference resolved from `global_scopes` (Active Global Profile -> Global
-/// Vault). Workspace secrets and non-`mcp.*` vault entries are never accessible here.
+/// `config` with every `{{secret:mcp.<server_id>.*}}` placeholder resolved from `store` and every
+/// explicit `{{global.KEY}}` reference resolved from `global_scopes` (Active Global Profile ->
+/// Global Vault). Workspace secrets, non-`mcp.*` vault entries, and other MCP servers' secrets
+/// are never accessible here.
 ///
 /// # Errors
 /// [`AppError::Validation`] naming the secret reference or unresolved global variable (never a
 /// secret value); [`AppError::Database`] when the store cannot be read.
 pub fn resolve_transport_with_globals(
     store: &dyn SecretStore,
+    server_id: &str,
     config: &McpTransportConfig,
     global_scopes: Option<&VariableScopes>,
 ) -> Result<McpTransportConfig, AppError> {
-    let store = &McpSecrets(store);
+    let scoped = McpSecrets::new(store, server_id);
+    let store: &dyn SecretStore = &scoped;
     let resolve_str = |raw: &str| -> Result<String, AppError> {
         let after_secrets = resolve_placeholders(store, raw)?;
         if let Some(scopes) = global_scopes
@@ -335,7 +351,7 @@ mod tests {
         // Re-externalizing existing placeholder is a no-op
         externalize_transport(&store, "s1", &mut config).unwrap();
         assert_eq!(
-            resolve_transport(&store, &config).unwrap(),
+            resolve_transport(&store, "s1", &config).unwrap(),
             McpTransportConfig::Stdio {
                 command: "srv".to_owned(),
                 args: vec!["--token=tok-123456".to_owned()],
@@ -345,15 +361,37 @@ mod tests {
             }
         );
 
-        // Non-mcp secrets and missing secrets are rejected; braces in keys are rejected
+        // Non-mcp secrets, cross-server MCP secrets, and missing secrets are rejected; braces in keys are rejected
         store.put("llm.key.k1", "sk-provider-key-123").unwrap();
         assert!(
-            resolve_transport(&store, &http(&[("Authorization", "{{secret:llm.key.k1}}")]))
-                .is_err()
+            resolve_transport(
+                &store,
+                "s1",
+                &http(&[("Authorization", "{{secret:llm.key.k1}}")])
+            )
+            .is_err()
+        );
+        // P1-4: server `s2` cannot read `s1`'s stored MCP credentials.
+        assert!(
+            resolve_transport(
+                &store,
+                "s2",
+                &http(&[("Authorization", "{{secret:mcp.s1.env.TOKEN}}")])
+            )
+            .is_err()
         );
         assert!(
             resolve_transport(
                 &store,
+                "",
+                &stdio(&[("TOKEN", "{{secret:mcp.s1.env.TOKEN}}")])
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_transport(
+                &store,
+                "s1",
                 &stdio(&[("TOKEN", "{{secret:mcp.s1.env.MISSING}}")])
             )
             .is_err()
@@ -380,13 +418,13 @@ mod tests {
         let mut remote = http(&[("Authorization", "Bearer abc-123456")]);
         externalize_transport(&store, "s2", &mut remote).unwrap();
         assert_eq!(
-            resolve_transport(&store, &remote).unwrap(),
+            resolve_transport(&store, "s2", &remote).unwrap(),
             http(&[("Authorization", "Bearer abc-123456")])
         );
         if let McpTransportConfig::Http { url, .. } = &mut remote {
             *url = "https://example.com/mcp?key={{secret:mcp.s2.header.Authorization}}".to_owned();
         }
-        let resolved = resolve_transport(&store, &remote).unwrap();
+        let resolved = resolve_transport(&store, "s2", &remote).unwrap();
         assert!(
             matches!(resolved, McpTransportConfig::Http { url, .. } if url.ends_with("key=Bearer abc-123456"))
         );

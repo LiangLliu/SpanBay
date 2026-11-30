@@ -48,8 +48,8 @@ const THUMB_PREFIXES: [&str; 2] = ["data:image/png;base64,", "data:image/jpeg;ba
 /// Most attachments one message carries.
 pub(crate) const MAX_PER_MESSAGE: usize = 10;
 
-/// Most bytes all attachments of one message add up to.
-const MAX_MESSAGE_BYTES: u64 = 50 * 1024 * 1024;
+/// Minimum per-message total attachment cap, in MiB (scales up with `ai.agent.max_file_mb`).
+const MIN_MESSAGE_MB: u64 = 50;
 
 /// The blob store under the data directory, capped by `ai.agent.max_image_mb` and `max_file_mb`.
 ///
@@ -358,8 +358,8 @@ fn extracted_text_for(
         .ok()
 }
 
-/// The attachments to put on a new message, in the order of `ids`: at most 10 and 50 MB
-/// together, none whose blob was cleared.
+/// The attachments to put on a new message, in the order of `ids`: at most 10 and
+/// `max(50, ai.agent.max_file_mb)` MB together, none whose blob was cleared.
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for too many or too large
@@ -368,9 +368,11 @@ pub(crate) fn load_sendable(
     state: &AppState,
     ids: &[String],
 ) -> Result<Vec<AgentAttachment>, AppError> {
+    let max_mb = u64::from(state.settings().ai.agent.max_file_mb).max(MIN_MESSAGE_MB);
+    let max_bytes = max_mb * 1024 * 1024;
     if ids.len() > MAX_PER_MESSAGE {
         return Err(AppError::validation(format!(
-            "a message can have {MAX_PER_MESSAGE} attachments or 50 MB"
+            "a message can have {MAX_PER_MESSAGE} attachments or {max_mb} MB"
         )));
     }
     let store = store_for(state)?;
@@ -391,9 +393,9 @@ pub(crate) fn load_sendable(
         .iter()
         .map(|attachment| attachment.size_bytes)
         .sum();
-    if total > MAX_MESSAGE_BYTES {
+    if total > max_bytes {
         return Err(AppError::validation(format!(
-            "a message can have {MAX_PER_MESSAGE} attachments or 50 MB"
+            "a message can have {MAX_PER_MESSAGE} attachments or {max_mb} MB"
         )));
     }
     Ok(attachments)

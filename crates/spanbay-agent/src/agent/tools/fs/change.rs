@@ -116,6 +116,7 @@ pub enum UndoOutcome {
 /// the file system.
 pub fn undo_file_change(
     workspace: &Path,
+    data_root: Option<&Path>,
     path: &str,
     before: Option<&[u8]>,
     expected_after_sha256: Option<&str>,
@@ -123,7 +124,7 @@ pub fn undo_file_change(
 ) -> Result<UndoOutcome, AppError> {
     let workspace = super::paths::canonical_workspace(workspace)?;
     // Plain message: this runs from the undo command, whose error the user reads as text.
-    let target = PathGuard::for_process(None).resolve_plain(&workspace, path, true)?;
+    let target = PathGuard::for_process(data_root).resolve_plain(&workspace, path, true)?;
     let inside = target
         .strip_prefix(&workspace)
         .map_err(|_| AppError::validation(format!("{path} is outside the workspace")))?;
@@ -185,13 +186,14 @@ pub enum RevertHunkOutcome {
 /// `hunk_index`, and [`AppError::Io`]-style errors from the file system.
 pub fn revert_file_hunk(
     workspace: &Path,
+    data_root: Option<&Path>,
     path: &str,
     before: Option<&[u8]>,
     expected_after_sha256: Option<&str>,
     hunk_index: usize,
 ) -> Result<RevertHunkOutcome, AppError> {
     let workspace = super::paths::canonical_workspace(workspace)?;
-    let target = PathGuard::for_process(None).resolve_plain(&workspace, path, true)?;
+    let target = PathGuard::for_process(data_root).resolve_plain(&workspace, path, true)?;
     let inside = target
         .strip_prefix(&workspace)
         .map_err(|_| AppError::validation(format!("{path} is outside the workspace")))?;

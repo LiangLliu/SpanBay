@@ -1,20 +1,18 @@
 //! Settings › 智能体 › 权限 (`SettingsSection::Permissions`, prototype `ai/permissions`).
 
-use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
+use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::model::settings::{Language, ToolApproval};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_ghost, btn_secondary, h_row, icon_xs, palette, tab_bar_segmented,
-    tab_item, text_input, to_hsla, v_col,
+    StatusShape, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary, h_row, icon_xs,
+    is_compact, meta_pill, palette, status_indicator, tab_bar_segmented, tab_item, text_input,
+    to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
 use super::page_permissions_rules::render_remembered_rules;
-use super::widgets::{num_box, section_card, section_card_flush, set_row};
+use super::widgets::{num_box, section_card, section_card_flush, set_row, set_row_err};
 
 pub(super) fn render_permissions(
     view: &AgentSettingsView,
@@ -252,7 +250,7 @@ pub(super) fn render_permissions(
     let sec_defaults = section_card(
         crate::ui::tr(cx)
             .settings()
-            .page_permissions_default_permissions_sandbox(),
+            .page_permissions_default_permissions(),
         Some(reset_perm_btn),
         v_col()
             .w_full()
@@ -260,7 +258,9 @@ pub(super) fn render_permissions(
                 crate::ui::tr(cx)
                     .settings()
                     .page_permissions_default_permission_mode(),
-                None,
+                Some(SharedString::from(
+                    crate::ui::tr(cx).settings().page_defaults_local_only(),
+                )),
                 Some(SharedString::from(
                     crate::ui::Tr(lang)
                         .settings()
@@ -270,7 +270,7 @@ pub(super) fn render_permissions(
                 mode_seg,
                 cx,
             ))
-            .child(set_row(
+            .child(set_row_err(
                 crate::ui::tr(cx)
                     .settings()
                     .page_permissions_unattended_approval_timeout(),
@@ -287,9 +287,12 @@ pub(super) fn render_permissions(
                     84.0,
                     cx,
                 ),
+                view.field_errors
+                    .get("approval_timeout_s")
+                    .map(String::as_str),
                 cx,
             ))
-            .child(set_row(
+            .child(set_row_err(
                 crate::ui::tr(cx)
                     .settings()
                     .page_permissions_shell_command_timeout(),
@@ -306,6 +309,7 @@ pub(super) fn render_permissions(
                     84.0,
                     cx,
                 ),
+                view.field_errors.get("shell_timeout_s").map(String::as_str),
                 cx,
             ))
             .child(render_chip_list_row(
@@ -313,8 +317,14 @@ pub(super) fn render_permissions(
                 crate::ui::Tr(lang)
                     .settings()
                     .f_ai_agent_blocked_commands_d(),
+                Some(SharedString::from(
+                    crate::ui::tr(cx).settings().page_defaults_local_only(),
+                )),
                 &ag.blocked_commands,
                 &view.blocked_cmd_input,
+                view.field_errors
+                    .get("blocked_commands")
+                    .map(String::as_str),
                 "blocked-cmd",
                 crate::ui::Tr(lang).settings().agent_rules_add(),
                 |this, window, cx| this.add_blocked_command(window, cx),
@@ -328,8 +338,14 @@ pub(super) fn render_permissions(
                 crate::ui::Tr(lang)
                     .settings()
                     .f_ai_agent_shell_env_passthrough_d(),
+                Some(SharedString::from(
+                    crate::ui::tr(cx).settings().page_defaults_local_only(),
+                )),
                 &ag.shell_env_passthrough,
                 &view.env_pass_input,
+                view.field_errors
+                    .get("shell_env_passthrough")
+                    .map(String::as_str),
                 "env-pass",
                 crate::ui::Tr(lang).settings().agent_env_add(),
                 |this, window, cx| this.add_shell_env(window, cx),
@@ -354,8 +370,10 @@ pub(super) fn render_permissions(
 fn render_chip_list_row(
     label: &str,
     desc: &str,
+    meta: Option<SharedString>,
     items: &[String],
     input: &gpui_kit::Entity<crate::ui::InputState>,
+    error: Option<&str>,
     id_prefix: &'static str,
     add_label: &str,
     on_add: impl Fn(&mut AgentSettingsView, &mut gpui_kit::Window, &mut Context<AgentSettingsView>)
@@ -383,13 +401,11 @@ fn render_chip_list_row(
                 .text_color(to_hsla(p.ink_2))
                 .child(SharedString::from(item.clone()))
                 .child(
-                    div()
-                        .id(SharedString::from(format!("{id_prefix}-rm-{idx}")))
-                        .cursor_pointer()
-                        .text_color(to_hsla(p.muted))
-                        .hover(|s| s.text_color(to_hsla(p.bad)))
-                        .on_click(cx.listener(move |this, _, _, cx| rm(this, item_c.clone(), cx)))
-                        .child("×"),
+                    btn_icon(
+                        SharedString::from(format!("{id_prefix}-rm-{idx}")),
+                        UiIcon::Close,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| rm(this, item_c.clone(), cx))),
                 ),
         );
     }
@@ -405,8 +421,9 @@ fn render_chip_list_row(
             .on_click(cx.listener(move |this, _, window, cx| on_add(this, window, cx))),
         );
 
+    let pad_y = if is_compact(cx) { 9.0 } else { 12.5 };
     v_col()
-        .py(px(12.5))
+        .py(px(pad_y))
         .border_b_1()
         .border_color(to_hsla(p.line.composite_over(p.surface)))
         .child(
@@ -419,11 +436,17 @@ fn render_chip_list_row(
                         .min_w_0()
                         .gap(px(2.5))
                         .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .text_color(to_hsla(p.ink))
-                                .child(SharedString::from(label.to_owned())),
+                            h_row()
+                                .gap(px(7.0))
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .text_color(to_hsla(p.ink))
+                                        .child(SharedString::from(label.to_owned())),
+                                )
+                                .children(meta.map(|m| meta_pill(m, cx))),
                         )
                         .child(
                             div()
@@ -435,4 +458,18 @@ fn render_chip_list_row(
                 .child(div().flex_shrink_0().child(add_bar)),
         )
         .children((!items.is_empty()).then_some(chips))
+        .children(error.map(|err| {
+            h_row()
+                .pt(px(6.0))
+                .gap(px(6.0))
+                .child(status_indicator(StatusShape::Bad, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(to_hsla(p.bad))
+                        .child(SharedString::from(err.to_owned())),
+                )
+        }))
 }

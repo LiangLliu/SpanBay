@@ -590,7 +590,7 @@ pub(crate) fn collect_local(
         docs.push(doc);
     }
     for mut server in store.list_agent_mcp_servers().map_err(storage)? {
-        unmask_mcp_transport(store, &mut server.transport);
+        unmask_mcp_transport(store, &server.id, &mut server.transport);
         let updated = Some(server.updated_at_ms);
         docs.push(Doc::local(
             SyncKind::McpServer,
@@ -675,8 +675,10 @@ pub(super) fn settings_map(docs: &[Doc]) -> BTreeMap<String, Value> {
 /// stays as it is (it exports as the same placeholder and imports empty with a warning).
 fn unmask_mcp_transport(
     store: &crate::workspace::WorkspaceStore,
+    server_id: &str,
     transport: &mut McpTransportConfig,
 ) {
+    let prefix = format!("mcp.{server_id}.");
     let unmask = |text: &str| -> String {
         const OPEN: &str = "{{secret:";
         let mut out = String::with_capacity(text.len());
@@ -688,8 +690,7 @@ fn unmask_mcp_transport(
                 break;
             };
             let key = &after[..end];
-            let value = key
-                .starts_with("mcp.")
+            let value = (!server_id.is_empty() && key.starts_with(&prefix))
                 .then(|| store.secret_get(key).ok().flatten())
                 .flatten();
             match value {

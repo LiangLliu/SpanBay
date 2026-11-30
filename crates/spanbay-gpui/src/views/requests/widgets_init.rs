@@ -66,11 +66,7 @@ impl RequestsView {
             window,
             cx,
         );
-        let docs_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(r.ph_docs())
-                .rows(6)
-        });
+        let docs_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(r.ph_docs()));
         let net_timeout_input = mk_in("30000", window, cx);
         let net_total_timeout_input = mk_in(r.ph_net_off(), window, cx);
         let net_retry_input = mk_in("0", window, cx);
@@ -86,11 +82,8 @@ impl RequestsView {
 
         let ai_custom_url_input = mk_in("https://api.openai.com/v1/chat/completions", window, cx);
         let ai_custom_model_input = mk_in("gpt-4o-mini", window, cx);
-        let ai_msg_new_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(r.ph_ai_msg())
-                .rows(2)
-        });
+        let ai_msg_new_input =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder(r.ph_ai_msg()));
         let ai_temp_input = mk_in("0.2", window, cx);
         let ai_max_tok_input = mk_in("1024", window, cx);
         let ai_top_p_input = mk_in("1.0", window, cx);
@@ -118,11 +111,8 @@ impl RequestsView {
                 .default_value("0")
         });
         let container_name_input = mk_in(sh.name(), window, cx);
-        let container_desc_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(r.ph_container_desc())
-                .rows(4)
-        });
+        let container_desc_input =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder(r.ph_container_desc()));
         let container_var_key = mk_in(r.ph_var_key(), window, cx);
         let container_var_val = mk_in(r.ph_var_val(), window, cx);
         let container_pre_editor = mk_ed("javascript", "", window, cx);

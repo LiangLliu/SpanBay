@@ -4,6 +4,8 @@
 
 mod actions;
 mod actions_records;
+mod actions_search;
+mod actions_skills;
 mod mcp_sheet;
 mod mcp_sheet_render;
 mod page_defaults;
@@ -15,6 +17,7 @@ mod page_personalization;
 mod page_skills;
 mod page_subagents;
 mod page_tools;
+mod sync;
 mod widgets;
 
 use std::collections::BTreeMap;
@@ -27,24 +30,28 @@ use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus, Mcp
 use spanbay_desktop::core::agent::model::AgentFolderTrust;
 use spanbay_desktop::core::app::{
     AgentRoleStatus, AgentSkillEntry, AgentToolEntry, AiConfigDto, BlockedRule, PermissionRuleView,
-    SearchTestResultDto, SkillFolderDto, WorkspaceInfo, agent_folder_trust_list_impl,
-    agent_permission_rule_views_impl, agent_roles_get_impl, agent_skill_entries_impl,
-    agent_tool_entries_impl, agent_workspace_info_impl, ai_config_get_impl, settings_get_impl,
+    SearchTestResultDto, SettingsSecret, SkillFolderDto, WorkspaceInfo, settings_get_impl,
 };
 use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::state::SettingsSection;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
-use crate::ui::{InputEvent, InputState, TextareaState, Tone, v_col};
+use crate::bridge::runtime;
+use crate::ui::{InputEvent, InputState, TextareaState, Tone, alert_banner, btn_secondary, v_col};
 
 pub use mcp_sheet::McpSheet;
-use widgets::{ModelChoice, collect_model_choices, flash_banner};
-
+use widgets::{ModelChoice, flash_banner};
 /// Enriched trusted-folder row combining DB trust record with live disk inspection.
 #[derive(Debug, Clone)]
 pub struct TrustedFolderRow {
     pub trust: AgentFolderTrust,
     pub info: Option<WorkspaceInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum McpRowConfirm {
+    Start(String),
+    Review(String),
+    Delete(String),
 }
 
 /// Shared stateful view covering all 8 pages of `SettingsGroup::Agent`.
@@ -65,15 +72,22 @@ pub struct AgentSettingsView {
     // UI expand/disclosure & transient feedback states
     pub limits_open: bool,
     pub flash: Option<(Tone, String)>,
+    pub(super) field_errors: BTreeMap<&'static str, String>,
+    pub(super) loading_async: bool,
+    pub(super) loading_block: bool,
+    pub(super) async_error: Option<String>,
+    pub(super) block_error: Option<String>,
     pub search_testing: bool,
     pub search_test_result: Option<SearchTestResultDto>,
-    pub mcp_confirm_start_id: Option<String>,
-    pub mcp_confirm_delete_id: Option<String>,
+    pub(super) mcp_row_confirm: Option<McpRowConfirm>,
+    pub(super) skill_confirm_delete_name: Option<String>,
+    pub(super) perm_rule_confirm_delete_id: Option<String>,
     pub mcp_restarting_id: Option<String>,
     pub mcp_log_open_id: Option<String>,
     pub mcp_logs: BTreeMap<String, Vec<String>>,
 
     // Stateful inputs synced with core settings
+    pub model_search_input: Entity<InputState>,
     pub compact_pct_input: Entity<InputState>,
     pub keep_turns_input: Entity<InputState>,
     pub max_steps_input: Entity<InputState>,
@@ -95,11 +109,17 @@ pub struct AgentSettingsView {
     pub instructions_dirty: bool,
     pub instructions_synced_text: String,
     pub(crate) pending_sync_inputs: bool,
+    pub(super) pending_clear_transient_inputs: bool,
 
     _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) reload_gen: u64,
+    pub(super) reload_async_task: Option<Task<()>>,
+    pub(super) reload_block_task: Option<Task<()>>,
+    pub(super) patch_seq: u64,
+    pub(super) patch_queue_task: Option<Task<()>>,
+    pub(super) next_task_id: u64,
+    pub(super) pending_tasks: BTreeMap<u64, Task<()>>,
 }
-
 impl AgentSettingsView {
     pub fn new(initial: SettingsSection, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
@@ -118,25 +138,31 @@ impl AgentSettingsView {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph))
         };
 
+        let off_ph = crate::ui::tr(cx).settings().notify_off();
+        let model_search_input = mk_ph(
+            crate::ui::tr(cx).settings().widgets_search_models(),
+            window,
+            cx,
+        );
         let compact_pct_input = mk_val(ag.compact_threshold_pct.to_string(), "85", window, cx);
         let keep_turns_input = mk_val(ag.keep_recent_turns.to_string(), "2", window, cx);
         let max_steps_input = mk_val(ag.max_tool_iterations.to_string(), "20", window, cx);
         let max_runs_input = mk_val(ag.max_concurrent_runs.to_string(), "3", window, cx);
         let cost_usd_input = mk_val(
             ag.cost_cap_usd.map(|v| format!("{v}")).unwrap_or_default(),
-            "Off",
+            off_ph,
             window,
             cx,
         );
         let cost_cny_input = mk_val(
             ag.cost_cap_cny.map(|v| format!("{v}")).unwrap_or_default(),
-            "Off",
+            off_ph,
             window,
             cx,
         );
         let max_tokens_input = mk_val(
             ag.max_run_tokens.map(|v| v.to_string()).unwrap_or_default(),
-            "Off",
+            off_ph,
             window,
             cx,
         );
@@ -168,7 +194,6 @@ impl AgentSettingsView {
                 .placeholder(ph)
                 .default_value(init_instr.clone())
         });
-
         let mut subs = Vec::new();
         macro_rules! on_commit {
             ($ent:expr, $method:ident) => {
@@ -220,6 +245,31 @@ impl AgentSettingsView {
                 }
             }),
         );
+        subs.push(
+            cx.subscribe(&model_search_input, |_, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(cx.subscribe_in(
+            &tavily_key_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.save_search_secret(SettingsSecret::SearchTavily, false, window, cx);
+                }
+            },
+        ));
+        subs.push(cx.subscribe_in(
+            &brave_key_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.save_search_secret(SettingsSecret::SearchBrave, false, window, cx);
+                }
+            },
+        ));
 
         let mut view = Self {
             active: initial,
@@ -236,13 +286,20 @@ impl AgentSettingsView {
             skill_folders: Vec::new(),
             limits_open: false,
             flash: None,
+            field_errors: BTreeMap::new(),
+            loading_async: true,
+            loading_block: true,
+            async_error: None,
+            block_error: None,
             search_testing: false,
             search_test_result: None,
-            mcp_confirm_start_id: None,
-            mcp_confirm_delete_id: None,
+            mcp_row_confirm: None,
+            skill_confirm_delete_name: None,
+            perm_rule_confirm_delete_id: None,
             mcp_restarting_id: None,
             mcp_log_open_id: None,
             mcp_logs: BTreeMap::new(),
+            model_search_input,
             compact_pct_input,
             keep_turns_input,
             max_steps_input,
@@ -264,8 +321,15 @@ impl AgentSettingsView {
             instructions_dirty: false,
             instructions_synced_text: init_instr,
             pending_sync_inputs: false,
+            pending_clear_transient_inputs: false,
             _subscriptions: subs,
-            _tasks: Vec::new(),
+            reload_gen: 0,
+            reload_async_task: None,
+            reload_block_task: None,
+            patch_seq: 0,
+            patch_queue_task: None,
+            next_task_id: 0,
+            pending_tasks: BTreeMap::new(),
         };
         view.reload_all(cx);
         view
@@ -282,15 +346,56 @@ impl AgentSettingsView {
         }
     }
 
+    /// Returns `true` when any Agent field has a validation/save error or Personalization overflows.
+    #[must_use]
+    pub fn has_error(&self, cx: &gpui_kit::App) -> bool {
+        !self.field_errors.is_empty()
+            || matches!(self.flash, Some((Tone::Danger, _)))
+            || (self.active == SettingsSection::Personalization
+                && self
+                    .instructions_input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .chars()
+                    .count()
+                    > 4_000)
+    }
+
+    /// Returns `true` when Personalization holds unpersisted edits.
+    #[must_use]
+    pub fn has_unsaved(&self) -> bool {
+        self.active == SettingsSection::Personalization && self.instructions_dirty
+    }
+
+    pub(super) fn load_error(&self) -> Option<&str> {
+        self.async_error.as_deref().or(self.block_error.as_deref())
+    }
+
     /// Switches the active sub-page inside `SettingsGroup::Agent` and refreshes dynamic data.
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         let changed = self.active != section;
         self.active = section;
         if changed {
-            self.flash = None;
-            self.mcp_confirm_start_id = None;
-            self.mcp_confirm_delete_id = None;
+            let reverted = self.has_uncommitted_drafts(cx);
+            self.field_errors.clear();
+            self.mcp_row_confirm = None;
+            self.skill_confirm_delete_name = None;
+            self.perm_rule_confirm_delete_id = None;
             self.rules_page = 0;
+            if reverted {
+                self.pending_sync_inputs = true;
+                self.pending_clear_transient_inputs = true;
+                self.flash = Some((
+                    Tone::Neutral,
+                    crate::ui::tr(cx)
+                        .settings()
+                        .agent_uncommitted_reverted()
+                        .to_owned(),
+                ));
+            } else {
+                self.flash = None;
+            }
         }
         self.reload_all(cx);
     }
@@ -303,157 +408,19 @@ impl AgentSettingsView {
             .map_or(0, |c| count_mcp_attention(&c.mcp_servers))
     }
 
-    /// Reloads the aggregated AI snapshot, roles, tools, trusted folders, rules, and skills.
-    pub fn reload_all(&mut self, cx: &mut Context<Self>) {
-        let async_task = spawn_async_into(
-            cx,
-            |state| async move {
-                let cfg = ai_config_get_impl(&state).await.ok();
-                let tools = agent_tool_entries_impl(&state, None).await.ok();
-                (cfg, tools)
-            },
-            |this, (cfg, tools), cx| {
-                if let Some(c) = cfg {
-                    this.model_choices = collect_model_choices(&c.providers, &c.models);
-                    this.blocked_rules = c.blocked.clone();
-                    this.skill_folders = c.skill_folders.clone();
-                    if tools.is_none() {
-                        this.tools = c.tools.clone();
-                    }
-                    this.config = Some(c);
-                }
-                if let Some(t) = tools {
-                    this.tools = t;
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(async_task);
-
-        let block_task = spawn_blocking_into(
-            cx,
-            |state| {
-                let roles = agent_roles_get_impl(state).unwrap_or_default();
-                let trusts = agent_folder_trust_list_impl(state).unwrap_or_default();
-                let trusted_folders: Vec<TrustedFolderRow> = trusts
-                    .into_iter()
-                    .map(|trust| {
-                        let info = agent_workspace_info_impl(state, &trust.path).ok();
-                        TrustedFolderRow { trust, info }
-                    })
-                    .collect();
-                let rules = agent_permission_rule_views_impl(state, None, None).unwrap_or_default();
-                let skills = agent_skill_entries_impl(state, None).unwrap_or_default();
-                (roles, trusted_folders, rules, skills)
-            },
-            |this, (roles, trusted_folders, rules, skills), cx| {
-                // Read authoritative settings on the UI thread after blocking work completes so a
-                // pre-edit snapshot can never clobber concurrent settings commits.
-                let latest = settings_get_impl(runtime(cx).state());
-                if this.settings != latest {
-                    this.settings = latest;
-                    this.pending_sync_inputs = true;
-                }
-                this.roles = roles;
-                this.trusted_folders = trusted_folders;
-                this.permission_rules = rules;
-                this.skill_entries = skills;
-                cx.notify();
-            },
-        );
-        self._tasks.push(block_task);
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn is_loading(&self) -> bool {
+        self.loading_async || self.loading_block
     }
 
-    pub(super) fn sync_inputs_from_settings(
-        &mut self,
-        window: &mut Window,
-        cx: &mut gpui_kit::App,
-    ) {
-        let ag = &self.settings.ai.agent;
-        let search = &self.settings.ai.search;
-        let set_i =
-            |ent: &Entity<InputState>, v: String, w: &mut Window, cx: &mut gpui_kit::App| {
-                ent.update(cx, |s, cx| s.set_value(v, w, cx));
-            };
-        set_i(
-            &self.compact_pct_input,
-            ag.compact_threshold_pct.to_string(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.keep_turns_input,
-            ag.keep_recent_turns.to_string(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.max_steps_input,
-            ag.max_tool_iterations.to_string(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.max_runs_input,
-            ag.max_concurrent_runs.to_string(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.cost_usd_input,
-            ag.cost_cap_usd.map(|v| format!("{v}")).unwrap_or_default(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.cost_cny_input,
-            ag.cost_cap_cny.map(|v| format!("{v}")).unwrap_or_default(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.max_tokens_input,
-            ag.max_run_tokens.map(|v| v.to_string()).unwrap_or_default(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.max_image_input,
-            ag.max_image_mb.to_string(),
-            window,
-            cx,
-        );
-        set_i(&self.max_file_input, ag.max_file_mb.to_string(), window, cx);
-        set_i(
-            &self.max_subagents_input,
-            ag.max_subagents.to_string(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.approval_timeout_input,
-            ag.approval_timeout_s.to_string(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.shell_timeout_input,
-            ag.shell_timeout_s.to_string(),
-            window,
-            cx,
-        );
-        set_i(
-            &self.searxng_url_input,
-            search.searxng_base_url.clone(),
-            window,
-            cx,
-        );
-        if !self.instructions_dirty {
-            let txt = ag.global_instructions.clone();
-            self.instructions_synced_text = txt.clone();
-            self.instructions_input
-                .update(cx, |s, cx| s.set_value(txt, window, cx));
-        }
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn pending_task_count(&self) -> usize {
+        self.pending_tasks.len()
+            + usize::from(self.patch_queue_task.is_some())
+            + usize::from(self.reload_async_task.is_some())
+            + usize::from(self.reload_block_task.is_some())
     }
 }
 
@@ -495,6 +462,21 @@ impl Render for AgentSettingsView {
                 cx,
             ));
         }
+        if self.config.is_some()
+            && let Some(err) = self.load_error().map(str::to_owned)
+        {
+            let retry_btn = btn_secondary(
+                "agent-stale-retry",
+                crate::ui::tr(cx).settings().data_retry(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.reload_all(cx)));
+            root = root.child(alert_banner(
+                Tone::Warning,
+                crate::ui::tr(cx).settings().agent_stale_banner(err),
+                Some(gpui_kit::IntoElement::into_any_element(retry_btn)),
+                cx,
+            ));
+        }
 
         let page: gpui_kit::AnyElement = match self.active {
             SettingsSection::Agent => {
@@ -513,7 +495,7 @@ impl Render for AgentSettingsView {
             SettingsSection::Permissions => {
                 page_permissions::render_permissions(self, lang, cx).into_any_element()
             }
-            SettingsSection::Mcp => page_mcp::render_mcp(self, lang, window, cx).into_any_element(),
+            SettingsSection::Mcp => page_mcp::render_mcp(self, lang, cx).into_any_element(),
             SettingsSection::Skills => {
                 page_skills::render_skills(self, lang, cx).into_any_element()
             }

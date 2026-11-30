@@ -313,7 +313,7 @@ impl<H: RunHost> CallRun<'_, H> {
         self.record(call, plan, "approval-requested").await;
         let outcome = self.host.request_approval(call, ask).await;
         let decided_ms = Some(now_ms());
-        let decided = |mut settled: Settled, by: &'static str, decision: &'static str| {
+        let decided = |mut settled: Settled, by: &str, decision: &'static str| {
             settled.decided_by = Some(by.to_owned());
             settled.decision = Some(decision);
             settled.decided_ms = decided_ms;
@@ -341,7 +341,8 @@ impl<H: RunHost> CallRun<'_, H> {
                     effective.arguments = edited;
                     // The edit is the user's own, already reviewed; only a hard refusal or a
                     // call that cannot run at all stops it.
-                    match self.host.plan_call(&effective).await.verdict {
+                    let rechecked = self.host.plan_call(&effective).await;
+                    match rechecked.verdict {
                         Verdict::Invalid(text) => {
                             return decided(
                                 Settled::text(ToolCallStatus::Error, text, &effective),
@@ -356,7 +357,7 @@ impl<H: RunHost> CallRun<'_, H> {
                                     format!("Not run: {reason}."),
                                     &effective,
                                 ),
-                                "mode",
+                                rechecked.decided_by.as_deref().unwrap_or("mode"),
                                 "deny",
                             );
                         }

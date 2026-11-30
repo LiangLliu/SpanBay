@@ -12,7 +12,9 @@ use crate::ui::{
 
 use super::super::catalog::format::format_ago;
 use super::AgentSettingsView;
-use super::widgets::{section_card_flush, section_card_padded};
+use super::widgets::{
+    confirm_strip, render_load_state_card, section_card_flush, section_card_padded,
+};
 
 pub(super) fn render_remembered_rules(
     view: &AgentSettingsView,
@@ -35,6 +37,20 @@ pub(super) fn render_remembered_rules(
                 .sec_permissions_rules_d()
                 .to_owned(),
         );
+
+    if view.config.is_none() && (view.loading_block || view.load_error().is_some()) {
+        return v_col()
+            .w_full()
+            .gap(px(7.0))
+            .child(render_load_state_card(
+                title,
+                None,
+                view.load_error(),
+                cx.listener(|this, _, _, cx| this.reload_all(cx)),
+                cx,
+            ))
+            .child(desc);
+    }
 
     if view.permission_rules.is_empty() {
         return v_col()
@@ -60,6 +76,7 @@ pub(super) fn render_remembered_rules(
     for (idx, rv) in page_rules.iter().enumerate() {
         let r = &rv.rule;
         let rid = r.id.clone();
+        let confirming = view.perm_rule_confirm_delete_id.as_deref() == Some(rid.as_str());
         let summary = match &r.arg_pattern {
             Some(arg) => format!("{}  {}", r.tool_pattern, arg),
             None => r.tool_pattern.clone(),
@@ -82,7 +99,7 @@ pub(super) fn render_remembered_rules(
             PermissionAction::Block => crate::ui::Tr(lang).settings().tools_value_block(),
         };
 
-        let mut row = h_row()
+        let row = h_row()
             .justify_between()
             .gap(px(12.0))
             .px(px(12.0))
@@ -104,6 +121,19 @@ pub(super) fn render_remembered_rules(
                                     .text_color(to_hsla(p.ink))
                                     .child(SharedString::from(summary)),
                             )
+                            .children(r.session_id.as_ref().map(|_| {
+                                let s = crate::ui::Tr(lang).settings();
+                                let lbl = match rv
+                                    .session_title
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|t| !t.is_empty())
+                                {
+                                    Some(title) => s.tools_rules_chat(title),
+                                    None => s.tools_rules_chat_unnamed().to_owned(),
+                                };
+                                badge(lbl, Tone::Accent, cx)
+                            }))
                             .children((!rv.folder_exists).then(|| {
                                 badge(
                                     crate::ui::Tr(lang)
@@ -132,7 +162,8 @@ pub(super) fn render_remembered_rules(
                             .child(SharedString::from(format!("{scope} · {when}"))),
                     ),
             )
-            .child(
+            .child({
+                let rid_ask = rid.clone();
                 btn_danger(
                     SharedString::from(format!("perm-rule-del-{idx}")),
                     crate::ui::Tr(lang)
@@ -141,15 +172,44 @@ pub(super) fn render_remembered_rules(
                         .to_owned(),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.delete_permission_rule(rid.clone(), cx);
-                })),
-            );
+                    this.perm_rule_confirm_delete_id = Some(rid_ask.clone());
+                    cx.notify();
+                }))
+            });
+        let mut item_wrap = v_col().child(row);
+        if confirming {
+            let rid_go = rid.clone();
+            item_wrap = item_wrap.child(confirm_strip(
+                format!("perm-rule-del-{idx}"),
+                true,
+                crate::ui::Tr(lang)
+                    .settings()
+                    .tools_rules_remove_title()
+                    .to_owned(),
+                crate::ui::Tr(lang)
+                    .settings()
+                    .tools_rules_remove_body()
+                    .to_owned(),
+                crate::ui::Tr(lang)
+                    .settings()
+                    .tools_rules_remove()
+                    .to_owned(),
+                cx.listener(|this, _, _, cx| {
+                    this.perm_rule_confirm_delete_id = None;
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    this.delete_permission_rule(rid_go.clone(), cx);
+                }),
+                cx,
+            ));
+        }
         if idx + 1 < page_rules.len() {
-            row = row
+            item_wrap = item_wrap
                 .border_b_1()
                 .border_color(to_hsla(p.line.composite_over(p.surface)));
         }
-        list = list.child(row);
+        list = list.child(item_wrap);
     }
     if total > RULES_PAGE_SIZE {
         list = list.child(
