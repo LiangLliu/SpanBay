@@ -24,6 +24,16 @@ mod gpui_integration {
     use crate::views::utility::bench::BenchTab;
     use crate::views::utility::diagnostics::ConsoleMode;
 
+    fn test_bounds(
+        visual: &mut gpui_kit::VisualTestContext,
+        selector: &str,
+    ) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        visual.read(|cx| {
+            cx.try_global::<crate::ui::TestBoundsRegistry>()?
+                .get(selector)
+        })
+    }
+
     #[gpui_kit::test]
     fn mounts_app_shell_navigates_all_10_modules_and_switches_8_palettes(cx: &mut TestAppContext) {
         // Real Tokio tasks (`spanbay-core` runtime) wake GPUI foreground futures from Tokio
@@ -4917,8 +4927,7 @@ mod gpui_integration {
         // 1. Plain click (mouse down + up without moving) on `sub:sub_a`:
         //    selects node & opens inspector, then moving mouse with no button pressed
         //    must NOT move or pin the node.
-        let sub_a_center = visual
-            .debug_bounds("wf-gnode-sub:sub_a")
+        let sub_a_center = test_bounds(visual, "wf-gnode-sub:sub_a")
             .expect("wf-gnode-sub:sub_a bounds")
             .center();
         visual.simulate_mouse_down(sub_a_center, MouseButton::Left, Modifiers::none());
@@ -4970,8 +4979,7 @@ mod gpui_integration {
                 .expect("sub:sub_b node in graph");
             (node_b.x, node_b.y)
         });
-        let sub_b_center = visual
-            .debug_bounds("wf-gnode-sub:sub_b")
+        let sub_b_center = test_bounds(visual, "wf-gnode-sub:sub_b")
             .expect("wf-gnode-sub:sub_b bounds")
             .center();
         let drag_target = sub_b_center + point(px(56.0), px(36.0));
@@ -5068,8 +5076,7 @@ mod gpui_integration {
 
         // 1. Plain click on `s1`: selects step, clears drag_state; subsequent unpressed move
         //    does not pin or reposition `s1`.
-        let s1_center = visual
-            .debug_bounds("flow-gnode-s1")
+        let s1_center = test_bounds(visual, "flow-gnode-s1")
             .expect("flow-gnode-s1 bounds")
             .center();
         visual.simulate_mouse_down(s1_center, MouseButton::Left, Modifiers::none());
@@ -5106,8 +5113,7 @@ mod gpui_integration {
         });
 
         // 2. Drag `s2` beyond threshold: pins `s2` without changing selection from `s1`.
-        let s2_center = visual
-            .debug_bounds("flow-gnode-s2")
+        let s2_center = test_bounds(visual, "flow-gnode-s2")
             .expect("flow-gnode-s2 bounds")
             .center();
         let drag_target = s2_center + point(px(52.0), px(36.0));

@@ -13,7 +13,7 @@ use spanbay_desktop::state::{FlowGraphNode, ProcessNodeStatus};
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, h_row, icon_xs, meta_pill, method_badge, palette,
-    status_indicator, text_tooltip, to_hsla, v_col,
+    status_indicator, text_tooltip, to_hsla, track_test_bounds, v_col,
 };
 
 use super::state::FlowsView;
@@ -53,10 +53,8 @@ pub(super) fn render_flow_graph_card(
     let size = (node.w, node.h);
 
     let dom_id = format!("flow-gnode-{}", step.id);
-    let dbg_id = dom_id.clone();
     let mut card = v_col()
         .id(SharedString::from(dom_id))
-        .debug_selector(move || dbg_id)
         .absolute()
         .left(px(node.x * scale))
         .top(px(node.y * scale))
@@ -272,7 +270,7 @@ pub(super) fn render_flow_graph_card(
         );
     }
 
-    card.into_any_element()
+    track_test_bounds(card, || format!("flow-gnode-{}", step.id)).into_any_element()
 }
 
 fn unpin_btn(step_id: &str, scale: f32, cx: &mut Context<FlowsView>) -> AnyElement {

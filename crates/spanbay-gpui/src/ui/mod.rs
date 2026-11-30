@@ -106,3 +106,47 @@ pub use widgets::{
     spinner_xs, status_indicator, tab_bar_segmented, tab_bar_underline, tab_item, text_tooltip,
     titlebar_icon_btn, titlebar_pill_btn, top_accent_card, warn_pill_btn, wrap_root,
 };
+
+/// Per-`App` prepainted bounds table populated by [`track_test_bounds`] under `test-support`.
+///
+/// Unlike GPUI's `debug_selector` / `VisualTestContext::debug_bounds` (which compiles to a no-op
+/// when `debug_assertions` is off), this works identically in `--release` test builds.
+#[cfg(feature = "test-support")]
+#[derive(Default)]
+pub struct TestBoundsRegistry(
+    std::collections::HashMap<String, gpui_kit::Bounds<gpui_kit::Pixels>>,
+);
+
+#[cfg(feature = "test-support")]
+impl gpui_kit::Global for TestBoundsRegistry {}
+
+#[cfg(feature = "test-support")]
+impl TestBoundsRegistry {
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        self.0.get(key).copied()
+    }
+}
+
+/// Records `element`'s prepainted window bounds under `key` when `test-support` is enabled;
+/// zero-cost pass-through in production builds (never evaluates `key`).
+pub fn track_test_bounds<T: gpui_kit::ParentElement>(
+    element: T,
+    key: impl FnOnce() -> String,
+) -> T {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::component::ElementExt as _;
+        let key = key();
+        element.on_prepaint(move |bounds, _, cx| {
+            cx.default_global::<TestBoundsRegistry>()
+                .0
+                .insert(key, bounds);
+        })
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = key;
+        element
+    }
+}

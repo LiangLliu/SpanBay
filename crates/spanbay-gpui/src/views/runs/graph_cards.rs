@@ -14,7 +14,7 @@ use spanbay_desktop::state::{
 
 use crate::ui::{
     Tone, UiIcon, badge, exit_code_badge, h_row, icon_xs, palette, status_indicator, status_label,
-    status_word_color, text_tooltip, to_hsla, v_col,
+    status_word_color, text_tooltip, to_hsla, track_test_bounds, v_col,
 };
 
 use super::graph::card_border_color;
@@ -85,10 +85,8 @@ fn render_single_card(
     let nsize = (pnode.w, pnode.h);
 
     let dom_id = format!("wf-gnode-{}", node.id);
-    let dbg_id = dom_id.clone();
     let mut body = v_col()
         .id(SharedString::from(dom_id))
-        .debug_selector(move || dbg_id)
         .absolute()
         .left(px(pnode.x * scale))
         .top(px(pnode.y * scale))
@@ -202,7 +200,7 @@ fn render_single_card(
     {
         body = body.child(alert_pill(err, !node.status.is_terminal_error(), cx));
     }
-    body.into_any_element()
+    track_test_bounds(body, || format!("wf-gnode-{}", node.id)).into_any_element()
 }
 
 fn render_group_card(
@@ -235,10 +233,9 @@ fn render_group_card(
     let body_h = (pnode.h - GRAPH_GROUP_TAB_H) * scale;
 
     let dom_id = format!("wf-ggroup-{}", node.id);
-    let dbg_id = dom_id.clone();
     let mut card_body = v_col()
         .id(SharedString::from(dom_id))
-        .debug_selector(move || dbg_id)
+        .relative()
         .w_full()
         .h(px(body_h))
         .bg(bg)
@@ -445,7 +442,9 @@ fn render_group_card(
         .h(px(pnode.h * scale))
         .items_start()
         .child(tab_flap)
-        .child(card_body)
+        .child(track_test_bounds(card_body, || {
+            format!("wf-ggroup-{}", node.id)
+        }))
         .into_any_element()
 }
 
