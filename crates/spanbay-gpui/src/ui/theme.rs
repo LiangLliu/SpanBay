@@ -37,6 +37,18 @@ pub fn to_hsla(color: RgbaColor) -> Hsla {
     hsla(h, s, l, a)
 }
 
+/// Softens a base semantic hue toward the active surface (light) or ink (dark) for `*_light`
+/// `ThemeColor` slots without introducing extra JSON keys.
+#[must_use]
+fn soft_base_hue(base: RgbaColor, resolved: &ResolvedPalette) -> Hsla {
+    let target = if resolved.is_dark {
+        resolved.ink
+    } else {
+        resolved.surface
+    };
+    to_hsla(RgbaColor::rgba(base.r, base.g, base.b, 0.72).composite_over(target))
+}
+
 /// Reads a cheaply cloned handle to the currently active SpanBay [`ResolvedPalette`],
 /// avoiding holding an immutable borrow of `App` / `Context` across `cx.listener(...)` calls.
 #[must_use]
@@ -94,11 +106,10 @@ pub fn resolve_is_dark(setting: SettingsTheme, system_is_dark: bool) -> bool {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-/// Applies one of the 16 SpanBay eye-care palettes using the default accent and code syntax theme.
+/// Applies one of the 8 SpanBay eye-care palettes using the default accent and code syntax theme.
 pub fn apply_palette(
     palette_id: PaletteId,
     is_dark: bool,
-    high_contrast: bool,
     appearance: &AppearanceSettings,
     cx: &mut App,
 ) {
@@ -108,7 +119,6 @@ pub fn apply_palette(
             ..ThemePreferences::default()
         },
         is_dark,
-        high_contrast,
         appearance,
         cx,
     );
@@ -121,11 +131,10 @@ pub fn apply_palette(
 pub fn apply_theme(
     prefs: ThemePreferences,
     is_dark: bool,
-    high_contrast: bool,
     appearance: &AppearanceSettings,
     cx: &mut App,
 ) {
-    let resolved = resolve_palette_with_accent(prefs.palette, prefs.accent, is_dark, high_contrast);
+    let resolved = resolve_palette_with_accent(prefs.palette, prefs.accent, is_dark);
     let syntax = resolve_syntax_palette(prefs.syntax_theme, &resolved);
     let highlight = build_highlight_theme(&resolved, &syntax);
     cx.set_global(SpanBayPalette {
@@ -152,13 +161,23 @@ pub fn apply_theme(
         theme.focus_ring = false;
         theme.highlight_theme = highlight;
 
+        let ui_mark = if is_dark {
+            resolved.accent_mark
+        } else {
+            resolved.accent
+        };
+
         let c = &mut theme.colors;
         c.background = to_hsla(resolved.surface);
         c.foreground = to_hsla(resolved.ink);
+        c.accordion = to_hsla(resolved.surface);
+        c.skeleton = to_hsla(resolved.sunken);
         c.border = to_hsla(resolved.line_strong.composite_over(resolved.surface));
         c.input = to_hsla(resolved.line_strong.composite_over(resolved.surface));
-        c.ring = to_hsla(resolved.accent);
-        c.caret = to_hsla(resolved.accent);
+        c.ring = to_hsla(ui_mark);
+        c.caret = to_hsla(ui_mark);
+        c.drag_border = to_hsla(resolved.accent_mark);
+        c.drop_target = to_hsla(resolved.accent_soft);
         c.selection = to_hsla(resolved.accent_soft);
 
         c.primary = to_hsla(resolved.accent);
@@ -181,6 +200,20 @@ pub fn apply_theme(
         c.overlay = to_hsla(resolved.scrim);
         c.window_border = to_hsla(resolved.page_edge.composite_over(resolved.canvas));
 
+        c.scrollbar = to_hsla(RgbaColor::rgba(
+            resolved.surface.r,
+            resolved.surface.g,
+            resolved.surface.b,
+            0.0,
+        ));
+        c.scrollbar_thumb = to_hsla(RgbaColor::rgba(
+            resolved.faint.r,
+            resolved.faint.g,
+            resolved.faint.b,
+            0.55,
+        ));
+        c.scrollbar_thumb_hover = to_hsla(resolved.faint);
+
         c.sidebar = to_hsla(resolved.canvas);
         c.sidebar_foreground = to_hsla(resolved.ink_2);
         c.sidebar_border = to_hsla(resolved.line.composite_over(resolved.canvas));
@@ -193,6 +226,9 @@ pub fn apply_theme(
         c.title_bar_border = to_hsla(resolved.line.composite_over(resolved.canvas));
         c.status_bar = to_hsla(resolved.pane);
         c.status_bar_border = to_hsla(resolved.line.composite_over(resolved.pane));
+
+        c.description_list_label = to_hsla(resolved.pane);
+        c.description_list_label_foreground = to_hsla(resolved.muted);
 
         c.list = to_hsla(resolved.pane);
         c.list_even = to_hsla(resolved.surface);
@@ -219,45 +255,113 @@ pub fn apply_theme(
         c.tab_active = to_hsla(resolved.surface);
         c.tab_active_foreground = to_hsla(resolved.ink);
 
+        // Bare status tokens (`success`/`warning`/`danger`/`info`) serve foreground text/icon/border
+        // roles in kit widgets (`Alert`, `Notification`, `Tag::outline`, `Button::*.outline()`,
+        // `InputGroup`), while `*_foreground` stays >= 4.5 when used as a solid fill (e.g. Linux
+        // `TitleBar` close hover). Solid action buttons use `button_*` mapped to `*_fill*` below.
+        let status_fg = to_hsla(if is_dark {
+            resolved.canvas
+        } else {
+            resolved.on_status
+        });
+        c.success = to_hsla(resolved.ok);
+        c.success_hover = to_hsla(if is_dark {
+            resolved.ok
+        } else {
+            resolved.ok_fill_hover
+        });
+        c.success_active = c.success_hover;
+        c.success_foreground = status_fg;
+
+        c.warning = to_hsla(resolved.warn);
+        c.warning_hover = to_hsla(if is_dark {
+            resolved.warn
+        } else {
+            resolved.warn_fill_hover
+        });
+        c.warning_active = c.warning_hover;
+        c.warning_foreground = status_fg;
+
+        c.danger = to_hsla(resolved.bad);
+        c.danger_hover = to_hsla(if is_dark {
+            resolved.bad
+        } else {
+            resolved.bad_fill_hover
+        });
+        c.danger_active = c.danger_hover;
+        c.danger_foreground = status_fg;
+
+        c.info = to_hsla(resolved.accent_mark);
+        c.info_hover = to_hsla(if is_dark {
+            resolved.accent_mark
+        } else {
+            resolved.accent_hover
+        });
+        c.info_active = c.info_hover;
+        c.info_foreground = status_fg;
+
         c.button = to_hsla(resolved.surface);
         c.button_hover = to_hsla(resolved.hover.composite_over(resolved.surface));
         c.button_active = to_hsla(resolved.press.composite_over(resolved.surface));
         c.button_foreground = to_hsla(resolved.ink);
-        c.button_primary = to_hsla(resolved.accent);
-        c.button_primary_hover = to_hsla(resolved.accent_hover);
-        c.button_primary_active = to_hsla(resolved.accent_hover);
-        c.button_primary_foreground = to_hsla(resolved.on_accent);
+        c.button_primary = c.primary;
+        c.button_primary_hover = c.primary_hover;
+        c.button_primary_active = c.primary_active;
+        c.button_primary_foreground = c.primary_foreground;
+        c.button_secondary = c.secondary;
+        c.button_secondary_hover = c.secondary_hover;
+        c.button_secondary_active = c.secondary_active;
+        c.button_secondary_foreground = c.secondary_foreground;
+        c.button_success = to_hsla(resolved.ok_fill);
+        c.button_success_hover = to_hsla(resolved.ok_fill_hover);
+        c.button_success_active = to_hsla(resolved.ok_fill_hover);
+        c.button_success_foreground = to_hsla(resolved.on_status);
+        c.button_warning = to_hsla(resolved.warn_fill);
+        c.button_warning_hover = to_hsla(resolved.warn_fill_hover);
+        c.button_warning_active = to_hsla(resolved.warn_fill_hover);
+        c.button_warning_foreground = to_hsla(resolved.on_status);
         c.button_danger = to_hsla(resolved.bad_fill);
-        c.button_danger_hover = to_hsla(resolved.bad);
-        c.button_danger_active = to_hsla(resolved.bad);
-        c.button_danger_foreground = to_hsla(resolved.on_accent);
+        c.button_danger_hover = to_hsla(resolved.bad_fill_hover);
+        c.button_danger_active = to_hsla(resolved.bad_fill_hover);
+        c.button_danger_foreground = to_hsla(resolved.on_status);
+        c.button_info = to_hsla(resolved.accent);
+        c.button_info_hover = to_hsla(resolved.accent_hover);
+        c.button_info_active = to_hsla(resolved.accent_hover);
+        c.button_info_foreground = to_hsla(resolved.on_accent);
 
-        c.success = to_hsla(resolved.ok);
-        c.success_foreground = to_hsla(resolved.on_accent);
-        c.warning = to_hsla(resolved.warn);
-        c.warning_foreground = to_hsla(resolved.on_accent);
-        c.danger = to_hsla(resolved.bad_fill);
-        c.danger_foreground = to_hsla(resolved.on_accent);
-        c.info = to_hsla(resolved.accent);
-        c.info_foreground = to_hsla(resolved.on_accent);
         c.link = to_hsla(resolved.accent_ink);
-        c.link_hover = to_hsla(resolved.accent);
+        c.link_hover = to_hsla(ui_mark);
         c.link_active = to_hsla(resolved.accent_hover);
 
         c.switch = to_hsla(resolved.line_control.composite_over(resolved.surface));
         c.switch_thumb = to_hsla(resolved.on_accent);
-        c.slider_bar = to_hsla(resolved.accent);
+        c.slider_bar = to_hsla(ui_mark);
         c.slider_thumb = to_hsla(resolved.surface);
-        c.progress_bar = to_hsla(resolved.accent);
+        c.progress_bar = to_hsla(ui_mark);
         c.list_highlight_foreground = to_hsla(resolved.accent_ink);
         c.group_box = to_hsla(resolved.pane);
         c.group_box_foreground = to_hsla(resolved.ink);
 
-        c.chart_1 = to_hsla(resolved.accent);
-        c.chart_2 = to_hsla(resolved.ok);
-        c.chart_3 = to_hsla(resolved.warn);
-        c.chart_4 = to_hsla(resolved.m_patch);
-        c.chart_5 = to_hsla(resolved.bad);
+        c.chart_1 = to_hsla(resolved.chart_1);
+        c.chart_2 = to_hsla(resolved.chart_2);
+        c.chart_3 = to_hsla(resolved.chart_3);
+        c.chart_4 = to_hsla(resolved.chart_4);
+        c.chart_5 = to_hsla(resolved.chart_5);
+        c.chart_bullish = to_hsla(resolved.ok);
+        c.chart_bearish = to_hsla(resolved.bad);
         c.chart_grid = to_hsla(resolved.line.composite_over(resolved.surface));
+
+        c.red = to_hsla(resolved.bad);
+        c.red_light = soft_base_hue(resolved.bad, &resolved);
+        c.green = to_hsla(resolved.ok);
+        c.green_light = soft_base_hue(resolved.ok, &resolved);
+        c.blue = to_hsla(resolved.env_blue);
+        c.blue_light = soft_base_hue(resolved.env_blue, &resolved);
+        c.yellow = to_hsla(resolved.warn);
+        c.yellow_light = soft_base_hue(resolved.warn, &resolved);
+        c.cyan = to_hsla(resolved.env_teal);
+        c.cyan_light = soft_base_hue(resolved.env_teal, &resolved);
+        c.magenta = to_hsla(resolved.env_purple);
+        c.magenta_light = soft_base_hue(resolved.env_purple, &resolved);
     });
 }

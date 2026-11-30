@@ -31,7 +31,7 @@ Rust 工作区采用四层完全解耦结构（`crates/` + `xtask/` + `tokens/` 
 
 | 位置 | 职责 |
 | --- | --- |
-| `tokens/`、`locales/`、`assets/` | Layer 0 资产：8 套护眼 OKLCH 色系定义、14 域双语 JSON 词表、应用图标与依赖许可清单 |
+| `tokens/`、`locales/`、`assets/` | Layer 0 资产：4 套护眼 OKLCH 色系定义、14 域双语 JSON 词表、应用图标与依赖许可清单 |
 | `spanbay-base` | 错误与秘密契约、取消、平台路径与文件权限、SSRF 守卫、代理 URL、URL 编码、脱敏、诊断日志 |
 | `spanbay-response` | 大正文缓存、响应正文视图与唯一的 JSONPath 方言，只依赖 base |
 | `spanbay-model` | 纯类型、设置注册表与校验、协议规则，没有 I/O |
@@ -62,7 +62,7 @@ SQLite 只在 `spanbay-store`。连接池借出独占连接，归还时回滚遗
 ### 2.2 桌面与无头 UI 测试基建
 
 - **Layer 2 无头逻辑测试**：`cargo test -p spanbay-desktop --locked` 在无窗口、零 GPU 环境下直接测试 OKLCH 编译、双语 i18n、原子 `0600` 持久化、命令面板模糊排序、流合帧与聊天线程 Reducer。
-- **Layer 3 无头 GPUI 测试**：运行 `cargo test -p spanbay-gpui --features test-support --locked`。它在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 9 模块、16 套主题、20 页设置、6 个工具及万行虚拟表 / 10 MiB JSON 压测。
+- **Layer 3 无头 GPUI 测试**：运行 `cargo test -p spanbay-gpui --features test-support --locked`。它在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 9 模块、8 套主题、20 页设置、6 个工具及万行虚拟表 / 10 MiB JSON 压测。
 
 ### 2.3 契约与夹具
 
@@ -84,7 +84,7 @@ SQLite 只在 `spanbay-store`。连接池借出独占连接，归还时回滚遗
 | 桌面宿主与 Reducer | `cargo test -p spanbay-desktop --locked`、`cargo xtask check-arch` |
 | GPUI 视图与主题组件 | `cargo test -p spanbay-gpui --features test-support`、`check-arch` |
 | i18n 文案或键（`locales/`） | `cargo xtask check-i18n`、`cargo test -p spanbay-desktop --locked` |
-| 颜色 token（`tokens/`） | `cargo xtask check-tokens`、`cargo test -p spanbay-desktop --locked` |
+| 颜色 token（`tokens/`） | `cargo xtask gen-tokens-css`、`check-tokens`、`cargo test -p spanbay-desktop` |
 | 启动、数据库、Mock、追踪、秘密、网关 | 发布构建后跑 §4 的冒烟，再走人工清单 |
 | 文档与 xtask | `cargo xtask docs`、`cargo test -p xtask`（改限额另测 `spanbay-agent`） |
 

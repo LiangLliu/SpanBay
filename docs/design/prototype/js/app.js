@@ -22,9 +22,131 @@
     prevModule: "requests", navBack: [], navForward: [], zoom: 100,
   };
 
-  const ACCENT_HEX = {
-    indigo: "#3B66F5", ocean: "#0B7AC2", teal: "#0D877E", emerald: "#148A5A",
-    amber: "#B46509", coral: "#C84B24", rose: "#CC2B56", violet: "#7A42DF",
+  const PALETTE_NAMES = { slate: "靛蓝板岩", sage: "青瓷护眼", amber: "暖砂护眼", graphite: "极简石墨" };
+  const normalizePalette = (id) => {
+    if (id === "sage" || id === "emerald") return "sage";
+    if (id === "amber") return "amber";
+    if (id === "graphite") return "graphite";
+    return "slate";
+  };
+  // Exact Rust parity with crates/spanbay-desktop/src/theme/accent.rs
+  const ACCENT_PRESETS = [
+    { id: "indigo", name: "靛蓝", c: 0.195, h: 264.0 },
+    { id: "ocean", name: "深海青", c: 0.170, h: 236.0 },
+    { id: "teal", name: "青碧", c: 0.140, h: 192.0 },
+    { id: "emerald", name: "松石绿", c: 0.155, h: 156.0 },
+    { id: "amber", name: "暖琥珀", c: 0.155, h: 62.0 },
+    { id: "coral", name: "珊瑚橙", c: 0.175, h: 32.0 },
+    { id: "rose", name: "绯玫瑰", c: 0.185, h: 358.0 },
+    { id: "violet", name: "星云紫", c: 0.195, h: 294.0 },
+  ];
+  const ACCENT_PRESET_MAP = Object.fromEntries(ACCENT_PRESETS.map((p) => [p.id, p]));
+  const NATIVE_PALETTE_HEX = {
+    light: {
+      slate:    { accent: "#2255D5", surface: [247, 249, 250], overlay: [253, 253, 254] },
+      sage:     { accent: "#21703E", surface: [245, 250, 246], overlay: [252, 254, 252] },
+      amber:    { accent: "#A4420A", surface: [252, 248, 242], overlay: [255, 253, 250] },
+      graphite: { accent: "#191B1C", surface: [248, 248, 249], overlay: [253, 253, 254] },
+    },
+    dark: {
+      slate:    { accent: "#3467E1", surface: [31, 37, 44], overlay: [44, 51, 59] },
+      sage:     { accent: "#217E4A", surface: [30, 39, 33], overlay: [42, 54, 46] },
+      amber:    { accent: "#B74F18", surface: [43, 35, 29], overlay: [58, 48, 42] },
+      graphite: { accent: "#E0E1E3", surface: [36, 36, 37], overlay: [50, 50, 51] },
+    },
+  };
+
+  const toGam = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+  const fromGam = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const oklchToLinear = (l, c, h) => {
+    const rad = (h * Math.PI) / 180;
+    const a = c * Math.cos(rad);
+    const b = c * Math.sin(rad);
+    const l_ = Math.pow(l + 0.3963377774 * a + 0.2158037573 * b, 3);
+    const m_ = Math.pow(l - 0.1055613458 * a - 0.0638541728 * b, 3);
+    const s_ = Math.pow(l - 0.0894841775 * a - 1.291485548 * b, 3);
+    return [
+      4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+      -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+      -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_,
+    ];
+  };
+  const oklchToRgb = (l, c, h) => {
+    let curC = c;
+    const toU8 = (lin) => lin.map((v) => Math.round(Math.min(1, Math.max(0, toGam(v))) * 255));
+    for (let i = 0; i < 60; i++) {
+      const lin = oklchToLinear(l, curC, h);
+      if (lin.every((v) => v >= -1e-4 && v <= 1 + 1e-4)) return toU8(lin);
+      curC *= 0.95;
+    }
+    return toU8(oklchToLinear(l, 0, h));
+  };
+  const rgbToOklch = ([r, g, b]) => {
+    const lr = fromGam(r / 255), lg = fromGam(g / 255), lb = fromGam(b / 255);
+    const l_ = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+    const m_ = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+    const s_ = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+    const l = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_;
+    const a = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
+    const b_ = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
+    return [l, Math.hypot(a, b_), ((Math.atan2(b_, a) * 180) / Math.PI + 360) % 360];
+  };
+  const rgbToHex = ([r, g, b]) => `#${[r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+  const hexToRgb = (hex) => {
+    const h = hex.replace(/^#/, "");
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  };
+  const wcagContrast = (a, b) => {
+    const lum = ([r, g, bl]) => 0.2126 * fromGam(r / 255) + 0.7152 * fromGam(g / 255) + 0.0722 * fromGam(bl / 255);
+    const la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const tuneL = (startL, c, h, bgs, minRatio, lighten) => {
+    let l = startL;
+    for (let i = 0; i < 48; i++) {
+      const cand = oklchToRgb(l, c, h);
+      if (bgs.every((bg) => wcagContrast(cand, bg) >= minRatio)) return cand;
+      l = lighten ? Math.min(0.97, l + 0.014) : Math.max(0.16, l - 0.014);
+    }
+    return oklchToRgb(l, c, h);
+  };
+  const presetSwatchHex = (preset, isDark) => rgbToHex(oklchToRgb(isDark ? 0.66 : 0.52, preset.c, preset.h));
+  const synthesizeAccentRamp = (seedC, hue, isDark, surfRgb, overlayRgb) => {
+    const white = [255, 255, 255];
+    if (isDark) {
+      const cMain = Math.min(seedC, 0.195);
+      const accent = tuneL(0.56, cMain, hue, [white], 4.5, false);
+      const [accL] = rgbToOklch(accent);
+      const hover = oklchToRgb(Math.max(0.28, accL - 0.055), cMain * 0.94, hue);
+      const mark = tuneL(0.745, Math.min(cMain * 0.80, 0.155), hue, [overlayRgb], 4.5, true);
+      const soft = oklchToRgb(0.305, Math.min(cMain * 0.36, 0.068), hue);
+      const ink = tuneL(0.835, Math.min(cMain * 0.58, 0.115), hue, [surfRgb, overlayRgb, soft], 4.5, true);
+      const selRow = oklchToRgb(0.326, Math.min(cMain * 0.16, 0.028), hue);
+      const bubble = oklchToRgb(0.300, Math.min(cMain * 0.16, 0.028), hue);
+      return {
+        accent: rgbToHex(accent), hover: rgbToHex(hover), mark: rgbToHex(mark),
+        ink: rgbToHex(ink), soft: rgbToHex(soft),
+        line: `rgb(${ink[0]} ${ink[1]} ${ink[2]} / 0.44)`,
+        onAccent: "#ffffff", selectedRow: rgbToHex(selRow), bubbleUser: rgbToHex(bubble),
+        focusRing: `rgb(${mark[0]} ${mark[1]} ${mark[2]} / 0.42)`,
+      };
+    }
+    const cMain = Math.min(seedC, 0.205);
+    const accent = tuneL(0.51, cMain, hue, [white], 4.5, false);
+    const [accL] = rgbToOklch(accent);
+    const hover = oklchToRgb(Math.max(0.26, accL - 0.055), cMain * 0.94, hue);
+    const mark = tuneL(Math.min(0.60, accL + 0.02), cMain * 0.92, hue, [surfRgb], 4.5, false);
+    const soft = oklchToRgb(0.942, Math.min(cMain * 0.15, 0.028), hue);
+    const ink = tuneL(0.46, Math.min(cMain * 0.92, 0.185), hue, [surfRgb, soft], 4.5, false);
+    const selRow = oklchToRgb(0.944, Math.min(cMain * 0.10, 0.018), hue);
+    const bubble = oklchToRgb(0.946, Math.min(cMain * 0.08, 0.015), hue);
+    return {
+      accent: rgbToHex(accent), hover: rgbToHex(hover), mark: rgbToHex(mark),
+      ink: rgbToHex(ink), soft: rgbToHex(soft),
+      line: `rgb(${accent[0]} ${accent[1]} ${accent[2]} / 0.36)`,
+      onAccent: "#ffffff", selectedRow: rgbToHex(selRow), bubbleUser: rgbToHex(bubble),
+      focusRing: `rgb(${mark[0]} ${mark[1]} ${mark[2]} / 0.35)`,
+    };
   };
 
   const SYNTAX_SCHEMES = {
@@ -91,10 +213,17 @@
     });
   }
 
+  const ACCENT_INLINE_KEYS = [
+    "--accent", "--accent-hover", "--accent-mark", "--accent-ink", "--accent-soft",
+    "--accent-line", "--on-accent", "--bg-selected-soft", "--bg-bubble-user", "--focus-ring",
+  ];
+
   function applyTheme() {
+    state.palette = normalizePalette(state.palette);
     const effective = state.mode === "system"
       ? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : state.mode;
+    const isDark = effective === "dark";
     const nextPalette = state.palette === "slate" ? undefined : state.palette;
     if (root.dataset.mode !== effective || root.dataset.palette !== nextPalette) {
       suppressTransitionsForSwap();
@@ -108,26 +237,63 @@
       el.classList.toggle("active", el.dataset.setMode === (el.closest(".proto-seg") ? effective : state.mode));
     });
     document.querySelectorAll("[data-set-density]").forEach((el) => el.classList.toggle("active", el.dataset.setDensity === state.density));
-    document.querySelectorAll("[data-set-accent]").forEach((el) => el.classList.toggle("active", el.dataset.setAccent === state.accent));
+    document.querySelectorAll("[data-set-accent]").forEach((el) => {
+      el.classList.toggle("active", el.dataset.setAccent === state.accent);
+      const preset = ACCENT_PRESET_MAP[el.dataset.setAccent];
+      if (preset) el.style.setProperty("--sw", presetSwatchHex(preset, isDark));
+    });
     document.querySelectorAll("[data-set-syntax]").forEach((el) => el.classList.toggle("active", el.dataset.setSyntax === state.syntaxTheme));
 
-    const accHex = state.accent === "custom" ? state.customAccentHex : ACCENT_HEX[state.accent];
-    if (accHex) {
-      root.style.setProperty("--accent", accHex);
-      root.style.setProperty("--accent-mark", accHex);
-      root.style.setProperty("--accent-ink", accHex);
-      root.style.setProperty("--accent-soft", `color-mix(in srgb, ${accHex} 14%, transparent)`);
+    const baseInfo = NATIVE_PALETTE_HEX[effective][state.palette] || NATIVE_PALETTE_HEX[effective].slate;
+    let activeAccentHex = baseInfo.accent;
+    let activeAccentInkHex = null;
+    if (state.accent !== "follow") {
+      let seed = null;
+      if (state.accent === "custom" && state.customAccentHex) {
+        const [, c, h] = rgbToOklch(hexToRgb(state.customAccentHex));
+        seed = { c: Math.max(0, Math.min(0.21, c)), h };
+      } else if (ACCENT_PRESET_MAP[state.accent]) {
+        seed = ACCENT_PRESET_MAP[state.accent];
+      }
+      if (seed) {
+        const ramp = synthesizeAccentRamp(seed.c, seed.h, isDark, baseInfo.surface, baseInfo.overlay);
+        root.style.setProperty("--accent", ramp.accent);
+        root.style.setProperty("--accent-hover", ramp.hover);
+        root.style.setProperty("--accent-mark", ramp.mark);
+        root.style.setProperty("--accent-ink", ramp.ink);
+        root.style.setProperty("--accent-soft", ramp.soft);
+        root.style.setProperty("--accent-line", ramp.line);
+        root.style.setProperty("--on-accent", ramp.onAccent);
+        root.style.setProperty("--bg-selected-soft", ramp.selectedRow);
+        root.style.setProperty("--bg-bubble-user", ramp.bubbleUser);
+        root.style.setProperty("--focus-ring", ramp.focusRing);
+        activeAccentHex = ramp.accent;
+        activeAccentInkHex = ramp.ink;
+      } else {
+        ACCENT_INLINE_KEYS.forEach((k) => root.style.removeProperty(k));
+      }
     } else {
-      ["--accent", "--accent-mark", "--accent-ink", "--accent-soft"].forEach((k) => root.style.removeProperty(k));
+      ACCENT_INLINE_KEYS.forEach((k) => root.style.removeProperty(k));
     }
+
+    const hexInp = byId("accent-custom-input");
+    const displayHex = state.accent === "custom" && state.customAccentHex ? state.customAccentHex.toUpperCase() : activeAccentHex;
+    if (hexInp && document.activeElement !== hexInp) hexInp.value = displayHex;
+    const activeHexLbl = byId("accent-active-hex");
+    if (activeHexLbl) activeHexLbl.textContent = activeAccentHex;
+    const palLbl = byId("palette-active-label");
+    if (palLbl) palLbl.textContent = PALETTE_NAMES[state.palette] || state.palette;
+    const tbDot = byId("tb-theme-dot");
+    if (tbDot) tbDot.hidden = state.accent === "follow";
 
     const syn = SYNTAX_SCHEMES[state.syntaxTheme] || SYNTAX_SCHEMES.catppuccin;
     const badge = byId("syntax-active-badge");
     if (syn.follow) {
       ["--tk-key", "--tk-str", "--tk-num", "--tk-kw", "--tk-com", "--tk-fn"].forEach((k) => root.style.removeProperty(k));
-      if (badge) badge.textContent = `${syn.name} · ${effective === "dark" ? "OKLCH Dark" : "OKLCH Light"}`;
+      if (activeAccentInkHex) root.style.setProperty("--tk-key", activeAccentInkHex);
+      if (badge) badge.textContent = `${syn.name} · ${isDark ? "OKLCH Dark" : "OKLCH Light"}`;
     } else {
-      const v = effective === "dark" ? syn.dark : syn.light;
+      const v = isDark ? syn.dark : syn.light;
       root.style.setProperty("--tk-key", v.key);
       root.style.setProperty("--tk-str", v.str);
       root.style.setProperty("--tk-num", v.num);
@@ -136,6 +302,23 @@
       root.style.setProperty("--tk-fn", v.fn);
       if (badge) badge.textContent = `${syn.name} · ${v.pair}`;
     }
+
+    window.PD.themeUi = {
+      mode: state.mode,
+      effective,
+      palette: state.palette,
+      accent: state.accent,
+      syntaxTheme: state.syntaxTheme,
+      accentSwatches: ACCENT_PRESETS.map((p) => ({ id: p.id, name: p.name, hex: presetSwatchHex(p, isDark) })),
+      syntaxes: Object.entries(SYNTAX_SCHEMES).map(([id, s]) => ({
+        id,
+        name: s.name,
+        dots: s.follow
+          ? ["var(--accent-ink)", "var(--ok)", "var(--warn)"]
+          : [(isDark ? s.dark : s.light).key, (isDark ? s.dark : s.light).str, (isDark ? s.dark : s.light).num],
+      })),
+    };
+    ov()?.refreshPopover?.("theme-quick");
   }
 
   function setModule(id, opts = {}) {
@@ -978,13 +1161,23 @@
         state.mode = root.dataset.mode === "dark" ? "light" : "dark";
         applyTheme();
         break;
+      case "reset-theme-band":
+        state.mode = "system";
+        state.palette = "slate";
+        state.accent = "follow";
+        state.customAccentHex = null;
+        applyTheme();
+        ov()?.toast("已恢复主题与配色默认值（代码配色、字号与布局保持不变）", { tone: "ok" });
+        break;
       case "apply-custom-accent": {
         const raw = (byId("accent-custom-input")?.value || "").trim();
-        if (/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+        if (/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw)) {
+          let hex = raw.replace(/^#/, "");
+          if (hex.length === 3) hex = hex.split("").map((ch) => ch + ch).join("");
           state.accent = "custom";
-          state.customAccentHex = raw.startsWith("#") ? raw : `#${raw}`;
+          state.customAccentHex = `#${hex.toUpperCase()}`;
           applyTheme();
-          ov()?.toast(`已应用自定义主题色 ${state.customAccentHex.toUpperCase()}`, { tone: "ok" });
+          ov()?.toast(`已应用自定义主题色 ${state.customAccentHex}`, { tone: "ok" });
         } else {
           ov()?.toast("请输入有效的十六进制色值，例如 #3B82F6", { tone: "warn" });
         }
@@ -1458,7 +1651,7 @@
 
   // ── URL Query Params for Direct Preview & Automated Visual QA ─────────────
   const q = new URLSearchParams(location.search);
-  ["palette", "mode", "density", "platform", "module", "req", "prov", "env", "usage", "set"].forEach((k) => {
+  ["palette", "mode", "accent", "syntax", "density", "platform", "module", "req", "prov", "env", "usage", "set"].forEach((k) => {
     const v = q.get(k);
     if (!v) return;
     if (k === "req") state.reqMode = v;
@@ -1466,7 +1659,16 @@
     else if (k === "env") state.envTab = v;
     else if (k === "usage") state.usageView = v;
     else if (k === "set") state.setPage = v;
-    else state[k] = v;
+    else if (k === "syntax") state.syntaxTheme = v;
+    else if (k === "palette") state.palette = normalizePalette(v);
+    else if (k === "accent") {
+      if (/^#?[0-9a-fA-F]{6}$/.test(v)) {
+        state.accent = "custom";
+        state.customAccentHex = v.startsWith("#") ? v.toUpperCase() : `#${v.toUpperCase()}`;
+      } else {
+        state.accent = v;
+      }
+    } else state[k] = v;
   });
   if (q.get("lang") === "en" && window.PD?.CS) window.PD.CS.lang = "en";
   if (q.get("rail") === "1") { state.rail = true; appWin.classList.add("rail"); }
@@ -1489,6 +1691,11 @@
   if (q.get("details") === "1") togglePanel("chat-details-panel", true);
   if (q.get("modal")) ov()?.openDialog(q.get("modal"));
   if (q.get("drawer")) ov()?.openDrawer(q.get("drawer"));
+  if (q.get("popover")) {
+    const pId = q.get("popover");
+    const anchor = document.querySelector(`[data-popover="${pId}"]`);
+    if (anchor) ov()?.openPopover?.(pId, anchor);
+  }
   const ovParam = q.get("overlay");
   if (ovParam === "shortcuts") window.PD?.Shortcuts?.toggleCheatsheet?.(true);
   else if (ovParam === "palette") toggleCmd(true);

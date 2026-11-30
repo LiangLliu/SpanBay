@@ -85,7 +85,6 @@ pub fn run() {
         apply_theme(
             initial_theme_prefs,
             initial_dark,
-            false,
             &initial_settings.appearance,
             cx,
         );
@@ -157,13 +156,7 @@ pub fn run() {
                 gpui_kit::WindowAppearance::Dark | gpui_kit::WindowAppearance::VibrantDark
             );
             let dark = resolve_is_dark(initial_settings.appearance.theme, sys_dark);
-            apply_theme(
-                initial_theme_prefs,
-                dark,
-                false,
-                &initial_settings.appearance,
-                cx,
-            );
+            apply_theme(initial_theme_prefs, dark, &initial_settings.appearance, cx);
             sync_window_scale(&initial_settings.appearance, window);
 
             let shell =

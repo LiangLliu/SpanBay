@@ -1,23 +1,28 @@
 //! UI-framework-agnostic OKLCH design token compiler reading `tokens/tokens.json`.
 //!
-//! Resolves all 8 eye-care palettes (`slate` + 7 named palettes) in light/dark and optional
-//! high-contrast modes into concrete [`RgbaColor`] / [`HslaColor`] values with Björn Ottosson's
-//! OKLCH→sRGB gamut mapping (exact parity with `xtask check-tokens`), plus optional theme accent
-//! overrides ([`AccentChoice`]) and light/dark-paired code syntax themes ([`SyntaxThemeId`]).
+//! Resolves all 4 curated eye-care palettes (`slate`, `sage`, `amber`, `graphite`) in light/dark
+//! modes (8 variants) into concrete [`RgbaColor`] / HSLA values with post-merge alias and alpha
+//! resolution, Björn Ottosson's OKLCH→sRGB gamut mapping (shared with `xtask check-tokens`),
+//! optional theme accent overrides ([`AccentChoice`]), and light/dark-paired code syntax themes
+//! ([`SyntaxThemeId`]).
 
 pub mod accent;
+pub(crate) mod math;
 pub mod syntax;
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+use spanbay_core::logging::{LogLevel, log_line};
 
 pub use accent::{
     AccentChoice, AccentPreset, apply_accent_override, format_hex_rgb, parse_hex_rgb,
 };
 pub use syntax::{ResolvedSyntaxPalette, SyntaxThemeId, resolve_syntax_palette};
+
+pub(crate) use math::{oklch_to_rgb, rgb_to_oklch};
 
 /// Cohesive local visual theme configuration combining surface palette, theme accent color,
 /// and code syntax highlighting scheme.
@@ -31,47 +36,47 @@ pub struct ThemePreferences {
 
 const TOKENS_JSON: &str = include_str!("../../../../tokens/tokens.json");
 
-const GAMUT_STEPS: usize = 60;
-const GAMUT_SHRINK: f64 = 0.95;
-const GAMUT_EPSILON: f64 = 1e-4;
-
-/// The 8 SpanBay eye-care colour palettes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The 4 curated SpanBay eye-care colour palettes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PaletteId {
     #[default]
     Slate,
-    Ocean,
-    Nord,
     Sage,
-    Emerald,
     Amber,
-    Violet,
     Graphite,
 }
 
+impl<'de> Deserialize<'de> for PaletteId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        let mapped = match raw.to_ascii_lowercase().as_str() {
+            "slate" | "ocean" | "nord" | "violet" => Self::Slate,
+            "sage" | "emerald" => Self::Sage,
+            "amber" => Self::Amber,
+            "graphite" => Self::Graphite,
+            other => {
+                log_line(
+                    LogLevel::Warn,
+                    "theme",
+                    &format!("unknown persisted palette `{other}`, falling back to `slate`"),
+                );
+                Self::Slate
+            }
+        };
+        Ok(mapped)
+    }
+}
+
 impl PaletteId {
-    pub const ALL: [Self; 8] = [
-        Self::Slate,
-        Self::Ocean,
-        Self::Nord,
-        Self::Sage,
-        Self::Emerald,
-        Self::Amber,
-        Self::Violet,
-        Self::Graphite,
-    ];
+    pub const ALL: [Self; 4] = [Self::Slate, Self::Sage, Self::Amber, Self::Graphite];
 
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
             Self::Slate => "slate",
-            Self::Ocean => "ocean",
-            Self::Nord => "nord",
             Self::Sage => "sage",
-            Self::Emerald => "emerald",
             Self::Amber => "amber",
-            Self::Violet => "violet",
             Self::Graphite => "graphite",
         }
     }
@@ -81,12 +86,8 @@ impl PaletteId {
         let s = crate::i18n::tr(lang).settings();
         match self {
             Self::Slate => s.palette_slate_name(),
-            Self::Ocean => s.palette_ocean_name(),
-            Self::Nord => s.palette_nord_name(),
             Self::Sage => s.palette_sage_name(),
-            Self::Emerald => s.palette_emerald_name(),
             Self::Amber => s.palette_amber_name(),
-            Self::Violet => s.palette_violet_name(),
             Self::Graphite => s.palette_graphite_name(),
         }
     }
@@ -150,24 +151,28 @@ impl RgbaColor {
     /// Composites translucent `self` over opaque `bg`.
     #[must_use]
     pub fn composite_over(self, bg: Self) -> Self {
-        let a = self.a.clamp(0.0, 1.0);
-        let mix = |f: u8, b: u8| -> u8 {
-            (f32::from(f) * a + f32::from(b) * (1.0 - a))
-                .round()
-                .clamp(0.0, 255.0) as u8
-        };
-        Self::rgb(mix(self.r, bg.r), mix(self.g, bg.g), mix(self.b, bg.b))
+        let [r, g, b] = math::composite_rgb(
+            [self.r, self.g, self.b],
+            f64::from(self.a),
+            [bg.r, bg.g, bg.b],
+        );
+        Self::rgb(r, g, b)
     }
 }
 
-/// All resolved semantic tokens for one `(PaletteId, dark, high_contrast)` configuration.
+/// Computes the WCAG 2.1 contrast ratio (`1.0..=21.0`) between two opaque sRGB colors.
+#[must_use]
+pub fn wcag_contrast(a: RgbaColor, b: RgbaColor) -> f64 {
+    math::wcag_contrast_rgb([a.r, a.g, a.b], [b.r, b.g, b.b])
+}
+
+/// All resolved semantic tokens for one `(PaletteId, is_dark)` configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedPalette {
     pub palette: PaletteId,
     pub is_dark: bool,
-    pub high_contrast: bool,
 
-    // Surfaces
+    // Surfaces (strictly monotonic: canvas < sunken < pane < surface < surface_2 < overlay)
     pub canvas: RgbaColor,
     pub pane: RgbaColor,
     pub surface: RgbaColor,
@@ -201,18 +206,34 @@ pub struct ResolvedPalette {
     pub accent_line: RgbaColor,
     pub on_accent: RgbaColor,
 
-    // Status semantics
+    // Status semantics (text + solid fills + fixed white on_status)
     pub ok: RgbaColor,
+    pub ok_fill: RgbaColor,
+    pub ok_fill_hover: RgbaColor,
     pub ok_soft: RgbaColor,
     pub ok_line: RgbaColor,
     pub warn: RgbaColor,
+    pub warn_fill: RgbaColor,
+    pub warn_fill_hover: RgbaColor,
     pub warn_soft: RgbaColor,
     pub warn_line: RgbaColor,
     pub bad: RgbaColor,
     pub bad_fill: RgbaColor,
+    pub bad_fill_hover: RgbaColor,
     pub bad_soft: RgbaColor,
     pub bad_line: RgbaColor,
+    pub on_status: RgbaColor,
     pub live: RgbaColor,
+
+    // Fixed environment & categorical chart hues
+    pub env_blue: RgbaColor,
+    pub env_purple: RgbaColor,
+    pub env_teal: RgbaColor,
+    pub chart_1: RgbaColor,
+    pub chart_2: RgbaColor,
+    pub chart_3: RgbaColor,
+    pub chart_4: RgbaColor,
+    pub chart_5: RgbaColor,
 
     // HTTP methods
     pub m_get: RgbaColor,
@@ -245,58 +266,27 @@ pub struct ResolvedPalette {
 type ColorMap = HashMap<String, RgbaColor>;
 
 struct ParsedTokens {
-    light: ColorMap,
-    dark: ColorMap,
-    contrast_light: ColorMap,
-    contrast_dark: ColorMap,
-    palettes: HashMap<PaletteId, (ColorMap, ColorMap)>,
+    variants: HashMap<(PaletteId, bool), ColorMap>,
 }
 
-static PARSED: OnceLock<ParsedTokens> = OnceLock::new();
-
-fn parsed() -> &'static ParsedTokens {
-    PARSED.get_or_init(parse_embedded_tokens)
-}
+static PARSED: LazyLock<ParsedTokens> = LazyLock::new(parse_embedded_tokens);
 
 /// Resolves a concrete semantic colour palette from embedded `tokens/tokens.json`.
 #[must_use]
-pub fn resolve_palette(palette: PaletteId, is_dark: bool, high_contrast: bool) -> ResolvedPalette {
-    let db = parsed();
-    let mut map = if is_dark {
-        db.dark.clone()
-    } else {
-        db.light.clone()
-    };
-    if palette != PaletteId::Slate
-        && let Some((pl, pd)) = db.palettes.get(&palette)
-    {
-        let overrides = if is_dark { pd } else { pl };
-        for (k, &v) in overrides {
-            map.insert(k.clone(), v);
-        }
-    }
-    if high_contrast {
-        let contrast = if is_dark {
-            &db.contrast_dark
-        } else {
-            &db.contrast_light
-        };
-        for (k, &v) in contrast {
-            map.insert(k.clone(), v);
-        }
-    }
-
+pub fn resolve_palette(palette: PaletteId, is_dark: bool) -> ResolvedPalette {
+    let db = &*PARSED;
     let fallback = if is_dark {
         RgbaColor::rgb(28, 32, 38)
     } else {
         RgbaColor::rgb(245, 247, 250)
     };
-    let get = |key: &str| -> RgbaColor { map.get(key).copied().unwrap_or(fallback) };
+    let map = db.variants.get(&(palette, is_dark));
+    let get =
+        |key: &str| -> RgbaColor { map.and_then(|m| m.get(key).copied()).unwrap_or(fallback) };
 
     ResolvedPalette {
         palette,
         is_dark,
-        high_contrast,
         canvas: get("canvas"),
         pane: get("pane"),
         surface: get("surface"),
@@ -324,16 +314,30 @@ pub fn resolve_palette(palette: PaletteId, is_dark: bool, high_contrast: bool) -
         accent_line: get("accent-line"),
         on_accent: get("on-accent"),
         ok: get("ok"),
+        ok_fill: get("ok-fill"),
+        ok_fill_hover: get("ok-fill-hover"),
         ok_soft: get("ok-soft"),
         ok_line: get("ok-line"),
         warn: get("warn"),
+        warn_fill: get("warn-fill"),
+        warn_fill_hover: get("warn-fill-hover"),
         warn_soft: get("warn-soft"),
         warn_line: get("warn-line"),
         bad: get("bad"),
         bad_fill: get("bad-fill"),
+        bad_fill_hover: get("bad-fill-hover"),
         bad_soft: get("bad-soft"),
         bad_line: get("bad-line"),
+        on_status: get("on-status"),
         live: get("live"),
+        env_blue: get("env-blue"),
+        env_purple: get("env-purple"),
+        env_teal: get("env-teal"),
+        chart_1: get("chart-1"),
+        chart_2: get("chart-2"),
+        chart_3: get("chart-3"),
+        chart_4: get("chart-4"),
+        chart_5: get("chart-5"),
         m_get: get("m-get"),
         m_post: get("m-post"),
         m_put: get("m-put"),
@@ -358,70 +362,80 @@ pub fn resolve_palette(palette: PaletteId, is_dark: bool, high_contrast: bool) -
     }
 }
 
+/// Resolves a concrete semantic colour palette with an optional theme accent override applied.
+#[must_use]
+pub fn resolve_palette_with_accent(
+    palette: PaletteId,
+    accent: AccentChoice,
+    is_dark: bool,
+) -> ResolvedPalette {
+    let mut resolved = resolve_palette(palette, is_dark);
+    apply_accent_override(&mut resolved, accent);
+    resolved
+}
+
 fn parse_embedded_tokens() -> ParsedTokens {
     let root: Value = serde_json::from_str(TOKENS_JSON).unwrap_or(Value::Null);
-    let light = root
-        .get("light")
-        .and_then(Value::as_object)
-        .map(|o| resolve_object(o, None))
-        .unwrap_or_default();
-    let dark = root
-        .get("dark")
-        .and_then(Value::as_object)
-        .map(|o| resolve_object(o, None))
-        .unwrap_or_default();
-    let contrast_light = root
-        .pointer("/contrast/light")
-        .and_then(Value::as_object)
-        .map(|o| resolve_object(o, Some(&light)))
-        .unwrap_or_default();
-    let contrast_dark = root
-        .pointer("/contrast/dark")
-        .and_then(Value::as_object)
-        .map(|o| resolve_object(o, Some(&dark)))
-        .unwrap_or_default();
+    let base_light = root.get("light").and_then(Value::as_object);
+    let base_dark = root.get("dark").and_then(Value::as_object);
+    let palettes_obj = root.get("palettes").and_then(Value::as_object);
 
-    let mut palettes = HashMap::new();
-    if let Some(p_obj) = root.get("palettes").and_then(Value::as_object) {
-        for pid in PaletteId::ALL {
-            if pid == PaletteId::Slate {
-                continue;
-            }
-            if let Some(entry) = p_obj.get(pid.id()).and_then(Value::as_object) {
-                let pl = entry
-                    .get("light")
+    let mut variants = HashMap::new();
+    for pid in PaletteId::ALL {
+        for (is_dark, mode_key, base_opt) in
+            [(false, "light", base_light), (true, "dark", base_dark)]
+        {
+            let mut merged = base_opt.cloned().unwrap_or_default();
+            if pid != PaletteId::Slate
+                && let Some(ov) = palettes_obj
+                    .and_then(|p| p.get(pid.id()))
+                    .and_then(|e| e.get(mode_key))
                     .and_then(Value::as_object)
-                    .map(|o| resolve_object(o, Some(&light)))
-                    .unwrap_or_default();
-                let pd = entry
-                    .get("dark")
-                    .and_then(Value::as_object)
-                    .map(|o| resolve_object(o, Some(&dark)))
-                    .unwrap_or_default();
-                palettes.insert(pid, (pl, pd));
+            {
+                for (k, v) in ov {
+                    merged.insert(k.clone(), v.clone());
+                }
             }
+            variants.insert((pid, is_dark), resolve_merged_object(&merged));
         }
     }
 
-    ParsedTokens {
-        light,
-        dark,
-        contrast_light,
-        contrast_dark,
-        palettes,
-    }
+    ParsedTokens { variants }
 }
 
-fn resolve_object(
-    obj: &serde_json::Map<String, Value>,
-    scope: Option<&HashMap<String, RgbaColor>>,
-) -> HashMap<String, RgbaColor> {
-    let mut out = HashMap::new();
+/// Resolves a post-merge raw JSON token table in three passes:
+/// 1) solid OKLCH/hex literals, 2) string aliases, 3) alpha references.
+fn resolve_merged_object(obj: &Map<String, Value>) -> ColorMap {
+    let mut out = HashMap::with_capacity(obj.len());
+
+    // Pass 1: direct solid colors.
     for (k, v) in obj {
         if let Some(rgb) = parse_solid(v) {
             out.insert(k.clone(), rgb);
         }
     }
+
+    // Pass 2: string aliases referencing another solid token (bounded fixed-point).
+    for _ in 0..8 {
+        let mut progressed = false;
+        for (k, v) in obj {
+            if out.contains_key(k) {
+                continue;
+            }
+            if let Some(target) = v.as_str()
+                && !target.starts_with('#')
+                && let Some(&resolved) = out.get(target)
+            {
+                out.insert(k.clone(), resolved);
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    // Pass 3: translucent alpha objects resolved against the active palette's merged solids.
     for (k, v) in obj {
         if out.contains_key(k) {
             continue;
@@ -435,12 +449,7 @@ fn resolve_object(
         let Some(of) = map.get("of") else {
             continue;
         };
-        let base = parse_solid(of)
-            .or_else(|| of.as_str().and_then(|name| out.get(name).copied()))
-            .or_else(|| {
-                of.as_str()
-                    .and_then(|name| scope.and_then(|s| s.get(name).copied()))
-            });
+        let base = parse_solid(of).or_else(|| of.as_str().and_then(|name| out.get(name).copied()));
         if let Some(base) = base {
             out.insert(
                 k.clone(),
@@ -448,6 +457,7 @@ fn resolve_object(
             );
         }
     }
+
     out
 }
 
@@ -458,112 +468,11 @@ fn parse_solid(v: &Value) -> Option<RgbaColor> {
         let l = arr[0].as_f64()?;
         let c = arr[1].as_f64()?;
         let h = arr[2].as_f64()?;
-        let [r, g, b] = oklch_to_rgb(l, c, h);
+        let [r, g, b] = math::oklch_to_rgb(l, c, h);
         return Some(RgbaColor::rgb(r, g, b));
     }
-    let hex = v.as_str()?.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    let [r, g, b] = math::parse_hex_rgb6(v.as_str()?)?;
     Some(RgbaColor::rgb(r, g, b))
-}
-
-/// Resolves a concrete semantic colour palette with an optional theme accent override applied.
-#[must_use]
-pub fn resolve_palette_with_accent(
-    palette: PaletteId,
-    accent: AccentChoice,
-    is_dark: bool,
-    high_contrast: bool,
-) -> ResolvedPalette {
-    let mut resolved = resolve_palette(palette, is_dark, high_contrast);
-    apply_accent_override(&mut resolved, accent);
-    resolved
-}
-
-fn to_gam(v: f64) -> f64 {
-    if v <= 0.003_130_8 {
-        12.92 * v
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn from_gam(v: f64) -> f64 {
-    if v <= 0.040_45 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// Converts sRGB `u8` channels into perceptual OKLCH `(L, C, H_deg)` (Björn Ottosson's OKLab).
-#[must_use]
-pub(crate) fn rgb_to_oklch(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
-    let lr = from_gam(f64::from(r) / 255.0);
-    let lg = from_gam(f64::from(g) / 255.0);
-    let lb = from_gam(f64::from(b) / 255.0);
-    let l_ = (0.412_221_470_8 * lr + 0.536_332_536_3 * lg + 0.051_445_992_9 * lb).cbrt();
-    let m_ = (0.211_903_498_2 * lr + 0.680_699_545_1 * lg + 0.107_396_956_6 * lb).cbrt();
-    let s_ = (0.088_302_461_9 * lr + 0.281_718_837_6 * lg + 0.629_978_700_5 * lb).cbrt();
-    let l = 0.210_454_255_3 * l_ + 0.793_617_785_0 * m_ - 0.004_072_046_8 * s_;
-    let a = 1.977_998_495_1 * l_ - 2.428_592_205_0 * m_ + 0.450_593_709_9 * s_;
-    let b_ = 0.025_904_037_1 * l_ + 0.782_771_766_2 * m_ - 0.808_675_766_0 * s_;
-    let c = a.hypot(b_);
-    let h = b_.atan2(a).to_degrees().rem_euclid(360.0);
-    (l, c, h)
-}
-
-/// Computes the WCAG 2.1 contrast ratio (`1.0..=21.0`) between two opaque sRGB colors.
-#[must_use]
-pub fn wcag_contrast(a: RgbaColor, b: RgbaColor) -> f64 {
-    let lum = |c: RgbaColor| -> f64 {
-        let r = from_gam(f64::from(c.r) / 255.0);
-        let g = from_gam(f64::from(c.g) / 255.0);
-        let bl = from_gam(f64::from(c.b) / 255.0);
-        0.2126 * r + 0.7152 * g + 0.0722 * bl
-    };
-    let la = lum(a);
-    let lb = lum(b);
-    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
-fn oklch_to_linear(l: f64, c: f64, h: f64) -> [f64; 3] {
-    let rad = h.to_radians();
-    let a = c * rad.cos();
-    let b = c * rad.sin();
-    let l_ = (l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-    let m_ = (l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-    let s_ = (l - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
-    [
-        4.076_741_662_1 * l_ - 3.307_711_591_3 * m_ + 0.230_969_929_2 * s_,
-        -1.268_438_004_6 * l_ + 2.609_757_401_1 * m_ - 0.341_319_396_5 * s_,
-        -0.004_196_086_3 * l_ - 0.703_418_614_7 * m_ + 1.707_614_701 * s_,
-    ]
-}
-
-pub(crate) fn oklch_to_rgb(l: f64, c: f64, h: f64) -> [u8; 3] {
-    let mut cur_c = c;
-    for _ in 0..GAMUT_STEPS {
-        let lin = oklch_to_linear(l, cur_c, h);
-        if lin
-            .iter()
-            .all(|&v| (-GAMUT_EPSILON..=1.0 + GAMUT_EPSILON).contains(&v))
-        {
-            return to_u8_rgb(lin);
-        }
-        cur_c *= GAMUT_SHRINK;
-    }
-    to_u8_rgb(oklch_to_linear(l, 0.0, h))
-}
-
-fn to_u8_rgb(lin: [f64; 3]) -> [u8; 3] {
-    let conv = |v: f64| -> u8 { (to_gam(v).clamp(0.0, 1.0) * 255.0).round() as u8 };
-    [conv(lin[0]), conv(lin[1]), conv(lin[2])]
 }
 
 #[cfg(test)]
@@ -571,23 +480,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_all_16_palettes_with_distinct_accents_and_valid_hsla() {
-        let slate_l = resolve_palette(PaletteId::Slate, false, false);
-        let slate_d = resolve_palette(PaletteId::Slate, true, false);
+    fn resolves_all_8_variants_with_post_merge_alphas_and_wcag_floors() {
+        let slate_l = resolve_palette(PaletteId::Slate, false);
+        let slate_d = resolve_palette(PaletteId::Slate, true);
         assert!(slate_l.surface.r > 230 && slate_d.surface.r < 60);
 
-        let ocean_l = resolve_palette(PaletteId::Ocean, false, false);
-        assert_ne!(slate_l.accent, ocean_l.accent);
+        // Post-merge alpha resolution: amber/light `line` must derive from amber's warm `ink`, not slate's.
+        let amber_l = resolve_palette(PaletteId::Amber, false);
+        assert_eq!(
+            (amber_l.line.r, amber_l.line.g, amber_l.line.b),
+            (amber_l.ink.r, amber_l.ink.g, amber_l.ink.b)
+        );
+        assert_ne!(
+            (amber_l.line.r, amber_l.line.g, amber_l.line.b),
+            (slate_l.ink.r, slate_l.ink.g, slate_l.ink.b)
+        );
 
         for pid in PaletteId::ALL {
             for dark in [false, true] {
-                for hc in [false, true] {
-                    let p = resolve_palette(pid, dark, hc);
-                    let (h, s, l, a) = p.accent.to_hsla();
-                    assert!((0.0..=1.0).contains(&h));
-                    assert!((0.0..=1.0).contains(&s));
-                    assert!((0.0..=1.0).contains(&l));
-                    assert!((a - 1.0).abs() < 1e-4);
+                let p = resolve_palette(pid, dark);
+                let (h, s, l, a) = p.accent.to_hsla();
+                assert!((0.0..=1.0).contains(&h));
+                assert!((0.0..=1.0).contains(&s));
+                assert!((0.0..=1.0).contains(&l));
+                assert!((a - 1.0).abs() < 1e-4);
+
+                // Every status fill + on_status must sustain WCAG AA >= 4.5 (incl. graphite/dark).
+                for (name, bg) in [
+                    ("ok_fill", p.ok_fill),
+                    ("ok_fill_hover", p.ok_fill_hover),
+                    ("warn_fill", p.warn_fill),
+                    ("warn_fill_hover", p.warn_fill_hover),
+                    ("bad_fill", p.bad_fill),
+                    ("bad_fill_hover", p.bad_fill_hover),
+                ] {
+                    let ratio = wcag_contrast(p.on_status, bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{pid:?} dark={dark} on_status on {name}: {ratio:.2} < 4.5"
+                    );
+                }
+
+                // Faint text & accent_mark must sustain >= 4.5 across all 6 surfaces.
+                for surf in [
+                    p.canvas,
+                    p.sunken,
+                    p.pane,
+                    p.surface,
+                    p.surface_2,
+                    p.overlay,
+                ] {
+                    assert!(wcag_contrast(p.faint, surf) >= 4.5);
+                    assert!(wcag_contrast(p.accent_mark, surf) >= 4.5);
+                    assert!(wcag_contrast(p.live, surf) >= 4.5);
                 }
             }
         }
@@ -602,20 +547,26 @@ mod tests {
             .collect();
         choices.extend(custom_samples.into_iter().map(AccentChoice::Custom));
 
-        for pid in [PaletteId::Slate, PaletteId::Amber, PaletteId::Sage] {
+        for pid in PaletteId::ALL {
             for dark in [false, true] {
                 for choice in &choices {
-                    let p = resolve_palette_with_accent(pid, *choice, dark, false);
+                    let p = resolve_palette_with_accent(pid, *choice, dark);
                     let btn_ratio = wcag_contrast(p.accent, p.on_accent);
                     let ink_surface = wcag_contrast(p.accent_ink, p.surface);
+                    let ink_overlay = wcag_contrast(p.accent_ink, p.overlay);
                     let ink_soft = wcag_contrast(p.accent_ink, p.accent_soft);
+                    let mark_surface = wcag_contrast(p.accent_mark, p.surface);
                     assert!(
                         btn_ratio >= 4.5,
                         "{pid:?} dark={dark} {choice:?} button contrast {btn_ratio:.2} < 4.5"
                     );
                     assert!(
-                        ink_surface >= 4.5 && ink_soft >= 4.5,
-                        "{pid:?} dark={dark} {choice:?} ink contrast ({ink_surface:.2}, {ink_soft:.2}) < 4.5"
+                        ink_surface >= 4.5 && ink_overlay >= 4.5 && ink_soft >= 4.5,
+                        "{pid:?} dark={dark} {choice:?} ink contrast ({ink_surface:.2}, {ink_overlay:.2}, {ink_soft:.2}) < 4.5"
+                    );
+                    assert!(
+                        mark_surface >= 4.5,
+                        "{pid:?} dark={dark} {choice:?} mark contrast {mark_surface:.2} < 4.5"
                     );
                 }
             }
@@ -627,10 +578,10 @@ mod tests {
     }
 
     #[test]
-    fn syntax_themes_keep_legible_contrast_on_all_16_palettes() {
+    fn syntax_themes_keep_legible_contrast_on_all_8_variants() {
         for pid in PaletteId::ALL {
             for dark in [false, true] {
-                let p = resolve_palette(pid, dark, false);
+                let p = resolve_palette(pid, dark);
                 for st in SyntaxThemeId::ALL {
                     let syn = resolve_syntax_palette(st, &p);
                     for (name, fg) in [

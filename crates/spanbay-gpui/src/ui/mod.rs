@@ -30,7 +30,6 @@ pub use gpui_kit::component::Root;
 pub use gpui_kit::component::{
     Disableable, Selectable, Size, WindowExt,
     chart::BarChart,
-    diff::Diff,
     input::{
         Backspace, Copy, Cut, EditorState, Enter, Escape, IndentInline, InlineToken, InputContent,
         InputEvent, InputState, MoveDown, MoveUp, Paste, TextareaState,

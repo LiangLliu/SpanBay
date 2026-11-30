@@ -34,7 +34,7 @@
 
 表面按窗口底、窗格、内容面、次级面、凹陷面、浮层分层；组件只用语义变量，不写颜色、间距或圆角字面量。文字分正文、次级正文、元信息与停用四档，停用色仅用于停用态与装饰。细线分隔结构，输入与勾选控件边界须达对比度；选中用前缘竖条、选中底面与加粗，表格行用浅底加竖条，深链到达用单次淡出底色。
 
-8 套低眩光浅/深色板定义在 `tokens/tokens.json` 并于编译期计算 OKLCH 语义色，强调色可设跟随色板、8 套预设或 `#RRGGBB`。6 套浅/深代码高亮经 `crates/spanbay-gpui/src/ui/syntax_theme.rs` 注入，在「设置 › 外观」与标题栏浮层即时切换。
+4 套低眩光浅/深色板（`slate`/`sage`/`amber`/`graphite`）定义在 `tokens/tokens.json`，经合并后延迟解析计算 OKLCH 语义色与状态填充色，强调色可设跟随色板、8 套预设或 `#RRGGBB`；原型 `tokens.css` 由 `cargo xtask gen-tokens-css` 同步。6 套浅/深代码高亮经 `crates/spanbay-gpui/src/ui/syntax_theme.rs` 注入，在「设置 › 外观」与标题栏浮层即时切换。
 
 外壳、按钮与标签默认不可选文字；响应与聊天正文、日志与表格单元、代码与差异、错误提示、路径、版本、ID 和地址可选。macOS 窗口标题栏经 `crates/spanbay-gpui/src/views/shell/chrome.rs` 的 GPUI `TitleBar` 集成拖拽区与红绿灯。
 
@@ -293,7 +293,7 @@ Escape 归最上层、最内层，不按组件种类排全局优先级：对话�
 
 | 运行形态 | 组成 | 能验证 | 验证不了 |
 | --- | --- | --- | --- |
-| 无头测试（`test-support`） | 真实 GPUI 视图树加内存 `DesktopRuntime` | 9 模块挂载、16 套 OKLCH 主题热切、20 页设置、命令面板、10k 虚拟表与 10 MiB JSON Rope 载入 | 真实 OS 窗口合成帧率、真实文件对话框、系统托盘与签名分发 |
+| 无头测试（`test-support`） | 真实 GPUI 视图树加内存 `DesktopRuntime` | 9 模块挂载、8 套 OKLCH 主题热切、20 页设置、命令面板、10k 虚拟表与 10 MiB JSON Rope 载入 | 真实 OS 窗口合成帧率、真实文件对话框、系统托盘与签名分发 |
 | 发布构建（`spanbay`） | 真实 GPUI Metal/Vulkan 窗口、Rust 核心与本地数据 | 功能、持久化、权限、端口、真实启动与空闲内存、平台行为 | 跨机器绝对毫秒比较 |
 
 原生组件与压测工作台同时内置于应用「控制台」实用工具中，方便在真实 GPU 窗口下人工核对中文 IME 候选框跟随、流式 Markdown 划选复制与 120fps 滚动。

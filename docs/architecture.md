@@ -103,7 +103,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 ### 4.1 四层边界与模块隔离
 
-`crates/spanbay-desktop` 承载 UI 无关宿主（运行时、合帧、OS、OKLCH 主题、i18n、状态机与 `state/process_graph` 排版引擎）。`crates/spanbay-gpui/src/ui` 是全仓唯一引入 `gpui_kit::component` 的边界，含共用画布 `dag_canvas` 与 `process_chrome`。
+`crates/spanbay-desktop` 承载 UI 无关宿主（运行时、合帧、OS、4 色系 OKLCH 后合并主题、i18n、状态机与 `state/process_graph` 排版引擎）。`crates/spanbay-gpui/src/ui` 是全仓唯一引入 `gpui_kit::component` 的边界，映射全部 `ThemeColor` 字段并含共用画布 `dag_canvas` 与 `process_chrome`。
 
 `crates/spanbay-gpui/src/views/shell` 注册 10 大目的地与实用工具，按需实例化并保活；层间依赖与文件行数（≤ 600 行）由 `cargo xtask check-arch` 检查。
 

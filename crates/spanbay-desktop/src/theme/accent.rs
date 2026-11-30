@@ -3,8 +3,8 @@
 //! Users can keep each eye-care palette's native accent (`FollowPalette`), pick one of 8 curated
 //! OKLCH accents, or provide any `#RRGGBB` hex color. All overrides synthesize a full light/dark
 //! token ramp (`accent`, `accent_hover`, `accent_mark`, `accent_ink`, `accent_soft`, `accent_line`,
-//! `selected_row`, `focus`, `on_accent`, `bubble_user`) with mathematically guaranteed WCAG AA
-//! contrast (≥ 4.5:1; ≥ 7.0:1 in high-contrast mode).
+//! `selected_row`, `on_accent`, `bubble_user`, `tk_key`) with mathematically guaranteed WCAG AA
+//! contrast (≥ 4.5:1).
 
 use serde::{Deserialize, Serialize};
 
@@ -155,8 +155,9 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
         }
     };
 
-    let min_ink_contrast = if palette.high_contrast { 7.0 } else { 4.5 };
+    let min_ink_contrast = 4.5;
     let white = RgbaColor::rgb(255, 255, 255);
+    let (surf_l, _, _) = rgb_to_oklch(palette.surface.r, palette.surface.g, palette.surface.b);
 
     if palette.is_dark {
         let c_main = seed_c.min(0.195);
@@ -164,24 +165,34 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
         let accent = tune_lightness_for_contrast(0.56, c_main, hue, white, 4.5, false);
         let (acc_l, _, _) = rgb_to_oklch(accent.r, accent.g, accent.b);
         let [hr, hg, hb] = oklch_to_rgb((acc_l - 0.055).max(0.28), c_main * 0.94, hue);
-        let [mr, mg, mb] = oklch_to_rgb(0.745, (c_main * 0.80).min(0.155), hue);
+        let accent_mark = tune_lightness_for_contrast(
+            0.745,
+            (c_main * 0.80).min(0.155),
+            hue,
+            palette.overlay,
+            4.5,
+            true,
+        );
         let [sr, sg, sb] = oklch_to_rgb(0.305, (c_main * 0.36).min(0.068), hue);
         let accent_soft = RgbaColor::rgb(sr, sg, sb);
-        let accent_ink = tune_lightness_for_two_bgs(
+        let accent_ink = tune_lightness_for_three_bgs(
             0.835,
             (c_main * 0.58).min(0.115),
             hue,
             palette.surface,
+            palette.overlay,
             accent_soft,
             min_ink_contrast,
             true,
         );
-        let [rr, rg, rb] = oklch_to_rgb(0.326, (c_main * 0.16).min(0.028), hue);
-        let [br, bg_, bb] = oklch_to_rgb(0.300, (c_main * 0.16).min(0.028), hue);
+        let [rr, rg, rb] =
+            oklch_to_rgb((surf_l + 0.064).min(0.42), (c_main * 0.16).min(0.028), hue);
+        let [br, bg_, bb] =
+            oklch_to_rgb((surf_l + 0.038).min(0.40), (c_main * 0.16).min(0.028), hue);
 
         palette.accent = accent;
         palette.accent_hover = RgbaColor::rgb(hr, hg, hb);
-        palette.accent_mark = RgbaColor::rgb(mr, mg, mb);
+        palette.accent_mark = accent_mark;
         palette.accent_ink = accent_ink;
         palette.accent_soft = accent_soft;
         palette.accent_line = RgbaColor::rgba(accent_ink.r, accent_ink.g, accent_ink.b, 0.44);
@@ -194,24 +205,32 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
         let accent = tune_lightness_for_contrast(0.51, c_main, hue, white, 4.5, false);
         let (acc_l, _, _) = rgb_to_oklch(accent.r, accent.g, accent.b);
         let [hr, hg, hb] = oklch_to_rgb((acc_l - 0.055).max(0.26), c_main * 0.94, hue);
-        let [mr, mg, mb] = oklch_to_rgb((acc_l + 0.03).min(0.62), c_main * 0.92, hue);
-        let [sr, sg, sb] = oklch_to_rgb(0.944, (c_main * 0.15).min(0.028), hue);
+        let accent_mark = tune_lightness_for_contrast(
+            (acc_l + 0.02).min(0.60),
+            c_main * 0.92,
+            hue,
+            palette.canvas,
+            4.5,
+            false,
+        );
+        let [sr, sg, sb] = oklch_to_rgb(0.942, (c_main * 0.15).min(0.028), hue);
         let accent_soft = RgbaColor::rgb(sr, sg, sb);
-        let accent_ink = tune_lightness_for_two_bgs(
+        let accent_ink = tune_lightness_for_three_bgs(
             0.46,
             (c_main * 0.92).min(0.185),
             hue,
             palette.surface,
+            palette.canvas,
             accent_soft,
             min_ink_contrast,
             false,
         );
-        let [rr, rg, rb] = oklch_to_rgb(0.946, (c_main * 0.10).min(0.018), hue);
-        let [br, bg_, bb] = oklch_to_rgb(0.948, (c_main * 0.08).min(0.015), hue);
+        let [rr, rg, rb] = oklch_to_rgb(0.944, (c_main * 0.10).min(0.018), hue);
+        let [br, bg_, bb] = oklch_to_rgb(0.946, (c_main * 0.08).min(0.015), hue);
 
         palette.accent = accent;
         palette.accent_hover = RgbaColor::rgb(hr, hg, hb);
-        palette.accent_mark = RgbaColor::rgb(mr, mg, mb);
+        palette.accent_mark = accent_mark;
         palette.accent_ink = accent_ink;
         palette.accent_soft = accent_soft;
         palette.accent_line = RgbaColor::rgba(accent.r, accent.g, accent.b, 0.36);
@@ -248,12 +267,14 @@ fn tune_lightness_for_contrast(
     RgbaColor::rgb(r, g, b)
 }
 
-fn tune_lightness_for_two_bgs(
+#[allow(clippy::too_many_arguments)]
+fn tune_lightness_for_three_bgs(
     start_l: f64,
     c: f64,
     h: f64,
     bg_a: RgbaColor,
     bg_b: RgbaColor,
+    bg_c: RgbaColor,
     min_ratio: f64,
     lighten: bool,
 ) -> RgbaColor {
@@ -261,7 +282,10 @@ fn tune_lightness_for_two_bgs(
     for _ in 0..48 {
         let [r, g, b] = oklch_to_rgb(l, c, h);
         let cand = RgbaColor::rgb(r, g, b);
-        if wcag_contrast(cand, bg_a) >= min_ratio && wcag_contrast(cand, bg_b) >= min_ratio {
+        if wcag_contrast(cand, bg_a) >= min_ratio
+            && wcag_contrast(cand, bg_b) >= min_ratio
+            && wcag_contrast(cand, bg_c) >= min_ratio
+        {
             return cand;
         }
         l = if lighten {

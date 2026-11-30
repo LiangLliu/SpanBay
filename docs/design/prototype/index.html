@@ -24,12 +24,8 @@
       <span class="proto-label">色彩主题</span>
       <div class="proto-swatches">
         <button class="proto-swatch active" data-set-palette="slate"><span class="swatch-dot" data-palette-preview="slate"></span>靛蓝板岩</button>
-        <button class="proto-swatch" data-set-palette="ocean"><span class="swatch-dot" data-palette-preview="ocean"></span>深海青岚</button>
-        <button class="proto-swatch" data-set-palette="nord"><span class="swatch-dot" data-palette-preview="nord"></span>极光冰蓝</button>
         <button class="proto-swatch" data-set-palette="sage"><span class="swatch-dot" data-palette-preview="sage"></span>青瓷护眼</button>
-        <button class="proto-swatch" data-set-palette="emerald"><span class="swatch-dot" data-palette-preview="emerald"></span>松石翠绿</button>
         <button class="proto-swatch" data-set-palette="amber"><span class="swatch-dot" data-palette-preview="amber"></span>暖砂护眼</button>
-        <button class="proto-swatch" data-set-palette="violet"><span class="swatch-dot" data-palette-preview="violet"></span>星云靛紫</button>
         <button class="proto-swatch" data-set-palette="graphite"><span class="swatch-dot" data-palette-preview="graphite"></span>极简石墨</button>
       </div>
     </div>
@@ -97,8 +93,9 @@
           <button class="tb-icon-btn" data-drawer="diagnostics" title="诊断与日志 (⇧⌘J)" data-kbd-title-id="app.diagnostics" data-kbd-title-zh="诊断与日志" data-kbd-title-en="Diagnostics & Logs">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
           </button>
-          <button class="tb-icon-btn" data-action="toggle-mode-quick" title="切换浅/深色">
+          <button id="tb-theme-btn" class="tb-icon-btn" data-popover="theme-quick" title="主题与代码配色">
             <svg class="icon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            <span id="tb-theme-dot" class="tb-status-dot dot-accent" hidden></span>
           </button>
           <div class="tb-win-sep" aria-hidden="true"></div>
           <div class="tb-win-controls" aria-hidden="true">
@@ -1706,14 +1703,14 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                   <div class="set-section">
                     <div class="set-section-head">
                       <span class="set-section-title">主题与配色</span>
-                      <button class="btn btn-sm btn-ghost" data-modal="restore-page">恢复本区默认值</button>
+                      <button class="btn btn-sm btn-ghost" data-action="reset-theme-band">恢复本区默认值</button>
                     </div>
                     <div class="set-card set-card-studio">
                       <div class="app-studio-split">
                         <div class="app-sub-well">
                           <div class="set-row-info">
-                            <span class="set-row-label">外观模式 <span class="set-meta-pill">仅这台电脑</span></span>
-                            <span class="set-row-desc">跟随操作系统浅色/深色外观，或固定为其中一种。</span>
+                            <span class="set-row-label">外观模式</span>
+                            <span class="set-row-desc">跟随操作系统浅色/深色外观，或固定为其中一种（随同步文件夹导出）。</span>
                           </div>
                           <div class="app-mode-grid">
                             <button class="app-mode-card" data-set-mode="system">
@@ -1738,28 +1735,30 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                           </div>
                           <div class="app-accent-swatches">
                             <button class="btn btn-sm active" data-set-accent="follow">跟随色板</button>
-                            <button class="app-accent-dot" data-set-accent="indigo" style="--sw:#3B66F5" title="靛蓝"></button>
-                            <button class="app-accent-dot" data-set-accent="ocean" style="--sw:#0B7AC2" title="深海青"></button>
-                            <button class="app-accent-dot" data-set-accent="teal" style="--sw:#0D877E" title="青碧"></button>
-                            <button class="app-accent-dot" data-set-accent="emerald" style="--sw:#148A5A" title="松石绿"></button>
-                            <button class="app-accent-dot" data-set-accent="amber" style="--sw:#B46509" title="暖琥珀"></button>
-                            <button class="app-accent-dot" data-set-accent="coral" style="--sw:#C84B24" title="珊瑚橙"></button>
-                            <button class="app-accent-dot" data-set-accent="rose" style="--sw:#CC2B56" title="绯玫瑰"></button>
-                            <button class="app-accent-dot" data-set-accent="violet" style="--sw:#7A42DF" title="星云紫"></button>
+                            <button class="app-accent-dot" data-set-accent="indigo" style="--sw:#2B5DD7" title="靛蓝"></button>
+                            <button class="app-accent-dot" data-set-accent="ocean" style="--sw:#10719E" title="深海青"></button>
+                            <button class="app-accent-dot" data-set-accent="teal" style="--sw:#057976" title="青碧"></button>
+                            <button class="app-accent-dot" data-set-accent="emerald" style="--sw:#137D4A" title="松石绿"></button>
+                            <button class="app-accent-dot" data-set-accent="amber" style="--sw:#96570F" title="暖琥珀"></button>
+                            <button class="app-accent-dot" data-set-accent="coral" style="--sw:#B8311B" title="珊瑚橙"></button>
+                            <button class="app-accent-dot" data-set-accent="rose" style="--sw:#B52668" title="绯玫瑰"></button>
+                            <button class="app-accent-dot" data-set-accent="violet" style="--sw:#7347CB" title="星云紫"></button>
                           </div>
                           <div class="app-accent-custom">
                             <span class="text-muted fs-xs">自定义色值</span>
                             <span id="accent-custom-chip" class="app-accent-preview"></span>
-                            <input id="accent-custom-input" class="input input-sm mono" style="width:104px" value="#3B66F5" placeholder="#3B82F6" />
+                            <div class="input-box sm" style="width:104px"><input id="accent-custom-input" class="mono" value="#2255D5" placeholder="#3B82F6" /></div>
                             <button class="btn btn-sm" data-action="apply-custom-accent">应用</button>
+                            <span id="accent-active-hex" class="app-accent-hex-readout mono">#2255D5</span>
                           </div>
                         </div>
                       </div>
 
                       <div class="app-studio-divider"></div>
 
-                      <div class="set-row-info">
-                        <span class="set-row-label">护眼基底色板（8 套 OKLCH 低眩光色系） <span class="set-meta-pill">仅这台电脑</span></span>
+                      <div class="row-between">
+                        <span class="set-row-label">护眼基底色板（4 套 OKLCH 低眩光色系） <span class="set-meta-pill">仅这台电脑</span></span>
+                        <span class="row-center" style="gap:6px"><span class="dot" style="background:var(--accent)"></span><span id="palette-active-label" class="fs-xs text-muted fw-600">靛蓝板岩</span></span>
                       </div>
                       <div class="palette-cards">
                         <button class="palette-card active" data-set-palette="slate">
@@ -1773,28 +1772,6 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                             <span class="palette-sub">精密冷灰默认</span>
                           </span>
                         </button>
-                        <button class="palette-card" data-set-palette="ocean">
-                          <span class="palette-mini" data-palette-preview="ocean" aria-hidden="true">
-                            <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
-                            <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
-                            <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
-                          </span>
-                          <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="ocean"></span><span class="palette-name">深海青岚</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">清晰科技青蓝</span>
-                          </span>
-                        </button>
-                        <button class="palette-card" data-set-palette="nord">
-                          <span class="palette-mini" data-palette-preview="nord" aria-hidden="true">
-                            <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
-                            <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
-                            <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
-                          </span>
-                          <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="nord"></span><span class="palette-name">极光冰蓝</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">低眩光极夜护眼</span>
-                          </span>
-                        </button>
                         <button class="palette-card" data-set-palette="sage">
                           <span class="palette-mini" data-palette-preview="sage" aria-hidden="true">
                             <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
@@ -1806,17 +1783,6 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                             <span class="palette-sub">柔和豆沙绿护眼</span>
                           </span>
                         </button>
-                        <button class="palette-card" data-set-palette="emerald">
-                          <span class="palette-mini" data-palette-preview="emerald" aria-hidden="true">
-                            <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
-                            <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
-                            <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
-                          </span>
-                          <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="emerald"></span><span class="palette-name">松石翠绿</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">清爽终端绿</span>
-                          </span>
-                        </button>
                         <button class="palette-card" data-set-palette="amber">
                           <span class="palette-mini" data-palette-preview="amber" aria-hidden="true">
                             <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
@@ -1826,17 +1792,6 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                           <span class="palette-meta">
                             <span class="palette-title"><span class="palette-dot" data-palette-preview="amber"></span><span class="palette-name">暖砂护眼</span><span class="palette-check">✓</span></span>
                             <span class="palette-sub">滤蓝光暖纸阅读</span>
-                          </span>
-                        </button>
-                        <button class="palette-card" data-set-palette="violet">
-                          <span class="palette-mini" data-palette-preview="violet" aria-hidden="true">
-                            <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
-                            <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
-                            <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
-                          </span>
-                          <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="violet"></span><span class="palette-name">星云靛紫</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">现代 AI 科技紫</span>
                           </span>
                         </button>
                         <button class="palette-card" data-set-palette="graphite">
@@ -1895,12 +1850,12 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                           </button>
                         </div>
 
-                        <div class="app-sub-well">
+                        <div class="app-sub-well" style="justify-content:flex-start">
                           <div class="row-between">
                             <span class="fw-600 fs-sm">实时语法预览</span>
                             <span id="syntax-active-badge" class="tag tag-accent">Catppuccin · Latte</span>
                           </div>
-                          <div id="syntax-preview-box" class="code-box" style="background:var(--bg-surface);margin:0">{
+                          <div id="syntax-preview-box" class="code-box flex-1" style="background:var(--bg-surface);margin:0;white-space:pre">{
   <span class="tk-key">"service"</span>: <span class="tk-str">"spanbay-gateway"</span>,
   <span class="tk-key">"status"</span>: <span class="tk-str">"healthy"</span>,
   <span class="tk-key">"latency_ms"</span>: <span class="tk-num">42</span>,

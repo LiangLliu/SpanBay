@@ -562,7 +562,7 @@ pub fn top_accent_card(tone: Tone, cx: &App) -> Div {
             to_hsla(p.ok_line.composite_over(p.surface)),
         ),
         Tone::Accent => (
-            to_hsla(p.accent),
+            to_hsla(p.accent_mark),
             to_hsla(p.surface),
             to_hsla(p.accent_line.composite_over(p.surface)),
         ),

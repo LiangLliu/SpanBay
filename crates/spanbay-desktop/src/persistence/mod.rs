@@ -428,7 +428,7 @@ mod tests {
 
         let ui_path = dir.join("ui_state.json");
         let mut ui = UiLocalState {
-            palette: PaletteId::Nord,
+            palette: PaletteId::Sage,
             accent: AccentChoice::Custom(0xE11D48),
             syntax_theme: SyntaxThemeId::RosePine,
             active_module: NavModule::Chat,
@@ -474,6 +474,50 @@ mod tests {
         assert_eq!(loaded_drafts.get_tokens("s1"), &[tok]);
         assert_eq!(loaded_drafts.get("s2"), None);
         assert!(loaded_drafts.get_tokens("s2").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_legacy_palette_ids_without_dropping_ui_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "spanbay-desktop-palette-migrate-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ui_path = dir.join("ui_state.json");
+
+        for (legacy_id, expected) in [
+            ("nord", PaletteId::Slate),
+            ("ocean", PaletteId::Slate),
+            ("violet", PaletteId::Slate),
+            ("emerald", PaletteId::Sage),
+            ("unknown_future_palette", PaletteId::Slate),
+        ] {
+            let raw = format!(
+                r#"{{
+                  "version": 1,
+                  "palette": "{legacy_id}",
+                  "accent": {{"kind": "preset", "value": "coral"}},
+                  "syntax_theme": "git_hub",
+                  "active_workspace_id": "ws_keep",
+                  "sidebar_width": 264.0,
+                  "open_request_tab_ids": ["req_1", "req_2"]
+                }}"#
+            );
+            fs::write(&ui_path, raw).unwrap();
+            let loaded = UiLocalState::load_or_default(&ui_path);
+            assert_eq!(loaded.palette, expected, "legacy palette `{legacy_id}`");
+            assert_eq!(
+                loaded.accent,
+                AccentChoice::Preset(crate::theme::AccentPreset::Coral),
+                "user accent must be preserved on migration"
+            );
+            assert_eq!(loaded.syntax_theme, SyntaxThemeId::GitHub);
+            assert_eq!(loaded.active_workspace_id.as_deref(), Some("ws_keep"));
+            assert_eq!(loaded.open_request_tab_ids, vec!["req_1", "req_2"]);
+            assert!((loaded.sidebar_width - 264.0).abs() < 1e-3);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

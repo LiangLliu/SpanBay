@@ -89,6 +89,7 @@ pub struct SettingsView {
     pub(crate) agent_view: Option<Entity<agent::AgentSettingsView>>,
     pub(crate) catalog_view: Option<Entity<catalog::CatalogSettingsView>>,
     pub(super) search_input: Entity<InputState>,
+    last_accent_hex_sync: Option<(PaletteId, AccentChoice, bool)>,
     pending_theme_prefs: Cell<Option<ThemePreferences>>,
     pub(super) pending_back: Cell<bool>,
     pending_navigate: Cell<Option<NavModule>>,
@@ -118,14 +119,10 @@ impl SettingsView {
                 .placeholder(crate::ui::tr(cx).settings().nav_search_placeholder())
         });
         let inputs = SettingsInputs::new(&settings, window, cx);
+        let initial_dark = palette(cx).is_dark;
         let cur_accent_hex = {
-            let is_dark = palette(cx).is_dark;
-            let resolved = resolve_palette_with_accent(
-                theme_prefs.palette,
-                theme_prefs.accent,
-                is_dark,
-                false,
-            );
+            let resolved =
+                resolve_palette_with_accent(theme_prefs.palette, theme_prefs.accent, initial_dark);
             format_hex_rgb(resolved.accent)
         };
         inputs
@@ -225,6 +222,7 @@ impl SettingsView {
             agent_view: None,
             catalog_view: None,
             search_input,
+            last_accent_hex_sync: Some((theme_prefs.palette, theme_prefs.accent, initial_dark)),
             pending_theme_prefs: Cell::new(None),
             pending_back: Cell::new(false),
             pending_navigate: Cell::new(None),
@@ -367,22 +365,23 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub fn reset_appearance_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.theme_prefs = ThemePreferences::default();
+    /// Resets only Band 1 (Appearance Mode, Surface Palette, and Theme Accent), leaving Code
+    /// Syntax Theme, Typography, and Workspace Layout untouched.
+    pub fn reset_theme_band(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_prefs.palette = PaletteId::Slate;
+        self.theme_prefs.accent = AccentChoice::FollowPalette;
         self.sync_accent_hex_input(window, cx);
         self.pending_theme_prefs.set(Some(self.theme_prefs));
-        self.reset_section(CoreSection::Appearance, cx);
+        self.reset_keys(CoreSection::Appearance, Some(vec!["theme".to_owned()]), cx);
     }
 
-    fn sync_accent_hex_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_accent_hex_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_dark = palette(cx).is_dark;
-        let resolved = resolve_palette_with_accent(
-            self.theme_prefs.palette,
-            self.theme_prefs.accent,
-            is_dark,
-            false,
-        );
+        let resolved =
+            resolve_palette_with_accent(self.theme_prefs.palette, self.theme_prefs.accent, is_dark);
         let hex = format_hex_rgb(resolved.accent);
+        self.last_accent_hex_sync =
+            Some((self.theme_prefs.palette, self.theme_prefs.accent, is_dark));
         self.inputs
             .accent_hex
             .update(cx, |i, cx| i.set_value(hex, window, cx));
@@ -398,6 +397,10 @@ impl Render for SettingsView {
         }
 
         let p = palette(cx);
+        let accent_key = (self.theme_prefs.palette, self.theme_prefs.accent, p.is_dark);
+        if self.last_accent_hex_sync != Some(accent_key) {
+            self.sync_accent_hex_input(window, cx);
+        }
         let lang = crate::ui::active_language(cx);
         let left = nav::render_settings_sidebar(self, cx);
 

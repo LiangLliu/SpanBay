@@ -1,7 +1,7 @@
 //! Modular `Settings › Appearance` studio organized into four non-stacked domain bands:
 //! 1. **Theme & Accent Studio** (`theme_studio`): visual light/dark/system mode cards,
 //!    customizable theme accent color (follow palette, 8 OKLCH swatches, or `#RRGGBB` hex),
-//!    and 8 miniature OKLCH eye-care surface palettes.
+//!    and 4 miniature OKLCH eye-care surface palettes.
 //! 2. **Code Syntax Studio** (`syntax_studio`): side-by-side 6 curated light/dark code themes
 //!    paired with a live Tree-sitter highlighted JSON / XML / Diff preview.
 //! 3. **Typography** (`typography_layout`): side-by-side UI & code font scale sliders with a
@@ -46,12 +46,8 @@ pub(crate) fn palette_name(pid: PaletteId, cx: &gpui_kit::App) -> &'static str {
     let s = crate::ui::tr(cx).settings();
     match pid {
         PaletteId::Slate => s.palette_slate_name(),
-        PaletteId::Ocean => s.palette_ocean_name(),
-        PaletteId::Nord => s.palette_nord_name(),
         PaletteId::Sage => s.palette_sage_name(),
-        PaletteId::Emerald => s.palette_emerald_name(),
         PaletteId::Amber => s.palette_amber_name(),
-        PaletteId::Violet => s.palette_violet_name(),
         PaletteId::Graphite => s.palette_graphite_name(),
     }
 }
@@ -60,12 +56,8 @@ pub(crate) fn palette_subtitle(pid: PaletteId, cx: &gpui_kit::App) -> &'static s
     let s = crate::ui::tr(cx).settings();
     match pid {
         PaletteId::Slate => s.palette_slate_sub(),
-        PaletteId::Ocean => s.palette_ocean_sub(),
-        PaletteId::Nord => s.palette_nord_sub(),
         PaletteId::Sage => s.palette_sage_sub(),
-        PaletteId::Emerald => s.palette_emerald_sub(),
         PaletteId::Amber => s.palette_amber_sub(),
-        PaletteId::Violet => s.palette_violet_sub(),
         PaletteId::Graphite => s.palette_graphite_sub(),
     }
 }

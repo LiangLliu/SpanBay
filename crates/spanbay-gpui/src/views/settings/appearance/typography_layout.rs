@@ -11,7 +11,7 @@ use spanbay_desktop::core::model::settings::{
 
 use crate::app::actions::{current_shortcut_os, shortcut_label};
 use crate::ui::{
-    Tone, badge, h_row, meta_pill, palette, settings_section_padded, settings_sub_well, slider,
+    Tone, badge, h_row, palette, settings_section_padded, settings_sub_well, slider,
     syntax_palette, tab_bar_segmented, tab_item, to_hsla, v_col,
 };
 
@@ -42,16 +42,11 @@ pub(super) fn render_typography_section(
                         .justify_between()
                         .gap(px(8.0))
                         .child(
-                            h_row()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(to_hsla(p.ink))
-                                        .child(label),
-                                )
-                                .child(meta_pill(tr_set.page_defaults_local_only(), cx)),
+                            div()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(to_hsla(p.ink))
+                                .child(label),
                         )
                         .child(badge(
                             SharedString::from(format!("{val} px")),

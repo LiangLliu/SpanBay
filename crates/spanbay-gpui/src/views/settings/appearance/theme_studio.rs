@@ -3,7 +3,7 @@
 //! Combines three tightly related choices inside one cohesive studio without vertical stacking:
 //! - Left top: 3 visual mini-window cards for System / Light / Dark appearance mode.
 //! - Right top: Theme Accent Color picker (`Follow palette`, 8 OKLCH swatches, custom `#RRGGBB`).
-//! - Bottom: 4×2 Eye-Care OKLCH surface palette canvas cards live-tinted with the active accent.
+//! - Bottom: 4×1 Eye-Care OKLCH surface palette canvas cards preserving each palette's native accent.
 
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
@@ -58,7 +58,7 @@ pub(super) fn render_theme_studio(
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(to_hsla(p.ink))
-                        .child(tr_set.appearance_8_eye_care_oklch_palettes()),
+                        .child(tr_set.appearance_4_eye_care_oklch_palettes()),
                 )
                 .child(meta_pill(tr_set.page_defaults_local_only(), cx)),
         )
@@ -89,7 +89,7 @@ pub(super) fn render_theme_studio(
             btn_ghost("app-reset-sec", tr_set.page_defaults_reset())
                 .icon(icon_xs(UiIcon::RotateCcw))
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.reset_appearance_all(window, cx);
+                    this.reset_theme_band(window, cx);
                 }))
                 .into_any_element(),
         ),
@@ -102,18 +102,10 @@ fn render_mode_panel(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpu
     let p = palette(cx);
     let tr_set = crate::ui::tr(cx).settings();
     let active_mode = view.settings.appearance.theme;
-    let light_p = resolve_palette_with_accent(
-        view.theme_prefs.palette,
-        view.theme_prefs.accent,
-        false,
-        false,
-    );
-    let dark_p = resolve_palette_with_accent(
-        view.theme_prefs.palette,
-        view.theme_prefs.accent,
-        true,
-        false,
-    );
+    let light_p =
+        resolve_palette_with_accent(view.theme_prefs.palette, view.theme_prefs.accent, false);
+    let dark_p =
+        resolve_palette_with_accent(view.theme_prefs.palette, view.theme_prefs.accent, true);
 
     let mode_card = |id: &'static str,
                      mode: SettingsTheme,
@@ -289,16 +281,11 @@ fn render_mode_panel(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpu
             v_col()
                 .gap(px(2.0))
                 .child(
-                    h_row()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(to_hsla(p.ink))
-                                .child(tr_set.appearance_color_mode()),
-                        )
-                        .child(meta_pill(tr_set.page_defaults_local_only(), cx)),
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(to_hsla(p.ink))
+                        .child(tr_set.appearance_color_mode()),
                 )
                 .child(
                     div()
@@ -347,7 +334,7 @@ fn render_accent_panel(
     let tr_set = crate::ui::tr(cx).settings();
     let tr_common = crate::ui::tr(cx).common();
     let active_accent = view.theme_prefs.accent;
-    let base_pal = resolve_palette(view.theme_prefs.palette, is_dark, false);
+    let base_pal = resolve_palette(view.theme_prefs.palette, is_dark);
     let active_hex = format_hex_rgb(p.accent);
 
     let follow_btn = choice_chip(

@@ -25,7 +25,7 @@ mod gpui_integration {
     use crate::views::utility::diagnostics::ConsoleMode;
 
     #[gpui_kit::test]
-    fn mounts_app_shell_navigates_all_10_modules_and_switches_16_palettes(cx: &mut TestAppContext) {
+    fn mounts_app_shell_navigates_all_10_modules_and_switches_8_palettes(cx: &mut TestAppContext) {
         // Real Tokio tasks (`spanbay-core` runtime) wake GPUI foreground futures from Tokio
         // threads, so opt this integration test into non-deterministic parking mode.
         cx.background_executor.allow_parking();
@@ -41,7 +41,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -61,11 +61,11 @@ mod gpui_integration {
             visual.run_until_parked();
         }
 
-        // 2. Hot-switch all 8 eye-care palettes across light & dark (16 variants).
+        // 2. Hot-switch all 4 curated eye-care palettes across light & dark (8 variants).
         for pid in PaletteId::ALL {
             for is_dark in [false, true] {
                 visual.update(|_window, cx| {
-                    apply_palette(pid, is_dark, false, &settings.appearance, cx);
+                    apply_palette(pid, is_dark, &settings.appearance, cx);
                     let active = palette(cx);
                     assert_eq!(active.palette, pid);
                     assert_eq!(active.is_dark, is_dark);
@@ -111,7 +111,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Sage, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Sage, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -205,7 +205,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(|window, cx| {
@@ -449,7 +449,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(|window, cx| {
@@ -748,7 +748,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) =
@@ -862,7 +862,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) =
@@ -1013,7 +1013,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx
@@ -1116,7 +1116,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(|window, cx| {
@@ -1300,7 +1300,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(UsageView::new);
@@ -1428,7 +1428,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -1558,7 +1558,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             crate::app::actions::bind_app_shortcuts(&std::collections::BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let (view, visual) = cx.add_window_view(ChatView::new);
         visual.run_until_parked();
@@ -1743,7 +1743,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             crate::app::actions::bind_app_shortcuts(&std::collections::BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let (view, visual) = cx.add_window_view(ChatView::new);
         visual.run_until_parked();
@@ -2195,7 +2195,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Ocean, true, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, true, &settings.appearance, cx);
         });
 
         // A. Dedicated Local Gateway cockpit (5 tabs incl. Traffic, centered connect modal, handoffs).
@@ -2339,7 +2339,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -2584,7 +2584,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         fn wait_for(
@@ -2840,7 +2840,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Ocean, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         // 1. Verify `code_editor` fills its bounded flex-1 container (regression for 2-line collapse).
@@ -3212,7 +3212,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Ocean, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         // 0. Standalone full-width RunsView (NavModule::Runs): filters, scopes, Stop All confirm, handoff.
@@ -3510,10 +3510,9 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_theme(custom_prefs, false, false, &settings.appearance, cx);
+            apply_theme(custom_prefs, false, &settings.appearance, cx);
 
-            let base_amber =
-                spanbay_desktop::theme::resolve_palette(PaletteId::Amber, false, false);
+            let base_amber = spanbay_desktop::theme::resolve_palette(PaletteId::Amber, false);
             let active = palette(cx);
             assert_ne!(
                 active.accent, base_amber.accent,
@@ -3529,12 +3528,12 @@ mod gpui_integration {
                         accent: AccentChoice::Preset(AccentPreset::Emerald),
                         syntax_theme: st,
                     };
-                    apply_theme(prefs, dark, false, &settings.appearance, cx);
+                    apply_theme(prefs, dark, &settings.appearance, cx);
                     assert_eq!(syntax_palette(cx).id, st);
                     assert_eq!(syntax_palette(cx).is_dark, dark);
                 }
             }
-            apply_theme(custom_prefs, false, false, &settings.appearance, cx);
+            apply_theme(custom_prefs, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(|window, cx| {
@@ -3558,11 +3557,50 @@ mod gpui_integration {
                     v.take_pending_theme_prefs().map(|p| p.syntax_theme),
                     Some(SyntaxThemeId::TokyoNight)
                 );
+                // Band-1 reset must reset palette & accent while keeping Band-2 syntax theme.
+                v.reset_theme_band(window, cx);
+                let after_reset = v.take_pending_theme_prefs().expect("pending theme prefs");
+                assert_eq!(after_reset.palette, PaletteId::Slate);
+                assert_eq!(after_reset.accent, AccentChoice::FollowPalette);
+                assert_eq!(after_reset.syntax_theme, SyntaxThemeId::TokyoNight);
                 v.syntax_preview = SyntaxPreviewSample::Xml;
                 cx.notify();
             });
             window.refresh();
             window.draw(cx).clear(cx);
+
+            // Verify dark graphite maps status fills to dark fills + white on_status (not dark on_accent).
+            apply_theme(
+                ThemePreferences {
+                    palette: PaletteId::Graphite,
+                    ..ThemePreferences::default()
+                },
+                true,
+                &settings.appearance,
+                cx,
+            );
+            let gp = palette(cx);
+            let tc = gpui_kit::component::theme::Theme::global(cx).colors;
+            // Solid status buttons use dark fills + white on_status; bare status colors stay bright
+            // foregrounds paired with dark canvas so outline/alert/TitleBar paths stay >= 4.5.
+            assert_eq!(tc.button_danger, crate::ui::to_hsla(gp.bad_fill));
+            assert_eq!(
+                tc.button_danger_hover,
+                crate::ui::to_hsla(gp.bad_fill_hover)
+            );
+            assert_eq!(
+                tc.button_danger_foreground,
+                crate::ui::to_hsla(gp.on_status)
+            );
+            assert_eq!(tc.button_success, crate::ui::to_hsla(gp.ok_fill));
+            assert_eq!(tc.button_warning, crate::ui::to_hsla(gp.warn_fill));
+            assert_eq!(tc.danger, crate::ui::to_hsla(gp.bad));
+            assert_eq!(tc.danger_foreground, crate::ui::to_hsla(gp.canvas));
+            assert_eq!(tc.success, crate::ui::to_hsla(gp.ok));
+            assert_eq!(tc.warning, crate::ui::to_hsla(gp.warn));
+            assert_eq!(tc.info, crate::ui::to_hsla(gp.accent_mark));
+            assert_eq!(tc.switch_thumb, crate::ui::to_hsla(gp.on_accent));
+            assert_eq!(tc.ring, crate::ui::to_hsla(gp.accent_mark));
 
             view.update(cx, |v, cx| {
                 v.syntax_preview = SyntaxPreviewSample::Diff;
@@ -3586,7 +3624,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -3681,7 +3719,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ProvidersView::new);
@@ -3809,7 +3847,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -3971,7 +4009,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -4214,7 +4252,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -4413,7 +4451,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             crate::app::actions::bind_app_shortcuts(&std::collections::BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -4757,7 +4795,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let make_run = |id: &str, kind: AgentRunKind, status: AgentRunStatus| AgentRunSummary {
@@ -4999,7 +5037,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(|window, cx| FlowsView::new(None, window, cx));
@@ -5120,7 +5158,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
             apply_language(Language::ZhCn, cx);
         });
 
@@ -5285,7 +5323,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
             apply_language(Language::ZhCn, cx);
         });
 
@@ -5690,7 +5728,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -5918,7 +5956,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -6204,7 +6242,7 @@ mod gpui_integration {
             // Bind real application shortcuts (`escape` -> global `CloseOverlay`).
             bind_app_shortcuts(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -6337,7 +6375,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -6571,7 +6609,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -6794,7 +6832,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -7053,7 +7091,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             bind_app_shortcuts(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -7328,7 +7366,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let (view, visual) = cx.add_window_view(ChatView::new);
         let wait_for = |visual: &mut gpui_kit::VisualTestContext,
@@ -7488,7 +7526,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let (view, visual) = cx.add_window_view(ChatView::new);
         visual.run_until_parked();
@@ -7670,7 +7708,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let (view, visual) = cx.add_window_view(ChatView::new);
         let wait_for = |visual: &mut gpui_kit::VisualTestContext,
@@ -7952,7 +7990,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -8122,7 +8160,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let (view, visual) = cx.add_window_view(ChatView::new);
@@ -8495,7 +8533,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             bind_keys_and_menus(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -8780,7 +8818,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             bind_keys_and_menus(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let mut shell_slot = None;
         let (_root, visual) = cx.add_window_view(|window, cx| {
@@ -8862,7 +8900,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             bind_keys_and_menus(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let mut shell_slot = None;
         let (_root, visual) = cx.add_window_view(|window, cx| {
@@ -9152,7 +9190,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             bind_keys_and_menus(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
         let mut shell_slot = None;
         let (_root, visual) = cx.add_window_view(|window, cx| {
@@ -9365,7 +9403,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             bind_app_shortcuts(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;
@@ -9993,7 +10031,7 @@ mod gpui_integration {
             gpui_kit::init(cx);
             bind_app_shortcuts(&BTreeMap::new(), cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
         let mut shell_slot = None;

@@ -11,8 +11,7 @@ use gpui_kit::{
 use spanbay_desktop::core::model::settings::Theme as SettingsTheme;
 use spanbay_desktop::state::SettingsSection;
 use spanbay_desktop::theme::{
-    AccentChoice, AccentPreset, PaletteId, SyntaxThemeId, resolve_palette_with_accent,
-    resolve_syntax_palette,
+    AccentChoice, AccentPreset, PaletteId, SyntaxThemeId, resolve_palette, resolve_syntax_palette,
 };
 
 use crate::ui::{
@@ -73,12 +72,12 @@ pub(super) fn render_theme_popover(shell: &AppShell, cx: &mut Context<AppShell>)
                     e_mode.update(cx, |this, cx| this.set_theme_mode(next, cx));
                 });
 
-            // Compact 2×4 Eye-Care Surface Palettes grid
+            // Compact 2×2 Eye-Care Surface Palettes grid (native accents preserved per card)
             let mut pal_grid = v_col().w_full().gap(px(5.0));
-            for chunk in PaletteId::ALL.chunks(4) {
+            for chunk in PaletteId::ALL.chunks(2) {
                 let mut row = h_row().w_full().gap(px(5.0));
                 for &pid in chunk {
-                    let preview = resolve_palette_with_accent(pid, prefs.accent, is_dark, false);
+                    let preview = resolve_palette(pid, is_dark);
                     let selected = prefs.palette == pid;
                     let e_pal = shell_ent.clone();
                     let label = palette_short_name(pid, pop_cx);
@@ -352,12 +351,8 @@ fn palette_short_name(pid: PaletteId, cx: &gpui_kit::App) -> &'static str {
     let s = tr(cx).settings();
     match pid {
         PaletteId::Slate => s.palette_slate_name(),
-        PaletteId::Ocean => s.palette_ocean_name(),
-        PaletteId::Nord => s.palette_nord_name(),
         PaletteId::Sage => s.palette_sage_name(),
-        PaletteId::Emerald => s.palette_emerald_name(),
         PaletteId::Amber => s.palette_amber_name(),
-        PaletteId::Violet => s.palette_violet_name(),
         PaletteId::Graphite => s.palette_graphite_name(),
     }
 }

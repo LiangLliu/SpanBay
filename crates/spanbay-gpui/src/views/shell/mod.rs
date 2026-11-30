@@ -360,7 +360,6 @@ impl AppShell {
         apply_theme(
             self.state.theme_prefs(),
             is_dark,
-            false,
             &self.state.settings.appearance,
             cx,
         );

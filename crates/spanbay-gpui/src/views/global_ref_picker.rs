@@ -17,25 +17,14 @@ use crate::ui::{
 #[must_use]
 pub fn env_color_hsla(color: EnvColor, cx: &App) -> Hsla {
     let p = palette(cx);
-    let is_dark = p.is_dark;
     match color {
         EnvColor::Default | EnvColor::Slate => to_hsla(p.muted),
         EnvColor::Green => to_hsla(p.ok),
-        EnvColor::Blue => to_hsla(p.accent),
+        EnvColor::Blue => to_hsla(p.env_blue),
         EnvColor::Amber => to_hsla(p.warn),
         EnvColor::Red => to_hsla(p.bad),
-        EnvColor::Purple => gpui_kit::hsla(
-            270.0 / 360.0,
-            if is_dark { 0.72 } else { 0.58 },
-            if is_dark { 0.68 } else { 0.52 },
-            1.0,
-        ),
-        EnvColor::Teal => gpui_kit::hsla(
-            174.0 / 360.0,
-            if is_dark { 0.65 } else { 0.62 },
-            if is_dark { 0.56 } else { 0.40 },
-            1.0,
-        ),
+        EnvColor::Purple => to_hsla(p.env_purple),
+        EnvColor::Teal => to_hsla(p.env_teal),
     }
 }
 

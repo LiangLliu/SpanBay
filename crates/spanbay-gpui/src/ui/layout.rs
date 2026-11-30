@@ -451,7 +451,7 @@ pub fn doc_tab(
             div()
                 .size(px(6.0))
                 .rounded(px(999.0))
-                .bg(to_hsla(p.accent))
+                .bg(to_hsla(p.accent_mark))
                 .flex_shrink_0()
         }))
         .child(close_btn);
@@ -465,7 +465,7 @@ pub fn doc_tab(
                 .right(px(8.0))
                 .h(px(2.0))
                 .rounded(px(2.0))
-                .bg(to_hsla(p.accent)),
+                .bg(to_hsla(p.accent_mark)),
         );
     }
 

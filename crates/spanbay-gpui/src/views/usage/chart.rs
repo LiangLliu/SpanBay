@@ -237,6 +237,8 @@ pub fn render_trend_chart(view: &UsageView, cx: &mut Context<UsageView>) -> AnyE
         let metric = view.chart_metric;
         let bar_fill = if metric == ChartMetric::FailRate {
             to_hsla(p.warn)
+        } else if p.is_dark {
+            to_hsla(p.accent_mark)
         } else {
             to_hsla(p.accent)
         };

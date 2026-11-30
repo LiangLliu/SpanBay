@@ -182,6 +182,57 @@ window.PD.POPOVER_TEMPLATES = {
           ${i === cur ? "<span>✓</span>" : ""}
         </button>`).join("")}`;
   },
+  "theme-quick": () => {
+    const t = window.PD?.themeUi || { mode: "light", effective: "light", palette: "slate", accent: "follow", syntaxTheme: "catppuccin", accentSwatches: [], syntaxes: [] };
+    const modeLabel = t.mode === "system" ? "跟随系统" : t.mode === "dark" ? "深色" : "浅色";
+    const pals = [
+      { id: "slate", name: "靛蓝板岩" },
+      { id: "sage", name: "青瓷护眼" },
+      { id: "amber", name: "暖砂护眼" },
+      { id: "graphite", name: "极简石墨" },
+    ];
+    const accents = t.accentSwatches || [];
+    const syns = t.syntaxes || [];
+    return `
+      <div class="pop-head"><span>主题与代码配色</span><span class="tag tag-accent">${modeLabel}</span></div>
+      <div class="theme-pop-row-head">
+        <span class="theme-pop-lbl">外观模式</span>
+        <div class="seg">
+          <button type="button" class="${t.mode === "system" ? "active" : ""}" data-set-mode="system">跟随系统</button>
+          <button type="button" class="${t.mode === "light" ? "active" : ""}" data-set-mode="light">浅色</button>
+          <button type="button" class="${t.mode === "dark" ? "active" : ""}" data-set-mode="dark">深色</button>
+        </div>
+      </div>
+      <div class="theme-pop-sec">
+        <span class="theme-pop-lbl">护眼基底色板（4 套）</span>
+        <div class="theme-pop-pals">
+          ${pals.map((p) => `
+            <button type="button" class="theme-pop-pal${t.palette === p.id ? " active" : ""}" data-set-palette="${p.id}">
+              <span class="theme-pop-split-dot" data-palette-preview="${p.id}"><i></i><i></i></span>
+              <span class="truncate">${p.name}</span>
+            </button>`).join("")}
+        </div>
+      </div>
+      <div class="theme-pop-sec">
+        <span class="theme-pop-lbl">主题强调色</span>
+        <div class="theme-pop-accents">
+          <button type="button" class="btn btn-sm${t.accent === "follow" ? " active" : ""}" data-set-accent="follow" style="${t.accent === "follow" ? "background:var(--accent-soft);border-color:var(--accent-mark);color:var(--accent-ink)" : ""}">跟随色板</button>
+          ${accents.map((a) => `<button type="button" class="app-accent-dot${t.accent === a.id ? " active" : ""}" data-set-accent="${a.id}" style="--sw:${a.hex}" title="${a.name}"></button>`).join("")}
+        </div>
+      </div>
+      <div class="theme-pop-sec">
+        <span class="theme-pop-lbl">代码高亮配色</span>
+        <div class="theme-pop-syns">
+          ${syns.map((s) => `
+            <button type="button" class="theme-pop-syn${t.syntaxTheme === s.id ? " active" : ""}" data-set-syntax="${s.id}">
+              <span class="truncate">${s.name}</span>
+              <span class="theme-pop-syn-dots">${s.dots.map((d) => `<i style="background:${d}"></i>`).join("")}</span>
+            </button>`).join("")}
+        </div>
+      </div>
+      <div class="pop-sep"></div>
+      <button type="button" class="pop-opt" data-nav-to="settings" data-set-page="appearance"><span>打开外观设置…</span><span class="ml-auto text-faint">↗</span></button>`;
+  },
 };
 
 window.PD.renderDialogSpec = (id, state) => {

@@ -47,7 +47,8 @@ fn usage() -> &'static str {
        docs                                  run both check-docs and docs-lint\n  \
        check-arch                            verify 4-layer Core / Desktop Host / GPUI UI isolation rules\n  \
        check-i18n                            verify locales/ bilingual parity, placeholders, CJK spacing, copy rules\n  \
-       check-tokens                          verify tokens/tokens.json OKLCH gamut and WCAG contrast invariants\n  \
+       check-tokens                          verify tokens/tokens.json OKLCH gamut, WCAG >= 4.5, and prototype CSS sync\n  \
+       gen-tokens-css                        regenerate docs/design/prototype/styles/tokens.css from tokens/tokens.json\n  \
        check-version [--tag vX.Y.Z]          verify Cargo.toml workspace version and optional release tag\n  \
        bundle [--binary <p>] [--out <dir>]   package native macOS .app / Linux release bundle\n  \
        schema-fingerprint [storage-dir]      print the spanbay-store SQLite schema user_version\n  \
@@ -79,6 +80,7 @@ fn main() -> ExitCode {
         "check-arch" => arch::run(&root, rest),
         "check-i18n" => i18n::run(&root, rest),
         "check-tokens" => tokens::run(&root, rest),
+        "gen-tokens-css" => tokens::run_gen_css(&root, rest),
         "check-version" => version::run(&root, rest),
         "bundle" => bundle::run(&root, rest),
         "schema-fingerprint" => schema::run_fingerprint(&root, rest),

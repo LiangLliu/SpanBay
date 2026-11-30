@@ -25,7 +25,8 @@ cargo test -p spanbay-gpui --features test-support --locked            # 无头 
 cargo deny check advisories bans sources
 cargo xtask check-arch                                                  # 4 层架构解耦与视图行数守卫
 cargo xtask check-i18n                                                  # locales/ 中英键对齐、占位符与排版守卫
-cargo xtask check-tokens                                                # tokens/tokens.json OKLCH 色域与 WCAG 对比度
+cargo xtask check-tokens                                                # tokens/tokens.json OKLCH 色域、WCAG 对比度与原型 CSS 同步
+cargo xtask gen-tokens-css                                              # 从 tokens/tokens.json 重新生成原型 styles/tokens.css
 cargo xtask check-version                                               # Cargo.toml 版本号校验
 cargo xtask docs                                                        # 文档链接、章节引用、路径、PRD 运行限制与文风
 ```
@@ -53,7 +54,7 @@ cargo test -p spanbay-core --test ipc_contract --locked                # 跨 cra
 
 仓库严格划分为四层，由 Cargo 依赖图和 `cargo xtask check-arch` 在 CI 中硬拦截：
 
-1. **Layer 0（资产与契约）**：`tokens/tokens.json`（8 套护眼 OKLCH 色系）与 `locales/<area>/{en,zh-CN}.json`（14 域双语词表）、`assets/icons/`、`assets/licenses/`。
+1. **Layer 0（资产与契约）**：`tokens/tokens.json`（4 套护眼 OKLCH 色系）与 `locales/<area>/{en,zh-CN}.json`（14 域双语词表）、`assets/icons/`、`assets/licenses/`。
 2. **Layer 1（纯业务核心）**：`crates/` 下 17 个核心 crate（经 `crates/spanbay-core` 门面收敛），`#![forbid(unsafe_code)]`，零 UI / 窗口 / GPUI 依赖。
 3. **Layer 2（UI 无关桌面宿主）**：`crates/spanbay-desktop`（`#![forbid(unsafe_code)]`，禁用 `gpui*` / `objc2*`）。负责 Tokio 运行时、启停与单实例锁、流合帧、纯 Rust OS 服务、OKLCH 主题、嵌入式 i18n、原子 JSON 持久化及无头 ViewModel/Reducer。
 4. **Layer 3（薄 GPUI 渲染壳）**：`crates/spanbay-gpui`（`#![forbid(unsafe_code)]`，产出二进制 `spanbay`）。**`crates/spanbay-gpui/src/ui/` 是全仓唯一允许引入 `gpui_kit::component::*` 的隔离边界**；`src/views/**` 只通过 `crate::ui::*` 和 `crate::bridge::*` 消费 `spanbay-desktop` 状态并派发意图，且单文件非测试代码 ≤ 600 行。
@@ -91,7 +92,7 @@ model → response, base     response → base
 
 - **`cargo xtask check-arch`**：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::storage` 或 `tokio::spawn`；强制视图文件非测试代码 ≤ 600 行。
 - **`cargo xtask check-i18n`**：校验 `locales/` 下全部 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符/复数对一致、中英文间距合规，并拒绝虚假加密或系统钥匙串宣称。
-- **`cargo xtask check-tokens`**：验证 `tokens/tokens.json` 中 8 套色系（16 变体）的 OKLCH 色域与 WCAG ≥ 4.5 对比度。
+- **`cargo xtask check-tokens`**：验证 `tokens/tokens.json` 中 4 套色系（8 变体）的 OKLCH 色域、全配对 WCAG ≥ 4.5 对比度与原型 `tokens.css` 零漂移。
 - **PRD 运行限制表**：`docs/product/PRD.md` 的 `#### Run limits (normative)` 标题、英文行键、值单元格和表后锚点句不能移动或改写，`cargo xtask docs` 解析这张表并对照 `crates/spanbay-agent/src/agent/limits.rs` 的常量。改限制数字要同时改 PRD、`limits.rs` 常量、`AiAgentSettings::default()` 和测试。
 - **文档章节锚点与编号**：源码注释只引用 `docs/{design,development,architecture,product,decisions}.md` 的章节号与 `docs/decisions.md` 里的 `D-nnn`、`FE-R*`（§12）。重排章节时保留编号。
 
