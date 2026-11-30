@@ -141,7 +141,6 @@ fn bootstrap_ai_blocking(state: &AppState) -> Vec<String> {
     {
         warnings.push(format!("attachment cleanup failed: {}", error.message()));
     }
-    let _ = spanbay_agent::agent::sandbox::sandbox_status();
     warnings
 }
 

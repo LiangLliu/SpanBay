@@ -33,7 +33,7 @@ use super::common::{
     RunLimit, Scope, Tree, bound_scope, error_output, find_environment, json_output, timed_out,
     tool_spec, workspace_secrets,
 };
-use super::draft::{Draft, draft_request, method_name, pair_schema, request_by_path};
+use super::draft::{Draft, draft_request, pair_schema, request_by_path};
 use super::redact::{NamedSecret, header_value_for_model, redact_for_model};
 use super::schema::parse_args;
 use crate::agent::limits::SENDS_PER_RUN;
@@ -560,7 +560,7 @@ fn card_target(request: &Request, scopes: &VariableScopes) -> String {
 fn approved_target(prepared: &Prepared, scopes: &VariableScopes) -> String {
     format!(
         "Send {} {} in {} (workspace {})",
-        method_name(prepared.request.method),
+        prepared.request.method.as_str(),
         card_target(&prepared.request, scopes),
         prepared
             .environment
@@ -775,7 +775,7 @@ fn result_json(
     json!({
         "status": result.status_code,
         "status_text": result.status_text,
-        "method": method_name(prepared.request.method),
+        "method": prepared.request.method.as_str(),
         "url": result.url,
         "elapsed_ms": u64::try_from(result.elapsed_ms).unwrap_or(u64::MAX),
         "attempts": result.attempt_count,
@@ -982,7 +982,7 @@ impl AgentTool for SendRequestTool {
             }),
             ask_code,
             always_ask,
-            arg_subject: Some(format!("{} {host}", method_name(method))),
+            arg_subject: Some(format!("{} {host}", method.as_str())),
             ..CallInspection::default()
         })
     }

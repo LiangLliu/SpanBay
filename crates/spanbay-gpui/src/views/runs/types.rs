@@ -47,7 +47,6 @@ pub enum RunsHandoff {
         initial_tab: Option<WorkflowTab>,
     },
     OpenChatSession(String),
-    OpenUsageRun(String),
 }
 
 /// Cross-module handoff emitted by the 90% `WorkflowMonitorModal`.

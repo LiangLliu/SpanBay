@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 
 use crate::agent::approvals::ApprovalOutcome;
 use crate::agent::failure::AgentFailure;
-use crate::agent::model::{AgentEvent, AgentMessage, AgentMessageMeta, AgentRole, SandboxKind};
+use crate::agent::model::{AgentEvent, AgentMessage, AgentMessageMeta, AgentRole};
 use crate::agent::registry::CostDecision;
 use crate::agent::tools::{ToolClass, ToolOutput, ToolSource};
 use spanbay_base::cancel::CancelToken;
@@ -30,7 +30,7 @@ use spanbay_llm::llm::hub::{
 
 use super::{
     AskInfo, AssistantDraft, CallAudit, ChatBackend, HistoryEntry, ModelInfo, RunClock, RunHost,
-    RunOptions, RunTotals, ServedModel, ToolCall, ToolPlan, Verdict, hub_role,
+    RunTotals, ServedModel, ToolCall, ToolPlan, Verdict, hub_role,
 };
 
 // ---------------------------------------------------------------------------------- the clock
@@ -935,10 +935,8 @@ impl RunHost for FakeHost {
                 class: ask.class,
                 read_only: ask.read_only,
                 destructive: ask.destructive,
-                sandbox: SandboxKind::None,
                 reason: ask.reason.clone(),
                 preview: ask.preview.clone(),
-                network: ask.network,
                 risk: ask.risk.to_owned(),
                 summary: ask.reason.clone(),
                 full_text: None,
@@ -966,7 +964,7 @@ impl RunHost for FakeHost {
         outcome
     }
 
-    async fn run_tool(&self, call: &ToolCall, _options: RunOptions) -> ToolOutput {
+    async fn run_tool(&self, call: &ToolCall) -> ToolOutput {
         self.state
             .ran
             .lock()

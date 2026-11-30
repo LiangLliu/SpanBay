@@ -107,24 +107,6 @@ impl NavModule {
         }
     }
 
-    /// Sidebar 1..=9 digit binding matching visual sidebar order (`Usage` #10 is unassigned by
-    /// default so `⌘0` stays Zoom Reset and Linux avoids `Ctrl+Shift+U` IBus conflicts).
-    #[must_use]
-    pub const fn shortcut_digit(self) -> Option<u8> {
-        match self {
-            Self::Requests => Some(1),
-            Self::Mock => Some(2),
-            Self::Flows => Some(3),
-            Self::History => Some(4),
-            Self::Environments => Some(5),
-            Self::Chat => Some(6),
-            Self::Runs => Some(7),
-            Self::Providers => Some(8),
-            Self::Gateway => Some(9),
-            Self::Usage | Self::Settings => None,
-        }
-    }
-
     /// Canonical shortcut spec ID for navigating to this module.
     #[must_use]
     pub const fn shortcut_id(self) -> &'static str {
@@ -171,29 +153,6 @@ impl NavModule {
         shortcut_label(self.shortcut_id(), overrides, os)
     }
 
-    /// Registry-derived default shortcut label for the current host platform.
-    #[must_use]
-    pub fn shortcut_label(self) -> Option<String> {
-        let empty = BTreeMap::new();
-        self.shortcut_label_for(&empty, ShortcutOs::current())
-    }
-
-    #[must_use]
-    pub const fn from_digit(digit: u8) -> Option<Self> {
-        match digit {
-            1 => Some(Self::Requests),
-            2 => Some(Self::Mock),
-            3 => Some(Self::Flows),
-            4 => Some(Self::History),
-            5 => Some(Self::Environments),
-            6 => Some(Self::Chat),
-            7 => Some(Self::Runs),
-            8 => Some(Self::Providers),
-            9 => Some(Self::Gateway),
-            _ => None,
-        }
-    }
-
     /// Localized module label sourced from `locales/shell/`.
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
@@ -215,12 +174,11 @@ impl NavModule {
 }
 
 /// Deep-link target tabs inside the Environments module (`GlobalProfiles`, `GlobalVault`,
-/// `Globals`, `Cookies`, `TLS Certificates`).
+/// `Cookies`, `TLS Certificates`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EnvironmentResourceTarget {
     GlobalProfiles,
     GlobalVault,
-    Globals,
     Cookies,
     Certificates,
 }
@@ -528,15 +486,6 @@ impl ShellState {
         Some(next)
     }
 
-    #[must_use]
-    pub fn can_go_back(&self) -> bool {
-        self.active_module == NavModule::Settings || !self.nav_back.is_empty()
-    }
-
-    #[must_use]
-    pub fn can_go_forward(&self) -> bool {
-        !self.nav_forward.is_empty()
-    }
     pub fn toggle_sidebar(&mut self) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
     }
@@ -607,20 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn module_digits_match_sidebar_order_and_leave_usage_unassigned() {
-        let sidebar: Vec<NavModule> = NavModule::WORKSPACE_MODULES
-            .into_iter()
-            .chain(NavModule::AI_MODULES)
-            .collect();
-        for (idx, module) in sidebar.iter().take(9).enumerate() {
-            let digit = (idx + 1) as u8;
-            assert_eq!(module.shortcut_digit(), Some(digit));
-            assert_eq!(NavModule::from_digit(digit), Some(*module));
-        }
-        assert_eq!(NavModule::Runs.shortcut_digit(), Some(7));
-        assert_eq!(NavModule::Providers.shortcut_digit(), Some(8));
-        assert_eq!(NavModule::Gateway.shortcut_digit(), Some(9));
-        assert_eq!(NavModule::Usage.shortcut_digit(), None);
+    fn usage_module_has_no_default_shortcut_label() {
         assert_eq!(
             NavModule::Usage.shortcut_label_for(&BTreeMap::new(), ShortcutOs::Mac),
             None
@@ -630,24 +566,15 @@ mod tests {
     #[test]
     fn back_and_forward_navigation_history_tracks_module_transitions() {
         let mut shell = ShellState::new(&UiLocalState::default(), Settings::default(), vec![]);
-        assert!(!shell.can_go_back());
+        assert_eq!(shell.navigate_back(), None);
         shell.navigate(NavModule::Chat);
         shell.navigate(NavModule::Runs);
-        assert!(shell.can_go_back());
         assert_eq!(shell.navigate_back(), Some(NavModule::Chat));
         assert_eq!(shell.navigate_back(), Some(NavModule::Requests));
         assert_eq!(shell.navigate_back(), None);
-        assert!(shell.can_go_forward());
         assert_eq!(shell.navigate_forward(), Some(NavModule::Chat));
         // Navigating to a new destination clears forward history.
         shell.navigate(NavModule::Providers);
-        assert!(!shell.can_go_forward());
-    }
-
-    #[test]
-    fn exposes_all_20_settings_sections_and_10_modules() {
-        assert_eq!(NavModule::ALL.len(), 11);
-        assert_eq!(SettingsSection::ALL.len(), 20);
-        assert_eq!(UtilityDialog::ALL.len(), 2);
+        assert_eq!(shell.navigate_forward(), None);
     }
 }

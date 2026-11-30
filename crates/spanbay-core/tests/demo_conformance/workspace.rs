@@ -431,7 +431,7 @@ fn mock_select() {
     server["endpoint_prefix"] = json!("");
     server["routes"] = json!(routes);
     let server: MockServer = serde_json::from_value(server).unwrap();
-    let manager = spanbay_core::mock::MockServerManager::new();
+    let manager = spanbay_workbench::mock::MockServerManager::new();
     let addr = manager.start(server).unwrap();
     let cases = specs
         .iter()

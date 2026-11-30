@@ -85,7 +85,6 @@ pub struct UsageView {
     pub status_msg: Option<(Tone, String)>,
     pub pending_open_call_id: Option<i64>,
     pub pending_handoff: Cell<Option<UsageHandoff>>,
-    pub llm_sub_id: Option<u64>,
     pub llm_stream_task: Option<Task<()>>,
     pub _subscriptions: Vec<Subscription>,
     pub _tasks: Vec<Task<()>>,

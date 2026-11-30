@@ -158,12 +158,13 @@ pub struct SearchHit {
 ///
 /// # Errors
 /// Validation for an unusable proxy URL (never echoed), `Network` when the client cannot be built.
+#[cfg(test)]
 pub fn http_client(proxy: Option<&str>) -> Result<reqwest::Client, AppError> {
     http_client_with_ca(proxy, "")
 }
 
-/// [`http_client`] with an optional custom PEM CA bundle (used when an active Global Profile or
-/// Settings supplies extra trusted roots). TLS verification is always enforced.
+/// Builds the search HTTP client with an optional custom PEM CA bundle (used when an active
+/// Global Profile or Settings supplies extra trusted roots). TLS verification is always enforced.
 pub fn http_client_with_ca(
     proxy: Option<&str>,
     ca_bundle_path: &str,

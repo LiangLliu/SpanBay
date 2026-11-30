@@ -262,72 +262,6 @@ fn cursor_blocks(v: &Values<'_>) -> Vec<SnippetBlock> {
     ]
 }
 
-/// The five code samples: curl, OpenAI Python, OpenAI Node, Anthropic Python, Gemini curl.
-///
-/// # Errors
-/// [`AppError::validation`] for a bad address, token or alias.
-pub fn code_samples(request: &SnippetRequest<'_>) -> Result<Vec<SnippetBlock>, AppError> {
-    let Values {
-        gateway,
-        alias,
-        token,
-        ..
-    } = Values::new(request)?;
-    Ok(vec![
-        block(
-            "curl",
-            "bash",
-            format!(
-                "curl {gateway}/v1/chat/completions \\\n  -H \"Authorization: Bearer {token}\" \\\n  \
-                 -H \"Content-Type: application/json\" \\\n  \
-                 -d '{{\"model\": \"{alias}\", \"messages\": [{{\"role\": \"user\", \"content\": \"Hello\"}}]}}'"
-            ),
-        ),
-        block(
-            "OpenAI Python",
-            "python",
-            format!(
-                "from openai import OpenAI\n\n\
-                 client = OpenAI(base_url=\"{gateway}/v1\", api_key=\"{token}\")\n\
-                 reply = client.chat.completions.create(\n    model=\"{alias}\",\n    \
-                 messages=[{{\"role\": \"user\", \"content\": \"Hello\"}}],\n)\n\
-                 print(reply.choices[0].message.content)"
-            ),
-        ),
-        block(
-            "OpenAI Node",
-            "javascript",
-            format!(
-                "import OpenAI from \"openai\";\n\n\
-                 const client = new OpenAI({{ baseURL: \"{gateway}/v1\", apiKey: \"{token}\" }});\n\
-                 const reply = await client.chat.completions.create({{\n  model: \"{alias}\",\n  \
-                 messages: [{{ role: \"user\", content: \"Hello\" }}],\n}});\n\
-                 console.log(reply.choices[0].message.content);"
-            ),
-        ),
-        block(
-            "Anthropic Python",
-            "python",
-            format!(
-                "from anthropic import Anthropic\n\n\
-                 client = Anthropic(base_url=\"{gateway}\", auth_token=\"{token}\")\n\
-                 message = client.messages.create(\n    model=\"{alias}\",\n    max_tokens=1024,\n    \
-                 messages=[{{\"role\": \"user\", \"content\": \"Hello\"}}],\n)\n\
-                 print(message.content[0].text)"
-            ),
-        ),
-        block(
-            "Gemini curl",
-            "bash",
-            format!(
-                "curl \"{gateway}/v1beta/models/{alias}:generateContent\" \\\n  \
-                 -H \"x-goog-api-key: {token}\" \\\n  -H \"Content-Type: application/json\" \\\n  \
-                 -d '{{\"contents\": [{{\"role\": \"user\", \"parts\": [{{\"text\": \"Hello\"}}]}}]}}'"
-            ),
-        ),
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,11 +296,6 @@ mod tests {
             );
             assert!(text.contains(TOKEN_PLACEHOLDER), "{client:?}");
         }
-        let samples = code_samples(&req(None)).unwrap();
-        assert_eq!(samples.len(), 5);
-        let text = all_text(&samples);
-        assert!(!text.contains("pd_") && !text.contains("sk-"));
-        assert_eq!(text.matches(TOKEN_PLACEHOLDER).count(), 5);
     }
 
     #[test]
@@ -378,8 +307,6 @@ mod tests {
                 "{client:?}"
             );
         }
-        let text = all_text(&code_samples(&req(Some(REAL))).unwrap());
-        assert_eq!(text.matches(REAL).count(), 5);
     }
 
     #[test]
@@ -457,52 +384,10 @@ mod tests {
     }
 
     #[test]
-    fn code_samples_keep_the_known_shapes() {
-        let samples = code_samples(&req(None)).unwrap();
-        let titles: Vec<_> = samples.iter().map(|b| b.title.as_str()).collect();
-        assert_eq!(
-            titles,
-            [
-                "curl",
-                "OpenAI Python",
-                "OpenAI Node",
-                "Anthropic Python",
-                "Gemini curl"
-            ]
-        );
-        assert!(
-            samples[0]
-                .text
-                .starts_with("curl http://127.0.0.1:4141/v1/chat/completions \\\n")
-        );
-        assert!(samples[0].text.contains("\"model\": \"fast\""));
-        assert!(
-            samples[1]
-                .text
-                .contains("OpenAI(base_url=\"http://127.0.0.1:4141/v1\"")
-        );
-        assert!(
-            samples[2]
-                .text
-                .contains("baseURL: \"http://127.0.0.1:4141/v1\"")
-        );
-        assert!(
-            samples[3]
-                .text
-                .contains("Anthropic(base_url=\"http://127.0.0.1:4141\"")
-        );
-        assert!(
-            samples[4]
-                .text
-                .contains("/v1beta/models/fast:generateContent")
-        );
-    }
-
-    #[test]
     fn bad_input_is_rejected() {
         let mut request = req(None);
         request.address = "not a url";
-        assert!(code_samples(&request).is_err());
+        assert!(client_snippets(SnippetClient::Zed, &request).is_err());
         let mut request = req(Some("a b"));
         assert!(client_snippets(SnippetClient::Zed, &request).is_err());
         request.token = None;
@@ -519,7 +404,6 @@ mod tests {
         request.alias = " ";
         let alias_error =
             "alias must be non-empty and contain no quotes, backslashes or control characters";
-        assert_eq!(code_samples(&request).unwrap_err().message(), alias_error);
         assert_eq!(
             client_snippets(SnippetClient::Zed, &request)
                 .unwrap_err()

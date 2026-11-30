@@ -9,7 +9,7 @@ use super::SettingsSection;
 /// the away-from-app signals, TLS verification, the proxy URL, bypass list and CA bundle, the
 /// history, chat and usage retention, the gateway's LAN binding, port, start-up switch, extra
 /// allowed hosts, `require_token` and capture mode, the agent's default permission mode, default
-/// folder, write confinement, safety rules, extra shell variables, skill folders, spend caps,
+/// folder, safety rules, extra shell variables, skill folders, spend caps,
 /// concurrency and tool-iteration limits, the SearXNG address and the DuckDuckGo switch, the search
 /// key hints, and the script sandbox limits. Everything else is synced.
 #[must_use]
@@ -18,7 +18,6 @@ pub fn local_only_fields(section: SettingsSection) -> &'static [&'static str] {
         SettingsSection::General => &[
             "language",
             "restore_session",
-            "check_updates_on_launch",
             "dock_bounce",
             "notify_when_away",
         ],
@@ -33,10 +32,8 @@ pub fn local_only_fields(section: SettingsSection) -> &'static [&'static str] {
             "gateway.capture_mode",
             "providers.usage_retention_days",
             "agent.default_permission_mode",
-            "agent.sandbox_auto_run",
             "agent.max_run_tokens",
             "agent.default_workspace",
-            "agent.sandbox_writes_to_workspace",
             "agent.blocked_commands",
             "agent.shell_env_passthrough",
             "agent.skill_dirs",
@@ -69,7 +66,6 @@ pub const UNREGISTERED_FIELDS: &[(&str, bool)] = &[
     ("ai.agent.default_permission_mode", true),
     ("ai.agent.wrap_up_last_step", false),
     ("ai.agent.prompt_cache", false),
-    ("ai.agent.sandbox_auto_run", true),
     ("ai.agent.max_run_tokens", true),
     ("ai.agent.mcp_call_timeout_s", false),
     ("general.notify_when_away", true),

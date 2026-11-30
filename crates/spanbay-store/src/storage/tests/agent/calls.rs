@@ -19,7 +19,6 @@ fn tool_calls_upsert_in_first_seen_order_and_need_their_session() {
     tc.started_ms = Some(8);
     tc.ended_ms = Some(9);
     tc.exit_code = Some(-1);
-    tc.sandbox = Some("seatbelt".to_owned());
     tc.output_bytes = 1 << 40;
     tc.spill_ref = Some("tool-output/c2".to_owned());
     tc.message_id = Some("m1".to_owned());
@@ -159,34 +158,6 @@ fn a_tool_policy_replaces_the_previous_one_and_its_key_is_validated() {
         store.set_tool_policy(&pol("bad key", PermissionAction::Allow)),
         Err(StorageError::InvalidAgentData { .. })
     ));
-}
-
-#[test]
-fn recent_blocked_calls_are_block_decisions_newest_first() {
-    let store = store_with(&["a"]);
-    for (call_id, decided_by) in [
-        ("c1", Some("block:rule")),
-        ("c2", Some("user")),
-        ("c3", Some("hard_block:x")),
-        ("c4", Some("block:y")),
-        ("c5", None),
-        ("c6", Some("unblock:z")),
-    ] {
-        let mut call = tool_call("a", call_id, "r");
-        call.decided_by = decided_by.map(str::to_owned);
-        store.upsert_tool_call(&call).unwrap();
-    }
-    let blocked = |limit| -> Vec<String> {
-        store
-            .recent_blocked_calls(limit)
-            .unwrap()
-            .into_iter()
-            .map(|call| call.call_id)
-            .collect()
-    };
-
-    assert_eq!(blocked(10), ["c4", "c3", "c1"]);
-    assert_eq!(blocked(2), ["c4", "c3"]);
 }
 
 #[test]

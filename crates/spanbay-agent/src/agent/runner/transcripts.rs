@@ -124,7 +124,6 @@ fn ask() -> Verdict {
         read_only: false,
         destructive: false,
         preview: None,
-        network: false,
         card: None,
         risk: "medium",
     })
@@ -140,7 +139,6 @@ fn answer(decision: &str) -> ApprovalOutcome {
         scope: ApprovalScope::Once,
         message: None,
         edited_arguments: None,
-        allow_network_once: false,
     })
 }
 

@@ -18,13 +18,13 @@ use crate::llm::failure::FailureKind;
 use crate::llm::health::Outcome;
 use crate::llm::hub::{HubEvent, HubFinish, HubRequest};
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::upstream::{AttemptError, Call, UpstreamStream, send_measured};
+use crate::llm::upstream::{AttemptError, UpstreamStream};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 
 use super::attempts::{Run, Spent};
 use super::journal::{Ended, Journal};
-use super::{ChatError, ChatErrorKind, ChatTarget, HealthGuard, Reshape, encode_for, shape_for};
+use super::{ChatError, ChatErrorKind, ChatTarget, HealthGuard, Reshape, send_once, shape_for};
 
 /// No SSE event for this long ends the stream with an idle stall (the setting `idle_timeout_s`
 /// may only make it shorter): 90 s, matching the agent's normative `STALL_TIMEOUT` so deep
@@ -333,42 +333,10 @@ async fn open_once(
     idle: Duration,
     cancel: Option<CancelToken>,
 ) -> (Result<Primed, AttemptError>, Spent) {
-    let needs = crate::llm::router::RequestNeeds::from_hub(request);
-    let Some(protocol) = target.chat_protocol_for(&needs) else {
-        return (
-            Err(AttemptError::Invalid(AppError::unsupported(format!(
-                "provider {} speaks no chat protocol",
-                target.provider_name
-            )))),
-            Spent::unsent(None),
-        );
-    };
-    let body = match encode_for(target, protocol, request, true) {
-        Ok(body) => body,
-        Err(error) => {
-            return (
-                Err(AttemptError::Invalid(error)),
-                Spent::unsent(Some(protocol)),
-            );
-        }
-    };
-    let call = Call {
-        runtime,
-        target,
-        protocol,
-        stream: true,
-        url: None,
-        body: &body,
-        timeout: first_byte.max(Duration::from_secs(1)),
-        cancel: cancel.as_ref(),
-    };
-    let (sent, meta) = send_measured(&call).await;
-    let spent = Spent {
-        protocol: Some(protocol),
-        meta,
-    };
-    let response = match sent {
-        Ok(response) => response,
+    let timeout = first_byte.max(Duration::from_secs(1));
+    let (sent, spent) = send_once(runtime, target, request, true, timeout, cancel.as_ref()).await;
+    let (protocol, response) = match sent {
+        Ok(pair) => pair,
         Err(error) => return (Err(error), spent),
     };
     let mut stream = match UpstreamStream::new(response, protocol, idle, cancel) {

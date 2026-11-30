@@ -351,7 +351,6 @@ pub(super) async fn resolve(
             .map(|(name, guarded)| (name.as_str(), *guarded)),
         today: &today,
         time_zone: Some(&time_zone),
-        sandbox: crate::agent::sandbox::sandbox_status().usable(),
     });
     // Changes from run to run, so it goes last.
     for name in &tools.connecting {

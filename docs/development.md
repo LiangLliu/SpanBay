@@ -43,7 +43,7 @@ Rust 工作区采用四层完全解耦结构（`crates/` + `xtask/` + `tokens/` 
 | `spanbay-executor` | HTTP 发送、重定向与重试、认证、脚本沙箱 |
 | `spanbay-workbench` | 导入导出、Mock 与 Flow 引擎 |
 | `spanbay-llm` | 路由与备用、探测执行、本地网关，并转出 llm-protocol 的协议编解码与 llm-domain 的记录和规则 |
-| `spanbay-agent` | 运行循环、权限、OS 沙箱、MCP、技能、文件与终端工具、外部文本的提示围栏，以及聊天附件桥接与窗口路径授权 |
+| `spanbay-agent` | 运行循环、权限、MCP、技能、文件与终端工具、外部文本的提示围栏，以及聊天附件桥接与窗口路径授权 |
 | `spanbay-app` | 组合根，以及请求、工作区、Flow、Mock、设置、系统用例和请求代码片段生成 |
 | `spanbay-app-llm` | 服务商、网关、模型目录、余额与用量用例 |
 | `spanbay-app-agent` | 对话、智能体运行、MCP 与技能用例 |
@@ -161,7 +161,7 @@ cargo xtask bundle
 ## 6. 已知限制
 
 - Windows 不在 CI 构建或测试范围内，路径与打包配置没有验证过，macOS 与 Linux 的结论不外推到 Windows。
-- macOS 应用未签名、未公证，Gatekeeper 会拦截分发包。发布检查要记录 `codesign` 与 `spctl`，并在签名构建上重跑沙箱自检。
+- macOS 应用未签名、未公证，Gatekeeper 会拦截分发包。发布检查要记录 `codesign` 与 `spctl`。
 - 绝对毫秒不能跨会话比较；性能回归必须在同一机器同一会话内交替对照测量。
 
 ## 7. 故障排查

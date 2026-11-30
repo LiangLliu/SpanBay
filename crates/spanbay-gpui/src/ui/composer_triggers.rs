@@ -26,7 +26,7 @@ use super::theme::{mono_font_family, palette, to_hsla};
 use super::widgets::{StatusShape, status_indicator};
 
 /// Maximum viewport height of the trigger candidate list (8 visible 32px rows + headers).
-pub const TRIGGER_LIST_MAX_HEIGHT_PX: f32 = 316.0;
+const TRIGGER_LIST_MAX_HEIGHT_PX: f32 = 316.0;
 
 /// Returns `true` while the textarea has an active OS IME composition (`marked_text_range`).
 pub fn textarea_is_composing(
@@ -64,7 +64,7 @@ pub fn textarea_replace_utf8_range(
 }
 
 /// Moves the textarea cursor to UTF-8 byte `offset_utf8` (clamped to a valid char boundary).
-pub fn textarea_set_cursor_utf8(
+fn textarea_set_cursor_utf8(
     state: &Entity<TextareaState>,
     offset_utf8: usize,
     window: &mut Window,
@@ -125,7 +125,7 @@ pub fn measure_element_bounds(element: Div, slot: Rc<Cell<Bounds<Pixels>>>) -> i
 
 /// Renders `text` with matched char positions highlighted using `--accent-soft` + `--accent-ink`.
 #[must_use]
-pub fn highlighted_label(text: &str, indices: &[usize], mono: bool, cx: &App) -> Div {
+fn highlighted_label(text: &str, indices: &[usize], mono: bool, cx: &App) -> Div {
     let p = palette(cx);
     let mut row = div()
         .flex()

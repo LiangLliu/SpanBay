@@ -32,7 +32,7 @@ mod tests;
 mod transfer;
 
 pub use environment::with_environment;
-pub use history::{HISTORY_QUEUE_CAPACITY, MockHistorySink, MockHistoryWriter};
+pub use history::{HISTORY_QUEUE_CAPACITY, MockHistoryWriter};
 pub use live_data::{MAX_BUCKET_BYTES, MAX_TOTAL_BYTES, MockDataResetError, MockLiveBucket};
 pub use logs::MOCK_LOG_CAPACITY;
 pub use mockoon::import_mockoon_environment;

@@ -3,8 +3,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use super::helpers::{
-    Ids, RequestDraft, build_request, folder_for, method_label, non_empty_or, parse_json_or_yaml,
-    scalar_string,
+    Ids, RequestDraft, build_request, folder_for, non_empty_or, parse_json_or_yaml, scalar_string,
 };
 use super::{ImportError, ImportedCollection};
 use crate::workspace::items::{
@@ -108,7 +107,7 @@ pub fn import_openapi(text: &str, workspace_id: &str) -> Result<ImportedCollecti
             let Some(operation) = path_item.get(operation_key).and_then(Value::as_object) else {
                 continue;
             };
-            let label = format!("OpenAPI {} {path}", method_label(method));
+            let label = format!("OpenAPI {} {path}", method.as_str());
 
             let summary = operation
                 .get("summary")
@@ -123,7 +122,7 @@ pub fn import_openapi(text: &str, workspace_id: &str) -> Result<ImportedCollecti
             let operation_name = summary
                 .or(operation_id)
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("{} {path}", method_label(method)));
+                .unwrap_or_else(|| format!("{} {path}", method.as_str()));
             let operation_description = operation
                 .get("description")
                 .and_then(Value::as_str)
@@ -889,7 +888,7 @@ pub fn openapi_mock_routes(text: &str) -> Result<OpenApiMockRoutes, ImportError>
             let Some(operation) = path_item.get(operation_key).and_then(Value::as_object) else {
                 continue;
             };
-            let label = format!("OpenAPI {} {path}", method_label(method));
+            let label = format!("OpenAPI {} {path}", method.as_str());
             let produces = operation.get("produces").or(produces);
             let mut responses: Vec<MockResponse> = operation
                 .get("responses")
@@ -917,7 +916,7 @@ pub fn openapi_mock_routes(text: &str) -> Result<OpenApiMockRoutes, ImportError>
             let position = i64::try_from(routes.len()).unwrap_or(i64::MAX);
             routes.push(MockRoute {
                 id: format!("route_{position}"),
-                method: method_label(method).to_owned(),
+                method: method.as_str().to_owned(),
                 path: path.clone(),
                 enabled: true,
                 description: operation

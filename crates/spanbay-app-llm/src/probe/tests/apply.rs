@@ -13,7 +13,7 @@ use crate::llm::probe::test_support::{Reply, Seen, openai_fake};
 use crate::llm::store::ModelSource;
 use crate::{
     ProbeSummary, llm_model_list_impl, llm_model_save_impl, llm_probe_apply_impl,
-    llm_probe_apply_latest_impl, llm_probe_apply_preview_impl, llm_probe_apply_undo_impl,
+    llm_probe_apply_preview_impl, llm_probe_apply_undo_impl,
 };
 
 fn scenario(seen: &Seen) -> Reply {
@@ -95,22 +95,10 @@ async fn preview_apply_and_undo_update_models_and_preserve_manual_edits() {
     llm_model_save_impl(&state, dis).unwrap();
 
     let apply_id = report.apply_id.unwrap();
-    assert_eq!(
-        llm_probe_apply_latest_impl(&state, Some("a"))
-            .unwrap()
-            .unwrap()
-            .apply_id,
-        apply_id
-    );
     let undone = llm_probe_apply_undo_impl(&state, &apply_id).unwrap();
     assert_eq!(undone.kept, ["dis"]);
     assert_eq!(flag(&state, "bad"), Some(true));
     assert_eq!(flag(&state, "ghost"), Some(false));
-    assert!(
-        llm_probe_apply_latest_impl(&state, Some("a"))
-            .unwrap()
-            .is_none()
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

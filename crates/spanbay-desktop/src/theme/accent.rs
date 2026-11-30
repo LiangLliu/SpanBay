@@ -177,7 +177,6 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
             true,
         );
         let [rr, rg, rb] = oklch_to_rgb(0.326, (c_main * 0.16).min(0.028), hue);
-        let [fr, fg, fb] = oklch_to_rgb(0.785, (c_main * 0.70).min(0.135), hue);
         let [br, bg_, bb] = oklch_to_rgb(0.300, (c_main * 0.16).min(0.028), hue);
 
         palette.accent = accent;
@@ -188,7 +187,6 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
         palette.accent_line = RgbaColor::rgba(accent_ink.r, accent_ink.g, accent_ink.b, 0.44);
         palette.on_accent = white;
         palette.selected_row = RgbaColor::rgb(rr, rg, rb);
-        palette.focus = RgbaColor::rgb(fr, fg, fb);
         palette.bubble_user = RgbaColor::rgb(br, bg_, bb);
         palette.tk_key = accent_ink;
     } else {
@@ -209,7 +207,6 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
             false,
         );
         let [rr, rg, rb] = oklch_to_rgb(0.946, (c_main * 0.10).min(0.018), hue);
-        let [fr, fg, fb] = oklch_to_rgb(0.515, (c_main * 0.85).min(0.165), hue);
         let [br, bg_, bb] = oklch_to_rgb(0.948, (c_main * 0.08).min(0.015), hue);
 
         palette.accent = accent;
@@ -220,7 +217,6 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
         palette.accent_line = RgbaColor::rgba(accent.r, accent.g, accent.b, 0.36);
         palette.on_accent = white;
         palette.selected_row = RgbaColor::rgb(rr, rg, rb);
-        palette.focus = RgbaColor::rgb(fr, fg, fb);
         palette.bubble_user = RgbaColor::rgb(br, bg_, bb);
         palette.tk_key = accent_ink;
     }

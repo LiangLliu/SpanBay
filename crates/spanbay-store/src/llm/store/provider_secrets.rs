@@ -9,8 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+#[cfg(test)]
+use super::atomic;
+#[cfg(test)]
 use super::providers::get_provider;
-use super::{Provider, atomic, db, json_text};
+use super::{Provider, db, json_text};
 use crate::llm::balance_state::{CustomBalanceQuery, CustomHeaderRef, ResolvedHeaders};
 use crate::llm::providers::origin_label;
 use crate::llm::wire::Quirks;
@@ -307,6 +310,7 @@ fn delete_dropped_balance_secrets(
 /// # Errors
 /// [`AppError::NotFound`] when the provider does not exist, [`AppError::Validation`] for an
 /// invalid query or a header without a value (naming the header, never its value).
+#[cfg(test)]
 pub fn set_custom_balance(
     connection: &Connection,
     provider_id: &str,

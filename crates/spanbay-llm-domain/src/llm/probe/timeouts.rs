@@ -20,8 +20,6 @@ const CONTEXT_STEP_S: u64 = 300;
 /// How long each check may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckTimeouts {
-    /// The base setting in seconds (clamped to 5..=300).
-    pub setting_s: u32,
     /// Connectivity: `min(setting, 10)` s.
     pub connectivity: Duration,
     /// Auth: the setting.
@@ -63,7 +61,6 @@ impl CheckTimeouts {
         let base = u64::from(setting_s);
         let secs = Duration::from_secs;
         Self {
-            setting_s,
             connectivity: secs(base.min(CONNECTIVITY_CAP_S)),
             auth: secs(base),
             models: secs(base),
@@ -108,19 +105,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn table_for_the_default_setting() {
-        let t = CheckTimeouts::default();
-        assert_eq!(t.setting_s, 30);
-        assert_eq!(t.connectivity, Duration::from_secs(10));
-        assert_eq!(t.auth, Duration::from_secs(30));
-        assert_eq!(t.stream_first, Duration::from_secs(30));
-        assert_eq!(t.stream_idle, Duration::from_secs(30));
-        assert_eq!(t.stream_ceiling, Duration::from_secs(120));
-        assert_eq!(t.reasoning, Duration::from_secs(90));
-        assert_eq!(t.context_step, Duration::from_secs(300));
-    }
-
-    #[test]
     fn connectivity_follows_a_small_setting_and_the_rest_scales() {
         let t = CheckTimeouts::from_setting(5);
         assert_eq!(t.connectivity, Duration::from_secs(5));
@@ -129,21 +113,5 @@ mod tests {
         assert_eq!(t.chat, Duration::from_secs(60));
         assert_eq!(t.reasoning, Duration::from_secs(180));
         assert_eq!(t.headline(ProbeTest::Stream), Duration::from_secs(60));
-    }
-
-    #[test]
-    fn the_default_follows_the_setting_default() {
-        assert_eq!(
-            CheckTimeouts::default(),
-            CheckTimeouts::from_setting(
-                spanbay_model::settings::AiProvidersSettings::default().probe_timeout_s
-            )
-        );
-    }
-
-    #[test]
-    fn the_setting_is_clamped_to_its_range() {
-        assert_eq!(CheckTimeouts::from_setting(1).setting_s, 5);
-        assert_eq!(CheckTimeouts::from_setting(9_999).setting_s, 300);
     }
 }

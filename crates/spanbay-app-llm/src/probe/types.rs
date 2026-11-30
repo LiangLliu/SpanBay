@@ -5,13 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::health::CircuitState;
 use crate::llm::probe::apply::{ApplyPlan, ApplySelection};
 use crate::llm::probe::estimate::{CurrencyAmount, ProbeEstimate};
 use crate::llm::probe::plan::{CheckSelection, CheckSet, SkipReason};
 use crate::llm::probe::run::{CellRecord, RunSummary};
 use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::store::{self, ProbeRunRow};
+use crate::llm::store;
 use crate::llm::wire::Protocol;
 
 /// Most (key, model) pairs one probe run accepts.
@@ -34,8 +33,8 @@ fn standard() -> CheckSelection {
 }
 
 /// Input of a bench run and of its estimate. Exactly one mode applies: a new run over `items`,
-/// "Retry failed" (`retry_of`), "Run remaining N" (`remaining_of`) or "Test alias" (`alias`);
-/// `items` are read for a new run only, the other modes take their rows from the run or alias.
+/// "Retry failed" (`retry_of`), or "Run remaining N" (`remaining_of`);
+/// `items` are read for a new run only, the other modes take their rows from the run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbeRunInput {
     /// The (key, model) pairs of a new run, 1 to 500.
@@ -56,49 +55,10 @@ pub struct ProbeRunInput {
     /// Run the Not tested and Stopped cells of this run as a new, linked run.
     #[serde(default)]
     pub remaining_of: Option<String>,
-    /// Test this alias (id or name): the Quick set on each enabled target.
-    #[serde(default)]
-    pub alias: Option<String>,
     /// The user accepted the cost dialog; without it a run that needs the dialog is
     /// refused and nothing starts.
     #[serde(default)]
     pub confirmed_cost: bool,
-}
-
-/// The models of a scan that is not saved yet whose run `llm_probe_estimate` prices: the scan's
-/// `report_id` (valid for ten minutes) and the model ids to test, all listed by that scan.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProbeSniffInput {
-    /// `SniffReport.report_id`.
-    pub report_id: String,
-    /// The selected model ids, 1 to 500.
-    pub model_ids: Vec<String>,
-}
-
-/// What an alias test found: the target routing would use now and each target's state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AliasVerdict {
-    /// The alias name.
-    pub alias: String,
-    /// "Alias would serve now: <model>": the model id, `None` when no target could serve.
-    pub serves: Option<String>,
-    /// The targets in alias order.
-    pub targets: Vec<AliasTargetVerdict>,
-}
-
-/// One tested target of an alias.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AliasTargetVerdict {
-    /// Provider of the target.
-    pub provider_id: String,
-    /// The key tested.
-    pub key_id: String,
-    /// The model tested.
-    pub model_id: String,
-    /// The circuit of the (key, model) pair; a probe never changes it.
-    pub circuit: CircuitState,
-    /// Status of the target's Chat check in this run.
-    pub chat: Option<ProbeStatus>,
 }
 
 /// Totals of a finished (or stopped) probe run.
@@ -134,9 +94,6 @@ pub struct ProbeSummary {
     /// The history note ("Interrupted by quit").
     #[serde(default)]
     pub note: Option<String>,
-    /// The verdict of an alias test.
-    #[serde(default)]
-    pub alias_verdict: Option<AliasVerdict>,
 }
 
 impl ProbeSummary {
@@ -156,7 +113,6 @@ impl ProbeSummary {
             interrupted: summary.interrupted,
             persist_errors: summary.persist_errors,
             note: summary.note().map(str::to_owned),
-            alias_verdict: None,
         }
     }
 }
@@ -274,60 +230,6 @@ impl ProbeEstimateDto {
     }
 }
 
-/// A run in a list, with the line the pane shows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProbeRunSummaryDto {
-    /// Run id.
-    pub run_id: String,
-    /// The provider the run covered; `None` for a run over several providers.
-    pub provider_id: Option<String>,
-    /// `quick`, `standard`, `full` or `custom` (a retry or resume keeps the set of its origin).
-    pub check_set: String,
-    /// When it started, Unix ms.
-    pub started_at_ms: i64,
-    /// When it ended; `None` while it runs.
-    pub finished_at_ms: Option<i64>,
-    /// Cells that passed.
-    pub passed: u32,
-    /// Cells planned.
-    pub total: u32,
-    /// "36/38 ok".
-    pub line: String,
-    /// The run it retries or resumes.
-    pub previous_run_id: Option<String>,
-    /// No end time yet.
-    pub running: bool,
-    /// Stopped by the user or by quit.
-    pub stopped: bool,
-    /// Stopped by quit.
-    pub interrupted: bool,
-    /// Cells that never started: "Run remaining N".
-    pub not_tested: u32,
-    /// The history note ("Interrupted by quit").
-    pub note: Option<String>,
-}
-
-impl ProbeRunSummaryDto {
-    pub(super) fn new(row: ProbeRunRow, totals: Option<&ProbeSummary>) -> Self {
-        Self {
-            line: format!("{}/{} ok", row.passed, row.total),
-            running: row.finished_at_ms.is_none(),
-            stopped: totals.is_some_and(|totals| totals.cancelled),
-            interrupted: totals.is_some_and(|totals| totals.interrupted),
-            not_tested: totals.map_or(0, |totals| totals.not_tested),
-            note: totals.and_then(|totals| totals.note.clone()),
-            run_id: row.run_id,
-            provider_id: row.provider_id,
-            check_set: row.check_set,
-            started_at_ms: row.started_at_ms,
-            finished_at_ms: row.finished_at_ms,
-            passed: row.passed,
-            total: row.total,
-            previous_run_id: row.previous_run_id,
-        }
-    }
-}
-
 /// A run found unfinished at launch and marked Stopped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveredRun {
@@ -375,24 +277,6 @@ pub struct ApplyReportDto {
     pub created: Vec<String>,
     /// When it was applied, Unix ms.
     pub applied_at_ms: i64,
-}
-
-/// "Copy as curl" and "Open in API client" of one cell. The key is never in it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProbeRequestPreviewDto {
-    /// The provider called.
-    pub provider_id: String,
-    /// The model tested.
-    pub model_id: String,
-    /// The check.
-    pub test: ProbeTest,
-    /// The command, with `$PROVIDER_API_KEY` for the credential.
-    pub curl: String,
-    /// Visible warnings about the command.
-    pub warnings: Vec<String>,
-    /// The unsaved request tab for Requests in AI API mode; `None` for the GET checks
-    /// (Connectivity, Auth, Models), which have no AI body.
-    pub api_client: Option<crate::llm::capture::ApiClientDraft>,
 }
 
 /// The rows an export keeps (the grid's visible rows); an absent list keeps everything.

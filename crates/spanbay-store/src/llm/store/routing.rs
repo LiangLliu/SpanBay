@@ -1,4 +1,4 @@
-//! Per-model fallback chains and legacy alias-name routing map.
+//! Per-model fallback chains.
 
 use std::collections::HashMap;
 
@@ -10,14 +10,6 @@ use spanbay_base::error::AppError;
 
 /// Longest fallback chain of one model.
 pub const MAX_FALLBACKS: usize = 5;
-
-/// An old alias name that still resolves to the model it named (until no recorded client file
-/// uses it).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LegacyName {
-    pub name: String,
-    pub target: ModelRef,
-}
 
 /// Every stored chain, keyed by its primary model.
 ///
@@ -138,62 +130,4 @@ pub fn set_model_fallbacks(
         }
         Ok(())
     })
-}
-
-/// Every legacy alias name, by name.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn list_legacy_names(connection: &Connection) -> Result<Vec<LegacyName>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT name, provider_id, model_id FROM llm_model_legacy_names ORDER BY name",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(LegacyName {
-                name: row.get(0)?,
-                target: ModelRef {
-                    provider_id: row.get(1)?,
-                    model: row.get(2)?,
-                },
-            })
-        })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
-}
-
-/// Records a legacy name; for test setups, the app never creates them.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure (an unknown provider violates the foreign key).
-#[cfg(any(test, feature = "test-support"))]
-pub fn save_legacy_name(
-    connection: &Connection,
-    name: &str,
-    target: &ModelRef,
-) -> Result<(), AppError> {
-    connection
-        .execute(
-            "INSERT OR REPLACE INTO llm_model_legacy_names (name, provider_id, model_id) \
-             VALUES (?1, ?2, ?3)",
-            params![name, target.provider_id, target.model],
-        )
-        .map_err(db)?;
-    Ok(())
-}
-
-/// Forgets a legacy alias name (an unknown name is no error).
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn delete_legacy_name(connection: &Connection, name: &str) -> Result<(), AppError> {
-    connection
-        .execute(
-            "DELETE FROM llm_model_legacy_names WHERE name = ?1",
-            params![name],
-        )
-        .map_err(db)?;
-    Ok(())
 }

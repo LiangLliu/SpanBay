@@ -13,10 +13,9 @@ use crate::llm::probe::listing::ModelDrift;
 use crate::llm::store::provider_state::{clear_model_drift, set_model_drift, set_needs_resniff};
 use crate::llm::store::{
     MAX_SNIFF_EVIDENCE, ModelRef, ModelSource, Provider, SniffPersist, delete_provider,
-    get_provider, list_fallbacks, list_keys, list_legacy_names, list_models, list_providers,
-    provider_header_hints, resolve_provider_headers, resolved_custom_balance, save_key,
-    save_legacy_name, save_model, save_provider, set_custom_balance, set_key_management_token,
-    set_model_fallbacks, set_provider_sniff,
+    get_provider, list_fallbacks, list_keys, list_models, list_providers, provider_header_hints,
+    resolve_provider_headers, resolved_custom_balance, save_key, save_model, save_provider,
+    set_custom_balance, set_key_management_token, set_model_fallbacks, set_provider_sniff,
 };
 use crate::llm::wire::{AuthStyle, GatewayFamily, MaxTokensField, Protocol, ReasoningStyle};
 use spanbay_base::error::AppError;
@@ -532,11 +531,9 @@ fn deleting_a_provider_cascades_to_keys_models_and_targets() {
         model: "n".into(),
     };
     set_model_fallbacks(&c, &m, std::slice::from_ref(&other)).unwrap();
-    save_legacy_name(&c, "fast", &m).unwrap();
     delete_provider(&c, "p1").unwrap();
     assert!(list_keys(&c, None).unwrap().is_empty());
     assert!(list_models(&c, None).unwrap().is_empty());
     assert!(list_fallbacks(&c).unwrap().is_empty());
-    assert!(list_legacy_names(&c).unwrap().is_empty());
     assert!(save_key(&c, &key("k2", "p1"), Some("sk-test"), 1).is_err());
 }

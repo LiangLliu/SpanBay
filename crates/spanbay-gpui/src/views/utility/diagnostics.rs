@@ -25,11 +25,15 @@ use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, WindowExt as _, badge, btn_ghost,
     btn_secondary, card, choice_chip, empty_inline, h_row, icon_xs, palette, search_input,
-    section_heading, tab_bar_segmented, tab_item, to_hsla, tr, v_col,
+    section_heading, to_hsla, tr, v_col,
 };
+#[cfg(any(debug_assertions, feature = "test-support"))]
+use crate::ui::{tab_bar_segmented, tab_item};
 
+#[cfg(any(debug_assertions, feature = "test-support"))]
 use super::bench::{BenchTab, NativeBenchState};
 
+#[cfg(any(debug_assertions, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConsoleMode {
     #[default]
@@ -51,7 +55,9 @@ pub enum DiagnosticsHandoff {
 }
 
 pub struct DiagnosticsSheet {
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     pub bench: NativeBenchState,
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     pub console_mode: ConsoleMode,
     problem_filter: ProblemFilter,
     log_filter_input: Entity<InputState>,
@@ -64,6 +70,7 @@ pub struct DiagnosticsSheet {
 
 impl DiagnosticsSheet {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(any(debug_assertions, feature = "test-support"))]
         let bench = NativeBenchState::new(window, cx);
         let ph = tr(cx).utility().con_log_filter_ph();
         let log_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
@@ -73,7 +80,9 @@ impl DiagnosticsSheet {
             }
         });
         let mut sheet = Self {
+            #[cfg(any(debug_assertions, feature = "test-support"))]
             bench,
+            #[cfg(any(debug_assertions, feature = "test-support"))]
             console_mode: ConsoleMode::Diagnostics,
             problem_filter: ProblemFilter::All,
             log_filter_input,
@@ -481,12 +490,10 @@ impl DiagnosticsSheet {
 
 impl Render for DiagnosticsSheet {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let u = tr(cx).utility();
-        let show_dev_bench = cfg!(any(debug_assertions, feature = "test-support"));
-
-        let mut top = h_row().w_full().justify_between().gap(px(8.0));
-        if show_dev_bench {
-            top = top.child(
+        #[cfg(any(debug_assertions, feature = "test-support"))]
+        let (top, body, show_top) = {
+            let u = tr(cx).utility();
+            let mut top = h_row().w_full().justify_between().gap(px(8.0)).child(
                 tab_bar_segmented("util-con-tabs")
                     .selected_index(usize::from(self.console_mode == ConsoleMode::GpuBench))
                     .child(tab_item(u.con_tab_diagnostics()))
@@ -503,35 +510,48 @@ impl Render for DiagnosticsSheet {
                         cx.notify();
                     })),
             );
-        }
-        if let Some((tone, msg)) = &self.status_note {
-            top = top.child(badge(SharedString::from(msg.clone()), *tone, cx));
-        }
+            if let Some((tone, msg)) = &self.status_note {
+                top = top.child(badge(SharedString::from(msg.clone()), *tone, cx));
+            }
+            let body: AnyElement = if self.console_mode == ConsoleMode::GpuBench {
+                self.bench
+                    .render(
+                        cx,
+                        |this, tab: BenchTab, cx| {
+                            this.bench.tab = tab;
+                            cx.notify();
+                        },
+                        |this, cx| {
+                            this.bench.append_stream_burst();
+                            cx.notify();
+                        },
+                        |this, window, cx| {
+                            this.bench.load_10mib_json(window, cx);
+                            cx.notify();
+                        },
+                    )
+                    .into_any_element()
+            } else {
+                self.render_diagnostics_body(cx)
+            };
+            (top, body, true)
+        };
 
-        let body: AnyElement = if show_dev_bench && self.console_mode == ConsoleMode::GpuBench {
-            self.bench
-                .render(
-                    cx,
-                    |this, tab: BenchTab, cx| {
-                        this.bench.tab = tab;
-                        cx.notify();
-                    },
-                    |this, cx| {
-                        this.bench.append_stream_burst();
-                        cx.notify();
-                    },
-                    |this, window, cx| {
-                        this.bench.load_10mib_json(window, cx);
-                        cx.notify();
-                    },
-                )
-                .into_any_element()
-        } else {
-            self.render_diagnostics_body(cx)
+        #[cfg(not(any(debug_assertions, feature = "test-support")))]
+        let (top, body, show_top) = {
+            let mut top = h_row().w_full().justify_between().gap(px(8.0));
+            if let Some((tone, msg)) = &self.status_note {
+                top = top.child(badge(SharedString::from(msg.clone()), *tone, cx));
+            }
+            (
+                top,
+                self.render_diagnostics_body(cx),
+                self.status_note.is_some(),
+            )
         };
 
         let mut col = v_col().size_full().gap(px(12.0));
-        if show_dev_bench || self.status_note.is_some() {
+        if show_top {
             col = col.child(top);
         }
         col.child(div().flex_1().min_h_0().w_full().child(body))

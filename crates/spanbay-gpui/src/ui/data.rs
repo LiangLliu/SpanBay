@@ -179,3 +179,80 @@ pub fn kpi_card(
     }
     card(cx).flex_1().min_w_0().p(px(14.0)).child(inner)
 }
+
+/// Maps ISO 4217 / common currency codes (case-insensitive, trimmed) to their display symbol.
+#[must_use]
+pub fn currency_symbol(code: &str) -> &'static str {
+    match code.trim().to_ascii_uppercase().as_str() {
+        "CNY" | "RMB" | "JPY" => "¥",
+        "EUR" => "€",
+        "GBP" => "£",
+        "HKD" => "HK$",
+        _ => "$",
+    }
+}
+
+/// Human-readable byte size helper (`B`, `KB`, `MB`).
+#[must_use]
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+/// Formats token counts compactly (`128K`, `1M`, `16.4K`).
+#[must_use]
+pub fn format_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        let m = n as f64 / 1_000_000.0;
+        if (m - m.round()).abs() < 0.05 {
+            format!("{}M", m.round() as u64)
+        } else {
+            format!("{m:.1}M")
+        }
+    } else if n >= 1_000 {
+        let k = n as f64 / 1_000.0;
+        if (k - k.round()).abs() < 0.05 {
+            format!("{}K", k.round() as u64)
+        } else {
+            format!("{k:.1}K")
+        }
+    } else {
+        n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{currency_symbol, format_bytes, format_tokens};
+
+    #[test]
+    fn currency_symbol_is_case_insensitive_and_consistent() {
+        assert_eq!(currency_symbol("CNY"), "¥");
+        assert_eq!(currency_symbol("rmb"), "¥");
+        assert_eq!(currency_symbol(" jpy "), "¥");
+        assert_eq!(currency_symbol("eur"), "€");
+        assert_eq!(currency_symbol("GBP"), "£");
+        assert_eq!(currency_symbol("HKD"), "HK$");
+        assert_eq!(currency_symbol("hkd"), "HK$");
+        assert_eq!(currency_symbol("usd"), "$");
+        assert_eq!(currency_symbol("USD"), "$");
+        assert_eq!(currency_symbol("UNKNOWN"), "$");
+    }
+
+    #[test]
+    fn format_bytes_and_tokens_cover_unit_boundaries() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(2 * 1024 * 1024), "2.00 MB");
+        assert_eq!(format_tokens(999), "999");
+        assert_eq!(format_tokens(128_000), "128K");
+        assert_eq!(format_tokens(16_400), "16.4K");
+        assert_eq!(format_tokens(1_000_000), "1M");
+        assert_eq!(format_tokens(1_250_000), "1.2M");
+    }
+}

@@ -219,10 +219,6 @@ impl ChatView {
         );
         self._tasks.push(task);
     }
-    pub fn open_change_diff(&mut self, change_id: String, path: String, cx: &mut Context<Self>) {
-        self.review_selected_change_id = Some(change_id);
-        self.open_review(Some(path), cx);
-    }
 
     pub fn keep_changes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let sid = self.thread.session_id.clone();

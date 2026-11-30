@@ -1,29 +1,12 @@
-//! Tests for the misc logic use-cases: runner data (pinned by a shared fixture), history
-//! paging, save destinations, the snippet catalog and the validation lists.
+//! Tests for the misc logic use-cases: history paging and validation lists.
 
 use super::*;
-use crate::app::{
-    AppState, EnvironmentVariableInput, SaveCollectionInput, SaveEnvironmentInput, SaveFolderInput,
-    collection_save_impl, environment_save_impl, flow_save_impl, folder_save_impl,
-    mock_server_save_impl, workspace_create_impl,
-};
+use crate::app::{AppState, flow_save_impl, mock_server_save_impl, workspace_create_impl};
 use crate::workspace::{
     ExecutionHistoryEntry, ExecutionHistoryResultKind, MockResponse, MockResponseMode, MockRoute,
     MockRouteType, MockRulesOperator, MockServer, Request, WorkspaceId,
 };
 use serde_json::{Value, json};
-
-const RUNNER_CASES: &str = include_str!("../../../../../fixtures/runner-data-cases.json");
-const SNIPPET_CATALOG: &str = include_str!("../../../../../fixtures/script-snippet-catalog.json");
-
-fn variable(key: &str, value: Option<&str>) -> EnvironmentVariableInput {
-    EnvironmentVariableInput {
-        key: key.to_owned(),
-        value: value.map(str::to_owned),
-        ..Default::default()
-    }
-}
-
 fn mock_server(workspace_id: &str, port: u16) -> MockServer {
     MockServer {
         id: "mock_1".into(),
@@ -78,79 +61,6 @@ fn state_with_workspace() -> AppState {
     let state = AppState::open_in_memory().expect("state opens");
     workspace_create_impl(&state, "ws_1".into(), "Workspace".into()).expect("workspace");
     state
-}
-
-#[test]
-fn runner_data_matches_the_fixture_generated_from_the_former_typescript() {
-    let fixture: Value = serde_json::from_str(RUNNER_CASES).expect("fixture parses");
-    assert_eq!(
-        fixture["limits"]["max_iterations"],
-        Value::from(RUNNER_MAX_ITERATIONS)
-    );
-    assert_eq!(
-        fixture["limits"]["max_delay_ms"],
-        Value::from(RUNNER_MAX_DELAY_MS)
-    );
-    let cases = fixture["cases"].as_array().expect("cases array");
-    assert!(cases.len() > 50);
-    for case in cases {
-        let name = case["name"].as_str().expect("name");
-        let text = case["text"].as_str().expect("text");
-        let result = runner_parse_data(text, RunnerDataKind::Auto);
-        match (&case["rows"], result) {
-            (Value::Null, Err(AppError::Validation { message, .. })) => {
-                if let Some(prefix) = case["error_prefix"].as_str() {
-                    assert!(message.starts_with(prefix), "{name}: {message}");
-                } else {
-                    assert_eq!(Some(message.as_str()), case["error"].as_str(), "{name}");
-                }
-            }
-            (Value::Null, other) => panic!("{name}: expected a validation error, got {other:?}"),
-            (rows, Ok(data)) => {
-                assert_eq!(
-                    &serde_json::to_value(&data.rows).expect("rows"),
-                    rows,
-                    "{name}"
-                );
-                assert_eq!(
-                    serde_json::to_value(&data.columns).expect("columns"),
-                    case["columns"],
-                    "{name}"
-                );
-                assert!(data.warnings.is_empty(), "{name}");
-            }
-            (_, Err(error)) => panic!("{name}: unexpected error {error}"),
-        }
-    }
-}
-
-#[test]
-fn runner_data_kind_forces_the_parser_and_warns_about_surplus_rows() {
-    let json_as_csv = runner_parse_data("{a}\n1", RunnerDataKind::Csv).expect("csv header");
-    assert_eq!(json_as_csv.columns, ["{a}"]);
-    let csv_as_json = runner_parse_data("a,b\n1,2", RunnerDataKind::Json).unwrap_err();
-    assert!(csv_as_json.message().starts_with("Invalid JSON: "));
-    assert!(
-        runner_parse_data("  ", RunnerDataKind::Json)
-            .expect("blank is no data")
-            .rows
-            .is_empty()
-    );
-
-    let mut csv = String::from("id\n");
-    for index in 0..=RUNNER_MAX_ITERATIONS {
-        csv.push_str(&format!("{index}\n"));
-    }
-    let data = runner_parse_data(&csv, RunnerDataKind::Auto).expect("parses");
-    assert_eq!(data.rows.len(), RUNNER_MAX_ITERATIONS as usize + 1);
-    assert_eq!(data.warnings.len(), 1);
-    assert_eq!(
-        runner_limits(),
-        RunnerLimits {
-            max_iterations: 1000,
-            max_delay_ms: 60_000
-        }
-    );
 }
 
 #[test]
@@ -271,146 +181,6 @@ fn history_page_reports_has_more_in_server_order_and_searches() {
     .expect("clear filtered");
     assert_eq!(cleared, 1);
     assert_eq!(page(HistoryFilter::default(), None, None).entries.len(), 4);
-}
-
-#[test]
-fn save_destinations_order_collections_and_nested_folders() {
-    let state = state_with_workspace();
-    let collection = |id: &str, name: &str, position: i64| SaveCollectionInput {
-        id: id.into(),
-        workspace_id: "ws_1".into(),
-        name: name.into(),
-        position,
-        ..Default::default()
-    };
-    let folder = |id: &str, collection: &str, parent: Option<&str>, name: &str, position: i64| {
-        SaveFolderInput {
-            id: id.into(),
-            collection_id: collection.into(),
-            parent_folder_id: parent.map(str::to_owned),
-            name: name.into(),
-            position,
-            ..Default::default()
-        }
-    };
-    collection_save_impl(&state, collection("c_late", "Alpha", 2)).expect("collection");
-    collection_save_impl(&state, collection("c_b", "bravo", 1)).expect("collection");
-    collection_save_impl(&state, collection("c_a", "Apple", 1)).expect("collection");
-    folder_save_impl(&state, folder("f_z", "c_a", None, "Zeta", 0)).expect("folder");
-    folder_save_impl(&state, folder("f_b", "c_a", None, "beta", 0)).expect("folder");
-    folder_save_impl(&state, folder("f_a", "c_a", None, "Alpha", 0)).expect("folder");
-    folder_save_impl(&state, folder("f_deep", "c_a", Some("f_b"), "Deep", 0)).expect("folder");
-    folder_save_impl(&state, folder("f_first", "c_a", None, "Zzz", -1)).expect("folder");
-    folder_save_impl(&state, folder("f_other", "c_b", None, "Other", 0)).expect("folder");
-
-    let rows = request_save_destinations(&state, "ws_1".into()).expect("rows");
-    let summary: Vec<_> = rows
-        .iter()
-        .map(|row| (row.key.as_str(), row.depth))
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            ("collection:c_a", 0),
-            ("folder:f_first", 1),
-            ("folder:f_a", 1),
-            ("folder:f_b", 1),
-            ("folder:f_deep", 2),
-            ("folder:f_z", 1),
-            ("collection:c_b", 0),
-            ("folder:f_other", 1),
-            ("collection:c_late", 0),
-        ]
-    );
-    assert_eq!(rows[4].collection_id, "c_a");
-    assert_eq!(rows[4].folder_id.as_deref(), Some("f_deep"));
-    assert_eq!(rows[0].kind, SaveDestinationKind::Collection);
-    assert_eq!(rows[0].folder_id, None);
-    assert!(
-        request_save_destinations(&state, "ws_missing".into())
-            .expect("unknown workspace")
-            .is_empty()
-    );
-}
-
-#[test]
-fn snippet_catalog_matches_the_former_script_tab_templates() {
-    let catalog = script_snippet_catalog();
-    assert_eq!(
-        serde_json::to_value(&catalog).expect("catalog serializes"),
-        serde_json::from_str::<Value>(SNIPPET_CATALOG).expect("fixture parses")
-    );
-    assert_eq!(catalog.len(), 8);
-    let mut ids: Vec<_> = catalog.iter().map(|snippet| snippet.id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    assert_eq!(ids.len(), 8);
-    assert_eq!(
-        catalog
-            .iter()
-            .filter(|snippet| snippet.phase == ScriptPhase::Pre)
-            .count(),
-        4
-    );
-    assert!(catalog.iter().all(|snippet| snippet.code.ends_with('\n')));
-}
-
-#[test]
-fn collection_and_environment_issues_list_everything_the_save_rejects() {
-    let rows = [
-        variable("ok", Some("1")),
-        variable("  ", Some("x")),
-        variable("late", None),
-    ];
-    let issues = validate_collection("  ", &rows);
-    let fields: Vec<_> = issues.iter().map(|i| i.field.as_str()).collect();
-    assert_eq!(fields, ["name", "variables[1]", "variables[2]"]);
-    assert_eq!(issues[0].message, "collection name cannot be blank");
-
-    // The save use-cases return the first issue's text.
-    let state = state_with_workspace();
-    let save = collection_save_impl(
-        &state,
-        SaveCollectionInput {
-            id: "c_1".into(),
-            workspace_id: "ws_1".into(),
-            variables: rows.to_vec(),
-            ..Default::default()
-        },
-    )
-    .unwrap_err();
-    assert_eq!(save.message(), issues[0].message);
-    let only_rows = validate_collection("Name", &rows);
-    assert_eq!(only_rows, validate_globals(&rows));
-    let row_save = collection_save_impl(
-        &state,
-        SaveCollectionInput {
-            id: "c_2".into(),
-            workspace_id: "ws_1".into(),
-            name: "Name".into(),
-            variables: rows.to_vec(),
-            ..Default::default()
-        },
-    )
-    .unwrap_err();
-    assert_eq!(row_save.message(), only_rows[0].message);
-
-    let env_issues = validate_environment("", &rows);
-    assert_eq!(env_issues[0].message, "environment name cannot be blank");
-    let env_save = environment_save_impl(
-        &state,
-        SaveEnvironmentInput {
-            id: "e_1".into(),
-            workspace_id: "ws_1".into(),
-            variables: rows.to_vec(),
-            ..Default::default()
-        },
-    )
-    .unwrap_err();
-    assert_eq!(env_save.message(), env_issues[0].message);
-
-    assert!(validate_collection("Fine", &[variable("k", Some("v"))]).is_empty());
-    assert!(validate_environment("Fine", &[]).is_empty());
 }
 
 #[test]
@@ -625,41 +395,6 @@ fn flow_issues_cover_every_rule_and_match_the_save_error() {
     );
     let error = flow_save_impl(&state, flow).unwrap_err();
     assert_eq!(error.message(), "flow name cannot be blank");
-}
-
-#[test]
-fn folder_and_globals_validation_match_their_saves() {
-    use crate::app::{EnvironmentVariableInput, GlobalsSaveInput, SaveFolderInput};
-    let state = crate::app::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_v".into(), "V".into()).unwrap();
-    assert!(validate_folder("Ok").is_empty());
-    let issues = validate_folder("   ");
-    let save = crate::app::folder_save_impl(
-        &state,
-        SaveFolderInput {
-            id: "fold_v".into(),
-            collection_id: "col_v".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap_err();
-    assert_eq!(issues[0].message, save.message());
-
-    let row = EnvironmentVariableInput {
-        value: Some("v".into()),
-        ..Default::default()
-    };
-    let issues = validate_globals(std::slice::from_ref(&row));
-    let save = crate::app::globals_save_impl(
-        &state,
-        GlobalsSaveInput {
-            workspace_id: "ws_v".into(),
-            variables: vec![row],
-            base_revision: None,
-        },
-    )
-    .unwrap_err();
-    assert_eq!(issues[0].message, save.message());
 }
 
 /// `fixtures/demo-conformance/mock-validation.json`: the issue fields, also asserted against the

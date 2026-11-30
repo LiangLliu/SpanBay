@@ -203,19 +203,6 @@ pub struct SaveFolderInput {
     pub position: i64,
 }
 
-/// Input of `folder_move`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MoveFolderInput {
-    /// Workspace that owns the folder and the destination.
-    pub workspace_id: String,
-    /// Folder being moved.
-    pub folder_id: String,
-    /// Destination collection.
-    pub target_collection_id: String,
-    /// Destination parent folder inside that collection.
-    pub target_parent_folder_id: Option<String>,
-}
-
 /// Input of `request_move`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveRequestInput {
@@ -303,7 +290,8 @@ pub struct SaveRequestInput {
     pub examples: Option<Vec<RequestExample>>,
 }
 
-/// Input of `request_execute`.
+/// Input of `request_execute` (test helper).
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecuteRequestInput {
     /// Workspace that owns the request and environment.

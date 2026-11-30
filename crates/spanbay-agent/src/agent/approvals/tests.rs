@@ -110,7 +110,6 @@ fn answer(decision: ApprovalDecision) -> ApprovalAnswer {
         scope: ApprovalScope::Once,
         message: None,
         edited_arguments: None,
-        allow_network_once: false,
     }
 }
 

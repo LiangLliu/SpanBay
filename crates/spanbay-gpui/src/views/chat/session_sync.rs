@@ -278,6 +278,8 @@ impl ChatView {
         self.session = None;
         self.latest_session_run_id = None;
         self.plan_mode = false;
+        self.plan_mode_seq = self.plan_mode_seq.wrapping_add(1);
+        self.session_patch_seq = self.session_patch_seq.wrapping_add(1);
         self.plan_revising = false;
         self.pending_placeholder_reset = true;
         self.last_approval_notice = None;
@@ -450,6 +452,10 @@ impl ChatView {
         let invalidates_context = patch.target.is_some() || patch.instructions.is_some();
         let show_saved_instructions = patch.instructions.is_some();
         let sid_check = sid.clone();
+        let patch_seq = (sid == self.thread.session_id).then(|| {
+            self.session_patch_seq = self.session_patch_seq.wrapping_add(1);
+            self.session_patch_seq
+        });
         let task = spawn_blocking_into(
             cx,
             move |state| {
@@ -465,7 +471,9 @@ impl ChatView {
             move |this, res, cx| {
                 match res {
                     Ok((updated, ws_info)) => {
-                        if this.thread.session_id == sid_check {
+                        if this.thread.session_id == sid_check
+                            && patch_seq.is_none_or(|seq| this.session_patch_seq == seq)
+                        {
                             this.thread.title = updated.title.clone();
                             this.session = Some(updated);
                             this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);

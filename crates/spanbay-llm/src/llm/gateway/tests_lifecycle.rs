@@ -39,7 +39,6 @@ fn serving(upstream: &Fake, limits: impl FnOnce(&mut super::Limits)) -> Harness 
         &["ka"],
         &["ma"],
     );
-    h.add_alias("fast", &[("a", None, "ma")]);
     h
 }
 
@@ -91,7 +90,7 @@ async fn stop_drains_running_streams_and_stop_now_aborts_immediately() {
                 .post(url)
                 .header("authorization", auth)
                 .header("content-type", "application/json")
-                .body(serde_json::to_vec(&chat("fast", true)).unwrap())
+                .body(serde_json::to_vec(&chat("a/ma", true)).unwrap())
                 .send()
                 .await
                 .unwrap();
@@ -134,7 +133,7 @@ async fn stop_drains_running_streams_and_stop_now_aborts_immediately() {
             .post(url)
             .header("authorization", auth)
             .header("content-type", "application/json")
-            .body(serde_json::to_vec(&chat("fast", false)).unwrap())
+            .body(serde_json::to_vec(&chat("a/ma", false)).unwrap())
             .send()
             .await
             .is_err()

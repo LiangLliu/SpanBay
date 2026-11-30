@@ -8,7 +8,9 @@ use spanbay_desktop::core::app::{
     agent_change_undo_impl, agent_changes_list_impl,
 };
 
-use crate::bridge::{runtime, spawn_blocking_into};
+#[cfg(any(test, feature = "test-support"))]
+use crate::bridge::runtime;
+use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::ChatView;
@@ -143,10 +145,6 @@ impl ChatView {
         self.set_density(mode, cx);
     }
 
-    pub fn cycle_view_mode(&mut self, cx: &mut Context<Self>) {
-        self.cycle_density(cx);
-    }
-
     /// Opens the right-hand Review Panel (optionally focused on `file`), auto-collapsing the
     /// session sidebar so the chat thread and diff panel both have generous width.
     pub fn open_review(&mut self, file: Option<String>, cx: &mut Context<Self>) {
@@ -186,6 +184,7 @@ impl ChatView {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_review_panel_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let clamped = width.clamp(340.0, 760.0);
         self.review_panel_width = clamped;
@@ -557,12 +556,6 @@ impl ChatView {
         }
         self.active_environment_id = env_id;
         cx.notify();
-    }
-
-    pub fn has_any_active_board_run(&self) -> bool {
-        self.board.as_ref().is_some_and(|b| {
-            !b.running.is_empty() || b.needs_you.iter().any(|r| r.run.status.is_active())
-        })
     }
 
     #[must_use]

@@ -9,7 +9,7 @@
 //! the stored-rule re-check read. [`stdin_targets_reason`] is the forced Ask for a recursive delete
 //! or permission change whose targets `xargs` reads from standard input. It is a guard against
 //! common destructive mistakes, not a wall: it cannot see `eval "$(… | base64 -d)"`, `python -c`,
-//! an alias or a script already in the Folder. The OS sandbox is the boundary.
+//! an alias or a script already in the Folder.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -18,6 +18,7 @@ pub use spanbay_model::agent::permissions::{OperatorHit, RiskLevel};
 use serde::{Deserialize, Serialize};
 
 use super::command::{self, Analysis, Sep};
+#[cfg(test)]
 use spanbay_base::error::AppError;
 
 /// Most extra safety patterns a user may add.
@@ -105,6 +106,7 @@ pub struct BlockedBy {
 ///
 /// # Errors
 /// [`AppError::Validation`] naming the problem.
+#[cfg(test)]
 pub fn validate_extra_rules(extra: &[String]) -> Result<(), AppError> {
     if extra.len() > MAX_EXTRA_RULES {
         return Err(AppError::validation(format!(
@@ -461,7 +463,7 @@ fn pinned_argv(argv: &[String], ctx: &SafetyContext<'_>) -> Option<&'static str>
         name if name.starts_with("mkfs") => return Some("disk"),
         "shutdown" | "reboot" | "halt" => return Some("power"),
         // Only the read-only subcommands pass: every other one (`load`, `submit`, `setenv`,
-        // `asuser`, `kickstart`, …) changes what launchd runs, inside or outside the sandbox.
+        // `asuser`, `kickstart`, …) changes what launchd runs.
         "launchctl" => {
             let first = args.iter().find(|arg| !arg.starts_with('-'));
             if !first.is_some_and(|sub| {

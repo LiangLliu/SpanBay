@@ -178,7 +178,6 @@ fn bench_input(
             concurrency: None,
             retry_of: None,
             remaining_of: None,
-            alias: None,
             confirmed_cost: confirmed,
         },
         (provider.name.clone(), provider.id.clone()),

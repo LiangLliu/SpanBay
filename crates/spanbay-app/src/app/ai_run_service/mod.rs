@@ -9,7 +9,6 @@
 
 mod compare;
 mod compare_frames;
-mod detect;
 mod history;
 mod prepare;
 mod run;
@@ -22,10 +21,9 @@ use crate::app::dto::SaveRequestInput;
 use crate::workspace::ai_request::CompareModel;
 
 pub use compare::{
-    AiCompareEstimateDto, AiCompareEvent, AiCompareExportFormat, AiCompareResultDto, AiCompareRow,
-    ai_compare_estimate_impl, ai_compare_export_impl, ai_compare_run_impl,
+    AiCompareEstimateDto, AiCompareEvent, AiCompareResultDto, AiCompareRow,
+    ai_compare_estimate_impl, ai_compare_run_impl,
 };
-pub use detect::{AiDetectInput, ai_detect_impl};
 pub(crate) use run::run_in_pipeline;
 pub use run::{ai_request_cancel_impl, ai_request_run_impl};
 

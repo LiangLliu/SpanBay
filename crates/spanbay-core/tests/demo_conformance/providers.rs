@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use spanbay_core::app::{
-    AppState, SaveProviderKeyInput, llm_key_list_impl, llm_key_save_impl,
+    AppState, SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl,
     llm_model_fallbacks_set_impl, llm_model_save_impl, llm_models_set_enabled_impl,
     llm_models_undo_impl, llm_provider_save_impl, llm_provider_status_list_impl,
 };
@@ -66,7 +66,7 @@ fn status_denominator() {
     let id = provider(state, "relay.acme.dev");
     let mut key = key_input(&id, "relay-key");
     key.secret = Some("sk-relay".into());
-    llm_key_save_impl(state, key).unwrap();
+    llm_key_save_guarded_impl(state, key, None).unwrap();
     let (stored, disabled, failed) = (38, 4, ["m-failed-0", "m-failed-1"]);
     for n in 0..stored - failed.len() {
         model(state, &id, &format!("m-{n:02}"), n >= disabled);
@@ -271,7 +271,7 @@ fn key_save() {
         input.secret = Some("sk-new".into());
         input.notes = fields["notes"].as_str().map(str::to_owned);
         input.group_name = fields["group_name"].as_str().map(str::to_owned);
-        let result = llm_key_save_impl(state, input);
+        let result = llm_key_save_guarded_impl(state, input, None);
         cases.push(json!({ "name": name, "input": fields, "expected": outcome(result, |k| json!({ "name": k.name, "group_name": k.group_name.filter(|g| !g.is_empty()) })) }));
     }
     for (status, secret) in [
@@ -282,7 +282,7 @@ fn key_save() {
         let key_id = format!("cool-{status}-{}", secret.is_some());
         let mut input = key_input(&id, &key_id);
         input.secret = Some("sk-first".into());
-        llm_key_save_impl(state, input.clone()).unwrap();
+        llm_key_save_guarded_impl(state, input.clone(), None).unwrap();
         // A plain 429 rests the key for one model only; the quota body makes it rest the
         // whole key, which is the cooldown a new secret clears.
         let observation = FailureObservation {
@@ -299,7 +299,7 @@ fn key_save() {
             true,
         );
         input.secret = secret.map(str::to_owned);
-        llm_key_save_impl(state, input).unwrap();
+        llm_key_save_guarded_impl(state, input, None).unwrap();
         let listed = llm_key_list_impl(state, Some(&id)).unwrap();
         let cooling = listed
             .iter()

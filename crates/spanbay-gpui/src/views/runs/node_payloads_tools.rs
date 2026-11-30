@@ -31,7 +31,7 @@ pub(super) fn render_tool_payload(
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
 
-    // Audit badges: exit code, risk, permission decision, sandbox tier.
+    // Audit badges: exit code, risk, permission decision.
     let mut audit_row = h_row().w_full().gap(px(4.0)).flex_wrap();
     let mut has_audit = false;
     if let Some(code) = step.exit_code {
@@ -59,10 +59,6 @@ pub(super) fn render_tool_payload(
             _ => dec.clone(),
         };
         audit_row = audit_row.child(badge(lbl, Tone::Neutral, cx));
-    }
-    if let Some(sb) = &step.sandbox {
-        has_audit = true;
-        audit_row = audit_row.child(badge(sb.clone(), Tone::Accent, cx));
     }
     if has_audit {
         col = col.child(

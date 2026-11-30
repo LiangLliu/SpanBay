@@ -34,7 +34,7 @@ pub use composer_triggers_at::{
     UserMessageMention, bare_synthetic_sentinel_ranges, find_unoccupied_bounded,
     format_composer_copy_text, parse_context_block, plan_synthetic_chip_folds, rank_at_groups,
     reconstruct_queued_turn_draft, short_ref_id, split_agent_message_display,
-    split_user_message_parts, strip_synthetic_chip_ranges, user_authored_text,
+    split_user_message_parts, strip_synthetic_chip_ranges,
 };
 pub use composer_triggers_data::{
     CachedSpanBayObjects, SpanBayObjectItem, load_spanbay_objects_snapshot,
@@ -49,22 +49,22 @@ pub use palette::{
     PaletteAction, PaletteCategory, PaletteDynamicItems, PaletteEngine, PaletteItem,
 };
 pub use process_graph::{
-    AlignmentGuide, CrossAlignment, DataFlowVisibility, GuideOrientation, InteractionCapabilities,
-    LayoutDirection, LayoutPolicy, PositionedLaneBand, PositionedPort, PositionedProcessNode,
-    PositionedStageTrack, ProcessEdgeKind, ProcessEdgeLayer, ProcessEdgeSpec, ProcessEdgeTone,
-    ProcessGraphGeometry, ProcessGraphInput, ProcessLaneSpec, ProcessNodeArchetype,
-    ProcessNodeSpec, ProcessNodeStatus, ProcessPortDirection, ProcessPortSpec, ProcessTimingPhase,
-    ProcessTimingSpan, RoutedProcessEdge, hit_test_lane, layout_process_graph, snap_drag_position,
+    AlignmentGuide, CrossAlignment, DataFlowVisibility, GuideOrientation, LayoutDirection,
+    LayoutPolicy, PositionedLaneBand, PositionedPort, PositionedProcessNode, PositionedStageTrack,
+    ProcessEdgeKind, ProcessEdgeLayer, ProcessEdgeSpec, ProcessEdgeTone, ProcessGraphGeometry,
+    ProcessGraphInput, ProcessLaneSpec, ProcessNodeSpec, ProcessNodeStatus, ProcessPortDirection,
+    ProcessPortSpec, ProcessTimingPhase, RoutedProcessEdge, hit_test_lane, layout_process_graph,
+    snap_drag_position,
 };
 pub use run_graph::{
     ExecutionGraphLayout, FallbackGraphSelection, GRAPH_GROUP_TAB_H, GRAPH_MAX_INLINE_MEMBERS,
     GRAPH_MEMBER_ROW_H, GRAPH_NODE_W, GRAPH_OVERFLOW_ROW_H, GraphBuildLabels, GraphEdge,
     GraphEdgeTone, GraphNode, GraphNodeKind, GraphNodeMember, GraphNodePayload, GraphNodeStatus,
     GraphStageHeader, PositionedNode, RunViewMode, SelectedGraphTarget, aggregate_statuses,
-    build_graph_from_topology, build_graph_from_topology_with_policy, build_plan_preview_graph,
-    has_structured_task_graph, is_blocked_decider, is_graph_available, layout_dag_nodes,
-    layout_dag_nodes_with_policy, map_audit_tool_state, map_run_status, map_todo_status,
-    map_tool_call_status, map_tool_status, select_default_view_mode, synthesize_fallback_node,
+    build_graph_from_topology_with_policy, build_plan_preview_graph, has_structured_task_graph,
+    is_blocked_decider, is_graph_available, layout_dag_nodes_with_policy, map_audit_tool_state,
+    map_run_status, map_todo_status, map_tool_call_status, map_tool_status,
+    select_default_view_mode, synthesize_fallback_node,
 };
 pub use shell::{
     EnvironmentResourceTarget, NavGroup, NavModule, SettingsGroup, SettingsSection, ShellState,

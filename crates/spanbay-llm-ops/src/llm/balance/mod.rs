@@ -30,7 +30,6 @@ mod tests;
 mod voapi;
 
 pub use adapter_id::AdapterId;
-pub use custom::{CustomQueryTest, test_custom_query};
 pub use error::BalanceError;
 pub(crate) use spanbay_llm_domain::llm::balance_state::{
     BalanceAlt, BalanceReport, BalanceScope, BalanceUnit, BalanceWindow,

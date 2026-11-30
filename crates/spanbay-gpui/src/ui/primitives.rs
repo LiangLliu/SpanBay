@@ -68,7 +68,7 @@ pub fn app_title_bar(cx: &App) -> TitleBar {
 /// pressing `Escape` during an active OS IME composition unmarks the preedit text and stops
 /// propagation instead of leaking `input::Escape` / `CloseOverlay` to outer modals or sheets.
 #[must_use]
-pub fn ime_escape_guarded<S, E>(state: &Entity<S>, child: E) -> Div
+pub(super) fn ime_escape_guarded<S, E>(state: &Entity<S>, child: E) -> Div
 where
     S: EntityInputHandler + 'static,
     E: IntoElement,
@@ -260,15 +260,6 @@ pub fn card(cx: &App) -> Div {
         .rounded(px(8.0))
 }
 
-/// Subtle pane container (`--pane`) for sidebars and secondary columns.
-#[must_use]
-pub fn pane_box(cx: &App) -> Div {
-    let p = palette(cx);
-    div()
-        .bg(to_hsla(p.pane))
-        .border_color(to_hsla(p.line.composite_over(p.pane)))
-}
-
 /// Quiet structural group / section heading label (11px medium faint) clearly subordinate to
 /// interactive 13px nav/list items beneath it across all 16 OKLCH palettes.
 #[must_use]
@@ -354,18 +345,6 @@ pub fn kbd_chip(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Live status dot (e.g., green gateway active / neutral stopped).
-#[must_use]
-pub fn status_dot(active: bool, cx: &App) -> Div {
-    let p = palette(cx);
-    let color = if active {
-        to_hsla(p.live)
-    } else {
-        to_hsla(p.faint)
-    };
-    div().size(px(8.0)).rounded(px(999.0)).bg(color)
-}
-
 /// Settings / form field row with label, optional description, and right-aligned control.
 #[must_use]
 pub fn field_row(
@@ -393,17 +372,6 @@ pub fn field_row(
         .border_color(to_hsla(p.line.composite_over(p.surface)))
         .child(left)
         .child(div().flex_shrink_0().child(control))
-}
-
-/// Centered empty state with icon, title, and centered muted helper copy.
-#[must_use]
-pub fn empty_state(
-    glyph: UiIcon,
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
-    super::feedback::empty_state(glyph, title, subtitle, cx)
 }
 
 /// Interactive selectable list/sidebar row with SpanBay's signature 3px inset vertical

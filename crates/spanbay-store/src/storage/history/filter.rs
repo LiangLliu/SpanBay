@@ -5,7 +5,6 @@ use rusqlite::types::Value;
 use spanbay_model::history_filter::{HistoryFilter, executed_at_bound};
 
 use crate::sqlite::{escape_like, to_i64};
-use crate::storage::requests::http_method_to_storage;
 
 /// A failed row: a transport failure, an HTTP error or a failed check. The "failed" filter and
 /// the run totals share it.
@@ -161,7 +160,7 @@ pub(super) fn filter_clause(workspace_id: &str, filter: &HistoryFilter) -> Claus
         filter
             .methods
             .iter()
-            .map(|method| Value::Text(http_method_to_storage(*method).to_owned())),
+            .map(|method| Value::Text(method.as_str().to_owned())),
     );
     if let Some(request_id) = &filter.request_id {
         clause.push_eq("request_id", Value::Text(request_id.clone()));

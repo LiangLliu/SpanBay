@@ -9,10 +9,10 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::model::{
-    AgentExportFormat, AgentExportPreview, AgentMessage, AgentMessageMeta, AgentPathWindow,
-    AgentRole, AgentRunSummary, AgentSession, AgentSessionDetail, AgentSessionFilter,
-    AgentSessionInput, AgentSessionPage, AgentSessionPatch, AgentThreadHit, AgentTodoItem,
-    AgentTodoStatus, LiveRunSnapshot, MessageDeletion, ReasoningEffort, SessionSearchHit,
+    AgentExportFormat, AgentMessage, AgentMessageMeta, AgentPathWindow, AgentRole, AgentRunSummary,
+    AgentSession, AgentSessionDetail, AgentSessionFilter, AgentSessionInput, AgentSessionPage,
+    AgentSessionPatch, AgentTodoItem, AgentTodoStatus, LiveRunSnapshot, MessageDeletion,
+    ReasoningEffort, SessionSearchHit,
 };
 use crate::error::AppError;
 use crate::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart, HubUsage};
@@ -631,21 +631,6 @@ pub fn agent_session_search_impl(
         .map_err(command_error)
 }
 
-/// Finds `query` in the active path of one chat, in path order, at most 500 hits (the in-chat
-/// find): each hit carries its message, turn index and whether it is inside a tool
-/// result, so an unloaded turn opens with `agent_session_get` around that message.
-pub fn agent_session_find_impl(
-    state: &AppState,
-    session_id: &str,
-    query: &str,
-) -> Result<Vec<AgentThreadHit>, AppError> {
-    let store = state.store();
-    live_session(&store, session_id)?;
-    store
-        .find_in_session(session_id, query)
-        .map_err(command_error)
-}
-
 /// Dismisses the one-time inline note of a chat; returns whether it had one.
 pub fn agent_session_dismiss_notice_impl(
     state: &AppState,
@@ -1012,15 +997,6 @@ struct SessionExport<'a> {
     runs: &'a [AgentRunSummary],
 }
 
-/// [`agent_session_export_redacted_impl`] with the default: secrets redacted.
-pub fn agent_session_export_impl(
-    state: &AppState,
-    session_id: &str,
-    format: AgentExportFormat,
-) -> Result<String, AppError> {
-    agent_session_export_redacted_impl(state, session_id, format, None)
-}
-
 /// The export with known secret values, credential fields and token shapes replaced,
 /// and how many it replaced. The secret store is read after the store lock is released.
 fn redacted_export(
@@ -1047,17 +1023,6 @@ pub fn agent_session_export_redacted_impl(
         return raw_export(state, session_id, format);
     }
     redacted_export(state, session_id, format).map(|(text, _)| text)
-}
-
-/// How many values a redacted export of the session would replace; the export applies the same
-/// pass, so the two numbers agree.
-pub fn agent_session_export_preview_impl(
-    state: &AppState,
-    session_id: &str,
-    format: AgentExportFormat,
-) -> Result<AgentExportPreview, AppError> {
-    redacted_export(state, session_id, format)
-        .map(|(_, redactions)| AgentExportPreview { redactions })
 }
 
 fn raw_export(

@@ -71,8 +71,6 @@ pub struct SettingsInputs {
     pub req_timeout_ms: Entity<InputState>,
     pub req_retry_count: Entity<InputState>,
     pub req_max_redirects: Entity<InputState>,
-    pub editor_highlight_kib: Entity<InputState>,
-    pub viewer_highlight_kib: Entity<InputState>,
     pub resp_body_cap_mib: Entity<InputState>,
     pub resp_inline_kib: Entity<InputState>,
     pub resp_preview_kib: Entity<InputState>,
@@ -148,7 +146,6 @@ impl SettingsInputs {
         });
 
         let net = &settings.network;
-        let ed = &settings.editor;
         let data = &settings.data;
         let mock = &settings.mock;
         let gw = &settings.ai.gateway;
@@ -168,18 +165,6 @@ impl SettingsInputs {
             req_timeout_ms: new_input(net.timeout_ms.to_string(), "30000", window, cx),
             req_retry_count: new_input(net.retry_count.to_string(), "0", window, cx),
             req_max_redirects: new_input(net.max_redirects.to_string(), "10", window, cx),
-            editor_highlight_kib: new_input(
-                (ed.editor_highlight_limit_bytes / KIB).to_string(),
-                "1024",
-                window,
-                cx,
-            ),
-            viewer_highlight_kib: new_input(
-                (ed.viewer_highlight_limit_bytes / KIB).to_string(),
-                "512",
-                window,
-                cx,
-            ),
             resp_body_cap_mib: new_input(
                 (data.response_body_cap_bytes / MIB).max(1).to_string(),
                 "10",
@@ -289,7 +274,6 @@ impl SettingsInputs {
         };
 
         let net = &settings.network;
-        let ed = &settings.editor;
         let data = &settings.data;
         let mock = &settings.mock;
         let gw = &settings.ai.gateway;
@@ -306,18 +290,6 @@ impl SettingsInputs {
         set(
             &self.req_max_redirects,
             net.max_redirects.to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.editor_highlight_kib,
-            (ed.editor_highlight_limit_bytes / KIB).to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.viewer_highlight_kib,
-            (ed.viewer_highlight_limit_bytes / KIB).to_string(),
             window,
             cx,
         );

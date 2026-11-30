@@ -25,7 +25,7 @@ use crate::llm::store;
 use crate::logging::{LogLevel, log_line};
 use spanbay_model::model_catalog::{
     MODELS_DEV_URL, ModelAlias, ModelCatalogPage, ModelCatalogQuery, ModelCatalogRow,
-    ModelCatalogStatus, ModelCatalogSyncReport, ModelPricing, ModelResolution, UserModelInput,
+    ModelCatalogStatus, ModelCatalogSyncReport, ModelPricing, UserModelInput,
 };
 
 /// The automatic sync waits this long after launch (the window and the gateway are up by then).
@@ -76,22 +76,6 @@ pub async fn llm_model_price_detail_impl(
     .await
 }
 
-/// The model a provider's model id stands for.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_model_resolve_impl(
-    state: &AppState,
-    provider_id: Option<String>,
-    model_id: String,
-) -> Result<ModelResolution, AppError> {
-    with_db_blocking(state, move |connection| {
-        catalog::seed_bundled_if_empty(connection)?;
-        catalog::resolve(connection, provider_id.as_deref(), &model_id)
-    })
-    .await
-}
-
 /// The enabled models of the user's providers that no catalog row matches.
 ///
 /// # Errors
@@ -125,26 +109,6 @@ pub async fn llm_model_alias_save_impl(
     state.llm.touch();
     state.llm.emit(LlmEvent::CatalogChanged);
     Ok(saved)
-}
-
-/// Removes an alias; `true` when one existed.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_model_alias_delete_impl(
-    state: &AppState,
-    provider_id: String,
-    model_id: String,
-) -> Result<bool, AppError> {
-    let deleted = with_db_blocking(state, move |connection| {
-        store::delete_alias(connection, &provider_id, &model_id)
-    })
-    .await?;
-    if deleted {
-        state.llm.touch();
-        state.llm.emit(LlmEvent::CatalogChanged);
-    }
-    Ok(deleted)
 }
 
 /// Every provider of the user's with its catalog basis.

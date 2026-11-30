@@ -12,11 +12,9 @@
 //! 3. forced Ask: a protected path, a Production target, an untrusted MCP server, a URL with no
 //!    provenance, a networked shell command that contacts a host with no provenance
 //!    ([`shell_remote_reason`], set by the host) or any other reason a tool reports
-//!    (`CallInspection::always_ask`), `xargs`
-//!    feeding a recursive delete unseen targets, `shell` where the sandbox is unavailable and the
-//!    chat has not acknowledged "Run without a sandbox", a per-tool "Always ask", a file write
-//!    while a background process of the chat is alive: it holds in every mode, Full access
-//!    included;
+//!    (`CallInspection::always_ask`), `xargs` feeding a recursive delete unseen targets,
+//!    a per-tool "Always ask", a file write while a background process of the chat is alive:
+//!    it holds in every mode, Full access included;
 //! 4. stored scope rules (this chat, this folder), narrow and re-checked at match time ([`scope`]);
 //! 5. per-tool Allow (ignored in Ask every time, and never offered for `shell`, `run_probe`,
 //!    `send_request`, `create_request` or an MCP tool that changes something);
@@ -24,8 +22,7 @@
 //!
 //! It does no IO and owns no state; the host loads the rules and settings and acts on the
 //! [`PermissionDecision`]. [`approval_card`] derives from the same inputs everything the approval
-//! card shows (risk level, tags, operators, why it asks, scopes). Whether a shell call gets network
-//! is [`shell_network_allowed`].
+//! card shows (risk level, tags, operators, why it asks, scopes).
 
 mod command;
 mod safety;
@@ -45,14 +42,15 @@ use serde::{Deserialize, Serialize};
 use spanbay_model::settings::ToolApproval;
 
 use super::model::ApprovalScope;
-use super::sandbox::{SandboxKind, SandboxState, SandboxStatus};
 use super::tools::shell_meta::SHELL;
 use super::tools::{CallInspection, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec};
 
+#[cfg(test)]
+pub use safety::validate_extra_rules;
 pub use safety::{
     BlockedBy, CommandRisk, MAX_EXTRA_RULES, OperatorHit, PINNED_RULES, PinnedRule, RiskLevel,
     SafetyContext, assess as assess_command, blocked_by as blocked_by_safety_rules,
-    chain_operators, remote_hosts, validate_extra_rules,
+    chain_operators, remote_hosts,
 };
 /// The rule pattern to offer for approving a shell command for good (`cargo clippy -p x` →
 /// `cargo clippy *`): its leading words up to the first flag, at most three. An error naming the
@@ -62,6 +60,7 @@ pub use safety::{
 ///
 /// # Errors
 /// The reason no rule can be offered.
+#[cfg(test)]
 pub fn derive_command_rule(command: &str, ctx: &SafetyContext<'_>) -> Result<String, String> {
     scope::shell_rule(command, ctx)
 }
@@ -164,40 +163,17 @@ impl PermissionDecision {
         self.decided_by = decided_by;
         self
     }
-
-    /// Run now.
-    #[must_use]
-    pub fn is_allow(&self) -> bool {
-        self.outcome == Outcome::Allow
-    }
-
-    /// Ask first.
-    #[must_use]
-    pub fn is_ask(&self) -> bool {
-        self.outcome == Outcome::Ask
-    }
-
-    /// Refused.
-    #[must_use]
-    pub fn is_block(&self) -> bool {
-        self.outcome == Outcome::Block
-    }
 }
 
 /// What the decision needs to know about the world besides the call.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PermissionEnv<'a> {
-    /// The chat acknowledged "Run without a sandbox" (lasts for the app process only).
-    pub sandbox_acknowledged: bool,
     /// A background process of this chat, or another run on the same folder, is alive.
     pub folder_busy: bool,
     /// SpanBay's data directory (a command naming it is blocked).
     pub data_dir: Option<&'a Path>,
     /// The user's home directory.
     pub home: Option<&'a Path>,
-    /// `ai.agent.sandbox_auto_run`: in Auto-approve reads a low-risk sandboxed shell
-    /// command without network runs without asking.
-    pub sandbox_auto_run: bool,
 }
 
 /// One tool call to decide on.
@@ -215,9 +191,6 @@ pub struct PermissionQuery<'a> {
     pub inspection: &'a CallInspection,
     /// The chat's permission mode.
     pub policy: ToolApproval,
-    /// The sandbox tier a command can run under right now ([`SandboxKind::None`] when the
-    /// self-test found none).
-    pub sandbox: SandboxKind,
     /// The rest of the context.
     pub env: PermissionEnv<'a>,
 }
@@ -238,28 +211,13 @@ impl PermissionQuery<'_> {
             .then_some(self.inspection.arg_subject.as_deref())
             .flatten()
     }
-
-    /// `shell` that would run without a sandbox the chat has not acknowledged.
-    fn unsandboxed_shell(&self) -> bool {
-        self.tool_name == SHELL
-            && self.sandbox == SandboxKind::None
-            && !self.env.sandbox_acknowledged
-    }
 }
 
-/// Whether a shell call may use the network: off in Ask and Approve reads, on in Full access, or
-/// when the user chose "Allow once with network" on the approval card for this one call.
-#[must_use]
-pub fn shell_network_allowed(mode: ToolApproval, allow_once_network: bool) -> bool {
-    mode == ToolApproval::AutoAll || allow_once_network
-}
-
-/// Why a `shell` call that gets network ([`shell_network_allowed`]) asks in every mode: the
-/// command contacts a remote host explicitly ([`remote_hosts`]) and a host it names did not come
-/// from a trusted source (`seen`: the user's messages and attachments, web search results,
-/// approved fetches), or it names none the rules can read (`git push origin`). The provenance
-/// rule `fetch_url` follows, applied to the shell; `None` when the command names no remote
-/// contact or every host it names was seen.
+/// Why a `shell` call asks in every mode: the command contacts a remote host explicitly
+/// ([`remote_hosts`]) and a host it names did not come from a trusted source (`seen`: the user's
+/// messages and attachments, web search results, approved fetches), or it names none the rules can
+/// read (`git push origin`). The provenance rule `fetch_url` follows, applied to the shell; `None`
+/// when the command names no remote contact or every host it names was seen.
 #[must_use]
 pub fn shell_remote_reason(command: &str, seen: &super::fetch::SeenHosts) -> Option<String> {
     let hosts = remote_hosts(command)?;
@@ -285,6 +243,7 @@ pub fn shell_remote_reason(command: &str, seen: &super::fetch::SeenHosts) -> Opt
 /// The first of the user's extra safety patterns (`ai.agent.blocked_commands`) that forbids
 /// `command`: the whole line matches the pattern, or one of its simple commands starts with the
 /// pattern's words. The pinned rules are checked by [`blocked_by_safety_rules`].
+#[cfg(test)]
 #[must_use]
 pub fn blocked_command_pattern<'a>(extra: &'a [String], command: &str) -> Option<&'a str> {
     command::blocked_pattern(extra, command)
@@ -417,13 +376,6 @@ fn forced_reason(
     if let Some(reason) = query.command().and_then(safety::stdin_targets_reason) {
         return Some(("stdin_targets", reason.to_owned()));
     }
-    if query.unsandboxed_shell() {
-        return Some((
-            "no_sandbox",
-            "Sandbox unavailable: this command would run without an OS sandbox, so it can read and change anything your user account can. Acknowledge \"Run without a sandbox\" for this chat to continue."
-                .to_owned(),
-        ));
-    }
     if tool_policy == Some(PermissionAction::Ask) {
         return Some((
             "tool_setting",
@@ -439,7 +391,7 @@ fn forced_reason(
             "a permission rule asks before this tool runs".to_owned(),
         ));
     }
-    // `read_file` too: the host reads with privileges the shell sandbox lacks.
+    // `read_file` too: a background process could swap a file for a symlink mid-check.
     let touches_files = (query.spec.class == ToolClass::Edit && !query.inspection.read_only)
         || query.tool_name == "read_file";
     (touches_files && query.env.folder_busy).then(|| {
@@ -503,11 +455,6 @@ fn mode_decision(query: &PermissionQuery<'_>) -> PermissionDecision {
         ToolApproval::AutoReadOnly if reads => {
             PermissionDecision::new(Outcome::Allow, layer, "Allowed by Approve reads")
         }
-        ToolApproval::AutoReadOnly if sandbox_auto_runs(query) => PermissionDecision::new(
-            Outcome::Allow,
-            layer,
-            "Allowed by sandbox auto-run: a low-risk command inside the sandbox without network",
-        ),
         ToolApproval::AutoReadOnly => PermissionDecision::new(
             Outcome::Ask,
             layer,
@@ -520,20 +467,6 @@ fn mode_decision(query: &PermissionQuery<'_>) -> PermissionDecision {
             PermissionDecision::new(Outcome::Ask, layer, "the chat asks before every tool call")
         }
     }
-}
-
-/// In Auto-approve reads with `ai.agent.sandbox_auto_run` on, a `shell` call runs without
-/// a card when the sandbox self-test passed (and the chat did not turn it off), the command gets
-/// no network and its risk is not High. A forced Ask and Ask or Block rules were decided above.
-fn sandbox_auto_runs(query: &PermissionQuery<'_>) -> bool {
-    query.env.sandbox_auto_run
-        && query.tool_name == SHELL
-        && query.sandbox != SandboxKind::None
-        && !query.env.sandbox_acknowledged
-        && !shell_network_allowed(query.policy, false)
-        && query.command().is_some_and(|command| {
-            safety::assess(command, &query.safety()).level != RiskLevel::High
-        })
 }
 
 /// Whether `rule` applies to `query`: tool, chat, folder and (for an `arg_pattern`) the call's
@@ -595,11 +528,7 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 }
 /// Builds the approval card of an asked call.
 #[must_use]
-pub fn approval_card(
-    query: &PermissionQuery<'_>,
-    decision: &PermissionDecision,
-    status: SandboxStatus,
-) -> ApprovalCard {
+pub fn approval_card(query: &PermissionQuery<'_>, decision: &PermissionDecision) -> ApprovalCard {
     let ctx = query.safety();
     let command_risk = query.command().map(|command| safety::assess(command, &ctx));
     let (risk, risk_reason, operators, chained) = command_risk.map_or_else(
@@ -619,13 +548,6 @@ pub fn approval_card(
     if chained {
         tags.push(RiskTag::ChainedCommand);
     }
-    if query.tool_name == SHELL {
-        if status.state != SandboxState::Available {
-            tags.push(RiskTag::NoSandbox);
-        } else if query.env.sandbox_acknowledged {
-            tags.push(RiskTag::SandboxOff);
-        }
-    }
     // Nothing lowers a forced Ask, so only "once" is worth offering then.
     let forced = decision.layer == DecisionLayer::ForcedAsk;
     let derived = scope::derive_rule(query.spec, query.inspection, &ctx);
@@ -641,7 +563,6 @@ pub fn approval_card(
         operators,
         why: forced.then(|| decision.reason.clone()),
         rule_not_used: decision.rule_not_used.clone(),
-        sandbox: status,
         summary: summary_line(query),
         rule_label: derived.as_ref().ok().cloned().flatten().filter(|_| !forced),
         scope_disabled_reason: derived.err().filter(|_| {

@@ -153,12 +153,7 @@ pub fn modal_dialog(
 /// Computes responsive viewport-percentage modal dimensions for large full-canvas modals
 /// (e.g. the 90% Workflow Monitor overlay).
 #[must_use]
-pub fn viewport_modal_bounds(
-    width_ratio: f32,
-    height_ratio: f32,
-    vp_w: f32,
-    vp_h: f32,
-) -> (f32, f32) {
+fn viewport_modal_bounds(width_ratio: f32, height_ratio: f32, vp_w: f32, vp_h: f32) -> (f32, f32) {
     let max_w = (vp_w - 32.0).max(360.0);
     let max_h = (vp_h - 32.0).max(320.0);
     let w = (vp_w * width_ratio.clamp(0.4, 0.96)).clamp(840.0_f32.min(max_w), max_w);

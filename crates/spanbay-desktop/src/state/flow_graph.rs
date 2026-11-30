@@ -23,8 +23,8 @@ use spanbay_core::model::models::PhaseTiming;
 use super::process_graph::{
     CrossAlignment, DataFlowVisibility, LayoutDirection, LayoutPolicy, PositionedPort,
     ProcessEdgeKind, ProcessEdgeLayer, ProcessEdgeSpec, ProcessEdgeTone, ProcessGraphGeometry,
-    ProcessGraphInput, ProcessLaneSpec, ProcessNodeArchetype, ProcessNodeSpec, ProcessNodeStatus,
-    ProcessPortSpec, ProcessTimingPhase, layout_process_graph,
+    ProcessGraphInput, ProcessLaneSpec, ProcessNodeSpec, ProcessNodeStatus, ProcessPortSpec,
+    ProcessTimingPhase, layout_process_graph,
 };
 
 pub const FLOW_CARD_W: f32 = 256.0;
@@ -108,10 +108,8 @@ pub struct FlowGraphNode {
     pub ports: Vec<PositionedPort>,
     pub method: String,
     pub target_url: String,
-    pub linked_request_name: Option<String>,
     pub overlay: FlowStepRunOverlay,
     pub produces_vars: Vec<(String, bool)>,
-    pub consumes_vars: Vec<String>,
 }
 
 /// Complete laid-out HTTP Flow graph ready for `Graph`, `Steps`, and `Timeline` views.
@@ -121,11 +119,6 @@ pub struct FlowGraphLayout {
     pub nodes: Vec<FlowGraphNode>,
     pub has_dag: bool,
     pub has_pinned: bool,
-    pub total_steps: usize,
-    pub passed_steps: usize,
-    pub failed_steps: usize,
-    pub skipped_steps: usize,
-    pub running_steps: usize,
 }
 
 impl FlowGraphLayout {
@@ -135,44 +128,6 @@ impl FlowGraphLayout {
             .node_index
             .get(step_id)
             .and_then(|&i| self.nodes.get(i))
-    }
-
-    /// Smart default focus after a run completes or when inspecting a failed historical run:
-    /// selects the first failed step so the Inspector opens directly to the failure explanation.
-    #[must_use]
-    pub fn default_focus_step_id(&self) -> Option<String> {
-        self.nodes
-            .iter()
-            .find(|n| n.overlay.status.is_terminal_error())
-            .map(|n| n.step.id.clone())
-    }
-
-    /// Immediate control-flow upstream `(step_id, step_name)` pairs of `step_id`.
-    #[must_use]
-    pub fn upstream_steps(&self, step_id: &str) -> Vec<(String, String)> {
-        self.geometry
-            .edges
-            .iter()
-            .filter(|e| e.layer == ProcessEdgeLayer::Control && e.to_node == step_id)
-            .filter_map(|e| {
-                self.node(&e.from_node)
-                    .map(|n| (n.step.id.clone(), n.step.name.clone()))
-            })
-            .collect()
-    }
-
-    /// Immediate control-flow downstream `(step_id, step_name)` pairs of `step_id`.
-    #[must_use]
-    pub fn downstream_steps(&self, step_id: &str) -> Vec<(String, String)> {
-        self.geometry
-            .edges
-            .iter()
-            .filter(|e| e.layer == ProcessEdgeLayer::Control && e.from_node == step_id)
-            .filter_map(|e| {
-                self.node(&e.to_node)
-                    .map(|n| (n.step.id.clone(), n.step.name.clone()))
-            })
-            .collect()
     }
 }
 
@@ -243,8 +198,7 @@ pub fn build_flow_graph_layout(
     let mut node_specs = Vec::with_capacity(ordered_steps.len());
     let mut produces_by_step: Vec<Vec<(String, bool)>> = Vec::with_capacity(ordered_steps.len());
     let mut consumes_by_step: Vec<Vec<String>> = Vec::with_capacity(ordered_steps.len());
-    let mut method_urls: Vec<(String, String, Option<String>)> =
-        Vec::with_capacity(ordered_steps.len());
+    let mut method_urls: Vec<(String, String)> = Vec::with_capacity(ordered_steps.len());
 
     for (idx, step) in ordered_steps.iter().enumerate() {
         let linked = (!step.request_id.trim().is_empty())
@@ -266,8 +220,7 @@ pub fn build_flow_graph_layout(
             .map(str::to_owned)
             .or_else(|| linked.map(|r| r.url.clone()))
             .unwrap_or_default();
-        let linked_name = linked.map(|r| r.name.clone());
-        method_urls.push((method, target_url.clone(), linked_name));
+        method_urls.push((method, target_url.clone()));
 
         let produces: Vec<(String, bool)> = step
             .extractions
@@ -282,7 +235,7 @@ pub fn build_flow_graph_layout(
 
         let ov = &overlays[idx];
         let has_alert = ov.error.is_some();
-        let (archetype, size_hint, ports) = match step.step_kind {
+        let (size_hint, ports) = match step.step_kind {
             FlowStepKind::Request => {
                 let h = if has_alert {
                     FLOW_CARD_ALERT_H
@@ -290,7 +243,6 @@ pub fn build_flow_graph_layout(
                     FLOW_CARD_H
                 };
                 (
-                    ProcessNodeArchetype::Action,
                     (FLOW_CARD_W, h),
                     vec![ProcessPortSpec::input("in"), ProcessPortSpec::output("out")],
                 )
@@ -324,10 +276,9 @@ pub fn build_flow_graph_layout(
                 let branch_rows = step.branches.len().max(2) as f32;
                 let h = (68.0 + branch_rows * 16.0).clamp(88.0, 148.0)
                     + if has_alert { 20.0 } else { 0.0 };
-                (ProcessNodeArchetype::Decision, (FLOW_COND_W, h), ports)
+                ((FLOW_COND_W, h), ports)
             }
             FlowStepKind::Join => (
-                ProcessNodeArchetype::Join,
                 (
                     FLOW_JOIN_W,
                     FLOW_JOIN_H + if has_alert { 20.0 } else { 0.0 },
@@ -344,7 +295,6 @@ pub fn build_flow_graph_layout(
 
         node_specs.push(ProcessNodeSpec {
             id: step.id.clone(),
-            archetype,
             status: ov.status,
             lane_id: step.lane.clone(),
             stage_hint: None,
@@ -517,24 +467,13 @@ pub fn build_flow_graph_layout(
         .collect();
 
     let mut nodes = Vec::with_capacity(geometry.nodes.len());
-    let mut passed_steps = 0usize;
-    let mut failed_steps = 0usize;
-    let mut skipped_steps = 0usize;
-    let mut running_steps = 0usize;
 
     for pn in &geometry.nodes {
         let Some((order_index, step)) = step_by_id.remove(&pn.id) else {
             continue;
         };
         let overlay = overlays[order_index].clone();
-        match overlay.status {
-            ProcessNodeStatus::Completed => passed_steps += 1,
-            ProcessNodeStatus::Failed | ProcessNodeStatus::Interrupted => failed_steps += 1,
-            ProcessNodeStatus::Skipped => skipped_steps += 1,
-            ProcessNodeStatus::Running | ProcessNodeStatus::Queued => running_steps += 1,
-            _ => {}
-        }
-        let (method, target_url, linked_request_name) = method_urls[order_index].clone();
+        let (method, target_url) = method_urls[order_index].clone();
         nodes.push(FlowGraphNode {
             step,
             order_index,
@@ -548,14 +487,11 @@ pub fn build_flow_graph_layout(
             ports: pn.ports.clone(),
             method,
             target_url,
-            linked_request_name,
             overlay,
             produces_vars: produces_by_step[order_index].clone(),
-            consumes_vars: consumes_by_step[order_index].clone(),
         });
     }
 
-    let total_steps = nodes.len();
     let has_pinned = geometry.has_pinned_nodes;
 
     FlowGraphLayout {
@@ -563,11 +499,6 @@ pub fn build_flow_graph_layout(
         nodes,
         has_dag,
         has_pinned,
-        total_steps,
-        passed_steps,
-        failed_steps,
-        skipped_steps,
-        running_steps,
     }
 }
 

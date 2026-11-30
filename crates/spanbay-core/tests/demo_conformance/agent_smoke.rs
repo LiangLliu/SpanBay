@@ -126,7 +126,6 @@ async fn run_session(
                     scope: ApprovalScope::Once,
                     message: None,
                     edited_arguments: None,
-                    allow_network_once: false,
                 },
             )
             .unwrap();

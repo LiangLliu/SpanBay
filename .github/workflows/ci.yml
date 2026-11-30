@@ -202,10 +202,8 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            bubblewrap: "true"
             pr_nextest: --workspace
           - os: macos-latest
-            bubblewrap: "false"
             pr_nextest: -p spanbay-agent -p spanbay-base -p spanbay-executor -p spanbay-desktop
     runs-on: ${{ matrix.os }}
     steps:
@@ -215,7 +213,6 @@ jobs:
       - uses: ./.github/actions/setup-linux-deps
         with:
           gpui: "true"
-          bubblewrap: ${{ matrix.bubblewrap }}
       - name: Verify python3 for MCP stdio tests
         run: python3 --version
       - uses: ./.github/actions/setup-rust

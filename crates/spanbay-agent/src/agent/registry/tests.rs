@@ -10,7 +10,6 @@ use crate::agent::model::{
     AgentMessage, AgentMessageMeta, AgentRole, AgentStopReason, ApprovalDecision, ApprovalScope,
     LiveToolState, ToolCallStatus,
 };
-use crate::agent::sandbox::SandboxKind;
 use crate::agent::tools::{ToolClass, ToolSource};
 use spanbay_llm::llm::hub::HubUsage;
 
@@ -752,10 +751,8 @@ fn a_tool_call_shows_its_arguments_approval_wait_and_result() {
         class: ToolClass::Edit,
         read_only: false,
         destructive: false,
-        sandbox: SandboxKind::None,
         reason: "edits".into(),
         preview: None,
-        network: false,
         risk: "low".into(),
         summary: "Write a.txt".into(),
         full_text: None,
@@ -806,7 +803,6 @@ fn a_tool_call_shows_its_arguments_approval_wait_and_result() {
 fn the_live_view_keeps_the_waiting_calls_card_and_the_runs_last_usage_across_steps() {
     use crate::agent::model::{LiveApprovalRequest, LiveToolCall, ToolCallStatus};
     use crate::agent::permissions::{ApprovalCard, RiskLevel};
-    use crate::agent::sandbox::{SandboxState, SandboxStatus};
 
     let active = run("r1", "s");
     let usage = |input| AgentEvent::Usage {
@@ -836,10 +832,6 @@ fn the_live_view_keeps_the_waiting_calls_card_and_the_runs_last_usage_across_ste
         operators: Vec::new(),
         why: None,
         rule_not_used: None,
-        sandbox: SandboxStatus {
-            state: SandboxState::Available,
-            tier: SandboxKind::None,
-        },
         summary: "Write a.txt".into(),
         offered_scopes: vec![ApprovalScope::Once],
         rule_label: None,
@@ -855,10 +847,8 @@ fn the_live_view_keeps_the_waiting_calls_card_and_the_runs_last_usage_across_ste
         class: ToolClass::Edit,
         read_only: false,
         destructive: true,
-        sandbox: SandboxKind::None,
         reason: "edits".into(),
         preview: None,
-        network: true,
         risk: "high".into(),
         summary: "Write a.txt".into(),
         full_text: Some("a.txt".into()),
@@ -879,10 +869,8 @@ fn the_live_view_keeps_the_waiting_calls_card_and_the_runs_last_usage_across_ste
             class: ToolClass::Edit,
             read_only: false,
             destructive: true,
-            sandbox: SandboxKind::None,
             reason: "edits".into(),
             preview: None,
-            network: true,
             risk: RiskLevel::High,
             summary: "Write a.txt".into(),
             full_text: Some("a.txt".into()),
@@ -997,10 +985,8 @@ fn a_task_call_names_the_child_run_it_started() {
             class: ToolClass::Exec,
             read_only: true,
             destructive: false,
-            sandbox: SandboxKind::None,
             reason: "runs".into(),
             preview: None,
-            network: false,
             risk: "low".into(),
             summary: "ls".into(),
             full_text: None,

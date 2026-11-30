@@ -31,7 +31,7 @@ use crate::client_config::{
 };
 use crate::error::AppError;
 use crate::llm::capabilities::Capability;
-use crate::llm::store::{self, ClientInput, GatewayClient, LedgerEntry, ModelGrant};
+use crate::llm::store::{self, ClientInput, GatewayClient, ModelGrant};
 
 // ------------------------------------------------------------------ DTOs
 
@@ -300,7 +300,6 @@ pub(crate) fn llm_client_inspect_in(
         },
     )?;
     let client = matched.into_inner();
-    super::routing::prune_legacy_names(state, &env.home)?;
     let mut facts = StatusFacts {
         model_allowed: true,
         ..StatusFacts::default()
@@ -744,8 +743,6 @@ fn connect_core(
             connect_existing(state, home, &id, &grant, request, reviewed, apply)
         }
     }?;
-    // The file no longer names a legacy alias it may have held.
-    super::routing::prune_legacy_names(state, home)?;
     Ok(result)
 }
 
@@ -936,62 +933,6 @@ pub(crate) fn llm_client_rewrite_address_in(
     }
     super::clients::clients_changed(state);
     Ok(applied)
-}
-
-/// Input of [`llm_client_apply_impl`]: write the tool's config for an existing client.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ClientApplyInput {
-    /// The existing client.
-    pub client_id: String,
-    /// The tool to configure.
-    pub app: ClientApp,
-    /// Gateway model id the tool uses.
-    #[serde(default)]
-    pub alias: Option<String>,
-    /// Claude Code only: the alias for background tasks.
-    #[serde(default)]
-    pub fast_alias: Option<String>,
-    /// The plan the user reviewed; the write is refused when a file changed since.
-    pub reviewed: ClientConfigPlan,
-    /// As [`ClientConnectInput::extend_allowlist`].
-    #[serde(default)]
-    pub extend_allowlist: Option<bool>,
-}
-
-/// Writes the tool's config for an existing client from the plan the user reviewed:
-/// the client's token is rotated (only its hash is stored, so the file needs a new one) and
-/// written, as with [`OnExisting::Rotate`]. Files of other tools holding the client's old token
-/// are re-tokened too.
-///
-/// # Errors
-/// As [`llm_client_connect_impl`]; [`AppError::NotFound`] for an unknown client.
-pub fn llm_client_apply_impl(
-    state: &AppState,
-    input: ClientApplyInput,
-) -> Result<ClientConnectResult, AppError> {
-    llm_client_apply_in(state, input, &client_config::home_dir()?)
-}
-
-/// [`llm_client_apply_impl`] for an explicit home directory.
-pub(crate) fn llm_client_apply_in(
-    state: &AppState,
-    input: ClientApplyInput,
-    home: &Path,
-) -> Result<ClientConnectResult, AppError> {
-    connect_core(
-        state,
-        home,
-        Subject::Existing(input.client_id),
-        input.app,
-        input.alias,
-        input.fast_alias,
-        GrantChoices {
-            extend_allowlist: input.extend_allowlist,
-            unknown_model_to_default: None,
-        },
-        Some(&input.reviewed),
-        &system_apply,
-    )
 }
 
 // ------------------------------------------------------------------ rotate and update
@@ -1267,18 +1208,4 @@ pub(crate) fn llm_client_kept_purge_in(
     })?;
     let keep = |path: &str| referenced.iter().any(|known| known == path);
     client_config::purge_kept(&backup_root(state, home), app, &keep, Clock::system())
-}
-
-/// The files that hold a client's current token: the latest write per tool. The rotate
-/// dialog lists them ("Rotate and update 2 files").
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_client_applied_list_impl(
-    state: &AppState,
-    client_id: &str,
-) -> Result<Vec<LedgerEntry>, AppError> {
-    with_connection(state, |connection| {
-        store::latest_applied(connection, client_id)
-    })
 }

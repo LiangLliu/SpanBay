@@ -156,6 +156,7 @@ fn classify(content_type: &str) -> Kind {
 /// Validation for a non-http(s) URL, an invalid proxy URL, a forbidden address or a binary content
 /// type, `Network` for transport failures, too many redirects and the 20 s timeout, `Cancelled`
 /// when `cancel` fires.
+#[cfg(test)]
 pub async fn fetch_readable(
     url: &str,
     proxy: Option<&str>,
@@ -166,7 +167,7 @@ pub async fn fetch_readable(
     fetch_guarded(url, proxy, max_bytes, max_chars, cancel, false).await
 }
 
-/// [`fetch_readable`] with an optional custom PEM CA bundle (always verifying TLS).
+/// Fetches `url` as readable text with an optional custom PEM CA bundle (always verifying TLS).
 pub async fn fetch_readable_with_ca(
     url: &str,
     proxy: Option<&str>,
@@ -188,6 +189,7 @@ pub async fn fetch_readable_with_ca(
 }
 
 /// [`fetch_readable`] with the loopback refusal switchable; only tests pass `allow_loopback`.
+#[cfg(test)]
 async fn fetch_guarded(
     url: &str,
     proxy: Option<&str>,

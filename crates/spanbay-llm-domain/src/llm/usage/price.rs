@@ -7,8 +7,10 @@
 use serde::{Deserialize, Serialize};
 
 use spanbay_base::error::AppError;
+#[cfg(test)]
+use spanbay_model::model_catalog::ModelRecord;
 use spanbay_model::model_catalog::{
-    DEFAULT_CURRENCY, ModelPricing, ModelRecord, PricingMode, check_price, normalize_currency,
+    DEFAULT_CURRENCY, ModelPricing, PricingMode, check_price, normalize_currency,
 };
 
 /// Where an effective price came from.
@@ -63,6 +65,7 @@ pub struct Price {
 
 impl Price {
     /// The catalog price of `record`; `None` unless both input and output are known.
+    #[cfg(test)]
     #[must_use]
     pub fn from_catalog(record: &ModelRecord) -> Option<Self> {
         Some(Self {

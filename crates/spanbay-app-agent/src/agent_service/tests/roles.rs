@@ -19,7 +19,7 @@ use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
 use crate::llm::hub::text_of;
 use crate::llm::store::{ModelSource, ProviderModel};
 use crate::settings::{SettingsSection, ToolApproval};
-use spanbay_app_llm::{llm_model_capabilities_set_impl, llm_model_save_impl};
+use spanbay_app_llm::llm_model_save_impl;
 
 fn add_model(state: &AppState, model: &str) {
     llm_model_save_impl(
@@ -38,7 +38,12 @@ fn add_model(state: &AppState, model: &str) {
 fn set_capability(state: &AppState, model: &str, capability: Capability, supported: bool) {
     let mut overrides = ModelCapabilities::default();
     overrides.apply(capability, supported, CapabilitySource::UserOverride);
-    llm_model_capabilities_set_impl(state, "fake", model, overrides).unwrap();
+    state
+        .with_llm_connection(|c| {
+            crate::llm::store::set_model_capabilities_override(c, "fake", model, &overrides)
+        })
+        .unwrap();
+    state.llm.touch();
 }
 
 fn set_roles(state: &AppState, roles: serde_json::Value) -> Result<(), AppError> {

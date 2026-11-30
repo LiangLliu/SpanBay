@@ -92,20 +92,6 @@ pub struct PaletteEngine {
 
 impl PaletteEngine {
     #[must_use]
-    pub fn build_default(
-        lang: Language,
-        workspaces: &[(String, String)],
-        attention_sessions: &[(String, String)],
-    ) -> Self {
-        Self::build_full(
-            lang,
-            workspaces,
-            attention_sessions,
-            &PaletteDynamicItems::default(),
-        )
-    }
-
-    #[must_use]
     pub fn build_full(
         lang: Language,
         workspaces: &[(String, String)],
@@ -565,6 +551,21 @@ fn score_single_field(query: &str, field_lower: &str, is_title: bool) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl PaletteEngine {
+        fn build_default(
+            lang: Language,
+            workspaces: &[(String, String)],
+            attention_sessions: &[(String, String)],
+        ) -> Self {
+            Self::build_full(
+                lang,
+                workspaces,
+                attention_sessions,
+                &PaletteDynamicItems::default(),
+            )
+        }
+    }
 
     #[test]
     fn ranks_needs_you_first_and_matches_bilingual_queries() {

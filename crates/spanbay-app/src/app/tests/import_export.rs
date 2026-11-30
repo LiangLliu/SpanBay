@@ -700,9 +700,12 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
     let mut expected = vec![first.collection_id.clone(), both.collection_id.clone()];
     expected.sort();
     assert_eq!(ids, expected);
-    let refs =
-        crate::app::flow_ref_list_impl(&state, "ws_conf".into(), called.as_str().into()).unwrap();
-    assert_eq!(refs.len(), 1);
+    let flows = state.store().list_flows("ws_conf").unwrap();
+    assert!(flows.iter().any(|f| {
+        f.steps
+            .iter()
+            .any(|s| s.request_id.trim() == called.as_str())
+    }));
     // Replace with nothing to replace is a plain import.
     let other = crate::app::collection_import_text_impl(
         &state,

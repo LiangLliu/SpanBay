@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::compare_frames::LiveFrames;
@@ -26,7 +26,6 @@ use crate::error::AppError;
 use crate::events::EventSink;
 use crate::llm::ai_run::{AiResultDto, AiRunStatus, protocol_label, run_ai_request};
 use crate::llm::capture_record::CapturedFrame;
-use crate::llm::probe::ExportFile;
 use crate::llm::router::RoutingSnapshot;
 use crate::llm::store::effective_price;
 use crate::llm::usage::{Cost, CostUsage, cost, estimate_tokens};
@@ -38,8 +37,6 @@ use crate::workspace::{HistoryOrigin, HttpMethod, Request, RequestBody, effectiv
 
 /// Longest first line of a reply in the table.
 const REPLY_LINE_CHARS: usize = 80;
-/// Longest reply the CSV export holds.
-const CSV_REPLY_CHARS: usize = 2000;
 
 /// One row of the compare table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -620,122 +617,4 @@ pub fn ai_compare_estimate_impl(
         at_most,
         unpriced_models,
     })
-}
-
-/// The format of a compare export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AiCompareExportFormat {
-    /// The request body once, then one object per model.
-    Json,
-    /// A header row and one row per model, CRLF-ended (RFC 4180).
-    Csv,
-}
-
-/// Fixed-point text of a cost in millionths: `0.000020`.
-fn money(micro: i64) -> String {
-    format!("{}.{:06}", micro / 1_000_000, micro % 1_000_000)
-}
-
-/// A CSV field: quoted when it holds a comma, quote or line break; text a spreadsheet would
-/// evaluate as a formula gets a leading apostrophe.
-fn csv_field(text: &str) -> String {
-    let guarded = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{text}")
-    } else {
-        text.to_owned()
-    };
-    if guarded.contains([',', '"', '\r', '\n']) {
-        format!("\"{}\"", guarded.replace('"', "\"\""))
-    } else {
-        guarded
-    }
-}
-
-fn number<T: ToString>(value: Option<T>) -> String {
-    value.map_or_else(String::new, |value| value.to_string())
-}
-
-/// Exports a finished compare run as a file for the save dialog.
-///
-/// # Errors
-/// [`AppError::Internal`] only if the JSON cannot be written.
-pub fn ai_compare_export_impl(
-    result: &AiCompareResultDto,
-    format: AiCompareExportFormat,
-) -> Result<ExportFile, AppError> {
-    let reply_of = |row: &AiCompareRow| {
-        row.result
-            .as_ref()
-            .map_or_else(String::new, |full| full.reply.clone())
-    };
-    match format {
-        AiCompareExportFormat::Json => {
-            let body = serde_json::from_str::<Value>(&result.request_body)
-                .unwrap_or_else(|_| Value::String(result.request_body.clone()));
-            let models: Vec<Value> = result
-                .rows
-                .iter()
-                .map(|row| {
-                    json!({
-                        "provider": row.provider_name,
-                        "model": row.model,
-                        "status": row.status.label(),
-                        "message": row.message,
-                        "reply": reply_of(row),
-                        "ttft_ms": row.ttft_ms,
-                        "total_ms": row.total_ms,
-                        "tokens_per_second": row.tokens_per_second,
-                        "tokens_in": row.input_tokens,
-                        "tokens_out": row.output_tokens,
-                        "cost": row.cost.as_ref().map(|cost| money(cost.micro)),
-                        "currency": row.cost.as_ref().map(|cost| cost.currency.clone()),
-                    })
-                })
-                .collect();
-            let bytes = serde_json::to_vec_pretty(&json!({
-                "run_id": result.run_id,
-                "protocol": result.protocol.as_str(),
-                "request": body,
-                "models": models,
-            }))
-            .map_err(|error| AppError::internal(format!("cannot write the export: {error}")))?;
-            Ok(ExportFile {
-                file_name: format!("spanbay-compare-{}.json", result.run_id),
-                bytes,
-            })
-        }
-        AiCompareExportFormat::Csv => {
-            let mut out = String::from(
-                "Model,Provider,Status,TTFT ms,Total ms,tok/s,Tokens in,Tokens out,Cost,Currency,Reply\r\n",
-            );
-            for row in &result.rows {
-                let reply: String = reply_of(row).chars().take(CSV_REPLY_CHARS).collect();
-                let fields = [
-                    csv_field(&row.model),
-                    csv_field(&row.provider_name),
-                    csv_field(row.status.label()),
-                    number(row.ttft_ms),
-                    number(row.total_ms),
-                    row.tokens_per_second
-                        .map_or_else(String::new, |tps| format!("{tps:.1}")),
-                    number(row.input_tokens),
-                    number(row.output_tokens),
-                    row.cost
-                        .as_ref()
-                        .map_or_else(String::new, |cost| money(cost.micro)),
-                    row.cost
-                        .as_ref()
-                        .map_or_else(String::new, |cost| cost.currency.clone()),
-                    csv_field(&reply),
-                ];
-                out.push_str(&fields.join(","));
-                out.push_str("\r\n");
-            }
-            Ok(ExportFile {
-                file_name: format!("spanbay-compare-{}.csv", result.run_id),
-                bytes: out.into_bytes(),
-            })
-        }
-    }
 }

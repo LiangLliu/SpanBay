@@ -12,19 +12,6 @@ use crate::error::AppError;
 use crate::workspace::HttpMethod;
 use crate::workspace::models::Environment;
 
-/// Upper-case name of `method`, as the guard message shows it.
-fn method_name(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Head => "HEAD",
-        HttpMethod::Options => "OPTIONS",
-    }
-}
-
 /// Lets a single `method` request through unless `environment` guards it and the caller did not
 /// confirm. Safe methods (GET, HEAD, OPTIONS) are guarded only when the environment's
 /// `confirm_safe_methods` is on.
@@ -43,7 +30,7 @@ pub(crate) fn guard_request(
             Err(AppError::confirmation_required(format!(
                 "{} is guarded: confirm before sending a {} request",
                 environment.name,
-                method_name(method)
+                method.as_str()
             )))
         }
         _ => Ok(()),

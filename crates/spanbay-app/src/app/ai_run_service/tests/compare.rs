@@ -11,9 +11,8 @@ use serde_json::json;
 use super::super::compare::{idle_row, row_of, tag_best};
 use super::support::{Fx, WS, body_for, pong, upstream};
 use crate::app::{
-    AiCompareEvent, AiCompareExportFormat, AiCompareResultDto, AiCompareRow, AiCompareRunInput,
-    AiDetectInput, ai_compare_estimate_impl, ai_compare_export_impl, ai_compare_run_impl,
-    ai_detect_impl, ai_request_cancel_impl, history_get_impl,
+    AiCompareEvent, AiCompareResultDto, AiCompareRow, AiCompareRunInput, ai_compare_estimate_impl,
+    ai_compare_run_impl, ai_request_cancel_impl, history_get_impl,
 };
 use crate::error::AppError;
 use crate::events::NoEvents;
@@ -576,88 +575,6 @@ fn fastest_and_cheapest_are_tagged_only_among_two_or_more_done_rows() {
     );
 }
 
-fn result_with(rows: Vec<AiCompareRow>) -> AiCompareResultDto {
-    AiCompareResultDto {
-        run_id: "run_9".to_owned(),
-        protocol: Protocol::OpenaiChat,
-        request_body: r#"{"model":"m","messages":[]}"#.to_owned(),
-        rows,
-    }
-}
-
-fn row_saying(index: usize, reply: &str, cost: Option<(i64, &str)>) -> AiCompareRow {
-    let mut dto = fake_result();
-    dto.reply = reply.to_owned();
-    dto.cost = cost.map(|(micro, currency)| Cost {
-        micro,
-        currency: currency.to_owned(),
-        source: PriceSource::Catalog,
-        estimated: true,
-    });
-    row_of(
-        index,
-        &entry("p", &format!("model-{index}")),
-        "Provider, Inc.",
-        dto,
-    )
-}
-
-#[test]
-fn the_json_export_holds_the_request_once_and_one_object_per_model() {
-    let result = result_with(vec![
-        row_saying(0, "pong", Some((20, "CNY"))),
-        row_saying(1, "pang", None),
-    ]);
-    let file = ai_compare_export_impl(&result, AiCompareExportFormat::Json).unwrap();
-    assert!(file.file_name.ends_with(".json"));
-    let json: serde_json::Value = serde_json::from_slice(&file.bytes).unwrap();
-    assert_eq!(json["request"]["model"], "m");
-    let models = json["models"].as_array().unwrap();
-    assert_eq!(models.len(), 2);
-    assert_eq!(models[0]["model"], "model-0");
-    assert_eq!(models[0]["status"], "Done");
-    assert_eq!(models[0]["reply"], "pong");
-    assert_eq!(models[0]["ttft_ms"], 233);
-    assert_eq!(models[0]["total_ms"], 612);
-    assert_eq!(models[0]["tokens_in"], 9);
-    assert_eq!(models[0]["cost"], "0.000020");
-    assert_eq!(models[0]["currency"], "CNY");
-    assert!(models[1]["cost"].is_null());
-}
-
-#[test]
-fn the_csv_export_has_a_header_one_row_per_model_and_rfc_4180_quoting() {
-    let long = "x".repeat(2500);
-    let result = result_with(vec![
-        row_saying(0, "plain", Some((20, "USD"))),
-        row_saying(1, "line one, \"quoted\"\nline two", None),
-        row_saying(2, &long, None),
-        row_saying(3, "=SUM(A1)", None),
-    ]);
-    let file = ai_compare_export_impl(&result, AiCompareExportFormat::Csv).unwrap();
-    assert!(file.file_name.ends_with(".csv"));
-    let text = String::from_utf8(file.bytes).unwrap();
-    assert!(text.starts_with(
-        "Model,Provider,Status,TTFT ms,Total ms,tok/s,Tokens in,Tokens out,Cost,Currency,Reply\r\n"
-    ));
-    assert!(text.ends_with("\r\n"));
-    assert!(text.contains("model-0,\"Provider, Inc.\",Done,233,612,,9,2,0.000020,USD,plain\r\n"));
-    assert!(text.contains("\"line one, \"\"quoted\"\"\nline two\"\r\n"));
-    let long_row = text
-        .lines()
-        .find(|line| line.starts_with("model-2"))
-        .unwrap();
-    assert_eq!(
-        long_row.matches('x').count(),
-        2000,
-        "the reply is cut at 2,000 characters"
-    );
-    assert!(
-        text.contains(",'=SUM(A1)\r\n"),
-        "a formula is not evaluated by a spreadsheet"
-    );
-}
-
 fn override_price(provider: &str, model: &str) -> PriceOverride {
     PriceOverride {
         provider_id: provider.to_owned(),
@@ -700,84 +617,4 @@ async fn the_estimate_is_the_input_estimate_plus_max_tokens_at_the_output_price(
         ai_compare_estimate_impl(&fx.state, &input(vec![entry(&pa, "priced")], 3)).unwrap();
     assert_eq!(estimate.max_tokens, None);
     assert!(estimate.at_most.is_empty());
-}
-
-#[tokio::test]
-async fn detect_runs_the_sniffer_on_the_typed_url_and_creates_no_provider() {
-    let models = Fake::start(|_, request| {
-        if request.method == "GET" && request.path.ends_with("/models") {
-            Reply::Json(
-                200,
-                json!({"object": "list", "data": [{"id": "gpt-x", "object": "model"}]}),
-            )
-        } else {
-            Reply::Text(404, "text/plain", "not found".to_owned())
-        }
-    })
-    .await;
-    let fx = Fx::new();
-    let report = ai_detect_impl(
-        &fx.state,
-        AiDetectInput {
-            url: format!("http://127.0.0.1:{}/v1", models.port),
-            key: Some("sk-typed-key-0123456789abcdef".to_owned()),
-            workspace_id: None,
-            environment_id: None,
-        },
-        None,
-        &NoEvents,
-    )
-    .await
-    .unwrap();
-    assert!(
-        report.models.iter().any(|model| model.id == "gpt-x"),
-        "{:?}",
-        report.models
-    );
-    assert!(
-        report.requests_used <= 12,
-        "{} requests with a key",
-        report.requests_used
-    );
-    assert!(
-        fx.state
-            .with_llm_connection(crate::llm::store::list_providers)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        fx.state
-            .with_llm_connection(|connection| crate::llm::store::list_keys(connection, None))
-            .unwrap()
-            .is_empty()
-    );
-}
-
-#[tokio::test]
-async fn detect_resolves_variables_of_the_key_without_showing_it() {
-    let models = Fake::always(Reply::Text(404, "text/plain", "nope".to_owned())).await;
-    let fx = Fx::new();
-    let mut environment = crate::workspace::Environment::new("env_1", WS, "Local").unwrap();
-    environment.variables = vec![
-        crate::workspace::EnvironmentVariable::plain("port", models.port.to_string()).unwrap(),
-        crate::workspace::EnvironmentVariable::masked("key", "sk-detect-secret-0123456789")
-            .unwrap(),
-    ];
-    fx.state.store().save_environment(&environment).unwrap();
-    let input = AiDetectInput {
-        url: "http://127.0.0.1:{{port}}".to_owned(),
-        key: Some("{{key}}".to_owned()),
-        workspace_id: Some(WS.to_owned()),
-        environment_id: Some("env_1".to_owned()),
-    };
-    assert!(!format!("{input:?}").contains("sk-detect"));
-    let _ = ai_detect_impl(&fx.state, input, None, &NoEvents).await;
-    assert!(models.count() >= 1);
-    let seen_key = models.requests().iter().any(|request| {
-        request
-            .headers
-            .values()
-            .any(|value| value.contains("sk-detect-secret-0123456789"))
-    });
-    assert!(seen_key, "the resolved key reaches the scanned origin");
 }

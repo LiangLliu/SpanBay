@@ -1,50 +1,11 @@
-//! "Copy as curl", "Open in API client", export and the context-test warning.
+//! CSV and JSON export of bench run rows.
 
 use serde_json::Value;
 
-use super::support::{
-    add_model, attach, custom, empty_input, failing, healthy, open_state, run_ok, standard,
-    upstream,
-};
-use crate::error::AppError;
+use super::support::{empty_input, failing, open_state, run_ok, standard, upstream};
+use crate::llm::probe::ProbeStatus;
 use crate::llm::probe::export::CSV_COLUMNS;
-use crate::llm::probe::test_support::spawn_fake;
-use crate::llm::probe::{ContextProbeInfo, ProbeStatus, ProbeTest};
-use crate::llm::store::ProviderModel;
-use crate::llm::wire::Quirks;
-use crate::{
-    ProbeExportFilter, ProbeExportFormat, llm_context_probe_info_impl, llm_model_save_impl,
-    llm_probe_export_impl, llm_probe_request_preview_impl,
-};
-
-#[tokio::test(flavor = "multi_thread")]
-async fn request_preview_builds_redacted_curl_and_matching_api_client_draft() {
-    let state = open_state();
-    let mut quirks = Quirks::default();
-    quirks
-        .extra_headers
-        .insert("x-team".to_owned(), "team-secret-123".to_owned());
-    let a = attach(&state, "a", spawn_fake(healthy).await, quirks);
-
-    let preview = llm_probe_request_preview_impl(&state, None, &a.key_id, "a1", ProbeTest::Chat)
-        .await
-        .unwrap();
-    assert!(preview.curl.contains("Bearer $PROVIDER_API_KEY"));
-    assert!(!preview.curl.contains(&a.secret) && !preview.curl.contains("team-secret-123"));
-    assert!(preview.warnings.iter().any(|w| w.contains("x-team")));
-
-    let draft = preview.api_client.expect("draft");
-    run_ok(&state, custom(a.items(&["a1"]), &[ProbeTest::Chat])).await;
-    let sent: Value = serde_json::from_str(&a.posts()[0].body).unwrap();
-    let drafted: Value = serde_json::from_str(&draft.body).unwrap();
-    assert_eq!(sent, drafted);
-
-    assert!(matches!(
-        llm_probe_request_preview_impl(&state, None, &a.key_id, "a1", ProbeTest::Context).await,
-        Err(AppError::Unsupported { .. })
-    ));
-}
-
+use crate::{ProbeExportFilter, ProbeExportFormat, llm_probe_export_impl};
 #[tokio::test(flavor = "multi_thread")]
 async fn csv_and_json_exports_respect_filters_and_never_leak_secrets() {
     let state = open_state();
@@ -94,26 +55,8 @@ async fn csv_and_json_exports_respect_filters_and_never_leak_secrets() {
     assert_eq!(doc["rows"].as_array().unwrap().len(), 2);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn context_warning_and_wire_tags_keep_expected_shape() {
-    let state = open_state();
-    upstream(&state, "a", healthy).await;
-    llm_model_save_impl(
-        &state,
-        ProviderModel {
-            provider_id: "a".to_owned(),
-            model_id: "big".to_owned(),
-            context: Some(200_000),
-            ..ProviderModel::default()
-        },
-    )
-    .unwrap();
-    add_model(&state, "a", "plain", true);
-    assert_eq!(
-        llm_context_probe_info_impl(&state, "a", "big").unwrap(),
-        ContextProbeInfo::for_window(Some(200_000))
-    );
-
+#[test]
+fn empty_probe_run_input_deserializes_with_defaults() {
     let input: crate::ProbeRunInput = serde_json::from_str(r#"{"items": []}"#).unwrap();
     assert_eq!(input, empty_input());
 }

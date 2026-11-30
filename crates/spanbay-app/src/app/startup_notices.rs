@@ -3,12 +3,9 @@
 //! Single responsibility: keep the notices of the second start stage (leftover processes
 //! stopped, a cleanup step that failed, a gateway that did not start) until the webview asks.
 //! The routine finishes after the window is shown and the page may load before or after it, so
-//! the page reads [`app_startup_report_impl`] once and also listens for the shell's event.
+//! the shell reads [`StartupNotices::get`] once and also listens for the shell's event.
 
 use std::sync::{Mutex, PoisonError};
-
-use super::AppState;
-
 /// Most notices kept; a longer list keeps its first entries.
 pub const MAX_STARTUP_NOTICES: usize = 32;
 
@@ -32,13 +29,6 @@ impl StartupNotices {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
-}
-
-/// The start routine's notices in words (English, from the core), empty when it went
-/// cleanly; `None` while it still runs.
-#[must_use]
-pub fn app_startup_report_impl(state: &AppState) -> Option<Vec<String>> {
-    state.startup_notices.get()
 }
 
 #[cfg(test)]

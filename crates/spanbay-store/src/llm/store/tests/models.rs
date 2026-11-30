@@ -1,7 +1,5 @@
 //! Models: capability matrix, list refresh and drift, overrides, measurements, bulk flags.
 
-use rusqlite::Connection;
-
 use super::{connection, fast_model, model, provider, seeded, single_endpoint_provider};
 use crate::llm::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
 use crate::llm::probe::capability::CapabilityUpdate;
@@ -10,9 +8,8 @@ use crate::llm::store::bulk_enable::disabled_models;
 use crate::llm::store::models::merge_models;
 use crate::llm::store::{
     EnabledChange, FactSource, ListedModel, ModelRef, ModelSource, ProviderModel, ack_model_drift,
-    apply_model_listing, delete_legacy_name, get_model, get_provider, insert_models_from_sniff,
-    list_fallbacks, list_legacy_names, list_models, record_measured_context, save_legacy_name,
-    save_model, save_provider, set_model_capabilities_override, set_model_fallbacks,
+    apply_model_listing, get_model, get_provider, insert_models_from_sniff, list_fallbacks,
+    list_models, save_model, save_provider, set_model_capabilities_override, set_model_fallbacks,
     set_models_enabled,
 };
 use spanbay_base::error::AppError;
@@ -219,9 +216,6 @@ fn a_declared_context_survives_a_list_refresh_until_restored_to_automatic() {
         (restored.context, restored.context_source),
         (Some(200_000), Some(FactSource::Listed))
     );
-    // A measured window beats the list, never the user.
-    record_measured_context(&c, "p1", "m", 150_000).unwrap();
-    assert_eq!(row(&c, "m").context_source, Some(FactSource::Measured));
 }
 
 #[test]
@@ -474,30 +468,4 @@ fn fallback_chains_keep_their_order_and_refuse_bad_shapes() {
         list_fallbacks(&c).unwrap()[&to("m")],
         vec![to("b"), to("a")]
     );
-}
-
-#[test]
-fn legacy_names_map_to_one_model_and_can_be_forgotten() {
-    let c = connection();
-    save_provider(&c, &single_endpoint_provider("p1"), 1).unwrap();
-    let to = |model: &str| ModelRef {
-        provider_id: "p1".into(),
-        model: model.into(),
-    };
-    save_legacy_name(&c, "fast", &to("a")).unwrap();
-    save_legacy_name(&c, "fast", &to("b")).unwrap();
-    save_legacy_name(&c, "deep", &to("a")).unwrap();
-    let names = |c: &Connection| -> Vec<(String, ModelRef)> {
-        list_legacy_names(c)
-            .unwrap()
-            .into_iter()
-            .map(|legacy| (legacy.name, legacy.target))
-            .collect()
-    };
-    assert_eq!(
-        names(&c),
-        [("deep".to_owned(), to("a")), ("fast".to_owned(), to("b"))]
-    );
-    delete_legacy_name(&c, "deep").unwrap();
-    assert_eq!(names(&c), [("fast".to_owned(), to("b"))]);
 }

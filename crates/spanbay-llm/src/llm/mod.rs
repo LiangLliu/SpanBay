@@ -19,6 +19,7 @@ pub mod client_watch;
 pub mod events;
 pub mod failover;
 pub mod gateway;
+pub(crate) mod journal;
 pub mod key_book;
 pub mod probe;
 pub mod router;

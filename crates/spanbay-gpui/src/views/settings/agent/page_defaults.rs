@@ -327,7 +327,6 @@ pub(super) fn render_defaults(
                     "agent.wrap_up_last_step",
                     "agent.max_image_mb",
                     "agent.max_file_mb",
-                    "agent.image_max_edge_px",
                 ],
                 window,
                 cx,
@@ -465,8 +464,7 @@ pub(super) fn render_defaults(
                             Some(s.page_defaults_mb_file()),
                             60.0,
                             cx,
-                        ))
-                        .child(num_box(&view.max_edge_input, Some("px"), 72.0, cx)),
+                        )),
                     cx,
                 )),
         );

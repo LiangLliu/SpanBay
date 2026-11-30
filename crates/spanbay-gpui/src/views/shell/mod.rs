@@ -17,9 +17,9 @@ pub mod theme_popover;
 pub mod titlebar;
 
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Task, Window, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
     GlobalContextSnapshotDto, ProxyTestDto, agent_attention_subscribe_impl,
@@ -31,9 +31,9 @@ use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::settings::{Language, SidebarMode};
 use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::persistence::UiLocalState;
-use spanbay_desktop::state::{NavModule, SettingsSection, ShellState, ToastKind};
+use spanbay_desktop::state::{NavModule, SettingsSection, ShellState};
 use spanbay_desktop::streams::{StreamReceiver, channel_sink};
-use spanbay_desktop::theme::{PaletteId, ThemePreferences};
+use spanbay_desktop::theme::ThemePreferences;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -43,7 +43,7 @@ use crate::bridge::{runtime, subscribe_stream_into};
 use crate::platform::{GpuiHostWindow, HostCommand};
 use crate::ui::{
     InputState, apply_language, apply_theme, h_row, palette as active_palette, resolve_is_dark,
-    sync_window_scale, to_hsla, tr, v_col,
+    sync_window_scale, to_hsla, v_col,
 };
 use crate::views::runs::WorkflowMonitorModal;
 use crate::views::utility::{DiagnosticsHandoff, DiagnosticsSheet, ImportExportModal};
@@ -390,6 +390,7 @@ impl AppShell {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn close_overlays(&mut self, cx: &mut Context<Self>) {
         self.state.palette_open = false;
         self.state.shortcuts_overlay_open = false;
@@ -400,12 +401,6 @@ impl AppShell {
             self.workflow_modal.update(cx, |m, cx| m.close(cx));
         }
         cx.notify();
-    }
-
-    pub fn set_palette(&mut self, palette_id: PaletteId, cx: &mut Context<Self>) {
-        let mut prefs = self.state.theme_prefs();
-        prefs.palette = palette_id;
-        self.set_theme_prefs(prefs, cx);
     }
 
     pub fn set_theme_prefs(&mut self, prefs: ThemePreferences, cx: &mut Context<Self>) {
@@ -507,19 +502,7 @@ impl Render for AppShell {
             .flex_col()
             .bg(to_hsla(p.canvas))
             .text_color(to_hsla(p.ink))
-            .track_focus(&self.focus_handle)
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
-                let list: Vec<std::path::PathBuf> = paths.paths().to_vec();
-                if !list.is_empty() {
-                    runtime(cx).grants().grant("main", &list);
-                    this.push_toast_auto(
-                        ToastKind::Info,
-                        tr(cx).shell().drop_granted(list.len()),
-                        None,
-                        cx,
-                    );
-                }
-            }));
+            .track_focus(&self.focus_handle);
         let mut root = self
             .attach_shell_shortcuts(root, cx)
             .child(render_title_bar(self, cx))

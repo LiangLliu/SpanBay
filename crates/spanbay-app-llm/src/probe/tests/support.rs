@@ -15,7 +15,7 @@ use crate::llm::store::Provider;
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use crate::{
     ProbeCellDto, ProbeEvent, ProbeItem, ProbeRunInput, ProbeSummary, SaveProviderKeyInput,
-    llm_key_save_impl, llm_probe_run_impl, llm_provider_save_impl,
+    llm_key_save_guarded_impl, llm_probe_run_impl, llm_provider_save_impl,
 };
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -108,7 +108,7 @@ pub(super) fn attach(state: &AppState, id: &str, fake: Fake, quirks: Quirks) -> 
     saved.quirks = quirks;
     llm_provider_save_impl(state, saved).expect("provider");
     let secret = format!("sk-{id}-secret-0123456789");
-    let key = llm_key_save_impl(
+    let key = llm_key_save_guarded_impl(
         state,
         SaveProviderKeyInput {
             id: format!("k-{id}"),
@@ -117,6 +117,7 @@ pub(super) fn attach(state: &AppState, id: &str, fake: Fake, quirks: Quirks) -> 
             secret: Some(secret.clone()),
             ..Default::default()
         },
+        None,
     )
     .expect("key");
     Upstream {
@@ -168,7 +169,6 @@ pub(super) fn empty_input() -> ProbeRunInput {
         concurrency: None,
         retry_of: None,
         remaining_of: None,
-        alias: None,
         confirmed_cost: false,
     }
 }

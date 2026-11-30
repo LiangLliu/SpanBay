@@ -1,11 +1,10 @@
-//! The copyable blocks of the snippet-only clients and the five code samples.
+//! The copyable blocks of the snippet-only clients.
 //!
-//! Single responsibility: [`llm_client_snippets_impl`] and [`llm_client_code_samples_impl`], the
-//! shell-facing calls over `client_config::snippets`, so the shapes live in one place. The
-//! answer holds the token *placeholder* only: the one component that holds a freshly revealed
-//! token splices it in. The core's "Note" and "Warning" blocks become notes with a stable code
-//! the UI can translate; the Zed `max_tokens` comes from the context window of the alias's first
-//! enabled target.
+//! Single responsibility: [`llm_client_snippets_impl`], the shell-facing call over
+//! `client_config::snippets`, so the shapes live in one place. The answer holds the token
+//! *placeholder* only: the one component that holds a freshly revealed token splices it in.
+//! The core's "Note" and "Warning" blocks become notes with a stable code the UI can translate;
+//! the Zed `max_tokens` comes from the context window of the alias's first enabled target.
 
 use serde::{Deserialize, Serialize};
 
@@ -157,28 +156,6 @@ pub fn llm_client_snippets_impl(
     Ok(set)
 }
 
-/// The five code samples (curl, OpenAI Python, OpenAI Node, Anthropic Python, Gemini curl) for
-/// `alias` at `address`, with the token placeholder.
-///
-/// # Errors
-/// [`AppError::Validation`] for a bad address or alias.
-pub fn llm_client_code_samples_impl(
-    address: &str,
-    alias: &str,
-) -> Result<Vec<SnippetBlockView>, AppError> {
-    let request = SnippetRequest {
-        address,
-        alias,
-        token: None,
-        // The code samples take no context window.
-        max_tokens: None,
-    };
-    Ok(client_config::code_samples(&request)?
-        .into_iter()
-        .map(view)
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,15 +222,7 @@ mod tests {
                 .text
                 .clone()
         };
-        assert!(text("smart").contains("\"max_tokens\": 200000"));
+        assert!(text("relay/m").contains("\"max_tokens\": 200000"));
         assert!(text("other").contains("\"max_tokens\": 128000"));
-    }
-
-    #[test]
-    fn code_samples_delegate_to_the_config_generator() {
-        let samples = llm_client_code_samples_impl("http://127.0.0.1:4141", "fast").unwrap();
-        assert_eq!(samples[0].id, "curl");
-        assert!(samples[0].text.contains(TOKEN_PLACEHOLDER));
-        assert!(llm_client_code_samples_impl("nope", "fast").is_err());
     }
 }

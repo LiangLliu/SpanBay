@@ -1,6 +1,5 @@
-//! The permission screens' data: per-tool settings, saved permission rules, the safety rules
-//! (pinned defaults plus the user's add-only extras) and the per-chat "Run without a
-//! sandbox" acknowledgement.
+//! The permission screens' data: per-tool settings, saved permission rules and the safety rules
+//! (pinned defaults plus the user's add-only extras).
 //!
 //! Single responsibility: store-backed reads and edits for Settings › AI › Tools. The decision
 //! itself is `agent::permissions`; the run reads these tables per call.
@@ -9,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::model::AgentToolPolicy;
 use crate::agent::permissions::{PINNED_RULES, PermissionAction, PermissionRule};
-use crate::agent::sandbox::{SandboxKind, SandboxState, sandbox_status};
 use crate::error::AppError;
 
 use crate::app::{AppState, command_error};
@@ -132,77 +130,10 @@ pub fn agent_blocked_rules_impl(state: &AppState) -> Vec<BlockedRule> {
     pinned.chain(extra).collect()
 }
 
-/// The newest calls a Block or a hard block refused (at most 50, newest first), as rows of the
-/// same list: `id` is the audit's `decided_by` (`hard_block:sudo`, `block:rule:<id>`, …) and
-/// `summary` the tool with the start of its arguments.
-///
-/// # Errors
-/// A storage failure.
-pub fn agent_recent_blocks_impl(state: &AppState) -> Result<Vec<BlockedRule>, AppError> {
-    const RECENT: usize = 50;
-    const ARGS: usize = 120;
-    let calls = state
-        .store()
-        .recent_blocked_calls(RECENT)
-        .map_err(command_error)?;
-    Ok(calls
-        .into_iter()
-        .map(|call| {
-            let args: String = call.args_json.chars().take(ARGS).collect();
-            BlockedRule {
-                id: call.decided_by.unwrap_or_default(),
-                summary: format!("{}: {args}", call.name),
-                pinned: false,
-            }
-        })
-        .collect())
-}
-
-/// Records or withdraws the chat's "Run without a sandbox" acknowledgement. It lasts for the app
-/// process and is never inherited by a new chat or turned on by Full access.
-pub fn agent_sandbox_acknowledge_impl(state: &AppState, session_id: &str, on: bool) {
-    state.agent.approvals.acknowledge_sandbox(session_id, on);
-    state.agent.publish_attention();
-}
-
-/// What Details › Permissions shows about the shell sandbox for one chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SandboxStatusDto {
-    /// Whether the sandbox applies on this machine (the cached startup self-test).
-    pub state: SandboxState,
-    /// The tier of the tool found.
-    pub tier: SandboxKind,
-    /// Whether the chat chose "Run without a sandbox" (this app run only).
-    pub acknowledged: bool,
-}
-
-/// The sandbox self-test result and whether `session_id` runs without it. Blocking: the first
-/// call of the process runs the probe.
-#[must_use]
-pub fn agent_sandbox_status_impl(state: &AppState, session_id: &str) -> SandboxStatusDto {
-    let status = sandbox_status();
-    SandboxStatusDto {
-        state: status.state,
-        tier: status.tier,
-        acknowledged: state.agent.approvals.sandbox_acknowledged(session_id),
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_sandbox_acknowledgement_is_per_chat_and_reported_with_the_status() {
-        let state = AppState::open_in_memory().unwrap();
-        assert!(!agent_sandbox_status_impl(&state, "a").acknowledged);
-        agent_sandbox_acknowledge_impl(&state, "a", true);
-        assert!(agent_sandbox_status_impl(&state, "a").acknowledged);
-        assert!(!agent_sandbox_status_impl(&state, "b").acknowledged);
-        agent_sandbox_acknowledge_impl(&state, "a", false);
-        assert!(!agent_sandbox_status_impl(&state, "a").acknowledged);
-    }
 
     #[test]
     fn a_tool_policy_is_set_listed_replaced_and_removed() {

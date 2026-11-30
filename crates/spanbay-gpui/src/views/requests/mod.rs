@@ -26,7 +26,6 @@ pub mod editor_ai;
 pub mod editor_ai_bar;
 pub mod editor_assertions;
 pub mod editor_auth;
-pub mod editor_auth_net;
 pub mod editor_body;
 pub mod editor_http;
 pub mod editor_network;

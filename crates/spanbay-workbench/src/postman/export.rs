@@ -13,8 +13,8 @@ use super::parse::{is_variable_template, key_values_from_query_string, raw_langu
 use super::{POSTMAN_SCHEMA_URL, PostmanError, PostmanExport, PostmanExportContext};
 use crate::workspace::ai_request::plain_http_for_export;
 use crate::workspace::models::{
-    ApiKeyLocation, AuthConfig, Collection, EnvironmentVariable, Folder, FormPart, HttpMethod,
-    KeyValue, RawLanguage, Request, RequestBody,
+    ApiKeyLocation, AuthConfig, Collection, EnvironmentVariable, Folder, FormPart, KeyValue,
+    RawLanguage, Request, RequestBody,
 };
 
 /// AI requests and literal credentials seen while emitting items.
@@ -249,7 +249,7 @@ fn export_request_item(request: &Request, ai: &mut AiExport<'_>) -> Value {
     let mut payload = Map::new();
     payload.insert(
         "method".to_string(),
-        Value::String(method_name(request.method).to_string()),
+        Value::String(request.method.as_str().to_string()),
     );
     let headers = request.headers.iter().map(export_key_value).collect();
     payload.insert("header".to_string(), Value::Array(headers));
@@ -721,16 +721,4 @@ fn export_variable(variable: &EnvironmentVariable) -> Value {
         object.insert("disabled".to_string(), Value::Bool(true));
     }
     Value::Object(object)
-}
-
-fn method_name(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Head => "HEAD",
-        HttpMethod::Options => "OPTIONS",
-    }
 }

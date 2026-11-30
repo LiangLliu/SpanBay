@@ -17,8 +17,6 @@ use std::path::Path;
 
 use spanbay_model::settings::ToolApproval;
 
-use super::sandbox::SandboxKind;
-
 /// How many characters of the chat's own instructions reach the prompt.
 const MAX_CHAT_INSTRUCTION_CHARS: usize = 2000;
 
@@ -123,8 +121,6 @@ pub struct PromptInput<'a> {
     pub today: &'a str,
     /// The time zone, for example `UTC+08:00`.
     pub time_zone: Option<&'a str>,
-    /// The shell sandbox tier of this machine.
-    pub sandbox: SandboxKind,
 }
 
 /// The guidance of one tool (at most 400 characters), if it has any.
@@ -151,7 +147,7 @@ fn tool_guidance(tool: &str) -> Option<&'static str> {
             "grep: search file contents with a regular expression; narrow with path and glob."
         }
         "shell" => {
-            "shell: run a command in the folder inside the sandbox; stdin is empty, so pass flags that avoid prompts. Use background for servers and watchers, then shell_output and shell_kill."
+            "shell: run a command in the folder; stdin is empty, so pass flags that avoid prompts. Use background for servers and watchers, then shell_output and shell_kill."
         }
         "shell_output" => {
             "shell_output: read a background process's new output; pass the previous next offset as since."
@@ -210,9 +206,7 @@ fn mode_text(mode: ToolApproval, plan_mode: bool) -> &'static str {
         ToolApproval::AutoReadOnly => {
             "Mode: Approve reads. Calls that only read run without asking; edits, commands and network calls ask the user first."
         }
-        ToolApproval::AutoAll => {
-            "Mode: Full access. Tool calls run without asking; commands still run in the sandbox."
-        }
+        ToolApproval::AutoAll => "Mode: Full access. Tool calls run without asking.",
     }
 }
 
@@ -400,19 +394,14 @@ fn environment_block(input: &PromptInput<'_>) -> String {
     if let Some(zone) = input.time_zone {
         let _ = write!(block, " ({zone})");
     }
-    block.push('\n');
-    let sandbox = match input.sandbox {
-        SandboxKind::Seatbelt => "macOS Seatbelt",
-        SandboxKind::Bubblewrap => "bubblewrap",
-        SandboxKind::None => "none (every command needs approval)",
-    };
-    let _ = write!(block, "Sandbox: {sandbox}\n</environment>");
+    block.push_str("\n</environment>");
     block
 }
 
 /// The content of `AGENTS.md`, else `CLAUDE.md`, in `workspace_dir` as the prompt shows it
 /// ([`super::instructions::select`]). Whether the folder is trusted is the caller's decision
 /// ([`PromptInput::folder_trusted`]).
+#[cfg(test)]
 #[must_use]
 pub fn read_project_instructions(workspace_dir: &Path) -> Option<String> {
     super::instructions::select(workspace_dir).map(|selected| selected.text())
@@ -452,7 +441,6 @@ mod tests {
             environment: None,
             today: "2026-11-07",
             time_zone: Some("UTC+08:00"),
-            sandbox: SandboxKind::Seatbelt,
         }
     }
 
@@ -521,7 +509,7 @@ mod tests {
             "{BASE_INSTRUCTIONS}\n\n\
              Mode: Approve reads. Calls that only read run without asking; edits, commands and network calls ask the user first.\n\n\
              <environment>\nOS: macos 15.1\nShell: /bin/zsh\nFolder: none\n{NO_WORKSPACE_LINE}\
-             Date: 2026-11-07 (UTC+08:00)\nSandbox: macOS Seatbelt\n</environment>"
+             Date: 2026-11-07 (UTC+08:00)\n</environment>"
         );
         assert_eq!(build_system_prompt(&input(&[])), expected);
     }
@@ -782,18 +770,6 @@ mod tests {
             ..input(&[])
         });
         assert!(!prompt.contains("Use tabs.") && !prompt.contains("project_instructions"));
-    }
-
-    #[test]
-    fn the_environment_block_names_the_sandbox_tier() {
-        let text = |sandbox| {
-            build_system_prompt(&PromptInput {
-                sandbox,
-                ..input(&[])
-            })
-        };
-        assert!(text(SandboxKind::Bubblewrap).contains("Sandbox: bubblewrap"));
-        assert!(text(SandboxKind::None).contains("Sandbox: none (every command needs approval)"));
     }
 
     #[test]

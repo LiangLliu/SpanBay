@@ -16,15 +16,13 @@
 
 pub use spanbay_llm_domain::llm::probe::{
     CellRecord, CheckTimeouts, ExportFile, ProbeRequest, ProbeResult, ProbeStatus, ProbeTest,
-    RequestRecord, apply, capability, estimate, export, listing, plan, quirks, status, timeouts,
+    RequestRecord, apply, capability, estimate, export, listing, plan, status, timeouts,
 };
 mod checks;
-mod context;
 mod free;
 mod http;
 mod misc;
 mod native;
-pub mod preview;
 pub mod run;
 mod stream;
 
@@ -54,7 +52,7 @@ use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;
 
-pub use context::{CONTEXT_PROBE_WARNING, ContextProbeInfo};
+#[cfg(test)]
 pub use http::fetch_model_ids;
 
 /// Inputs shared by every test of one run.
@@ -64,8 +62,6 @@ pub struct ProbeOptions {
     pub prompt: String,
     /// Chat protocol to force; used only when the target speaks it.
     pub protocol: Option<Protocol>,
-    /// Whether the user opted in to the expensive context test.
-    pub allow_context_probe: bool,
     /// The provider's model-list path, relative to the base URL; `None` when it has none.
     pub models_endpoint: Option<String>,
     /// The context window the provider or catalog declares, in tokens.
@@ -220,10 +216,6 @@ impl Ctx<'_> {
             timeout,
         }
     }
-
-    fn request(&self, prompt: impl Into<String>, max_tokens: u32) -> HubRequest {
-        user_request(&self.target.model, prompt, max_tokens)
-    }
 }
 
 /// A one-prompt request with an output cap: the base of every chat-family check.
@@ -313,7 +305,14 @@ pub async fn run_timed(
         ProbeTest::Search => native::test_search(&ctx, &mut result).await,
         ProbeTest::Pdf => native::test_pdf(&ctx, &mut result).await,
         ProbeTest::Decision => misc::test_decision(&ctx, &mut result).await,
-        ProbeTest::Context => context::test_context(&ctx, &mut result).await,
+        ProbeTest::Context => {
+            fail(
+                &mut result,
+                FailureKind::PolicyBlocked,
+                "context probing is not supported",
+            );
+            Ok(())
+        }
     };
     match outcome {
         Ok(()) => {

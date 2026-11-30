@@ -6,7 +6,6 @@ pub mod failure;
 pub mod ledger;
 pub mod mcp;
 pub mod permissions;
-pub mod sandbox;
 pub mod tools;
 
 pub use approvals::RuleContext;
@@ -15,7 +14,6 @@ pub use failure::{AgentFailure, AgentFailureKind, AgentFailureTarget};
 pub use ledger::{LedgerEntry, LedgerKind};
 pub use mcp::McpTransportConfig;
 pub use permissions::{ApprovalCard, PermissionAction, PermissionRule, RiskLevel, RiskTag};
-pub use sandbox::{SandboxKind, SandboxState, SandboxStatus, SandboxTag};
 pub use tools::{
     OutputStream, ToolApprovalPreview, ToolClass, ToolErrorCode, ToolSource, coded_error_text,
 };
@@ -687,15 +685,11 @@ pub struct LiveApprovalRequest {
     pub read_only: bool,
     /// This call may destroy data.
     pub destructive: bool,
-    /// The shell sandbox a `shell` call runs under here.
-    pub sandbox: SandboxKind,
     /// Why approval is needed.
     pub reason: String,
     /// What the card shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<ToolApprovalPreview>,
-    /// The shell would run without network.
-    pub network: bool,
     /// The event's `risk`, parsed.
     pub risk: RiskLevel,
     /// One plain line of what the call does.
@@ -722,10 +716,8 @@ impl LiveApprovalRequest {
             class,
             read_only,
             destructive,
-            sandbox,
             reason,
             preview,
-            network,
             risk,
             summary,
             full_text,
@@ -744,10 +736,8 @@ impl LiveApprovalRequest {
             class: *class,
             read_only: *read_only,
             destructive: *destructive,
-            sandbox: *sandbox,
             reason: reason.clone(),
             preview: preview.clone(),
-            network: *network,
             risk,
             summary: summary.clone(),
             full_text: full_text.clone(),
@@ -959,22 +949,6 @@ pub struct AgentPathWindow {
     pub has_after: bool,
 }
 
-/// One hit of the in-chat find: where it is on the active path, so an unloaded turn can be
-/// opened with `agent_session_get(around_message_id)`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentThreadHit {
-    /// The message holding the match.
-    pub message_id: String,
-    /// Insertion order of the message (an ordering key).
-    pub seq: i64,
-    /// Index of the message's turn on the active path, from 0.
-    pub turn_index: u32,
-    /// The match is inside a tool result, not in text the user or the model wrote.
-    pub in_tool_output: bool,
-    /// Text around the first match with the match wrapped in `[` and `]`.
-    pub snippet: String,
-}
-
 /// One row of the session list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentSessionSummary {
@@ -1161,13 +1135,6 @@ pub enum AgentExportFormat {
     Markdown,
     /// The session, its active path and its runs as JSON.
     Json,
-}
-
-/// What a redacted export of a session would replace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentExportPreview {
-    /// Secret values the redaction replaces in the export.
-    pub redactions: u32,
 }
 
 /// Lifecycle state of a run. Wire values are the `snake_case` names, `waiting_approval`
@@ -1519,8 +1486,6 @@ pub struct AgentToolCallRecord {
     pub ended_ms: Option<i64>,
     /// Exit code of a shell command.
     pub exit_code: Option<i32>,
-    /// Sandbox the call ran under (`seatbelt`, `none`).
-    pub sandbox: Option<String>,
     /// The output was cut.
     pub truncated: bool,
     /// Size of the full output in bytes.
@@ -1653,15 +1618,6 @@ pub struct AgentFolderTrust {
     pub instructions_sha256: Option<String>,
     /// When the user answered, Unix milliseconds.
     pub decided_at_ms: i64,
-}
-
-/// What "Clear tool output" removed (`agent_tool_output_delete`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PurgeResult {
-    /// Files removed.
-    pub files: u64,
-    /// Their size in bytes.
-    pub bytes: u64,
 }
 
 /// A global per-tool policy (`agent_tool_policy`).
@@ -1954,14 +1910,10 @@ pub enum AgentEvent {
         read_only: bool,
         /// This call may destroy data.
         destructive: bool,
-        /// The shell sandbox a `shell` call runs under here (none when the chat skipped it).
-        sandbox: SandboxKind,
         /// Why approval is needed.
         reason: String,
         /// What the card shows.
         preview: Option<ToolApprovalPreview>,
-        /// The shell would run without network; the card offers "Allow once with network".
-        network: bool,
         /// `low`, `medium` or `high`.
         risk: String,
         /// One plain line of what the call does.
@@ -2248,31 +2200,4 @@ pub struct AgentAttachment {
     /// stored.
     #[serde(default)]
     pub removed: bool,
-}
-
-/// Where a new attachment's bytes come from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AgentAttachmentInput {
-    /// A file on disk (the picker or a drop).
-    Path {
-        /// Absolute path.
-        path: String,
-        /// Display name; the file name when absent.
-        name: Option<String>,
-    },
-    /// Bytes the UI holds (a pasted image).
-    Bytes {
-        /// Display name.
-        name: String,
-        /// The UI's claimed MIME type (hint only; the bytes decide).
-        media_type: String,
-        /// Standard base64 content.
-        data_base64: String,
-    },
-    /// An attachment that is already stored (re-attaching on edit/retry).
-    Existing {
-        /// Its id.
-        attachment_id: String,
-    },
 }

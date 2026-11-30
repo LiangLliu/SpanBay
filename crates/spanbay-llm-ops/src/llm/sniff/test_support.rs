@@ -1,18 +1,10 @@
 //! Builders shared by the sniffer's unit tests: blank reports, endpoints and models, so a test
 //! only states the fields it is about.
 
-use super::{
-    models::ModelKind,
-    types::{
-        BalanceFinding, EvidenceRefs, IdentityLabel, KeyCheck, KeyCheckStatus, KeyEvidence,
-        RouteVerdict, SniffReport, SniffedEndpoint, SniffedModel,
-    },
+use super::types::{
+    BalanceFinding, EvidenceRefs, IdentityLabel, KeyCheck, KeyCheckStatus, KeyEvidence, SniffReport,
 };
-use crate::llm::{
-    capabilities::ModelCapabilities,
-    wire::{AuthStyle, EndpointUrlMode, GatewayFamily, Protocol},
-};
-
+use crate::llm::wire::GatewayFamily;
 /// A report with every field empty.
 pub(super) fn blank_report(report_id: &str) -> SniffReport {
     SniffReport {
@@ -56,49 +48,6 @@ pub(super) fn blank_report(report_id: &str) -> SniffReport {
         skipped: Vec::new(),
         phases: Vec::new(),
         models_curl: String::new(),
-        diff: None,
-    }
-}
-
-/// An endpoint with the given verdict.
-pub(super) fn endpoint(protocol: Protocol, route: RouteVerdict) -> SniffedEndpoint {
-    SniffedEndpoint {
-        protocol,
-        path_prefix: "/v1".to_owned(),
-        url_mode: EndpointUrlMode::Standard,
-        full_request_url_preview: String::new(),
-        auth: AuthStyle::Bearer,
-        supported: route.is_supported(),
-        route,
-        http_status: None,
-        latency_ms: None,
-        is_default: false,
-        probe_method: "POST".to_owned(),
-        probe_path_template: String::new(),
-        sdk_base_url: String::new(),
-        mount_candidates_tried: Vec::new(),
-        evidence_ids: Vec::new(),
-        lenient_2xx: false,
-        rate_limited: false,
-    }
-}
-
-/// A chat model with only an id.
-pub(super) fn model(id: &str) -> SniffedModel {
-    SniffedModel {
-        id: id.to_owned(),
-        display_name: None,
-        owned_by: None,
-        kind: ModelKind::Chat,
-        context_window: None,
-        max_output: None,
-        capabilities: ModelCapabilities::default(),
-        declared_endpoint_types: Vec::new(),
-        reasoning_options: Vec::new(),
-        modalities: Vec::new(),
-        input_cost_per_mtok: None,
-        output_cost_per_mtok: None,
-        price_declared: false,
-        default_enabled: true,
+        is_resniff: false,
     }
 }

@@ -5,9 +5,7 @@ use serde_json::json;
 use super::{connection, key, model, raw_text, seeded, single_endpoint_provider};
 use crate::llm::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
 use crate::llm::failure::FailureKind;
-use crate::llm::probe::apply::{
-    ApplyReport, Measured, PreviousState, UNDO_WINDOW_MS, plan_capabilities,
-};
+use crate::llm::probe::apply::{ApplyReport, Measured, PreviousState, plan_capabilities};
 use crate::llm::probe::capability::CapabilityUpdate;
 use crate::llm::probe::plan::SkipReason;
 use crate::llm::probe::run::{CellRecord, RequestRecord};
@@ -15,11 +13,11 @@ use crate::llm::probe::{ProbeRequest, ProbeStatus, ProbeTest};
 use crate::llm::store::probe_runs::{delete_probe_apply, latest_probe_apply};
 use crate::llm::store::{
     HISTORY_RUNS_PER_PAIR, LogPage, MAX_APPLY_LOG, ProbeResult, ResolvedKey, count_log, delete_key,
-    finish_probe_run, get_model, get_probe_apply, latest_probe_run, latest_undoable_apply,
-    list_log, list_probe_history, list_probe_results, list_probe_runs, log_id_for_request_id,
-    new_request_id, persist_cell, probe_run_results, record_probe_apply, record_probe_request,
-    save_key, save_model, save_probe_result, save_provider, set_model_capabilities_override,
-    start_probe_run, swap_capability_states, undo_bulk,
+    finish_probe_run, get_model, get_probe_apply, get_probe_run, list_log, list_probe_history,
+    list_probe_results, log_id_for_request_id, new_request_id, persist_cell, probe_run_results,
+    record_probe_apply, record_probe_request, save_key, save_model, save_probe_result,
+    save_provider, set_model_capabilities_override, start_probe_run, swap_capability_states,
+    undo_bulk,
 };
 use spanbay_base::error::AppError;
 
@@ -210,8 +208,14 @@ fn a_run_starts_finishes_and_lists_newest_first() {
     start_probe_run(&c, "run-1", Some("p1"), "standard", None, 100).unwrap();
     start_probe_run(&c, "run-2", None, "quick", Some("run-1"), 200).unwrap();
     finish_probe_run(&c, "run-1", 12, 38, &json!({"failed": 2}), 500).unwrap();
-    assert_eq!(latest_probe_run(&c).unwrap().unwrap().run_id, "run-2");
-    assert_eq!(list_probe_runs(&c, Some("p1"), 10).unwrap()[0].passed, 12);
+    assert_eq!(get_probe_run(&c, "run-1").unwrap().unwrap().passed, 12);
+    assert!(
+        get_probe_run(&c, "run-2")
+            .unwrap()
+            .unwrap()
+            .finished_at_ms
+            .is_none()
+    );
 }
 
 #[test]
@@ -241,28 +245,6 @@ fn the_apply_log_is_capped_undoable_for_a_day_and_per_provider() {
     }
     assert!(get_probe_apply(&c, "apply-1").unwrap().is_none());
     assert_eq!(latest_probe_apply(&c).unwrap().unwrap().apply_id, "apply-6");
-    assert!(
-        latest_undoable_apply(&c, 7_000 + UNDO_WINDOW_MS - 1, None)
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        latest_undoable_apply(&c, 7_000 + UNDO_WINDOW_MS, None)
-            .unwrap()
-            .is_none()
-    );
-    // Undo is per provider: a newer apply on p2 and a bulk switch on p1 do not hide p1's apply.
-    record_probe_apply(&c, "apply-p2", "run-9", "p2", &report, 8_000).unwrap();
-    record_probe_apply(&c, "bulk_x", "bulk:bulk_x", "p1", &report, 8_500).unwrap();
-    let mine = |provider| {
-        latest_undoable_apply(&c, 9_000, Some(provider))
-            .unwrap()
-            .map(|record| record.apply_id)
-    };
-    assert_eq!(
-        (mine("p1"), mine("p2")),
-        (Some("apply-6".to_owned()), Some("apply-p2".to_owned()))
-    );
     delete_probe_apply(&c, "apply-6").unwrap();
     assert_eq!(get_probe_apply(&c, "apply-6").unwrap(), None);
 }

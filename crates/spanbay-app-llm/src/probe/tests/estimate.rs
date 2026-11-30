@@ -7,9 +7,7 @@ use super::support::{
 use crate::error::AppError;
 use crate::llm::probe::ProbeTest;
 use crate::llm::usage::PriceOverride;
-use crate::{
-    ProbeItem, llm_price_override_save_impl, llm_probe_estimate_impl, llm_probe_runs_list_impl,
-};
+use crate::{ProbeItem, llm_probe_estimate_impl, llm_probe_results_impl};
 
 fn price(model: &str, input: f64, output: f64) -> PriceOverride {
     PriceOverride {
@@ -39,7 +37,10 @@ async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
     let a = upstream(&state, "a", healthy).await;
     let names = names(10);
     for name in &names {
-        llm_price_override_save_impl(&state, price(name, 1.0, 4.0)).unwrap();
+        crate::with_connection(&state, |c| {
+            crate::llm::store::save_price_override(c, price(name, 1.0, 4.0), 0)
+        })
+        .unwrap();
     }
     let estimate = llm_probe_estimate_impl(&state, standard(a.items(&refs(&names))))
         .await
@@ -91,7 +92,7 @@ async fn estimating_sends_and_stores_nothing() {
     // Only the key's own model list may have been read (queued when the key was saved).
     assert!(a.fake.requests().iter().all(|seen| seen.method == "GET"));
     assert!(
-        llm_probe_runs_list_impl(&state, None, None)
+        llm_probe_results_impl(&state, Some(&a.key_id))
             .unwrap()
             .is_empty()
     );
@@ -125,13 +126,6 @@ async fn estimate_errors_match_the_run_errors() {
     assert!(matches!(
         llm_probe_estimate_impl(&state, standard(ghost)).await,
         Err(AppError::NotFound { .. })
-    ));
-    // Aliases are gone: a probe that names one is refused (as the run refuses it).
-    let mut by_alias = empty_input();
-    by_alias.alias = Some("nope".to_owned());
-    assert!(matches!(
-        llm_probe_estimate_impl(&state, by_alias).await,
-        Err(AppError::Validation { .. })
     ));
     // A run that was never confirmed still estimates; a Quick run of one model is cheap.
     let cheap = llm_probe_estimate_impl(&state, quick(a.items(&["a1"])))

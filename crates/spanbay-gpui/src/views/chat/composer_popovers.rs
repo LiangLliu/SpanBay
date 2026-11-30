@@ -5,13 +5,12 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::agent::model::ReasoningEffort;
-use spanbay_desktop::core::app::agent_sandbox_test_impl;
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
-    Anchor, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, h_row, icon_xs, list_row,
-    palette, pill_btn, popover, search_input, section_heading, to_hsla, v_col,
+    Anchor, ScrollableElement as _, UiIcon, btn_ghost, h_row, icon_xs, list_row, palette, pill_btn,
+    popover, search_input, section_heading, to_hsla, v_col,
 };
 
 use super::ChatView;
@@ -151,24 +150,12 @@ pub fn render_perm_popover(
             );
             let ent_link = chat_ref.clone();
             let pop_link = pop_cx.entity().clone();
-            let sb = agent_sandbox_test_impl();
             box_el.child(
                 v_col()
                     .gap(px(4.0))
                     .pt(px(5.0))
                     .border_t_1()
                     .border_color(to_hsla(pop_p.line.composite_over(pop_p.surface)))
-                    .child(
-                        h_row()
-                            .justify_between()
-                            .px(px(6.0))
-                            .child(
-                                div().text_xs().text_color(to_hsla(pop_p.muted)).child(
-                                    crate::ui::tr(pop_cx).chat().inspector_tabs_os_sandbox(),
-                                ),
-                            )
-                            .child(badge(format!("{:?}", sb.tier), Tone::Accent, pop_cx)),
-                    )
                     .child(
                         btn_ghost(
                             "chat-perm-eval-order",

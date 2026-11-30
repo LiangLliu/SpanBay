@@ -9,7 +9,7 @@ use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     checkbox::Checkbox,
     collapsible::Collapsible,
-    input::{Input, InputState, Textarea, TextareaState},
+    input::{Input, InputState},
     popover::Popover,
     progress::Progress,
     slider::{Slider, SliderState},
@@ -18,9 +18,8 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Div, ElementId, Entity, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Div, ElementId, Entity, Hsla, IntoElement,
+    ParentElement as _, SharedString, Styled as _, StyledImage as _, Window, div, px,
     transparent_black,
 };
 
@@ -183,45 +182,6 @@ pub fn text_tooltip(
     move |window, cx| Tooltip::new(tip_text.clone()).build(window, cx)
 }
 
-/// Compact, theme-adaptive monochrome icon + value metric datum with a native hover tooltip.
-///
-/// Uses `currentColor` vector SVG icons tinted from the active OKLCH palette (never fixed-color
-/// emoji) so legibility and visual harmony stay consistent across all 16 light and dark themes.
-#[must_use]
-pub fn metric_datum(
-    id: impl Into<ElementId>,
-    glyph: UiIcon,
-    value: impl Into<SharedString>,
-    tip: impl Into<SharedString>,
-    tone: Tone,
-    cx: &App,
-) -> Stateful<Div> {
-    let p = palette(cx);
-    let fg = match tone {
-        Tone::Neutral => to_hsla(p.muted),
-        Tone::Accent => to_hsla(p.accent),
-        Tone::Success => to_hsla(p.ok),
-        Tone::Warning => to_hsla(p.warn),
-        Tone::Danger => to_hsla(p.bad),
-    };
-    let hover_fg = match tone {
-        Tone::Neutral => to_hsla(p.ink),
-        _ => fg,
-    };
-    div()
-        .id(id)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .text_size(px(11.0))
-        .text_color(fg)
-        .hover(move |s| s.text_color(hover_fg))
-        .tooltip(text_tooltip(tip))
-        .child(icon_sized(glyph, Size::Size(px(11.5))))
-        .child(value.into())
-}
-
 /// Native anchored floating popover menu.
 #[must_use]
 pub fn popover(id: impl Into<ElementId>) -> Popover {
@@ -281,15 +241,6 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Checkbox {
 #[must_use]
 pub fn slider(state: &Entity<SliderState>) -> Slider {
     Slider::new(state).horizontal()
-}
-
-/// Seamless borderless multi-line textarea (used inside rounded composer cards).
-#[must_use]
-pub fn borderless_multiline(state: &Entity<TextareaState>) -> Div {
-    ime_escape_guarded(
-        state,
-        Textarea::new(state).appearance(false).bordered(false),
-    )
 }
 
 /// Sunken macOS-style search field with leading magnifying-glass icon, comfortable 30px height,

@@ -120,7 +120,6 @@ impl RequestsView {
                             t.http_format = default_fmt;
                             t.http_pretty = true;
                             t.http_formatted_text = pretty.as_ref().map(|f| f.text.clone());
-                            t.http_format_mode = pretty.map(|f| f.mode);
                             t.http_jsonpath_query.clear();
                             t.http_jsonpath_result = None;
                             t.last_http_at_ms = Some(current_time_ms());
@@ -231,13 +230,11 @@ impl RequestsView {
         };
         let text = if !pretty {
             tab.http_formatted_text = None;
-            tab.http_format_mode = Some("Raw".into());
             resp.body_text
         } else {
             match response_format_body_impl(runtime(cx).state(), body_source_of(&resp), format) {
                 Ok(fmt) => {
                     tab.http_formatted_text = Some(fmt.text.clone());
-                    tab.http_format_mode = Some(fmt.mode);
                     fmt.text
                 }
                 Err(_) => resp.body_text,

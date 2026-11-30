@@ -18,7 +18,7 @@ use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::llm::balance::RefreshTrigger;
 use crate::llm::capabilities::{Capability, CapabilitySource};
-use crate::llm::catalog::{self, CatalogEntry, CatalogIndex};
+use crate::llm::catalog::CatalogIndex;
 use crate::llm::events::LlmEvent;
 use crate::llm::key_book::KeyState;
 use crate::llm::presets::{self, PresetCatalog, PresetCategory, ProviderPreset};
@@ -561,23 +561,11 @@ impl std::fmt::Debug for SaveProviderKeyInput {
     }
 }
 
-/// Creates (empty `id`) or updates a key; the secret and the management token go to the secret
-/// store in the same transaction.
+/// Creates (empty `id`) or updates a key, refused with `stale_write` when the stored key is not
+/// the version the page read (`expected_updated_at_ms`).
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the provider does not exist.
-pub fn llm_key_save_impl(
-    state: &AppState,
-    input: SaveProviderKeyInput,
-) -> Result<ProviderKey, AppError> {
-    llm_key_save_guarded_impl(state, input, None)
-}
-
-/// [`llm_key_save_impl`] refused with `stale_write` when the stored key is not the version the
-/// page read (`expected_updated_at_ms`).
-///
-/// # Errors
-/// As [`llm_key_save_impl`], plus [`AppError::Conflict`] for a stale version.
+/// [`AppError::NotFound`] when the provider does not exist, [`AppError::Conflict`] for a stale version.
 pub fn llm_key_save_guarded_impl(
     state: &AppState,
     input: SaveProviderKeyInput,
@@ -993,37 +981,6 @@ pub fn llm_model_delete_impl(
         provider_id: provider_id.to_owned(),
     });
     Ok(())
-}
-
-// ------------------------------------------------------------------ catalog
-
-/// Catalog entries whose id contains `query`.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_catalog_search_impl(
-    state: &AppState,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<CatalogEntry>, AppError> {
-    with_connection(state, |connection| {
-        ensure_catalog(connection)?;
-        catalog::search(connection, query, limit.clamp(1, 200))
-    })
-}
-
-/// The catalog entry that best matches `model_id`.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_catalog_lookup_impl(
-    state: &AppState,
-    model_id: &str,
-) -> Result<Option<CatalogEntry>, AppError> {
-    with_connection(state, |connection| {
-        ensure_catalog(connection)?;
-        catalog::lookup(connection, model_id)
-    })
 }
 
 #[cfg(test)]

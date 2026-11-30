@@ -113,14 +113,6 @@ impl AttemptError {
         }
     }
 
-    /// Whether the upstream rejected the credential or the account (401, 402, 403). That says
-    /// nothing about the model or the provider as a whole, so a request moves on to the next key
-    /// (see `failover::Failure::verdict`) and is final when none is left.
-    #[must_use]
-    pub fn auth_rejected(&self) -> bool {
-        matches!(self, Self::Status { status, .. } if (401..=403).contains(status))
-    }
-
     /// Whether the upstream stream ended without a single content event (an empty answer).
     #[must_use]
     pub fn is_empty_stream(&self) -> bool {

@@ -9,7 +9,6 @@ use spanbay_model::models::{
     effective_cookie_path,
 };
 use spanbay_model::validation::WorkspaceError;
-use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
 const SESSION_COOKIE_WORKSPACE_ID: &str = "ws_execution";
@@ -138,7 +137,7 @@ fn apply_session_cookie(session_cookies: &mut Vec<CookieJarEntry>, captured: &Ex
         return;
     }
 
-    let timestamp = now_millis().to_string();
+    let timestamp = spanbay_base::time::now_ms().to_string();
     let entry = CookieJarEntry::from_resolved_cookie(
         SESSION_COOKIE_WORKSPACE_ID,
         None,
@@ -158,12 +157,6 @@ fn apply_session_cookie(session_cookies: &mut Vec<CookieJarEntry>, captured: &Ex
     if let Ok(entry) = entry {
         session_cookies.push(entry);
     }
-}
-
-fn now_millis() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis())
 }
 
 /// Composes the `Cookie` header for `url` from the unexpired matching jar entries. `direct` is

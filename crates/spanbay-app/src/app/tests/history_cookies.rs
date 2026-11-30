@@ -3,15 +3,14 @@
 use std::fs;
 
 use super::support::{history_list, temp_path};
-use crate::app::misc_logic_service::history_page_impl;
+use crate::app::misc_logic_service::{history_entries_delete_impl, history_page_impl};
 use crate::app::{
     AppState, cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl, cookie_jar_export_impl,
     cookie_jar_export_save_to_path_impl, cookie_jar_import_impl,
     cookie_jar_import_open_file_from_path_impl, cookie_jar_list_impl, cookie_jar_restore_many_impl,
-    cookie_jar_timestamp, cookie_jar_update_expiry_impl, cookie_jar_update_flags_impl,
-    cookie_jar_update_key_impl, cookie_jar_update_scope_impl, cookie_jar_update_value_impl,
-    history_clear_impl, history_delete_many_impl, history_get_impl, history_restore_many_impl,
-    request_delete_impl, workspace_create_impl,
+    cookie_jar_timestamp, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
+    history_clear_filtered_impl, history_get_impl, history_restore_many_impl, request_delete_impl,
+    workspace_create_impl,
 };
 use crate::error::AppError;
 use crate::workspace::{
@@ -325,27 +324,6 @@ fn cookie_updates_reject_foreign_workspaces_and_persist_each_edited_field() {
         false,
         None,
     ));
-    not_found(cookie_jar_update_expiry_impl(
-        &state,
-        other(),
-        id.clone(),
-        None,
-        Some("1".into()),
-    ));
-    not_found(cookie_jar_update_scope_impl(
-        &state,
-        other(),
-        id.clone(),
-        false,
-    ));
-    not_found(cookie_jar_update_key_impl(
-        &state,
-        other(),
-        id.clone(),
-        "renamed".into(),
-        "evil.example".into(),
-        "/".into(),
-    ));
     assert!(
         cookie_jar_delete_many_impl(&state, other(), vec![id.clone()])
             .unwrap()
@@ -394,82 +372,6 @@ fn cookie_updates_reject_foreign_workspaces_and_persist_each_edited_field() {
     assert!(!unset_flags.secure && !unset_flags.http_only && unset_flags.same_site.is_none());
     assert_saved(&unset_flags);
     reset();
-
-    // The dash form reads; the stored expiry is the canonical absolute date.
-    let expiry = cookie_jar_update_expiry_impl(
-        &state,
-        "ws_billing".into(),
-        id.clone(),
-        Some("Mon, 21-Oct-2030 07:28:00 GMT".into()),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        (expiry.expires.as_deref(), expiry.max_age.as_deref()),
-        (Some("Mon, 21 Oct 2030 07:28:00 GMT"), None)
-    );
-    assert_saved(&expiry);
-    // A Max-Age wins and is fixed as an absolute date counted from the edit.
-    let before = std::time::SystemTime::now();
-    let aged = cookie_jar_update_expiry_impl(
-        &state,
-        "ws_billing".into(),
-        id.clone(),
-        Some("Mon, 21 Oct 2030 07:28:00 GMT".into()),
-        Some("3600".into()),
-    )
-    .unwrap();
-    assert_eq!(aged.max_age, None);
-    let at = httpdate::parse_http_date(aged.expires.as_deref().unwrap()).unwrap();
-    let lifetime = at.duration_since(before).unwrap_or_default().as_secs();
-    assert!((3590..=3600).contains(&lifetime), "{lifetime}");
-    assert_saved(&aged);
-    let unset_expiry = cookie_jar_update_expiry_impl(
-        &state,
-        "ws_billing".into(),
-        id.clone(),
-        Some(" ".into()),
-        Some(" ".into()),
-    )
-    .unwrap();
-    assert_eq!(
-        (
-            unset_expiry.expires.as_deref(),
-            unset_expiry.max_age.as_deref()
-        ),
-        (None, None)
-    );
-    assert_saved(&unset_expiry);
-    reset();
-
-    let scoped =
-        cookie_jar_update_scope_impl(&state, "ws_billing".into(), id.clone(), false).unwrap();
-    assert!(!scoped.host_only);
-    assert_eq!(scoped.value, "abc123");
-    assert_saved(&scoped);
-    reset();
-
-    let rekeyed = cookie_jar_update_key_impl(
-        &state,
-        "ws_billing".into(),
-        id,
-        " auth ".into(),
-        ".API.EXAMPLE.COM ".into(),
-        "admin".into(),
-    )
-    .unwrap();
-    assert_eq!(
-        rekeyed.id.as_str(),
-        "cookie:ws_billing:api.example.com:/admin:auth"
-    );
-    assert!(
-        rekeyed.name == "auth"
-            && rekeyed.domain == "api.example.com"
-            && rekeyed.path == "/admin"
-            && rekeyed.host_only
-    );
-    assert_eq!(rekeyed.value, "abc123");
-    assert_saved(&rekeyed);
 }
 
 #[test]
@@ -619,12 +521,13 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
         Err(AppError::NotFound { .. })
     ));
     assert!(
-        history_delete_many_impl(
+        history_entries_delete_impl(
             &state,
             "ws_other".into(),
             vec!["hist_first".into(), "hist_second".into()],
         )
         .unwrap()
+        .removed
         .is_empty()
     );
     assert_eq!(
@@ -642,10 +545,10 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
     ));
     assert!(history_get_impl(&state, "ws_billing".into(), " ".into()).is_err());
 
-    history_delete_many_impl(&state, "ws_billing".into(), vec!["hist_fail".into()]).unwrap();
+    history_entries_delete_impl(&state, "ws_billing".into(), vec!["hist_fail".into()]).unwrap();
 
     assert!(
-        history_delete_many_impl(
+        history_entries_delete_impl(
             &state,
             "ws_billing".into(),
             vec!["hist_first".into(), " ".into()],
@@ -658,7 +561,7 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
             .len(),
         2
     );
-    let deleted = history_delete_many_impl(
+    let deleted = history_entries_delete_impl(
         &state,
         "ws_billing".into(),
         vec![
@@ -669,7 +572,7 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
     )
     .unwrap();
     assert_eq!(
-        deleted,
+        deleted.removed,
         vec!["hist_first".to_string(), "hist_second".to_string()]
     );
     assert!(
@@ -690,17 +593,15 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
             .collect::<Vec<_>>(),
         ["hist_second", "hist_first"]
     );
-    let cleared = history_clear_impl(&state, "ws_billing".into()).unwrap();
-    assert_eq!(
-        cleared,
-        vec!["hist_first".to_string(), "hist_second".to_string()]
-    );
+    let cleared =
+        history_clear_filtered_impl(&state, "ws_billing".into(), HistoryFilter::default()).unwrap();
+    assert_eq!(cleared, 2);
     assert!(
         history_list(&state, "ws_billing".into(), None, None)
             .unwrap()
             .is_empty()
     );
-    assert!(history_clear_impl(&state, " ".into()).is_err());
+    assert!(history_clear_filtered_impl(&state, " ".into(), HistoryFilter::default()).is_err());
 }
 
 #[test]
@@ -828,22 +729,11 @@ fn history_delete_undo_restores_full_rows_and_rejects_foreign_expired_or_forged_
 }
 
 #[test]
-fn a_delete_of_more_than_200_rows_gets_no_token_and_prune_preview_counts_per_workspace_or_all() {
-    use crate::app::misc_logic_service::{
-        HISTORY_UNDO_MAX_ROWS, history_entries_delete_impl, history_prune_preview_impl,
-    };
+fn a_delete_of_more_than_200_rows_gets_no_token() {
+    use crate::app::misc_logic_service::{HISTORY_UNDO_MAX_ROWS, history_entries_delete_impl};
 
-    let state = state_with_workspaces(&["ws_a", "ws_b"]);
+    let state = state_with_workspaces(&["ws_a"]);
     let ids = seed_rows(&state, "ws_a", HISTORY_UNDO_MAX_ROWS + 1);
-    seed_rows(&state, "ws_b", 30);
-    let preview = |ws: Option<&str>, keep| {
-        history_prune_preview_impl(&state, ws.map(str::to_owned), keep).unwrap()
-    };
-    assert_eq!(preview(Some("ws_a"), 10), 191);
-    assert_eq!(preview(Some("ws_b"), 10), 20);
-    assert_eq!(preview(None, 10), 211);
-    assert_eq!(preview(None, 2000), 0);
-
     let removed = history_entries_delete_impl(&state, "ws_a".into(), ids).unwrap();
     assert_eq!(removed.removed.len(), HISTORY_UNDO_MAX_ROWS + 1);
     assert_eq!(removed.undo_token, None);

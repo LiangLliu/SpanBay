@@ -426,39 +426,6 @@ pub fn global_context_get_impl(state: &AppState) -> Result<GlobalContextSnapshot
     })
 }
 
-/// Lists all app-global profiles (secrets redacted).
-pub fn global_profile_list_impl(state: &AppState) -> Result<Vec<GlobalProfileDto>, AppError> {
-    let store = state.store();
-    let profiles = store.list_global_profiles().map_err(command_error)?;
-    Ok(profiles.iter().map(GlobalProfileDto::from).collect())
-}
-
-/// Returns the app-global shared variables & secrets with live reference impact counts.
-pub fn app_globals_get_impl(state: &AppState) -> Result<AppGlobalsDto, AppError> {
-    let store = state.store();
-    let variables = store.list_app_global_variables().map_err(command_error)?;
-    let references = scan_global_references(&store)?;
-    Ok(AppGlobalsDto {
-        revision: app_globals_revision(&variables),
-        variables: redact_variables("app_global", &variables),
-        references,
-    })
-}
-
-/// Returns reference impact for the specified keys (or all referenced keys when empty).
-pub fn global_key_impact_impl(
-    state: &AppState,
-    keys: &[String],
-) -> Result<BTreeMap<String, GlobalKeyUsageDto>, AppError> {
-    let store = state.store();
-    let mut refs = scan_global_references(&store)?;
-    if !keys.is_empty() {
-        let wanted: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
-        refs.retain(|k, _| wanted.contains(k.as_str()));
-    }
-    Ok(refs)
-}
-
 /// Creates or updates a global profile. If the profile is (or becomes) active and alters any
 /// provider's resolved host without `confirm_host_change`, refuses with
 /// [`ErrorCode::HostChangeNeedsConfirm`].

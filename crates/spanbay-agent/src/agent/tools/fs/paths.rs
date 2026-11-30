@@ -15,8 +15,6 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::agent::model::{ToolErrorCode, coded_error_text};
-use crate::agent::sandbox::denied_locations;
-use crate::agent::sandbox::protect::{CARGO_CONFIGS, PROTECTED_DIRS, STARTUP_FILES};
 use spanbay_base::error::AppError;
 
 /// The directories a path may never be inside, whatever the workspace is.
@@ -27,15 +25,12 @@ pub struct PathGuard {
 
 impl PathGuard {
     /// A guard that denies `data_root` (SpanBay's data directory: database, secrets, attachments)
-    /// and every credential location below `home` the shell sandbox hides (`~/.ssh`, `~/.aws`,
-    /// `~/.kube`, …: the one list of [`denied_locations`]), under their canonical spellings.
+    /// and every sensitive credential location below `home` (`~/.ssh`, `~/.aws`, `~/.kube`, …:
+    /// [`denied_locations`]), under their canonical spellings.
     #[must_use]
     pub fn new(data_root: Option<&Path>, home: Option<&Path>) -> Self {
         Self {
-            denied: denied_locations(data_root, home)
-                .into_iter()
-                .map(|(path, _)| path)
-                .collect(),
+            denied: denied_locations(data_root, home),
         }
     }
 
@@ -174,9 +169,8 @@ pub fn canonical_workspace(workspace_dir: &Path) -> Result<PathBuf, AppError> {
 
 /// Checks that the canonical folder `canonical` may be a session workspace: not the filesystem
 /// root, not the home directory or a folder above it, not SpanBay's data directory (or inside
-/// or above it), and neither inside nor above a hidden credential location. The shell sandbox lets
-/// a command write the whole workspace and the file tools read it, so such a folder would hand out
-/// what the read-deny list hides. The one check of the session folder, the file tools and `shell`.
+/// or above it), and neither inside nor above a hidden credential location. The file tools and
+/// `shell` refuse such a workspace so sensitive directories cannot be bound as a project folder.
 ///
 /// # Errors
 /// [`AppError::Validation`] naming the reason.
@@ -203,7 +197,7 @@ pub fn check_workspace(
     }
     if denied_locations(None, home)
         .iter()
-        .any(|(path, _)| overlaps(path))
+        .any(|path| overlaps(path))
     {
         return Err(AppError::validation(
             "the workspace cannot contain or be inside a credential folder (such as ~/.ssh, ~/.aws or ~/Library/Keychains); pick a project folder",
@@ -305,7 +299,7 @@ const CREDENTIAL_EXTENSIONS: [&str; 3] = [".pem", ".p12", ".pfx"];
 /// remote URLs often hold tokens, `.git-credentials`, `.npmrc`, `.pypirc`, `.netrc`,
 /// `.docker/config.json`, `id_*` keys, `*.pem`, `*.p12`, `*.pfx`) and, for writes, git hooks and
 /// config, `.claude/`, `.agents/`, `.cursor/`, `.husky/`, `.vscode/`, `.idea/`,
-/// `.cargo/config.toml` and shell or direnv startup files (the sandbox's protected list). Matching is ASCII case-insensitive
+/// `.cargo/config.toml` and shell or direnv startup files. Matching is ASCII case-insensitive
 /// because macOS and Windows file systems are.
 #[must_use]
 pub fn approval_reason(workspace: &Path, path: &Path, for_write: bool) -> Option<String> {
@@ -360,4 +354,112 @@ pub fn approval_reason(workspace: &Path, path: &Path, for_write: bool) -> Option
             relative_display(workspace, path)
         )
     })
+}
+
+/// Shell and direnv startup files; writing one runs code in every later terminal.
+const STARTUP_FILES: [&str; 9] = [
+    ".zshrc",
+    ".bashrc",
+    ".profile",
+    ".zprofile",
+    ".zshenv",
+    ".zlogin",
+    ".bash_profile",
+    ".bash_login",
+    ".envrc",
+];
+
+/// Folders whose files steer later agent sessions (skills, instructions, settings), run on a git
+/// commit (`.husky`) or run when the folder is opened in an editor (tasks, launch configs).
+const PROTECTED_DIRS: [&str; 6] = [
+    ".claude", ".agents", ".cursor", ".husky", ".vscode", ".idea",
+];
+
+/// Cargo's per-project configuration (`.cargo/<name>`): it can swap the linker or a runner.
+const CARGO_CONFIGS: [&str; 2] = ["config.toml", "config"];
+
+/// Sensitive credential and browser locations below `$HOME` that file tools and workspace binding
+/// always refuse to access.
+const HOME_READ_DENY: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".config/gh",
+    ".config/gcloud",
+    ".azure",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".docker",
+    ".kube",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    // Only git's credential file is hidden, not the whole `~/.config/git` (which holds user identity).
+    ".git-credentials",
+    ".config/git/credentials",
+    ".config/op",
+    ".password-store",
+    ".vault-token",
+    ".terraform.d/credentials.tfrc.json",
+    ".oci",
+    ".config/doctl",
+    ".gem/credentials",
+    ".m2/settings.xml",
+    ".local/share/keyrings",
+    // Shell history often holds pasted tokens.
+    ".bash_history",
+    ".zsh_history",
+    "Library/Keychains",
+    "Library/Cookies",
+    "Library/Safari",
+    "Library/Messages",
+    "Library/Mail",
+    "Library/Group Containers/2BUA8C4S2C.com.1password",
+    // Chat apps (sessions and message caches).
+    "Library/Application Support/Slack",
+    "Library/Application Support/discord",
+    ".config/Slack",
+    ".config/discord",
+    // Browser profiles (cookies, saved logins).
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Chromium",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/BraveSoftware",
+    "Library/Application Support/Arc",
+    "Library/Application Support/Vivaldi",
+    "Library/Application Support/Firefox",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/microsoft-edge",
+    ".config/BraveSoftware",
+    ".config/vivaldi",
+    ".mozilla",
+];
+
+/// The canonical form of `path`, or `path` itself when it cannot be resolved (it does not exist).
+fn canonical(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Locations no file tool or workspace binding may touch: `data_root` and every [`HOME_READ_DENY`]
+/// entry below `home`. Symlinks are listed under both their own name and their canonical target.
+fn denied_locations(data_root: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut hidden = Vec::new();
+    let mut push = |path: PathBuf| {
+        let real = canonical(&path);
+        if real != path {
+            hidden.push(real);
+        }
+        hidden.push(path);
+    };
+    if let Some(root) = data_root {
+        push(canonical(root));
+    }
+    if let Some(home) = home {
+        let home = canonical(home);
+        for relative in HOME_READ_DENY {
+            push(home.join(relative));
+        }
+    }
+    hidden
 }

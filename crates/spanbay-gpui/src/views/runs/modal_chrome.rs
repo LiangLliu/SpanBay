@@ -13,8 +13,8 @@ use spanbay_desktop::state::{
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_primary, btn_secondary, card,
-    choice_chip, h_row, icon_xs, palette, section_heading, status_indicator, text_tooltip, to_hsla,
-    v_col,
+    choice_chip, h_row, icon_xs, palette, process_zoom_pill, section_heading, status_indicator,
+    text_tooltip, to_hsla, v_col,
 };
 
 use super::modal::WorkflowMonitorModal;
@@ -375,9 +375,30 @@ pub fn render_modal_view_bar(
                     },
                 ))
             }))
-            .child(zoom_pill("wf-zoom-75", "75%", 0.75, scale, cx))
-            .child(zoom_pill("wf-zoom-100", "100%", 1.0, scale, cx))
-            .child(zoom_pill("wf-zoom-115", "115%", 1.15, scale, cx))
+            .child(process_zoom_pill(
+                "wf-zoom-75",
+                "75%",
+                0.75,
+                scale,
+                WorkflowMonitorModal::set_zoom,
+                cx,
+            ))
+            .child(process_zoom_pill(
+                "wf-zoom-100",
+                "100%",
+                1.0,
+                scale,
+                WorkflowMonitorModal::set_zoom,
+                cx,
+            ))
+            .child(process_zoom_pill(
+                "wf-zoom-115",
+                "115%",
+                1.15,
+                scale,
+                WorkflowMonitorModal::set_zoom,
+                cx,
+            ))
             .children(((scale - 1.0).abs() > 0.01).then(|| {
                 btn_ghost("wf-zoom-reset", ch.graph_zoom_fit())
                     .on_click(cx.listener(|this, _, _, cx| this.set_zoom(1.0, cx)))
@@ -435,17 +456,6 @@ pub fn render_modal_view_bar(
         )
         .children(graph_tools)
         .into_any_element()
-}
-
-fn zoom_pill(
-    id: &'static str,
-    label: &'static str,
-    target: f32,
-    current: f32,
-    cx: &mut Context<WorkflowMonitorModal>,
-) -> impl IntoElement {
-    choice_chip(id, label, (current - target).abs() < 0.02, cx)
-        .on_click(cx.listener(move |this, _, _, cx| this.set_zoom(target, cx)))
 }
 
 pub fn render_modal_footer(

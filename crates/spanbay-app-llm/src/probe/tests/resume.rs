@@ -9,7 +9,7 @@ use super::support::{
 };
 use crate::error::AppError;
 use crate::llm::probe::test_support::{Reply, Seen, openai_fake};
-use crate::{ProbeEvent, llm_probe_results_impl, llm_probe_run_impl, llm_probe_runs_list_impl};
+use crate::{ProbeEvent, llm_probe_results_impl, llm_probe_run_impl};
 
 fn switchable(broken: &Arc<AtomicBool>) -> impl Fn(&Seen) -> Reply + Send + Sync + 'static {
     let broken = Arc::clone(broken);
@@ -47,9 +47,11 @@ async fn retry_failed_reruns_only_failed_cells_and_links_previous_run() {
     let (second, _) = run_ok(&state, retry(&first.run_id)).await;
     assert_eq!((second.total, second.passed), (6, 6));
     assert_eq!(a.gets().len(), gets);
-    let runs = llm_probe_runs_list_impl(&state, None, None).unwrap();
+    let second_row = crate::llm::store::get_probe_run(state.store().connection(), &second.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        runs[0].previous_run_id.as_deref(),
+        second_row.previous_run_id.as_deref(),
         Some(first.run_id.as_str())
     );
     assert!(matches!(
@@ -86,11 +88,4 @@ async fn stop_then_run_remaining_finishes_untested_cells_and_rejects_aliases() {
     let latest = llm_probe_results_impl(&state, Some(&a.key_id)).unwrap();
     assert_eq!(latest.len(), 8);
     assert!(latest.iter().all(|row| row.status_word == "ready"));
-
-    let mut alias_input = empty_input();
-    alias_input.alias = Some("smart".to_owned());
-    assert!(matches!(
-        run(&state, alias_input).await,
-        Err(AppError::Validation { .. })
-    ));
 }

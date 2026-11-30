@@ -42,14 +42,14 @@ mod usage;
 
 pub use crate::llm::probe::ProbeResult;
 pub use crate::llm::providers::{
-    KeyStrategy, LIST_IN_MODELS_DEFAULT_MAX, MAX_SNIFF_EVIDENCE, Provider, SaveProviderOptions,
-    SniffPersist, outbound_hosts, provider_lists_direct_ids, redact_proxy_url, validate_proxy_url,
+    KeyStrategy, MAX_SNIFF_EVIDENCE, Provider, SaveProviderOptions, SniffPersist, outbound_hosts,
+    redact_proxy_url, validate_proxy_url,
 };
 pub use spanbay_llm_domain::llm::records::{
-    Alias, AliasTarget, BulkEnableReport, CaptureStats, ClearReport, ClientHashEntry, ClientInput,
-    ClientLimits, ClientPolicyInput, ClientWithToken, DEFAULT_LOG_PAGE, FactColumns, FactSource,
-    GatewayClient, KeyRunState, KeyRuntime, KeyTest, KeyVerdict, LOG_ROWS_PER_SOURCE, LOG_SOURCES,
-    LogDetail, LogFilter, LogPage, LogPageResult, MAX_ALLOW_ENTRIES, MAX_CLIENTS, MAX_LOG_PAGE,
+    BulkEnableReport, CaptureStats, ClearReport, ClientHashEntry, ClientInput, ClientLimits,
+    ClientPolicyInput, ClientWithToken, DEFAULT_LOG_PAGE, FactColumns, FactSource, GatewayClient,
+    KeyRunState, KeyRuntime, KeyTest, KeyVerdict, LOG_ROWS_PER_SOURCE, LOG_SOURCES, LogDetail,
+    LogFilter, LogPage, LogPageResult, MAX_ALLOW_ENTRIES, MAX_CLIENTS, MAX_LOG_PAGE,
     MAX_NAME_CHARS, MintedToken, ModelRef, ModelSource, ModelsListing, ModelsListingState,
     ProbeApplyRecord, ProviderKey, ProviderModel, RequestLogEntry, StatusClass, TOUCH_INTERVAL_MS,
     TokenLookup, UndoReport, book_entry, derive_log_reason, match_token, mint_token, token_tag,
@@ -74,7 +74,7 @@ pub use health_stats::{
 };
 pub use identity::{
     FormerName, Purged, list_former_names, mark_reviewed, provider_name_holder, purge_references,
-    recent_callers, tombstone_ids, unique_provider_name,
+    tombstone_ids, unique_provider_name,
 };
 pub use key_models::{KeyModel, list_key_models, replace_key_models};
 pub use key_secrets::{
@@ -86,28 +86,31 @@ pub use keys::{
     MAX_GROUP_NAME_CHARS, delete_key, get_key, key_last_used, list_keys, save_key,
     save_key_guarded, set_key_balance, unique_key_name,
 };
+#[cfg(test)]
+pub use ledger::delete_applied;
 pub use ledger::{
-    HISTORY_WRITES_KEPT, LedgerEntry, delete_applied, delete_applied_for_app,
-    delete_applied_for_client, delete_applied_ids, latest_applied, latest_applied_for_app,
-    prune_history, record_applied, referenced_backups,
+    HISTORY_WRITES_KEPT, LedgerEntry, delete_applied_for_app, delete_applied_for_client,
+    delete_applied_ids, latest_applied, latest_applied_for_app, prune_history, record_applied,
+    referenced_backups,
 };
 pub use log::{
     LogWrite, PruneLimits, PruneReport, clear_log, count_log, get_log, insert_log, list_log,
     log_id_for_request_id, new_request_id, prune_log, query_log_page,
 };
-pub use model_capabilities::{
-    record_measured, record_measured_context, set_model_capabilities_override,
-    swap_capability_states,
-};
+#[cfg(any(test, feature = "test-support"))]
+pub use model_capabilities::set_model_capabilities_override;
+pub use model_capabilities::{record_measured, swap_capability_states};
 pub use model_listing::{
     ListedModel, ack_model_drift, apply_model_listing, confirm_listed, insert_models_from_sniff,
 };
 pub use models::{delete_model, get_model, list_models, save_model};
+#[cfg(any(test, feature = "test-support"))]
+pub use pricing::save_price_override;
 pub use pricing::{
-    KeyedPricing, ModelDetailCatalog, PriceBookSnapshot, delete_alias, delete_price_override,
-    delete_pricing, effective_price, effective_priced, list_pricing, load_price_book_snapshot,
-    model_detail_catalog, pick_rows, price_overrides, resolve_price, save_alias,
-    save_price_override, save_pricing, save_provider_pricing,
+    KeyedPricing, ModelDetailCatalog, PriceBookSnapshot, delete_alias, delete_pricing,
+    effective_price, effective_priced, list_pricing, load_price_book_snapshot,
+    model_detail_catalog, pick_rows, price_overrides, resolve_price, save_alias, save_pricing,
+    save_provider_pricing,
 };
 pub use probe::{
     HISTORY_RUNS_PER_PAIR, list_probe_history, list_probe_results, persist_cell, probe_run_results,
@@ -117,13 +120,13 @@ pub use probe::{
 pub use probe_runs::reopen_probe_run;
 pub use probe_runs::{
     MAX_APPLY_LOG, ProbeRunRow, finish_probe_run, get_probe_apply, get_probe_run,
-    latest_probe_apply_at, latest_probe_run, latest_undoable_apply, list_probe_runs,
-    record_probe_apply, record_probe_request, set_probe_run_summary, start_probe_run,
-    unfinished_probe_runs,
+    latest_probe_apply_at, record_probe_apply, record_probe_request, set_probe_run_summary,
+    start_probe_run, unfinished_probe_runs,
 };
+#[cfg(test)]
+pub use provider_secrets::set_custom_balance;
 pub use provider_secrets::{
     HeaderHints, provider_header_hints, resolve_provider_headers, resolved_custom_balance,
-    set_custom_balance,
 };
 #[cfg(feature = "test-support")]
 pub use provider_state::overwrite_provider_base_url_for_test;
@@ -132,12 +135,7 @@ pub use providers::{
     delete_provider, forget_provider_old_host, get_provider, list_providers,
     resolve_provider_for_runtime, resolve_provider_with_scopes, save_provider, save_provider_with,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use routing::save_legacy_name;
-pub use routing::{
-    LegacyName, MAX_FALLBACKS, delete_legacy_name, list_fallbacks, list_legacy_names,
-    set_model_fallbacks,
-};
+pub use routing::{MAX_FALLBACKS, list_fallbacks, set_model_fallbacks};
 pub use sniff_create::{
     KeyCheck, NewKeyFromSniff, NewProviderFromSniff, SniffChecks, create_provider_from_sniff,
 };

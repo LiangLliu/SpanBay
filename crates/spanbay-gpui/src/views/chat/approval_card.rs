@@ -1,6 +1,6 @@
 //! Tool approval card docked above the composer (`.overhaul/chat-redesign-spec.md` §7.1):
 //! - Full preview (command with bold operators + cwd; full scrollable unified diff with Review Panel link),
-//! - Compact single-line sandbox & permission-layer metadata,
+//! - Compact single-line permission-layer metadata,
 //! - Allow Once (`↵ Enter`), Allow Scope (`允许范围 ▾`), and Deny with Feedback (`Tab` or click
 //!   `拒绝` -> type guidance -> `↵ Enter` denies and continues the turn without aborting).
 
@@ -12,8 +12,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::agent::approvals::ApprovalAnswer;
 use spanbay_desktop::core::agent::model::{
-    ApprovalDecision, ApprovalScope, RiskLevel, RiskTag, SandboxKind, ToolApprovalPreview,
-    ToolClass,
+    ApprovalDecision, ApprovalScope, RiskLevel, RiskTag, ToolApprovalPreview,
 };
 use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::state::{GraphNodeStatus, LiveApproval};
@@ -44,7 +43,6 @@ impl ChatView {
             scope: ApprovalScope::Once,
             message: reason,
             edited_arguments: None,
-            allow_network_once: false,
         };
         self.send_approval_answer(run_id, call_id, answer, cx);
     }
@@ -59,11 +57,13 @@ impl ChatView {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn active_deny_reason_call(&self) -> Option<&str> {
         self.deny_reason_call.as_deref()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_deny_reason_text(
         &mut self,
         text: impl Into<SharedString>,
@@ -139,8 +139,6 @@ pub fn render_approval_gate(
     let denying = view.deny_reason_call.as_deref() == Some(appr.call_id.as_str());
     let run_once = appr.run_id.clone();
     let call_once = appr.call_id.clone();
-    let run_net = appr.run_id.clone();
-    let call_net = appr.call_id.clone();
     let run_sess = appr.run_id.clone();
     let call_sess = appr.call_id.clone();
     let call_deny = appr.call_id.clone();
@@ -206,7 +204,6 @@ pub fn render_approval_gate(
                     call_sess.clone(),
                     ApprovalDecision::Allow,
                     ApprovalScope::Session,
-                    false,
                     cx,
                 );
             }))
@@ -230,22 +227,6 @@ pub fn render_approval_gate(
                 cx.notify();
             }))
         }))
-        .children(appr.request.network.then(|| {
-            btn_secondary(
-                SharedString::from(format!("appr-net-{call_net}")),
-                ch.gates_allow_net(),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.answer_approval_ext(
-                    run_net.clone(),
-                    call_net.clone(),
-                    ApprovalDecision::Allow,
-                    ApprovalScope::Once,
-                    true,
-                    cx,
-                );
-            }))
-        }))
         .child(
             btn_primary(
                 SharedString::from(format!("appr-once-{call_once}")),
@@ -257,7 +238,6 @@ pub fn render_approval_gate(
                     call_once.clone(),
                     ApprovalDecision::Allow,
                     ApprovalScope::Once,
-                    false,
                     cx,
                 );
             })),
@@ -296,8 +276,6 @@ pub fn render_approval_gate(
     for tag in card_info.map_or(&[][..], |c| c.tags.as_slice()) {
         let label = match tag {
             RiskTag::ChainedCommand => ch.approval_tag_chained_command(),
-            RiskTag::NoSandbox => ch.approval_tag_no_sandbox(),
-            RiskTag::SandboxOff => ch.approval_tag_sandbox_off(),
         };
         head_badges = head_badges.child(badge(label, Tone::Warning, cx));
     }
@@ -376,7 +354,7 @@ fn risk_label(risk: RiskLevel, cx: &App) -> &'static str {
     }
 }
 
-/// Compact single-line sandbox & permission-layer metadata, plus a warning line if a stored rule could not be used.
+/// Compact single-line permission-layer metadata, plus a warning line if a stored rule could not be used.
 fn reason_lines(appr: &LiveApproval, cx: &App) -> Vec<Div> {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
@@ -388,7 +366,6 @@ fn reason_lines(appr: &LiveApproval, cx: &App) -> Vec<Div> {
             "mcp_untrusted" => Some(ch.approval_why_mcp_untrusted()),
             "protected_path" => Some(ch.approval_why_protected_path()),
             "stdin_targets" => Some(ch.approval_why_stdin_targets()),
-            "no_sandbox" => Some(ch.approval_why_no_sandbox()),
             "tool_setting" => Some(ch.approval_why_tool_setting()),
             "ask_rule" => Some(ch.approval_why_ask_rule()),
             "folder_busy" => Some(ch.approval_why_folder_busy()),
@@ -405,18 +382,7 @@ fn reason_lines(appr: &LiveApproval, cx: &App) -> Vec<Div> {
         "mode_default" => Some(ch.approval_layer_mode_default()),
         _ => None,
     });
-    let sandbox = (req.class == ToolClass::Exec).then(|| {
-        match card.map_or(req.sandbox, |c| c.sandbox.usable()) {
-            SandboxKind::Seatbelt => ch.approval_sandbox_seatbelt(),
-            SandboxKind::Bubblewrap => ch.approval_sandbox_bubblewrap(),
-            SandboxKind::None => ch.approval_sandbox_none(),
-        }
-    });
-
-    let mut parts: Vec<String> = Vec::with_capacity(3);
-    if let Some(sb) = sandbox {
-        parts.push(sb.to_owned());
-    }
+    let mut parts: Vec<String> = Vec::with_capacity(2);
     if let Some(ly) = layer {
         parts.push(ly.to_owned());
     }

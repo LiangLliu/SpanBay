@@ -26,7 +26,5 @@ pub use log::{
     LogFilter, LogPage, LogPageResult, MAX_LOG_PAGE, RequestLogEntry, StatusClass, book_entry,
 };
 pub use log_reason::derive_log_reason;
-pub use models::{
-    Alias, AliasTarget, FactColumns, FactSource, ModelRef, ModelSource, ProviderModel,
-};
+pub use models::{FactColumns, FactSource, ModelRef, ModelSource, ProviderModel};
 pub use ops::{BulkEnableReport, LedgerEntry, ProbeApplyRecord, UndoReport};

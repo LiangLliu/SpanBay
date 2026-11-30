@@ -17,8 +17,6 @@ use spanbay_base::error::AppError;
 
 /// Bodies at or below this size travel inline in the use-case result.
 pub const INLINE_BODY_LIMIT_BYTES: usize = 1024 * 1024;
-/// Size of the inline preview that accompanies a stored body.
-pub const BODY_PREVIEW_BYTES: usize = 64 * 1024;
 /// Most bytes kept at once across all stored bodies.
 pub const MAX_STORED_BYTES: usize = 64 * 1024 * 1024;
 

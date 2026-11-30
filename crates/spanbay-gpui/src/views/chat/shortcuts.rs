@@ -14,9 +14,8 @@ use super::composer_triggers_tokens::ComposerSubmitBackup;
 use super::types::{ChatModal, ChatSidebarMode};
 use crate::app::actions::{
     ApproveOnce, ComposerPopupNext, ComposerPopupPrev, CycleChatMode, CycleTranscriptDensity,
-    DenyOrCloseFeedback, FindInView, FocusComposer, NewItem, NextTab, OpenApproveScope, PrevTab,
-    RenameItem, SteerOrSend, StopActive, StopAndSend, ToggleDenyFeedback, ToggleReviewPanel,
-    contexts,
+    DenyOrCloseFeedback, FocusComposer, OpenApproveScope, SteerOrSend, StopAndSend,
+    ToggleDenyFeedback, ToggleReviewPanel, contexts,
 };
 use crate::bridge::{runtime, spawn_async_into};
 use crate::ui::{Tone, textarea_is_composing};
@@ -36,32 +35,6 @@ impl ChatView {
             }))
             .on_action(cx.listener(|this, _: &CycleTranscriptDensity, _, cx| {
                 this.cycle_density(cx);
-            }))
-            .on_action(cx.listener(|this, _: &StopActive, _, cx| {
-                if !this.handle_stop_shortcut(cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &NewItem, window, cx| {
-                this.handle_new_session_shortcut(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FindInView, window, cx| {
-                this.handle_find_shortcut(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &NextTab, _, cx| {
-                if !this.handle_cycle_session_shortcut(1, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &PrevTab, _, cx| {
-                if !this.handle_cycle_session_shortcut(-1, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &RenameItem, window, cx| {
-                if !this.handle_rename_shortcut(window, cx) {
-                    cx.propagate();
-                }
             }))
     }
 
@@ -89,7 +62,6 @@ impl ChatView {
                     call_allow.clone(),
                     ApprovalDecision::Allow,
                     ApprovalScope::Once,
-                    false,
                     cx,
                 );
             }))
@@ -295,8 +267,10 @@ impl ChatView {
         }
     }
 
-    fn set_plan_mode(&mut self, next: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_plan_mode(&mut self, next: bool, cx: &mut Context<Self>) {
         self.plan_mode = next;
+        self.plan_mode_seq = self.plan_mode_seq.wrapping_add(1);
+        let seq = self.plan_mode_seq;
         let sid = self.thread.session_id.clone();
         if sid.is_empty() {
             cx.notify();
@@ -307,7 +281,7 @@ impl ChatView {
             cx,
             move |state| async move { agent_plan_set_impl(&state, &sid, next).await },
             move |this, res, cx| {
-                if this.thread.session_id != sid_check {
+                if this.thread.session_id != sid_check || this.plan_mode_seq != seq {
                     return;
                 }
                 match res {

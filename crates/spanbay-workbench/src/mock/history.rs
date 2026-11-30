@@ -1,8 +1,8 @@
 //! Mock hits as history rows: row construction and the background writer.
 //!
 //! Single responsibility: turn every request a running mock served into an
-//! [`ExecutionHistoryEntry`] (`source = Mock`) and hand it to a [`MockHistorySink`]. The shipped
-//! sink, [`MockHistoryWriter`], never blocks the mock's reply: rows go through a bounded channel
+//! [`ExecutionHistoryEntry`] (`source = Mock`) and hand it to [`MockHistoryWriter`]. The writer
+//! never blocks the mock's reply: rows go through a bounded channel
 //! with `try_send` (a full queue drops the row and counts it) to ONE dedicated thread, which
 //! writes them to the store in batches of at most [`MAX_BATCH_ROWS`] rows or [`MAX_BATCH_WAIT`].
 //! A plain thread is used because no tokio runtime is guaranteed to exist next to a store (the
@@ -39,13 +39,6 @@ const MAX_BATCH_WAIT: Duration = Duration::from_millis(50);
 
 /// Protocol recorded on every mock row: the listener speaks HTTP/1.1 only.
 const MOCK_PROTOCOL: &str = "HTTP/1.1";
-
-/// Receives the history row of every request a mock served. Implementations must return
-/// quickly: the call sits on the path of the mock's reply.
-pub trait MockHistorySink: Send + Sync {
-    /// Queues `entry`; a sink that cannot keep up drops it rather than waiting.
-    fn submit(&self, entry: ExecutionHistoryEntry);
-}
 
 /// What travels to the writer thread.
 enum Message {
@@ -109,10 +102,9 @@ impl MockHistoryWriter {
             let _ = done.recv();
         }
     }
-}
 
-impl MockHistorySink for MockHistoryWriter {
-    fn submit(&self, entry: ExecutionHistoryEntry) {
+    /// Queues `entry`; drops it when the queue is full rather than waiting on the request path.
+    pub fn submit(&self, entry: ExecutionHistoryEntry) {
         let Some(sender) = &self.sender else { return };
         match sender.try_send(Message::Row(Box::new(entry))) {
             Ok(()) => {}

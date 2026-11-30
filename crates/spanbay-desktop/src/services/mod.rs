@@ -3,7 +3,6 @@
 pub mod clipboard;
 pub mod dialog;
 pub mod dock;
-pub mod grants;
 pub mod notify;
 pub mod open_path;
 pub mod ports;
@@ -13,7 +12,6 @@ pub mod tray;
 pub use clipboard::{set_secret_text, set_text};
 pub use dialog::RfdDialog;
 pub use dock::{DockPlan, start_dock};
-pub use grants::ImportGrants;
 pub use notify::start_notifications;
 pub use open_path::resolve_workspace_open_target;
 pub use ports::{

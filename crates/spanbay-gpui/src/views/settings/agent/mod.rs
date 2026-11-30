@@ -27,10 +27,9 @@ use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus, Mcp
 use spanbay_desktop::core::agent::model::AgentFolderTrust;
 use spanbay_desktop::core::app::{
     AgentRoleStatus, AgentSkillEntry, AgentToolEntry, AiConfigDto, BlockedRule, PermissionRuleView,
-    SandboxTestDto, SearchTestResultDto, SkillFolderDto, WorkspaceInfo,
-    agent_folder_trust_list_impl, agent_permission_rule_views_impl, agent_roles_get_impl,
-    agent_sandbox_test_impl, agent_skill_entries_impl, agent_tool_entries_impl,
-    agent_workspace_info_impl, ai_config_get_impl, settings_get_impl,
+    SearchTestResultDto, SkillFolderDto, WorkspaceInfo, agent_folder_trust_list_impl,
+    agent_permission_rule_views_impl, agent_roles_get_impl, agent_skill_entries_impl,
+    agent_tool_entries_impl, agent_workspace_info_impl, ai_config_get_impl, settings_get_impl,
 };
 use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::state::SettingsSection;
@@ -62,7 +61,6 @@ pub struct AgentSettingsView {
     pub blocked_rules: Vec<BlockedRule>,
     pub skill_entries: Vec<AgentSkillEntry>,
     pub skill_folders: Vec<SkillFolderDto>,
-    pub sandbox: Option<SandboxTestDto>,
 
     // UI expand/disclosure & transient feedback states
     pub limits_open: bool,
@@ -85,7 +83,6 @@ pub struct AgentSettingsView {
     pub max_tokens_input: Entity<InputState>,
     pub max_image_input: Entity<InputState>,
     pub max_file_input: Entity<InputState>,
-    pub max_edge_input: Entity<InputState>,
     pub max_subagents_input: Entity<InputState>,
     pub approval_timeout_input: Entity<InputState>,
     pub shell_timeout_input: Entity<InputState>,
@@ -145,7 +142,6 @@ impl AgentSettingsView {
         );
         let max_image_input = mk_val(ag.max_image_mb.to_string(), "10", window, cx);
         let max_file_input = mk_val(ag.max_file_mb.to_string(), "20", window, cx);
-        let max_edge_input = mk_val(ag.image_max_edge_px.to_string(), "2048", window, cx);
         let max_subagents_input = mk_val(ag.max_subagents.to_string(), "3", window, cx);
         let approval_timeout_input = mk_val(ag.approval_timeout_s.to_string(), "600", window, cx);
         let shell_timeout_input = mk_val(ag.shell_timeout_s.to_string(), "120", window, cx);
@@ -192,7 +188,6 @@ impl AgentSettingsView {
         on_commit!(max_tokens_input, commit_max_tokens);
         on_commit!(max_image_input, commit_max_image);
         on_commit!(max_file_input, commit_max_file);
-        on_commit!(max_edge_input, commit_max_edge);
         on_commit!(max_subagents_input, commit_max_subagents);
         on_commit!(approval_timeout_input, commit_approval_timeout);
         on_commit!(shell_timeout_input, commit_shell_timeout);
@@ -239,7 +234,6 @@ impl AgentSettingsView {
             blocked_rules: Vec::new(),
             skill_entries: Vec::new(),
             skill_folders: Vec::new(),
-            sandbox: None,
             limits_open: false,
             flash: None,
             search_testing: false,
@@ -258,7 +252,6 @@ impl AgentSettingsView {
             max_tokens_input,
             max_image_input,
             max_file_input,
-            max_edge_input,
             max_subagents_input,
             approval_timeout_input,
             shell_timeout_input,
@@ -310,7 +303,7 @@ impl AgentSettingsView {
             .map_or(0, |c| count_mcp_attention(&c.mcp_servers))
     }
 
-    /// Reloads the aggregated AI snapshot, roles, tools, trusted folders, rules, skills, and sandbox.
+    /// Reloads the aggregated AI snapshot, roles, tools, trusted folders, rules, and skills.
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
         let async_task = spawn_async_into(
             cx,
@@ -351,13 +344,11 @@ impl AgentSettingsView {
                     .collect();
                 let rules = agent_permission_rule_views_impl(state, None, None).unwrap_or_default();
                 let skills = agent_skill_entries_impl(state, None).unwrap_or_default();
-                let sandbox = agent_sandbox_test_impl();
-                (roles, trusted_folders, rules, skills, sandbox)
+                (roles, trusted_folders, rules, skills)
             },
-            |this, (roles, trusted_folders, rules, skills, sandbox), cx| {
-                // Read authoritative settings on the UI thread after slow blocking work (such as
-                // `agent_sandbox_test_impl`) completes so a pre-edit snapshot can never clobber
-                // concurrent settings commits.
+            |this, (roles, trusted_folders, rules, skills), cx| {
+                // Read authoritative settings on the UI thread after blocking work completes so a
+                // pre-edit snapshot can never clobber concurrent settings commits.
                 let latest = settings_get_impl(runtime(cx).state());
                 if this.settings != latest {
                     this.settings = latest;
@@ -367,7 +358,6 @@ impl AgentSettingsView {
                 this.trusted_folders = trusted_folders;
                 this.permission_rules = rules;
                 this.skill_entries = skills;
-                this.sandbox = Some(sandbox);
                 cx.notify();
             },
         );
@@ -434,12 +424,6 @@ impl AgentSettingsView {
             cx,
         );
         set_i(&self.max_file_input, ag.max_file_mb.to_string(), window, cx);
-        set_i(
-            &self.max_edge_input,
-            ag.image_max_edge_px.to_string(),
-            window,
-            cx,
-        );
         set_i(
             &self.max_subagents_input,
             ag.max_subagents.to_string(),

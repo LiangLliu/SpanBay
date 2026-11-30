@@ -1,5 +1,5 @@
 //! Tests of the `shell` tool: pure helpers (truncation, throttling, environment, workspace
-//! validation), real processes (unix) and the macOS Seatbelt sandbox.
+//! validation) and real processes (unix).
 
 use serde_json::json;
 
@@ -42,37 +42,22 @@ impl Drop for Scratch {
 }
 
 fn env_vars() -> Vec<(OsString, OsString)> {
-    scrub_env(std::env::vars_os(), None, &[], false)
+    scrub_env(std::env::vars_os(), None, &[])
 }
 
 async fn run(
     command: &str,
     workspace: &Path,
-    kind: SandboxKind,
     limit: Duration,
     cancel: &CancelToken,
 ) -> (ToolOutput, Vec<(OutputStream, String)>) {
-    run_with(
-        command,
-        workspace,
-        kind,
-        limit,
-        false,
-        &HostPaths::default(),
-        &env_vars(),
-        cancel,
-    )
-    .await
+    run_with(command, workspace, limit, &env_vars(), cancel).await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_with(
     command: &str,
     workspace: &Path,
-    kind: SandboxKind,
     limit: Duration,
-    allow_network: bool,
-    host: &HostPaths,
     env: &[(OsString, OsString)],
     cancel: &CancelToken,
 ) -> (ToolOutput, Vec<(OutputStream, String)>) {
@@ -82,11 +67,7 @@ async fn run_with(
     let request = RunRequest {
         command,
         workspace,
-        kind,
         timeout: limit,
-        allow_network,
-        full_access: false,
-        host,
         env,
         output_cap: CAP,
         ledger: None,
@@ -175,36 +156,6 @@ fn pure_helpers_handle_utf8_capture_lane_workspace_and_args() {
             .timeout_s,
         Some(5)
     );
-
-    // Shell diagnostic prefixes like `/bin/bash: ` must not count as denied outside paths.
-    assert!(!sandbox_denied_outside(
-        "/bin/bash: .git/hooks/pre-commit: Operation not permitted",
-        &ws,
-        None,
-    ));
-    assert!(!sandbox_denied_outside(
-        "/bin/zsh:1: operation not permitted: .git/hooks/pre-commit",
-        &ws,
-        None,
-    ));
-    assert!(!sandbox_denied_outside(
-        &format!(
-            "/bin/bash: {}/.git/hooks/pre-commit: Operation not permitted",
-            ws.display()
-        ),
-        &ws,
-        None,
-    ));
-    assert!(sandbox_denied_outside(
-        "/bin/bash: /Users/me/.ssh/id_ed25519: Operation not permitted",
-        &ws,
-        None,
-    ));
-    assert!(sandbox_denied_outside(
-        "/Users/me/.ssh/id_ed25519: Operation not permitted",
-        &ws,
-        None,
-    ));
 }
 
 struct Harness {
@@ -224,11 +175,9 @@ impl Harness {
         }
     }
 
-    fn ctx<'a>(&'a self, workspace: Option<&'a Path>, sandbox: SandboxKind) -> ToolContext<'a> {
+    fn ctx<'a>(&'a self, workspace: Option<&'a Path>) -> ToolContext<'a> {
         ToolContext {
             workspace_dir: workspace,
-            sandbox,
-            unsandboxed_approved: true,
             ..ToolContext::for_test(
                 Some(&self.state as &(dyn std::any::Any + Send + Sync)),
                 &self.settings,
@@ -247,25 +196,20 @@ async fn inspect_and_call_validate_workspace_and_run_commands() {
     let tool = ShellTool::new();
     let args = json!({"command": "rm -rf build"});
 
-    let sandboxed = tool
-        .inspect(&harness.ctx(Some(&ws), SandboxKind::Seatbelt), &args)
-        .unwrap();
-    assert!(!sandboxed.read_only && sandboxed.destructive);
+    let inspected = tool.inspect(&harness.ctx(Some(&ws)), &args).unwrap();
+    assert!(!inspected.read_only && inspected.destructive);
     assert_eq!(
-        sandboxed.preview,
+        inspected.preview,
         Some(ToolApprovalPreview::Command {
             cmd: "rm -rf build".to_owned(),
             cwd: ws.to_string_lossy().into_owned(),
         })
     );
-    assert!(
-        tool.inspect(&harness.ctx(None, SandboxKind::None), &args)
-            .is_err()
-    );
+    assert!(tool.inspect(&harness.ctx(None), &args).is_err());
 
     let refused = tool
         .call(
-            &harness.ctx(Some(Path::new("/")), SandboxKind::None),
+            &harness.ctx(Some(Path::new("/"))),
             json!({"command": "echo no"}),
         )
         .await;
@@ -274,10 +218,7 @@ async fn inspect_and_call_validate_workspace_and_run_commands() {
     #[cfg(unix)]
     {
         let ok = tool
-            .call(
-                &harness.ctx(Some(&ws), SandboxKind::None),
-                json!({"command": "pwd; echo hi"}),
-            )
+            .call(&harness.ctx(Some(&ws)), json!({"command": "pwd; echo hi"}))
             .await;
         assert!(!ok.is_error && ok.text_content().ends_with("hi\n[exit code: 0]"));
         assert_eq!(ok.exit_code, Some(0));
@@ -312,29 +253,15 @@ async fn unix_execution_streams_truncates_scrubs_env_and_kills_process_groups() 
     let cancel = CancelToken::new();
     let limit = Duration::from_secs(10);
 
-    let (failed, _) = run("echo bad; exit 1", &ws, SandboxKind::None, limit, &cancel).await;
+    let (failed, _) = run("echo bad; exit 1", &ws, limit, &cancel).await;
     assert!(failed.is_error && failed.text_content() == "bad\n[exit code: 1]");
     assert_eq!(failed.exit_code, Some(1));
 
-    let (mixed, _) = run(
-        "printf 'a\\377b'; echo err >&2",
-        &ws,
-        SandboxKind::None,
-        limit,
-        &cancel,
-    )
-    .await;
+    let (mixed, _) = run("printf 'a\\377b'; echo err >&2", &ws, limit, &cancel).await;
     assert!(mixed.text_content().contains("a\u{FFFD}b") && mixed.text_content().contains("err"));
 
     // Orphan background child holding pipe does not hang and is killed.
-    let (orphan, _) = run(
-        "echo $$; sleep 30 &",
-        &ws,
-        SandboxKind::None,
-        limit,
-        &cancel,
-    )
-    .await;
+    let (orphan, _) = run("echo $$; sleep 30 &", &ws, limit, &cancel).await;
     assert!(!orphan.is_error);
     let orphan_pgid: u32 = orphan
         .text_content()
@@ -350,7 +277,6 @@ async fn unix_execution_streams_truncates_scrubs_env_and_kills_process_groups() 
     let (timed_out, _) = run(
         "echo $$; sleep 30",
         &ws,
-        SandboxKind::None,
         Duration::from_millis(400),
         &cancel,
     )
@@ -371,164 +297,10 @@ async fn unix_execution_streams_truncates_scrubs_env_and_kills_process_groups() 
     let tmp = scratch.dir("tmp");
     let planted = [("OPENAI_API_KEY", "leak-2"), ("GITHUB_TOKEN", "leak-3")]
         .map(|(n, v)| (OsString::from(n), OsString::from(v)));
-    let env = scrub_env(std::env::vars_os().chain(planted), Some(&tmp), &[], false);
-    let (env_out, _) = run_with(
-        "env",
-        &ws,
-        SandboxKind::None,
-        limit,
-        false,
-        &HostPaths::default(),
-        &env,
-        &cancel,
-    )
-    .await;
+    let env = scrub_env(std::env::vars_os().chain(planted), Some(&tmp), &[]);
+    let (env_out, _) = run_with("env", &ws, limit, &env, &cancel).await;
     assert!(
         !env_out.text_content().contains("leak-")
             && env_out.text_content().contains(tmp.to_str().unwrap())
     );
-}
-
-#[cfg(target_os = "macos")]
-async fn seatbelt_available(ws: &Path) -> bool {
-    let cancel = CancelToken::new();
-    let (output, _) = run(
-        "true",
-        ws,
-        SandboxKind::Seatbelt,
-        Duration::from_secs(10),
-        &cancel,
-    )
-    .await;
-    !output.is_error
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn seatbelt_confines_writes_hides_credentials_and_explains_denials() {
-    let scratch = Scratch::new("sb");
-    let ws = scratch.dir("ws");
-    std::fs::create_dir_all(ws.join(".git/hooks")).unwrap();
-    if !seatbelt_available(&ws).await {
-        return;
-    }
-    let data = scratch.dir("data");
-    std::fs::write(data.join("secret.sqlite3"), "top secret").unwrap();
-    let tmp = scratch.dir("data/tmp");
-    let host = HostPaths {
-        home: Some(scratch.dir("home")),
-        data_root: Some(data.clone()),
-        tmp_dir: Some(tmp.clone()),
-    };
-    std::fs::create_dir_all(host.home.as_ref().unwrap().join(".ssh")).unwrap();
-    std::fs::write(host.home.as_ref().unwrap().join(".ssh/id"), "key").unwrap();
-    let cancel = CancelToken::new();
-
-    let command = format!(
-        "echo inside > inside.txt; cat '{data}/secret.sqlite3' || echo no-secret; \
-         cat '{home}/.ssh/id' || echo no-ssh; echo scratch > '{tmp}/x' && cat '{tmp}/x'",
-        data = data.display(),
-        home = host.home.as_ref().unwrap().display(),
-        tmp = tmp.display()
-    );
-    let (output, _) = run_with(
-        &command,
-        &ws,
-        SandboxKind::Seatbelt,
-        Duration::from_secs(20),
-        false,
-        &host,
-        &env_vars(),
-        &cancel,
-    )
-    .await;
-    let text = output.text_content();
-    assert!(!text.contains("top secret") && text.contains("no-secret"));
-    assert!(!text.contains("key\n") && text.contains("no-ssh") && text.contains("scratch"));
-    assert_eq!(
-        std::fs::read_to_string(ws.join("inside.txt")).unwrap(),
-        "inside\n"
-    );
-
-    // Denial outside workspace gets SANDBOX_HINT; .git/hooks inside workspace does not; exit 71 is not a sandbox failure.
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-    let outside = home.join(format!(".spanbay-hint-probe-{}", std::process::id()));
-    let (out_deny, _) = run(
-        &format!("touch '{}'", outside.display()),
-        &ws,
-        SandboxKind::Seatbelt,
-        Duration::from_secs(10),
-        &cancel,
-    )
-    .await;
-    let _ = std::fs::remove_file(&outside);
-    assert!(out_deny.text_content().contains(SANDBOX_HINT));
-
-    let (hook_deny, _) = run(
-        "echo x > .git/hooks/pre-commit",
-        &ws,
-        SandboxKind::Seatbelt,
-        Duration::from_secs(10),
-        &cancel,
-    )
-    .await;
-    assert!(!hook_deny.text_content().contains(SANDBOX_HINT));
-
-    let (exit71, _) = run(
-        "echo about to fail; exit 71",
-        &ws,
-        SandboxKind::Seatbelt,
-        Duration::from_secs(10),
-        &cancel,
-    )
-    .await;
-    assert!(
-        exit71.text_content().contains("[exit code: 71]")
-            && !exit71
-                .text_content()
-                .contains("sandbox could not be applied")
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn seatbelt_denies_the_network_unless_allowed() {
-    let scratch = Scratch::new("sb-net");
-    let ws = scratch.dir("ws");
-    if !seatbelt_available(&ws).await || !Path::new("/usr/bin/nc").is_file() {
-        return;
-    }
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let command = format!("/usr/bin/nc -z -w 2 127.0.0.1 {port} && echo connected || echo blocked");
-    let cancel = CancelToken::new();
-    let host = HostPaths::default();
-    let env = env_vars();
-    let limit = Duration::from_secs(20);
-
-    let (denied, _) = run_with(
-        &command,
-        &ws,
-        SandboxKind::Seatbelt,
-        limit,
-        false,
-        &host,
-        &env,
-        &cancel,
-    )
-    .await;
-    assert!(denied.text_content().contains("blocked"));
-    let (allowed, _) = run_with(
-        &command,
-        &ws,
-        SandboxKind::Seatbelt,
-        limit,
-        true,
-        &host,
-        &env,
-        &cancel,
-    )
-    .await;
-    assert!(allowed.text_content().contains("connected"));
-    drop(listener);
 }

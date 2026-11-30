@@ -17,9 +17,6 @@ use super::factory_service::new_entity_id;
 /// The longest a deleted value stays restorable, whatever the toast does.
 const UNDO_LIMIT: Duration = Duration::from_secs(60);
 
-/// How long a deleted value stays restorable after its toast is dismissed.
-const UNDO_GRACE: Duration = Duration::from_secs(1);
-
 /// Opaque handle of a deleted value that a restore use-case can bring back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -35,7 +32,6 @@ struct UndoEntry<T> {
     token: String,
     workspace_id: WorkspaceId,
     value: T,
-    created_at: Instant,
     expires_at: Instant,
 }
 
@@ -58,8 +54,7 @@ impl<T> UndoShared<T> {
 
 /// Deleted values held in memory for the Undo toast.
 ///
-/// An entry lives until its hard limit, `UNDO_LIMIT` (60 s) after the delete; dismissing the
-/// toast ([`Self::commit_at`]) shortens that to `UNDO_GRACE` (1 s) after the dismissal. Every
+/// An entry lives until its hard limit, `UNDO_LIMIT` (60 s) after the delete. Every
 /// method takes the current instant, so tests drive expiry with synthetic instants. Expired
 /// entries are dropped on every access, and [`Self::arm_timer`] keeps one timer thread that drops
 /// them on time, so secret values leave memory even when nothing touches the store again.
@@ -92,26 +87,9 @@ impl<T: UndoHeld + Send + 'static> UndoStore<T> {
             token: token.clone(),
             workspace_id: value.workspace_id().clone(),
             value,
-            created_at: now,
             expires_at: now + UNDO_LIMIT,
         });
         UndoToken(token)
-    }
-
-    /// The toast of `token` was dismissed at `now`: it expires `UNDO_GRACE` later, and never
-    /// after its 60 s limit. A later dismissal never extends it. Returns whether a live entry
-    /// of that token existed.
-    pub(crate) fn commit_at(&self, now: Instant, token: &str) -> bool {
-        let mut state = self.shared.lock();
-        state.entries.retain(|entry| entry.expires_at > now);
-        let Some(entry) = state.entries.iter_mut().find(|entry| entry.token == token) else {
-            return false;
-        };
-        entry.expires_at = entry
-            .expires_at
-            .min(now + UNDO_GRACE)
-            .min(entry.created_at + UNDO_LIMIT);
-        true
     }
 
     /// The held value of `token` in `workspace_id`, if it has not expired. The entry stays until
@@ -222,49 +200,22 @@ mod tests {
     }
 
     #[test]
-    fn a_later_dismissal_never_extends_and_peek_keeps_the_entry_until_discard() {
+    fn peek_keeps_the_entry_until_discard_or_expiry() {
         let store = UndoStore::default();
         let t0 = Instant::now();
         let secs = Duration::from_secs;
-        let token = store.insert_at(t0, Held(ws("ws1")));
-
-        assert!(store.commit_at(t0 + secs(10), &token.0));
-        assert!(store.commit_at(t0 + Duration::from_millis(10_500), &token.0));
-        assert!(
-            store
-                .peek_at(t0 + Duration::from_millis(10_999), &ws("ws1"), &token.0)
-                .is_some()
-        );
-        assert_eq!(store.peek_at(t0 + secs(11), &ws("ws1"), &token.0), None);
-
-        // A dismissal near the hard limit cannot push the entry past it.
-        let late = store.insert_at(t0, Held(ws("ws1")));
-        assert!(store.commit_at(t0 + Duration::from_millis(59_800), &late.0));
-        assert_eq!(store.peek_at(t0 + secs(60), &ws("ws1"), &late.0), None);
-
         let kept = store.insert_at(t0, Held(ws("ws1")));
         assert_eq!(store.peek_at(t0, &ws("ws2"), &kept.0), None);
         for _ in 0..2 {
             assert_eq!(
-                store.peek_at(t0, &ws("ws1"), &kept.0),
+                store.peek_at(t0 + secs(59), &ws("ws1"), &kept.0),
                 Some(Held(ws("ws1")))
             );
         }
-        store.discard(&kept.0);
-        assert_eq!(store.peek_at(t0, &ws("ws1"), &kept.0), None);
-    }
+        assert_eq!(store.peek_at(t0 + secs(60), &ws("ws1"), &kept.0), None);
 
-    #[test]
-    fn the_timer_drops_a_dismissed_entry_without_another_access() {
-        let store = UndoStore::default();
-        let token = store.insert_at(Instant::now(), Held(ws("ws1")));
-        assert!(store.commit_at(Instant::now(), &token.0));
-        store.arm_timer();
-
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while store.len() > 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(store.len(), 0, "the held value outlived its grace second");
+        let other = store.insert_at(t0, Held(ws("ws1")));
+        store.discard(&other.0);
+        assert_eq!(store.peek_at(t0, &ws("ws1"), &other.0), None);
     }
 }

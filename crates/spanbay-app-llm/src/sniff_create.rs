@@ -93,22 +93,11 @@ const DUPLICATE_PREFIX: &str = "duplicate_provider: ";
 
 impl DuplicateInfo {
     /// The `Conflict` an Add returns for an address that exists already: the typed info follows
-    /// the stable prefix as JSON, [`DuplicateInfo::from_conflict`] reads it back.
+    /// the stable prefix as JSON.
     #[must_use]
     pub fn into_conflict(self) -> AppError {
         let json = serde_json::to_string(&self).unwrap_or_default();
         AppError::conflict(format!("{DUPLICATE_PREFIX}{json}"))
-    }
-
-    /// The info a duplicate `Conflict` carries; `None` for any other error.
-    #[must_use]
-    pub fn from_conflict(error: &AppError) -> Option<Self> {
-        match error {
-            AppError::Conflict { message, .. } => {
-                serde_json::from_str(message.strip_prefix(DUPLICATE_PREFIX)?).ok()
-            }
-            _ => None,
-        }
     }
 }
 
@@ -751,7 +740,7 @@ pub fn llm_provider_apply_resniff_impl(
     selection: SniffSelection,
 ) -> Result<Provider, AppError> {
     let report = cached_report(state, report_id)?;
-    if report.diff.is_none() {
+    if !report.is_resniff {
         return Err(AppError::validation("this scan is not a re-sniff"));
     }
     let now = current_time_ms();

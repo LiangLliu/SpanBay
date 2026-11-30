@@ -218,7 +218,6 @@ pub struct BatchEffects {
     pub title: Option<(String, String)>,
     /// A top-level `Done` or `Error`.
     pub finished: bool,
-    pub scroll_worthy: bool,
     /// The first reasoning, text or tool call of a model step (thinking timer).
     pub first_content: bool,
     /// Ids of assistant messages stored by `MessageSaved`.
@@ -692,7 +691,6 @@ impl ChatThreadState {
     }
 
     fn content(&mut self, fx: &mut BatchEffects) {
-        fx.scroll_worthy = true;
         self.mcp_connecting.clear();
         if self.cost_pause.as_ref().is_some_and(|p| {
             self.active_run
@@ -795,7 +793,6 @@ impl ChatThreadState {
                 skills_undelivered,
             } => {
                 fx.user_message = true;
-                fx.scroll_worthy = true;
                 if !skills_undelivered.is_empty() {
                     self.skills_undelivered
                         .insert(message.id.clone(), skills_undelivered);
@@ -804,7 +801,6 @@ impl ChatThreadState {
             }
             AgentEvent::MessageSaved { message } => {
                 let msg = *message;
-                fx.scroll_worthy = true;
                 match msg.role {
                     AgentRole::Tool => {
                         for part in &msg.parts {
@@ -841,7 +837,6 @@ impl ChatThreadState {
                 ..
             } => {
                 self.live_compactions.push((before_tokens, after_tokens));
-                fx.scroll_worthy = true;
             }
             AgentEvent::CitationAdded { citation } => {
                 if !self.live_citations.iter().any(|c| c.url == citation.url) {
@@ -887,13 +882,11 @@ impl ChatThreadState {
                 stream,
                 text,
             } => {
-                fx.scroll_worthy = true;
                 if let Some(call) = self.tool_call(&call_id) {
                     push_output(&mut call.output, stream, &text);
                 }
             }
             event @ AgentEvent::ToolApprovalRequired { .. } => {
-                fx.scroll_worthy = true;
                 self.push_approval(&event, ts_ms);
             }
             AgentEvent::ToolApprovalResolved {
@@ -921,7 +914,6 @@ impl ChatThreadState {
                 exit_code,
                 ..
             } => {
-                fx.scroll_worthy = true;
                 self.pending_tool_calls.remove(&call_id);
                 self.live_tool_meta.insert(
                     call_id.clone(),
@@ -988,7 +980,6 @@ impl ChatThreadState {
                 child_run,
                 child_session_id,
             } => {
-                fx.scroll_worthy = true;
                 let (description, subagent_kind, resumed) = self
                     .tool_calls
                     .iter()
@@ -1016,7 +1007,7 @@ impl ChatThreadState {
                 child_run_id,
                 event,
                 ..
-            } => self.apply_subagent_event(&child_run_id, *event, ts_ms, fx),
+            } => self.apply_subagent_event(&child_run_id, *event, ts_ms),
             AgentEvent::SubagentFinished { child_run, .. } => {
                 let finished_run_id = child_run.run_id.clone();
                 if let Some(sub) = self.subagents.get_mut(&finished_run_id) {
@@ -1066,7 +1057,6 @@ impl ChatThreadState {
                 unpriced_models,
                 tokens,
             } => {
-                fx.scroll_worthy = true;
                 self.cost_pause = Some(LiveCostPause::from(LiveCostLimit {
                     run_id,
                     cost_micro,
@@ -1079,7 +1069,6 @@ impl ChatThreadState {
                 }));
             }
             AgentEvent::GateOpened { run_id, gate } => {
-                fx.scroll_worthy = true;
                 self.open_gates.retain(|(_, g)| g.id != gate.id);
                 self.open_gates.push((run_id, gate));
             }
@@ -1119,7 +1108,6 @@ impl ChatThreadState {
                     }
                 }
                 if !cancelled {
-                    fx.scroll_worthy = true;
                     self.last_error = Some(RunError { message, failure });
                 }
                 self.end_run();
@@ -1127,13 +1115,7 @@ impl ChatThreadState {
         }
     }
 
-    fn apply_subagent_event(
-        &mut self,
-        child_run_id: &str,
-        event: AgentEvent,
-        ts_ms: i64,
-        fx: &mut BatchEffects,
-    ) {
+    fn apply_subagent_event(&mut self, child_run_id: &str, event: AgentEvent, ts_ms: i64) {
         // Activity on the paused sub-agent means its cost pause was continued elsewhere.
         if self
             .cost_pause
@@ -1184,7 +1166,6 @@ impl ChatThreadState {
                 }
             }
             event @ AgentEvent::ToolApprovalRequired { .. } => {
-                fx.scroll_worthy = true;
                 if let Some(sub) = self.subagents.get_mut(child_run_id) {
                     sub.summary.status = AgentRunStatus::WaitingApproval;
                 }

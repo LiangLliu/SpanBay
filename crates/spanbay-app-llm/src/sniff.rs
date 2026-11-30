@@ -15,15 +15,13 @@ use super::{AppState, ensure_catalog, safe_http_for, with_db_blocking};
 pub(super) use crate::app::sniff_runner::{SniffScanParams, run_sniff_scan, sniff_error};
 use crate::error::AppError;
 use crate::events::EventSink;
-use crate::llm::balance::{BalanceTarget, select_adapter};
 use crate::llm::catalog::CatalogIndex;
 use crate::llm::safe_http::SafeHttp;
 use crate::llm::sniff::{
-    SniffEvent, SniffInput, SniffReport, SniffWarning, StoredProviderView, UrlHostClass,
-    normalize_base_url,
+    SniffEvent, SniffInput, SniffReport, SniffWarning, UrlHostClass, normalize_base_url,
 };
-use crate::llm::store::{self, Provider};
-use crate::llm::wire::{EndpointUrlMode, Protocol, endpoint_url};
+use crate::llm::store;
+use crate::llm::wire::Protocol;
 
 /// The address the user typed, normalised by core, for the wizard's live
 /// hints. Pure: nothing is requested.
@@ -77,31 +75,15 @@ pub fn llm_url_normalize_impl(input: &str) -> Result<NormalizedUrlDto, AppError>
     })
 }
 
-/// The request URL a protocol row of the wizard will use ("Base URL we will store" column):
-/// Gemini shows the literal `{model}`.
-///
-/// # Errors
-/// [`AppError::Validation`] never in practice (Gemini always gets its placeholder); kept for the
-/// contract's `Result`.
-pub fn llm_endpoint_preview_impl(
-    base_url: &str,
-    path_prefix: &str,
-    url_mode: EndpointUrlMode,
-    protocol: Protocol,
-) -> Result<String, AppError> {
-    let model = (protocol == Protocol::Gemini).then_some("{model}");
-    endpoint_url(base_url, path_prefix, url_mode, protocol, model, false)
-}
-
 /// Fills the credentials a re-sniff of `input.provider_id` takes from the secret store (the
-/// stored key, console token, user id, extra headers) where the input has none, and returns the
-/// view to diff against. The origin must be the provider's own: a stored key is never sent to a
-/// host the user merely typed. Nothing here leaves core.
+/// stored key, console token, user id, extra headers) where the input has none. The origin must
+/// be the provider's own: a stored key is never sent to a host the user merely typed. Nothing
+/// here leaves core.
 fn resolve_stored(
     connection: &Connection,
     input: &mut SniffInput,
     provider_id: &str,
-) -> Result<StoredProviderView, AppError> {
+) -> Result<(), AppError> {
     let raw_provider = store::get_provider(connection, provider_id)?
         .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
     let provider = store::resolve_provider_for_runtime(connection, &raw_provider)?;
@@ -157,45 +139,8 @@ fn resolve_stored(
         }
         input.extra_headers.truncate(8);
     }
-    let models = store::list_models(connection, Some(provider_id))?;
-    let balance_adapter = stored_balance_adapter(&provider, &typed.origin);
-    Ok(StoredProviderView {
-        family: provider.gateway_family,
-        brand_name: provider
-            .sniff_summary
-            .as_ref()
-            .and_then(|summary| summary.brand_name.clone()),
-        balance_adapter,
-        protocols: provider
-            .endpoints
-            .iter()
-            .map(|endpoint| endpoint.protocol)
-            .collect(),
-        model_ids: models.into_iter().map(|model| model.model_id).collect(),
-    })
+    Ok(())
 }
-
-/// The balance adapter the stored provider would use (the sniffer's `balance_adapter` of the
-/// same inputs), so a re-sniff reports a change only when the choice really changed.
-fn stored_balance_adapter(provider: &Provider, origin: &str) -> Option<String> {
-    let origins = [origin.to_owned()];
-    let target = BalanceTarget {
-        origin,
-        endpoint_origins: &origins,
-        family: provider.gateway_family,
-        preset_id: provider.preset_id.as_deref(),
-        api_key: "",
-        management_token: None,
-        api_user_id: None,
-        quota_per_unit: provider.quota_per_unit,
-        display_in_currency: provider.display_in_currency,
-        allow_private: false,
-        custom: provider.custom_balance.as_ref(),
-        request_budget: 0,
-    };
-    select_adapter(&target).map(|adapter| adapter.as_str().to_owned())
-}
-
 /// Scans the typed address and caches the report (8 reports, 10 minutes) for the Add step.
 ///
 /// The transport is the provider's proxy, else the global proxy unless the host is on
@@ -248,12 +193,13 @@ pub(crate) async fn llm_provider_sniff_in(
     sink: &dyn EventSink<SniffEvent>,
 ) -> Result<SniffReport, AppError> {
     let provider_id = input.provider_id.clone();
-    let (input, stored, index) = with_db_blocking(state, move |connection| {
+    let is_resniff = provider_id.is_some();
+    let (input, index) = with_db_blocking(state, move |connection| {
         ensure_catalog(connection)?;
-        let stored = provider_id
-            .map(|id| resolve_stored(connection, &mut input, &id))
-            .transpose()?;
-        Ok((input, stored, CatalogIndex::load(connection)?))
+        if let Some(id) = provider_id {
+            resolve_stored(connection, &mut input, &id)?;
+        }
+        Ok((input, CatalogIndex::load(connection)?))
     })
     .await?;
     run_sniff_scan(
@@ -261,7 +207,7 @@ pub(crate) async fn llm_provider_sniff_in(
         http,
         SniffScanParams {
             input,
-            stored,
+            is_resniff,
             index,
             uses_proxy,
             cancel_token,

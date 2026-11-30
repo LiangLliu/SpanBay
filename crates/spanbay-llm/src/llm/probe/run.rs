@@ -159,12 +159,6 @@ impl RunSummary {
 /// The history note of a run the app quit under.
 pub const INTERRUPTED_NOTE: &str = "Interrupted by quit";
 
-/// [`INTERRUPTED_NOTE`], for the use-case layer that writes it at the next launch.
-#[must_use]
-pub const fn interrupted_note() -> &'static str {
-    INTERRUPTED_NOTE
-}
-
 /// The summary of a run that was cut short by app quit, rebuilt at the next launch from its
 /// stored cells: marked Stopped (`cancelled`) with the "Interrupted by quit" note, and every
 /// planned cell that has no stored result counts as Not tested, so "Run remaining N"
@@ -336,7 +330,7 @@ impl Shared<'_> {
         });
     }
 
-    fn skipped_cell(&self, target: &Target, test: ProbeTest, reason: SkipReason) -> CellRecord {
+    fn skipped_cell(target: &Target, test: ProbeTest, reason: SkipReason) -> CellRecord {
         CellRecord {
             provider_id: target.provider_id.clone(),
             key_id: target.key_id.clone(),
@@ -395,7 +389,7 @@ impl Shared<'_> {
                     result: Some(result),
                 }
             }
-            None => self.skipped_cell(&item.target, test, SkipReason::Stopped),
+            None => Self::skipped_cell(&item.target, test, SkipReason::Stopped),
         };
         self.finish(cell, &requests).await;
         Some(status)
@@ -412,7 +406,7 @@ impl Shared<'_> {
                 return;
             }
             if let Some(reason) = key_gate(*test, &outcome) {
-                self.finish(self.skipped_cell(&first.target, *test, reason), &[])
+                self.finish(Self::skipped_cell(&first.target, *test, reason), &[])
                     .await;
                 continue;
             }
@@ -455,7 +449,7 @@ impl Shared<'_> {
                 },
             };
             if let Some(reason) = skip {
-                self.finish(self.skipped_cell(&item.target, cell.test, reason), &[])
+                self.finish(Self::skipped_cell(&item.target, cell.test, reason), &[])
                     .await;
                 continue;
             }

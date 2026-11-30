@@ -7,7 +7,8 @@ use gpui_kit::{
 };
 
 use crate::ui::{
-    BarChart, UiIcon, card, choice_chip, empty_state, h_row, palette, section_header, to_hsla,
+    BarChart, UiIcon, card, choice_chip, currency_symbol, empty_state, h_row, palette,
+    section_header, to_hsla,
 };
 
 use super::state::{ChartMetric, UsageView, fmt_compact, fmt_latency};
@@ -17,16 +18,6 @@ struct ChartPoint {
     label: SharedString,
     full_day: SharedString,
     value: f64,
-}
-
-fn currency_symbol(code: &str) -> &str {
-    match code {
-        "USD" => "$",
-        "CNY" | "JPY" => "¥",
-        "EUR" => "€",
-        "GBP" => "£",
-        _ => "",
-    }
 }
 
 fn format_tick_value(
@@ -47,17 +38,12 @@ fn format_tick_value(
         }
         ChartMetric::Cost => {
             let sym = currency_symbol(currency);
-            let suffix = if sym.is_empty() {
-                format!(" {currency}")
-            } else {
-                String::new()
-            };
             if value <= 0.0 {
-                SharedString::from(format!("{sym}0{suffix}"))
+                SharedString::from(format!("{sym}0"))
             } else if max_val < 0.1 {
-                SharedString::from(format!("{sym}{value:.4}{suffix}"))
+                SharedString::from(format!("{sym}{value:.4}"))
             } else {
-                SharedString::from(format!("{sym}{value:.2}{suffix}"))
+                SharedString::from(format!("{sym}{value:.2}"))
             }
         }
         ChartMetric::FailRate => {
@@ -78,15 +64,10 @@ fn format_tooltip_value(metric: ChartMetric, value: f64, currency: &str) -> Shar
         }
         ChartMetric::Cost => {
             let sym = currency_symbol(currency);
-            let suffix = if sym.is_empty() {
-                format!(" {currency}")
-            } else {
-                String::new()
-            };
             if value > 0.0 && value < 0.01 {
-                SharedString::from(format!("{sym}{value:.4}{suffix}"))
+                SharedString::from(format!("{sym}{value:.4}"))
             } else {
-                SharedString::from(format!("{sym}{value:.2}{suffix}"))
+                SharedString::from(format!("{sym}{value:.2}"))
             }
         }
         ChartMetric::FailRate => SharedString::from(format!("{value:.1}%")),

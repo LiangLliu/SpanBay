@@ -514,6 +514,7 @@ fn scoped_result_texts(messages: &mut [HubMessage], scope: ResultScope) -> Vec<&
 }
 
 /// Bytes of the current step's tool-result texts.
+#[cfg(test)]
 #[must_use]
 pub fn turn_result_bytes(messages: &[HubMessage]) -> usize {
     scoped_result_bytes(messages, ResultScope::LastStep)
@@ -649,8 +650,6 @@ pub struct Compaction {
     pub kept: Vec<HubMessage>,
     /// How many of the original messages `summary` replaces.
     pub replaced: usize,
-    /// Length in characters of the transcript that was given to the summariser.
-    pub transcript_chars: usize,
 }
 
 /// Summarises the older part of `messages` through `summarize` (which receives the transcript).
@@ -663,6 +662,7 @@ pub struct Compaction {
 ///
 /// # Errors
 /// The `summarize` error, or [`AppError::Validation`] when it returns only whitespace.
+#[cfg(test)]
 pub async fn compact_history<F, Fut>(
     messages: &[HubMessage],
     keep_last: usize,
@@ -710,7 +710,8 @@ fn current_request(replaced: &[HubMessage]) -> Option<String> {
 /// after the model's text (carried over from an earlier mid-turn summary of the same turn).
 ///
 /// # Errors
-/// See [`compact_history`].
+/// Returns the `summarize` error or [`AppError::Validation`] when the summary is blank.
+#[cfg(test)]
 pub async fn compact_history_at<F, Fut>(
     messages: &[HubMessage],
     cut: CompactionCut,
@@ -723,12 +724,13 @@ where
     compact_history_at_with_options(messages, cut, TRANSCRIPT_CAP_CHARS, None, summarize).await
 }
 
-/// Like [`compact_history_at`], with an explicit character budget for the rendered transcript
-/// (scaled to the active model's context window so smaller or CJK windows do not overflow the
-/// compaction call itself) and an optional active working-state footer preserved verbatim.
+/// Summarises `messages[..cut.split]` with an explicit character budget for the rendered
+/// transcript (scaled to the active model's context window so smaller or CJK windows do not
+/// overflow the compaction call itself) and an optional active working-state footer preserved
+/// verbatim.
 ///
 /// # Errors
-/// See [`compact_history`].
+/// Returns the `summarize` error or [`AppError::Validation`] when the summary is blank.
 pub async fn compact_history_at_with_options<F, Fut>(
     messages: &[HubMessage],
     cut: CompactionCut,
@@ -742,7 +744,6 @@ where
 {
     let split = cut.split.min(messages.len());
     let transcript = build_transcript(&messages[..split], transcript_cap_chars.max(4_000));
-    let transcript_chars = transcript.chars().count();
     let summary = summarize(transcript).await?;
     let summary = summary.trim();
     if summary.is_empty() {
@@ -764,7 +765,6 @@ where
         summary: HubMessage::user(text),
         kept: messages[split..].to_vec(),
         replaced: split,
-        transcript_chars,
     })
 }
 

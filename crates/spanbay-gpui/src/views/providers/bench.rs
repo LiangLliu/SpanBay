@@ -273,7 +273,6 @@ impl BenchView {
             concurrency: Some(self.concurrency),
             retry_of,
             remaining_of: None,
-            alias: None,
             confirmed_cost,
         })
     }

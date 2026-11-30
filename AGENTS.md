@@ -83,7 +83,7 @@ model → response, base     response → base
 - 秘密值在主库旁的 `<db>.secrets`（以 `vault` 附着）。它是**明文** SQLite，Unix 模式 0600；代码和文案都不能称它“加密”。
 - HTTP 执行：Send/草稿/Runner/Flow/原生 `send_request` 共用 `app/execution_service` + `executor`；AI 服务商目标另走 `app/ai_run_service`。Flow 用 `Persistence::HistoryOnly`（写历史、不写响应 Cookie）。历史与 Cookie 不在同一事务，取消不回滚已提交的变量和远端副作用。
 - Mock 管理器与网关管理器各自拥有独立的两线程 Tokio 运行时。网关的 Host/Origin 与令牌校验顺序、同协议直通与跨协议转码、“首个内容事件后锁定当前目标”这一提交点，见 `docs/architecture.md` §8。
-- 信任边界：外部输入、导入内容、网络响应、模型输出、MCP 结果都不是授权，核心要重新验证对象归属、目标、权限与路径。智能体权限评估顺序固定（硬阻止 → 规则 Block → 强制询问 → 作用域 Allow → 单工具 Allow → 模式默认），Full access 不降低前三层，也不关闭 OS 沙箱（§11.2）。
+- 信任边界：外部输入、导入内容、网络响应、模型输出、MCP 结果都不是授权，核心要重新验证对象归属、目标、权限与路径。智能体权限评估顺序固定（硬阻止 → 规则 Block → 强制询问 → 作用域 Allow → 单工具 Allow → 模式默认），Full access 不降低前三层（§11.2）。
 - 长流（Chat、日志、Flow、Runner）直接走 `spanbay-desktop` 的类型化内存通道（`ChannelSink` / `CoalescingSink`）与有序回放；`ChatThreadState` 负责序号去重与缺口重读，无需 JSON IPC 序列化。
 - Lint 策略：`unsafe_code = forbid`；clippy 对 `unwrap_used`、`expect_used`、`panic`、`todo`、`unimplemented`、`unreachable`、`dbg_macro`、`print_stderr` 设为 deny（测试内豁免，见 `clippy.toml`）。失败与提示走 `spanbay_base::logging::log_line` 写诊断日志，不用 `eprintln!`。
 

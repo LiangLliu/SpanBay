@@ -12,11 +12,11 @@ use crate::llm::health::Outcome;
 
 mod text;
 
+pub use text::names_context_limit;
 use text::{
     POLICY_WORDS, QUOTA_CODES, QUOTA_WORDS, RATE_LIMIT_WORDS, REGION_WORDS, contains_any,
     context_limit_in, mentions_model, missing_model_in, output_cap_in, scan_text, text_kind,
 };
-pub use text::{names_context_limit, names_missing_model};
 
 /// Why a model call failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

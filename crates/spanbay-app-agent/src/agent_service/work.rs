@@ -15,9 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::agent::mcp::McpServerStatus;
 use crate::agent::model::AgentRunKind;
 use crate::agent::tools::ProcessState;
-use crate::error::AppError;
-
-use super::board::ensure_seeded;
 use crate::app::AppState;
 
 /// How long cancelled runs may take to store what they have before the stop goes on.
@@ -82,12 +79,6 @@ pub(super) fn running_process_count(state: &AppState) -> u32 {
     )
 }
 
-/// Drops the run subscriptions whose consumer is gone (a reloaded or closed page) so the
-/// approval-timeout watcher count falls at once instead of at the next emit.
-pub fn agent_reap_gone_sinks_impl(state: &AppState) {
-    state.agent.runs.reap_gone();
-}
-
 /// The work a quit would cut off right now.
 #[must_use]
 pub fn app_running_work_impl(state: &AppState) -> RunningWork {
@@ -128,13 +119,4 @@ pub async fn agent_work_stop_impl(state: &AppState) {
     }
     state.agent.mcp.disconnect_all();
     state.agent.processes.kill_all().await;
-}
-
-/// Completes or drops the journal rows a crash left `Applying` and seeds unopened runs.
-///
-/// # Errors
-/// [`AppError::Database`] when the journal cannot be read or written.
-pub fn agent_runtime_start_impl(state: &AppState) -> Result<(), AppError> {
-    ensure_seeded(state);
-    crate::app::recovery::recover_file_journal(&state.store())
 }

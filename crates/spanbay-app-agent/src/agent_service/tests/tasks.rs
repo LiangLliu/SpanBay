@@ -95,21 +95,27 @@ fn tool_result(events: &[AgentEvent], call: &str) -> (ToolCallStatus, String) {
 }
 
 fn price_a_call_at_18_dollars(world: &World) {
-    spanbay_app_llm::llm_price_override_save_impl(
-        &world.state,
-        PriceOverride {
-            provider_id: "fake".into(),
-            model_id: super::upstream::MODEL.into(),
-            input_per_mtok: 1_000_000.0,
-            output_per_mtok: 1_000_000.0,
-            cache_read_per_mtok: None,
-            cache_write_per_mtok: None,
-            reasoning_per_mtok: None,
-            currency: "USD".into(),
-            updated_at_ms: 0,
-        },
-    )
-    .unwrap();
+    world
+        .state
+        .with_llm_connection(|c| {
+            crate::llm::store::save_price_override(
+                c,
+                PriceOverride {
+                    provider_id: "fake".into(),
+                    model_id: super::upstream::MODEL.into(),
+                    input_per_mtok: 1_000_000.0,
+                    output_per_mtok: 1_000_000.0,
+                    cache_read_per_mtok: None,
+                    cache_write_per_mtok: None,
+                    reasoning_per_mtok: None,
+                    currency: "USD".into(),
+                    updated_at_ms: 0,
+                },
+                crate::app::current_time_ms(),
+            )
+        })
+        .unwrap();
+    world.state.llm.touch();
 }
 
 async fn run_to_end(world: &World, session: &AgentSession, text: &str) -> (AgentRunStarted, Seen) {
@@ -352,7 +358,6 @@ async fn child_approvals_watcher_gate_and_stopping_child_vs_parent() {
             ApprovalScope::Once,
             None,
             None,
-            false,
         )
         .unwrap()
     );

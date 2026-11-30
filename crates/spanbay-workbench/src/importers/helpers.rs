@@ -91,18 +91,6 @@ pub(super) fn http_method(name: &str) -> Option<HttpMethod> {
     }
 }
 
-pub(super) fn method_label(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Head => "HEAD",
-        HttpMethod::Options => "OPTIONS",
-    }
-}
-
 pub(super) fn request_name(method: HttpMethod, base_url: &str) -> String {
     let path = url_path(base_url);
     let label = if path.is_empty() {
@@ -111,7 +99,7 @@ pub(super) fn request_name(method: HttpMethod, base_url: &str) -> String {
         path
     };
     let label = non_empty_or(&label, "request");
-    format!("{} {label}", method_label(method))
+    format!("{} {label}", method.as_str())
 }
 
 pub(super) fn collection_name_from_url(raw_url: &str) -> String {
@@ -186,13 +174,6 @@ pub(super) fn query_pairs(query: &str) -> Vec<KeyValue> {
             description: None,
         })
         .collect()
-}
-
-pub(super) fn header_value<'a>(headers: &'a [KeyValue], name: &str) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|header| header.enabled && header.key.eq_ignore_ascii_case(name))
-        .map(|header| header.value.as_str())
 }
 
 pub(super) fn set_header(headers: &mut Vec<KeyValue>, key: &str, value: &str) {
@@ -288,7 +269,7 @@ pub(super) fn body_from_text(text: &str, content_type: Option<&str>) -> RequestB
     }
 }
 
-pub(super) fn scalar_string(value: &Value) -> Option<String> {
+pub(crate) fn scalar_string(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),
@@ -306,27 +287,31 @@ pub(super) fn non_empty_or(value: &str, fallback: &str) -> String {
     }
 }
 
-pub(super) struct Ids {
+pub(crate) struct Ids {
     slug: String,
     next_index: u32,
 }
 
 impl Ids {
     pub(super) fn new(collection_name: &str) -> Self {
+        Self::with_fallback(collection_name, "import")
+    }
+
+    pub(crate) fn with_fallback(collection_name: &str, fallback: &str) -> Self {
         Self {
-            slug: slugify(collection_name),
+            slug: slugify(collection_name, fallback),
             next_index: 1,
         }
     }
 
-    pub(super) fn next(&mut self, prefix: &str) -> String {
+    pub(crate) fn next(&mut self, prefix: &str) -> String {
         let index = self.next_index;
         self.next_index += 1;
         format!("{prefix}_{}_{}", self.slug, index)
     }
 }
 
-fn slugify(name: &str) -> String {
+fn slugify(name: &str, fallback: &str) -> String {
     let mut slug = String::new();
     let mut last_was_separator = false;
     for character in name.chars() {
@@ -343,7 +328,7 @@ fn slugify(name: &str) -> String {
     }
     let slug = slug.trim_end_matches('_');
     if slug.is_empty() {
-        "import".to_string()
+        fallback.to_string()
     } else {
         slug.to_string()
     }

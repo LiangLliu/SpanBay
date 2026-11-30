@@ -127,16 +127,6 @@ impl AgentSettingsView {
         self.commit_u64_field(&self.max_file_input.clone(), "max_file_mb", 1, 100, cx);
     }
 
-    pub(super) fn commit_max_edge(&mut self, cx: &mut Context<Self>) {
-        self.commit_u64_field(
-            &self.max_edge_input.clone(),
-            "image_max_edge_px",
-            512,
-            2048,
-            cx,
-        );
-    }
-
     pub(super) fn commit_max_subagents(&mut self, cx: &mut Context<Self>) {
         self.commit_u64_field(&self.max_subagents_input.clone(), "max_subagents", 1, 8, cx);
     }

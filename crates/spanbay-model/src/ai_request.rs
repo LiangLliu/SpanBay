@@ -328,6 +328,7 @@ pub fn non_routable_label(provider_name: &str, path: &str) -> String {
 }
 
 /// Whether `url` is a label made by [`non_routable_label`].
+#[cfg(test)]
 #[must_use]
 pub fn is_non_routable_label(url: &str) -> bool {
     url.trim_start()

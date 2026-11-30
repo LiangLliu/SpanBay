@@ -231,60 +231,6 @@ fn pending_changes_count_distinct_files_of_a_run_and_its_sub_agents() {
 }
 
 #[test]
-fn off_branch_changes_are_those_of_runs_off_the_active_path_with_their_sub_agents() {
-    let store = store_with(&["s"]);
-    sub_session(&store, "sub", "s");
-    store
-        .append_agent_message(&message("s", "u1", "q", 1))
-        .unwrap();
-    store
-        .append_agent_message(&AgentMessage {
-            run_id: Some("r1".to_owned()),
-            ..assistant("s", "a1", "first", 2)
-        })
-        .unwrap();
-    store.prepare_retry("s", "a1").unwrap();
-    store
-        .append_agent_message(&AgentMessage {
-            run_id: Some("r2".to_owned()),
-            ..assistant("s", "a1b", "second", 3)
-        })
-        .unwrap();
-    insert(
-        &store,
-        &[
-            run("r1", "s", AgentRunStatus::Completed, 1),
-            run("r2", "s", AgentRunStatus::Completed, 2),
-            child("k1", "sub", "r1", AgentRunStatus::Completed),
-            child("k2", "sub", "r2", AgentRunStatus::Completed),
-        ],
-    );
-    let at = |session_id: &str, id: &str, run_id: &str, status, created_at_ms| FileChange {
-        created_at_ms,
-        ..change(session_id, id, run_id, status)
-    };
-    for change in [
-        at("s", "c1", "r1", FileChangeStatus::Pending, 10),
-        at("s", "c2", "r2", FileChangeStatus::Pending, 30),
-        at("sub", "c3", "k1", FileChangeStatus::Conflict, 20),
-        at("sub", "c4", "k2", FileChangeStatus::Pending, 40),
-        at("s", "c5", "r1", FileChangeStatus::Kept, 50),
-    ] {
-        store.insert_file_change(&change).unwrap();
-    }
-
-    assert_eq!(
-        store.off_branch_pending_change_ids("s").unwrap(),
-        ["c3", "c1"]
-    );
-    store.set_head("s", "a1").unwrap();
-    assert_eq!(
-        store.off_branch_pending_change_ids("s").unwrap(),
-        ["c4", "c2"]
-    );
-}
-
-#[test]
 fn costs_group_by_currency_and_a_run_without_one_counts_as_usd() {
     let store = store_with(&["s", "o"]);
     sub_session(&store, "sub", "s");

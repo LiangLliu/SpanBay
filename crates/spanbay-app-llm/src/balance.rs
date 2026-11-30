@@ -1,11 +1,9 @@
-//! Balance use-cases: refresh the balance of a provider's keys, test, save and delete the custom
-//! balance query, and the automatic refresh task.
+//! Balance use-cases: refresh the balance of a provider's keys and the automatic refresh task.
 //!
 //! Single responsibility: wire `llm::balance` (adapters, throttle, keep-last-good policy) to the
 //! store, the secret store, the safe transport and the event hub. Credentials are resolved here,
 //! passed to the adapters by reference and never enter a DTO, an event or an error message.
 
-use std::collections::BTreeMap;
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -13,17 +11,16 @@ use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 
 use super::status::llm_status_recompute_impl;
-use super::{SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for, with_connection, with_db_blocking};
+use super::{SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for, with_db_blocking};
 use crate::app::{AppState, current_time_ms};
 use crate::cancel::{CancelToken, until_cancelled};
 use crate::error::AppError;
 use crate::llm::balance::{
     BalanceError, BalanceOutcome, BalanceTarget, RefreshInput, RefreshTrigger, StoredBalanceMerge,
-    ThrottleVerdict, query_balance, refresh_due, select_adapter, test_custom_query,
+    ThrottleVerdict, query_balance, refresh_due, select_adapter,
 };
 use crate::llm::balance_state::{
-    BalanceErrorKind, BalanceErrorRecord, BalanceReport, CustomBalanceQuery, ResolvedHeaders,
-    StoredBalance,
+    BalanceErrorKind, BalanceErrorRecord, BalanceReport, CustomBalanceQuery, StoredBalance,
 };
 use crate::llm::events::LlmEvent;
 use crate::llm::safe_http::SafeHttp;
@@ -59,19 +56,6 @@ pub struct KeyBalanceResultDto {
     pub has_adapter: bool,
     /// When the balance was last attempted, Unix ms.
     pub attempted_at_ms: Option<i64>,
-}
-
-/// The answer of "Test query".
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BalanceQueryTestDto {
-    /// HTTP status of the answer; `None` when nothing was sent or no answer arrived.
-    pub status: Option<u16>,
-    /// The body, redacted, at most 256 KiB.
-    pub body: String,
-    /// The reading the query would produce.
-    pub preview: Option<BalanceReport>,
-    /// Why there is no preview, or why nothing was sent.
-    pub error: Option<BalanceError>,
 }
 
 /// A provider with the credentials a balance check needs.
@@ -444,174 +428,6 @@ pub async fn llm_balance_refresh_if_due_impl(
     .await
 }
 
-// ------------------------------------------------------------- custom query
-
-fn find_header<'a>(headers: &'a ResolvedHeaders, name: &str) -> Option<&'a str> {
-    headers
-        .0
-        .iter()
-        .find(|(own, _)| own.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.as_str())
-}
-
-/// Performs a draft custom balance query once and returns the redacted body, the status and the
-/// reading it would produce. `header_values` holds the header values typed in the form;
-/// a header without one uses the value stored with the saved query. Nothing is saved.
-///
-/// The key of `key_id` (else the provider's first enabled key) is injected as the query's auth
-/// style. A refused or failed request is `error`, not an `Err`.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown provider or key, [`AppError::Validation`] for an unusable
-/// proxy URL.
-pub async fn llm_balance_query_test_impl(
-    state: &AppState,
-    provider_id: &str,
-    key_id: Option<String>,
-    query: CustomBalanceQuery,
-    header_values: BTreeMap<String, String>,
-) -> Result<BalanceQueryTestDto, AppError> {
-    query_test(state, provider_id, key_id, query, header_values, None).await
-}
-
-/// [`llm_balance_query_test_impl`] over `http` (tests) or the provider's real transport.
-async fn query_test(
-    state: &AppState,
-    provider_id: &str,
-    key_id: Option<String>,
-    mut query: CustomBalanceQuery,
-    header_values: BTreeMap<String, String>,
-    http: Option<&dyn SafeHttp>,
-) -> Result<BalanceQueryTestDto, AppError> {
-    let loaded = load(state, provider_id).await?;
-    let key = match &key_id {
-        Some(id) => Some(
-            loaded
-                .keys
-                .iter()
-                .find(|key| key.key.id == *id)
-                .ok_or_else(|| AppError::not_found(format!("key {id} not found")))?,
-        ),
-        None => loaded.keys.iter().find(|key| key.key.enabled),
-    };
-    let saved = loaded
-        .custom
-        .as_ref()
-        .map(|saved| &saved.resolved_headers)
-        .cloned()
-        .unwrap_or_default();
-    query.resolved_headers = ResolvedHeaders(
-        query
-            .headers
-            .iter()
-            .filter_map(|header| {
-                let value = header_values
-                    .get(&header.name)
-                    .map(String::as_str)
-                    .or_else(|| find_header(&saved, &header.name))?;
-                Some((header.name.clone(), value.to_owned()))
-            })
-            .collect(),
-    );
-    let origin = origin_of(&loaded.provider.base_url)?;
-    let real;
-    let http = match http {
-        Some(http) => http,
-        None => {
-            real = safe_http_for(state, &origin, &loaded.provider.proxy_url)?;
-            &real
-        }
-    };
-    let origins = [origin.clone()];
-    let provider = &loaded.provider;
-    let target = BalanceTarget {
-        origin: &origin,
-        endpoint_origins: &origins,
-        family: provider.gateway_family,
-        preset_id: provider.preset_id.as_deref(),
-        api_key: key.map_or("", |key| key.secret.as_str()),
-        management_token: None,
-        api_user_id: None,
-        quota_per_unit: provider.quota_per_unit,
-        display_in_currency: provider.display_in_currency,
-        allow_private: SAVED_PROVIDER_ALLOW_PRIVATE,
-        custom: None,
-        request_budget: 1,
-    };
-    let cancel = CancelToken::new();
-    Ok(
-        match test_custom_query(http, &target, &query, &cancel, current_time_ms()).await {
-            Ok(test) => BalanceQueryTestDto {
-                status: Some(test.status),
-                body: test.body,
-                preview: test.preview,
-                error: test.preview_error,
-            },
-            Err(error) => BalanceQueryTestDto {
-                status: None,
-                body: String::new(),
-                preview: None,
-                error: Some(error),
-            },
-        },
-    )
-}
-
-/// Saves the custom balance query of a provider: it wins over the adapter from
-/// now on. The scope is required; a URL on another host than the provider's needs
-/// `confirm_cross_host`, and the confirmation is stored with the query. `header_values` go to the
-/// secret store; a header without a value keeps the stored one.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown provider, [`AppError::Validation`] for an invalid query
-/// (no scope, bad URL or path, forbidden header, header without a value) and
-/// [`AppError::ConfirmationRequired`] for an unconfirmed other host.
-pub fn llm_balance_custom_save_impl(
-    state: &AppState,
-    provider_id: &str,
-    mut query: CustomBalanceQuery,
-    header_values: &BTreeMap<String, String>,
-    confirm_cross_host: bool,
-) -> Result<Provider, AppError> {
-    query.cross_host = confirm_cross_host;
-    query.resolved_headers = ResolvedHeaders::default();
-    store_custom(state, provider_id, Some(&query), header_values)
-}
-
-/// Removes the custom balance query and its header secrets; the adapter of the provider (or "No
-/// balance API") applies again.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown provider.
-pub fn llm_balance_custom_delete_impl(
-    state: &AppState,
-    provider_id: &str,
-) -> Result<Provider, AppError> {
-    store_custom(state, provider_id, None, &BTreeMap::new())
-}
-
-fn store_custom(
-    state: &AppState,
-    provider_id: &str,
-    query: Option<&CustomBalanceQuery>,
-    header_values: &BTreeMap<String, String>,
-) -> Result<Provider, AppError> {
-    let provider = with_connection(state, |connection| {
-        store::set_custom_balance(
-            connection,
-            provider_id,
-            query,
-            header_values,
-            current_time_ms(),
-        )?;
-        store::get_provider(connection, provider_id)?
-            .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))
-    })?;
-    state.llm.touch();
-    state.llm.emit(LlmEvent::ProvidersChanged);
-    Ok(provider)
-}
-
 // ---------------------------------------------------------------- scheduler
 
 /// The token a background job of the LLM use cases runs on: a child of the background token
@@ -755,7 +571,5 @@ pub fn stop_balance_scheduler(state: &AppState) {
     }
 }
 
-#[cfg(test)]
-mod custom_tests;
 #[cfg(test)]
 mod tests;

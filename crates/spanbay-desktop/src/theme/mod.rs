@@ -112,12 +112,6 @@ impl RgbaColor {
         Self { r, g, b, a }
     }
 
-    /// Packs RGB channels as `0x00RRGGBB`.
-    #[must_use]
-    pub const fn to_hex_u32(self) -> u32 {
-        ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32)
-    }
-
     /// Converts to normalized `(h, s, l, a)` where each channel is in `0.0..=1.0`
     /// (matches GPUI `hsla(h, s, l, a)` directly).
     #[must_use]
@@ -185,9 +179,7 @@ pub struct ResolvedPalette {
     pub ink: RgbaColor,
     pub ink_2: RgbaColor,
     pub muted: RgbaColor,
-    pub subtle: RgbaColor,
     pub faint: RgbaColor,
-    pub placeholder: RgbaColor,
 
     // Borders & interaction states
     pub line: RgbaColor,
@@ -196,7 +188,6 @@ pub struct ResolvedPalette {
     pub hover: RgbaColor,
     pub press: RgbaColor,
     pub selected: RgbaColor,
-    pub selected_line: RgbaColor,
     pub selected_row: RgbaColor,
     pub page_edge: RgbaColor,
     pub scrim: RgbaColor,
@@ -209,8 +200,6 @@ pub struct ResolvedPalette {
     pub accent_soft: RgbaColor,
     pub accent_line: RgbaColor,
     pub on_accent: RgbaColor,
-    pub on_accent_line: RgbaColor,
-    pub focus: RgbaColor,
 
     // Status semantics
     pub ok: RgbaColor,
@@ -317,16 +306,13 @@ pub fn resolve_palette(palette: PaletteId, is_dark: bool, high_contrast: bool) -
         ink: get("ink"),
         ink_2: get("ink-2"),
         muted: get("muted"),
-        subtle: get("subtle"),
         faint: get("faint"),
-        placeholder: get("placeholder"),
         line: get("line"),
         line_strong: get("line-strong"),
         line_control: get("line-control"),
         hover: get("hover"),
         press: get("press"),
         selected: get("selected"),
-        selected_line: get("selected-line"),
         selected_row: get("selected-row"),
         page_edge: get("page-edge"),
         scrim: get("scrim"),
@@ -337,11 +323,6 @@ pub fn resolve_palette(palette: PaletteId, is_dark: bool, high_contrast: bool) -
         accent_soft: get("accent-soft"),
         accent_line: get("accent-line"),
         on_accent: get("on-accent"),
-        on_accent_line: map
-            .get("on-accent-line")
-            .copied()
-            .unwrap_or(RgbaColor::rgba(255, 255, 255, 0.4)),
-        focus: get("focus"),
         ok: get("ok"),
         ok_soft: get("ok-soft"),
         ok_line: get("ok-line"),

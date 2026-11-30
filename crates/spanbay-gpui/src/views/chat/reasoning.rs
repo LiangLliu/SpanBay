@@ -18,57 +18,10 @@ use crate::ui::{
 
 use super::metrics::format_duration_ms;
 
-/// High-level reasoning availability for a stored assistant message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReasoningKind {
-    /// Model returned readable thinking text (`HubPart::Reasoning.text` or `<think>`).
-    Plaintext,
-    /// Model performed thinking (`signature` / `encrypted` / `id` / `reasoning_tokens`), but
-    /// upstream omitted or redacted plaintext summary.
-    Sealed,
-    /// No reasoning content or metadata was returned by upstream for this turn.
-    NoneReturned,
-}
-
-/// Extracted reasoning & cleaned answer text for one persisted assistant message.
-#[derive(Debug, Clone)]
-pub struct MessageReasoningInfo {
-    pub kind: ReasoningKind,
-    pub text: String,
-    pub reasoning_tokens: Option<u64>,
-    pub duration_ms: Option<u64>,
-}
-
-/// Extracts every reasoning signal alongside cleaned text parts by delegating to
-/// [`extract_message_reasoning_parts`].
-pub fn extract_message_reasoning(
-    msg: &AgentMessage,
-    duration_ms: Option<u64>,
-) -> (MessageReasoningInfo, Vec<String>) {
-    let (text, sealed, reasoning_tokens, text_chunks) = extract_message_reasoning_parts(msg);
-    let kind = if !text.is_empty() {
-        ReasoningKind::Plaintext
-    } else if sealed {
-        ReasoningKind::Sealed
-    } else {
-        ReasoningKind::NoneReturned
-    };
-    (
-        MessageReasoningInfo {
-            kind,
-            text,
-            reasoning_tokens,
-            duration_ms,
-        },
-        text_chunks,
-    )
-}
-
 /// Returns true if a message carries collapsible plaintext thinking (eligible for bulk toggle).
 #[must_use]
 pub fn message_has_reasoning(msg: &AgentMessage) -> bool {
-    msg.role == AgentRole::Assistant
-        && extract_message_reasoning(msg, None).0.kind == ReasoningKind::Plaintext
+    msg.role == AgentRole::Assistant && !extract_message_reasoning_parts(msg).0.is_empty()
 }
 
 /// Renders a single-line borderless sealed-reasoning row (`● 模型已思考（上游未返回明文摘要）`).

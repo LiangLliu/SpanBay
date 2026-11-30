@@ -11,9 +11,11 @@ use crate::executor::cookies::{
     capture_hop_cookies, cookie_header_for_url, cookie_header_value, mask_cookie_header,
 };
 use crate::executor::oauth_flow::oauth2_token;
+#[cfg(test)]
+use crate::executor::request::variable_scopes;
 use crate::executor::request::{
     RedirectHeaderPolicy, all_unresolved_keys, build_request_builder, redirect_target,
-    request_method, request_origin, request_url, resolve_value, variable_scopes,
+    request_method, request_origin, request_url, resolve_value,
 };
 use crate::executor::response::{BodyReadOptions, read_response_body};
 use crate::executor::retry::execute_with_retries;
@@ -28,8 +30,10 @@ use reqwest::header::{COOKIE, LOCATION};
 use spanbay_base::cancel::until_cancelled;
 use spanbay_base::error::NetworkCause;
 use spanbay_base::secrets::{REDACTED, is_secret_header_name, mask_secrets};
+#[cfg(test)]
+use spanbay_model::Environment;
 use spanbay_model::models::{CallChainTrace, PhaseTiming, RedirectHopTrace};
-use spanbay_model::{AuthConfig, Environment, HttpMethod, ProtocolKind, Request, VariableScopes};
+use spanbay_model::{AuthConfig, HttpMethod, ProtocolKind, Request, VariableScopes};
 use std::future::Future;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -64,6 +68,7 @@ fn dials_origin(request: &Request, options: &ExecutorOptions, url: &Url) -> bool
 }
 
 /// Executes `request`, resolving variables from `options` or `environment`.
+#[cfg(test)]
 pub async fn execute_request(
     request: &Request,
     environment: Option<&Environment>,

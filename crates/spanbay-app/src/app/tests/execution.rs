@@ -1,6 +1,6 @@
 //! Request execution, collection runner, script, OAuth and body-file validation tests.
 
-use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, fs, time::Duration};
 
 use super::support::*;
 use crate::app::execution_service::{
@@ -11,9 +11,8 @@ use crate::app::{
     AppState, EnvironmentVariableInput, ExecuteDraftRequestInput, ExecuteRequestInput,
     ExecutionContext, ExecutionMeta, RunCollectionInput, SaveEnvironmentInput,
     cookie_jar_list_impl, environment_save_impl, execution_cancel_impl, execution_context,
-    globals_get_impl, history_get_impl, request_body_pick_file_from_path_impl,
-    request_body_validate_file_path_with_context_impl, request_execute_draft_impl,
-    request_execute_impl, request_save_impl, response_body_fetch_impl, run_collection_impl,
+    globals_get_impl, history_get_impl, request_body_validate_file_path_with_context_impl,
+    request_execute_draft_impl, request_execute_impl, request_save_impl, run_collection_impl,
     workspace_create_impl,
 };
 use crate::error::AppError;
@@ -733,15 +732,12 @@ async fn request_execute_impl_persists_and_replays_cookies_and_externalizes_larg
     let requests = server.received_requests(3);
     assert!(requests[1].contains("cookie: session=abc123"));
     assert_eq!(big_res.body_size_bytes, big.len());
-    assert_eq!(big_res.body_text.len(), crate::bodies::BODY_PREVIEW_BYTES);
+    assert_eq!(big_res.body_text.len(), 64 * 1024);
     assert!(big.starts_with(&big_res.body_text) && big_res.body_base64.is_none());
     let handle = big_res.body_handle.expect("a large body gets a handle");
-    assert_eq!(
-        response_body_fetch_impl(&state, &handle).unwrap().as_ref(),
-        big.as_bytes()
-    );
+    assert_eq!(state.bodies.get(&handle).unwrap().as_ref(), big.as_bytes());
     assert!(matches!(
-        response_body_fetch_impl(&state, "body_unknown"),
+        state.bodies.get("body_unknown"),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -797,9 +793,6 @@ async fn rq25_disabled_cookie_jar_keeps_response_cookies_out_of_the_jar() {
 
 #[test]
 fn request_body_file_pick_and_validation_enforce_precedence_and_workspace_ownership() {
-    let picked =
-        request_body_pick_file_from_path_impl(Some(PathBuf::from("/tmp/receipt.pdf"))).unwrap();
-    assert!(picked.opened && picked.path.as_deref() == Some("/tmp/receipt.pdf"));
     let state = state_with_workspaces(&["ws_scope", "ws_other"]);
     let path = temp_path("scoped-validation.txt");
     fs::write(&path, "content").unwrap();
@@ -1639,14 +1632,4 @@ async fn history_keeps_the_definition_before_scripts_and_inherited_auth_and_reop
             .unwrap()
             .contains("collection-literal-token")
     );
-
-    // Reopened, it leaves the collection and carries the collection's auth as it is now; the
-    // request's own script runs once more on a clean definition.
-    let draft = crate::app::request_model_service::request_draft_from_history_resolved(
-        &state, entry, "ws_hist", None,
-    )
-    .unwrap();
-    assert_eq!(draft.auth, collection.auth);
-    assert!(draft.collection_id.is_none() && draft.revision.is_none());
-    assert!(draft.headers.iter().all(|header| header.key != "X-Added"));
 }

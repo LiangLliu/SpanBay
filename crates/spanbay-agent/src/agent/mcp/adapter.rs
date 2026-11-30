@@ -72,6 +72,7 @@ pub fn mcp_tool_name(server_name: &str, tool: &str) -> String {
 }
 
 /// A prefix shared by every tool name of `server_name`, even the hashed ones.
+#[cfg(test)]
 #[must_use]
 pub fn mcp_server_prefix(server_name: &str) -> String {
     let prefix = format!("mcp__{}__", clean_name_part(server_name));

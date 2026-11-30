@@ -1,6 +1,6 @@
 use spanbay_core::agent::model::{
     AgentRunKind, AgentTarget, AgentTodoStatus, HumanGateBody, HumanGateKind,
-    LiveToolCall as CoreToolCall, RiskLevel, SandboxKind, ToolClass,
+    LiveToolCall as CoreToolCall, RiskLevel, ToolClass,
 };
 
 use std::ops::Not;
@@ -69,10 +69,8 @@ fn approval_event(run_id: &str, call_id: &str, arguments: &str) -> AgentEvent {
         class: ToolClass::Exec,
         read_only: false,
         destructive: true,
-        sandbox: SandboxKind::None,
         reason: "runs a command".into(),
         preview: None,
-        network: true,
         risk: "low".into(),
         summary: "rm a".into(),
         full_text: Some("rm a".into()),
@@ -138,7 +136,7 @@ fn a_skipped_seq_buffers_until_the_snapshot_then_replays_in_order_once() {
         Some(&snapshot(3, vec![HubPart::text("abc")], Vec::new())),
     );
     assert!(!fx.needs_resync);
-    assert!(fx.scroll_worthy, "the replay's effects reach the view");
+    assert!(fx.changed, "the replay's effects reach the view");
     assert_eq!(state.streaming_text, "abcde");
     assert_eq!(state.last_seq("r1"), Some(5));
     apply(&mut state, env(6, text("f")));

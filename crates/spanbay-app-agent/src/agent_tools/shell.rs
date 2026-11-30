@@ -1,13 +1,12 @@
 //! The `shell` tool family: `shell`, `shell_output` and `shell_kill`.
 //!
-//! Single responsibility: validate the workspace, spawn the (sandbox-wrapped) command with a
-//! scrubbed environment in its own process group, stream its output, enforce the timeout and the
-//! run's cancellation by killing the whole group, and shape the result the model reads: at most
-//! [`crate::agent::context::MAX_RESULT_BYTES`] of output (head and tail kept, the complete output spilled to
-//! disk, see [`spill`]). With `background` the process is handed to the
-//! [`ProcessRegistry`](crate::agent::tools::process::ProcessRegistry) and the call returns at once. Building the
-//! sandbox invocation lives in `agent::sandbox`, the environment in [`env`], approval decisions in
-//! `agent::permissions`.
+//! Single responsibility: validate the workspace, spawn the command with a scrubbed environment in
+//! its own process group, stream its output, enforce the timeout and the run's cancellation by
+//! killing the whole group, and shape the result the model reads: at most
+//! [`crate::agent::context::MAX_RESULT_BYTES`] of output (head and tail kept, the complete output
+//! spilled to disk, see [`spill`]). With `background` the process is handed to the
+//! [`ProcessRegistry`](crate::agent::tools::process::ProcessRegistry) and the call returns at
+//! once. The environment lives in [`env`], approval decisions in `agent::permissions`.
 
 #[cfg(test)]
 mod tests;
@@ -45,15 +44,12 @@ use crate::error::AppError;
 use crate::settings::Settings;
 
 use crate::agent::process_ledger::{LedgerHandle, LedgerKey, LedgerKind};
-use crate::agent::sandbox::{
-    SandboxKind, SandboxSpec, SandboxState, sandbox_apply_failed, test_sandbox, user_shell,
-    wrap_command,
-};
 use ansi::AnsiStripper;
 pub use env::{
     remove_session_temp_dir, session_temp_dir, sweep_session_temp_dirs, warm_login_path,
 };
 use env::{resolved_path, scrub_env};
+use spanbay_base::platform::user_shell;
 pub use spill::read_tool_output;
 use spill::{Capture, TOOL_OUTPUT_FILE_BYTES, cap_text};
 
@@ -72,28 +68,6 @@ const READ_CHUNK: usize = 8 * 1024;
 const EXIT_DRAIN_GRACE: Duration = Duration::from_millis(200);
 /// How long `SIGTERM` gets before `SIGKILL`.
 /// How long the process group gets to disappear after `SIGKILL`.
-/// What a failed command prints when the sandbox has no network (curl, git, npm, pip, cargo).
-const NETWORK_FAILURES: [&str; 6] = [
-    "Could not resolve host",
-    "Temporary failure in name resolution",
-    "Name or service not known",
-    "nodename nor servname provided",
-    "Network is unreachable",
-    "Failed to connect",
-];
-/// Appended to the result of a command that failed for lack of network.
-const NETWORK_HINT: &str =
-    "Network is disabled in the sandbox. Ask the user to allow this command once with network.";
-/// Appended to the result of a command whose sandbox denied a path outside the folder.
-const SANDBOX_HINT: &str = "This command ran in the SpanBay sandbox: it may write only inside the folder and temp folders and may not read some credential folders.";
-/// What the model reads when the OS sandbox could not be applied at all.
-const SANDBOX_APPLY_FAILED: &str = "The command did not run: the OS sandbox could not be applied here (SpanBay itself runs inside another sandbox). Ask the user to run it without a sandbox.";
-/// What the model reads when a call that was cleared to run in the sandbox finds none at run
-/// time (the state changed after the permission decision): nothing ran, a retry asks first.
-const SANDBOX_CHANGED: &str = "The command did not run: the OS sandbox became unavailable after it was approved. Try again; you will be asked first.";
-/// Bytes of standard error kept to recognise a failed sandbox.
-const STDERR_KEPT: usize = 2048;
-
 /// Why a command with a secret in a URL query is refused (no card, in every mode). It
 /// never echoes the value.
 const SECRET_BLOCK: &str = "Blocked: the input contains a secret value.";
@@ -202,7 +176,7 @@ struct KillArgs {
     process_id: String,
 }
 
-/// Canonical host locations a sandboxed command must not reach (or may use as scratch).
+/// Canonical host locations used to validate the workspace and hold per-session scratch files.
 #[derive(Debug, Clone, Default)]
 struct HostPaths {
     /// The user's home directory.
@@ -242,9 +216,7 @@ fn canonical_or_raw(path: &Path) -> PathBuf {
 /// # Errors
 /// [`AppError::Validation`] when the session has no workspace, it is not an existing directory,
 /// or it is the filesystem root, the home directory or one of its ancestors, SpanBay's data root
-/// (or inside it or above it), or contains or sits inside a hidden credential location: the
-/// sandbox lets a command write the whole workspace, so such a folder would hand out the files
-/// the read-deny block hides.
+/// (or inside it or above it), or contains or sits inside a hidden credential location.
 fn validate_workspace(workspace: Option<&Path>, host: &HostPaths) -> Result<PathBuf, AppError> {
     let workspace = workspace.ok_or_else(|| {
         AppError::validation("shell needs a workspace folder: bind a folder to this session first")
@@ -350,10 +322,6 @@ struct Pump<'a> {
     capture: Capture,
     /// Where live output goes.
     sink: Option<OutputSink<'a>>,
-    /// The command printed something on standard output.
-    stdout_seen: bool,
-    /// The first [`STDERR_KEPT`] bytes of standard error, to recognise a failed sandbox.
-    stderr_head: String,
     /// Removes terminal escape sequences from what the model reads, per stream.
     strip: [AnsiStripper; 2],
 }
@@ -366,8 +334,6 @@ impl<'a> Pump<'a> {
             err: Lane::new(),
             capture,
             sink,
-            stdout_seen: false,
-            stderr_head: String::new(),
             strip: [AnsiStripper::default(), AnsiStripper::default()],
         }
     }
@@ -375,16 +341,6 @@ impl<'a> Pump<'a> {
     /// Records and forwards one flushed fragment.
     fn deliver(&mut self, stream: OutputStream, text: Option<String>) {
         if let Some(text) = text {
-            match stream {
-                OutputStream::Stdout => self.stdout_seen = true,
-                OutputStream::Stderr => {
-                    let room = STDERR_KEPT.saturating_sub(self.stderr_head.len());
-                    self.stderr_head.extend(text.chars().scan(0, |used, c| {
-                        *used += c.len_utf8();
-                        (*used <= room).then_some(c)
-                    }));
-                }
-            }
             let lane = usize::from(stream == OutputStream::Stderr);
             let plain = self.strip[lane].push(&text);
             self.capture.push(&plain);
@@ -511,16 +467,8 @@ struct RunRequest<'a> {
     command: &'a str,
     /// The validated canonical working directory.
     workspace: &'a Path,
-    /// The sandbox tier to run under.
-    kind: SandboxKind,
     /// The longest the command may run.
     timeout: Duration,
-    /// Whether the sandbox may open the network.
-    allow_network: bool,
-    /// Full access: the sandbox also lets the command write the toolchain caches.
-    full_access: bool,
-    /// Locations the sandbox hides or offers as scratch.
-    host: &'a HostPaths,
     /// The scrubbed environment.
     env: &'a [(OsString, OsString)],
     /// Bytes of output the model may see.
@@ -532,29 +480,22 @@ struct RunRequest<'a> {
 }
 
 impl RunRequest<'_> {
-    /// The command to spawn: sandbox-wrapped, scrubbed, own process group, piped output.
-    fn build(&self) -> Result<(Command, String), AppError> {
-        let shell = user_shell();
-        let spec = SandboxSpec {
-            workspace: self.workspace,
-            data_root: self.host.data_root.as_deref(),
-            tmp_dir: self.host.tmp_dir.as_deref(),
-            home: self.host.home.as_deref(),
-            allow_network: self.allow_network,
-            full_access: self.full_access,
-            shell: &shell,
-            command: self.command,
-        };
-        let sandboxed = wrap_command(self.kind, &spec)?;
-        let mut command = Command::new(&sandboxed.program);
-        // `cmd.exe` parses its own command line: pass the command verbatim, not re-quoted.
+    /// The command to spawn: platform shell, scrubbed, own process group, piped output.
+    fn build(&self) -> (Command, String) {
         #[cfg(windows)]
-        match sandboxed.args.as_slice() {
-            [flag, line] => command.arg(flag).raw_arg(line),
-            args => command.args(args),
+        let (program, mut command) = {
+            let mut command = Command::new("cmd.exe");
+            // `cmd.exe` parses its own command line: pass the command verbatim, not re-quoted.
+            command.arg("/C").raw_arg(self.command);
+            ("cmd.exe".to_owned(), command)
         };
         #[cfg(not(windows))]
-        command.args(&sandboxed.args);
+        let (program, mut command) = {
+            let shell = user_shell();
+            let mut command = Command::new(&shell);
+            command.args(["-c", self.command]);
+            (shell, command)
+        };
         command
             .current_dir(self.workspace)
             .env_clear()
@@ -566,7 +507,7 @@ impl RunRequest<'_> {
         // Own process group: the timeout and a cancel kill the command with everything it started.
         #[cfg(unix)]
         command.process_group(0);
-        Ok((command, sandboxed.program))
+        (command, program)
     }
 
     /// Records the spawned group in the ledger.
@@ -578,34 +519,6 @@ impl RunRequest<'_> {
     }
 }
 
-/// Whether a failed command's output shows a sandbox denial that is worth explaining: it says
-/// `Operation not permitted` about a path outside the folder and the session temp directory
-/// (inside them the sandbox is not the cause).
-fn sandbox_denied_outside(output: &str, workspace: &Path, tmp_dir: Option<&Path>) -> bool {
-    output
-        .lines()
-        .filter(|line| {
-            line.to_ascii_lowercase()
-                .contains("operation not permitted")
-        })
-        .map(|line| {
-            // Strip a leading `<argv0>: ` diagnostic prefix (such as `/bin/bash: ` or
-            // `/bin/zsh:1: `) when another colon follows, so the shell/binary path itself
-            // is not mistaken for a denied target outside the workspace.
-            match line.split_once(": ") {
-                Some((_, tail)) if tail.contains(':') => tail,
-                _ => line,
-            }
-        })
-        .flat_map(|line| line.split_whitespace())
-        .map(|word| word.trim_matches(|c: char| matches!(c, '\'' | '"' | ':' | ',' | '(' | ')')))
-        .filter(|word| word.starts_with('/'))
-        .any(|path| {
-            let path = Path::new(path);
-            !path.starts_with(workspace) && !tmp_dir.is_some_and(|tmp| path.starts_with(tmp))
-        })
-}
-
 /// Runs the command and shapes the result: exit code, interleaved output (truncated), and a note
 /// when the timeout or a cancellation killed it.
 async fn run_command(
@@ -614,10 +527,7 @@ async fn run_command(
     sink: Option<OutputSink<'_>>,
     events: Option<ToolEventSink<'_>>,
 ) -> ToolOutput {
-    let (mut command, program) = match request.build() {
-        Ok(built) => built,
-        Err(error) => return ToolOutput::error(error.message()),
-    };
+    let (mut command, program) = request.build();
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -667,49 +577,17 @@ async fn run_command(
     }
     pump.finish_lane(OutputStream::Stdout);
     pump.finish_lane(OutputStream::Stderr);
-    if let Ending::Exited(Ok(status)) = &ending
-        && sandbox_apply_failed(
-            request.kind,
-            status.code(),
-            !pump.stdout_seen,
-            &pump.stderr_head,
-        )
-        // A command controls its own exit code and output: only the probe may declare the
-        // sandbox unusable, and then later calls ask first instead of failing again.
-        && tokio::task::spawn_blocking(test_sandbox)
-            .await
-            .is_ok_and(|status| status.state != SandboxState::Available)
-    {
-        return ToolOutput::error(SANDBOX_APPLY_FAILED);
-    }
     if pump.capture.dropped()
         && let Some(events) = events
     {
         events(ToolEvent::Notice("Output truncated".to_owned()));
     }
     let output = pump.capture.render();
-    let sandboxed = request.kind != SandboxKind::None;
-    let denied = sandboxed
-        && sandbox_denied_outside(&output, request.workspace, request.host.tmp_dir.as_deref());
-    shape_output(
-        &output,
-        &ending,
-        request.timeout,
-        sandboxed && !request.allow_network,
-        denied,
-    )
+    shape_output(&output, &ending, request.timeout)
 }
 
-/// The model-facing result for a finished run. With `network_off`, a failure whose output shows a
-/// resolve or connect error ends with [`NETWORK_HINT`]; with `sandbox_denied`, a failure ends with
-/// [`SANDBOX_HINT`].
-fn shape_output(
-    output: &str,
-    ending: &Ending,
-    limit: Duration,
-    network_off: bool,
-    sandbox_denied: bool,
-) -> ToolOutput {
+/// The model-facing result for a finished run.
+fn shape_output(output: &str, ending: &Ending, limit: Duration) -> ToolOutput {
     let (footer, failed) = match ending {
         Ending::Exited(Ok(status)) => (exit_note(*status), !status.success()),
         Ending::Exited(Err(error)) => (format!("[failed waiting for the command: {error}]"), true),
@@ -731,19 +609,6 @@ fn shape_output(
         text.push('\n');
     }
     text.push_str(&footer);
-    if failed
-        && network_off
-        && NETWORK_FAILURES
-            .iter()
-            .any(|needle| output.contains(needle))
-    {
-        text.push('\n');
-        text.push_str(NETWORK_HINT);
-    }
-    if failed && sandbox_denied {
-        text.push('\n');
-        text.push_str(SANDBOX_HINT);
-    }
     // Only a process that ended with a status has a code; a signal, a timeout and a cancel do not.
     let exit_code = match ending {
         Ending::Exited(Ok(status)) => status.code(),
@@ -775,10 +640,7 @@ fn start_background(
     session_id: &str,
     request: &RunRequest<'_>,
 ) -> ToolOutput {
-    let (mut command, _) = match request.build() {
-        Ok(built) => built,
-        Err(error) => return ToolOutput::error(error.message()),
-    };
+    let (mut command, _) = request.build();
     match registry.start(session_id, request.command, request.ledger.clone(), || {
         command.spawn()
     }) {
@@ -845,12 +707,10 @@ impl ShellTool {
             spec: shell_spec(
                 SHELL,
                 "Run a shell command in the session's workspace folder and return its \
-                combined output and exit code. Commands run in a sandbox: they can write only \
-                inside the workspace and temporary directories (and the usual package caches), \
-                and the network is available only when the user's permission mode or the approval \
-                allows it. stdin is empty. Long output is truncated in the middle. A non-zero \
-                exit code is reported as an error with the output. With `background` the command \
-                keeps running: read it with shell_output, stop it with shell_kill.",
+                combined output and exit code. stdin is empty. Long output is truncated in the \
+                middle. A non-zero exit code is reported as an error with the output. With \
+                `background` the command keeps running: read it with shell_output, stop it with \
+                shell_kill.",
                 json!({
                     "type": "object",
                     "properties": {
@@ -933,9 +793,6 @@ impl AgentTool for ShellTool {
                 Ok(workspace) => workspace,
                 Err(error) => return ToolOutput::error(error.message()),
             };
-            if ctx.sandbox == SandboxKind::None && !ctx.unsandboxed_approved {
-                return ToolOutput::error(SANDBOX_CHANGED);
-            }
             let limits = limits(ctx.settings);
             let login_path = resolved_path().await;
             let env = scrub_env(
@@ -944,16 +801,11 @@ impl AgentTool for ShellTool {
                     .chain([(OsString::from("PATH"), login_path)]),
                 host.tmp_dir.as_deref(),
                 &ctx.settings.ai.agent.shell_env_passthrough,
-                ctx.shell_full_access,
             );
             let request = RunRequest {
                 command: &args.command,
                 workspace: &workspace,
-                kind: ctx.sandbox,
                 timeout: effective_timeout(args.timeout_s, limits.timeout),
-                allow_network: ctx.shell_network,
-                full_access: ctx.shell_full_access,
-                host: &host,
                 env: &env,
                 output_cap: limits.output_cap,
                 ledger: Some(LedgerHandle::new(std::sync::Arc::clone(

@@ -250,7 +250,11 @@ pub fn target(addr: SocketAddr, protocols: &[Protocol]) -> Target {
                     "/v1"
                 }
                 .to_owned(),
-                auth: Some(protocol.default_auth()),
+                auth: Some(match protocol {
+                    Protocol::AnthropicMessages => AuthStyle::XApiKey,
+                    Protocol::Gemini => AuthStyle::XGoogApiKey,
+                    _ => AuthStyle::Bearer,
+                }),
                 url_mode: Default::default(),
                 enabled: true,
             })
@@ -275,7 +279,6 @@ pub fn opts() -> ProbeOptions {
     ProbeOptions {
         prompt: "Reply with the single word: pong".to_owned(),
         protocol: None,
-        allow_context_probe: false,
         models_endpoint: Some("/models".to_owned()),
         declared_context: None,
         reasoning_model: false,

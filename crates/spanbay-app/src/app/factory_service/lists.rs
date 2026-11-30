@@ -5,7 +5,6 @@
 
 use crate::error::AppError;
 use crate::workspace::items::{Flow, FlowStep, MockResponse, MockRoute};
-use crate::workspace::models::{Request, RequestId};
 
 use super::defaults::to_position;
 use super::new_entity_id;
@@ -167,12 +166,4 @@ pub fn flow_duplicate(mut flow: Flow) -> Flow {
         .collect();
     reindex_steps(&mut flow.steps);
     flow
-}
-
-/// A copy of `request` under a fresh id with a ` copy` name suffix (everything else unchanged).
-#[must_use]
-pub fn request_duplicate(mut request: Request) -> Request {
-    request.id = RequestId::new(new_entity_id("req")).unwrap_or(request.id);
-    request.name = format!("{} copy", request.name);
-    request
 }

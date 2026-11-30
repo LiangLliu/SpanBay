@@ -3,8 +3,8 @@
 //! Single responsibility: enrich the lists of [`super::config`] and [`super::policies`] with
 //! derived facts so the UI does not repeat the tables behind them: a tool's permission class, whether
 //! "Always allow" may be offered for it and whether an MCP tool appeared since the page was last
-//! read; why a skill cannot be used; whether a saved rule can still match; the state of the skill
-//! folders and of the shell sandbox. Nothing here stores anything.
+//! read; why a skill cannot be used; whether a saved rule can still match; and the state of the
+//! skill folders. Nothing here stores anything.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -15,7 +15,6 @@ use crate::agent::model::{AgentSkill, AgentToolInfo};
 use crate::agent::permissions::{
     PermissionRule, SafetyContext, blocked_by_safety_rules, glob_match,
 };
-use crate::agent::sandbox::SandboxKind;
 use crate::agent::tools::ToolClass;
 use crate::agent::tools::shell_meta::SHELL;
 use crate::error::AppError;
@@ -24,7 +23,6 @@ use super::config::{agent_skill_list_impl, agent_tool_list_impl};
 use super::policies::agent_permission_rule_list_impl;
 use super::tools::builtin_specs;
 use crate::app::AppState;
-use crate::app::app_info_service::{SandboxInfo, SandboxSelftest, sandbox_info};
 
 /// Tools whose standing "Allow" is never offered: they act outside the folder or on the user's
 /// own requests, so each call is approved on its own.
@@ -77,17 +75,6 @@ pub struct PermissionRuleView {
     pub folder_exists: bool,
     /// Why the rule can never fire, if so.
     pub inactive: Option<RuleInactive>,
-}
-
-/// The result of testing the shell sandbox.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SandboxTestDto {
-    /// The tier whose tool is installed.
-    pub tier: SandboxKind,
-    /// Whether that tier works.
-    pub selftest: SandboxSelftest,
-    /// One sentence for the page.
-    pub detail: String,
 }
 
 /// The class of one listed tool: a built-in's declared class, or the class the MCP adapter
@@ -230,32 +217,6 @@ pub fn agent_permission_rule_views_impl(
             })
             .collect(),
     )
-}
-
-/// Runs (the first time) or recalls the shell sandbox self-test. Blocking: the first call starts
-/// a trivial command under the sandbox.
-#[must_use]
-pub fn agent_sandbox_test_impl() -> SandboxTestDto {
-    let SandboxInfo { tier, selftest } = sandbox_info();
-    let detail = match (tier, selftest) {
-        (SandboxKind::None, _) | (_, SandboxSelftest::NotRun) => {
-            "No operating-system sandbox is available here: commands rely on folder limits and approvals."
-        }
-        (SandboxKind::Seatbelt, SandboxSelftest::Passed) => {
-            "Seatbelt ran a test command inside its profile."
-        }
-        (SandboxKind::Bubblewrap, SandboxSelftest::Passed) => {
-            "Bubblewrap ran a test command inside its profile."
-        }
-        (_, SandboxSelftest::Failed) => {
-            "The sandbox tool is installed but cannot apply its profile here (often because SpanBay itself runs inside a sandbox)."
-        }
-    };
-    SandboxTestDto {
-        tier,
-        selftest,
-        detail: detail.to_owned(),
-    }
 }
 
 #[cfg(test)]
@@ -412,16 +373,6 @@ mod tests {
         assert_eq!(invalid("good"), None);
         assert_eq!(invalid("bare").as_deref(), Some("Missing description"));
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn the_sandbox_test_says_what_it_found() {
-        let result = agent_sandbox_test_impl();
-        assert_eq!(
-            result.selftest == SandboxSelftest::NotRun,
-            result.tier == SandboxKind::None
-        );
-        assert!(!result.detail.is_empty());
     }
 
     #[test]

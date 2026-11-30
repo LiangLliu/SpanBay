@@ -17,10 +17,6 @@
 //!   `GOOGLE_APPLICATION_CREDENTIALS`).
 //! * Forced: `TERM=dumb`, `NO_COLOR=1`, `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0`,
 //!   `CI=true`, and `TMPDIR` = the per-session temp directory when there is one.
-//! * Outside Full access (and with a per-session temp directory) the package-manager caches are
-//!   per-session folders below it ([`SESSION_CACHES`]): `CARGO_HOME`, the npm and pnpm caches,
-//!   `PIP_CACHE_DIR`, the Go build and module caches; the user's own values do not pass. In Full
-//!   access the user's values pass through.
 //! * `PATH` is the user's `PATH` as an interactive login shell sees it, resolved once
 //!   ([`resolved_path`]); the caller puts it into the variables handed to [`scrub_env`].
 
@@ -115,28 +111,14 @@ fn strip_userinfo(url: &str) -> String {
     }
 }
 
-/// Package-manager caches that point below the per-session temp directory outside Full access:
-/// `(variable, subfolder)`.
-const SESSION_CACHES: [(&str, &str); 7] = [
-    ("CARGO_HOME", "cargo"),
-    ("NPM_CONFIG_CACHE", "npm"),
-    ("NPM_CONFIG_STORE_DIR", "pnpm-store"),
-    ("PNPM_HOME", "pnpm"),
-    ("PIP_CACHE_DIR", "pip"),
-    ("GOCACHE", "go-build"),
-    ("GOMODCACHE", "go-mod"),
-];
-
 /// The environment a command starts with: the allow-listed (and `passthrough`) variables of `vars`
 /// that survive the security floor, then the forced values, with `TMPDIR` pointed at `tmp_dir`
-/// when given. Without `full_access` the caches of [`SESSION_CACHES`] point below `tmp_dir`.
+/// when given.
 pub(super) fn scrub_env(
     vars: impl Iterator<Item = (OsString, OsString)>,
     tmp_dir: Option<&Path>,
     passthrough: &[String],
-    full_access: bool,
 ) -> Vec<(OsString, OsString)> {
-    let session_caches = tmp_dir.filter(|_| !full_access);
     let mut kept: Vec<(OsString, OsString)> = vars
         .filter_map(|(name, value)| {
             let upper = name.to_string_lossy().to_ascii_uppercase();
@@ -164,21 +146,10 @@ pub(super) fn scrub_env(
             .iter()
             .any(|(forced, _)| name.eq_ignore_ascii_case(forced))
             && !(tmp_dir.is_some() && name.eq_ignore_ascii_case("TMPDIR"))
-            && !(session_caches.is_some()
-                && SESSION_CACHES
-                    .iter()
-                    .any(|(cache, _)| name.eq_ignore_ascii_case(cache)))
     });
     kept.extend(FORCED.map(|(name, value)| (OsString::from(name), OsString::from(value))));
     if let Some(tmp) = tmp_dir {
         kept.push((OsString::from("TMPDIR"), tmp.as_os_str().to_owned()));
-    }
-    if let Some(tmp) = session_caches {
-        kept.extend(
-            SESSION_CACHES
-                .iter()
-                .map(|(name, sub)| (OsString::from(name), tmp.join(sub).into_os_string())),
-        );
     }
     kept
 }

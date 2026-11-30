@@ -2,7 +2,7 @@
 //!
 //! Single responsibility: the layout `<data dir>/tool-output/<session id>/<call id>` of the spill
 //! files, the three retention caps, and their removal (with the chat, on purge, or by eviction).
-//! The files live in the app's data folder, outside every Folder and unreadable from the sandbox;
+//! The files live in the app's data folder, outside every Folder;
 //! the runner writes them (already redacted) when a result is cut, `read_output` and the UI read
 //! them in pages; they are not part of the chat search index. They are plain files, not encrypted.
 

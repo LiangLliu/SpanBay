@@ -1,20 +1,16 @@
-//! Requests pane: the workspace tree, single reads, deletes with a 60 s undo (secrets of a deleted
-//! collection included), the dynamic variable names.
+//! Requests pane: deletes with a 60 s undo (secrets of a deleted collection included).
 
 use std::time::{Duration, Instant};
 
 use crate::app::tree_service::{DeletedKind, delete_at, restore_at};
 use crate::app::{
-    AppState, UndoToken, collection_delete_impl, collection_get_impl, commit_delete_undo_impl,
-    folder_delete_impl, folder_get_impl, list_dynamic_variable_names_impl, request_delete_impl,
-    request_get_impl, restore_deleted_impl, workspace_create_impl, workspace_tree_impl,
+    AppState, collection_delete_impl, folder_delete_impl, request_delete_impl,
+    restore_deleted_impl, workspace_create_impl,
 };
 use crate::error::AppError;
 use crate::workspace::{
-    Collection, EnvironmentVariable, Folder, HttpMethod, ProtocolKind, Request, VariableScopes,
-    WorkspaceId, dynamic_variable_names, resolve_template,
+    Collection, EnvironmentVariable, Folder, FolderId, Request, RequestId, WorkspaceId,
 };
-
 const SECRET: &str = "col-s3cr3t-value";
 
 fn state() -> AppState {
@@ -86,99 +82,32 @@ fn secret_rows(state: &AppState) -> i64 {
 }
 
 fn folder_of(state: &AppState, id: &str) -> Option<String> {
-    request_get_impl(state, "ws1".into(), id.into())
+    state
+        .store()
+        .get_request(&ws1(), &RequestId::new(id).unwrap())
+        .unwrap()
         .unwrap()
         .folder_id
         .map(|folder| folder.as_str().to_owned())
 }
 
+fn has_request(state: &AppState, id: &str) -> bool {
+    state
+        .store()
+        .get_request(&ws1(), &RequestId::new(id).unwrap())
+        .unwrap()
+        .is_some()
+}
+
+fn has_folder(state: &AppState, id: &str) -> bool {
+    state
+        .store()
+        .get_folder(&ws1(), &FolderId::new(id).unwrap())
+        .unwrap()
+        .is_some()
+}
 fn ws1() -> WorkspaceId {
     WorkspaceId::new("ws1").unwrap()
-}
-
-#[test]
-fn the_tree_is_one_summary_call_with_small_rows_and_a_cut_url() {
-    let state = state();
-    seed(&state);
-    let mut long = request("req_long", None, "https://x.test/");
-    long.url = "€".repeat(400);
-    long.method = HttpMethod::Post;
-    long.protocol = ProtocolKind::Graphql;
-    long.body = crate::workspace::RequestBody::RawText {
-        language: None,
-        content: "b".repeat(100_000),
-    };
-    state.store().save_request(&long).unwrap();
-
-    let tree = workspace_tree_impl(&state, "ws1".into()).unwrap();
-    assert_eq!(tree.collections.len(), 1);
-    assert_eq!(tree.folders.len(), 3);
-    assert_eq!(tree.requests.len(), 6);
-    let summary = tree.requests.iter().find(|r| r.id == "req_long").unwrap();
-    assert_eq!(summary.url.chars().count(), 256);
-    assert_eq!(summary.method, HttpMethod::Post);
-    assert_eq!(summary.protocol, ProtocolKind::Graphql);
-    assert_eq!(summary.collection_id.as_deref(), Some("col_a"));
-    let loose = tree.requests.iter().find(|r| r.id == "req_loose").unwrap();
-    assert_eq!(loose.collection_id, None);
-    let child = tree.folders.iter().find(|f| f.id == "fld_child").unwrap();
-    assert_eq!(child.parent_folder_id.as_deref(), Some("fld_root"));
-    // Every row stays under 512 bytes even though the request carries a 100 kB body and a 400
-    // character URL (the 256 characters of `€` are 768 bytes of UTF-8: the cut is by characters).
-    for row in tree.requests.iter().filter(|r| r.id != "req_long") {
-        assert!(serde_json::to_string(row).unwrap().len() <= 512);
-    }
-    assert!(serde_json::to_string(summary).unwrap().len() <= 1024);
-
-    // Another workspace sees none of it.
-    let other = workspace_tree_impl(&state, "ws2".into()).unwrap();
-    assert!(other.collections.is_empty() && other.folders.is_empty() && other.requests.is_empty());
-    let missing = workspace_tree_impl(&state, "ws_missing".into()).unwrap_err();
-    assert!(matches!(missing, AppError::NotFound { .. }), "{missing}");
-}
-
-#[test]
-fn single_reads_are_workspace_scoped_and_collections_come_back_redacted() {
-    let state = state();
-    seed(&state);
-    assert_eq!(
-        request_get_impl(&state, "ws1".into(), "req_in_root".into())
-            .unwrap()
-            .name,
-        "Name req_in_root"
-    );
-    assert_eq!(
-        folder_get_impl(&state, "ws1".into(), "fld_child".into())
-            .unwrap()
-            .parent_folder_id
-            .unwrap()
-            .as_str(),
-        "fld_root"
-    );
-    let collection = collection_get_impl(&state, "ws1".into(), "col_a".into()).unwrap();
-    let token = collection
-        .variables
-        .iter()
-        .find(|v| v.key == "token")
-        .unwrap();
-    assert!(token.is_secret && token.has_secret && token.value.is_none());
-    assert!(!serde_json::to_string(&collection).unwrap().contains(SECRET));
-    let host = collection
-        .variables
-        .iter()
-        .find(|v| v.key == "host")
-        .unwrap();
-    assert_eq!(host.value.as_deref(), Some("example.test"));
-
-    for error in [
-        request_get_impl(&state, "ws2".into(), "req_in_root".into()).unwrap_err(),
-        request_get_impl(&state, "ws1".into(), "req_none".into()).unwrap_err(),
-        collection_get_impl(&state, "ws2".into(), "col_a".into()).unwrap_err(),
-        folder_get_impl(&state, "ws2".into(), "fld_root".into()).unwrap_err(),
-        folder_get_impl(&state, "ws1".into(), "fld_none".into()).unwrap_err(),
-    ] {
-        assert!(matches!(error, AppError::NotFound { .. }), "{error}");
-    }
 }
 
 #[test]
@@ -186,7 +115,7 @@ fn a_deleted_request_comes_back_and_the_token_is_spent() {
     let state = state();
     seed(&state);
     let token = request_delete_impl(&state, "ws1".into(), "req_at_root".into()).unwrap();
-    assert!(request_get_impl(&state, "ws1".into(), "req_at_root".into()).is_err());
+    assert!(!has_request(&state, "req_at_root"));
 
     // A foreign workspace cannot use the token.
     let foreign = restore_deleted_impl(&state, "ws2".into(), token.clone()).unwrap_err();
@@ -195,7 +124,7 @@ fn a_deleted_request_comes_back_and_the_token_is_spent() {
     let report = restore_deleted_impl(&state, "ws1".into(), token.clone()).unwrap();
     assert_eq!(report.restored, vec!["req_at_root".to_owned()]);
     assert!(report.failed.is_empty());
-    assert!(request_get_impl(&state, "ws1".into(), "req_at_root".into()).is_ok());
+    assert!(has_request(&state, "req_at_root"));
     let again = restore_deleted_impl(&state, "ws1".into(), token).unwrap_err();
     assert!(matches!(again, AppError::NotFound { .. }), "{again}");
 
@@ -204,7 +133,7 @@ fn a_deleted_request_comes_back_and_the_token_is_spent() {
         let error = request_delete_impl(&state, workspace.into(), id.into()).unwrap_err();
         assert!(matches!(error, AppError::NotFound { .. }), "{error}");
     }
-    assert!(request_get_impl(&state, "ws1".into(), "req_at_root".into()).is_ok());
+    assert!(has_request(&state, "req_at_root"));
 }
 
 #[test]
@@ -214,9 +143,9 @@ fn a_deleted_folder_unlinks_its_requests_and_restores_subfolders_and_links() {
     let token = folder_delete_impl(&state, "ws1".into(), "fld_root".into()).unwrap();
 
     // The subfolder went with it; the requests stayed, unlinked, at the collection root.
-    assert!(folder_get_impl(&state, "ws1".into(), "fld_root".into()).is_err());
-    assert!(folder_get_impl(&state, "ws1".into(), "fld_child".into()).is_err());
-    assert!(folder_get_impl(&state, "ws1".into(), "fld_other".into()).is_ok());
+    assert!(!has_folder(&state, "fld_root"));
+    assert!(!has_folder(&state, "fld_child"));
+    assert!(has_folder(&state, "fld_other"));
     assert_eq!(folder_of(&state, "req_in_root"), None);
     assert_eq!(folder_of(&state, "req_in_child"), None);
     assert_eq!(
@@ -225,8 +154,12 @@ fn a_deleted_folder_unlinks_its_requests_and_restores_subfolders_and_links() {
     );
 
     // `req_in_child` was moved into another folder meanwhile: the restore leaves it there.
-    let mut moved = request_get_impl(&state, "ws1".into(), "req_in_child".into()).unwrap();
-    moved.folder_id = Some(crate::workspace::FolderId::new("fld_other").unwrap());
+    let mut moved = state
+        .store()
+        .get_request(&ws1(), &RequestId::new("req_in_child").unwrap())
+        .unwrap()
+        .unwrap();
+    moved.folder_id = Some(FolderId::new("fld_other").unwrap());
     state.store().save_request(&moved).unwrap();
 
     let report = restore_deleted_impl(&state, "ws1".into(), token).unwrap();
@@ -235,7 +168,11 @@ fn a_deleted_folder_unlinks_its_requests_and_restores_subfolders_and_links() {
         report.restored,
         ["fld_root", "fld_child", "req_in_root"].map(str::to_owned)
     );
-    let child = folder_get_impl(&state, "ws1".into(), "fld_child".into()).unwrap();
+    let child = state
+        .store()
+        .get_folder(&ws1(), &FolderId::new("fld_child").unwrap())
+        .unwrap()
+        .unwrap();
     assert_eq!(child.parent_folder_id.unwrap().as_str(), "fld_root");
     assert_eq!(
         folder_of(&state, "req_in_root").as_deref(),
@@ -255,7 +192,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     let token = collection_delete_impl(&state, "ws1".into(), "col_a".into()).unwrap();
 
     // Everything below went, the secret left the store, only the loose request is left.
-    let tree = workspace_tree_impl(&state, "ws1".into()).unwrap();
+    let tree = state.store().workspace_tree(&ws1()).unwrap();
     assert!(tree.collections.is_empty() && tree.folders.is_empty());
     assert_eq!(tree.requests.len(), 1);
     assert_eq!(
@@ -268,7 +205,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.restored[0], "col_a");
     assert_eq!(report.restored.len(), 1 + 3 + 4);
-    let tree = workspace_tree_impl(&state, "ws1".into()).unwrap();
+    let tree = state.store().workspace_tree(&ws1()).unwrap();
     assert_eq!(
         (
             tree.collections.len(),
@@ -327,7 +264,7 @@ fn a_restore_that_restores_nothing_reports_why_and_keeps_the_token() {
 }
 
 #[test]
-fn the_hold_lasts_sixty_seconds_and_a_dismissed_toast_leaves_one() {
+fn the_hold_lasts_sixty_seconds() {
     let state = state();
     seed(&state);
     let t0 = Instant::now();
@@ -348,39 +285,6 @@ fn the_hold_lasts_sixty_seconds_and_a_dismissed_toast_leaves_one() {
             .failed
             .is_empty()
     );
-
-    // Dismissed at 10 s: gone 1 s later, held until then; a second dismissal reports it.
-    let first = delete_at(&state, "ws1", DeletedKind::Folder, "fld_other", t0).unwrap();
-    assert!(state.delete_undo.commit_at(t0 + secs(10), &first.0));
-    assert_eq!(state.delete_undo.len(), 1);
-    state.delete_undo.purge_at(t0 + secs(11));
-    assert_eq!(
-        state.delete_undo.len(),
-        0,
-        "purged one second after the dismissal"
-    );
-    let gone = restore_at(&state, "ws1", &first, t0 + secs(11)).unwrap_err();
-    assert!(matches!(gone, AppError::NotFound { .. }), "{gone}");
-    assert!(!state.delete_undo.commit_at(t0 + secs(12), &first.0));
-}
-
-#[test]
-fn the_public_commit_ends_the_hold_and_an_unknown_token_is_not_committed() {
-    let state = state();
-    seed(&state);
-    let token = request_delete_impl(&state, "ws1".into(), "req_at_root".into()).unwrap();
-    assert!(commit_delete_undo_impl(&state, token.clone()));
-    // Committed, but its one second has not passed (the real clock moved by microseconds).
-    assert_eq!(
-        restore_deleted_impl(&state, "ws1".into(), token)
-            .unwrap()
-            .restored,
-        vec!["req_at_root".to_owned()]
-    );
-    assert!(!commit_delete_undo_impl(
-        &state,
-        UndoToken("undo_unknown".into())
-    ));
 }
 
 #[test]
@@ -398,18 +302,4 @@ fn the_timer_drops_an_expired_hold_without_anyone_asking() {
     }
     assert_eq!(state.delete_undo.len(), 0);
     assert!(restore_deleted_impl(&state, "ws1".into(), token).is_err());
-}
-
-#[test]
-fn dynamic_variable_names_are_the_resolvers_own_table() {
-    let names = list_dynamic_variable_names_impl();
-    assert_eq!(names, dynamic_variable_names());
-    assert!(names.iter().any(|name| name == "$guid"));
-    let scopes = VariableScopes::new();
-    for name in &names {
-        assert!(
-            resolve_template(&format!("{{{{{name}}}}}"), &scopes).is_ok(),
-            "{name} does not resolve"
-        );
-    }
 }

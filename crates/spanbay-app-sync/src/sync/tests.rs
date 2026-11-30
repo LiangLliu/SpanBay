@@ -36,7 +36,7 @@ use crate::workspace::models::{
 use crate::workspace::{Flow, WorkspaceId};
 use spanbay_app_agent::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
 use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_list_impl, llm_key_save_impl, llm_provider_list_impl,
+    SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl, llm_provider_list_impl,
     llm_provider_save_impl,
 };
 
@@ -282,7 +282,7 @@ fn populated() -> AppState {
     )
     .unwrap();
     llm_provider_save_impl(&state, provider()).unwrap();
-    llm_key_save_impl(
+    llm_key_save_guarded_impl(
         &state,
         SaveProviderKeyInput {
             id: "key1".into(),
@@ -297,6 +297,7 @@ fn populated() -> AppState {
             group_name: None,
             protocols: None,
         },
+        None,
     )
     .unwrap();
     for model in ["gpt-4o", "gpt-4o-mini"] {
@@ -1338,7 +1339,7 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
         &a,
         SettingsSection::Ai,
         &json!({
-            "agent": {"sandbox_writes_to_workspace": false},
+            "agent": {"max_tool_iterations": 50},
             "gateway": {"capture_mode": "all"},
             "search": {"searxng_base_url": "https://search.example.com"}
         }),
@@ -2133,7 +2134,7 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
         .extra_headers
         .insert("X-Relay-Auth".into(), "Bearer {{global.SHARED_KEY}}".into());
     llm_provider_save_impl(&a, p).unwrap();
-    llm_key_save_impl(
+    llm_key_save_guarded_impl(
         &a,
         SaveProviderKeyInput {
             id: "k_global".into(),
@@ -2148,6 +2149,7 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
             management_token: None,
             api_user_id: None,
         },
+        None,
     )
     .unwrap();
 

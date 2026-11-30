@@ -1,10 +1,7 @@
 //! Runtime environment section for Settings › About.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::sandbox::SandboxKind;
-use spanbay_desktop::core::app::{AppInfoDto, SandboxSelftest};
 use spanbay_desktop::core::model::settings::Language;
-use spanbay_desktop::theme::ResolvedPalette;
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row, icon_xs, palette,
@@ -21,10 +18,7 @@ pub(super) fn render_environment_section(
     let p = palette(cx);
     let recheck = btn_ghost(
         "about-env-recheck",
-        crate::ui::Tr(lang)
-            .settings()
-            .agent_sandbox_test()
-            .to_owned(),
+        crate::ui::Tr(lang).common().refresh().to_owned(),
     )
     .icon(icon_xs(UiIcon::Refresh))
     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
@@ -226,26 +220,6 @@ fn render_environment_rows(
         cx,
     ));
 
-    // 4. OS command sandbox status
-    let (sb_shape, sb_text, sb_color) = format_sandbox(info, lang, &p);
-    let sandbox_val = h_row()
-        .gap(px(6.0))
-        .child(status_indicator(sb_shape, cx))
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(sb_color)
-                .child(SharedString::from(sb_text)),
-        );
-    rows = rows.child(info_row(
-        crate::ui::Tr(lang).settings().agent_sandbox(),
-        None,
-        sandbox_val,
-        true,
-        cx,
-    ));
-
     // 5. Runtime status summary (gateway, providers, recent warnings)
     let runtime_val = render_runtime_summary(snap, cx);
     rows.child(info_row(
@@ -388,43 +362,4 @@ fn format_system_label(os: &str, arch: &str) -> String {
         _ => arch.to_owned(),
     };
     format!("{os_name} · {arch_name}")
-}
-
-fn format_sandbox(
-    info: &AppInfoDto,
-    lang: Language,
-    p: &ResolvedPalette,
-) -> (StatusShape, String, gpui_kit::Hsla) {
-    let tier_label = match info.sandbox.tier {
-        SandboxKind::Seatbelt => Some(crate::ui::Tr(lang).settings().agent_sandbox_tier_seatbelt()),
-        SandboxKind::Bubblewrap => Some(
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_tier_bubblewrap(),
-        ),
-        SandboxKind::None => None,
-    };
-    match (tier_label, info.sandbox.selftest) {
-        (Some(tier), SandboxSelftest::Passed) => (
-            StatusShape::Ok,
-            crate::ui::Tr(lang).settings().agent_sandbox_available(tier),
-            to_hsla(p.ink_2),
-        ),
-        (Some(_), SandboxSelftest::Failed) => (
-            StatusShape::Warn,
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_unavailable()
-                .to_owned(),
-            to_hsla(p.warn),
-        ),
-        _ => (
-            StatusShape::Idle,
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_not_installed()
-                .to_owned(),
-            to_hsla(p.muted),
-        ),
-    }
 }

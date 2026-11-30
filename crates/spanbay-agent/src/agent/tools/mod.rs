@@ -19,8 +19,6 @@ use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::settings::Settings;
 
-use super::sandbox::SandboxKind;
-
 pub mod ask_user;
 pub mod fs;
 pub mod fs_safe;
@@ -92,13 +90,6 @@ impl ToolOutput {
             cap: None,
             exit_code: None,
         }
-    }
-
-    /// The same result with its UI link-out (`meta`).
-    #[must_use]
-    pub fn with_meta(mut self, meta: ToolResultMeta) -> Self {
-        self.meta = Some(meta);
-        self
     }
 
     /// A failed call described by `text` (the model reads it and may retry differently).
@@ -180,8 +171,7 @@ pub struct CallInspection {
     /// secret value in a URL). It ends as `blocked`.
     pub hard_block: Option<String>,
     /// When set, the call needs an explicit approval even under `auto_all` (a protected path, a
-    /// Production environment, a probe cost); the text says why. `shell` without a usable sandbox
-    /// is the permission decision's own forced Ask, not set here.
+    /// Production environment, a probe cost); the text says why.
     pub always_ask: Option<String>,
     /// A stable code of `always_ask` (`protected_path`, `production`, `mcp_untrusted`, …) for the
     /// approval card and the audit (`forced:<code>`); `None` reads as `tool`.
@@ -239,8 +229,6 @@ pub struct ToolContext<'a> {
     pub call_id: &'a str,
     /// The session's bound folder; `None` disables the local workspace tools.
     pub workspace_dir: Option<&'a Path>,
-    /// The OS sandbox available to a shell call.
-    pub sandbox: SandboxKind,
     /// Fires when the run is cancelled; a call must stop promptly (a shell kills its process
     /// group).
     pub cancel: &'a CancelToken,
@@ -253,25 +241,12 @@ pub struct ToolContext<'a> {
     pub processes: &'a ProcessRegistry,
     /// What the session's file tools last read, for the read-before-edit guard.
     pub read_hashes: &'a ReadHashes,
-    /// Where full tool output is spilled (`<data_dir>/tool-output`); `None` keeps only the capped
-    /// text.
-    pub data_tool_output_dir: Option<&'a Path>,
-    /// This call's shell may use the network: the permission mode allows it
-    /// ([`crate::agent::permissions::shell_network_allowed`]).
-    pub shell_network: bool,
-    /// The chat is in Full access: the shell's sandbox profile also lets it write the toolchain
-    /// caches (every read-deny still applies).
-    pub shell_full_access: bool,
-    /// A call with `sandbox` = [`SandboxKind::None`] may run: the chat acknowledged "Run without a
-    /// sandbox", or the call's approval card already said that no sandbox applies. `shell`
-    /// refuses to run unsandboxed without it (the sandbox state changed between the permission
-    /// decision and the run, so no card covered this).
-    pub unsandboxed_approved: bool,
     /// The most bytes of a result the model sees whole (the runner cuts and keeps the rest).
     pub result_cap: usize,
 }
 
 /// What a test needs next to the `AppState`, owned so a [`ToolContext`] can borrow it.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 pub struct TestParts {
     /// Background processes.
@@ -308,9 +283,10 @@ impl ToolContext<'_> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'a> ToolContext<'a> {
-    /// A context for session `s`, run `r`, call `c` without a workspace, sandbox, sinks or
-    /// network; tests set the fields they exercise.
+    /// A context for session `s`, run `r`, call `c` without a workspace or sinks; tests set the
+    /// fields they exercise.
     pub fn for_test(
         host: Option<&'a (dyn std::any::Any + Send + Sync)>,
         settings: &'a Settings,
@@ -324,18 +300,13 @@ impl<'a> ToolContext<'a> {
             run_id: "r",
             call_id: "c",
             workspace_dir: None,
-            sandbox: SandboxKind::None,
             cancel,
             output: None,
             events: None,
             processes: &parts.processes,
             read_hashes: &parts.read_hashes,
-            data_tool_output_dir: None,
             data_root: None,
             agent: None,
-            shell_network: false,
-            shell_full_access: false,
-            unsandboxed_approved: false,
             result_cap: crate::agent::context::MAX_RESULT_BYTES,
         }
     }

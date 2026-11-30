@@ -6,10 +6,8 @@
 //! (`<data_dir>/tool-output/<session_id>/<call_id>`); the file name, offset and size limits are
 //! `crate::agent_tools::shell::read_tool_output`'s. Purge removes the files of one chat or all.
 
-use spanbay_model::agent::PurgeResult;
-
 use crate::agent::secret_guard::expand_needles;
-use crate::agent::tool_output_files::{CLEARED, purge, session_dir, touch_session};
+use crate::agent::tool_output_files::{CLEARED, session_dir, touch_session};
 use crate::agent::tools::shell_meta::ToolOutputChunk;
 use crate::agent::tools::shell_meta::valid_call_id;
 use crate::agent_tools::shell::read_tool_output;
@@ -97,30 +95,6 @@ pub(crate) fn agent_tool_output_read_all_impl(
     let raw = String::from_utf8_lossy(&bytes);
     let needles = expand_needles(state.secrets().active_redaction_needles());
     Ok(redact_secrets(&raw, &needles))
-}
-
-/// Removes the kept full output of chat `session_id`, or of every chat with `None`, and reports
-/// how many files and bytes went. A state without a data directory has nothing to remove.
-///
-/// # Errors
-/// [`AppError::Validation`] for a chat id that is not a safe file name.
-pub fn agent_tool_output_delete_impl(
-    state: &AppState,
-    session_id: Option<&str>,
-) -> Result<PurgeResult, AppError> {
-    if session_id.is_some_and(|id| !valid_call_id(id)) {
-        return Err(AppError::validation(
-            "the chat id is not a valid output name",
-        ));
-    }
-    let Ok(root) = tool_output_root(state) else {
-        return Ok(PurgeResult::default());
-    };
-    let purged = purge(&root, session_id);
-    Ok(PurgeResult {
-        files: purged.files,
-        bytes: purged.bytes,
-    })
 }
 
 /// `<data_dir>/tool-output`.

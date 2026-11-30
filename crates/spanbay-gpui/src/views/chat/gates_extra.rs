@@ -382,7 +382,6 @@ impl ChatView {
             appr.call_id,
             ApprovalDecision::Allow,
             selected,
-            false,
             cx,
         );
     }

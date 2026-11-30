@@ -20,7 +20,7 @@ use crate::llm::wire::Protocol;
 
 pub use crate::llm::failure::{
     Failure, FailureObservation, FailureScope, KeyRest, Transport, Verdict, assess,
-    names_context_limit, names_missing_model,
+    names_context_limit,
 };
 
 /// Longest `Retry-After` that is waited out.
@@ -159,6 +159,7 @@ pub fn enables_reasoning(protocol: Protocol, body: &Value) -> bool {
 
 /// The first-byte timeout for a raw request body: `setting`, or at least 120 s when the request
 /// enables reasoning.
+#[cfg(test)]
 #[must_use]
 pub fn first_byte_timeout_raw(protocol: Protocol, body: &Value, setting: Duration) -> Duration {
     if enables_reasoning(protocol, body) {

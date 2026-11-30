@@ -25,7 +25,6 @@ base64.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
-httpdate.workspace = true
 percent-encoding.workspace = true
 regex.workspace = true
 reqwest.workspace = true
@@ -38,6 +37,7 @@ url.workspace = true
 spanbay-executor = { path = "../spanbay-executor", features = ["test-support"] }
 # The IPC contract test renders the DTOs with ts-rs: turn on `ts` for this crate and below.
 spanbay-llm = { path = "../spanbay-llm", features = ["test-support"] }
+spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 

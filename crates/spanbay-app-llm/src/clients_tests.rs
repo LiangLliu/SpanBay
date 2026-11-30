@@ -92,7 +92,7 @@ async fn a_revoked_token_is_401_at_the_real_gateway_at_once() {
         port,
         "/v1/chat/completions",
         Some(&created.token),
-        &chat("smart"),
+        &chat("relay/m"),
     )
     .await;
     assert_eq!(ok.status, 200, "{}", ok.body);
@@ -101,7 +101,7 @@ async fn a_revoked_token_is_401_at_the_real_gateway_at_once() {
         port,
         "/v1/chat/completions",
         Some(&created.token),
-        &chat("smart"),
+        &chat("relay/m"),
     )
     .await;
     assert_eq!(refused.status, 401, "{}", refused.body);
@@ -123,7 +123,7 @@ async fn rotating_makes_the_old_token_401_and_the_new_one_work() {
         port,
         "/v1/chat/completions",
         Some(&created.token),
-        &chat("smart"),
+        &chat("relay/m"),
     )
     .await;
     assert_eq!(old.status, 401, "{}", old.body);
@@ -131,7 +131,7 @@ async fn rotating_makes_the_old_token_401_and_the_new_one_work() {
         port,
         "/v1/chat/completions",
         Some(&rotated.token),
-        &chat("smart"),
+        &chat("relay/m"),
     )
     .await;
     assert_eq!(new.status, 200, "{}", new.body);
@@ -182,28 +182,28 @@ async fn an_updated_allow_list_applies_to_the_next_request() {
     let wired = fx.wire("fast", &upstream, &["m", "big"]);
     fx.alias("deep", &[(&wired.provider_id, Some(&wired.key_id), "big")]);
     let port = fx.start();
-    let created = llm_gateway_client_create_impl(&fx.state, only("Zed", &["fast"])).unwrap();
+    let created = llm_gateway_client_create_impl(&fx.state, only("Zed", &["relay/m"])).unwrap();
     let denied = post(
         port,
         "/v1/chat/completions",
         Some(&created.token),
-        &chat("deep"),
+        &chat("relay/big"),
     )
     .await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     let updated = llm_gateway_client_update_impl(
         &fx.state,
         &created.client.id,
-        only("Zed", &["fast", "deep"]),
+        only("Zed", &["relay/m", "relay/big"]),
     )
     .unwrap();
-    assert_eq!(updated.allowed_aliases, ["fast", "deep"]);
+    assert_eq!(updated.allowed_aliases, ["relay/m", "relay/big"]);
     assert_eq!(updated.token_last4, created.client.token_last4);
     let allowed = post(
         port,
         "/v1/chat/completions",
         Some(&created.token),
-        &chat("deep"),
+        &chat("relay/big"),
     )
     .await;
     assert_eq!(allowed.status, 200, "{}", allowed.body);
@@ -292,7 +292,7 @@ async fn the_first_request_of_a_new_client_is_reported_with_its_log_row() {
         port,
         "/v1/chat/completions",
         Some(&created.token),
-        &chat("smart"),
+        &chat("relay/m"),
     )
     .await;
     assert_eq!(ok.status, 200, "{}", ok.body);
@@ -531,9 +531,12 @@ fn a_file_another_client_took_over_is_skipped_and_leaves_the_ledger() {
     assert!(rotated.files.updated.is_empty());
     assert_eq!(rotated.files.skipped.len(), 1, "{:?}", rotated.files);
     assert!(
-        super::client_writers::llm_client_applied_list_impl(&fx.state, &a.client.id)
-            .unwrap()
-            .is_empty()
+        crate::with_connection(&fx.state, |c| crate::llm::store::latest_applied(
+            c,
+            &a.client.id
+        ))
+        .unwrap()
+        .is_empty()
     );
     // B's file still holds B's token.
     let inspected = super::client_writers::llm_client_inspect_in(

@@ -62,18 +62,6 @@ pub const fn highlighter_for_format(format: ResponseBodyFormat) -> &'static str 
     }
 }
 
-/// Human-readable byte size helper shared across payload headers.
-#[must_use]
-pub fn format_payload_bytes(bytes: usize) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
 /// Configuration for the embedded [`payload_block`] card.
 pub struct PayloadBlockOptions<'a> {
     /// Optional left heading shown before the format badge (e.g. `"Response Body"`).
@@ -150,7 +138,7 @@ pub fn payload_block(
         .lines()
         .count()
         .max(usize::from(!display_text.is_empty()));
-    let meta_str = ex.payload_lines_size(line_count, format_payload_bytes(raw.len()));
+    let meta_str = ex.payload_lines_size(line_count, super::data::format_bytes(raw.len() as u64));
     let fmt_badge_label = if is_diff { "Diff" } else { format_label(fmt) };
     let fmt_tone = if is_diff || fmt != ResponseBodyFormat::Text {
         Tone::Accent
@@ -275,8 +263,8 @@ pub fn payload_block(
                 .text_size(px(11.0))
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(ex.payload_truncated_preview(
-                    format_payload_bytes(display_text.len()),
-                    format_payload_bytes(raw.len()),
+                    super::data::format_bytes(display_text.len() as u64),
+                    super::data::format_bytes(raw.len() as u64),
                 ))),
         );
     }
@@ -456,12 +444,14 @@ impl PayloadViewer {
         self.format
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Whether Pretty formatting is currently enabled.
     #[must_use]
     pub const fn is_pretty(&self) -> bool {
         self.pretty
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Whether Soft Wrap is currently enabled.
     #[must_use]
     pub const fn is_soft_wrap(&self) -> bool {
@@ -571,7 +561,10 @@ impl Render for PayloadViewer {
         let ent_wr = cx.entity().clone();
         let cur_fmt = self.format;
         let line_count = self.editor.read(cx).value().lines().count();
-        let meta = ex.payload_lines_size(line_count, format_payload_bytes(self.raw_bytes_len));
+        let meta = ex.payload_lines_size(
+            line_count,
+            super::data::format_bytes(self.raw_bytes_len as u64),
+        );
 
         let mut bar = h_row()
             .w_full()

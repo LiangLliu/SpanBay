@@ -268,8 +268,6 @@ pub struct AskInfo {
     pub read_only: bool,
     pub destructive: bool,
     pub preview: Option<super::tools::ToolApprovalPreview>,
-    /// The call is a shell command that will run without network unless allowed once.
-    pub network: bool,
     /// Everything the card shows about the call (risk, tags, scopes, why it asks); it also decides
     /// which rule an answer may leave behind.
     pub card: Option<Box<super::permissions::ApprovalCard>>,
@@ -288,13 +286,6 @@ pub struct ToolPlan {
     /// The audit's `decided_by` of the verdict (the permission layer that decided); `None` reads
     /// as `mode`.
     pub decided_by: Option<String>,
-}
-
-/// How to run an approved call.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct RunOptions {
-    /// "Allow once with network" was chosen for this call.
-    pub allow_network_once: bool,
 }
 
 /// What the run has used so far (sub-agents included in the cost).
@@ -431,11 +422,7 @@ pub trait RunHost: Sync {
         ask: &AskInfo,
     ) -> impl Future<Output = ApprovalOutcome> + Send;
     /// Executes a call; the tool streams its own output and events through the host.
-    fn run_tool(
-        &self,
-        call: &ToolCall,
-        options: RunOptions,
-    ) -> impl Future<Output = ToolOutput> + Send;
+    fn run_tool(&self, call: &ToolCall) -> impl Future<Output = ToolOutput> + Send;
     /// Pauses at a cap and waits for the user; `None` when the run was cancelled.
     fn await_cost_decision(
         &self,

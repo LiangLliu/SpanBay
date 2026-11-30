@@ -8,9 +8,8 @@ use flate2::write::ZlibEncoder;
 
 use super::super::attachments::{
     agent_attachment_gc_impl, agent_attachment_get_bytes_impl, agent_attachment_get_impl,
-    agent_attachment_put_bytes_impl, agent_attachment_put_path_impl,
-    agent_attachment_set_thumb_impl, agent_blob_put_impl, agent_blob_read_impl,
-    ensure_extracted_text, load_sendable, resolve_for_model, store_for,
+    agent_attachment_put_bytes_impl, agent_attachment_put_path_impl, agent_blob_put_impl,
+    agent_blob_read_impl, ensure_extracted_text, load_sendable, resolve_for_model, store_for,
 };
 use super::*;
 use crate::agent::attachments::DocumentSupport;
@@ -96,14 +95,6 @@ fn put_bytes_and_path_sniff_dedupe_validate_limits_and_thumbnails() {
         agent_attachment_get_bytes_impl(&state, &first.id).expect("bytes"),
         PNG_1X1
     );
-
-    let lazy = put(&state, "lazy.png", "image/png", &png(30, 20));
-    let updated = agent_attachment_set_thumb_impl(&state, &lazy.id, THUMB).expect("set thumb");
-    assert_eq!(updated.thumb_data_url.as_deref(), Some(THUMB));
-    assert!(matches!(
-        agent_attachment_set_thumb_impl(&state, &lazy.id, "data:text/html;base64,PGI+"),
-        Err(AppError::Validation { .. })
-    ));
 
     let file = dir.path().join("notes.md");
     fs::write(&file, "# notes").expect("write");

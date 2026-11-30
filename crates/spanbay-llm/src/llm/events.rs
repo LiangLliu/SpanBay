@@ -43,8 +43,6 @@ pub enum LlmEvent {
         /// The provider.
         provider_id: String,
     },
-    /// An alias was added, edited or removed.
-    AliasesChanged,
     /// A balance query finished.
     BalanceUpdated {
         /// The provider.
@@ -249,7 +247,7 @@ mod tests {
     fn a_late_subscriber_replays_the_ring_in_order_and_then_hears_live_events() {
         let hub = new_hub();
         hub.emit(LlmEvent::ProvidersChanged);
-        hub.emit(LlmEvent::AliasesChanged);
+        hub.emit(LlmEvent::ClientsChanged);
         let seen: Arc<Mutex<Vec<Sequenced<LlmEvent>>>> = Arc::default();
         let sink_seen = Arc::clone(&seen);
         let sink: Arc<dyn EventSink<Sequenced<LlmEvent>>> =
@@ -264,7 +262,7 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                (2, &LlmEvent::AliasesChanged),
+                (2, &LlmEvent::ClientsChanged),
                 (3, &LlmEvent::ProvidersChanged)
             ]
         );

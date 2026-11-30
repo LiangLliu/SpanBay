@@ -11,8 +11,10 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::editor_auth_net::{render_assertions_tab, render_auth_tab, render_network_tab};
+use super::editor_assertions::render_assertions_tab;
+use super::editor_auth::render_auth_tab;
 use super::editor_body::render_body_tab;
+use super::editor_network::render_network_tab;
 use super::editor_scripts_docs::render_docs_tab;
 pub use super::editor_scripts_docs::render_scripts_tab;
 use super::model::HttpEdTab;

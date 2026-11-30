@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use super::model::{
     CrossAlignment, DataFlowVisibility, LayoutDirection, LayoutPolicy, PositionedLaneBand,
     PositionedPort, PositionedProcessNode, PositionedStageTrack, ProcessEdgeLayer, ProcessEdgeSpec,
-    ProcessEdgeTone, ProcessGraphGeometry, ProcessGraphInput, ProcessLaneSpec, ProcessNodeSpec,
+    ProcessGraphGeometry, ProcessGraphInput, ProcessLaneSpec, ProcessNodeSpec,
     ProcessPortDirection, ProcessPortSpec, RoutedProcessEdge,
 };
 
@@ -1299,29 +1299,4 @@ fn edge_midpoint(waypoints: &[(f32, f32)]) -> (f32, f32) {
             ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)
         }
     }
-}
-
-/// Helper mapping status transitions to semantic edge tone & dash styling.
-#[must_use]
-pub const fn classify_control_edge_tone(
-    from: super::model::ProcessNodeStatus,
-    to: super::model::ProcessNodeStatus,
-) -> (ProcessEdgeTone, bool) {
-    use super::model::ProcessNodeStatus as S;
-    if matches!(to, S::Skipped) || matches!(from, S::Cancelled) {
-        return (ProcessEdgeTone::Skipped, true);
-    }
-    if from.is_terminal_error() || to.is_terminal_error() {
-        return (ProcessEdgeTone::Danger, false);
-    }
-    if matches!(from, S::Waiting) || matches!(to, S::Waiting) {
-        return (ProcessEdgeTone::Warning, true);
-    }
-    if matches!(from, S::Running) || matches!(to, S::Running) {
-        return (ProcessEdgeTone::Active, true);
-    }
-    if matches!(from, S::Completed) && matches!(to, S::Completed) {
-        return (ProcessEdgeTone::Completed, false);
-    }
-    (ProcessEdgeTone::Neutral, false)
 }

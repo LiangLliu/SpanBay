@@ -9,16 +9,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::agent::sandbox::SandboxKind;
+use super::{AppState, command_error};
 use crate::error::AppError;
 use crate::platform::normalize_display_path;
 use crate::secrets::redact_secrets;
 use crate::settings::Settings;
 use crate::settings::registry::{RegistryKind, SettingsRegistryDto, settings_registry};
-use crate::workspace::WorkspaceId;
-use crate::workspace::hierarchy::WorkspaceCounts;
-
-use super::{AppState, command_error, ensure_workspace_exists};
 
 /// Where the secret store keeps its values (the file-backed default; an OS credential store
 /// would report its own name).
@@ -48,27 +44,6 @@ pub struct SecretStoreState {
     pub error: Option<String>,
 }
 
-/// How the sandbox self-test went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxSelftest {
-    /// The sandbox ran a trivial command.
-    Passed,
-    /// The sandbox tool is installed but cannot apply its profile here.
-    Failed,
-    /// There is no sandbox on this platform, so nothing was tested.
-    NotRun,
-}
-
-/// The shell sandbox of this machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SandboxInfo {
-    /// The tier whose tool is installed.
-    pub tier: SandboxKind,
-    /// Whether that tier works.
-    pub selftest: SandboxSelftest,
-}
-
 /// The About page: versions, places and what the machine can do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppInfoDto {
@@ -90,8 +65,6 @@ pub struct AppInfoDto {
     pub webview_version: String,
     /// Whether secrets can be stored.
     pub secret_store: SecretStoreState,
-    /// The shell sandbox tier and its self-test.
-    pub sandbox: SandboxInfo,
     /// The release notes page of the project; empty while the repository URL is not set in the
     /// workspace package metadata (`repository` in `Cargo.toml`).
     pub release_notes_url: String,
@@ -142,21 +115,8 @@ pub fn secret_store_state(state: &AppState) -> SecretStoreState {
     }
 }
 
-/// The sandbox tier installed here and whether it works. The first call runs the self-test (a
-/// few milliseconds, blocking); the answer is cached for the process.
-#[must_use]
-pub fn sandbox_info() -> SandboxInfo {
-    let tier = crate::agent::sandbox::detect_kind();
-    let selftest = match (tier, crate::agent::sandbox::detect_checked_kind()) {
-        (SandboxKind::None, _) => SandboxSelftest::NotRun,
-        (installed, working) if installed == working => SandboxSelftest::Passed,
-        _ => SandboxSelftest::Failed,
-    };
-    SandboxInfo { tier, selftest }
-}
-
-/// Versions, places, secret store and sandbox of this installation. Blocking: it writes and
-/// removes one probe value and may run the sandbox self-test.
+/// Versions, places and secret store of this installation. Blocking: it writes and removes one
+/// probe value.
 ///
 /// # Errors
 /// [`AppError::Database`] when the schema version cannot be read.
@@ -181,7 +141,6 @@ pub fn app_info_impl(state: &AppState, shell: &ShellInfo) -> Result<AppInfoDto, 
         arch: std::env::consts::ARCH.to_owned(),
         webview_version: shell.webview_version.clone(),
         secret_store: secret_store_state(state),
-        sandbox: sandbox_info(),
         release_notes_url: link_under(REPOSITORY, "releases"),
         issue_tracker_url: link_under(REPOSITORY, "issues"),
     })
@@ -236,7 +195,7 @@ fn diagnostic_settings(settings: &Settings, registry: &SettingsRegistryDto) -> V
     Value::Object(root)
 }
 
-/// The serialized word of a plain enum (`stopped`, `seatbelt`).
+/// The serialized word of a plain enum (`stopped`).
 fn word(value: &impl Serialize) -> String {
     serde_json::to_value(value)
         .ok()
@@ -245,7 +204,7 @@ fn word(value: &impl Serialize) -> String {
 }
 
 /// The text "Copy diagnostics" puts on the clipboard: versions, OS, secret store
-/// state, sandbox, the number of enabled providers (no names), the gateway state and the
+/// state, the number of enabled providers (no names), the gateway state and the
 /// settings with every free text, list and path reduced to a flag or a count, then the recent
 /// warnings and errors of this process (when, level, area and a scrubbed message, see
 /// [`diagnostic_problems`]). Contains no key,
@@ -268,7 +227,6 @@ pub fn app_diagnostics_impl(state: &AppState, shell: &ShellInfo) -> Result<Strin
     } else {
         "unavailable"
     };
-    let (tier, selftest) = (word(&info.sandbox.tier), word(&info.sandbox.selftest));
     let settings = diagnostic_settings(&state.settings(), &settings_registry());
     let settings = serde_json::to_string_pretty(&settings).map_err(command_error)?;
     let text = format!(
@@ -276,7 +234,6 @@ pub fn app_diagnostics_impl(state: &AppState, shell: &ShellInfo) -> Result<Strin
          OS: {} {}\n\
          Webview: {}\n\
          Secret store: {} ({secret_store})\n\
-         Sandbox: {tier} (self-test {selftest})\n\
          Enabled providers: {enabled_providers}\n\
          Gateway: {gateway_state}{}\n\
          Settings:\n{settings}\n\
@@ -352,20 +309,6 @@ fn diagnostic_problems(lines: &[String]) -> String {
         out.push_str(&format!("  {ts} {level} {target} {message}\n"));
     }
     out
-}
-
-/// How much `workspace_id` holds, for the delete confirm.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown workspace, [`AppError::Validation`] for a malformed id.
-pub fn workspace_counts_impl(
-    state: &AppState,
-    workspace_id: &str,
-) -> Result<WorkspaceCounts, AppError> {
-    let store = state.store();
-    ensure_workspace_exists(&store, workspace_id)?;
-    let id = WorkspaceId::new(workspace_id).map_err(command_error)?;
-    store.workspace_counts(id.as_str()).map_err(command_error)
 }
 
 /// The ranges, allowed values, defaults and flags of every setting, and the read-only retention

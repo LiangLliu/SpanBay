@@ -203,20 +203,6 @@ fn write_file(path: &Path, bytes: &[u8], private: bool) -> Result<(), AppError> 
     write_atomic(path, bytes, private).map_err(io)
 }
 
-/// Narrows an existing file to 0600 (an unchanged file written before `include_secrets` was on).
-#[cfg(unix)]
-fn make_private(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(meta) = fs::metadata(path)
-        && meta.permissions().mode() & 0o077 != 0
-    {
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
-}
-
-#[cfg(not(unix))]
-fn make_private(_path: &Path) {}
-
 /// Removes temp files of dead exports from `dir` (`.<name>.<pid>.<n>.tmp`, or the older
 /// `<name>.json.tmp`); young ones belong to a concurrent export and stay.
 fn remove_stale_temps(dir: &Path) {
@@ -342,7 +328,7 @@ pub(crate) fn write_dir(
         let existing = read_existing(&target);
         if existing.as_deref() == Some(file.bytes.as_slice()) {
             if include_secrets {
-                make_private(&target);
+                let _ = spanbay_base::platform::restrict_file_to_owner(&target);
             }
             continue;
         }

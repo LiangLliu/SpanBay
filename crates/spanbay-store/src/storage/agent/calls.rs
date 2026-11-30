@@ -11,14 +11,14 @@ use spanbay_model::agent::{
 use super::super::{StorageError, WorkspaceStore};
 use super::messages::BOUNDARY_SQL;
 use super::{invalid, invalid_data, to_i64};
-use crate::sqlite::{i64_from_usize, to_u32, to_u64};
+use crate::sqlite::{to_u32, to_u64};
 
 /// Longest tool key of a policy, in bytes.
 const MAX_TOOL_KEY: usize = 200;
 
 const CALL_COLUMNS: &str = "session_id, call_id, run_id, message_id, name, class, state, \
     args_json, risk, decided_by, decision, decided_ms, started_ms, ended_ms, exit_code, \
-    sandbox, truncated, output_bytes, spill_ref, requested_ms";
+    truncated, output_bytes, spill_ref, requested_ms";
 
 fn call_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentToolCallRecord> {
     Ok(AgentToolCallRecord {
@@ -37,11 +37,10 @@ fn call_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentToolCallRecor
         started_ms: row.get(12)?,
         ended_ms: row.get(13)?,
         exit_code: row.get(14)?,
-        sandbox: row.get(15)?,
-        truncated: row.get(16)?,
-        output_bytes: to_u64(row.get(17)?),
-        spill_ref: row.get(18)?,
-        requested_ms: row.get(19)?,
+        truncated: row.get(15)?,
+        output_bytes: to_u64(row.get(16)?),
+        spill_ref: row.get(17)?,
+        requested_ms: row.get(18)?,
     })
 }
 
@@ -99,7 +98,7 @@ impl WorkspaceStore {
             &format!(
                 "INSERT INTO agent_tool_calls ({CALL_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19, ?20)
+                         ?17, ?18, ?19)
                  ON CONFLICT(session_id, call_id) DO UPDATE SET
                      run_id = excluded.run_id, message_id = excluded.message_id,
                      name = excluded.name, class = excluded.class, state = excluded.state,
@@ -108,7 +107,6 @@ impl WorkspaceStore {
                      decided_ms = excluded.decided_ms, started_ms = excluded.started_ms,
                      ended_ms = excluded.ended_ms,
                      exit_code = COALESCE(excluded.exit_code, exit_code),
-                     sandbox = excluded.sandbox,
                      truncated = MAX(excluded.truncated, truncated),
                      output_bytes = COALESCE(NULLIF(excluded.output_bytes, 0), output_bytes),
                      spill_ref = COALESCE(excluded.spill_ref, spill_ref),
@@ -131,7 +129,6 @@ impl WorkspaceStore {
                 call.started_ms,
                 call.ended_ms,
                 call.exit_code,
-                call.sandbox,
                 call.truncated,
                 to_i64(call.output_bytes),
                 call.spill_ref,
@@ -184,21 +181,6 @@ impl WorkspaceStore {
              ORDER BY rowid"
         ))?;
         let rows = statement.query_map(params![serde_json::to_string(run_ids)?], call_from_row)?;
-        rows.collect::<Result<_, _>>().map_err(Into::into)
-    }
-
-    /// The newest `limit` calls refused by a Block or a hard block (`decided_by` starts with
-    /// `block:` or `hard_block:`), newest first, across chats.
-    pub fn recent_blocked_calls(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<AgentToolCallRecord>, StorageError> {
-        let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT {CALL_COLUMNS} FROM agent_tool_calls
-             WHERE decided_by LIKE 'block:%' OR decided_by LIKE 'hard_block:%'
-             ORDER BY rowid DESC LIMIT ?1"
-        ))?;
-        let rows = statement.query_map(params![i64_from_usize(limit)], call_from_row)?;
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 

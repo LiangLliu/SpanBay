@@ -323,6 +323,7 @@ impl ModelCapabilities {
     }
 
     /// Whether any bit was measured or set by the user.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn has_solid_bit(&self) -> bool {
         Capability::ALL

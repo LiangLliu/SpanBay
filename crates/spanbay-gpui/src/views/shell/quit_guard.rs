@@ -170,6 +170,7 @@ impl AppShell {
         Arc::clone(&self.allow_close)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Returns whether the close/quit confirmation modal is currently visible.
     #[must_use]
     pub fn is_quit_confirm_open(&self) -> bool {

@@ -7,9 +7,9 @@ use spanbay_desktop::core::app::{
     current_time_ms, llm_gateway_client_list_impl, llm_key_list_impl, llm_log_capture_stats_impl,
     llm_log_clear_impl, llm_log_count_impl, llm_log_delete_captures_impl, llm_log_get_impl,
     llm_log_page_impl, llm_log_search_bodies_impl, llm_model_list_impl, llm_provider_list_impl,
-    llm_provider_status_list_impl, llm_subscribe_impl, llm_unsubscribe_impl,
-    llm_usage_failures_impl, llm_usage_latency_impl, llm_usage_latency_modes_impl,
-    llm_usage_set_tz_offset_impl, llm_usage_summary_impl, settings_get_impl,
+    llm_provider_status_list_impl, llm_subscribe_impl, llm_usage_failures_impl,
+    llm_usage_latency_impl, llm_usage_latency_modes_impl, llm_usage_set_tz_offset_impl,
+    llm_usage_summary_impl, settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::events::LlmEvent;
@@ -37,8 +37,7 @@ impl UsageView {
             return;
         }
         let (sink, rx) = channel_sink::<Sequenced<LlmEvent>>();
-        if let Ok(sub_id) = llm_subscribe_impl(runtime(cx).state(), sink, None) {
-            self.llm_sub_id = Some(sub_id);
+        if llm_subscribe_impl(runtime(cx).state(), sink, None).is_ok() {
             self.llm_stream_task = Some(subscribe_stream_into(cx, rx, 24, |this, batch, cx| {
                 let mut need_summary_refresh = false;
                 let mut incoming_logs = 0u64;
@@ -75,13 +74,6 @@ impl UsageView {
                 cx.notify();
             }));
         }
-    }
-
-    pub fn shutdown_sub(&mut self, cx: &Context<Self>) {
-        if let Some(sub) = self.llm_sub_id.take() {
-            llm_unsubscribe_impl(runtime(cx).state(), sub);
-        }
-        self.llm_stream_task = None;
     }
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {

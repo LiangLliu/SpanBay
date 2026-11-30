@@ -1,15 +1,11 @@
 name: Install Linux dependencies
-description: Install GPUI (X11/Wayland/Vulkan/Fontconfig/XKB), bubblewrap sandbox, and smoke Xvfb dependencies on Linux runners.
+description: Install GPUI (X11/Wayland/Vulkan/Fontconfig/XKB) and smoke Xvfb dependencies on Linux runners.
 
 inputs:
   gpui:
     description: Install GPUI native graphics, windowing, and font dependencies.
     required: false
     default: "true"
-  bubblewrap:
-    description: Install and probe bubblewrap (enables unprivileged userns on Ubuntu 24.04).
-    required: false
-    default: "false"
   smoke:
     description: Install sqlite3, xvfb, openbox, xdotool, and x11-utils for release smoke runs.
     required: false
@@ -42,9 +38,6 @@ runs:
             libssl-dev
           )
         fi
-        if [ "${{ inputs.bubblewrap }}" = "true" ]; then
-          pkgs+=(bubblewrap)
-        fi
         if [ "${{ inputs.smoke }}" = "true" ]; then
           pkgs+=(
             sqlite3
@@ -64,13 +57,3 @@ runs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}"
         fi
-
-    # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor; bubblewrap needs them.
-    # Probing fails loudly here instead of silently letting agent tests skip the sandbox path.
-    - name: Enable and probe bubblewrap (Linux)
-      if: runner.os == 'Linux' && inputs.bubblewrap == 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-        bwrap --ro-bind / / --dev /dev --unshare-all --die-with-parent true

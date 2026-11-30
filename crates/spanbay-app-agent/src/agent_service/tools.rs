@@ -284,11 +284,7 @@ pub(super) fn builtin_specs() -> Vec<ToolSpec> {
 /// Which built-in tools can run with the current configuration: all of them, `read_skill` only
 /// while a skill is enabled (`web_search` always: without a configured backend it falls back to
 /// keyless DuckDuckGo).
-pub(super) fn builtin_available(
-    _state: &AppState,
-    _settings: &crate::settings::Settings,
-    skills: &[SkillInfo],
-) -> std::collections::HashMap<String, bool> {
+pub(super) fn builtin_available(skills: &[SkillInfo]) -> std::collections::HashMap<String, bool> {
     builtin_specs()
         .into_iter()
         .map(|spec| {

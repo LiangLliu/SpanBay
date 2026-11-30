@@ -9,7 +9,7 @@ use crate::app::AppState;
 use crate::llm::store::{ModelSource, Provider, ProviderKey, ProviderModel};
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_save_impl, llm_model_save_impl, llm_provider_save_impl,
+    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
 };
 
 /// Model reference the chats target (`provider_id/model`).
@@ -173,7 +173,7 @@ pub(super) fn configure_llm(state: &AppState, upstream_port: u16) -> Provider {
         },
     )
     .unwrap();
-    let key: ProviderKey = llm_key_save_impl(
+    let key: ProviderKey = llm_key_save_guarded_impl(
         state,
         SaveProviderKeyInput {
             id: "fake-key".into(),
@@ -188,6 +188,7 @@ pub(super) fn configure_llm(state: &AppState, upstream_port: u16) -> Provider {
             group_name: None,
             protocols: None,
         },
+        None,
     )
     .unwrap();
     assert_eq!(key.provider_id, provider.id);

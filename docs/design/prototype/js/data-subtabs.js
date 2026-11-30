@@ -530,7 +530,6 @@ window.PD = window.PD || {};
         <div class="card-panel">
           <div class="card-panel-head"><span>本对话运行选项</span></div>
           <div class="row-between"><span>联网搜索</span>${sw(true)}</div>
-          <div class="row-between"><span>OS 沙箱隔离</span><span class="tag tag-ok">强制开启</span></div>
           <button class="btn btn-sm" data-nav-to="settings" data-set-page="ai/permissions">查看 6 层权限顺序 ↗</button>
         </div>`,
     },

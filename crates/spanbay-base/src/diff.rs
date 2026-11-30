@@ -98,13 +98,6 @@ pub fn change_counts(old: Option<&str>, new: &str) -> (u32, u32) {
     (added, removed)
 }
 
-/// How many lines differ between the texts: the larger of the removed and the added lines.
-#[must_use]
-pub fn changed_lines(before: &str, after: &str) -> usize {
-    let (added, removed) = change_counts(Some(before), after);
-    (added.max(removed)) as usize
-}
-
 /// Reverts the `hunk_index`-th unified-diff hunk (0-based, with 3 lines of context) between `old`
 /// (`None` for a file that did not exist before) and `new`, returning the updated `new` text.
 /// Returns `None` when `hunk_index` is out of bounds or `old` and `new` do not differ.

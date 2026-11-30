@@ -74,19 +74,6 @@ pub fn agent_folder_trust_list_impl(state: &AppState) -> Result<Vec<AgentFolderT
     state.store().folder_trust_list().map_err(command_error)
 }
 
-/// The answer for `path` as a sub-agent or the prompt builder needs it: whether the folder is
-/// trusted and, for its instructions file, whether the hash still matches.
-///
-/// # Errors
-/// [`AppError::Validation`] for a relative path.
-pub fn agent_folder_trust_get_impl(
-    state: &AppState,
-    path: &str,
-) -> Result<Option<AgentFolderTrust>, AppError> {
-    let key = folder_key(path)?;
-    state.store().folder_trust_get(&key).map_err(command_error)
-}
-
 /// Whether the trusted folder keyed by `key` still has the instructions and skills it had when
 /// it was trusted, given its `digest` now. Blocking.
 pub(crate) fn digest_trusted(state: &AppState, key: &str, digest: &str) -> bool {

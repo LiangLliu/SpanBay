@@ -33,8 +33,7 @@ impl ProvidersView {
             return;
         }
         let (sink, rx) = channel_sink::<Sequenced<LlmEvent>>();
-        if let Ok(sub_id) = llm_subscribe_impl(runtime(cx).state(), sink, None) {
-            self.llm_sub_id = Some(sub_id);
+        if llm_subscribe_impl(runtime(cx).state(), sink, None).is_ok() {
             self.llm_stream_task = Some(subscribe_stream_into(cx, rx, 16, |this, batch, cx| {
                 let relevant = batch.iter().any(|ev| {
                     matches!(

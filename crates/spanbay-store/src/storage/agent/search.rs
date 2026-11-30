@@ -11,18 +11,15 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::params;
 
-use spanbay_model::agent::{AgentThreadHit, SessionSearchHit};
+use spanbay_model::agent::SessionSearchHit;
 
 use super::super::{StorageError, WorkspaceStore};
-use super::messages::{BOUNDARY_SQL, PATH_CTE};
-use crate::sqlite::{escape_like, to_u32};
+use crate::sqlite::escape_like;
 
 /// Shortest query, in characters, the trigram index can answer.
 pub(super) const MIN_FTS_CHARS: usize = 3;
 /// Most hits a chat search returns (the command palette shows 20).
 const MAX_HITS: u32 = 20;
-/// Most hits the in-chat find returns.
-const MAX_THREAD_HITS: usize = 500;
 /// Most distinct trigrams a lookup constrains: a longer query is still verified in full.
 const MAX_TRIGRAMS: usize = 16;
 /// Characters of context a snippet keeps on each side of the match.
@@ -219,56 +216,5 @@ impl WorkspaceStore {
             }
         }
         Ok(ids)
-    }
-
-    /// Finds `query` in the active path of one chat, in path order, at most 500 hits: the
-    /// message, its turn index and whether the match is inside a tool result, so the UI can open
-    /// an unloaded turn with a page around it. A blank query finds nothing.
-    pub fn find_in_session(
-        &self,
-        session_id: &str,
-        query: &str,
-    ) -> Result<Vec<AgentThreadHit>, StorageError> {
-        let query = query.trim();
-        if query.is_empty() {
-            return Ok(Vec::new());
-        }
-        let needle = folded(query);
-        let mut statement = self.connection.prepare_cached(&format!(
-            "{PATH_CTE}
-             SELECT m.id, m.seq, m.role = 'tool', {BOUNDARY_SQL}, m.search_text
-             FROM agent_messages m JOIN path ON path.id = m.id
-             ORDER BY m.seq"
-        ))?;
-        let rows = statement.query_map(params![session_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, bool>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, String>(4)?,
-            ))
-        })?;
-        let mut hits = Vec::new();
-        let mut turn: i64 = -1;
-        for row in rows {
-            let (message_id, seq, tool, boundary, text) = row?;
-            if boundary || turn < 0 {
-                turn += 1;
-            }
-            if hits.len() >= MAX_THREAD_HITS {
-                break;
-            }
-            if let Some(start) = find_folded(&folded(&text), &needle) {
-                hits.push(AgentThreadHit {
-                    snippet: snippet(&text, start, needle.len()),
-                    message_id,
-                    seq,
-                    turn_index: to_u32(turn),
-                    in_tool_output: tool,
-                });
-            }
-        }
-        Ok(hits)
     }
 }

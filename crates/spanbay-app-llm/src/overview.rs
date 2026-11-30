@@ -3,8 +3,7 @@
 //!
 //! Single responsibility: [`GatewayOverviewDto`] and the pure [`build_overview`] that folds the
 //! facts the use case collected (status, settings, clients, routing snapshot, today's rollup
-//! rows) into it. Nothing here reads state, so every rule — which amounts are summed — is
-//! unit-testable. The alias panel types stay for the frozen DTO and are always empty.
+//! rows) into it.
 
 use std::collections::BTreeMap;
 
@@ -19,61 +18,6 @@ use crate::settings::AiGatewaySettings;
 
 /// The Host names the guard accepts in every mode.
 const LOOPBACK_NAMES: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
-
-/// The state word of one alias target, from the circuit snapshot and the configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TargetState {
-    /// Circuit closed: requests flow.
-    Healthy,
-    /// Circuit half-open, or open with the rest over: the next request is the probe.
-    Recovering,
-    /// Circuit open on every key; `retry_in_s` says when the next probe is allowed.
-    CircuitOpen,
-    /// The target, its provider or its alias is switched off.
-    Disabled,
-    /// The provider has no enabled key (for the key the target names).
-    NoKey,
-}
-
-/// One ordered target of an alias.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TargetRow {
-    /// Provider id.
-    pub provider_id: String,
-    /// Provider display name.
-    pub provider_name: String,
-    /// Model id as sent upstream.
-    pub model_id: String,
-    /// The key the target pins; `None` means any enabled key of the provider.
-    pub key_id: Option<String>,
-    /// The state.
-    pub state: TargetState,
-    /// The text next to the dot: `Healthy`, `Recovering`, `Circuit open, retry in 24 s`,
-    /// `Disabled` or `No key`.
-    pub state_text: String,
-    /// Seconds until the next probe, while `state` is [`TargetState::CircuitOpen`].
-    pub retry_in_s: Option<u64>,
-    /// This target served the alias's latest successful request ("served now").
-    pub served_now: bool,
-}
-
-/// One row of the "Aliases in use" panel.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AliasRow {
-    /// The alias name clients send.
-    pub name: String,
-    /// The alias is routable.
-    pub enabled: bool,
-    /// Targets in failover order.
-    pub targets: Vec<TargetRow>,
-    /// No target can take a request now ("No target available").
-    pub no_target_available: bool,
-    /// Gateway requests of the local day naming this alias.
-    pub requests_today: u64,
-    /// Names of the active clients that may use it.
-    pub clients: Vec<String>,
-}
 
 /// One of the three "base URL to give a client" rows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,8 +52,6 @@ pub struct HostNames {
     pub loopback: Vec<String>,
     /// `ai.gateway.extra_allowed_hosts`.
     pub extra: Vec<String>,
-    /// "Serve on local network" is on.
-    pub lan_enabled: bool,
     /// With LAN on: this Mac's addresses and `<hostname>.local`, private-range first (empty when
     /// LAN is off).
     pub lan: Vec<LanAddress>,
@@ -142,17 +84,6 @@ pub struct ClientRow {
     pub revoked: bool,
 }
 
-/// What the Providers page shows empty states for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverviewEmpty {
-    /// No enabled provider has an enabled key.
-    pub no_provider_key: bool,
-    /// No alias exists: always `true` since aliases were retired (frozen field).
-    pub no_aliases: bool,
-    /// No active client exists (every request gets 401).
-    pub no_active_clients: bool,
-}
-
 /// Everything the gateway page renders, in one read cheap enough to poll every 5 s.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GatewayOverviewDto {
@@ -164,21 +95,15 @@ pub struct GatewayOverviewDto {
     pub endpoints: Vec<EndpointRow>,
     /// The accepted Host names.
     pub hosts: HostNames,
-    /// Retired with aliases: always empty (frozen field).
-    pub aliases: Vec<AliasRow>,
     /// Today's gateway rows from the rollup; `None` with `today_error` when
     /// the rollup could not be read.
     pub today: Option<UsageToday>,
-    /// Why `today` is missing.
-    pub today_error: Option<String>,
     /// Today's real-time operational metrics from `llm_request_log` (passthrough vs transcode,
     /// failover recoveries, median TTFT, per-model hits).
     #[serde(default)]
     pub ops: GatewayTodayOps,
     /// The clients table.
     pub clients: Vec<ClientRow>,
-    /// Empty-state flags.
-    pub empty: OverviewEmpty,
 }
 
 /// What [`build_overview`] folds.
@@ -282,22 +207,11 @@ fn client_rows(clients: &[GatewayClient], today_rows: &[RollupRow]) -> Vec<Clien
 
 /// Builds the page model.
 pub(super) fn build_overview(inputs: OverviewInputs<'_>) -> GatewayOverviewDto {
-    let (today_rows, today, today_error) = match &inputs.today {
-        Ok((rows, today)) => (rows.as_slice(), Some(today.clone()), None),
-        Err(message) => (&[][..], None, Some(message.clone())),
+    let (today_rows, today) = match &inputs.today {
+        Ok((rows, today)) => (rows.as_slice(), Some(today.clone())),
+        Err(_) => (&[][..], None),
     };
     let snapshot = inputs.snapshot;
-    let empty = OverviewEmpty {
-        no_provider_key: !snapshot.providers.values().any(|provider| {
-            provider.enabled
-                && snapshot
-                    .keys
-                    .get(&provider.id)
-                    .is_some_and(|k| !k.is_empty())
-        }),
-        no_aliases: true,
-        no_active_clients: !inputs.clients.iter().any(GatewayClient::is_active),
-    };
     GatewayOverviewDto {
         base_urls: base_urls(&inputs.status, inputs.settings, snapshot),
         endpoints: endpoints(),
@@ -307,7 +221,6 @@ pub(super) fn build_overview(inputs: OverviewInputs<'_>) -> GatewayOverviewDto {
                 .map(|name| (*name).to_owned())
                 .collect(),
             extra: inputs.settings.extra_allowed_hosts.clone(),
-            lan_enabled: inputs.settings.serve_lan,
             lan: if inputs.settings.serve_lan {
                 inputs.lan.clone()
             } else {
@@ -315,11 +228,8 @@ pub(super) fn build_overview(inputs: OverviewInputs<'_>) -> GatewayOverviewDto {
             },
             lan_candidates: inputs.lan.clone(),
         },
-        aliases: Vec::new(),
         clients: client_rows(inputs.clients, today_rows),
-        empty,
         today,
-        today_error,
         ops: inputs.ops,
         status: inputs.status,
     }

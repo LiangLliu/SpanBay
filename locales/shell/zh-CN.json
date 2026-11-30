@@ -1,5 +1,4 @@
 {
-  "shell.drop.granted": "已授权 {count}个拖入文件（60秒内有效）",
   "shell.nav.chat": "对话",
   "shell.nav.environments": "环境",
   "shell.nav.flows": "流程",

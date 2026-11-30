@@ -41,44 +41,6 @@ pub struct FlowListEntryDto {
     pub last_run: Option<FlowRunSummary>,
 }
 
-/// A flow whose steps run a given saved request, as `flow_ref_list` returns it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FlowRequestRef {
-    pub flow_id: String,
-    pub flow_name: String,
-    /// How many of the flow's steps run the request.
-    pub step_count: usize,
-}
-
-/// The flows of a workspace that run `request_id` in at least one step, so deleting the request
-/// can say what it breaks. Read-only.
-pub fn flow_ref_list_impl(
-    state: &AppState,
-    workspace_id: String,
-    request_id: String,
-) -> Result<Vec<FlowRequestRef>, AppError> {
-    let flows = state
-        .store()
-        .list_flows(&workspace_id)
-        .map_err(command_error)?;
-    let request_id = request_id.trim();
-    Ok(flows
-        .into_iter()
-        .filter_map(|flow| {
-            let step_count = flow
-                .steps
-                .iter()
-                .filter(|step| step.request_id.trim() == request_id)
-                .count();
-            (step_count > 0).then_some(FlowRequestRef {
-                flow_id: flow.id,
-                flow_name: flow.name,
-                step_count,
-            })
-        })
-        .collect())
-}
-
 /// Lists the flows of a workspace with their last run (one query for all runs).
 pub fn flow_list_impl(
     state: &AppState,

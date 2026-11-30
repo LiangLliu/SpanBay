@@ -51,7 +51,6 @@ struct Call {
     spec: ToolSpec,
     inspection: CallInspection,
     mode: ToolApproval,
-    sandbox: SandboxKind,
     env: PermissionEnv<'static>,
     policies: HashMap<String, PermissionAction>,
     rules: Vec<PermissionRule>,
@@ -68,7 +67,6 @@ impl Call {
                 ..CallInspection::default()
             },
             mode: ToolApproval::AutoReadOnly,
-            sandbox: SandboxKind::Seatbelt,
             env: PermissionEnv::default(),
             policies: HashMap::new(),
             rules: Vec::new(),
@@ -103,7 +101,6 @@ impl Call {
             spec: &self.spec,
             inspection: &self.inspection,
             policy: self.mode,
-            sandbox: self.sandbox,
             env: self.env,
         }
     }
@@ -125,7 +122,7 @@ fn at(call: Call, mode: ToolApproval) -> Outcome {
 fn the_mode_table_has_a_cell_for_every_class() {
     use Outcome::{Allow, Ask, Block};
     type Row = (&'static str, fn() -> Call, [Outcome; 3]);
-    let rows: [Row; 15] = [
+    let rows: [Row; 14] = [
         (
             "read in the folder",
             || Call::new("read_file", ToolClass::Read, true, Some("a.rs")),
@@ -154,20 +151,7 @@ fn the_mode_table_has_a_cell_for_every_class() {
             || Call::new("write_file", ToolClass::Edit, false, Some("a.rs")),
             [Ask, Ask, Allow],
         ),
-        (
-            "shell with a sandbox",
-            || Call::shell("cargo test"),
-            [Ask, Ask, Allow],
-        ),
-        (
-            "shell without a sandbox",
-            || {
-                let mut call = Call::shell("cargo test");
-                call.sandbox = SandboxKind::None;
-                call
-            },
-            [Ask, Ask, Ask],
-        ),
+        ("shell", || Call::shell("cargo test"), [Ask, Ask, Allow]),
         (
             "web_search",
             || Call::new("web_search", ToolClass::Network, true, Some("q")),
@@ -310,8 +294,6 @@ fn forced_cases() -> Vec<(&'static str, Call, Call)> {
     let mut protected = Call::new("write_file", ToolClass::Edit, false, Some(".env"));
     protected.inspection.always_ask = Some("Asks because: .env files are protected".into());
     let plain_write = || Call::new("write_file", ToolClass::Edit, false, Some("a.txt"));
-    let mut no_sandbox = Call::shell("cargo test");
-    no_sandbox.sandbox = SandboxKind::None;
     let mut production = Call::new(
         "send_request",
         ToolClass::SpanBayWrite,
@@ -326,7 +308,6 @@ fn forced_cases() -> Vec<(&'static str, Call, Call)> {
     busy_read.env.folder_busy = true;
     vec![
         ("protected path", protected, plain_write()),
-        ("sandbox unavailable", no_sandbox, Call::shell("cargo test")),
         (
             "per-tool Always ask",
             Call::new("fetch_url", ToolClass::Network, false, None).policy(PermissionAction::Ask),
@@ -644,14 +625,6 @@ fn file_host_request_and_tool_rules_are_narrow() {
     assert_eq!(tool(false).outcome(), Outcome::Ask);
 }
 
-#[test]
-fn the_shell_network_follows_the_mode_or_the_per_call_choice() {
-    assert!(!shell_network_allowed(ToolApproval::Ask, false));
-    assert!(!shell_network_allowed(ToolApproval::AutoReadOnly, false));
-    assert!(shell_network_allowed(ToolApproval::AutoAll, false));
-    assert!(shell_network_allowed(ToolApproval::Ask, true));
-}
-
 fn ctx() -> SafetyContext<'static> {
     SafetyContext {
         folder: Some(Path::new("/work/app")),
@@ -929,14 +902,7 @@ fn chained_commands_report_their_operators_with_positions() {
 fn card_of(call: &Call) -> ApprovalCard {
     let query = call.query();
     let decision = evaluate_permission(&call.rules, &call.policies, &call.extra, &query);
-    approval_card(
-        &query,
-        &decision,
-        SandboxStatus {
-            state: SandboxState::Available,
-            tier: SandboxKind::Seatbelt,
-        },
-    )
+    approval_card(&query, &decision)
 }
 
 #[test]
@@ -969,43 +935,11 @@ fn the_card_carries_risk_tags_operators_and_the_whole_command() {
 
 #[test]
 fn a_forced_ask_card_says_why_and_offers_only_once() {
-    let mut call = Call::shell("cargo test");
-    call.sandbox = SandboxKind::None;
-    let query = call.query();
-    let decision = evaluate_permission(&[], &HashMap::new(), &[], &query);
-    let missing = SandboxStatus {
-        state: SandboxState::Missing,
-        tier: SandboxKind::None,
-    };
-    let card = approval_card(&query, &decision, missing);
-    assert!(
-        card.why
-            .as_deref()
-            .unwrap()
-            .starts_with("Sandbox unavailable")
-    );
-    assert!(card.tags.contains(&RiskTag::NoSandbox));
+    let mut call = Call::new("write_file", ToolClass::Edit, false, Some(".env"));
+    call.inspection.always_ask = Some(".env files are protected".into());
+    let card = card_of(&call);
+    assert_eq!(card.why.as_deref(), Some(".env files are protected"));
     assert_eq!(card.offered_scopes, [ApprovalScope::Once]);
-    // The acknowledged chat of an available sandbox carries "Sandbox off" and no longer asks.
-    let mut skipped = Call::shell("cargo test");
-    skipped.env.sandbox_acknowledged = true;
-    let query = skipped.query();
-    let decision = evaluate_permission(&[], &HashMap::new(), &[], &query);
-    assert_eq!(decision.layer, DecisionLayer::ModeDefault);
-    let available = SandboxStatus {
-        state: SandboxState::Available,
-        tier: SandboxKind::Seatbelt,
-    };
-    assert!(
-        approval_card(&query, &decision, available)
-            .tags
-            .contains(&RiskTag::SandboxOff)
-    );
-    // Acknowledging lifts the forced ask of a system without a sandbox.
-    let mut acknowledged = Call::shell("cargo test");
-    acknowledged.sandbox = SandboxKind::None;
-    acknowledged.env.sandbox_acknowledged = true;
-    assert_eq!(acknowledged.decide().layer, DecisionLayer::ModeDefault);
 }
 
 #[test]
@@ -1324,7 +1258,6 @@ fn a_block_beats_a_forced_ask_in_every_mode() {
 /// The tool of each [`forced_cases`] row (its Block rule id is `r-<tool>`).
 fn decision_tool(label: &str) -> &'static str {
     match label {
-        "sandbox unavailable" => SHELL,
         "per-tool Always ask" => "fetch_url",
         "production" => "send_request",
         "folder in use, read" => "read_file",
@@ -1349,50 +1282,6 @@ fn the_audit_names_the_layer_and_the_card_its_code() {
     );
     let stored = Call::shell("cargo test -p x").rule(rule(SHELL, Some("cargo test *"), true));
     assert_eq!(stored.decide().decided_by, format!("rule:r-{SHELL}"));
-}
-
-#[test]
-fn sandbox_auto_run_needs_all_five_conditions() {
-    let auto = || {
-        let mut call = Call::shell("cargo test");
-        call.env.sandbox_auto_run = true;
-        call
-    };
-    let decision = auto().decide();
-    assert_eq!(
-        (decision.outcome, decision.layer),
-        (Outcome::Allow, DecisionLayer::ModeDefault)
-    );
-    let mut off = auto();
-    off.env.sandbox_auto_run = false;
-    let mut no_sandbox = auto();
-    no_sandbox.sandbox = SandboxKind::None;
-    let mut acknowledged = auto();
-    acknowledged.env.sandbox_acknowledged = true;
-    let mut ask_rule = rule(SHELL, None, true);
-    ask_rule.action = PermissionAction::Ask;
-    let cases = [
-        ("switch off", off),
-        ("no sandbox", no_sandbox),
-        ("sandbox turned off for the chat", acknowledged),
-        (
-            "network (Full access is not this mode)",
-            auto().mode(ToolApproval::Ask),
-        ),
-        ("forced Ask", auto().policy(PermissionAction::Ask)),
-        ("High risk", Call::shell("rm -rf build").tap_auto()),
-        ("Ask rule", auto().rule(ask_rule)),
-    ];
-    for (label, call) in cases {
-        assert_eq!(call.outcome(), Outcome::Ask, "{label}");
-    }
-}
-
-impl Call {
-    fn tap_auto(mut self) -> Self {
-        self.env.sandbox_auto_run = true;
-        self
-    }
 }
 
 #[test]

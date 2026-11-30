@@ -177,6 +177,9 @@ pub struct ChatView {
     pub(super) resubscribe_task: Option<Task<()>>,
     /// Bumped on every (re)subscribe so late answers for an older attempt are ignored.
     pub(super) stream_epoch: u64,
+    /// Monotonic counters so stale async plan-mode or session-patch callbacks never overwrite newer local state.
+    pub(super) plan_mode_seq: u64,
+    pub(super) session_patch_seq: u64,
     pub(super) subscribe_attempts: usize,
     /// The open chat's cost per currency (never summed across currencies).
     pub(super) session_costs: Vec<CurrencyCost>,
@@ -186,7 +189,6 @@ pub struct ChatView {
     /// The todo panel above the StatusLine is expanded.
     pub todos_open: bool,
     pub(super) error_details_open: bool,
-    pub(super) attention_sub_id: Option<u64>,
     pub(super) attention_task: Option<Task<()>>,
     pub(super) tick_task: Option<Task<()>>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -415,12 +417,13 @@ impl ChatView {
             stream_task: None,
             resubscribe_task: None,
             stream_epoch: 0,
+            plan_mode_seq: 0,
+            session_patch_seq: 0,
             subscribe_attempts: 0,
             session_costs: Vec::new(),
             media_cache: RefCell::new(HashMap::new()),
             todos_open: false,
             error_details_open: false,
-            attention_sub_id: None,
             attention_task: None,
             tick_task: None,
             _subscriptions: vec![

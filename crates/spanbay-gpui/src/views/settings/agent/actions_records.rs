@@ -204,7 +204,7 @@ impl AgentSettingsView {
 
     // ── MCP Servers ──────────────────────────────────────────────────────────
 
-    pub(super) fn open_mcp_add_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_mcp_add_sheet(window: &mut Window, cx: &mut Context<Self>) {
         let parent = cx.entity().clone();
         let sheet_ent = cx.new(|cx| McpSheet::for_new(parent, window, cx));
         Self::present_mcp_sheet(sheet_ent, window, cx);

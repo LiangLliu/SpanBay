@@ -550,12 +550,6 @@ CREATE TABLE llm_model_fallbacks (
     PRIMARY KEY (provider_id, model_id, position)
 );
 
-CREATE TABLE llm_model_legacy_names (
-    name        TEXT PRIMARY KEY,
-    provider_id TEXT NOT NULL REFERENCES llm_providers(id) ON DELETE CASCADE,
-    model_id    TEXT NOT NULL
-);
-
 CREATE TABLE llm_gateway_clients (
     id                       TEXT PRIMARY KEY,
     name                     TEXT NOT NULL,
@@ -1042,7 +1036,6 @@ CREATE TABLE agent_tool_calls (
     started_ms   INTEGER,
     ended_ms     INTEGER,
     exit_code    INTEGER,
-    sandbox      TEXT,
     truncated    INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0, 1)),
     output_bytes INTEGER NOT NULL DEFAULT 0,
     spill_ref    TEXT,

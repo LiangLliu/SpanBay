@@ -14,7 +14,7 @@ use super::theme::{palette, to_hsla};
 
 /// Semantic OKLCH foreground color for an HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, ...).
 #[must_use]
-pub fn method_color(method: &str, cx: &App) -> Hsla {
+pub(super) fn method_color(method: &str, cx: &App) -> Hsla {
     let p = palette(cx);
     match method.to_ascii_uppercase().as_str() {
         "GET" => to_hsla(p.m_get),

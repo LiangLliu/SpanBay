@@ -130,8 +130,6 @@ pub struct AgentBoardRow {
     /// The oldest approval waiting in the run or its sub-agents: tool, risk, one-line summary and,
     /// for a Low-risk call, the whole text.
     pub pending_approval: Option<PendingApprovalSummary>,
-    /// The card may offer an inline Allow: the approval is Low risk and carries its whole text.
-    pub inline_allow: bool,
     /// Plan items done.
     pub plan_done: u32,
     /// Plan items in total (dropped ones not counted).
@@ -166,12 +164,6 @@ pub struct BoardLimits {
     pub max_steps: u32,
     /// Seconds an unattended run waits for an approval.
     pub approval_timeout_s: u32,
-    /// Messages a chat's queue holds.
-    pub queue_messages: u32,
-    /// Context fill, in percent, at which the core compacts on its own; absent while automatic
-    /// compaction is off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_compact_pct: Option<u8>,
 }
 
 /// Tokens the agent's model calls used today (the usage rollup, source `agent`).
@@ -236,9 +228,6 @@ pub struct TopologyToolStep {
     /// Who decided (`user`, `rule:...`, `mode`, `timeout`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_by: Option<String>,
-    /// Sandbox mode label recorded for this call when applicable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox: Option<String>,
     /// Total output bytes produced by the tool call.
     #[serde(default)]
     pub output_bytes: u64,

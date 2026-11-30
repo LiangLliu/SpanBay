@@ -268,132 +268,33 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
             }))
             .into_any_element(),
         ),
-        v_col()
-            .w_full()
-            .child(setting_row(
-                crate::ui::tr(cx).settings().page_requests_tab_size(),
-                None,
-                Some(SharedString::from(
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_requests_number_of_spaces_inserted_by(),
-                )),
-                h_row()
-                    .gap(px(6.0))
-                    .children([2u8, 4, 8].into_iter().map(|spaces| {
-                        choice_chip(
-                            SharedString::from(format!("ed-tab-{spaces}")),
-                            crate::ui::tr(cx).settings().page_requests_spaces(spaces),
-                            ed.tab_size == spaces,
-                            cx,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.patch_section(
-                                CoreSection::Editor,
-                                serde_json::json!({ "tab_size": spaces }),
-                                cx,
-                            );
-                        }))
-                    })),
-                cx,
-            ))
-            .child(setting_row(
-                crate::ui::tr(cx).settings().f_editor_word_wrap(),
-                None,
-                Some(SharedString::from(
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_requests_wrap_long_lines_automatically_inside(),
-                )),
-                toggle_switch("ed-word-wrap", ed.word_wrap).on_change(cx.listener(
-                    |this, checked: &bool, _, cx| {
+        v_col().w_full().child(setting_row(
+            crate::ui::tr(cx).settings().page_requests_tab_size(),
+            None,
+            Some(SharedString::from(
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_requests_number_of_spaces_inserted_by(),
+            )),
+            h_row()
+                .gap(px(6.0))
+                .children([2u8, 4, 8].into_iter().map(|spaces| {
+                    choice_chip(
+                        SharedString::from(format!("ed-tab-{spaces}")),
+                        crate::ui::tr(cx).settings().page_requests_spaces(spaces),
+                        ed.tab_size == spaces,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.patch_section(
                             CoreSection::Editor,
-                            serde_json::json!({ "word_wrap": *checked }),
+                            serde_json::json!({ "tab_size": spaces }),
                             cx,
                         );
-                    },
-                )),
-                cx,
-            ))
-            .child(setting_row(
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_requests_editor_highlight_limit(),
-                None,
-                Some(SharedString::from(
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_requests_request_bodies_above_this_size(),
-                )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.editor_highlight_kib,
-                        Some("KiB"),
-                        96.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary("ed-save-hl", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v = this
-                                    .inputs
-                                    .editor_highlight_kib
-                                    .read(cx)
-                                    .value()
-                                    .to_string();
-                                this.commit_kib(
-                                    &v,
-                                    1,
-                                    65_536,
-                                    CoreSection::Editor,
-                                    "editor_highlight_limit_bytes",
-                                    cx,
-                                );
-                            })),
-                    ),
-                cx,
-            ))
-            .child(setting_row(
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_requests_viewer_highlight_limit(),
-                None,
-                Some(SharedString::from(
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_requests_response_bodies_larger_than_this(),
-                )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.viewer_highlight_kib,
-                        Some("KiB"),
-                        96.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary("vw-save-hl", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v = this
-                                    .inputs
-                                    .viewer_highlight_kib
-                                    .read(cx)
-                                    .value()
-                                    .to_string();
-                                this.commit_kib(
-                                    &v,
-                                    1,
-                                    65_536,
-                                    CoreSection::Editor,
-                                    "viewer_highlight_limit_bytes",
-                                    cx,
-                                );
-                            })),
-                    ),
-                cx,
-            )),
+                    }))
+                })),
+            cx,
+        )),
         cx,
     );
 

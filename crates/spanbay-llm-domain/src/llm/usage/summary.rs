@@ -130,14 +130,6 @@ pub struct UsageModelRow {
     pub usage: UsageRow,
     /// The provider is a free local runtime: show "free", not "–".
     pub free: bool,
-    /// Some requests had no price: show "–" for them.
-    pub price_missing: bool,
-    /// Share of all requests in the range, 0..=1.
-    pub share_requests: f64,
-    /// Share of all prompt plus generated tokens, 0..=1.
-    pub share_tokens: f64,
-    /// Share of the cost within each currency, 0..=1.
-    pub share_cost: BTreeMap<String, f64>,
 }
 
 /// One bucket of a `group_by` split.
@@ -230,19 +222,10 @@ fn top_failure<'a>(failures: impl Iterator<Item = &'a FailureCount>) -> Option<T
     })
 }
 
-fn share(part: u64, whole: u64) -> f64 {
-    if whole == 0 {
-        0.0
-    } else {
-        part as f64 / whole as f64
-    }
-}
-
-/// The per-model table: one row per provider and model with its shares of `totals`, requests
-/// descending, then tokens descending, then by provider and model.
+/// The per-model table: one row per provider and model, requests descending, then tokens
+/// descending, then by provider and model.
 fn model_table(
     models: BTreeMap<(&str, &str), UsageRow>,
-    totals: &UsageRow,
     free_providers: &BTreeSet<String>,
 ) -> Vec<UsageModelRow> {
     let mut by_model: Vec<UsageModelRow> = models
@@ -251,20 +234,6 @@ fn model_table(
             provider_id: provider_id.to_owned(),
             model: model.to_owned(),
             free: free_providers.contains(provider_id),
-            price_missing: usage.unpriced_requests > 0,
-            share_requests: share(usage.requests, totals.requests),
-            share_tokens: share(usage.total_tokens(), totals.total_tokens()),
-            share_cost: usage
-                .cost_micro
-                .iter()
-                .map(|(currency, micro)| {
-                    let whole = totals.cost_micro.get(currency).copied().unwrap_or(0);
-                    (
-                        currency.clone(),
-                        share(micro.unsigned_abs(), whole.unsigned_abs()),
-                    )
-                })
-                .collect(),
             usage,
         })
         .collect();
@@ -400,7 +369,7 @@ pub fn summarize(
             .into_iter()
             .map(|(day, usage)| UsageDay { day, usage })
             .collect(),
-        by_model: model_table(models, &totals, &ctx.free_providers),
+        by_model: model_table(models, &ctx.free_providers),
         groups: groups
             .into_iter()
             .map(|(key, usage)| UsageBucket {

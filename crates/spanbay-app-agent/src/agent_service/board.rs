@@ -1,8 +1,8 @@
 //! The Agent board and the "opened" acknowledgement of finished runs.
 //!
 //! Single responsibility: answer "what is every run doing and what needs me" in one call
-//! ([`agent_board_impl`]) and keep the count of finished runs nobody has opened ([`session_seen`],
-//! [`agent_session_seen_impl`]). Lanes: Running = queued ("Waiting for a
+//! ([`agent_board_impl`]) and keep the count of finished runs nobody has opened ([`session_seen`]).
+//! Lanes: Running = queued ("Waiting for a
 //! free slot") and running; Needs you = runs waiting for an approval (their own or a sub-agent's) or
 //! at the cost cap, runs whose approval timed out, and every run that ended in any status and
 //! has not been opened ("Review"); Done = the 20 most recent opened runs that ended in the last 24
@@ -16,7 +16,6 @@ use crate::agent::dto::{
     AgentBoard, AgentBoardRow, AgentSubscribeTarget, BoardChanges, BoardLimits,
     BoardSubagentCounts, BoardWait, TokensToday,
 };
-use crate::agent::limits::QUEUE_MESSAGES;
 use crate::agent::model::{AgentRunKind, AgentRunStatus, AgentRunSummary, AgentTodoStatus};
 use crate::error::AppError;
 use crate::llm::store as llm_store;
@@ -83,16 +82,6 @@ pub(super) fn target_seen(state: &AppState, target: &AgentSubscribeTarget) {
 pub(super) async fn session_seen(state: &AppState, session_id: &str) {
     let id = session_id.to_owned();
     let _ = blocking(state, move |state| mark_seen(state, &id)).await;
-}
-
-/// The UI shows `session_id`: its finished runs count as opened and the attention feed drops
-/// them. Returns how many runs were unopened.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown chat.
-pub fn agent_session_seen_impl(state: &AppState, session_id: &str) -> Result<u32, AppError> {
-    super::sessions::load_session(state, session_id)?;
-    Ok(mark_seen(state, session_id))
 }
 
 /// The top-level run `run_id` belongs to: itself, or the parent of a sub-agent run.
@@ -163,9 +152,6 @@ fn row(
     let seen = active || extra.seen_at_ms.is_some();
     let subagent_counts = subagents.get(run_id).copied().unwrap_or_default();
     Some(AgentBoardRow {
-        inline_allow: pending_approval
-            .as_ref()
-            .is_some_and(|a| a.risk == "low" && a.full_text.is_some()),
         waiting_for_slot: summary.status == AgentRunStatus::Queued,
         wait,
         pending_approval,
@@ -332,8 +318,6 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
             max_subagents: agent.max_subagents,
             max_steps: agent.max_tool_iterations,
             approval_timeout_s: agent.approval_timeout_s,
-            queue_messages: u32::try_from(QUEUE_MESSAGES).unwrap_or(5),
-            auto_compact_pct: agent.auto_compact.then_some(agent.compact_threshold_pct),
         },
         cost_today,
         tokens_today,

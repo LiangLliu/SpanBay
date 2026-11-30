@@ -5,13 +5,11 @@ window.PD = window.PD || {};
 
 (() => {
   const CS = (window.PD.CS = { lang: "zh" });
-  const esc = (CS.esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"));
+  const esc = (CS.esc = window.PD.esc);
   // ── Bilingual UI strings (zh-CN + en) ──────────────────────────────────────
   const L = {
     zh: {
-      "pane.title": "对话", "pane.new": "+ 新建", "pane.search": "搜索对话…",
-      "pane.needs_you": "▲ 待你处理", "pane.pinned": "已置顶", "pane.recent": "最近对话",
-      "pane.archived": "已归档", "pane.trash": "最近删除",
+      "pane.title": "对话",
       "head.compact": "紧凑", "head.normal": "常规", "head.verbose": "详细",
       "head.workflow": "工作流", "head.more": "更多操作",
 
@@ -42,12 +40,9 @@ window.PD = window.PD || {};
 
       // Thread & Thinking
       "thread.thinking": "思考中…", "thread.thought": "思考了 {s} 秒",
-      "thread.expand": "展开 ▸", "thread.collapse": "收起 ▾",
-      "thread.load_earlier": "加载更早的消息", "thread.earliest": "已是最早的消息", "thread.jump": "跳到最新 ↓",
+      "thread.load_earlier": "加载更早的消息", "thread.earliest": "已是最早的消息",
       "thread.compacted": "上下文已压缩 · {before} → {after} token",
-      "thread.mcp": "正在连接 MCP 服务器：{names}",
-      "thread.degraded": "实时更新已中断，正在后台重连（下次 {s} 秒后）。线程内容可能不是最新。",
-      "thread.retry_now": "立即重连", "sources": "来源",
+      "sources": "来源",
       "common.retry": "重试", "common.close": "关闭", "common.details": "详情", "common.cancel": "取消",
 
       // Hover actions & Metrics popover
@@ -63,7 +58,7 @@ window.PD = window.PD || {};
       "chg.title": "{n} 个文件已更改", "chg.undone_title": "{n} 个文件已更改 · 已撤销",
       "chg.undo_turn": "撤销本轮改动", "chg.review_btn": "审查改动 ▸",
       "chg.st_pending": "待审阅", "chg.st_kept": "已保留", "chg.st_undone": "已撤销", "chg.st_conflict": "外部已改",
-      "chg.kind_edit": "编辑", "chg.kind_add": "新建",
+      "chg.kind_edit": "编辑",
       "chg.untracked_warn": "另有 1 个文件由命令在文件工具外修改（Cargo.lock），自动撤销将忽略它。",
       "undo.modal_title": "撤销本轮文件改动预检（SHA-256 校验）",
       "undo.safe": "可安全撤销 (1)", "undo.conflict": "不能安全撤销 (1 · 文件已被外部修改)",
@@ -72,7 +67,7 @@ window.PD = window.PD || {};
 
       // Right Review Panel
       "rv.title": "审查改动", "rv.scope_turn": "本轮", "rv.scope_all": "本对话",
-      "rv.keep_all": "全部保留", "rv.undo_all": "全部撤销",
+      "rv.keep_all": "全部保留",
       "rv.net_diff": "本轮净改动", "rv.per_edit": "单次编辑 (2)",
       "rv.keep": "保留", "rv.undo": "撤销", "rv.revert_hunk": "撤销此块",
       "rv.hunk_reverted": "已撤销此代码块",
@@ -81,22 +76,19 @@ window.PD = window.PD || {};
 
       // Trace details
       "trace.failed": "{n} 项失败", "trace.exit": "退出码 {code}",
-      "trace.open_request": "在请求中打开 ↗", "trace.full_output": "在右侧查看完整输出 (2.1 MB)",
-      "trace.tech": "技术细节",
+      "trace.full_output": "在右侧查看完整输出 (2.1 MB)",
       "res.once": "本次允许", "res.session": "本对话允许", "res.folder": "本文件夹允许",
-      "res.global": "全局允许", "res.denied": "已拒绝", "res.timed_out": "审批超时",
+      "res.global": "全局允许",
 
       // Approvals
       "appr.deny": "拒绝", "appr.deny_ph": "告诉智能体改用什么方案（按 ↵ 拒绝并继续本轮，不填则直接拒绝）…",
       "appr.confirm_deny": "拒绝并继续",
-      "appr.allow_once": "允许一次 (↵)", "appr.allow_net": "允许一次（联网）",
+      "appr.allow_once": "允许一次 (↵)",
       "appr.scope": "允许范围 ▾",
       "appr.esc": "↵ 允许一次 · ⇧↵ 允许范围 · Tab 填写反馈并继续 · Esc 直接拒绝",
       "risk.low": "低风险", "risk.medium": "中风险", "risk.high": "高风险",
-      "tag.chained": "组合命令", "tag.no_sandbox": "无系统沙箱", "tag.sandbox_off": "沙箱已关闭",
+      "tag.chained": "组合命令",
       "layer.forced_ask": "强制询问规则触发", "layer.mode_default": "本对话「自动批准只读」模式触发",
-      "sb.seatbelt": "Seatbelt 沙箱内运行", "sb.none": "不在系统沙箱中运行",
-      "why.url_provenance": "此主机未在对话、附件或已批准调用中出现过",
       "why.shell_remote": "命令将向远端仓库推送代码",
       "appr.cwd": "项目文件夹：{cwd}", "appr.waited": "已等待 {t}",
       "appr.resolved_allow": "✓ 已允许（{scope}），智能体继续运行",
@@ -122,8 +114,8 @@ window.PD = window.PD || {};
       "todos.summary": "任务 {done}/{total}", "todos.current": "当前：{c}",
 
       // Subagents
-      "sub.parallel": "并行子智能体 ×{n}", "sub.open": "打开子对话", "sub.inspect": "右侧预览",
-      "sub.stop": "停止", "sub.steps": "工具步骤",
+      "sub.parallel": "并行子智能体 ×{n}", "sub.open": "打开子对话",
+      "sub.stop": "停止",
       "sub.back": "← 返回父对话 · {title}", "sub.child_of": "子智能体对话",
 
       // Errors & Notices
@@ -143,9 +135,6 @@ window.PD = window.PD || {};
       "notice.untracked": "本轮有 {n} 个文件在文件工具之外被改动：{paths}。",
       "notice.full_access_off": "应用重启后此对话的「完全权限」已复位为「自动批准只读」。",
       "notice.dismiss": "知道了",
-      "skills.unavailable": "技能 /{name} 在此对话中不可用，未发送",
-      "skills.unreadable": "技能 /{name} 无法读取，未发送",
-      "skills.too_long": "技能 /{name} 过长未直接内联，已指示模型按需读取",
 
       // Context & Composer
       "ctx.title": "上下文窗口", "ctx.used": "{used} / {limit} token (14%)", "ctx.compact": "立即压缩",
@@ -155,16 +144,13 @@ window.PD = window.PD || {};
       "search.matches": "消息与工具输出命中", "search.tool": "工具输出",
       "search.empty": "没有找到包含「{q}」的对话", "search.clear": "清除搜索",
       "viewer.fit": "适应窗口", "viewer.actual": "实际大小", "viewer.open": "用系统应用打开",
-      "media.remote": "远程图片 · {host}",
       "composer.ph": "输入消息或编码任务… (↵ 发送 · @ 引用文件 · / 技能)",
       "composer.ph_run": "输入补充指令… (↵ 加入待发队列 · ⌘↵ 立即插队引导当前轮)",
       "composer.slash_btn": "/ 技能",
       "head.nodir": "Billing · 未绑定目录 ▾",
     },
     en: {
-      "pane.title": "Chats", "pane.new": "+ New", "pane.search": "Search chats…",
-      "pane.needs_you": "▲ Needs you", "pane.pinned": "Pinned", "pane.recent": "Recent",
-      "pane.archived": "Archived", "pane.trash": "Trash",
+      "pane.title": "Chats",
       "head.compact": "Compact", "head.normal": "Normal", "head.verbose": "Verbose",
       "head.workflow": "Workflow", "head.more": "More actions",
 
@@ -193,12 +179,9 @@ window.PD = window.PD || {};
       "audit.denied": "✗ Did not approve {cmd}: \"{reason}\"",
 
       "thread.thinking": "Thinking…", "thread.thought": "Thought for {s}s",
-      "thread.expand": "Expand ▸", "thread.collapse": "Collapse ▾",
-      "thread.load_earlier": "Load earlier messages", "thread.earliest": "This is the first message", "thread.jump": "Jump to latest ↓",
+      "thread.load_earlier": "Load earlier messages", "thread.earliest": "This is the first message",
       "thread.compacted": "Context compacted · {before} → {after} tokens",
-      "thread.mcp": "Connecting MCP servers: {names}",
-      "thread.degraded": "Live updates stopped; reconnecting in the background (next try in {s}s).",
-      "thread.retry_now": "Reconnect now", "sources": "Sources",
+      "sources": "Sources",
       "common.retry": "Retry", "common.close": "Close", "common.details": "Details", "common.cancel": "Cancel",
 
       "act.copy": "Copy", "act.copied": "✓ Copied", "act.retry": "Retry turn",
@@ -212,7 +195,7 @@ window.PD = window.PD || {};
       "chg.title": "{n} files edited", "chg.undone_title": "{n} files edited · Undone",
       "chg.undo_turn": "Undo turn", "chg.review_btn": "Review ▸",
       "chg.st_pending": "Pending", "chg.st_kept": "Kept", "chg.st_undone": "Undone", "chg.st_conflict": "Conflict",
-      "chg.kind_edit": "Edited", "chg.kind_add": "Added",
+      "chg.kind_edit": "Edited",
       "chg.untracked_warn": "1 file changed outside file tools (Cargo.lock); automatic undo ignores shell changes.",
       "undo.modal_title": "Safe Undo Precheck (SHA-256 verification)",
       "undo.safe": "Safe to undo (1)", "undo.conflict": "Cannot safely undo (1 · modified externally)",
@@ -220,7 +203,7 @@ window.PD = window.PD || {};
       "undo.safe_only": "Undo safe files only (1)", "undo.force_all": "Force overwrite all (2)",
 
       "rv.title": "Review changes", "rv.scope_turn": "Last turn", "rv.scope_all": "All turns",
-      "rv.keep_all": "Keep all", "rv.undo_all": "Undo all",
+      "rv.keep_all": "Keep all",
       "rv.net_diff": "Net diff", "rv.per_edit": "Per edit (2)",
       "rv.keep": "Keep", "rv.undo": "Undo", "rv.revert_hunk": "Revert hunk",
       "rv.hunk_reverted": "Hunk reverted",
@@ -228,21 +211,18 @@ window.PD = window.PD || {};
       "rv.comment_add": "Attach comment (↵)",
 
       "trace.failed": "{n} failed", "trace.exit": "Exit code {code}",
-      "trace.open_request": "Open in Requests ↗", "trace.full_output": "View full output in side panel (2.1 MB)",
-      "trace.tech": "Technical details",
+      "trace.full_output": "View full output in side panel (2.1 MB)",
       "res.once": "Allowed once", "res.session": "Allowed in this chat", "res.folder": "Allowed in this folder",
-      "res.global": "Allowed everywhere", "res.denied": "Denied", "res.timed_out": "Approval timed out",
+      "res.global": "Allowed everywhere",
 
       "appr.deny": "Deny", "appr.deny_ph": "Tell the agent what to do instead (↵ denies and continues turn)…",
       "appr.confirm_deny": "Deny & continue",
-      "appr.allow_once": "Allow once (↵)", "appr.allow_net": "Allow once with network",
+      "appr.allow_once": "Allow once (↵)",
       "appr.scope": "Allow scope ▾",
       "appr.esc": "↵ Allow once · ⇧↵ Scope · Tab add feedback & continue · Esc deny immediately",
       "risk.low": "Low risk", "risk.medium": "Medium risk", "risk.high": "High risk",
-      "tag.chained": "Chained command", "tag.no_sandbox": "No OS sandbox", "tag.sandbox_off": "Sandbox off",
+      "tag.chained": "Chained command",
       "layer.forced_ask": "Asked by forced-ask rule", "layer.mode_default": "Asked by Auto-approve reads mode",
-      "sb.seatbelt": "Runs in Seatbelt sandbox", "sb.none": "Runs without OS sandbox",
-      "why.url_provenance": "Host has not appeared in this chat, attachments or approved calls",
       "why.shell_remote": "Command pushes to a remote repository",
       "appr.cwd": "Working directory: {cwd}", "appr.waited": "Waiting {t}",
       "appr.resolved_allow": "✔ Allowed ({scope}); the agent continues",
@@ -265,8 +245,8 @@ window.PD = window.PD || {};
       "queue.paused": "Queue paused · nothing is sent after a stop · {n} waiting", "queue.resume": "Resume & send",
       "todos.summary": "Tasks {done}/{total}", "todos.current": "Now: {c}",
 
-      "sub.parallel": "Parallel sub-agents ×{n}", "sub.open": "Open child chat", "sub.inspect": "Inspect in side panel",
-      "sub.stop": "Stop", "sub.steps": "Tool steps",
+      "sub.parallel": "Parallel sub-agents ×{n}", "sub.open": "Open child chat",
+      "sub.stop": "Stop",
       "sub.back": "← Back to parent · {title}", "sub.child_of": "Sub-agent chat",
 
       "end.cancelled": "Canceled · ran for {d} · {steps} steps · {files} files changed · {cost}",
@@ -285,9 +265,6 @@ window.PD = window.PD || {};
       "notice.untracked": "{n} files changed outside file tools this turn: {paths}.",
       "notice.full_access_off": "Full access was reset to Auto-approve reads after app restart.",
       "notice.dismiss": "Got it",
-      "skills.unavailable": "Skill /{name} is not available in this chat and was not sent",
-      "skills.unreadable": "Skill /{name} could not be read and was not sent",
-      "skills.too_long": "Skill /{name} was too long to inline; the model will read it on demand",
 
       "ctx.title": "Context window", "ctx.used": "{used} / {limit} tokens (14%)", "ctx.compact": "Compact now",
       "ctx.cannot": "Nothing earlier to summarise (the last 2 turns are always kept)", "ctx.session": "Chat totals",
@@ -296,7 +273,6 @@ window.PD = window.PD || {};
       "search.matches": "Matches in messages & tool output", "search.tool": "Tool output",
       "search.empty": "No chat contains “{q}”", "search.clear": "Clear search",
       "viewer.fit": "Fit", "viewer.actual": "Actual size", "viewer.open": "Open in system app",
-      "media.remote": "Remote image · {host}",
       "composer.ph": "Ask or describe a coding task… (↵ send · @ mention · / skills)",
       "composer.ph_run": "Type follow-up… (↵ queue for next turn · ⌘↵ steer current run immediately)",
       "composer.slash_btn": "/ Skills",
@@ -924,7 +900,6 @@ window.PD = window.PD || {};
     const tone = a.risk === "high" ? "bad" : "warn";
     const tags = (a.tags || []).map((k) => tag(t(`tag.${k}`))).join("");
     const metaParts = [
-      a.sandbox ? t(`sb.${a.sandbox}`) : "",
       a.layer ? t(`layer.${a.layer}`) : "",
       a.why ? a.why : "",
     ].filter(Boolean).join(" · ");
@@ -960,7 +935,6 @@ window.PD = window.PD || {};
             <div class="row-center" data-cs-actions="${a.id}" style="position:relative">
               <button class="btn btn-sm" data-cs="deny" data-cs-id="${a.id}">${t("appr.deny")}</button>
               ${a.moreScopes !== false ? `<button class="btn btn-sm" data-modal="cs-scope">${t("appr.scope")}</button>` : ""}
-              ${a.network ? `<button class="btn btn-sm" data-cs="allow" data-cs-id="${a.id}" data-cs-scope="once">${t("appr.allow_net")}</button>` : ""}
               <button class="btn btn-sm btn-primary" data-cs="allow" data-cs-id="${a.id}" data-cs-scope="once">${t("appr.allow_once")}</button>
             </div>
           </div>
@@ -995,10 +969,10 @@ window.PD = window.PD || {};
     </div>`;
 
   CS.approvalSpecs = () => ({
-    command: { id: "a-cmd", tool: "shell", risk: "medium", tags: ["chained"], summary: "需要在 ~/me/SpanBay 运行命令", preview: cmdPreview(), layer: "mode_default", sandbox: "seatbelt", ruleNotUsed: "cargo test *（复合命令含 && 与 >，需重新确认）", network: true, moreScopes: true },
-    diff: { id: "a-diff", tool: "edit_file", risk: "medium", summary: "需要编辑 crates/spanbay-core/src/llm/router.rs (+18 −4)", preview: diffPreview(), layer: "mode_default", sandbox: "seatbelt", moreScopes: true },
-    deny: { id: "a-cmd", tool: "shell", risk: "medium", tags: ["chained"], summary: "需要在 ~/me/SpanBay 运行命令", preview: cmdPreview(), layer: "mode_default", sandbox: "seatbelt", openDeny: true, defaultDenyText: "先别跑全量命令，只跑 router::tests 单元测试，不要写 /tmp 文件" },
-    high_risk: { id: "a-remote", tool: "shell", risk: "high", riskReason: "远端推送", tags: ["sandbox_off"], summary: "需要向远端仓库推送分支", preview: `<div class="gate-cmd"><span class="text-faint">$</span><span>git push origin main --force-with-lease</span></div>`, why: t("why.shell_remote"), layer: "forced_ask", sandbox: "none", moreScopes: false },
+    command: { id: "a-cmd", tool: "shell", risk: "medium", tags: ["chained"], summary: "需要在 ~/me/SpanBay 运行命令", preview: cmdPreview(), layer: "mode_default", ruleNotUsed: "cargo test *（复合命令含 && 与 >，需重新确认）", moreScopes: true },
+    diff: { id: "a-diff", tool: "edit_file", risk: "medium", summary: "需要编辑 crates/spanbay-core/src/llm/router.rs (+18 −4)", preview: diffPreview(), layer: "mode_default", moreScopes: true },
+    deny: { id: "a-cmd", tool: "shell", risk: "medium", tags: ["chained"], summary: "需要在 ~/me/SpanBay 运行命令", preview: cmdPreview(), layer: "mode_default", openDeny: true, defaultDenyText: "先别跑全量命令，只跑 router::tests 单元测试，不要写 /tmp 文件" },
+    high_risk: { id: "a-remote", tool: "shell", risk: "high", riskReason: "远端推送", tags: [], summary: "需要向远端仓库推送分支", preview: `<div class="gate-cmd"><span class="text-faint">$</span><span>git push origin main --force-with-lease</span></div>`, why: t("why.shell_remote"), layer: "forced_ask", moreScopes: false },
   });
 
   // ── Plan, Question & Cost Gates ───────────────────────────────────────────

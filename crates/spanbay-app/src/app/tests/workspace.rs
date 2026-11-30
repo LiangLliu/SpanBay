@@ -454,25 +454,9 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
             },
         )
     };
-    let move_folder = |workspace_id: String, target: &str| {
-        crate::app::folder_move_impl(
-            &state,
-            crate::app::MoveFolderInput {
-                workspace_id,
-                folder_id: "fold_1".into(),
-                target_collection_id: target.into(),
-                target_parent_folder_id: None,
-            },
-        )
-    };
     assert!(not_found(move_request(other(), "col_other").unwrap_err()));
-    assert!(not_found(move_folder(other(), "col_other").unwrap_err()));
     assert!(matches!(
         move_request(owner(), "col_other").unwrap_err(),
-        AppError::Conflict { .. }
-    ));
-    assert!(matches!(
-        move_folder(owner(), "col_other").unwrap_err(),
         AppError::Conflict { .. }
     ));
     let still_there = crate::app::request_list_impl(&state, owner()).unwrap();
@@ -485,90 +469,6 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
     crate::app::request_delete_impl(&state, owner(), "req_1".into()).unwrap();
     crate::app::folder_delete_impl(&state, owner(), "fold_1".into()).unwrap();
     crate::app::collection_delete_impl(&state, owner(), "col_1".into()).unwrap();
-}
-
-#[test]
-fn folder_move_command_updates_descendants_and_requests() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
-    crate::app::collection_save_impl(
-        &state,
-        crate::app::SaveCollectionInput {
-            id: "col_source".into(),
-            workspace_id: "ws_billing".into(),
-            name: "Source".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    crate::app::collection_save_impl(
-        &state,
-        crate::app::SaveCollectionInput {
-            id: "col_target".into(),
-            workspace_id: "ws_billing".into(),
-            name: "Target".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    crate::app::folder_save_impl(
-        &state,
-        crate::app::SaveFolderInput {
-            id: "fold_parent".into(),
-            collection_id: "col_source".into(),
-            name: "Parent".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    crate::app::folder_save_impl(
-        &state,
-        crate::app::SaveFolderInput {
-            id: "fold_child".into(),
-            collection_id: "col_source".into(),
-            parent_folder_id: Some("fold_parent".into()),
-            name: "Child".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    crate::app::request_save_impl(
-        &state,
-        crate::app::SaveRequestInput {
-            id: "req_child".into(),
-            workspace_id: "ws_billing".into(),
-            collection_id: Some("col_source".into()),
-            folder_id: Some("fold_child".into()),
-            name: "Child request".into(),
-            url: "{{baseUrl}}/child".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    let moved = crate::app::folder_move_impl(
-        &state,
-        crate::app::MoveFolderInput {
-            workspace_id: "ws_billing".into(),
-            folder_id: "fold_parent".into(),
-            target_collection_id: "col_target".into(),
-            target_parent_folder_id: None,
-        },
-    )
-    .unwrap()
-    .expect("folder should move");
-
-    assert_eq!(moved.folders.len(), 2);
-    assert!(
-        moved
-            .folders
-            .iter()
-            .all(|folder| folder.collection_id.as_str() == "col_target")
-    );
-    assert_eq!(
-        moved.requests[0].collection_id.as_ref().unwrap().as_str(),
-        "col_target"
-    );
 }
 
 #[test]
@@ -650,8 +550,8 @@ fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
 #[test]
 fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() {
     use crate::app::{
-        SaveRequestInput, collection_get_impl, collection_save_checked_impl, folder_get_impl,
-        folder_save_checked_impl, request_get_impl, request_save_checked_impl,
+        SaveRequestInput, collection_list_impl, collection_save_checked_impl, folder_list_impl,
+        folder_save_checked_impl, request_list_impl, request_save_checked_impl,
     };
     use crate::error::AppError;
     let state = crate::app::AppState::open_in_memory().expect("state should open");
@@ -659,7 +559,11 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
     let mut request =
         crate::workspace::Request::new("req_cas", "ws_cas", "Read", "https://x.test/read").unwrap();
     state.store().save_request(&request).unwrap();
-    let read = request_get_impl(&state, "ws_cas".into(), "req_cas".into()).unwrap();
+    let read = request_list_impl(&state, "ws_cas".into())
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id.as_str() == "req_cas")
+        .unwrap();
     let base = read.revision.clone().expect("a read carries its revision");
 
     // The agent changes the request after the editor read it.
@@ -670,7 +574,11 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
     input.name = "Edited".into();
     let refused = request_save_checked_impl(&state, input.clone(), Some(&base)).unwrap_err();
     assert!(matches!(refused, AppError::Conflict { .. }), "{refused:?}");
-    let kept = request_get_impl(&state, "ws_cas".into(), "req_cas".into()).unwrap();
+    let kept = request_list_impl(&state, "ws_cas".into())
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id.as_str() == "req_cas")
+        .unwrap();
     assert_eq!(
         (kept.url.as_str(), kept.name.as_str()),
         ("https://x.test/agent", "Read")
@@ -724,7 +632,10 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
         Err(AppError::Conflict { .. })
     ));
     assert_eq!(
-        collection_get_impl(&state, "ws_cas".into(), "col_cas".into())
+        collection_list_impl(&state, "ws_cas".into())
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == "col_cas")
             .unwrap()
             .name,
         "Renamed by sync"
@@ -745,7 +656,11 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
         },
     )
     .unwrap();
-    let read = folder_get_impl(&state, "ws_cas".into(), "fld_cas".into()).unwrap();
+    let read = folder_list_impl(&state, "ws_cas".into(), "col_cas".into())
+        .unwrap()
+        .into_iter()
+        .find(|f| f.id.as_str() == "fld_cas")
+        .unwrap();
     assert_eq!(read.revision, folder.revision);
     let folder_edit = crate::app::SaveFolderInput {
         id: "fld_cas".into(),

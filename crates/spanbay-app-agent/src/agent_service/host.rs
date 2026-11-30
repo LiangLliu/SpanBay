@@ -28,15 +28,13 @@ use crate::agent::model::{
 };
 use crate::agent::permissions::{
     Outcome, PermissionAction, PermissionEnv, PermissionQuery, approval_card, evaluate_permission,
-    shell_network_allowed, shell_remote_reason,
+    shell_remote_reason,
 };
 use crate::agent::registry::{ActiveRun, CostDecision, SlotGuard};
 use crate::agent::runner::{
     AskInfo, AssistantDraft, CallAudit, CallCost, CostPause, HistoryEntry, ModelInfo, RunClock,
-    RunHost, RunOptions, RunTotals, StepConfig, SystemClock, ToolCall, ToolPlan, Verdict,
-    add_usage, hub_role,
+    RunHost, RunTotals, StepConfig, SystemClock, ToolCall, ToolPlan, Verdict, add_usage, hub_role,
 };
-use crate::agent::sandbox::{SandboxKind, SandboxState, SandboxTag, sandbox_status};
 use crate::agent::secret_guard::StreamRedactor;
 use crate::agent::tool_output_files::{SpillCaps, write_spill};
 use crate::agent::tools::shell_meta::SHELL;
@@ -351,10 +349,6 @@ pub(super) struct ServiceHost {
     /// [`ActiveRun::begin_wait`]) and goes when the host does.
     owns_slot: bool,
     clock: SystemClock,
-    /// The sandbox tier each planned `shell` call was decided under, by call id: the call runs
-    /// under that tier, so a status change between the decision and the run cannot turn an
-    /// allowed sandboxed call into an unsandboxed one without a card.
-    planned_sandbox: Mutex<std::collections::HashMap<String, SandboxKind>>,
     /// Facts of fallback models that answered this run, by `provider_id/model`.
     served_models: Mutex<std::collections::HashMap<String, ModelInfo>>,
     /// The skills each message of the last loaded history used, for a summary to carry on.
@@ -406,7 +400,6 @@ impl ServiceHost {
             needles: parts.needles,
             tool_output_dir,
             clock: SystemClock,
-            planned_sandbox: Mutex::default(),
             served_models: Mutex::default(),
             history_skills: Mutex::default(),
             seen_hosts: Mutex::default(),
@@ -573,11 +566,10 @@ impl ServiceHost {
         }
     }
 
-    /// `shell` with network (Full access): a command that contacts a remote host the user's
-    /// messages, attachments or this run's web search results never named asks first, as a
-    /// fetch of that host would.
+    /// `shell`: a command that contacts a remote host the user's messages, attachments or this
+    /// run's web search results never named asks first, as a fetch of that host would.
     fn guard_shell_remote(&self, inspection: &mut CallInspection, mode: ToolApproval) {
-        if !shell_network_allowed(mode, false) || inspection.always_ask.is_some() {
+        if mode == ToolApproval::Ask || inspection.always_ask.is_some() {
             return;
         }
         let Some(command) = inspection.arg_subject.as_deref() else {
@@ -653,7 +645,7 @@ impl ServiceHost {
     }
 
     /// The user-facing chat id: the parent chat for a sub-agent, or this session itself.
-    /// Permission rules, sandbox acknowledgements and session-level rollups live here so
+    /// Permission rules and session-level rollups live here so
     /// sub-agents inherit parent Block/Allow rules and never persist rules to hidden child rows.
     fn effective_chat_id(&self) -> &str {
         self.session
@@ -718,23 +710,12 @@ impl ServiceHost {
         .await;
     }
 
-    /// The chat's permission mode now (the user may change it while a run is going).
-    async fn mode(&self) -> ToolApproval {
-        let id = self.session.id.clone();
-        blocking(&self.state, move |state| session_mode(&state.store(), &id))
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(self.session.permission_mode)
-    }
-
     fn context<'a>(
         &'a self,
         resolved: &'a Resolved,
         call_id: &'a str,
         output: Option<crate::agent::tools::OutputSink<'a>>,
         events: Option<crate::agent::tools::ToolEventSink<'a>>,
-        shell_network: bool,
     ) -> ToolContext<'a> {
         ToolContext {
             host: Some(&self.state as &(dyn std::any::Any + Send + Sync)),
@@ -745,42 +726,12 @@ impl ServiceHost {
             run_id: &self.run.run_id,
             call_id,
             workspace_dir: resolved.workspace.as_deref(),
-            sandbox: sandbox_status().usable(),
             cancel: &self.run.cancel,
             output,
             events,
             processes: &self.state.agent.processes,
             read_hashes: &self.state.agent.read_hashes,
-            data_tool_output_dir: self.tool_output_dir.as_deref(),
-            shell_network,
-            shell_full_access: false,
-            // `run_tool` sets it from the plan and the acknowledgement.
-            unsandboxed_approved: false,
             result_cap: self.result_cap_bytes(),
-        }
-    }
-
-    /// Whether the chat chose "Run without a sandbox" (this app run only). It skips an available
-    /// sandbox too: `nix`, `xcodebuild` and other tools that sandbox themselves fail inside
-    /// Seatbelt, so this is the only way to run them.
-    fn sandbox_acknowledged(&self) -> bool {
-        self.state
-            .agent
-            .approvals
-            .sandbox_acknowledged(self.effective_chat_id())
-    }
-
-    /// How the call stood to the sandbox, recorded with it: `skipped_by_choice` when the chat
-    /// acknowledged "Run without a sandbox", `unavailable` when the self-test found none, else the
-    /// tier.
-    fn sandbox_record(&self) -> String {
-        let status = sandbox_status();
-        if self.sandbox_acknowledged() {
-            enum_name(&SandboxTag::SkippedByChoice)
-        } else if status.state != SandboxState::Available {
-            status.state.recorded().to_owned()
-        } else {
-            enum_name(&status.usable())
         }
     }
 }
@@ -1136,7 +1087,6 @@ impl RunHost for ServiceHost {
             started_ms: audit.started_ms,
             ended_ms: audit.ended_ms,
             exit_code: audit.exit_code,
-            sandbox: Some(self.sandbox_record()),
             truncated: audit.truncated,
             output_bytes: audit.output_bytes,
             spill_ref: audit.spill_ref,
@@ -1346,7 +1296,7 @@ impl RunHost for ServiceHost {
             Err(text) => return invalid(text),
         };
         let inspection = {
-            let ctx = self.context(&resolved, &call.id, None, None, false);
+            let ctx = self.context(&resolved, &call.id, None, None);
             tool.inspect(&ctx, &arguments)
         };
         let mut inspection = match inspection {
@@ -1422,7 +1372,6 @@ impl RunHost for ServiceHost {
             process.state == crate::agent::tools::process::ProcessState::Running
                 && tree_sessions.contains(&process.session_id)
         });
-        let status = sandbox_status();
         let query = PermissionQuery {
             session_id: self.effective_chat_id(),
             workspace_dir: resolved.workspace.as_deref(),
@@ -1430,28 +1379,19 @@ impl RunHost for ServiceHost {
             spec,
             inspection: &inspection,
             policy: mode,
-            sandbox: status.usable(),
             env: PermissionEnv {
-                sandbox_acknowledged: self.sandbox_acknowledged(),
                 folder_busy,
                 data_dir: data_dir.as_deref(),
                 home: home.as_deref(),
-                sandbox_auto_run: live.ai.agent.sandbox_auto_run,
             },
         };
         let decision = evaluate_permission(&rules, &policies, &blocked, &query);
-        if call.name == SHELL {
-            self.planned_sandbox
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(call.id.clone(), query.sandbox);
-        }
         let decided_by = Some(decision.decided_by.clone());
         let verdict = match decision.outcome {
             Outcome::Allow => Verdict::Run,
             Outcome::Block => Verdict::Refuse(decision.reason),
             Outcome::Ask => {
-                let card = approval_card(&query, &decision, status);
+                let card = approval_card(&query, &decision);
                 risk = risk_name(card.risk);
                 Verdict::Ask(AskInfo {
                     reason: decision.reason,
@@ -1459,7 +1399,6 @@ impl RunHost for ServiceHost {
                     read_only: inspection.read_only,
                     destructive: inspection.destructive,
                     preview: inspection.preview.clone(),
-                    network: call.name == SHELL && !shell_network_allowed(mode, false),
                     card: Some(Box::new(card)),
                     risk,
                 })
@@ -1513,13 +1452,6 @@ impl RunHost for ServiceHost {
         };
         self.release_slot();
         self.set_waiting(GateKind::Approval, &call.name).await;
-        // The card shows the profile that will actually run: an acknowledged chat
-        // shells without the sandbox, so the card must not claim one.
-        let sandbox = if call.name == SHELL && self.sandbox_acknowledged() {
-            SandboxKind::None
-        } else {
-            sandbox_status().usable()
-        };
         self.run.emit(AgentEvent::ToolApprovalRequired {
             run_id: self.run.run_id.clone(),
             call_id: call.id.clone(),
@@ -1528,10 +1460,8 @@ impl RunHost for ServiceHost {
             class: ask.class,
             read_only: ask.read_only,
             destructive: ask.destructive,
-            sandbox,
             reason: ask.reason.clone(),
             preview: ask.preview.clone(),
-            network: ask.network,
             risk: ask.risk.to_owned(),
             summary: line,
             full_text,
@@ -1579,7 +1509,7 @@ impl RunHost for ServiceHost {
         outcome
     }
 
-    async fn run_tool(&self, call: &ToolCall, options: RunOptions) -> ToolOutput {
+    async fn run_tool(&self, call: &ToolCall) -> ToolOutput {
         let resolved = self.resolved();
         let Some(tool) = resolved.registry.get(&call.name) else {
             return ToolOutput::error(format!("There is no tool named {}.", call.name));
@@ -1594,8 +1524,6 @@ impl RunHost for ServiceHost {
         if call.name == ask_user::ASK_USER {
             return self.ask_user(call, &arguments).await;
         }
-        let mode = self.mode().await;
-        let network = shell_network_allowed(mode, options.allow_network_once);
         let call_id = call.id.clone();
         // The live view streams the first `LIVE_OUTPUT_BYTES` of a call's output, then one note;
         // the whole output stays in the call's result and spill file. A runaway command cannot
@@ -1645,24 +1573,7 @@ impl RunHost for ServiceHost {
                 self.run.emit(AgentEvent::notice(text));
             }
         };
-        let mut ctx = self.context(&resolved, &call.id, Some(&output), Some(&events), network);
-        ctx.shell_full_access = mode == ToolApproval::AutoAll;
-        let planned = self
-            .planned_sandbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&call.id);
-        if let Some(kind) = planned {
-            ctx.sandbox = kind;
-        }
-        let acknowledged = self.sandbox_acknowledged();
-        if acknowledged {
-            // "Run without a sandbox": the call carries `SandboxTag::SkippedByChoice`.
-            ctx.sandbox = SandboxKind::None;
-        }
-        // Unsandboxed only when a card or the acknowledgement covered it: a plan that said
-        // "sandboxed" and a run that finds none (the status changed meanwhile) is refused by `shell`.
-        ctx.unsandboxed_approved = acknowledged || planned == Some(SandboxKind::None);
+        let ctx = self.context(&resolved, &call.id, Some(&output), Some(&events));
         self.run
             .update(|summary| summary.last_step = Some(call.name.clone()));
         if changes_files_unjournaled(tool.spec()) {

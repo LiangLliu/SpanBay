@@ -8,13 +8,13 @@ use spanbay_desktop::time::format_relative_age;
 
 use crate::ui::{
     ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon,
-    btn_primary, btn_secondary, empty_state_with_actions, h_row, icon_xs, kbd_chip, kv_chip,
-    palette, payload_format_picker, status_indicator, subtab_strip, tab_bar_underline, tab_item,
-    to_hsla, top_accent_card, v_col,
+    btn_primary, btn_secondary, empty_state_with_actions, format_bytes, h_row, icon_xs, kbd_chip,
+    kv_chip, palette, payload_format_picker, status_indicator, subtab_strip, tab_bar_underline,
+    tab_item, to_hsla, top_accent_card, v_col,
 };
 
 use super::RequestsView;
-use super::model::{HttpRespTab, RequestFailureInfo, format_bytes};
+use super::model::{HttpRespTab, RequestFailureInfo};
 use super::resp_http_tabs::{
     render_resp_body, render_resp_cookies, render_resp_headers, render_resp_tests,
     render_resp_trace,

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{Value, json};
 
 use super::{
-    SaveProviderKeyInput, llm_gateway_start_impl, llm_gateway_stop_impl, llm_key_save_impl,
+    SaveProviderKeyInput, llm_gateway_start_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl,
     llm_model_save_impl, llm_provider_save_impl,
 };
 use crate::app::{AppState, settings_update_impl};
@@ -109,7 +109,7 @@ impl Fx {
             },
         )
         .unwrap();
-        let key = llm_key_save_impl(
+        let key = llm_key_save_guarded_impl(
             &self.state,
             SaveProviderKeyInput {
                 provider_id: provider.id.clone(),
@@ -117,6 +117,7 @@ impl Fx {
                 secret: Some(UPSTREAM_SECRET.to_owned()),
                 ..Default::default()
             },
+            None,
         )
         .unwrap();
         for model in models {
@@ -138,9 +139,8 @@ impl Fx {
         }
     }
 
-    /// A routed name the way v46 leaves an old alias: `name` resolves to the first
-    /// `(provider, key, model)` triple, the others become its fallback chain (key pins ignored).
-    pub(super) fn alias(&self, name: &str, targets: &[(&str, Option<&str>, &str)]) {
+    /// Sets the fallback chain of `targets[0]` to `targets[1..]` (key pins ignored).
+    pub(super) fn alias(&self, _name: &str, targets: &[(&str, Option<&str>, &str)]) {
         let refs: Vec<ModelRef> = targets
             .iter()
             .map(|(provider, _, model)| ModelRef {
@@ -150,7 +150,6 @@ impl Fx {
             .collect();
         let store = self.state.store();
         store::set_model_fallbacks(store.connection(), &refs[0], &refs[1..]).unwrap();
-        store::save_legacy_name(store.connection(), name, &refs[0]).unwrap();
         drop(store);
         self.state.llm.touch();
     }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::workspace::items::{
     MOCK_LOG_BODY_LIMIT_BYTES, MockCallbackResult, MockPhaseTiming, MockServer, MockTransactionLog,
@@ -29,12 +29,7 @@ pub(super) fn phase_ms(duration: Duration) -> u32 {
 }
 
 /// Wall-clock milliseconds since the Unix epoch.
-pub(super) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
+pub(super) use spanbay_base::time::now_ms;
 
 /// `headers` as log rows, keeping rows until [`HISTORY_HEADERS_LIMIT_BYTES`] of header text is
 /// reached so one request cannot park a whole header block (up to 64 KiB) in every log entry.

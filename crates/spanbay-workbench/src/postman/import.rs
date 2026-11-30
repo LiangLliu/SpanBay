@@ -9,12 +9,10 @@ use super::parse::{
     split_raw_url,
 };
 use super::{PostmanError, PostmanImport};
+use crate::importers::helpers::Ids;
 use crate::workspace::models::{
     Collection, EnvironmentVariable, Folder, ProtocolKind, Request, RequestBody,
 };
-
-const MAX_SLUG_LEN: usize = 32;
-
 /// Parses a Postman v2.1 collection JSON into SpanBay entities plus import warnings.
 pub fn import_collection(json: &str, workspace_id: &str) -> Result<PostmanImport, PostmanError> {
     let value: Value = serde_json::from_str(json).map_err(|error| PostmanError::InvalidJson {
@@ -33,7 +31,7 @@ pub fn import_collection(json: &str, workspace_id: &str) -> Result<PostmanImport
         .filter(|name| !name.is_empty())
         .ok_or(PostmanError::MissingCollectionName)?;
 
-    let mut ids = IdGenerator::new(name);
+    let mut ids = Ids::with_fallback(name, "collection");
     let collection = Collection::new(ids.next("col"), workspace_id, name)?;
 
     let mut importer = Importer {
@@ -70,7 +68,7 @@ pub fn import_collection(json: &str, workspace_id: &str) -> Result<PostmanImport
 
 struct Importer {
     collection: Collection,
-    ids: IdGenerator,
+    ids: Ids,
     folders: Vec<Folder>,
     requests: Vec<Request>,
     warnings: Vec<String>,
@@ -338,49 +336,5 @@ impl Importer {
         if let Some(object) = value.and_then(Value::as_object) {
             network_options_from_behavior(object, &mut self.warnings, label);
         }
-    }
-}
-
-struct IdGenerator {
-    slug: String,
-    next_index: u32,
-}
-
-impl IdGenerator {
-    fn new(collection_name: &str) -> Self {
-        Self {
-            slug: slugify(collection_name),
-            next_index: 1,
-        }
-    }
-
-    fn next(&mut self, prefix: &str) -> String {
-        let index = self.next_index;
-        self.next_index += 1;
-        format!("{prefix}_{}_{}", self.slug, index)
-    }
-}
-
-fn slugify(name: &str) -> String {
-    let mut slug = String::new();
-    let mut last_was_separator = false;
-    for character in name.chars() {
-        if character.is_ascii_alphanumeric() {
-            slug.push(character.to_ascii_lowercase());
-            last_was_separator = false;
-        } else if !last_was_separator && !slug.is_empty() {
-            slug.push('_');
-            last_was_separator = true;
-        }
-        if slug.len() >= MAX_SLUG_LEN {
-            break;
-        }
-    }
-
-    let slug = slug.trim_end_matches('_');
-    if slug.is_empty() {
-        "collection".to_string()
-    } else {
-        slug.to_string()
     }
 }

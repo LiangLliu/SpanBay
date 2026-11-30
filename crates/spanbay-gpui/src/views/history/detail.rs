@@ -8,8 +8,8 @@ use spanbay_desktop::time::format_smart_timestamp;
 
 use crate::ui::{
     Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary, btn_secondary,
-    dismissible_banner, empty_state, h_row, icon_xs, meta_pill, method_badge, palette,
-    subtab_strip, tab_bar_underline, tab_item, to_hsla, toolbar_strip, v_col,
+    dismissible_banner, empty_state, format_bytes, h_row, icon_xs, meta_pill, method_badge,
+    palette, subtab_strip, tab_bar_underline, tab_item, to_hsla, toolbar_strip, v_col,
 };
 
 use super::detail_tabs::render_detail_tab;
@@ -160,7 +160,7 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                                 .child(entry.request_url.clone()),
                         )
                         .child(meta_pill(format!("{} ms", entry.elapsed_ms), cx))
-                        .child(meta_pill(format_bytes(entry.body_size_bytes), cx))
+                        .child(meta_pill(format_bytes(entry.body_size_bytes as u64), cx))
                         .children(
                             (!entry.protocol.is_empty())
                                 .then(|| meta_pill(entry.protocol.clone(), cx)),
@@ -277,16 +277,6 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                 .child(render_detail_tab(view, &entry, cx)),
         )
         .into_any_element()
-}
-
-pub fn format_bytes(bytes: usize) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
 }
 
 pub fn format_timestamp(

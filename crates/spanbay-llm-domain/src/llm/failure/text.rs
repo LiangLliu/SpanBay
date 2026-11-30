@@ -297,16 +297,6 @@ pub(super) fn context_limit_in(text: &str) -> bool {
         || (text.contains("exceeds the maximum") && contains_any(text, SIZE_WORDS))
 }
 
-/// Whether a 404 body says the *model* was not found: an error code (`model_not_found`), a
-/// message about a model that "does not exist" / "is not found" (OpenAI, Gemini `models/x is not
-/// found`, Moonshot "Not found the model", DeepSeek "Model Not Exist"), Anthropic's
-/// `not_found_error` on `model: <id>`, or OpenRouter's "No endpoints found". A 404 about a
-/// missing route or file is not a model error.
-#[must_use]
-pub fn names_missing_model(body: &str) -> bool {
-    missing_model_in(&scan_text(body))
-}
-
 /// Whether a 400 or 413 body names a context-length (or request-size) limit: OpenAI
 /// `context_length_exceeded` / `string_above_max_length` / "maximum context length", Anthropic
 /// "prompt is too long" and `request_too_large`, Gemini "exceeds the maximum number of tokens",

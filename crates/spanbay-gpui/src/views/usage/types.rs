@@ -9,6 +9,8 @@ use spanbay_desktop::time::{
     local_day_start_ms, local_month_bounds_ms, local_prev_month_bounds_ms,
 };
 
+use crate::ui::currency_symbol;
+
 const MS_HOUR: i64 = 3_600_000;
 const MS_DAY: i64 = 86_400_000;
 
@@ -253,16 +255,6 @@ pub fn fmt_compact(n: u64) -> String {
         format!("{thousands},{rem:03}")
     } else {
         n.to_string()
-    }
-}
-
-#[must_use]
-pub fn currency_symbol(currency: &str) -> &str {
-    match currency.to_ascii_uppercase().as_str() {
-        "CNY" | "RMB" | "JPY" => "¥",
-        "EUR" => "€",
-        "GBP" => "£",
-        _ => "$",
     }
 }
 

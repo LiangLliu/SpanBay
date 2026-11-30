@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 
 use super::{
+    auth::AuthFamily,
     types::{SniffError, SniffInput},
     url::{NormalizedUrl, same_origin_path},
 };
@@ -49,14 +50,10 @@ pub(super) enum ModelSource {
 impl ModelSource {
     /// The list family whose answer says "a list of `protocol`'s family answered".
     pub(super) const fn of(protocol: Protocol) -> Self {
-        match protocol {
-            Protocol::AnthropicMessages => Self::Anthropic,
-            Protocol::Gemini => Self::Gemini,
-            Protocol::OpenaiChat
-            | Protocol::OpenaiResponses
-            | Protocol::Embeddings
-            | Protocol::DecisionSystemone
-            | Protocol::DecisionOpenai => Self::OpenAi,
+        match AuthFamily::of(protocol) {
+            AuthFamily::Anthropic => Self::Anthropic,
+            AuthFamily::Gemini => Self::Gemini,
+            AuthFamily::OpenAi => Self::OpenAi,
         }
     }
 

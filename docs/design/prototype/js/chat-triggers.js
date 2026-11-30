@@ -4,17 +4,15 @@
 window.PD = window.PD || {};
 
 (() => {
-  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const esc = window.PD.esc;
   const CS = () => window.PD.CS;
   const lang = () => CS()?.lang || "zh";
   const bi = (zh, en) => (lang() === "en" ? en : zh);
-  const tr = (k, a) => CS()?.t(k, a) || k;
 
   // ── Crisp 16px Lucide SVG icons (docs/design.md §4) ──────────────────────
   const svg = (paths, cls = "ct-ico") =>
     `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
   const ICONS = {
-    action: (c) => svg('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>', c),
     plus: (c) => svg('<path d="M5 12h14"/><path d="M12 5v14"/>', c),
     compact: (c) => svg('<path d="m4 14 6-6 6 6"/><path d="m4 20 6-6 6 6"/>', c),
     plan: (c) => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8"/><path d="M8 13h5"/>', c),
@@ -1836,14 +1834,11 @@ window.PD = window.PD || {};
       setRichContent,
       reset,
       closePopup,
-      setDirBound: (b) => { dirBound = Boolean(b); },
       isOpen: () => !popup.hidden,
       hasSelection: () => !popup.hidden && activeIdx >= 0 && Boolean(items[activeIdx]),
       isComposing: () => composing,
-      parseTriggerToken,
-      parseAtQuery,
     };
   }
 
-  window.PD.ChatTriggers = { createController, parseTriggerToken, parseAtQuery, elideMiddleDir, fuzzyMatch };
+  window.PD.ChatTriggers = { createController };
 })();

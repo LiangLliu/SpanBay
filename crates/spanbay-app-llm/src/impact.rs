@@ -1,22 +1,18 @@
-//! What a provider or model change touches, shown before the user commits to it: the dependants
-//! of a delete, the reach of a rename, the order of the next request, the
-//! state of each gateway rule, and the review mark of an imported provider.
+//! What a provider change touches, shown before the user commits to it: the dependants
+//! of a delete, the order of the next request, the state of each gateway rule, and the
+//! review mark of an imported provider.
 //!
 //! Each kind of dependant is read on its own; one that cannot be read is named in `unknown`
 //! instead of coming back empty ("could not read" must never look like "none").
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::DbConnection as Connection;
 
-use super::routing::{RenameImpact, llm_provider_rename_impact_in};
 use super::with_connection;
-use crate::app::{AppState, current_time_ms};
-use crate::client_config;
+use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::events::LlmEvent;
 use crate::llm::router::{RequestNeeds, RoutingSnapshot, RuleStatus};
 use crate::llm::store::{self, ModelRef};
-
 /// A gateway client a change reaches (`ImpactClientDto`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImpactClient {
@@ -169,102 +165,6 @@ fn impact_of(state: &AppState, provider_id: &str, model: Option<&str>) -> Result
 /// [`AppError::NotFound`] for an unknown provider.
 pub fn llm_provider_impact_impl(state: &AppState, provider_id: &str) -> Result<Impact, AppError> {
     impact_of(state, provider_id, None)
-}
-
-/// [`llm_provider_impact_impl`] for one model of the provider.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown provider.
-pub fn llm_model_impact_impl(
-    state: &AppState,
-    provider_id: &str,
-    model_id: &str,
-) -> Result<Impact, AppError> {
-    impact_of(state, provider_id, Some(model_id))
-}
-
-/// A caller that used a provider's current name lately (`RecentCallerDto`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecentCaller {
-    /// The client's name; empty for a call without a client token.
-    pub name: String,
-    /// Calls in the window.
-    pub calls: u32,
-}
-
-/// The reach of a rename (`RenamePreviewDto`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RenamePreview {
-    /// A model reference as clients send it today (`Old/model`).
-    pub external_before: String,
-    /// The same after the rename (`New/model`).
-    pub external_after: String,
-    /// Recorded client files that name the provider by its current name.
-    pub files: Vec<RenameImpact>,
-    /// Who called it by its current name in the last [`RECENT_DAYS`] days.
-    pub recent_callers: Vec<RecentCaller>,
-    /// The id of the provider that already answers to the new name (rename refused), if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name_taken_by: Option<String>,
-    /// `files` or `recent_callers` that could not be read.
-    pub unknown: Vec<String>,
-}
-
-/// The window of [`RenamePreview::recent_callers`].
-pub const RECENT_DAYS: i64 = 7;
-
-/// What renaming the provider to `name` reaches: the client files that name it by its
-/// current name, who called it so in the last week, and whether the name is free. Reads files:
-/// run it off the async runtime.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown provider.
-pub fn llm_provider_rename_preview_impl(
-    state: &AppState,
-    provider_id: &str,
-    name: &str,
-) -> Result<RenamePreview, AppError> {
-    let (provider, sample, holder) = with_connection(state, |connection: &Connection| {
-        let provider = store::get_provider(connection, provider_id)?
-            .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
-        let sample = store::list_models(connection, Some(provider_id))?
-            .into_iter()
-            .find(|model| model.enabled)
-            .map_or_else(|| "model".to_owned(), |model| model.model_id);
-        let holder = store::provider_name_holder(connection, provider_id, name)?;
-        Ok((provider, sample, holder))
-    })?;
-    let mut unknown = Vec::new();
-    let files = client_config::home_dir()
-        .and_then(|home| llm_provider_rename_impact_in(state, provider_id, name, &home))
-        .unwrap_or_else(|_| {
-            unknown.push("files".to_owned());
-            Vec::new()
-        });
-    let since = current_time_ms() - RECENT_DAYS * 24 * 60 * 60 * 1000;
-    let recent_callers = with_connection(state, |connection| {
-        store::recent_callers(connection, &provider.name, since)
-    })
-    .map(|rows| {
-        rows.into_iter()
-            .map(|(name, calls)| RecentCaller {
-                name,
-                calls: u32::try_from(calls).unwrap_or(u32::MAX),
-            })
-            .collect()
-    })
-    .unwrap_or_else(|_| {
-        unknown.push("recent_callers".to_owned());
-        Vec::new()
-    });
-    Ok(RenamePreview {
-        external_before: format!("{}/{sample}", provider.name.trim()),
-        external_after: format!("{}/{sample}", name.trim()),
-        files,
-        recent_callers,
-        name_taken_by: holder,
-        unknown,
-    })
 }
 
 /// Clears the "imported, not reviewed" mark: the provider may serve as a fallback again.

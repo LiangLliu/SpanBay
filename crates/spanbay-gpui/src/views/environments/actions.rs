@@ -188,6 +188,7 @@ impl EnvironmentsView {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn create_env(&mut self, cx: &mut Context<Self>) {
         self.create_env_with_name(None, cx);
     }

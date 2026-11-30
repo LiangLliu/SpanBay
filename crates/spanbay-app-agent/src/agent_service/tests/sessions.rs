@@ -9,8 +9,8 @@ use crate::agent::model::{
 use crate::agent_service::{
     agent_message_prepare_edit_impl, agent_message_prepare_retry_impl, agent_session_branch_impl,
     agent_session_delete_message_impl, agent_session_delete_message_preview_impl,
-    agent_session_export_preview_impl, agent_session_export_redacted_impl,
-    agent_session_restore_impl, agent_session_search_impl, agent_session_set_head_impl,
+    agent_session_export_redacted_impl, agent_session_restore_impl, agent_session_search_impl,
+    agent_session_set_head_impl,
 };
 use crate::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubUsage};
 use crate::settings::ToolApproval;
@@ -465,20 +465,21 @@ fn export_renders_markdown_of_active_path_and_json_of_full_tree() {
     .expect("todos");
 
     let markdown =
-        agent_session_export_impl(&state, &made.id, AgentExportFormat::Markdown).expect("md");
+        agent_session_export_redacted_impl(&state, &made.id, AgentExportFormat::Markdown, None)
+            .expect("md");
     assert!(markdown.contains("Describe the diagram") && markdown.contains("Second opinion"));
     assert!(!markdown.contains("It shows a graph") && markdown.contains("- [x] done thing"));
 
-    let json = agent_session_export_impl(&state, &made.id, AgentExportFormat::Json).expect("json");
+    let json = agent_session_export_redacted_impl(&state, &made.id, AgentExportFormat::Json, None)
+        .expect("json");
     let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
     assert_eq!(value["active_path"], json!(["u1", "a1b"]));
     assert_eq!(value["messages"].as_array().unwrap().len(), 3);
 }
 
-// An export hides secrets unless the user turns redaction off, and the preview counts
-// exactly what the export replaces.
+// An export hides secrets unless the user turns redaction off.
 #[test]
-fn an_export_is_redacted_by_default_and_the_preview_counts_what_it_replaces() {
+fn an_export_is_redacted_by_default_unless_redaction_is_disabled() {
     let state = state();
     let made = session(&state, "Keys");
     let key = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -493,15 +494,12 @@ fn an_export_is_redacted_by_default_and_the_preview_counts_what_it_replaces() {
         ),
     );
     for format in [AgentExportFormat::Markdown, AgentExportFormat::Json] {
-        let default = agent_session_export_impl(&state, &made.id, format).expect("export");
+        let default =
+            agent_session_export_redacted_impl(&state, &made.id, format, None).expect("export");
         assert!(!default.contains(key), "{default}");
-        let preview = agent_session_export_preview_impl(&state, &made.id, format).expect("preview");
-        assert!(preview.redactions >= 1);
         let plain = agent_session_export_redacted_impl(&state, &made.id, format, Some(false))
             .expect("plain");
         assert!(plain.contains(key));
-        let (_, replaced) = crate::llm::capture::redact_text(&plain, &[]);
-        assert_eq!(preview.redactions, replaced);
     }
 }
 

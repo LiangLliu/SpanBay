@@ -173,19 +173,6 @@ pub const fn unknown_family() -> GatewayFamily {
     GatewayFamily::UnknownCompatible
 }
 
-/// Enabled models up to which a provider is listed by direct id in `GET /v1/models` unless its
-/// `list_in_models` switch says otherwise.
-pub const LIST_IN_MODELS_DEFAULT_MAX: usize = 50;
-
-/// Whether the gateway lists the provider's enabled models by direct id in `GET /v1/models`.
-#[must_use]
-pub fn provider_lists_direct_ids(provider: &Provider, enabled_model_count: usize) -> bool {
-    provider
-        .quirks
-        .list_in_models
-        .unwrap_or(enabled_model_count <= LIST_IN_MODELS_DEFAULT_MAX)
-}
-
 impl Provider {
     /// Whether routing may use the provider: enabled, with at least one enabled endpoint.
     #[must_use]
@@ -363,19 +350,4 @@ pub struct SniffPersist {
     pub evidence: Vec<EvidenceItem>,
     /// Identity and confidence of the scan.
     pub summary: SniffSummary,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Provider, provider_lists_direct_ids};
-
-    #[test]
-    fn direct_ids_follow_the_quirk_or_the_model_count() {
-        let mut p = Provider::default();
-        assert!(provider_lists_direct_ids(&p, 50) && !provider_lists_direct_ids(&p, 51));
-        p.quirks.list_in_models = Some(true);
-        assert!(provider_lists_direct_ids(&p, 300));
-        p.quirks.list_in_models = Some(false);
-        assert!(!provider_lists_direct_ids(&p, 3));
-    }
 }

@@ -19,8 +19,8 @@ pub use spanbay_app::test_upstream::{Recorded, Reply, Upstream, sse};
 
 use serde_json::{Value, json};
 use spanbay_core::app::{
-    AppState, SaveProviderKeyInput, SaveRequestInput, llm_key_save_impl, llm_model_save_impl,
-    llm_provider_save_impl, llm_subscribe_impl, settings_update_impl,
+    AppState, SaveProviderKeyInput, SaveRequestInput, llm_key_save_guarded_impl,
+    llm_model_save_impl, llm_provider_save_impl, llm_subscribe_impl, settings_update_impl,
 };
 use spanbay_core::llm::events::LlmEvent;
 use spanbay_core::llm::store::{
@@ -403,7 +403,7 @@ pub fn configure_llm(state: &AppState, upstream_port: u16) -> LlmSetup {
         },
     )
     .unwrap();
-    let key = llm_key_save_impl(
+    let key = llm_key_save_guarded_impl(
         state,
         SaveProviderKeyInput {
             id: "fake-key".into(),
@@ -418,6 +418,7 @@ pub fn configure_llm(state: &AppState, upstream_port: u16) -> LlmSetup {
             group_name: None,
             protocols: None,
         },
+        None,
     )
     .unwrap();
     llm_model_save_impl(

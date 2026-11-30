@@ -20,7 +20,7 @@ pub use pipeline::{Persistence, execute_request_pipeline, execute_request_pipeli
 pub(crate) use pipeline::{
     persist_failure, run_pipeline, save_execution_history_if_workspace_exists,
 };
-pub use runner::{collection_run_get_impl, run_collection_impl};
+pub use runner::run_collection_impl;
 pub(crate) use scripts::{
     ScriptDiagnostics, apply_script_variables, persist_script_state, run_script_phase,
     script_input, script_sources,
@@ -35,20 +35,19 @@ pub fn runs_pre_request_scripts(context: &ExecutionContext, request: &Request) -
 
 use std::{fs, path::PathBuf};
 
+#[cfg(any(test, feature = "test-support"))]
+use super::ExecuteRequestInput;
 use super::prod_guard::guard_request;
 use super::secret_hosts::{carried_secret, declared_hosts, host_listed, host_of_url};
-use super::{
-    AppState, ExecuteDraftRequestInput, ExecuteRequestInput, command_error, request_from_input,
-};
+use super::{AppState, ExecuteDraftRequestInput, command_error, request_from_input};
 use crate::error::{AppError, ErrorCode};
 use crate::executor::ExecutionResult;
-use crate::platform::normalize_display_path;
 use crate::proxy_url;
 use crate::workspace::models::bounded_body_preview;
 use crate::workspace::variables::resolve_template_lenient;
 use crate::workspace::{
-    HistoryOrigin, Request, RequestBodyFilePickResult, RequestBodyFileValidationResult, RequestId,
-    VariableResolutionError, WorkspaceId, WorkspaceStore, effective_auth, resolve_template,
+    HistoryOrigin, Request, RequestBodyFileValidationResult, RequestId, VariableResolutionError,
+    WorkspaceId, WorkspaceStore, effective_auth, resolve_template,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use context::blocking;
@@ -56,6 +55,7 @@ use context::blocking;
 /// Executes a saved request and records history; `cancel_token` lets `execution_cancel_impl`
 /// abort it. Before the response headers that returns [`AppError::Cancelled`] without a history
 /// row; after them the partial response is returned and recorded (Stop on a stream).
+#[cfg(any(test, feature = "test-support"))]
 pub async fn request_execute_impl(
     state: &AppState,
     input: ExecuteRequestInput,
@@ -473,30 +473,9 @@ pub(crate) fn externalize_body(state: &AppState, result: &mut ExecutionResult) {
     result.body_handle = Some(state.bodies.put_with_content_type(raw, content_type));
 }
 
-/// The full bytes behind a `body_handle` returned by a use-case.
-///
-/// Fails with `NotFound` when the body was evicted (the store keeps the 8 most recent bodies,
-/// 64 MiB in total) or the handle came from an earlier session.
-pub fn response_body_fetch_impl(state: &AppState, handle: &str) -> Result<bytes::Bytes, AppError> {
-    state.bodies.get(handle)
-}
-
 /// Cancels the operation registered under `cancel_token`; `false` when none is running.
 pub fn execution_cancel_impl(state: &AppState, cancel_token: String) -> bool {
     state.cancellations.cancel(&cancel_token)
-}
-
-/// Turns a path chosen in the native picker into the display path, or "canceled" when none.
-pub fn request_body_pick_file_from_path_impl(
-    selected_path: Option<PathBuf>,
-) -> Result<RequestBodyFilePickResult, AppError> {
-    let Some(path) = selected_path else {
-        return Ok(RequestBodyFilePickResult::canceled());
-    };
-
-    Ok(RequestBodyFilePickResult::selected(normalize_display_path(
-        &path,
-    )))
 }
 
 /// Checks whether a literal request-body file path exists and is a readable file.

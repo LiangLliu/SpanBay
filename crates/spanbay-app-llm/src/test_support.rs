@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use super::AppState;
 use crate::app::current_time_ms;
 use crate::{
-    ProviderFromPresetInput, SaveProviderKeyInput, llm_key_list_impl, llm_key_save_impl,
+    ProviderFromPresetInput, SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl,
     llm_model_save_impl, llm_provider_save_impl,
 };
 
@@ -140,7 +140,7 @@ pub(super) fn add_key(
     position: i64,
     enabled: bool,
 ) -> ProviderKey {
-    llm_key_save_impl(
+    llm_key_save_guarded_impl(
         state,
         SaveProviderKeyInput {
             provider_id: provider_id.to_owned(),
@@ -150,6 +150,7 @@ pub(super) fn add_key(
             position,
             ..Default::default()
         },
+        None,
     )
     .expect("key")
 }

@@ -250,8 +250,6 @@ pub struct RoutingSnapshot {
     /// list). Only gateway requests read them; in-app callers bring their own chain
     /// ([`RoutingSnapshot::plan_with_fallbacks`]).
     pub gateway_fallbacks: HashMap<ModelRef, Vec<ModelRef>>,
-    /// Old alias names that still resolve, to the model each named.
-    pub legacy_names: HashMap<String, ModelRef>,
     /// Former provider names (lower case) that still resolve after a rename, to the
     /// provider id and the time they stop.
     pub former_names: HashMap<String, (String, i64)>,
@@ -367,24 +365,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
 pub const LIST_ALL_UP_TO: usize = 50;
 
 impl RoutingSnapshot {
-    fn expand(&self, provider_id: &str, key_id: Option<&str>, model: &str, out: &mut Vec<Target>) {
-        let Some(provider) = self
-            .providers
-            .get(provider_id)
-            .filter(|provider| provider.routable())
-        else {
-            return;
-        };
-        let Ok(quirks) = self.quirks_of(provider) else {
-            return;
-        };
-        for key in self.enabled_keys(provider_id, key_id) {
-            if key_id.is_some() || self.key_scopes.serves(&key.key, model) {
-                out.push(Target::new(provider, &quirks, key, model, self));
-            }
-        }
-    }
-
     /// The provider's quirks with its extra headers resolved, or why they cannot be (a missing
     /// secret: the text names the header, never a value).
     fn quirks_of(&self, provider: &Provider) -> Result<Quirks, String> {
@@ -587,20 +567,18 @@ impl RoutingSnapshot {
     /// Resolves a model reference to its stored id form: trimmed, split on the first `/`, the
     /// left side a provider name (case-insensitive) or else a provider id, the right side the
     /// model id verbatim (it may contain `/`). A string that is no reference is looked up in the
-    /// legacy alias names. `None` when neither matches; whether the model is routable is
-    /// [`RoutingSnapshot::plan`]'s business.
+    /// `provider/model` (by name or id). `None` when it does not match; whether the model is
+    /// routable is [`RoutingSnapshot::plan`]'s business.
     #[must_use]
     pub fn resolve_ref(&self, text: &str) -> Option<ModelRef> {
         let text = text.trim();
-        text.split_once('/')
-            .and_then(|(provider, model)| {
-                let provider = self.provider_named(provider.trim())?;
-                (!model.is_empty()).then(|| ModelRef {
-                    provider_id: provider.id.clone(),
-                    model: model.to_owned(),
-                })
+        text.split_once('/').and_then(|(provider, model)| {
+            let provider = self.provider_named(provider.trim())?;
+            (!model.is_empty()).then(|| ModelRef {
+                provider_id: provider.id.clone(),
+                model: model.to_owned(),
             })
-            .or_else(|| self.legacy_names.get(text).cloned())
+        })
     }
 
     /// The name of the provider `reference` resolves to when that provider came in by a sync
@@ -682,6 +660,7 @@ impl RoutingSnapshot {
 
     /// Targets of one provider model for direct use: the given key, or every enabled key that may
     /// call the model, in configured order. `None` when the provider or key is missing or disabled.
+    #[cfg(test)]
     #[must_use]
     pub fn direct_targets(
         &self,
@@ -689,8 +668,17 @@ impl RoutingSnapshot {
         key_id: Option<&str>,
         model: &str,
     ) -> Option<Vec<Target>> {
-        let mut out = Vec::new();
-        self.expand(provider_id, key_id, model, &mut out);
+        let provider = self
+            .providers
+            .get(provider_id)
+            .filter(|provider| provider.routable())?;
+        let quirks = self.quirks_of(provider).ok()?;
+        let out: Vec<Target> = self
+            .enabled_keys(provider_id, key_id)
+            .into_iter()
+            .filter(|key| key_id.is_some() || self.key_scopes.serves(&key.key, model))
+            .map(|key| Target::new(provider, &quirks, key, model, self))
+            .collect();
         (!out.is_empty()).then_some(out)
     }
 

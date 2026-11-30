@@ -7,8 +7,10 @@ use std::sync::Arc;
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{App, Global, Hsla, SharedString, Window, hsla, px};
 use spanbay_desktop::core::model::settings::{AppearanceSettings, Density, Theme as SettingsTheme};
+#[cfg(any(test, feature = "test-support"))]
+use spanbay_desktop::theme::PaletteId;
 use spanbay_desktop::theme::{
-    PaletteId, ResolvedPalette, ResolvedSyntaxPalette, RgbaColor, ThemePreferences,
+    ResolvedPalette, ResolvedSyntaxPalette, RgbaColor, ThemePreferences,
     resolve_palette_with_accent, resolve_syntax_palette,
 };
 
@@ -18,12 +20,11 @@ use super::syntax_theme::build_highlight_theme;
 /// local theme preferences, and typography/density mode so views can style domain visuals without
 /// importing `gpui-component`.
 #[derive(Clone)]
-pub struct SpanBayPalette {
+struct SpanBayPalette {
     pub colors: Arc<ResolvedPalette>,
     pub syntax: ResolvedSyntaxPalette,
     pub prefs: ThemePreferences,
     pub density: Density,
-    pub ui_font_size: u8,
     pub mono_font_size: u8,
 }
 
@@ -92,6 +93,7 @@ pub fn resolve_is_dark(setting: SettingsTheme, system_is_dark: bool) -> bool {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 /// Applies one of the 16 SpanBay eye-care palettes using the default accent and code syntax theme.
 pub fn apply_palette(
     palette_id: PaletteId,
@@ -131,7 +133,6 @@ pub fn apply_theme(
         syntax,
         prefs,
         density: appearance.density,
-        ui_font_size: appearance.ui_font_size,
         mono_font_size: appearance.mono_font_size,
     });
 

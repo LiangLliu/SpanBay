@@ -276,7 +276,6 @@ fn tool_call(session_id: &str, call_id: &str, run_id: &str) -> AgentToolCallReco
         started_ms: None,
         ended_ms: None,
         exit_code: None,
-        sandbox: None,
         truncated: false,
         output_bytes: 0,
         spill_ref: None,

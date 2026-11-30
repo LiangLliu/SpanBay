@@ -92,7 +92,7 @@ window.PD.POPOVER_TEMPLATES = {
     <button class="pop-opt active" data-pick-perm="自动批准只读" data-perm-tone="ok"><span class="dot dot-ok"></span><div class="pop-opt-col"><span>自动批准只读</span><span class="pop-opt-sub">读文件/搜索自动放行，修改与命令须确认</span></div><span>✓</span></button>
     <button class="pop-opt" data-pick-perm="计划（只读）" data-perm-tone="accent"><span class="dot" style="background:var(--accent)"></span><div class="pop-opt-col"><span>计划</span><span class="pop-opt-sub">仅做只读分析，先产出可编辑方案，待你批准后再动手</span></div></button>
     <div class="pop-sep"></div>
-    <button class="pop-opt" data-modal="full-access"><span class="dot dot-warn"></span><div class="pop-opt-col"><span class="text-warn fw-600">完全权限（Full access）…</span><span class="pop-opt-sub">仍保留硬阻止、强制询问与 OS 沙箱</span></div></button>`,
+    <button class="pop-opt" data-modal="full-access"><span class="dot dot-warn"></span><div class="pop-opt-col"><span class="text-warn fw-600">完全权限（Full access）…</span><span class="pop-opt-sub">仍保留硬阻止与强制询问</span></div></button>`,
   "chat-model": () => `
     <div class="pop-head"><span>选择模型（服务商/模型）</span><span class="tag">TTFT</span></div>
     <button class="pop-opt active" data-pick-model="DeepSeek/deepseek-v4-pro"><div class="pop-opt-col"><span class="mono">DeepSeek/deepseek-v4-pro</span><span class="pop-opt-sub">128K · 推理 + 工具</span></div><span class="mono text-muted">412ms</span></button>
@@ -352,22 +352,12 @@ window.PD.renderDialogSpec = (id, state) => {
       body: `<p>此操作会永久删除当前工作区 <b>Billing platform</b> 下的 48 条请求记录及关联响应缓存。</p><p class="text-bad fw-600">此操作不能撤销。</p>`,
       foot: `<button class="btn btn-danger" data-dialog-done="已清空工作区历史" data-toast-tone="warn">永久清空</button><button class="btn btn-primary" data-action="close-dialog">取消</button>`,
     },
-    "allow-scope": {
-      title: "选择允许范围 · shell 命令",
-      body: `
-        <div class="gate-cmd"><span class="text-faint">$</span><span>cargo clippy -p spanbay-core -- -D warnings</span></div>
-        <div class="col-stack-sm">
-          <label class="list-row selected clickable" style="background:var(--bg-surface)"><input type="radio" name="scope" checked /><div><b>允许本仓库内所有 <code>cargo clippy *</code></b><div class="pop-opt-sub">保存为第 4 层作用域规则，随时可在「设置 › 权限」撤销</div></div></label>
-          <label class="list-row clickable" style="background:var(--bg-surface);border-color:var(--border-subtle)"><input type="radio" name="scope" /><div><b>仅本次对话允许 <code>cargo *</code></b><div class="pop-opt-sub">关闭或切换对话后自动失效</div></div></label>
-        </div>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已保存允许规则并继续执行命令" data-resolve-gate="1">保存规则并执行</button>`,
-    },
     "full-access": {
       size: "sm", tone: "danger",
       title: "切换到「完全权限（Full access）」？",
       body: `
         <p>在当前对话中，所有未命中禁止规则的读写、网络与终端工具将不再逐次弹窗询问。</p>
-        <p class="fs-xs text-muted">安全底线不变：<b>硬阻止</b>、<b>工具禁止</b>、<b>强制询问</b>以及 <b>OS 沙箱</b>仍然生效。</p>
+        <p class="fs-xs text-muted">安全底线不变：<b>硬阻止</b>、<b>工具禁止</b>与<b>强制询问</b>仍然生效。</p>
         <label class="check-row"><input id="full-access-ack" type="checkbox" /><span>我已了解风险，并确认此授权仅作用于当前对话。</span></label>`,
       foot: `<button class="btn btn-danger" id="full-access-confirm" disabled data-dialog-done="当前对话已切换为「完全权限」" data-toast-tone="warn" data-set-full-access="1">开启完全权限</button><button class="btn btn-primary" data-action="close-dialog">取消</button>`,
     },

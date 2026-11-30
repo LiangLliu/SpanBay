@@ -6,15 +6,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::plan::{Planned, plan_input, plan_sniff};
-use super::types::{ProbeEstimateDto, ProbeRunInput, ProbeSniffInput};
+use super::plan::{Planned, plan_input};
+use super::types::{ProbeEstimateDto, ProbeRunInput};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::probe::estimate::{ProbeEstimate, estimate_run};
 use crate::llm::router::RoutingSnapshot;
 use crate::llm::store;
 use crate::llm::usage::Price;
-use crate::sniff_create::cached_report;
 use crate::with_db_blocking;
 
 /// Estimates an already planned run; prices come from the overrides, then the catalogue.
@@ -76,27 +75,4 @@ pub async fn llm_probe_estimate_impl(
     estimate_input(state, &snapshot, &input)
         .await
         .map(|(_, estimate)| estimate)
-}
-
-/// The estimate of testing `sniff.model_ids` of a scan that is not saved yet, with the checks
-/// and protocol of `input` (its items and run modes are not read). The models come from the
-/// cached scan report and are priced by the same estimator and the same catalogue as a saved
-/// provider's; no provider is needed and nothing is sent.
-///
-/// # Errors
-/// [`AppError::NotFound`] when the scan result expired or never existed,
-/// [`AppError::Validation`] for no model, an id the scan did not list or no check.
-pub async fn llm_probe_estimate_sniff_impl(
-    state: &AppState,
-    sniff: &ProbeSniffInput,
-    input: &ProbeRunInput,
-) -> Result<ProbeEstimateDto, AppError> {
-    let report = cached_report(state, &sniff.report_id)?;
-    let planned = plan_sniff(&report, &sniff.model_ids, &input.checks, input.protocol)?;
-    let estimate = estimate_planned(state, &planned).await?;
-    Ok(ProbeEstimateDto::new(
-        &estimate,
-        planned.checks(),
-        planned.plan.runnable_cells(),
-    ))
 }

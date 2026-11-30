@@ -4,10 +4,13 @@
 //! - [`DiagnosticsSheet`]: native right-hand slide-over sheet for live runtime overview,
 //!   redacted problem stream, searchable `spanbay.log` tail, and dev-only GPU benchmark.
 
+#[cfg(any(debug_assertions, feature = "test-support"))]
 pub mod bench;
 pub mod diagnostics;
 pub mod import_export;
 mod import_export_actions;
 
-pub use diagnostics::{ConsoleMode, DiagnosticsHandoff, DiagnosticsSheet};
+#[cfg(any(debug_assertions, feature = "test-support"))]
+pub use diagnostics::ConsoleMode;
+pub use diagnostics::{DiagnosticsHandoff, DiagnosticsSheet};
 pub use import_export::{ImportExportModal, ImportExportOutcome, IoTab};

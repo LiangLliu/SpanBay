@@ -13,8 +13,7 @@ use crate::llm::hub::text_of;
 use crate::settings::ToolApproval;
 
 use super::super::{
-    agent_plan_approve_impl, agent_plan_get_impl, agent_plan_set_impl, agent_run_start_impl,
-    agent_run_steer_impl,
+    agent_plan_approve_impl, agent_plan_set_impl, agent_run_start_impl, agent_run_steer_impl,
 };
 
 const PLAN: &str = "1. Read router.rs\n2. Move 429 out of on_failure\n3. Add two tests";
@@ -108,7 +107,7 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
         approved.starts_with("{\"plan\":{\"outcome\":\"approved\",\"mode\":\"ask\"}}\n"),
         "{approved}"
     );
-    assert!(!agent_plan_get_impl(&world.state, &session.id));
+    assert!(!world.state.agent.plan_active(&session.id));
     assert!(world.state.store().plan_mode_sessions().unwrap().is_empty());
     let session_now = world
         .state
@@ -166,7 +165,7 @@ async fn writing_instead_of_approving_keeps_the_run_planning() {
         super::upstream::last_user_text(world.upstream.requests().last().unwrap())
             .contains("also cover 503")
     );
-    assert!(agent_plan_get_impl(&world.state, &session.id));
+    assert!(world.state.agent.plan_active(&session.id));
 }
 
 #[test]

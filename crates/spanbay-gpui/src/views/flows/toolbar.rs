@@ -14,8 +14,8 @@ use crate::app::actions::label_with_shortcut;
 use crate::ui::{
     Anchor, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost,
     btn_icon, btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs, kv_line,
-    list_row, meta_pill, modal_dialog, palette, popover, select_pill, status_indicator, to_hsla,
-    v_col,
+    list_row, meta_pill, modal_dialog, palette, popover, process_zoom_pill, select_pill,
+    status_indicator, to_hsla, v_col,
 };
 
 /// Compact history run switcher (`[‹] [#N · PASS ▾] [›]`) matching Agent's WorkflowMonitorModal.
@@ -311,9 +311,30 @@ pub fn render_view_toolbar(
                     .icon(icon_xs(UiIcon::RotateCcw))
                     .on_click(cx.listener(|this, _, _, cx| this.reset_pinned_layout(cx)))
             }))
-            .child(zoom_pill("flow-zoom-75", "75%", 0.75, scale, cx))
-            .child(zoom_pill("flow-zoom-100", "100%", 1.0, scale, cx))
-            .child(zoom_pill("flow-zoom-115", "115%", 1.15, scale, cx))
+            .child(process_zoom_pill(
+                "flow-zoom-75",
+                "75%",
+                0.75,
+                scale,
+                FlowsView::set_graph_zoom,
+                cx,
+            ))
+            .child(process_zoom_pill(
+                "flow-zoom-100",
+                "100%",
+                1.0,
+                scale,
+                FlowsView::set_graph_zoom,
+                cx,
+            ))
+            .child(process_zoom_pill(
+                "flow-zoom-115",
+                "115%",
+                1.15,
+                scale,
+                FlowsView::set_graph_zoom,
+                cx,
+            ))
     });
 
     h_row()
@@ -329,17 +350,6 @@ pub fn render_view_toolbar(
         .child(left_group)
         .children(graph_tools)
         .into_any_element()
-}
-
-fn zoom_pill(
-    id: &'static str,
-    label: &'static str,
-    target: f32,
-    current: f32,
-    cx: &mut Context<FlowsView>,
-) -> impl IntoElement {
-    choice_chip(id, label, (current - target).abs() < 0.02, cx)
-        .on_click(cx.listener(move |this, _, _, cx| this.set_graph_zoom(target, cx)))
 }
 
 /// Compact top-bar Variables trigger pill (replaces old bottom run_panel Variables tab).

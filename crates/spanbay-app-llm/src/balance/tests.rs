@@ -14,7 +14,7 @@ use crate::llm::safe_http::SafeMethod;
 use crate::llm::safe_http::scripted::{Reply, ScriptedHttp};
 use crate::llm::wire::GatewayFamily;
 use crate::settings::SettingsSection;
-use crate::{SaveProviderKeyInput, llm_key_save_impl, llm_provider_save_impl};
+use crate::{SaveProviderKeyInput, llm_key_save_guarded_impl, llm_provider_save_impl};
 
 pub(super) fn deepseek_body(total: &str) -> Value {
     json!({"is_available": true, "balance_infos": [
@@ -146,7 +146,7 @@ async fn done_hub_management_token_and_redaction_never_leak_secrets() {
     let state = open();
     let provider = add_provider(&state, "Hub", "https://hub.example.net", None);
     set_family(&state, &provider.id, GatewayFamily::DoneHub, true);
-    llm_key_save_impl(
+    llm_key_save_guarded_impl(
         &state,
         SaveProviderKeyInput {
             provider_id: provider.id.clone(),
@@ -156,6 +156,7 @@ async fn done_hub_management_token_and_redaction_never_leak_secrets() {
             management_token: Some("console-token-AAAA".to_owned()),
             ..Default::default()
         },
+        None,
     )
     .expect("key");
     let http = ScriptedHttp::new()

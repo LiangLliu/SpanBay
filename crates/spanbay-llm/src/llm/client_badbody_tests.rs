@@ -25,13 +25,14 @@ fn hello() -> HubRequest {
 /// A named target; `fo` brings the chain its alias has as a gateway rule (an in-app caller
 /// brings its own).
 fn named(name: &str) -> ChatTarget {
+    let (resolved, fallbacks): (&str, Vec<String>) = if name == "fo" {
+        ("a/ma", vec!["b/mb".to_owned()])
+    } else {
+        (name, Vec::new())
+    };
     ChatTarget::Named {
-        name: name.into(),
-        fallbacks: if name == "fo" {
-            vec!["b/mb".to_owned()]
-        } else {
-            Vec::new()
-        },
+        name: resolved.into(),
+        fallbacks,
     }
 }
 

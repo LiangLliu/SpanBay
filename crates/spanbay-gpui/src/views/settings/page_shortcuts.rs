@@ -401,6 +401,7 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
 }
 
 impl SettingsView {
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn recording_shortcut_id(&self) -> Option<&'static str> {
         self.shortcut_recorder.as_ref().map(|r| r.spec_id)

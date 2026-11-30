@@ -1,7 +1,6 @@
 use super::helpers::{
-    Ids, RequestDraft, body_from_text, build_request, collection_name_from_url, header_value,
-    http_method, method_label, non_empty_or, query_pairs, request_name, set_header,
-    split_url_query, take_authorization_auth,
+    Ids, RequestDraft, body_from_text, build_request, collection_name_from_url, http_method,
+    non_empty_or, query_pairs, request_name, set_header, split_url_query, take_authorization_auth,
 };
 use super::{ImportError, ImportedCollection};
 use crate::workspace::models::{
@@ -108,7 +107,7 @@ pub fn import_curl(text: &str, workspace_id: &str) -> Result<ImportedCollection,
     let name = non_empty_or(&collection_name_from_url(&raw_url), "cURL import");
 
     let mut headers = command.headers;
-    let content_type = header_value(&headers, "content-type").map(str::to_string);
+    let content_type = KeyValue::header_value(&headers, "content-type").map(str::to_string);
     let auth = take_authorization_auth(&mut headers)
         .or_else(|| {
             command.username.map(|(username, password)| {
@@ -165,19 +164,16 @@ pub fn import_curl(text: &str, workspace_id: &str) -> Result<ImportedCollection,
         Some(raw) => match http_method(raw) {
             Some(method) => method,
             None => {
-                warnings.push(format!(
-                    "curl: unsupported method '{raw}'; using {}",
-                    method_label(if has_body {
-                        HttpMethod::Post
-                    } else {
-                        HttpMethod::Get
-                    })
-                ));
-                if has_body {
+                let fallback = if has_body {
                     HttpMethod::Post
                 } else {
                     HttpMethod::Get
-                }
+                };
+                warnings.push(format!(
+                    "curl: unsupported method '{raw}'; using {}",
+                    fallback.as_str()
+                ));
+                fallback
             }
         },
         None if command.head => HttpMethod::Head,

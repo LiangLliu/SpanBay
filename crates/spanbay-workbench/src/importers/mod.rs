@@ -9,7 +9,7 @@
 mod bruno;
 mod curl;
 mod har;
-mod helpers;
+pub(crate) mod helpers;
 mod hoppscotch;
 mod insomnia;
 mod openapi;

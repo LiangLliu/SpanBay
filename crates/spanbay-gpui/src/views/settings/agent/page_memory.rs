@@ -9,8 +9,9 @@ use crate::ui::{
     settings_sub_well, to_hsla, v_col,
 };
 
+use super::super::catalog::format::format_ago;
 use super::AgentSettingsView;
-use super::widgets::{format_ago_short, section_card_flush, section_card_padded};
+use super::widgets::{section_card_flush, section_card_padded};
 
 pub(super) fn render_memory(
     view: &AgentSettingsView,
@@ -179,7 +180,7 @@ pub(super) fn render_memory(
                 warns
             }));
 
-        let when = format_ago_short(trust.decided_at_ms, now_ms, lang);
+        let when = format_ago(trust.decided_at_ms, now_ms, lang);
         let path_for_act = path.clone();
         let path_for_retrust = path;
         let action_el = h_row()

@@ -60,8 +60,6 @@ fn set_chain(snapshot: &mut RoutingSnapshot, primary: (&str, &str), chain: &[(&s
         primary.clone(),
         chain.iter().copied().map(model_ref).collect(),
     );
-    snapshot.legacy_names.clear();
-    snapshot.legacy_names.insert("smart".into(), primary);
 }
 
 fn model(provider: &str, id: &str, enabled: bool) -> ProviderModel {
@@ -204,8 +202,8 @@ fn switch_off(snapshot: &mut RoutingSnapshot, id: &str, protocol: Protocol) {
 #[test]
 fn chain_planning_skips_non_recursion_and_caller_chains() {
     let mut s = snapshot();
-    let planned = plan(&s, "smart").unwrap();
-    assert_eq!(planned.requested, "smart");
+    let planned = plan(&s, "b/claude").unwrap();
+    assert_eq!(planned.requested, "b/claude");
     assert_eq!(
         shape(&planned),
         text(&[("b", "b1", "claude"), ("a", "a1,a2", "gpt")])
@@ -234,7 +232,7 @@ fn chain_planning_skips_non_recursion_and_caller_chains() {
 
     s.gateway_fallbacks
         .insert(model_ref(("a", "gpt")), vec![model_ref(("b", "deep"))]);
-    let models: Vec<_> = plan(&s, "smart")
+    let models: Vec<_> = plan(&s, "b/claude")
         .unwrap()
         .groups
         .into_iter()
@@ -287,7 +285,6 @@ fn reference_resolution_display_scope_and_unknown_errors() {
     );
     assert_eq!(resolve("p3/m"), found("p3", "m"));
     assert_eq!(resolve("p1/m"), found("p2", "m"));
-    assert_eq!(resolve("smart"), found("b", "claude"));
     for nothing in ["ghost/m", "Open Router/", "nope", ""] {
         assert_eq!(resolve(nothing), None, "{nothing}");
     }
@@ -301,11 +298,7 @@ fn reference_resolution_display_scope_and_unknown_errors() {
         ("My Proxy 中转/m/x".to_owned(), "gone/m".to_owned())
     );
     let allows = |name: &str| name == "p3/m" || name == "b/claude";
-    assert!(
-        s.allowed_by("Open Router/m", &allows)
-            && s.allowed_by("p3/m", &allows)
-            && s.allowed_by("smart", &allows)
-    );
+    assert!(s.allowed_by("Open Router/m", &allows) && s.allowed_by("p3/m", &allows));
     assert!(!s.allowed_by("Open Router/other", &allows));
 
     for name in ["off/m", "nope", "nope/x", "Smart", ""] {
@@ -314,9 +307,6 @@ fn reference_resolution_display_scope_and_unknown_errors() {
             PlanError::UnknownModel(name.trim().into())
         );
     }
-    assert!(plan(&s, "  smart ").is_ok());
-    s.legacy_names.clear();
-    assert!(matches!(plan(&s, "smart"), Err(PlanError::UnknownModel(_))));
 }
 
 #[test]
@@ -471,7 +461,7 @@ fn skip_reasons_disabled_models_scope_and_plan_errors() {
     let mut s = snapshot();
     s.keys.insert("a".into(), vec![key("a3", "a", false)]);
     set_chain(&mut s, ("a", "m"), &[("b", "n")]);
-    let p = plan(&s, "smart").unwrap();
+    let p = plan(&s, "a/m").unwrap();
     assert_eq!(
         (shape(&p), reasons(&p)),
         (
@@ -481,8 +471,8 @@ fn skip_reasons_disabled_models_scope_and_plan_errors() {
     );
     set_chain(&mut s, ("a", "m"), &[("off", "x")]);
     assert_eq!(
-        plan(&s, "smart").unwrap_err(),
-        PlanError::NoUsableTarget("smart".into())
+        plan(&s, "a/m").unwrap_err(),
+        PlanError::NoUsableTarget("a/m".into())
     );
 
     let mut s = snapshot();
@@ -490,7 +480,7 @@ fn skip_reasons_disabled_models_scope_and_plan_errors() {
         .insert("emb".into(), provider("emb", true, &[Protocol::Embeddings]));
     s.keys.insert("emb".into(), vec![key("e1", "emb", true)]);
     set_chain(&mut s, ("emb", "e"), &[("b", "n")]);
-    let p = plan(&s, "smart").unwrap();
+    let p = plan(&s, "emb/e").unwrap();
     assert_eq!(
         (shape(&p), reasons(&p)),
         (
@@ -507,7 +497,7 @@ fn skip_reasons_disabled_models_scope_and_plan_errors() {
     );
     assert!(plan(&s, "a/glm-4").is_ok() && plan(&s, "a/new-model").is_ok());
     set_chain(&mut s, ("a", "glm-4"), &[("a", "glm-5"), ("b", "n")]);
-    let p = plan(&s, "smart").unwrap();
+    let p = plan(&s, "a/glm-4").unwrap();
     assert_eq!(
         (shape(&p), reasons(&p)),
         (
@@ -516,11 +506,11 @@ fn skip_reasons_disabled_models_scope_and_plan_errors() {
         )
     );
 
-    let allows = |name: &str| name == "smart";
+    let allows = |name: &str| name == "a/glm-4" || name == "b/n";
     let scope: &dyn Fn(&str) -> bool = &allows;
     let book = HealthBook::new();
     assert!(
-        s.plan("smart", &none(), Some(scope), &book, &KeyBook::new())
+        s.plan("a/glm-4", &none(), Some(scope), &book, &KeyBook::new())
             .is_ok()
     );
     let err = s
@@ -558,7 +548,7 @@ fn circuit_open_skip_earliest_retry_and_late_unavailable() {
 
     book.record("a1", "m", Outcome::Failure, Duration::ZERO, cfg(30));
     let p = s
-        .plan("smart", &none(), None, &book, &KeyBook::new())
+        .plan("a/m", &none(), None, &book, &KeyBook::new())
         .unwrap();
     assert_eq!(shape(&p), text(&[("a", "a2", "m"), ("b", "b1", "n")]));
     assert_eq!(
@@ -575,7 +565,7 @@ fn circuit_open_skip_earliest_retry_and_late_unavailable() {
     book.record("a2", "m", Outcome::Failure, Duration::ZERO, cfg(30));
     assert_eq!(
         shape(
-            &s.plan("smart", &none(), None, &book, &KeyBook::new())
+            &s.plan("a/m", &none(), None, &book, &KeyBook::new())
                 .unwrap()
         ),
         text(&[("b", "b1", "n")])
@@ -584,7 +574,7 @@ fn circuit_open_skip_earliest_retry_and_late_unavailable() {
     book.record("b1", "n", Outcome::Failure, Duration::ZERO, cfg(9));
     book.advance(Duration::from_millis(500));
     let err = s
-        .plan("smart", &none(), None, &book, &KeyBook::new())
+        .plan("a/m", &none(), None, &book, &KeyBook::new())
         .unwrap_err();
     let PlanError::NoTarget {
         requested,
@@ -597,9 +587,9 @@ fn circuit_open_skip_earliest_retry_and_late_unavailable() {
     assert_eq!(
         (requested.as_str(), *retry_after_s, message.as_str()),
         (
-            "smart",
+            "a/m",
             9,
-            "No target available for 'smart'. The earliest retry is in 9 s."
+            "No target available for 'a/m'. The earliest retry is in 9 s."
         )
     );
     assert_eq!(
@@ -637,7 +627,7 @@ fn circuit_open_skip_earliest_retry_and_late_unavailable() {
 
     book.advance(Duration::from_secs(30));
     assert_eq!(
-        s.plan("smart", &none(), None, &book, &KeyBook::new())
+        s.plan("a/m", &none(), None, &book, &KeyBook::new())
             .unwrap()
             .groups
             .len(),
@@ -647,7 +637,7 @@ fn circuit_open_skip_earliest_retry_and_late_unavailable() {
     set_chain(&mut s, ("b", "n"), &[]);
     let fresh_book = HealthBook::new();
     let p = s
-        .plan("smart", &none(), None, &fresh_book, &KeyBook::new())
+        .plan("b/n", &none(), None, &fresh_book, &KeyBook::new())
         .unwrap();
     fresh_book.record("b1", "n", Outcome::Failure, Duration::ZERO, cfg(30));
     assert!(matches!(
@@ -723,7 +713,7 @@ fn capability_needs_and_prefilter() {
     ];
     let p = s
         .plan(
-            "smart",
+            "a/blind",
             &img_needs,
             None,
             &HealthBook::new(),
@@ -737,7 +727,7 @@ fn capability_needs_and_prefilter() {
             vec![("A/blind".to_owned(), "no vision".to_owned())]
         )
     );
-    assert_eq!(plan(&s, "smart").unwrap().groups.len(), 2);
+    assert_eq!(plan(&s, "a/blind").unwrap().groups.len(), 2);
 
     let book = HealthBook::new();
     book.record(
@@ -751,14 +741,14 @@ fn capability_needs_and_prefilter() {
         },
     );
     assert!(matches!(
-        s.plan("smart", &img_needs, None, &book, &KeyBook::new()),
+        s.plan("a/blind", &img_needs, None, &book, &KeyBook::new()),
         Err(PlanError::NoTarget { .. })
     ));
 
     s.models[1] = without(Capability::Vision, model("b", "sees", true));
     let err = s
         .plan(
-            "smart",
+            "a/blind",
             &img_needs,
             None,
             &HealthBook::new(),
@@ -783,7 +773,7 @@ fn capability_needs_and_prefilter() {
     ];
     let p_tools = s
         .plan(
-            "smart",
+            "a/blind",
             &RequestNeeds {
                 tools: true,
                 ..none()
@@ -799,7 +789,7 @@ fn capability_needs_and_prefilter() {
     );
     let p_doc = s
         .plan(
-            "smart",
+            "a/blind",
             &RequestNeeds {
                 document: true,
                 ..none()
@@ -820,7 +810,7 @@ fn capability_needs_and_prefilter() {
     s.models[1] = model("b", "sees", true);
     assert_eq!(
         s.plan(
-            "smart",
+            "a/blind",
             &img_needs,
             None,
             &HealthBook::new(),
@@ -949,7 +939,7 @@ fn protocol_choice_endpoint_switches_and_listed_models() {
         s.target_for("a", None, "m", Some(Protocol::OpenaiChat)),
         Err(AppError::NotFound { .. })
     ));
-    let planned = plan(&s, "smart").unwrap();
+    let planned = plan(&s, "b/claude").unwrap();
     assert_eq!(shape(&planned), text(&[("b", "b1", "claude")]));
     assert_eq!(
         reasons(&planned),
@@ -961,8 +951,8 @@ fn protocol_choice_endpoint_switches_and_listed_models() {
     );
     switch_off(&mut s, "b", Protocol::AnthropicMessages);
     assert_eq!(
-        plan(&s, "smart").unwrap_err(),
-        PlanError::UnknownModel("smart".into())
+        plan(&s, "b/claude").unwrap_err(),
+        PlanError::UnknownModel("b/claude".into())
     );
     assert!(matches!(
         plan(&s, "b/claude"),
@@ -1129,7 +1119,7 @@ fn target_for_pinned_plans_headers_and_debug_redaction() {
             .contains("x-org")
     );
     set_chain(&mut s, ("a", "m"), &[("b", "n")]);
-    let planned = plan(&s, "smart").unwrap();
+    let planned = plan(&s, "a/m").unwrap();
     assert_eq!(shape(&planned), text(&[("b", "b1", "n")]));
     assert_eq!(
         reasons(&planned),
@@ -1280,7 +1270,7 @@ fn a_disabled_primary_falls_through_to_its_chain() {
     // The gateway rule and an in-app caller's chain both reach the fallback.
     let mut s = snapshot();
     s.models.push(model("b", "claude", false));
-    let p = plan(&s, "smart").unwrap();
+    let p = plan(&s, "b/claude").unwrap();
     assert_eq!(shape(&p), text(&[("a", "a1,a2", "gpt")]));
     assert_eq!(
         reasons(&p)[0],
@@ -1297,8 +1287,8 @@ fn a_disabled_primary_falls_through_to_its_chain() {
     // Nothing usable: still an unknown model, as before.
     s.models.push(model("a", "gpt", false));
     assert_eq!(
-        plan(&s, "smart").unwrap_err(),
-        PlanError::UnknownModel("smart".into())
+        plan(&s, "b/claude").unwrap_err(),
+        PlanError::UnknownModel("b/claude".into())
     );
 }
 
@@ -1310,7 +1300,7 @@ fn round_robin_moves_once_per_request_when_the_chain_repeats_a_provider() {
     let kb = KeyBook::new();
     let firsts: Vec<String> = (0..3)
         .map(|_| {
-            let p = plan_with(&s, "smart", &kb);
+            let p = plan_with(&s, "a/m", &kb);
             assert_eq!(p.groups[0].targets[0].key_id, p.groups[1].targets[0].key_id);
             p.groups[0].targets[0].key_id.clone()
         })

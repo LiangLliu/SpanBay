@@ -20,10 +20,9 @@ pub use layout::{
     hit_test_lane, layout_process_graph, snap_drag_position,
 };
 pub use model::{
-    CrossAlignment, DataFlowVisibility, InteractionCapabilities, LayoutDirection, LayoutPolicy,
-    PositionedLaneBand, PositionedPort, PositionedProcessNode, PositionedStageTrack,
-    ProcessEdgeKind, ProcessEdgeLayer, ProcessEdgeSpec, ProcessEdgeTone, ProcessGraphGeometry,
-    ProcessGraphInput, ProcessLaneSpec, ProcessNodeArchetype, ProcessNodeSpec, ProcessNodeStatus,
-    ProcessPortDirection, ProcessPortSpec, ProcessTimingPhase, ProcessTimingSpan,
+    CrossAlignment, DataFlowVisibility, LayoutDirection, LayoutPolicy, PositionedLaneBand,
+    PositionedPort, PositionedProcessNode, PositionedStageTrack, ProcessEdgeKind, ProcessEdgeLayer,
+    ProcessEdgeSpec, ProcessEdgeTone, ProcessGraphGeometry, ProcessGraphInput, ProcessLaneSpec,
+    ProcessNodeSpec, ProcessNodeStatus, ProcessPortDirection, ProcessPortSpec, ProcessTimingPhase,
     RoutedProcessEdge,
 };

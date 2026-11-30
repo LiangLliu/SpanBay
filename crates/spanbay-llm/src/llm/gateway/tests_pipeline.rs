@@ -117,10 +117,9 @@ async fn passthrough_is_byte_exact_and_re_encoded_answers_carry_requested_name()
         let fake = upstream(protocol, "pong").await;
         let prov = format!("p{idx}");
         let key = format!("k{idx}");
-        let alias = format!("the-alias-{idx}");
+        let model_ref = format!("{prov}/real-model");
         h.add_provider(&prov, fake.port, &[protocol], &[&key], &["real-model"]);
-        h.add_alias(&alias, &[(&prov, None, "real-model")]);
-        fakes.push((protocol, alias, fake));
+        fakes.push((protocol, model_ref, fake));
     }
 
     for (protocol, alias, fake) in &fakes {
@@ -195,7 +194,7 @@ async fn failover_retry_after_and_open_circuit_503() {
 
     let r = tokio::time::timeout(
         Duration::from_secs(10),
-        send(&h, CHAT, "fo", &request_of(CHAT, "fo", false), false),
+        send(&h, CHAT, "a/ma", &request_of(CHAT, "a/ma", false), false),
     )
     .await
     .unwrap();
@@ -223,9 +222,8 @@ async fn failover_retry_after_and_open_circuit_503() {
     })
     .await;
     h.add_provider("s", short.port, &[CHAT], &["ks"], &["ms"]);
-    h.add_alias("solo", &[("s", None, "ms")]);
     let started = Instant::now();
-    let r = send(&h, CHAT, "solo", &request_of(CHAT, "solo", false), false).await;
+    let r = send(&h, CHAT, "s/ms", &request_of(CHAT, "s/ms", false), false).await;
     assert!(started.elapsed() >= Duration::from_millis(350));
     assert_eq!(text_of(&r, CHAT), "after wait");
     assert!(h.logs(2).await[1].timing.as_ref().unwrap().queue_ms >= 350);
@@ -238,32 +236,18 @@ async fn failover_retry_after_and_open_circuit_503() {
         g.circuit_open_s = 3600;
     });
     h2.add_provider("a", down.port, &[CHAT], &["ka"], &["ma"]);
-    h2.add_alias("claude-code", &[("a", None, "ma")]);
     assert_eq!(
-        send(
-            &h2,
-            CHAT,
-            "claude-code",
-            &request_of(CHAT, "claude-code", false),
-            false
-        )
-        .await
-        .status,
+        send(&h2, CHAT, "a/ma", &request_of(CHAT, "a/ma", false), false)
+            .await
+            .status,
         500
     );
-    let r = send(
-        &h2,
-        CHAT,
-        "claude-code",
-        &request_of(CHAT, "claude-code", false),
-        false,
-    )
-    .await;
+    let r = send(&h2, CHAT, "a/ma", &request_of(CHAT, "a/ma", false), false).await;
     assert_eq!(r.status, 503);
     let secs: u64 = r.headers["retry-after"].parse().unwrap();
     assert_eq!(
         r.json()["error"]["message"],
-        format!("No target available for 'claude-code'. The earliest retry is in {secs} s.")
+        format!("No target available for 'a/ma'. The earliest retry is in {secs} s.")
     );
     assert_eq!(r.json()["error"]["type"], "overloaded_error");
     assert_eq!(down.count(), 1);
@@ -291,20 +275,19 @@ async fn capability_skip_refused_features_and_visible_drops() {
     store::set_model_capabilities_override(&h.db, "b", "mb", &capabilities).unwrap();
     h.llm.touch();
 
-    let img = json!({"model": "fo", "messages": [{"role": "user", "content": [
+    let img = json!({"model": "a/ma", "messages": [{"role": "user", "content": [
         {"type": "text", "text": "what is this"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
     ]}]});
-    let r = send(&h, CHAT, "fo", &img, false).await;
+    let r = send(&h, CHAT, "a/ma", &img, false).await;
     assert_eq!(text_of(&r, CHAT), "from b");
     assert_eq!(a.count(), 0);
     assert_eq!(h.logs(1).await[0].attempts[0]["error"], "no vision");
-    h.add_alias("al", &[("a", None, "ma")]);
 
     // Refused feature -> 400 in client's dialect.
-    let mut refused = request_of(MSG, "al", false);
+    let mut refused = request_of(MSG, "a/ma", false);
     refused["context_management"] = json!({"edits": []});
-    let r = send(&h, MSG, "al", &refused, false).await;
+    let r = send(&h, MSG, "a/ma", &refused, false).await;
     assert_eq!(r.status, 400);
     assert_eq!(
         r.json()["error"]["message"],
@@ -319,10 +302,10 @@ async fn capability_skip_refused_features_and_visible_drops() {
 
     // Visible drops header and capture translation notes.
     let drop_body = json!({
-        "model": "al", "max_tokens": 5, "top_k": 4,
+        "model": "a/ma", "max_tokens": 5, "top_k": 4,
         "messages": [{"role": "user", "content": [{"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}]}]
     });
-    let r = send(&h, MSG, "al", &drop_body, false).await;
+    let r = send(&h, MSG, "a/ma", &drop_body, false).await;
     assert_eq!(r.status, 200);
     assert_eq!(r.headers["x-spanbay-dropped"], "top_k,cache_control");
     let seen = &a.requests()[0].body;
@@ -360,8 +343,7 @@ async fn passthrough_forwards_the_clients_anthropic_version() {
     h.edit_provider("a", |p| {
         p.quirks.anthropic_version = Some("2023-06-01".into())
     });
-    h.add_alias("cc", &[("a", None, "claude")]);
-    let mut body = request_of(MSG, "cc", false);
+    let mut body = request_of(MSG, "a/claude", false);
     body["temperature"] = json!(1);
     let bearer = format!("Bearer {TOKEN}");
     let r = h
@@ -377,7 +359,7 @@ async fn passthrough_forwards_the_clients_anthropic_version() {
         .await;
     assert_eq!(r.status, 200);
     // Without the client's header the provider's pinned value is sent.
-    send(&h, MSG, "cc", &body, false).await;
+    send(&h, MSG, "a/claude", &body, false).await;
     assert_eq!(
         up.requests()[1].header("anthropic-version"),
         Some("2023-06-01")
@@ -390,8 +372,7 @@ async fn text_mentioning_the_signature_tag_still_passes_byte_exact() {
     let up = upstream(MSG, "pong").await;
     let h = Harness::start(|_| {});
     h.add_provider("a", up.port, &[MSG], &["ka"], &["real"]);
-    h.add_alias("al", &[("a", None, "real")]);
-    let sent = r#"{"max_tokens":5,"x_custom":1,"model":"al","messages":[{"role":"user","content":"is pdk1.gemini.x a key?"}]}"#;
+    let sent = r#"{"max_tokens":5,"x_custom":1,"model":"a/real","messages":[{"role":"user","content":"is pdk1.gemini.x a key?"}]}"#;
     let bearer = format!("Bearer {TOKEN}");
     let r = h
         .send_raw(
@@ -405,7 +386,7 @@ async fn text_mentioning_the_signature_tag_still_passes_byte_exact() {
     let seen = up.requests().pop().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&seen.raw),
-        sent.replace("\"al\"", "\"real\"")
+        sent.replace("\"a/real\"", "\"real\"")
     );
     let tagged = super::handlers::carries_signature_tag;
     assert!(tagged(br#"{"signature":"pdk1.gemini.abc"}"#));
@@ -425,8 +406,7 @@ async fn an_upstream_client_error_reaches_a_cross_protocol_client_in_its_own_dia
     .await;
     let h = Harness::start(|_| {});
     h.add_provider("a", up.port, &[CHAT], &["ka"], &["gpt"]);
-    h.add_alias("cc", &[("a", None, "gpt")]);
-    let r = send(&h, MSG, "cc", &request_of(MSG, "cc", false), false).await;
+    let r = send(&h, MSG, "a/gpt", &request_of(MSG, "a/gpt", false), false).await;
     assert_eq!(r.status, 400);
     let body = r.json();
     assert_eq!(body["type"], "error");
@@ -465,8 +445,7 @@ async fn a_same_protocol_stream_with_an_unknown_output_item_passes_whole() {
     let up = Fake::start(move |_, _| Reply::Sse(steps.clone())).await;
     let h = Harness::start(|_| {});
     h.add_provider("a", up.port, &[RESP], &["ka"], &["ma"]);
-    h.add_alias("al", &[("a", None, "ma")]);
-    let r = send(&h, RESP, "al", &request_of(RESP, "al", true), true).await;
+    let r = send(&h, RESP, "a/ma", &request_of(RESP, "a/ma", true), true).await;
     assert_eq!(r.status, 200);
     assert_eq!(String::from_utf8_lossy(&r.body), expected);
     assert_eq!(h.logs(1).await[0].outcome, "success");

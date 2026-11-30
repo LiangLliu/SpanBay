@@ -14,15 +14,13 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
-use crate::workspace::hierarchy::WorkspaceTree;
 use crate::workspace::{
     Collection, CollectionId, Folder, FolderId, Request, RequestId, StorageError, WorkspaceId,
-    WorkspaceStore, dynamic_variable_names,
+    WorkspaceStore,
 };
 
 use super::undo_store::{UndoHeld, UndoStore, UndoToken};
-use super::{AppState, CollectionDto, command_error, ensure_workspace_exists};
-
+use super::{AppState, command_error, ensure_workspace_exists};
 /// What a delete removed, and what a restore brought back or failed to bring back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,79 +97,8 @@ impl UndoHeld for DeletedSubtree {
 /// Deleted requests, folders and collections restorable for up to 60 s.
 pub(crate) type DeleteUndoStore = UndoStore<DeletedSubtree>;
 
-/// The names of the `{{$name}}` variables the resolver generates.
-#[must_use]
-pub fn list_dynamic_variable_names_impl() -> Vec<String> {
-    dynamic_variable_names()
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect()
-}
-
 fn not_found(kind: &str, id: &str, workspace_id: &str) -> AppError {
     AppError::not_found(format!("{kind} {id} not found in workspace {workspace_id}"))
-}
-
-/// Every collection, folder and request of a workspace as summaries, in one call (no bodies, URL
-/// cut at 256 characters). An unknown workspace is `NotFound`.
-pub fn workspace_tree_impl(
-    state: &AppState,
-    workspace_id: String,
-) -> Result<WorkspaceTree, AppError> {
-    let store = state.store();
-    ensure_workspace_exists(&store, &workspace_id)?;
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    store.workspace_tree(&workspace).map_err(command_error)
-}
-
-/// One saved request; an unknown id, or one owned by another workspace, is `NotFound`.
-pub fn request_get_impl(
-    state: &AppState,
-    workspace_id: String,
-    id: String,
-) -> Result<Request, AppError> {
-    let request_id = RequestId::new(&id).map_err(command_error)?;
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    state
-        .store()
-        .get_request(&workspace, &request_id)
-        .map_err(command_error)?
-        .map(super::workspace_service::with_request_revision)
-        .ok_or_else(|| not_found("request", &id, &workspace_id))
-}
-
-/// One collection with its secret variable values redacted; an unknown id, or one owned by
-/// another workspace, is `NotFound`.
-pub fn collection_get_impl(
-    state: &AppState,
-    workspace_id: String,
-    id: String,
-) -> Result<CollectionDto, AppError> {
-    let collection_id = CollectionId::new(&id).map_err(command_error)?;
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    state
-        .store()
-        .get_collection(&workspace, &collection_id)
-        .map_err(command_error)?
-        .map(|collection| CollectionDto::from(&collection))
-        .ok_or_else(|| not_found("collection", &id, &workspace_id))
-}
-
-/// One folder with its revision; an unknown id, or one owned by another workspace, is
-/// `NotFound`.
-pub fn folder_get_impl(
-    state: &AppState,
-    workspace_id: String,
-    id: String,
-) -> Result<Folder, AppError> {
-    let folder_id = FolderId::new(&id).map_err(command_error)?;
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    state
-        .store()
-        .get_folder(&workspace, &folder_id)
-        .map_err(command_error)?
-        .map(super::workspace_service::with_folder_revision)
-        .ok_or_else(|| not_found("folder", &id, &workspace_id))
 }
 
 /// `seeds` followed by every folder of `all` below them, parents before children.
@@ -440,17 +367,6 @@ pub fn delete_discarding(
     let token = delete_at(state, workspace_id, kind, id, Instant::now())?;
     state.delete_undo.discard(&token.0);
     Ok(())
-}
-
-/// The Undo toast of `token` was dismissed: the held delete stays restorable for 1 s more (never
-/// past 60 s after the delete) and is then dropped with its secret values. Returns `false` for an
-/// unknown or expired token.
-pub fn commit_delete_undo_impl(state: &AppState, token: UndoToken) -> bool {
-    let committed = state.delete_undo.commit_at(Instant::now(), &token.0);
-    if committed {
-        state.delete_undo.arm_timer();
-    }
-    committed
 }
 
 /// Brings back what a delete command's token names. An expired, unknown or foreign-workspace

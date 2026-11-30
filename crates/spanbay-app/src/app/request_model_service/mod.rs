@@ -44,12 +44,9 @@
 mod draft;
 mod effective_auth;
 mod url_sync;
-pub(crate) use url_sync::URI_COMPONENT;
+pub(crate) use url_sync::{encode_component, map_outside_tokens};
 
-pub use draft::{
-    RequestDraftOverrides, RequestTemplate, draft_normalize, request_draft_from_history,
-    request_draft_from_history_resolved, request_new_draft,
-};
+pub use draft::draft_normalize;
 pub use effective_auth::{
     AuthPreview, AuthPreviewLocation, AuthSource, EffectiveAuth, EffectiveAuthInput,
     request_effective_auth,

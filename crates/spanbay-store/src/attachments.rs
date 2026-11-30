@@ -7,8 +7,7 @@
 //! Limits are the caller's [`AttachmentLimits`] plus a fixed header rule: an image whose longest
 //! edge is over [`MAX_IMAGE_EDGE_PX`], or whose header cannot be read, is refused, and so is
 //! anything that is not an image, a PDF or text. Core never resizes or thumbnails (no image
-//! crate): the webview downscales to `ai.agent.image_max_edge_px` and makes the 96 px thumbnail
-//! before storing.
+//! crate) and validates stored dimensions against [`MAX_IMAGE_EDGE_PX`].
 //!
 //! The store also keeps plain blobs for the file-change journal ([`AttachmentStore::put_blob`]):
 //! content-addressed like attachments but with no row; the caller keeps them alive through

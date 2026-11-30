@@ -8,10 +8,8 @@
 //! touch files, and PDF extraction, in `blocking`). The workspace store lock is never held across
 //! file IO and the secret store is never used.
 //!
-//! Core makes no thumbnails and resizes nothing: the webview downscales images to
-//! `ai.agent.image_max_edge_px` and stores a 96 px thumbnail with the attachment
-//! ([`agent_attachment_put_bytes_impl`], [`agent_attachment_set_thumb_impl`]); core only validates
-//! them (sizes, header dimensions in the store, the thumbnail's `data:` URL).
+//! Core makes no thumbnails and resizes nothing: it validates image sizes, header dimensions in
+//! the store, and any thumbnail `data:` URL.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -204,9 +202,8 @@ pub fn agent_attachment_put_path_impl(
 }
 
 /// Stores bytes the webview holds (a downscaled image, pasted text) received as a raw IPC body.
-/// `thumb_data_url` is the webview's 96 px thumbnail; see [`agent_attachment_set_thumb_impl`] for
-/// its form. Putting the same content twice returns the first row (a thumbnail it lacked is
-/// added).
+/// `thumb_data_url` is the webview's 96 px thumbnail. Putting the same content twice returns the
+/// first row (a thumbnail it lacked is added).
 ///
 /// # Errors
 /// As [`agent_attachment_put_path_impl`], plus [`AppError::Validation`] for an image over 2,250 px
@@ -236,28 +233,6 @@ pub fn agent_attachment_get_impl(state: &AppState, id: &str) -> Result<AgentAtta
         .get_attachment(id)
         .map_err(command_error)?
         .ok_or_else(|| AppError::not_found(format!("attachment {id} not found")))
-}
-
-/// Stores the thumbnail the webview made lazily for an attachment put by path; a later call
-/// replaces it. Returns the updated row.
-///
-/// # Errors
-/// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for a non-image attachment
-/// or a thumbnail that is not a `data:image/(png|jpeg|webp);base64,` URL of at most 64 KiB.
-pub fn agent_attachment_set_thumb_impl(
-    state: &AppState,
-    id: &str,
-    thumb_data_url: &str,
-) -> Result<AgentAttachment, AppError> {
-    validate_thumb(thumb_data_url)?;
-    if agent_attachment_get_impl(state, id)?.kind != AttachmentKind::Image {
-        return Err(AppError::validation("only an image has a thumbnail"));
-    }
-    state
-        .store()
-        .set_attachment_thumb(id, thumb_data_url)
-        .map_err(command_error)?;
-    agent_attachment_get_impl(state, id)
 }
 
 /// The raw content of an attachment, for the raw IPC response (image previews, downloads).
@@ -330,8 +305,12 @@ pub fn agent_attachment_gc_impl(state: &AppState) -> Result<usize, AppError> {
 /// (`agent_attachments.extracted_of`) and returned again afterwards. `None` for an unknown id, a
 /// non-PDF, a lost blob or a PDF without a text layer (scanned, encrypted). CPU-bound for a big
 /// PDF: call it in `blocking`.
+#[cfg(test)]
 #[must_use]
-pub fn ensure_extracted_text(state: &AppState, attachment_id: &str) -> Option<AgentAttachment> {
+pub(super) fn ensure_extracted_text(
+    state: &AppState,
+    attachment_id: &str,
+) -> Option<AgentAttachment> {
     let store = store_for(state).ok()?;
     let source = state.store().get_attachment(attachment_id).ok().flatten()?;
     extracted_text_for(state, &store, &source)

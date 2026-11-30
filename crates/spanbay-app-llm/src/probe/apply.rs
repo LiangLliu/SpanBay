@@ -24,9 +24,7 @@ use crate::llm::probe::apply::{
 };
 use crate::llm::probe::capability::derive_capability;
 use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::store::{
-    self, EnabledChange, ListedModel, ProbeApplyRecord, ProbeResult, Provider, UndoReport,
-};
+use crate::llm::store::{self, EnabledChange, ListedModel, ProbeResult, Provider, UndoReport};
 use crate::with_connection;
 use crate::workspace::variables::uuid_v4;
 
@@ -366,20 +364,6 @@ pub fn llm_probe_apply_undo_impl(state: &AppState, apply_id: &str) -> Result<Und
     })?;
     changed(state, &provider_id);
     Ok(report)
-}
-
-/// The apply "Undo last apply" offers: the newest apply of probe results of `provider_id` (any
-/// provider when `None`; never a bulk switch) while it is younger than 24 hours.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_probe_apply_latest_impl(
-    state: &AppState,
-    provider_id: Option<&str>,
-) -> Result<Option<ProbeApplyRecord>, AppError> {
-    with_connection(state, |connection| {
-        store::latest_undoable_apply(connection, current_time_ms(), provider_id)
-    })
 }
 
 /// A model's enabled state changed: routing rebuilds and the Models tab reloads.

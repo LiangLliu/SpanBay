@@ -8,12 +8,11 @@
 //!
 //! Entry point: [`sniff_provider`]. The phases run on a scan state (`scan.rs`) through a budgeted,
 //! redacting executor (`exec.rs`); `report.rs` assembles the result. [`AuthMemory`],
-//! [`SniffReportCache`], [`SniffDiff`] and [`duplicate_key`] serve the use-case layer.
+//! [`SniffReportCache`] and [`duplicate_key`] serve the use-case layer.
 
 mod auth;
 mod balance_hook;
 mod cache;
-mod diff;
 mod engine;
 mod exec;
 mod identify;
@@ -38,7 +37,6 @@ mod test_support;
 
 pub use auth::AuthMemory;
 pub use cache::SniffReportCache;
-pub use diff::{AdapterChange, IdentityChange, SniffDiff, StoredProviderView};
 pub use engine::sniff_provider;
 pub use models::{ListCursor, ListPage, MAX_PAGES, ModelKind, parse_list_page};
 pub use share::{CURL_KEY_VARIABLE, duplicate_key};

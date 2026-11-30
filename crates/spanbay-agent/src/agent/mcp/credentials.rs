@@ -64,6 +64,7 @@ impl SecretStore for McpSecrets<'_> {
 
 /// `config` with every `{{secret:KEY}}` placeholder replaced by its stored `mcp.*` secret.
 /// Calls [`resolve_transport_with_globals`] without global variable expansion.
+#[cfg(any(test, feature = "test-support"))]
 pub fn resolve_transport(
     store: &dyn SecretStore,
     config: &McpTransportConfig,

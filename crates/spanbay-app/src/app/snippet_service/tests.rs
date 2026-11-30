@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::{
     PROVIDER_KEY_VARIABLE, SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet,
-    request_code_snippet_impl, snippet_languages,
+    request_code_snippet_impl,
 };
 use crate::app::AppState;
 use crate::error::AppError;
@@ -57,13 +57,10 @@ fn shared_fixture_pins_every_case_in_every_language() {
 }
 
 #[test]
-fn language_catalog_matches_the_serde_ids() {
-    let catalog = snippet_languages();
-    assert_eq!(catalog.len(), SnippetLanguage::ALL.len());
-    for (entry, language) in catalog.iter().zip(SnippetLanguage::ALL) {
+fn language_serde_ids_round_trip() {
+    for language in SnippetLanguage::ALL {
         let wire = serde_json::to_string(&language).expect("serializes");
-        assert_eq!(wire, format!("\"{}\"", entry.id));
-        assert_eq!(entry.label, language.label());
+        assert_eq!(wire, format!("\"{}\"", language.id()));
         let parsed: SnippetLanguage = serde_json::from_str(&wire).expect("parses back");
         assert_eq!(parsed, language);
     }

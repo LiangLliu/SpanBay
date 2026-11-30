@@ -264,12 +264,6 @@ impl RunsView {
         cx.notify();
     }
 
-    pub fn open_usage_run(&mut self, run_id: String, cx: &mut Context<Self>) {
-        self.pending_handoff
-            .set(Some(RunsHandoff::OpenUsageRun(run_id)));
-        cx.notify();
-    }
-
     #[must_use]
     pub fn active_process_count(&self) -> usize {
         self.processes

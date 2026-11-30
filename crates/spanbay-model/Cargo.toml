@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [features]
+test-support = []
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
 spanbay-response = { path = "../spanbay-response" }

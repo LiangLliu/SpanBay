@@ -30,7 +30,7 @@ use url::form_urlencoded;
 
 use crate::app::AppState;
 use crate::app::execution_service::{ExecutionContext, execution_context};
-use crate::app::request_model_service::URI_COMPONENT;
+use crate::app::request_model_service::{encode_component, map_outside_tokens};
 use crate::error::AppError;
 use crate::executor::{substitute_path_variables, with_default_scheme};
 use crate::llm::ai_run::missing_endpoint;
@@ -130,27 +130,6 @@ impl SnippetLanguage {
             Self::Php => "PHP cURL",
         }
     }
-}
-
-/// One entry of the snippet language menu.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SnippetLanguageInfo {
-    /// Value to pass back as the `language` of [`request_code_snippet`].
-    pub id: String,
-    /// Menu label.
-    pub label: String,
-}
-
-/// The snippet language menu, in display order.
-#[must_use]
-pub fn snippet_languages() -> Vec<SnippetLanguageInfo> {
-    SnippetLanguage::ALL
-        .iter()
-        .map(|language| SnippetLanguageInfo {
-            id: language.id().to_owned(),
-            label: language.label().to_owned(),
-        })
-        .collect()
 }
 
 /// Renders `request` as `language` client code.
@@ -376,18 +355,6 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
         .map(|(_, value)| value.as_str())
 }
 
-fn method_name(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Head => "HEAD",
-        HttpMethod::Options => "OPTIONS",
-    }
-}
-
 fn prepare(request: &Request) -> Prepared {
     let mut headers: Vec<(String, String)> = request
         .headers
@@ -483,7 +450,7 @@ fn prepare(request: &Request) -> Prepared {
 
     let (curl_flags, curl_options) = curl_transport(&request.network_options);
     Prepared {
-        method: method_name(request.method).to_owned(),
+        method: request.method.as_str().to_owned(),
         url: request_url(request, api_key_query),
         headers,
         body,
@@ -610,30 +577,6 @@ fn graphql_payload(
     format!("{{\n{}\n}}", fields.join(",\n"))
 }
 
-/// Applies `f` to every stretch of `value` outside `{{...}}` tokens; tokens stay verbatim.
-fn map_outside_tokens(value: &str, f: impl Fn(&str) -> String) -> String {
-    let mut output = String::with_capacity(value.len());
-    let mut rest = value;
-    while let Some(start) = rest.find("{{") {
-        let Some(length) = rest[start + 2..].find("}}") else {
-            break;
-        };
-        let end = start + 2 + length + 2;
-        output.push_str(&f(&rest[..start]));
-        output.push_str(&rest[start..end]);
-        rest = &rest[end..];
-    }
-    output.push_str(&f(rest));
-    output
-}
-
-/// `encodeURIComponent` that leaves `{{variables}}` readable.
-fn encode_component(value: &str) -> String {
-    map_outside_tokens(value, |literal| {
-        percent_encoding::utf8_percent_encode(literal, URI_COMPONENT).to_string()
-    })
-}
-
 /// The URL as sent: path variables, default scheme, query params as overrides, API-key query.
 fn request_url(request: &Request, api_key_query: Option<(String, String)>) -> String {
     let encode_values = request.network_options.encode_url_automatically;
@@ -645,7 +588,9 @@ fn request_url(request: &Request, api_key_query: Option<(String, String)>) -> St
         .filter(|variable| !variable.value.is_empty())
         .map(|variable| {
             let value = if encode_values {
-                map_outside_tokens(&variable.value, encode_path_segment)
+                map_outside_tokens(&variable.value, |plain, out| {
+                    out.push_str(&encode_path_segment(plain));
+                })
             } else {
                 variable.value.clone()
             };

@@ -456,18 +456,7 @@ pub(super) fn class_of(protocol: Protocol, field: &str) -> Class {
         .map_or(Class::Unlisted, |row| row.class)
 }
 
-/// The name of a protocol in messages for people.
-#[must_use]
-pub(super) fn label(protocol: Protocol) -> &'static str {
-    match protocol {
-        Protocol::OpenaiChat => "Chat Completions",
-        Protocol::OpenaiResponses => "Responses",
-        Protocol::AnthropicMessages => "Messages",
-        Protocol::Gemini => "Gemini",
-        Protocol::Embeddings => "Embeddings",
-        Protocol::DecisionSystemone | Protocol::DecisionOpenai => "Decision",
-    }
-}
+use crate::llm::ai_run::protocol_label as label;
 
 /// The 400 text of a refused field.
 #[must_use]

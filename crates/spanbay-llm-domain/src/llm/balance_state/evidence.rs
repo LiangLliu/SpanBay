@@ -19,6 +19,7 @@ pub enum Evidence {
 
 impl Evidence {
     /// Whether the provenance tooltip says "From a community-documented endpoint. May change."
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub const fn is_community_documented(self) -> bool {
         matches!(self, Self::ThirdPartySource | Self::Inferred)

@@ -2,7 +2,7 @@
 //! background processes, read hashes, the attention hub and the skill folder.
 //!
 //! Single responsibility: own the shared pieces and the few operations that span them (the
-//! attention snapshot, the sandbox tier, the approval gate of one run). The pieces themselves
+//! attention snapshot, the approval gate of one run). The pieces themselves
 //! live in `registry`, `approvals`, `attention` and `tools`; the use-cases in `app::agent_service`.
 
 use std::collections::{HashMap, HashSet};
@@ -155,7 +155,6 @@ impl AgentRuntime {
             run.cancel.cancel();
         }
         self.read_hashes.forget_session(session_id);
-        self.approvals.acknowledge_sandbox(session_id, false);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let (processes, id) = (self.processes.clone(), session_id.to_owned());
             runtime.spawn(async move { processes.kill_session(&id).await });

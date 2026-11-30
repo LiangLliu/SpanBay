@@ -20,7 +20,7 @@ use crate::storage::{StorageError, WorkspaceStore, secrets};
 /// Keyed with a per-process random key, so the value says nothing about secret values to the
 /// webview; it only has to be equal for equal rows within one run. Covers every field a save
 /// writes: id, key, value, flags and note, in order.
-fn revision_of(head: impl Hash, variables: &[EnvironmentVariable]) -> String {
+pub(super) fn revision_of(head: impl Hash, variables: &[EnvironmentVariable]) -> String {
     static KEY: OnceLock<RandomState> = OnceLock::new();
     let mut hasher = KEY.get_or_init(RandomState::new).build_hasher();
     head.hash(&mut hasher);
@@ -117,7 +117,7 @@ fn global_secret_ref(workspace_id: &str, key: &str) -> String {
 
 /// What goes into the `value` column of `variable`: a non-empty secret value is moved into the
 /// secret store under `secret_ref` and the column stays blank; anything else is stored as is.
-fn column_value<'a>(
+pub(super) fn column_value<'a>(
     connection: &Connection,
     secret_ref: &str,
     variable: &'a EnvironmentVariable,
@@ -519,7 +519,7 @@ fn environment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironmen
     })
 }
 
-fn variable_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironmentVariable> {
+pub(super) fn variable_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironmentVariable> {
     Ok(StoredEnvironmentVariable {
         key: row.get(0)?,
         value: row.get(1)?,
@@ -531,7 +531,7 @@ fn variable_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironmentVa
     })
 }
 
-struct StoredEnvironmentVariable {
+pub(super) struct StoredEnvironmentVariable {
     key: String,
     value: Option<String>,
     local_value: Option<String>,
@@ -542,7 +542,10 @@ struct StoredEnvironmentVariable {
 }
 
 impl StoredEnvironmentVariable {
-    fn into_domain(self, environment_id: &str) -> Result<EnvironmentVariable, StorageError> {
+    pub(super) fn into_domain(
+        self,
+        environment_id: &str,
+    ) -> Result<EnvironmentVariable, StorageError> {
         let value = self
             .value
             .ok_or_else(|| StorageError::InvalidStoredVariable {

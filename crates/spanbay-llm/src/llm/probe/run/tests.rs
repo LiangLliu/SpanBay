@@ -399,7 +399,7 @@ async fn throttle_window_settings_clamping_interrupted_summary_and_missing_row_v
     let plan = plan_run(std::slice::from_ref(&item), &standard());
     let summary = mark_interrupted(&plan, &[]);
     assert!(summary.cancelled && summary.interrupted);
-    assert_eq!(summary.note(), Some(interrupted_note()));
+    assert_eq!(summary.note(), Some(INTERRUPTED_NOTE));
     assert_eq!(RunSummary::default().note(), None);
 
     let fake = spawn_fake(openai_fake).await;

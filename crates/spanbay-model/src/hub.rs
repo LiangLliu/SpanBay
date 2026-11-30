@@ -530,6 +530,21 @@ pub enum HubFinish {
     Other(String),
 }
 
+impl HubFinish {
+    /// Wire-style snake_case word for the finish reason.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Stop => "stop",
+            Self::Length => "length",
+            Self::Pause => "pause",
+            Self::ToolCalls => "tool_calls",
+            Self::ContentFilter => "content_filter",
+            Self::Other(other) => other.as_str(),
+        }
+    }
+}
+
 /// Token accounting. `None` means the provider did not report the figure.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HubUsage {

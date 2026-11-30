@@ -67,19 +67,6 @@ pub(super) fn method_of(name: &str) -> Result<HttpMethod, AppError> {
     })
 }
 
-/// Upper-case name of `method`.
-pub(super) fn method_name(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Head => "HEAD",
-        HttpMethod::Options => "OPTIONS",
-    }
-}
-
 /// The rows as enabled key/value pairs.
 pub(super) fn pairs(rows: &[Pair]) -> Vec<KeyValue> {
     rows.iter()
@@ -178,7 +165,7 @@ pub(super) fn draft_request(workspace_id: &str, draft: &Draft) -> Result<Request
     let mut request = Request::new(
         format!("req_agent_{}", uuid_v4()),
         workspace_id,
-        format!("{} {shown}", method_name(method)),
+        format!("{} {shown}", method.as_str()),
         draft.url.trim(),
     )
     .map_err(command_error)?;

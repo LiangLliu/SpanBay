@@ -326,17 +326,6 @@ pub fn raw_lang_label(lang: Option<RawLanguage>) -> &'static str {
 }
 
 #[must_use]
-pub fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", (bytes as f64) / 1024.0)
-    } else {
-        format!("{:.2} MB", (bytes as f64) / (1024.0 * 1024.0))
-    }
-}
-
-#[must_use]
 pub fn format_cost_short(cost: &Cost) -> String {
     let amount = (cost.micro as f64) / 1_000_000.0;
     let sym = match cost.currency.as_str() {

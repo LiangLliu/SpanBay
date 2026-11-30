@@ -469,7 +469,7 @@ impl Harness {
         self.llm.touch();
     }
 
-    pub fn add_alias(&self, name: &str, targets: &[(&str, Option<&str>, &str)]) {
+    pub fn add_alias(&self, _name: &str, targets: &[(&str, Option<&str>, &str)]) {
         let Some(((provider, _, model), rest)) = targets.split_first() else {
             return;
         };
@@ -488,9 +488,7 @@ impl Harness {
             }
         }
         let mut attempts = 0;
-        while let Err(error) = store::set_model_fallbacks(&self.db, &primary, &chain)
-            .and_then(|()| store::save_legacy_name(&self.db, name, &primary))
-        {
+        while let Err(error) = store::set_model_fallbacks(&self.db, &primary, &chain) {
             attempts += 1;
             assert!(attempts < 50, "add_alias keeps failing: {error}");
             std::thread::sleep(Duration::from_millis(20));
@@ -1070,10 +1068,6 @@ impl Matrix {
                 &[&format!("k-{}", tag(protocol))],
                 &[&model],
             );
-            h.add_alias(
-                &format!("al-{}", tag(protocol)),
-                &[(tag(protocol), None, &model)],
-            );
             fakes.push((protocol, fake));
         }
         Self { h, fakes, canned }
@@ -1087,8 +1081,8 @@ impl Matrix {
         *self.canned.lock().unwrap() = case.canned();
         let fake = self.fake(upstream);
         let before = fake.count();
-        let alias = format!("al-{}", tag(upstream));
-        let (path, body) = client_request(client, &alias, stream, case == Case::Tool);
+        let model_ref = format!("{}/m-{}", tag(upstream), tag(upstream));
+        let (path, body) = client_request(client, &model_ref, stream, case == Case::Tool);
         let response = self.h.post(&path, &body).await;
         let ctx = format!("{client:?} -> {upstream:?}, stream={stream}, {case:?}");
         assert_eq!(response.status, 200, "{ctx}: {}", response.text());
@@ -1148,7 +1142,11 @@ impl Matrix {
             (dec, ev)
         };
         let canned = case.canned();
-        let expected_model = if client == upstream { model } else { alias };
+        let expected_model = if client == upstream {
+            &model
+        } else {
+            &model_ref
+        };
         let started = events.iter().find_map(|e| match e {
             HubEvent::Start { model, .. } => Some(model.as_str()),
             _ => None,
@@ -1243,7 +1241,7 @@ async fn retryable_statuses_fail_over_and_client_disconnect_logs_canceled() {
             let r = h
                 .post(
                     "/v1/chat/completions",
-                    &json!({"model": "fo", "messages": [{"role": "user", "content": "hi"}], "stream": stream}),
+                    &json!({"model": "a/ma", "messages": [{"role": "user", "content": "hi"}], "stream": stream}),
                 )
                 .await;
             assert_eq!(r.status, 200, "{status}");
@@ -1274,10 +1272,9 @@ async fn retryable_statuses_fail_over_and_client_disconnect_logs_canceled() {
     let hang = Fake::always(Reply::Sse(partial_chat_stream())).await;
     let h = Harness::start(|_| {});
     h.add_provider("a", hang.port, &[Protocol::OpenaiChat], &["ka"], &["ma"]);
-    h.add_alias("solo", &[("a", None, "ma")]);
     h.post_and_hang_up(
         "/v1/chat/completions",
-        &json!({"model": "solo", "messages": [{"role": "user", "content": "hi"}], "stream": true}),
+        &json!({"model": "a/ma", "messages": [{"role": "user", "content": "hi"}], "stream": true}),
     )
     .await;
     let logs = h.logs(1).await;

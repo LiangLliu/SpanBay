@@ -7,9 +7,10 @@ use crate::executor::types::{ExecutionError, ExecutionHeader};
 use reqwest::header::{HeaderMap, HeaderName, LOCATION};
 use reqwest::{Method, RequestBuilder};
 use spanbay_base::url_encode::encode_path_segment;
+#[cfg(test)]
+use spanbay_model::Environment;
 use spanbay_model::{
-    Environment, HttpMethod, KeyValue, Request, VariableResolutionError, VariableScopes,
-    resolve_template,
+    HttpMethod, KeyValue, Request, VariableResolutionError, VariableScopes, resolve_template,
 };
 use url::Url;
 
@@ -185,7 +186,7 @@ pub(super) fn build_request_builder(
 }
 
 /// Maps the workspace HTTP method to the `reqwest` method.
-pub(super) fn request_method(method: HttpMethod) -> Method {
+pub fn request_method(method: HttpMethod) -> Method {
     match method {
         HttpMethod::Get => Method::GET,
         HttpMethod::Post => Method::POST,
@@ -374,6 +375,7 @@ pub(super) fn all_unresolved_keys(
 }
 
 /// Variable scopes seeded with the environment's variables, if any.
+#[cfg(test)]
 pub(super) fn variable_scopes(environment: Option<&Environment>) -> VariableScopes {
     let mut scopes = VariableScopes::new();
 

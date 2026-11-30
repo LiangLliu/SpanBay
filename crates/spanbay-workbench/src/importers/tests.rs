@@ -1,9 +1,10 @@
 use serde_json::Value;
 
 use super::curl::tokenize_curl;
-use super::helpers::header_value;
 use super::*;
-use crate::workspace::models::{ApiKeyLocation, AuthConfig, HttpMethod, Request, RequestBody};
+use crate::workspace::models::{
+    ApiKeyLocation, AuthConfig, HttpMethod, KeyValue, Request, RequestBody,
+};
 
 fn request_named<'a>(imported: &'a ImportedCollection, name: &str) -> &'a Request {
     imported
@@ -107,7 +108,10 @@ fn curl_imports_lexer_auth_bodies_flags_and_deterministic_ids() {
             content: "a=1&b=2".into()
         }
     );
-    assert_eq!(header_value(&raw.requests[0].headers, "X-Test"), Some("1"));
+    assert_eq!(
+        KeyValue::header_value(&raw.requests[0].headers, "X-Test"),
+        Some("1")
+    );
 
     let json_flag = import_curl(
         "curl --json '{\"ok\":true}' https://api.example.com/echo",
@@ -121,7 +125,7 @@ fn curl_imports_lexer_auth_bodies_flags_and_deterministic_ids() {
         }
     );
     assert_eq!(
-        header_value(&json_flag.requests[0].headers, "content-type"),
+        KeyValue::header_value(&json_flag.requests[0].headers, "content-type"),
         Some("application/json")
     );
 
@@ -227,7 +231,7 @@ fn curl_data_flags_follow_curl_defaults() {
     let form = import_curl("curl -d 'a=1&b=2' https://x.example.com", "ws_1").unwrap();
     let req = &form.requests[0];
     assert_eq!(
-        header_value(&req.headers, "content-type"),
+        KeyValue::header_value(&req.headers, "content-type"),
         Some("application/x-www-form-urlencoded")
     );
     assert_eq!(
@@ -458,7 +462,7 @@ fn openapi_imports_v3_v2_yaml_refs_and_enforces_schema_budget() {
         (
             list.url.as_str(),
             list.query_params[0].value.as_str(),
-            header_value(&list.headers, "X-Trace")
+            KeyValue::header_value(&list.headers, "X-Trace")
         ),
         ("{{baseUrl}}/pets", "7", Some("root"))
     );

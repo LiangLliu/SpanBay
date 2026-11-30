@@ -87,7 +87,7 @@ fn put(fx: &Fx, entry: &RequestLogEntry, capture: Option<&CapturedExchange>) -> 
 }
 
 fn request_body(stream: bool) -> String {
-    json!({"model": "smart", "stream": stream, "messages": [{"role": "user", "content": "hi"}]})
+    json!({"model": "relay/m", "stream": stream, "messages": [{"role": "user", "content": "hi"}]})
         .to_string()
 }
 
@@ -245,7 +245,7 @@ async fn a_replay_on_the_served_target_calls_the_provider_that_served_the_origin
     served.upstream_model = Some("m".to_owned());
     // the alias no longer exists by this name: the pinned replay does not need it
     let mut text = request_body(false);
-    text = text.replace("smart", "renamed-alias");
+    text = text.replace("relay/m", "renamed-alias");
     let original = put(&fx, &served, Some(&capture(body(&text))));
     let (sink, rx) = channel();
     llm_log_replay_impl(

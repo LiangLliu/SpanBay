@@ -15,15 +15,12 @@ use super::{
 use crate::app::current_time_ms;
 use crate::cancel::CancelToken;
 use crate::error::{AppError, ErrorCode};
-use crate::llm::capabilities::ModelCapabilities;
 use crate::llm::catalog::CatalogIndex;
 use crate::llm::events::LlmEvent;
 use crate::llm::probe::listing::{KeyListFailure, ModelDrift};
 use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse, SafeTransportError};
 use crate::llm::sniff::{ListCursor, MAX_PAGES, parse_list_page};
-use crate::llm::store::{
-    self, BulkEnableReport, ListedModel, Provider, ProviderKey, ProviderModel, UndoReport,
-};
+use crate::llm::store::{self, BulkEnableReport, ListedModel, Provider, ProviderKey, UndoReport};
 use crate::llm::wire::{AuthStyle, Protocol, Quirks, models_url, request_headers};
 
 /// Time limit of one list request.
@@ -578,28 +575,6 @@ pub fn llm_models_drift_ack_impl(state: &AppState, provider_id: &str) -> Result<
     });
     state.llm.emit(LlmEvent::ProvidersChanged);
     Ok(())
-}
-
-/// Applies the user's capability overrides from the Settings matrix (a `UserOverride` state is
-/// stored, an `Unknown` state resets the override, anything else is ignored) and returns the row.
-///
-/// # Errors
-/// [`AppError::NotFound`] when the model does not exist.
-pub fn llm_model_capabilities_set_impl(
-    state: &AppState,
-    provider_id: &str,
-    model_id: &str,
-    overrides: ModelCapabilities,
-) -> Result<ProviderModel, AppError> {
-    let model = with_connection(state, |connection| {
-        store::set_model_capabilities_override(connection, provider_id, model_id, &overrides)
-    })?;
-    state.llm.touch();
-    state.sync.notify_changed();
-    state.llm.emit(LlmEvent::ModelsChanged {
-        provider_id: provider_id.to_owned(),
-    });
-    Ok(model)
 }
 
 /// Switches models on or off in bulk (or one row), logging the previous values for Undo (the newest

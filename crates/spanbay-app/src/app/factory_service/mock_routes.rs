@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn a_route_made_from_a_log_is_always_rooted() {
         let state = crate::app::AppState::open_in_memory().unwrap();
-        super::super::workspace_create_starter(&state, "ws_mock", "Mock").unwrap();
+        crate::app::workspace_create_impl(&state, "ws_mock".into(), "Mock".into()).unwrap();
         let mut server = super::super::mock_server_new(&state, "ws_mock").unwrap();
         server.routes.clear();
         server.port = 3000;
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn recorded_exchanges_become_routes_once_with_whole_bodies() {
         let state = crate::app::AppState::open_in_memory().unwrap();
-        super::super::workspace_create_starter(&state, "ws_mock", "Mock").unwrap();
+        crate::app::workspace_create_impl(&state, "ws_mock".into(), "Mock".into()).unwrap();
         let mut server = super::super::mock_server_new(&state, "ws_mock").unwrap();
         server.endpoint_prefix = "/api".into();
         server.routes = vec![super::super::mock_route_new("GET", 0).unwrap()];

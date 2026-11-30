@@ -1,7 +1,7 @@
 //! Pure formatting and semantic-label helpers for the Providers, Gateway & Test Bench views.
 
-use spanbay_desktop::core::app::{EffectivePriceState, KeyBalanceResultDto};
-use spanbay_desktop::core::client_config::{ClientStatus, Drift, SnippetClient};
+use spanbay_desktop::core::app::EffectivePriceState;
+use spanbay_desktop::core::client_config::{ClientStatus, Drift};
 use spanbay_desktop::core::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_desktop::core::llm::router::RuleStatus;
@@ -10,7 +10,7 @@ use spanbay_desktop::core::llm::store::ProviderKey;
 use spanbay_desktop::core::llm::wire::{AuthStyle, GatewayFamily, Protocol, ReasoningStyle};
 use spanbay_desktop::core::model::settings::Language;
 
-use crate::ui::{StatusShape, Tone};
+use crate::ui::{StatusShape, Tone, currency_symbol};
 
 #[must_use]
 pub fn now_ms() -> i64 {
@@ -222,52 +222,6 @@ pub fn provider_best_balance(
 }
 
 #[must_use]
-pub fn format_balance_dto_error(dto: &KeyBalanceResultDto, lang: Language) -> Option<String> {
-    dto.error.as_ref().map(|e| {
-        if e.message.is_empty() {
-            crate::ui::Tr(lang)
-                .providers()
-                .prov_format_refresh_failed(format!("{:?}", e.kind))
-        } else {
-            e.message.clone()
-        }
-    })
-}
-
-#[must_use]
-pub fn format_tokens(n: u64) -> String {
-    if n >= 1_000_000 {
-        let m = n as f64 / 1_000_000.0;
-        if (m - m.round()).abs() < 0.05 {
-            format!("{}M", m.round() as u64)
-        } else {
-            format!("{m:.1}M")
-        }
-    } else if n >= 1_000 {
-        let k = n as f64 / 1_000.0;
-        if (k - k.round()).abs() < 0.05 {
-            format!("{}K", k.round() as u64)
-        } else {
-            format!("{k:.1}K")
-        }
-    } else {
-        n.to_string()
-    }
-}
-
-#[must_use]
-pub fn currency_symbol(code: &str) -> &str {
-    match code.to_ascii_uppercase().as_str() {
-        "CNY" | "RMB" => "¥",
-        "EUR" => "€",
-        "GBP" => "£",
-        "JPY" => "¥",
-        "HKD" => "HK$",
-        _ => "$",
-    }
-}
-
-#[must_use]
 pub fn format_price_state(state: Option<&EffectivePriceState>, lang: Language) -> String {
     match state {
         Some(EffectivePriceState::Free) => crate::ui::Tr(lang).common().free().into(),
@@ -347,16 +301,6 @@ pub const fn format_client_status(
             (lbl, Tone::Warning)
         }
         ClientStatus::NotConfigured => (p.connect_status_not_configured(), Tone::Neutral),
-    }
-}
-
-#[must_use]
-pub const fn snippet_client_name(client: SnippetClient, lang: Language) -> &'static str {
-    match client {
-        SnippetClient::Zed => "Zed Editor",
-        SnippetClient::Cursor => "Cursor",
-        SnippetClient::CherryStudio => "Cherry Studio",
-        SnippetClient::GenericEnv => crate::ui::Tr(lang).providers().prov_format_other_env_vars(),
     }
 }
 

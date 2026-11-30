@@ -30,9 +30,9 @@ use crate::settings::ToolApproval;
 use super::super::{
     agent_approval_answer_impl, agent_attention_subscribe_impl, agent_context_compact_impl,
     agent_message_edit_impl, agent_message_retry_impl, agent_queue_add_impl, agent_queue_list_impl,
-    agent_queue_resume_impl, agent_queue_steer_impl, agent_run_continue_impl, agent_run_list_impl,
-    agent_run_start_impl, agent_run_steer_impl, agent_run_stop_all_impl, agent_run_stop_impl,
-    agent_run_subscribe_impl, agent_run_unsubscribe_impl, agent_sandbox_acknowledge_impl,
+    agent_queue_resume_impl, agent_queue_steer_impl, agent_run_continue_impl, agent_run_start_impl,
+    agent_run_steer_impl, agent_run_stop_all_impl, agent_run_stop_impl, agent_run_subscribe_impl,
+    agent_run_unsubscribe_impl,
 };
 
 pub(super) type Seen = Arc<Mutex<Vec<AgentEnvelope>>>;
@@ -47,7 +47,6 @@ pub(super) fn answer(
     scope: ApprovalScope,
     message: Option<String>,
     edited_arguments: Option<String>,
-    allow_network_once: bool,
 ) -> Result<bool, AppError> {
     agent_approval_answer_impl(
         state,
@@ -58,7 +57,6 @@ pub(super) fn answer(
             scope,
             message,
             edited_arguments,
-            allow_network_once,
         },
     )
 }
@@ -279,7 +277,7 @@ async fn approvals_support_allow_with_edited_args_scoped_rules_and_deny() {
     })
     .await;
     assert_eq!(
-        agent_run_list_impl(&world.state, None).unwrap()[0].status,
+        world.state.agent.runs.summaries(&Default::default())[0].status,
         AgentRunStatus::WaitingApproval
     );
 
@@ -292,7 +290,6 @@ async fn approvals_support_allow_with_edited_args_scoped_rules_and_deny() {
         ApprovalScope::Once,
         None,
         Some("{not json".into()),
-        false,
     )
     .unwrap_err();
     assert!(matches!(bad, AppError::Validation { .. }));
@@ -307,7 +304,6 @@ async fn approvals_support_allow_with_edited_args_scoped_rules_and_deny() {
             ApprovalScope::WorkspacePattern,
             None,
             Some(r#"{"path":"edited.txt","content":"edited"}"#.into()),
-            false,
         )
         .unwrap()
     );
@@ -344,7 +340,6 @@ async fn approvals_support_allow_with_edited_args_scoped_rules_and_deny() {
         ApprovalScope::Once,
         Some("not that file".into()),
         None,
-        false,
     )
     .unwrap();
     wait_terminal(&deny_seen, 1).await;
@@ -581,21 +576,27 @@ async fn late_subscribers_replay_finished_runs_and_attention_tracks_active_work(
 #[tokio::test(flavor = "multi_thread")]
 async fn cost_cap_pauses_and_continues_or_cancels() {
     let world = world(reads_then_answers);
-    spanbay_app_llm::llm_price_override_save_impl(
-        &world.state,
-        PriceOverride {
-            provider_id: "fake".into(),
-            model_id: super::upstream::MODEL.into(),
-            input_per_mtok: 1_000_000.0,
-            output_per_mtok: 1_000_000.0,
-            cache_read_per_mtok: None,
-            cache_write_per_mtok: None,
-            reasoning_per_mtok: None,
-            currency: "USD".into(),
-            updated_at_ms: 0,
-        },
-    )
-    .unwrap();
+    world
+        .state
+        .with_llm_connection(|c| {
+            crate::llm::store::save_price_override(
+                c,
+                PriceOverride {
+                    provider_id: "fake".into(),
+                    model_id: super::upstream::MODEL.into(),
+                    input_per_mtok: 1_000_000.0,
+                    output_per_mtok: 1_000_000.0,
+                    cache_read_per_mtok: None,
+                    cache_write_per_mtok: None,
+                    reasoning_per_mtok: None,
+                    currency: "USD".into(),
+                    updated_at_ms: 0,
+                },
+                crate::app::current_time_ms(),
+            )
+        })
+        .unwrap();
+    world.state.llm.touch();
     settings_update_impl(
         &world.state,
         SettingsSection::Ai,
@@ -660,7 +661,10 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
     .await;
     assert!(agent_run_continue_impl(&world.state, &second.run_id, false));
     wait_terminal(&stop_seen, 1).await;
-    let run_row = agent_run_list_impl(&world.state, None)
+    let run_row = world
+        .state
+        .store()
+        .list_agent_runs(None, false, 50)
         .unwrap()
         .into_iter()
         .find(|r| r.run_id == second.run_id)
@@ -852,7 +856,7 @@ async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
     disk.store().insert_agent_run(&stale).unwrap();
     disk.on_start().unwrap();
     assert_eq!(
-        agent_run_list_impl(&disk, None).unwrap()[0].status,
+        disk.store().list_agent_runs(None, false, 50).unwrap()[0].status,
         AgentRunStatus::Interrupted
     );
     assert_eq!(
@@ -880,56 +884,6 @@ fn the_automatic_title_leaves_out_context_parts_and_names_a_context_only_message
         title_of(&[HubPart::text("<context kind=\"x\"> is a tag")]),
         "<context kind=\"x\"> is a tag"
     );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_acknowledged_chat_shells_outside_the_sandbox_and_the_step_records_it() {
-    let world = world(|_, request| {
-        if has_tool_result(request) {
-            text_answer("ran")
-        } else {
-            call_answer("call_sh", "shell", r#"{"command":"echo hi"}"#)
-        }
-    });
-    let workspace = workspace_with("note.txt", "hello");
-    let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
-    agent_sandbox_acknowledge_impl(&world.state, &session.id, true);
-    let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "say hi"))
-        .await
-        .unwrap();
-    wait_until("the shell card", || {
-        events(&seen)
-            .iter()
-            .any(|event| matches!(event, AgentEvent::ToolApprovalRequired { .. }))
-    })
-    .await;
-    let (call_id, sandbox) = events(&seen)
-        .into_iter()
-        .find_map(|event| match event {
-            AgentEvent::ToolApprovalRequired {
-                call_id, sandbox, ..
-            } => Some((call_id, sandbox)),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(sandbox, crate::agent::sandbox::SandboxKind::None);
-    answer(
-        &world.state,
-        &started.run_id,
-        &call_id,
-        ApprovalDecision::Allow,
-        ApprovalScope::Once,
-        None,
-        None,
-        false,
-    )
-    .unwrap();
-    wait_terminal(&seen, 1).await;
-    let audit = world.state.store().list_tool_calls(&session.id).unwrap();
-    assert_eq!(audit[0].sandbox.as_deref(), Some("skipped_by_choice"));
-    // The command's exit status reaches the stored row, where the UI reads it.
-    assert_eq!(audit[0].exit_code, Some(0));
 }
 
 #[tokio::test(flavor = "multi_thread")]

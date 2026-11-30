@@ -16,8 +16,7 @@ use crate::agent::attachments::attachment_parts;
 use crate::agent::attention::FinishedRun;
 use crate::agent::compaction;
 use crate::agent::dto::{
-    AgentRunInput, AgentRunListFilter, AgentRunStarted, AgentSubscribeTarget, ContextRef,
-    ContextUse,
+    AgentRunInput, AgentRunStarted, AgentSubscribeTarget, ContextRef, ContextUse,
 };
 use crate::agent::failure::error_kind_name;
 use crate::agent::gate::{GateAnswer, GateKind};
@@ -51,11 +50,6 @@ use crate::app::{AppState, command_error, current_time_ms};
 
 /// Maximum characters retained when deriving a provisional title from the user's first question.
 pub(super) const PROVISIONAL_TITLE_MAX_CHARS: usize = 30;
-/// Runs `agent_run_list` returns when the caller names no limit: the chat store reads the end of
-/// finished turns through it, so it must reach well past a long chat.
-const RUN_LIST_DEFAULT: u32 = 500;
-/// Most runs one `agent_run_list` call returns.
-const RUN_LIST_MAX: u32 = 5_000;
 
 /// The client target of a run on `target`: a named model brings the agent fallback chain of the
 /// run's usage site (`ai.agent.fallbacks`: its sub-agent role, else the main chain); a pinned
@@ -620,11 +614,6 @@ pub fn agent_attention_subscribe_impl(
     hub.subscribe(Some(from), sink)
 }
 
-/// Ends an attention subscription.
-pub fn agent_attention_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
-    state.agent.attention_hub.unsubscribe(subscription_id)
-}
-
 /// Stops a run (and its sub-agents); `false` when the run is unknown or already ended. The run
 /// ends `Cancelled`: open tool calls are answered, shell commands are killed with their process
 /// groups, a pending approval or cost pause is released.
@@ -737,35 +726,6 @@ pub fn agent_run_continue_impl(state: &AppState, run_id: &str, proceed: bool) ->
     gates
         .open_gate(run_id, GateKind::Cost)
         .is_some_and(|gate_id| gates.deliver(run_id, &gate_id, GateAnswer::Cost(decision)))
-}
-
-/// The runs matching `filter`, newest first: live runs from the registry (with their event
-/// position) merged with the stored rows.
-///
-/// # Errors
-/// [`AppError::Database`] when the store cannot be read.
-pub fn agent_run_list_impl(
-    state: &AppState,
-    filter: Option<AgentRunListFilter>,
-) -> Result<Vec<AgentRunSummary>, AppError> {
-    let filter = filter.unwrap_or_default();
-    let limit = filter
-        .limit
-        .unwrap_or(RUN_LIST_DEFAULT)
-        .clamp(1, RUN_LIST_MAX);
-    let mut rows = state.agent.runs.summaries(&filter);
-    let stored = state
-        .store()
-        .list_agent_runs(filter.session_id.as_deref(), filter.active_only, limit)
-        .map_err(command_error)?;
-    for row in stored {
-        if !rows.iter().any(|live| live.run_id == row.run_id) {
-            rows.push(row);
-        }
-    }
-    rows.sort_by(|a, b| (b.started_at_ms, &b.run_id).cmp(&(a.started_at_ms, &a.run_id)));
-    rows.truncate(limit as usize);
-    Ok(rows)
 }
 
 /// Lets a paused queue run on and starts its first message when the chat is idle; returns the

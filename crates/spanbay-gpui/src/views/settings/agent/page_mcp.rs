@@ -39,7 +39,9 @@ pub(super) fn render_mcp(
                 "mcp-add-btn",
                 crate::ui::tr(cx).settings().page_mcp_add_mcp_server(),
             )
-            .on_click(cx.listener(|this, _, window, cx| this.open_mcp_add_sheet(window, cx))),
+            .on_click(
+                cx.listener(|_, _, window, cx| AgentSettingsView::open_mcp_add_sheet(window, cx)),
+            ),
         )
         .child(
             btn_secondary(
@@ -235,16 +237,6 @@ fn render_mcp_row(
                             Tone::Warning,
                             cx,
                         ))
-                }))
-                .children(is_stdio.then(|| {
-                    badge(
-                        crate::ui::Tr(lang)
-                            .settings()
-                            .tools_mcp_not_sandboxed()
-                            .to_owned(),
-                        Tone::Neutral,
-                        cx,
-                    )
                 })),
         )
         .child(

@@ -20,7 +20,7 @@ use crate::agent::skills::expand_home;
 use crate::error::AppError;
 use crate::llm::health::HealthSnapshot;
 use crate::llm::status::ProviderStatusDto;
-use crate::llm::store::{Alias, GatewayClient, ProbeResult, ProviderKey, ProviderModel};
+use crate::llm::store::{GatewayClient, ProbeResult, ProviderKey, ProviderModel};
 use crate::llm::usage::PriceOverride;
 
 use crate::agent_service::{
@@ -82,8 +82,6 @@ pub enum AiResource {
     Models,
     /// `model_tests`.
     ModelTests,
-    /// `aliases`.
-    Aliases,
     /// `statuses`.
     Statuses,
     /// `clients`.
@@ -113,8 +111,6 @@ pub struct AiConfigDto {
     pub models: Vec<ProviderModel>,
     /// The last test verdict of each model that was tested.
     pub model_tests: Vec<ModelTestDto>,
-    /// Retired with aliases: always empty (the frozen DTO keeps the field).
-    pub aliases: Vec<Alias>,
     /// The derived status of each provider.
     pub statuses: Vec<ProviderStatusDto>,
     /// Gateway clients (token prefix and last four characters only).
@@ -254,7 +250,6 @@ fn read_stored(state: &AppState, degraded: &mut BTreeSet<AiResource>) -> AiConfi
         ),
         model_tests: model_tests(&results, &keys),
         keys,
-        aliases: Vec::new(),
         statuses: Vec::new(),
         clients: part(
             llm_gateway_client_list_impl(state),

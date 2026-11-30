@@ -8,7 +8,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::routing::{fallbacks_of, list_fallbacks, set_model_fallbacks};
 use super::{ModelRef, db, json_text};
 use crate::llm::providers::FORMER_NAME_DAYS;
-use crate::sqlite::escape_like;
 use spanbay_base::error::AppError;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -229,7 +228,7 @@ fn purge_allowlists(
 }
 
 /// Removes, on the caller's transaction, every row that names `provider_id` (all its models when
-/// `model` is `None`) by string: user prices, catalogue links, legacy alias names, gateway rule
+/// `model` is `None`) by string: user prices, catalogue links, gateway rule
 /// entries and client allow-list entries. Rows that hang off the provider by foreign key go with
 /// it.
 ///
@@ -241,7 +240,7 @@ pub fn purge_references(
     model: Option<&str>,
 ) -> Result<Purged, AppError> {
     let by_model = "AND (?2 IS NULL OR model_id = ?2)";
-    for table in ["model_pricing", "model_alias", "llm_model_legacy_names"] {
+    for table in ["model_pricing", "model_alias"] {
         connection
             .execute(
                 &format!("DELETE FROM {table} WHERE provider_id = ?1 {by_model}"),
@@ -311,30 +310,4 @@ pub fn mark_reviewed(connection: &Connection, provider_id: &str) -> Result<bool,
         )
         .map_err(db)?;
     Ok(cleared > 0)
-}
-
-/// Who called a model by the provider name `name` (`name/…`, case-insensitive) since `since_ms`:
-/// the client's name (empty: no client token) and how many calls, busiest first, at most 20.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn recent_callers(
-    connection: &Connection,
-    name: &str,
-    since_ms: i64,
-) -> Result<Vec<(String, i64)>, AppError> {
-    let escaped = escape_like(name.trim());
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT COALESCE(client_name, ''), COUNT(*) FROM llm_request_log \
-             WHERE ts_ms >= ?2 AND requested_model LIKE ?1 ESCAPE '\\' \
-             GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![format!("{escaped}/%"), since_ms], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
 }

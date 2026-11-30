@@ -98,11 +98,6 @@ pub enum ToolResultView {
         /// The run to open.
         run_id: String,
     },
-    /// Gateway-log rows matching `filters`.
-    GatewayLog {
-        /// The filters the tool used.
-        filters: serde_json::Value,
-    },
     /// A saved request in its collection.
     SavedRequest {
         /// The request to open.

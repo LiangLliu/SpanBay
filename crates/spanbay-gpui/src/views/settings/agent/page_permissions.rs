@@ -8,12 +8,12 @@ use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::model::settings::{Language, ToolApproval};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_ghost, btn_secondary, h_row, icon_xs, palette, status_indicator,
-    tab_bar_segmented, tab_item, text_input, to_hsla, toggle_switch, v_col,
+    Tone, UiIcon, badge, btn_ghost, btn_secondary, h_row, icon_xs, palette, tab_bar_segmented,
+    tab_item, text_input, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
-use super::page_permissions_rules::{format_sandbox_row, render_remembered_rules};
+use super::page_permissions_rules::render_remembered_rules;
 use super::widgets::{num_box, section_card, section_card_flush, set_row};
 
 pub(super) fn render_permissions(
@@ -204,7 +204,7 @@ pub(super) fn render_permissions(
                 .child(crate::ui::Tr(lang).settings().perm_order_full().to_owned()),
         );
 
-    // ── Section 2: Defaults, sandbox, timeouts & safety rules ────────────────
+    // ── Section 2: Defaults, timeouts & safety rules ─────────────────────────
     let mode_idx = usize::from(ag.default_permission_mode != ToolApproval::Ask);
     let ent_mode = cx.entity().clone();
     let mode_seg = tab_bar_segmented("agent-perm-mode-seg")
@@ -229,33 +229,6 @@ pub(super) fn render_permissions(
             });
         });
 
-    let (sb_shape, sb_text, sb_fg, sb_detail) = format_sandbox_row(view, lang, &p);
-    let sandbox_ctl = h_row()
-        .gap(px(8.0))
-        .child(
-            h_row()
-                .gap(px(5.0))
-                .child(status_indicator(sb_shape, cx))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(sb_fg)
-                        .child(SharedString::from(sb_text)),
-                ),
-        )
-        .child(
-            btn_ghost(
-                "agent-perm-sandbox-recheck",
-                crate::ui::Tr(lang)
-                    .settings()
-                    .agent_sandbox_test()
-                    .to_owned(),
-            )
-            .icon(icon_xs(UiIcon::Refresh))
-            .on_click(cx.listener(|this, _, _, cx| this.reload_all(cx))),
-        );
-
     let reset_perm_btn = btn_ghost(
         "agent-perm-reset",
         crate::ui::tr(cx).settings().page_defaults_reset(),
@@ -265,8 +238,6 @@ pub(super) fn render_permissions(
         this.reset_ai_keys(
             &[
                 "agent.default_permission_mode",
-                "agent.sandbox_writes_to_workspace",
-                "agent.sandbox_auto_run",
                 "agent.approval_timeout_s",
                 "agent.shell_timeout_s",
                 "agent.blocked_commands",
@@ -297,59 +268,6 @@ pub(super) fn render_permissions(
                         .to_owned(),
                 )),
                 mode_seg,
-                cx,
-            ))
-            .child(set_row(
-                crate::ui::Tr(lang).settings().agent_sandbox().to_owned(),
-                None,
-                Some(SharedString::from(sb_detail)),
-                sandbox_ctl,
-                cx,
-            ))
-            .child(set_row(
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_permissions_confine_shell_writes_to_workspace(),
-                None,
-                Some(SharedString::from(
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_permissions_uses_the_os_sandbox_to(),
-                )),
-                toggle_switch("agent-sandbox-writes", ag.sandbox_writes_to_workspace).on_change(
-                    cx.listener(|this, checked: &bool, _, cx| {
-                        this.patch_ai(
-                        serde_json::json!({ "agent": { "sandbox_writes_to_workspace": *checked } }),
-                        None,
-                        cx,
-                    );
-                    }),
-                ),
-                cx,
-            ))
-            .child(set_row(
-                crate::ui::Tr(lang)
-                    .settings()
-                    .f_ai_agent_sandbox_auto_run()
-                    .to_owned(),
-                Some(SharedString::from(
-                    crate::ui::tr(cx).settings().page_defaults_local_only(),
-                )),
-                Some(SharedString::from(
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .f_ai_agent_sandbox_auto_run_d()
-                        .to_owned(),
-                )),
-                toggle_switch("agent-sandbox-auto", ag.sandbox_auto_run).on_change(cx.listener(
-                    |this, checked: &bool, _, cx| {
-                        this.patch_ai(
-                            serde_json::json!({ "agent": { "sandbox_auto_run": *checked } }),
-                            None,
-                            cx,
-                        );
-                    },
-                )),
                 cx,
             ))
             .child(set_row(

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::{Tree, bound_scope, error_output, json_output, tool_spec, workspace_secrets};
-use super::draft::{method_name, method_of};
+use super::draft::method_of;
 use super::gateway::since_ms;
 use super::redact::redact_for_model;
 use super::schema::parse_args;
@@ -184,7 +184,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
                     "time": entry.executed_at,
                     "status": entry.status_code,
                     "duration_ms": u64::try_from(entry.elapsed_ms).unwrap_or(u64::MAX),
-                    "method": method_name(entry.method),
+                    "method": entry.method.as_str(),
                     "name": entry.request_name,
                     "url": entry.request_url,
                     "source": entry.source.as_str(),
@@ -218,7 +218,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
                     location == wanted || location.ends_with(&format!("/{wanted}"))
                 });
                 let method_ok = method
-                    .is_none_or(|method| method_name(request.method).eq_ignore_ascii_case(method));
+                    .is_none_or(|method| request.method.as_str().eq_ignore_ascii_case(method));
                 let query_ok = query.is_none_or(|query| {
                     contains(&request.name, query)
                         || contains(&request.url, query)
@@ -231,7 +231,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
                     "request_id": request.id.as_str(),
                     "folder": tree.location(request),
                     "name": request.name,
-                    "method": method_name(request.method),
+                    "method": request.method.as_str(),
                     "url": request.url,
                     "agent_touched": touched.contains(request.id.as_str()),
                 })

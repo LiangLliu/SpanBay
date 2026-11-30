@@ -1,18 +1,18 @@
-//! Remembered permission rules list and sandbox status formatting for Settings › Permissions.
+//! Remembered permission rules list for Settings › Permissions.
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::agent::permissions::PermissionAction;
-use spanbay_desktop::core::agent::sandbox::SandboxKind;
-use spanbay_desktop::core::app::{RuleInactive, SandboxSelftest, current_time_ms};
+use spanbay_desktop::core::app::{RuleInactive, current_time_ms};
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    PaginationBar, StatusShape, Tone, badge, btn_danger, h_row, page_slice, pagination_bar,
-    palette, to_hsla, v_col,
+    PaginationBar, Tone, badge, btn_danger, h_row, page_slice, pagination_bar, palette, to_hsla,
+    v_col,
 };
 
+use super::super::catalog::format::format_ago;
 use super::AgentSettingsView;
-use super::widgets::{format_ago_short, section_card_flush, section_card_padded};
+use super::widgets::{section_card_flush, section_card_padded};
 
 pub(super) fn render_remembered_rules(
     view: &AgentSettingsView,
@@ -70,7 +70,7 @@ pub(super) fn render_remembered_rules(
                 .tools_rules_any_folder()
                 .to_owned()
         });
-        let when = format_ago_short(r.created_at_ms, now_ms, lang);
+        let when = format_ago(r.created_at_ms, now_ms, lang);
         let action_tone = match r.action {
             PermissionAction::Allow => Tone::Success,
             PermissionAction::Ask => Tone::Warning,
@@ -184,69 +184,4 @@ pub(super) fn render_remembered_rules(
         .gap(px(7.0))
         .child(section_card_flush(title, None, list, cx))
         .child(desc)
-}
-
-pub(super) fn format_sandbox_row(
-    view: &AgentSettingsView,
-    lang: Language,
-    p: &spanbay_desktop::theme::ResolvedPalette,
-) -> (StatusShape, String, gpui_kit::Hsla, String) {
-    let Some(sb) = &view.sandbox else {
-        return (
-            StatusShape::Run,
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_unknown()
-                .to_owned(),
-            to_hsla(p.muted),
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_full()
-                .to_owned(),
-        );
-    };
-    let tier = match sb.tier {
-        SandboxKind::Seatbelt => Some(crate::ui::Tr(lang).settings().agent_sandbox_tier_seatbelt()),
-        SandboxKind::Bubblewrap => Some(
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_tier_bubblewrap(),
-        ),
-        SandboxKind::None => None,
-    };
-    match (tier, sb.selftest) {
-        (Some(name), SandboxSelftest::Passed) => (
-            StatusShape::Ok,
-            crate::ui::Tr(lang).settings().agent_sandbox_available(name),
-            to_hsla(p.ink_2),
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_full()
-                .to_owned(),
-        ),
-        (Some(_), SandboxSelftest::Failed) => (
-            StatusShape::Warn,
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_unavailable()
-                .to_owned(),
-            to_hsla(p.warn),
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_asks()
-                .to_owned(),
-        ),
-        _ => (
-            StatusShape::Idle,
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_not_installed()
-                .to_owned(),
-            to_hsla(p.muted),
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_sandbox_install()
-                .to_owned(),
-        ),
-    }
 }

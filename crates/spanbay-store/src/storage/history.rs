@@ -27,7 +27,6 @@ use row::{
 };
 
 use crate::sqlite::{i64_from_u128, i64_from_usize, to_u64};
-use crate::storage::requests::http_method_to_storage;
 use crate::storage::{StorageError, WorkspaceStore};
 
 /// Default execution history rows kept per workspace and source (`data.history_retention`
@@ -619,7 +618,7 @@ fn insert_row(
         entry.environment_id.as_ref().map(EnvironmentId::as_str),
         execution_history_result_kind_to_storage(&entry.result_kind),
         entry.request_name,
-        http_method_to_storage(entry.method),
+        entry.method.as_str(),
         entry.request_url,
         i64::from(entry.status_code),
         entry.status_text,

@@ -83,7 +83,6 @@ fn ask(reason: &str) -> Verdict {
         read_only: false,
         destructive: false,
         preview: None,
-        network: false,
         card: None,
         risk: "medium",
     })
@@ -95,7 +94,6 @@ fn allow() -> ApprovalOutcome {
         scope: ApprovalScope::Once,
         message: None,
         edited_arguments: None,
-        allow_network_once: false,
     })
 }
 
@@ -274,7 +272,6 @@ fn edited(arguments: &str) -> ApprovalOutcome {
         scope: ApprovalScope::Once,
         message: None,
         edited_arguments: Some(arguments.into()),
-        allow_network_once: false,
     })
 }
 
@@ -373,7 +370,6 @@ async fn tool_approvals_denials_timeouts_edited_args_and_max_iterations() {
         scope: ApprovalScope::Once,
         message: Some("use staging".into()),
         edited_arguments: None,
-        allow_network_once: false,
     });
     let host = FakeHost::new(&clock)
         .say(AgentRole::User, "hi")

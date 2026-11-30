@@ -41,11 +41,8 @@ window.PD = window.PD || {};
           row("最大重定向跳数", "单次请求允许的最大重定向次数（0–50，默认 10）。", num("10", "次")),
           row("校验 TLS 证书", "建议始终保持开启；如需信任内网自签名证书，请在「网络」页配置自定义 CA 证书包。", sw(true)),
         ].join("")),
-        sec("编辑器与高亮", [
+        sec("编辑器", [
           row("Tab 缩进宽度", "请求正文、JSON 与脚本编辑器按下 Tab 插入的空格数。", num("2", "空格")),
-          row("自动换行", "在编辑器和响应查看器中自动折行显示超长文本。", sw(true)),
-          row("请求编辑器语法高亮上限", "超过此大小的请求正文将回退为纯文本以保证流畅编辑（1–65,536 KiB，默认 1,024 KiB）。", num("1024", "KiB")),
-          row("响应查看器语法高亮上限", "超过此大小的响应正文不执行语法着色（1–65,536 KiB，默认 512 KiB）。", num("512", "KiB")),
         ].join("")),
         sec("响应体与大报文阈值", [
           row("单次响应读取上限", "单次响应最多读取入内存的字节数，超出部分截断（1–512 MiB，默认 10 MiB）。", num("10", "MiB")),
@@ -140,7 +137,7 @@ window.PD = window.PD || {};
         sec("并发与内置类型", [
           row("单次运行最大子智能体数", "限制主智能体一次可派生的并发子任务数量。", num("4", "个")),
           row("Explore（只读探索）", "仅具备搜索、读文件等只读工具，无网络写入权限。", `<button class="select-pill mono" data-popover="chat-model">deepseek-v4-flash ▾</button>`),
-          row("General（通用执行）", "继承主对话权限评估顺序与沙箱约束。", `<button class="select-pill mono" data-popover="chat-model">跟随主模型 ▾</button>`),
+          row("General（通用执行）", "继承主对话权限评估顺序。", `<button class="select-pill mono" data-popover="chat-model">跟随主模型 ▾</button>`),
         ].join("")),
       ].join(""),
     },
@@ -153,7 +150,7 @@ window.PD = window.PD || {};
             <tbody>
               <tr><td class="mono">read_file / grep</td><td>读取对话文件夹内的文件 / 在文件夹中搜索文件内容</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
               <tr><td class="mono">edit_file / write_file</td><td>用补丁改动文件的一部分 / 创建或完整替换文件</td><td><button class="select-pill" data-toast="策略可选：跟随模式 / 允许 / 始终询问 / 阻止">跟随模式 ▾</button></td></tr>
-              <tr><td class="mono">shell</td><td>在沙箱内、于文件夹中运行命令（串联命令总是会询问）</td><td><button class="select-pill" data-toast="shell 默认策略：始终询问">始终询问 ▾</button></td></tr>
+              <tr><td class="mono">shell</td><td>在文件夹中运行命令（串联命令总是会询问）</td><td><button class="select-pill" data-toast="shell 默认策略：始终询问">始终询问 ▾</button></td></tr>
               <tr><td class="mono">send_request</td><td>发送已保存或新建的请求并读取响应</td><td><button class="select-pill" data-toast="send_request 默认策略：跟随模式">跟随模式 ▾</button></td></tr>
             </tbody>
           </table>`, false, true),
@@ -172,11 +169,11 @@ window.PD = window.PD || {};
             <div class="perm-step"><span class="perm-ix">5</span><b>单工具允许</b><span class="text-muted">工具页设为“允许”的工具</span><span class="tag">1条</span></div>
             <div class="perm-step"><span class="perm-ix">6</span><b>模式默认</b><span class="text-muted">新对话：自动批准只读</span><span class="text-faint">—</span></div>
           </div>
-          <p class="set-row-desc">完全权限不降低前三层，也不关闭沙箱。</p>`, false, true),
-        sec("默认权限与沙箱", [
+          <p class="set-row-desc">完全权限不降低前三层。</p>`, false, true),
+        sec("默认权限", [
           row("新对话默认权限模式", "可在单个对话底部模式芯片临时切换。", seg(["每次询问", "自动批准只读"], 1)),
           row("无人应答审批超时", "超时后自动标记为超时未运行（不记作拒绝）。", num("600", "秒")),
-          row("Shell 命令执行超时", "单条沙箱命令最长执行时间。", num("120", "秒")),
+          row("Shell 命令执行超时", "单条命令最长执行时间。", num("120", "秒")),
         ].join("")),
       ].join(""),
     },
@@ -357,7 +354,7 @@ window.PD = window.PD || {};
         </div>
         ${sec("运行环境", [
           row("系统", "", `<span class="mono fs-xs">macOS · GPUI (Metal) + Rust 2024</span>`),
-          row("诊断信息", "版本、系统、沙箱、网关状态与服务商数，用于反馈。不含密钥、服务商名称或主机名，也不会自动发送。", `<button class="btn btn-sm" data-toast="已复制诊断信息">复制</button>`),
+          row("诊断信息", "版本、系统、网关状态与服务商数，用于反馈。不含密钥、服务商名称或主机名，也不会自动发送。", `<button class="btn btn-sm" data-toast="已复制诊断信息">复制</button>`),
         ].join(""), false)}`,
     },
   };

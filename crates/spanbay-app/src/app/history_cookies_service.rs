@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::platform::{normalize_display_path, write_private_file};
-use crate::workspace::models::{cookie_expiry_at, format_cookie_date, parse_cookie_date};
+use crate::workspace::models::format_cookie_date;
 use crate::workspace::{
     CookieJarEntry, CookieJarEntryId, CookieJarExport, CookieJarExportSaveResult, CookieJarImport,
     CookieJarImportOpenFileResult, CookieJarImportResult, EnvironmentId, ExecutionHistoryEntry,
@@ -40,45 +40,6 @@ pub fn history_get_impl(
         .get_execution_history(workspace.as_str(), &history_entry_id)
         .map_err(command_error)?
         .ok_or_else(|| not_found_in_workspace("history entry", &id, &workspace_id))
-}
-
-/// Deletes several history entries of `workspace_id`, returning only the ids actually deleted;
-/// ids unknown or owned by another workspace are skipped and left intact.
-pub fn history_delete_many_impl(
-    state: &AppState,
-    workspace_id: String,
-    ids: Vec<String>,
-) -> Result<Vec<String>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let history_entry_ids = ids
-        .iter()
-        .map(|id| HistoryEntryId::new(id).map_err(command_error))
-        .collect::<Result<Vec<_>, _>>()?;
-    let store = state.store();
-    store
-        .delete_execution_history_entries(workspace.as_str(), &history_entry_ids)
-        .map(|deleted_ids| {
-            deleted_ids
-                .into_iter()
-                .map(|id| id.as_str().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .map_err(command_error)
-}
-
-/// Deletes every history entry of a workspace, returning the deleted ids.
-pub fn history_clear_impl(state: &AppState, workspace_id: String) -> Result<Vec<String>, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let store = state.store();
-    store
-        .delete_all_execution_history(workspace_id.as_str())
-        .map(|deleted_ids| {
-            deleted_ids
-                .into_iter()
-                .map(|id| id.as_str().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .map_err(command_error)
 }
 
 /// Deletes the rows of a workspace that `filter` selects ("Clear filtered") and returns
@@ -447,153 +408,6 @@ pub fn cookie_jar_update_flags_impl(
             secure,
             http_only,
             same_site.as_deref(),
-            &updated_at,
-        )
-        .map_err(command_error)?;
-    flagged_or_not_found(updated, &id, &workspace_id)
-}
-
-/// Validates a cookie `Expires` date (the forms [`parse_cookie_date`] reads); blank clears it.
-fn normalize_cookie_expires(value: Option<String>) -> Result<Option<String>, AppError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let trimmed = value.trim();
-
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-
-    parse_cookie_date(trimmed)
-        .map(|_| Some(trimmed.to_owned()))
-        .ok_or_else(|| AppError::validation(format!("invalid cookie Expires value: {trimmed}")))
-}
-
-/// Validates a cookie `Max-Age` (integer seconds); blank clears it.
-fn normalize_cookie_max_age(value: Option<String>) -> Result<Option<String>, AppError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let trimmed = value.trim();
-
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-
-    trimmed
-        .parse::<i64>()
-        .map(|_| Some(trimmed.to_owned()))
-        .map_err(|_| AppError::validation(format!("invalid cookie Max-Age value: {trimmed}")))
-}
-
-/// Updates a cookie's expiry; unknown or foreign ids are `NotFound`. Like a response cookie, the
-/// result is stored as an absolute `Expires` fixed now: a `Max-Age` counts from this edit and
-/// wins over `Expires` (RFC 6265 §5.3); both blank makes a session cookie.
-pub fn cookie_jar_update_expiry_impl(
-    state: &AppState,
-    workspace_id: String,
-    id: String,
-    expires: Option<String>,
-    max_age: Option<String>,
-) -> Result<CookieJarEntry, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let cookie_jar_entry_id = CookieJarEntryId::new(&id).map_err(command_error)?;
-    let expires = normalize_cookie_expires(expires)?;
-    let max_age = normalize_cookie_max_age(max_age)?;
-    let expires = cookie_expiry_at(expires.as_deref(), max_age.as_deref(), SystemTime::now())
-        .map(format_cookie_date);
-    let updated_at = cookie_jar_timestamp();
-    let updated = state
-        .store()
-        .update_cookie_jar_entry_expiry(
-            workspace.as_str(),
-            &cookie_jar_entry_id,
-            expires.as_deref(),
-            None,
-            &updated_at,
-        )
-        .map_err(command_error)?;
-    flagged_or_not_found(updated, &id, &workspace_id)
-}
-
-/// Trims a cookie key field and rejects a blank one.
-fn normalize_cookie_key_field(label: &'static str, value: String) -> Result<String, AppError> {
-    let trimmed = value.trim();
-
-    if trimmed.is_empty() {
-        return Err(AppError::validation(format!(
-            "cookie {label} cannot be blank"
-        )));
-    }
-
-    Ok(trimmed.to_owned())
-}
-
-/// Trims a cookie domain, drops leading dots and lowercases it.
-fn normalize_cookie_key_domain(value: String) -> Result<String, AppError> {
-    let domain = normalize_cookie_key_field("domain", value)?
-        .trim_start_matches('.')
-        .to_ascii_lowercase();
-
-    normalize_cookie_key_field("domain", domain)
-}
-
-/// Trims a cookie path and guarantees the leading `/`.
-fn normalize_cookie_key_path(value: String) -> Result<String, AppError> {
-    let path = normalize_cookie_key_field("path", value)?;
-
-    if path.starts_with('/') {
-        Ok(path)
-    } else {
-        Ok(format!("/{path}"))
-    }
-}
-
-/// Renames a cookie or moves it to another domain/path; unknown or foreign ids are `NotFound`.
-pub fn cookie_jar_update_key_impl(
-    state: &AppState,
-    workspace_id: String,
-    id: String,
-    name: String,
-    domain: String,
-    path: String,
-) -> Result<CookieJarEntry, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let cookie_jar_entry_id = CookieJarEntryId::new(&id).map_err(command_error)?;
-    let name = normalize_cookie_key_field("name", name)?;
-    let domain = normalize_cookie_key_domain(domain)?;
-    let path = normalize_cookie_key_path(path)?;
-    let updated_at = cookie_jar_timestamp();
-    let updated = state
-        .store()
-        .update_cookie_jar_entry_key(
-            workspace.as_str(),
-            &cookie_jar_entry_id,
-            &name,
-            &domain,
-            &path,
-            &updated_at,
-        )
-        .map_err(command_error)?;
-    flagged_or_not_found(updated, &id, &workspace_id)
-}
-
-/// Toggles whether a cookie is host-only; unknown or foreign ids are `NotFound`.
-pub fn cookie_jar_update_scope_impl(
-    state: &AppState,
-    workspace_id: String,
-    id: String,
-    host_only: bool,
-) -> Result<CookieJarEntry, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let cookie_jar_entry_id = CookieJarEntryId::new(&id).map_err(command_error)?;
-    let updated_at = cookie_jar_timestamp();
-    let updated = state
-        .store()
-        .update_cookie_jar_entry_scope(
-            workspace.as_str(),
-            &cookie_jar_entry_id,
-            host_only,
             &updated_at,
         )
         .map_err(command_error)?;

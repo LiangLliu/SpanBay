@@ -182,12 +182,6 @@ pub fn split_user_message_parts(parts: &[HubPart]) -> UserMessageDisplay {
     }
 }
 
-/// Returns only the user-authored text from legacy message `parts`, excluding strict `<context>` blocks.
-#[must_use]
-pub fn user_authored_text(parts: &[HubPart]) -> String {
-    split_user_message_parts(parts).user_text
-}
-
 /// Removes the given sorted/unsorted synthetic token byte ranges from `text` so user-submitted
 /// text never contains [`SYNTHETIC_CHIP_SENTINEL`] placeholders.
 #[must_use]

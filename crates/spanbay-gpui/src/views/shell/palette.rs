@@ -100,12 +100,14 @@ impl CommandPaletteView {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Returns the current search box text (used by tests and callers inspecting `>` prefix).
     #[must_use]
     pub fn query_text(&self, cx: &App) -> String {
         self.search_input.read(cx).value().to_string()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Returns the live shortcut badge displayed for the palette item with `item_id`.
     #[must_use]
     pub fn shortcut_for_item(&self, item_id: &str) -> Option<String> {

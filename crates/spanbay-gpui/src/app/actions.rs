@@ -3,7 +3,7 @@
 //!
 //! Pure shortcut metadata, formatting, OS-reserved checks, and scope-aware conflict detection live
 //! in [`spanbay_desktop::shortcuts`] (single source of truth). This module maps every
-//! [`ShortcutSpec`] into GPUI [`Action`]s and binds them via [`KeyBinding::load`] with explicit
+//! shortcut spec into GPUI [`Action`]s and binds them via [`KeyBinding::load`] with explicit
 //! context predicates (never `context = None`).
 
 use std::collections::{BTreeMap, HashSet};
@@ -17,11 +17,9 @@ use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::tr;
 
 pub use spanbay_desktop::shortcuts::{
-    ReservedCheck, ReservedReason, SHORTCUT_SPECS, ShortcutCategory, ShortcutOs, ShortcutScope,
-    ShortcutSpec, UNBOUND_KEY, canonical_spec_id, canonicalize_user_input, check_os_reserved,
-    contexts, effective_key, find_scope_conflict, format_key_display, has_custom_override,
-    is_unbound_override, keys_equal_on_os, normalize_override_value, raw_override_for,
-    shortcut_label, spec_by_id,
+    SHORTCUT_SPECS, ShortcutCategory, ShortcutOs, UNBOUND_KEY, canonicalize_user_input,
+    check_os_reserved, contexts, effective_key, find_scope_conflict, format_key_display,
+    has_custom_override, keys_equal_on_os, shortcut_label, spec_by_id,
 };
 
 gpui_kit::actions!(

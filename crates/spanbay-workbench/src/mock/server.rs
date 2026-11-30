@@ -34,7 +34,7 @@ use crate::workspace::items::{
 use super::callbacks::spawn_callbacks;
 use super::crud::LiveBuckets;
 use super::fanout::LogHub;
-use super::history::MockHistorySink;
+use super::history::MockHistoryWriter;
 use super::http::{MAX_HEADER_BYTES, ParsedRequest, build_response, json_headers, read_request};
 use super::live_data::initial_value;
 use super::logs::{MOCK_LOG_CAPACITY, elapsed_ms, now_ms, phase_ms, push_log, push_rejection};
@@ -118,7 +118,7 @@ pub struct MockServerManager {
     /// (`mock.log_capacity`).
     log_capacity: AtomicUsize,
     /// Receives one history row per served request; `None` records nothing.
-    history: Option<Arc<dyn MockHistorySink>>,
+    history: Option<Arc<MockHistoryWriter>>,
     /// Host names besides loopback the Host guard of every server accepts
     /// (`mock.extra_allowed_hosts`); shared with the running servers, so a change applies at once.
     extra_hosts: Arc<RwLock<Vec<String>>>,
@@ -174,7 +174,7 @@ impl ServerState {
         client: reqwest::Client,
         log_capacity: usize,
         handle: Handle,
-        history: Option<Arc<dyn MockHistorySink>>,
+        history: Option<Arc<MockHistoryWriter>>,
         extra_hosts: Arc<RwLock<Vec<String>>>,
     ) -> Self {
         let endpoint_prefix = normalized_prefix(&server.endpoint_prefix);
@@ -234,7 +234,7 @@ pub(super) struct ServerState {
     /// The server runtime, for the timers that flush log batches.
     pub(super) handle: Handle,
     /// Where the history row of every served request goes.
-    pub(super) history: Option<Arc<dyn MockHistorySink>>,
+    pub(super) history: Option<Arc<MockHistoryWriter>>,
     /// The manager's extra allowed hosts.
     pub(super) extra_hosts: Arc<RwLock<Vec<String>>>,
     /// Proxied exchanges kept while recording is on.
@@ -250,11 +250,11 @@ impl MockServerManager {
 
     /// Creates a manager whose servers submit one history row per served request to `history`.
     #[must_use]
-    pub fn with_history(history: Arc<dyn MockHistorySink>) -> Self {
+    pub fn with_history(history: Arc<MockHistoryWriter>) -> Self {
         Self::build(Some(history))
     }
 
-    fn build(history: Option<Arc<dyn MockHistorySink>>) -> Self {
+    fn build(history: Option<Arc<MockHistoryWriter>>) -> Self {
         Self {
             running: Mutex::default(),
             runtime: Mutex::default(),

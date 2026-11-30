@@ -13,7 +13,7 @@ use crate::agent::model::AgentMcpServer;
 use crate::agent::skills::SkillInfo;
 use crate::app::settings_service::local_only_fields;
 use crate::error::AppError;
-use crate::llm::store::{self, Alias, KeyStrategy, Provider, ProviderModel};
+use crate::llm::store::{self, KeyStrategy, Provider, ProviderModel};
 use crate::settings::{Settings, SettingsSection, remove_path};
 use crate::workspace::models::{
     Collection, Environment, EnvironmentVariable, Folder, GlobalProfile, Request, Workspace,
@@ -114,8 +114,14 @@ pub(super) struct ProviderBody {
 }
 
 #[derive(Serialize, Deserialize)]
+pub(super) struct LegacyAlias {
+    pub(super) id: String,
+    pub(super) name: String,
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) struct AliasBody {
-    pub(super) alias: Alias,
+    pub(super) alias: LegacyAlias,
 }
 
 #[derive(Serialize, Deserialize)]

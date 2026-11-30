@@ -475,7 +475,6 @@ fn shell_non_zero_exit_code_marks_failure_and_audit_upsert_with_same_len_updates
         started_ms: None,
         ended_ms: None,
         exit_code: None,
-        sandbox: None,
         truncated: false,
         output_bytes: 0,
         spill_ref: None,

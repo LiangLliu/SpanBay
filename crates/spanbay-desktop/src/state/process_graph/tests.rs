@@ -3,7 +3,6 @@ use super::*;
 fn node(id: &str, size: (f32, f32), lane: Option<&str>) -> ProcessNodeSpec {
     ProcessNodeSpec {
         id: id.to_owned(),
-        archetype: ProcessNodeArchetype::Action,
         status: ProcessNodeStatus::Completed,
         lane_id: lane.map(str::to_owned),
         stage_hint: None,
@@ -75,7 +74,6 @@ fn heterogeneous_sizes_and_center_alignment_balance_diamond_fanout() {
 #[test]
 fn multi_output_conditional_ports_distribute_and_emit_branch_labels() {
     let mut gate = node("check_vip", (240.0, 88.0), None);
-    gate.archetype = ProcessNodeArchetype::Decision;
     gate.ports = vec![
         ProcessPortSpec::input("in"),
         ProcessPortSpec::branch("true", "VIP", ProcessEdgeTone::Completed),

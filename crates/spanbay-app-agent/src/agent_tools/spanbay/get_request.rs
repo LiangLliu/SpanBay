@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::{Tree, bound_scope, error_output, json_output, tool_spec, workspace_secrets};
-use super::draft::{method_name, request_by_path};
+use super::draft::request_by_path;
 use super::redact::{is_credential_row, redact_for_model, row_value_shown, template_only};
 use super::schema::parse_args;
 use crate::agent::limits::GET_REQUEST_BODY_BYTES;
@@ -277,7 +277,7 @@ fn find(state: &AppState, session_id: &str, args: &GetArgs) -> Result<ToolOutput
         "collection": collection,
         "folder": tree.location(&request),
         "path": tree.full_path(&request),
-        "method": method_name(request.method),
+        "method": request.method.as_str(),
         "url": request.url,
         "query": rows(&request.query_params, false),
         "path_variables": rows(&request.path_variables, false),

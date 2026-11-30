@@ -1,6 +1,6 @@
 /* SpanBay Interactive Prototype — Core State, Event Delegation & URL Router */
 (() => {
-  const byId = (id) => document.getElementById(id);
+  const byId = window.PD.byId;
   const root = document.documentElement;
   const appWin = byId("app-window");
   const stage = byId("stage");
@@ -318,7 +318,7 @@
   }
 
   // ── Unified PayloadBlock Renderer (mirrors ui/payload_viewer.rs) ─────────
-  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const esc = window.PD.esc;
   function renderPayloadBlock(raw, opts = {}) {
     const text = String(raw ?? "");
     const trimmed = text.trim();

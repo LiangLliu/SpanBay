@@ -87,7 +87,7 @@ pub use restore::{RestoreEnv, RestoreOutcome, RevokedToken, restore, restore_ori
 pub use rewrite::{RewriteReport, rewrite_model, rewrite_token};
 pub use snippets::{
     NOTE_TITLE, SnippetBlock, SnippetClient, SnippetRequest, TOKEN_PLACEHOLDER, WARNING_TITLE,
-    client_snippets, code_samples,
+    client_snippets,
 };
 pub use write::{AppliedFile, ApplyResult, apply};
 

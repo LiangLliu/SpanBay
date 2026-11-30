@@ -100,16 +100,6 @@ impl Protocol {
             Self::DecisionOpenai => "/decisions",
         }
     }
-
-    /// Authentication the protocol's own vendor uses when a provider does not say otherwise.
-    #[must_use]
-    pub const fn default_auth(self) -> AuthStyle {
-        match self {
-            Self::AnthropicMessages => AuthStyle::XApiKey,
-            Self::Gemini => AuthStyle::XGoogApiKey,
-            _ => AuthStyle::Bearer,
-        }
-    }
 }
 
 /// How the secret travels.

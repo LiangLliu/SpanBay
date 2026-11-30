@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::read::Reading;
 use super::types::{AiToolCallDto, AiVectorDto};
 use crate::llm::adapters::{self, embeddings};
-use crate::llm::hub::{HubEvent, HubFinish, HubPart, HubResponse, HubUsage, collect_events};
+use crate::llm::hub::{HubEvent, HubPart, HubResponse, HubUsage, collect_events};
 use crate::llm::wire::Protocol;
 
 /// How many values of each embedding vector are shown.
@@ -27,17 +27,6 @@ pub(super) struct Merged {
     pub model: Option<String>,
     /// An error event inside the stream.
     pub stream_error: Option<String>,
-}
-
-fn finish_word(finish: &HubFinish) -> String {
-    match finish {
-        HubFinish::Stop => "stop".to_owned(),
-        HubFinish::Length => "length".to_owned(),
-        HubFinish::Pause => "pause".to_owned(),
-        HubFinish::ToolCalls => "tool_calls".to_owned(),
-        HubFinish::ContentFilter => "content_filter".to_owned(),
-        HubFinish::Other(other) => other.clone(),
-    }
 }
 
 fn from_response(response: &HubResponse) -> Merged {
@@ -87,7 +76,7 @@ pub(super) fn from_stream(reading: &Reading) -> Merged {
             ..Merged::default()
         },
     };
-    merged.finish = reading.finish.as_ref().map(finish_word);
+    merged.finish = reading.finish.as_ref().map(|f| f.as_str().to_owned());
     merged.stream_error = merged.stream_error.or(stream_error);
     merged
 }
@@ -116,7 +105,7 @@ pub(super) fn from_body(protocol: Protocol, raw: &[u8]) -> Result<Merged, String
         .decode_response(&json)
         .map_err(|error| error.message().to_owned())?;
     let mut merged = from_response(&response);
-    merged.finish = Some(finish_word(&response.finish));
+    merged.finish = Some(response.finish.as_str().to_owned());
     Ok(merged)
 }
 

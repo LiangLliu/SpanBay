@@ -4,7 +4,7 @@
 (() => {
   const CS = window.PD.CS;
   const { t, banner, frag } = CS;
-  const esc = CS.esc || ((s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"));
+  const esc = window.PD.esc;
   const $ = (s, r = document) => r.querySelector(s);
   const ov = () => window.SpanBayOverlays;
   const mod = $('.module-view[data-module="chat"]');
@@ -362,7 +362,7 @@
         ["command", "命令审批（操作符高亮）"],
         ["diff", "文件编辑审批（完整 Diff 默认展开）"],
         ["deny", "带反馈拒绝（不中断当前轮）"],
-        ["high_risk", "高风险（远端推送 / 无沙箱）"],
+        ["high_risk", "高风险（远端推送）"],
       ],
       thread: (v) => `
         <div class="turn-block">

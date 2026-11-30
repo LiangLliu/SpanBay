@@ -222,6 +222,7 @@ impl MockView {
         self.create_server_with((!name.is_empty()).then_some(name), port, cx);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn create_server(&mut self, cx: &mut Context<Self>) {
         self.create_server_with(None, None, cx);
     }

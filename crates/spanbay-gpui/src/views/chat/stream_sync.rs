@@ -40,8 +40,7 @@ impl ChatView {
         }
         let rt = runtime(cx);
         let (sink, rx) = channel_sink::<Sequenced<AgentAttention>>();
-        if let Ok(sub_id) = agent_attention_subscribe_impl(rt.state(), None, sink) {
-            self.attention_sub_id = Some(sub_id);
+        if agent_attention_subscribe_impl(rt.state(), None, sink).is_ok() {
             self.attention_task = Some(subscribe_stream_into(cx, rx, 16, |this, batch, cx| {
                 if !batch.is_empty() {
                     this.load_board(cx);
@@ -389,11 +388,11 @@ impl ChatView {
                     self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
                 }
             }
-            let plaintext = self.thread.messages.iter().any(|m| {
-                m.id == id
-                    && reasoning::extract_message_reasoning(m, None).0.kind
-                        == reasoning::ReasoningKind::Plaintext
-            });
+            let plaintext = self
+                .thread
+                .messages
+                .iter()
+                .any(|m| m.id == id && reasoning::message_has_reasoning(m));
             if plaintext && !self.collapsed_live_reasoning {
                 self.expanded_reasoning.insert(format!("reason-{id}"));
             }

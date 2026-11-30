@@ -72,8 +72,8 @@ fn remembered(
 /// always something narrower than the tool: `Once` nothing, `Session` the card's rule (an argv
 /// prefix, a folder, a host, a method and host, a provider) in this chat, `WorkspacePattern` the
 /// same rule in this chat's folder, `Tool` (read-only tools only) a per-tool Settings value; a
-/// denial is never remembered. Only the scopes the card offered are accepted. `edited_arguments` replace the call's arguments (re-validated before the tool runs);
-/// `allow_network_once` lets this one shell call use the network. Returns `false` when nothing
+/// denial is never remembered. Only the scopes the card offered are accepted. `edited_arguments`
+/// replace the call's arguments (re-validated before the tool runs). Returns `false` when nothing
 /// waits for the call (already answered, timed out, or the run ended).
 ///
 /// # Errors

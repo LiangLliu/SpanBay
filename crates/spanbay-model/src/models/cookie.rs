@@ -1,9 +1,12 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "test-support"))]
 use url::Url;
 
-use crate::validation::{WorkspaceError, validate_id, validate_url};
+#[cfg(any(test, feature = "test-support"))]
+use crate::validation::validate_url;
+use crate::validation::{WorkspaceError, validate_id};
 
 use super::{CookieJarEntryId, RequestId, WorkspaceId};
 
@@ -45,6 +48,7 @@ impl CookieJarEntry {
     }
 
     /// Builds an entry from a `Set-Cookie` response, resolving domain and path against `final_url`.
+    #[cfg(any(test, feature = "test-support"))]
     #[allow(clippy::too_many_arguments)]
     pub fn from_response_cookie(
         workspace_id: impl AsRef<str>,
@@ -96,7 +100,7 @@ impl CookieJarEntry {
     }
 
     /// Builds an entry from a cookie whose scope was already resolved against the hop URL
-    /// that set it. Unlike [`Self::from_response_cookie`], the domain is not re-validated
+    /// that set it. Unlike `from_response_cookie`, the domain is not re-validated
     /// against a single response host, so cookies captured before a cross-host redirect
     /// are stored under the host that actually set them.
     #[allow(clippy::too_many_arguments)]

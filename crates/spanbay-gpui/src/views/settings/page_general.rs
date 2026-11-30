@@ -86,29 +86,6 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                         },
                     )),
                     cx,
-                ))
-                .child(setting_row(
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_general_check_for_updates_on_launch(),
-                    Some(SharedString::from(
-                        crate::ui::tr(cx).settings().page_data_off_by_default(),
-                    )),
-                    Some(SharedString::from(
-                        crate::ui::tr(cx)
-                            .settings()
-                            .page_general_query_the_release_feed_on(),
-                    )),
-                    toggle_switch("gen-updates", general.check_updates_on_launch).on_change(
-                        cx.listener(|this, checked: &bool, _, cx| {
-                            this.patch_section(
-                                CoreSection::General,
-                                serde_json::json!({ "check_updates_on_launch": *checked }),
-                                cx,
-                            );
-                        }),
-                    ),
-                    cx,
                 )),
             cx,
         ))

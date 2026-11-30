@@ -123,7 +123,7 @@ impl WorkspaceStore {
                 request.folder_id.as_ref().map(FolderId::as_str),
                 request.name,
                 protocol_to_storage(request.protocol),
-                http_method_to_storage(request.method),
+                request.method.as_str(),
                 request.url,
                 serde_json::to_string(&request.query_params)?,
                 serde_json::to_string(&request.path_variables)?,
@@ -458,18 +458,6 @@ pub(super) fn protocol_from_storage(
             request_id: request_id.to_owned(),
             protocol: protocol.to_owned(),
         }),
-    }
-}
-
-pub(super) fn http_method_to_storage(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Head => "HEAD",
-        HttpMethod::Options => "OPTIONS",
     }
 }
 

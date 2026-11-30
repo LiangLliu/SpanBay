@@ -135,19 +135,6 @@ pub enum Density {
     Compact,
 }
 
-/// Whether UI animation is reduced.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReduceMotion {
-    /// Follow the operating system.
-    #[default]
-    System,
-    /// Always reduce motion.
-    On,
-    /// Never reduce motion.
-    Off,
-}
-
 /// How the sidebar is shown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -162,7 +149,7 @@ pub enum SidebarMode {
     Rail,
 }
 
-/// Look and feel: theme, fonts, density, motion and sidebar.
+/// Look and feel: theme, fonts, density and sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceSettings {
@@ -174,8 +161,6 @@ pub struct AppearanceSettings {
     pub mono_font_size: u8,
     /// Interface density.
     pub density: Density,
-    /// Reduced-motion preference.
-    pub reduce_motion: ReduceMotion,
     /// Sidebar presentation.
     pub sidebar: SidebarMode,
 }
@@ -187,7 +172,6 @@ impl Default for AppearanceSettings {
             ui_font_size: 13,
             mono_font_size: 12,
             density: Density::default(),
-            reduce_motion: ReduceMotion::default(),
             sidebar: SidebarMode::default(),
         }
     }
@@ -208,8 +192,6 @@ pub struct GeneralSettings {
     pub language: Language,
     /// Reopen the tabs and workspace of the last session on launch.
     pub restore_session: bool,
-    /// Look for a new version when the app starts.
-    pub check_updates_on_launch: bool,
     /// Ask the OS for attention (dock bounce) on approval-needed and on a run over 30 s that ends
     /// while the window is not focused; the dock badge count always follows pending approvals.
     pub dock_bounce: bool,
@@ -247,7 +229,6 @@ impl Default for GeneralSettings {
         Self {
             language: Language::default(),
             restore_session: true,
-            check_updates_on_launch: false,
             dock_bounce: true,
             notify_when_away: NotifyWhenAway::default(),
         }
@@ -267,40 +248,17 @@ impl GeneralSettings {
 pub struct EditorSettings {
     /// Spaces inserted by Tab.
     pub tab_size: u8,
-    /// Wrap long lines in editors.
-    pub word_wrap: bool,
-    /// Largest request text (bytes) the editor syntax-highlights.
-    pub editor_highlight_limit_bytes: u64,
-    /// Largest response text (bytes) the viewer syntax-highlights.
-    pub viewer_highlight_limit_bytes: u64,
 }
 
 impl Default for EditorSettings {
     fn default() -> Self {
-        Self {
-            tab_size: 2,
-            word_wrap: false,
-            editor_highlight_limit_bytes: MIB,
-            viewer_highlight_limit_bytes: 512 * KIB,
-        }
+        Self { tab_size: 2 }
     }
 }
 
 impl EditorSettings {
     fn validate(&self) -> Result<(), AppError> {
-        within("editor.tab_size", self.tab_size, 1, 8)?;
-        within(
-            "editor.editor_highlight_limit_bytes",
-            self.editor_highlight_limit_bytes,
-            KIB,
-            64 * MIB,
-        )?;
-        within(
-            "editor.viewer_highlight_limit_bytes",
-            self.viewer_highlight_limit_bytes,
-            KIB,
-            64 * MIB,
-        )
+        within("editor.tab_size", self.tab_size, 1, 8)
     }
 }
 
@@ -878,9 +836,6 @@ pub struct AiAgentSettings {
     pub max_image_mb: u8,
     /// Largest file attachment in megabytes.
     pub max_file_mb: u8,
-    /// Longest edge, in pixels, an attached image is downscaled to (at most 2,048: the core refuses
-    /// an image above 2,250 px).
-    pub image_max_edge_px: u16,
     /// Compact the conversation automatically when the context fills.
     pub auto_compact: bool,
     /// Context fill, in percent, that triggers automatic compaction.
@@ -891,8 +846,6 @@ pub struct AiAgentSettings {
     pub cost_cap_usd: Option<f64>,
     /// Stop a run before its next model call once it has cost this many yuan; `None` is off.
     pub cost_cap_cny: Option<f64>,
-    /// Confine `run_shell` writes to the workspace.
-    pub sandbox_writes_to_workspace: bool,
     /// Seconds a shell command may run.
     pub shell_timeout_s: u32,
     /// The user's own command patterns `run_shell` refuses (`*` matches any text), added to the
@@ -927,11 +880,6 @@ pub struct AiAgentSettings {
     /// `off` sends none anywhere. Left out of the serialized settings while `auto`.
     #[serde(skip_serializing_if = "PromptCacheMode::is_default")]
     pub prompt_cache: PromptCacheMode,
-    /// In Auto-approve reads, a shell command runs without asking when the sandbox self-test
-    /// passed, it gets no network, nothing forces an Ask, its risk is not High and no Ask or Block
-    /// rule matches. Off by default; stays on this device. Left out while off.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub sandbox_auto_run: bool,
     /// Pause a run when it and its sub-agents have used this many tokens (input and output), as
     /// at the cost cap; off when absent. Stays on this device, so a sync cannot turn it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1087,13 +1035,11 @@ impl Default for AiAgentSettings {
             max_subagents: 3,
             max_image_mb: 10,
             max_file_mb: 20,
-            image_max_edge_px: 2048,
             auto_compact: true,
             compact_threshold_pct: 85,
             keep_recent_turns: 2,
             cost_cap_usd: None,
             cost_cap_cny: None,
-            sandbox_writes_to_workspace: true,
             shell_timeout_s: 120,
             blocked_commands: Vec::new(),
             shell_env_passthrough: Vec::new(),
@@ -1103,7 +1049,6 @@ impl Default for AiAgentSettings {
             global_instructions: String::new(),
             default_permission_mode: ToolApproval::default(),
             wrap_up_last_step: true,
-            sandbox_auto_run: false,
             prompt_cache: PromptCacheMode::Auto,
             max_run_tokens: None,
             mcp_call_timeout_s: BTreeMap::new(),
@@ -1156,12 +1101,6 @@ impl AiAgentSettings {
         }
         within("ai.agent.max_image_mb", self.max_image_mb, 1, 20)?;
         within("ai.agent.max_file_mb", self.max_file_mb, 1, 100)?;
-        within(
-            "ai.agent.image_max_edge_px",
-            self.image_max_edge_px,
-            512,
-            2048,
-        )?;
         within(
             "ai.agent.compact_threshold_pct",
             self.compact_threshold_pct,
@@ -1479,7 +1418,6 @@ impl Validate for AiSettings {
             );
             agent.insert("wrap_up_last_step".to_owned(), serde_json::json!(true));
             agent.insert("prompt_cache".to_owned(), serde_json::json!("auto"));
-            agent.insert("sandbox_auto_run".to_owned(), serde_json::json!(false));
             agent.insert("max_run_tokens".to_owned(), serde_json::Value::Null);
             // A map keyed by MCP server id: an empty object lets any key through.
             agent.insert("mcp_call_timeout_s".to_owned(), serde_json::json!({}));
@@ -1494,7 +1432,6 @@ impl Validate for AiSettings {
             (*timeout).clamp(60, 3600)
         };
         self.agent.max_subagents = self.agent.max_subagents.clamp(1, 8);
-        self.agent.image_max_edge_px = self.agent.image_max_edge_px.clamp(512, 2048);
         if self.gateway.forces_token() {
             self.gateway.require_token = true;
         }

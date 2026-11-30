@@ -43,12 +43,14 @@ pub use credentials::config_fingerprint;
 pub(crate) use http::is_auth_rejection;
 pub use stdio::{BASE_ENV, LogSink};
 
-pub use adapter::{
-    McpToolAdapter, effective_hints, mcp_name_key, mcp_policy_key, mcp_server_prefix, mcp_tool_name,
-};
+#[cfg(test)]
+pub use adapter::mcp_server_prefix;
+pub use adapter::{McpToolAdapter, effective_hints, mcp_name_key, mcp_policy_key, mcp_tool_name};
+#[cfg(any(test, feature = "test-support"))]
+pub use credentials::resolve_transport;
 pub use credentials::{
     delete_server_secrets, externalize_transport, mcp_transport_global_refs, prune_server_secrets,
-    resolve_transport, resolve_transport_with_globals,
+    resolve_transport_with_globals,
 };
 pub use manager::{Clock, McpManager};
 pub use resources::{McpResource, McpResourceTool};

@@ -65,8 +65,6 @@ pub struct CapturedFrames {
 pub enum TranslationKind {
     /// A field was omitted (it is on the gateway's safe-drop list).
     Dropped,
-    /// A field moved to a different name.
-    Renamed,
     /// A field was added.
     Added,
     /// A field's value was changed.
@@ -159,6 +157,7 @@ pub struct TimingJson {
 }
 
 /// How far the timing arithmetic may be off, in milliseconds (clock reads and rounding).
+#[cfg(any(test, feature = "test-support"))]
 const TIMING_TOLERANCE_MS: u64 = 1;
 
 impl TimingJson {
@@ -166,6 +165,7 @@ impl TimingJson {
     /// attempt's `end_ms` equals `total_ms` within 1 ms, and the serving attempt's measured
     /// phases (setup, headers, first token) fit inside its `end_ms`, so its receive phase is not
     /// negative. False when an attempt's end was not measured or there is no attempt.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn check_total(&self, total_ms: u64) -> bool {
         let Some((serving, failed)) = self.attempts.split_last() else {

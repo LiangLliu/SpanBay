@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app::{EnvironmentVariableInput, environment_service::duplicate_key_message},
     error::AppError,
     flows::{check_condition, check_flow_dag_cycles, has_dag_topology},
     regex::regex_check,
@@ -20,26 +19,11 @@ use crate::{
             FLOW_MAX_RETRIES, FLOW_MAX_RETRY_WAIT_MS, FLOW_MAX_TIMEOUT_MS, Flow,
             FlowExtractionSource, MockRuleOperator, MockServer,
         },
-        validation::validate_name,
     },
 };
 
 /// Longest latency or flow-step delay, in milliseconds.
 const MAX_LATENCY_MS: u64 = 60_000;
-
-/// The stable reason of a variable-list issue, for a UI to word it in its own language.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum IssueCode {
-    /// The environment name is blank.
-    NameBlank,
-    /// A variable key is blank.
-    KeyBlank,
-    /// A plain variable has no value.
-    ValueMissing,
-    /// A variable key is already used by an earlier row.
-    KeyDuplicate,
-}
 
 /// One rejected input: the field it belongs to and the message to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,20 +32,12 @@ pub struct ValidationIssue {
     pub field: String,
     /// The message the save use-case returns for it.
     pub message: String,
-    /// The stable reason; set by the variable-list validators only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<IssueCode>,
-    /// 0-based index of the variable row the issue names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub row: Option<usize>,
 }
 
 fn issue(field: impl Into<String>, message: impl Into<String>) -> ValidationIssue {
     ValidationIssue {
         field: field.into(),
         message: message.into(),
-        code: None,
-        row: None,
     }
 }
 
@@ -91,94 +67,6 @@ pub fn first_flow_issue_error(flow: &Flow, issues: Vec<ValidationIssue>) -> Resu
         Some(keys) => error.with_keys(keys),
         None => error,
     })
-}
-
-fn name_issue(entity: &'static str, name: &str) -> Option<ValidationIssue> {
-    validate_name(entity, name)
-        .err()
-        .map(|error| issue("name", error.to_string()))
-}
-
-/// One issue per variable row the save would reject (blank key, missing plain value, and with
-/// `unique` a key an earlier row uses), in row order; `prefix[i]` names the row. A secret row
-/// without a value keeps the stored one on save, which only the save can check, so it is
-/// accepted here.
-fn variable_issues(
-    prefix: &str,
-    rows: &[EnvironmentVariableInput],
-    unique: bool,
-) -> Vec<ValidationIssue> {
-    let mut seen = HashSet::new();
-    rows.iter()
-        .enumerate()
-        .filter_map(|(index, row)| {
-            let key = row.key.trim();
-            let (code, message) = if key.is_empty() || (!row.is_secret && row.value.is_none()) {
-                let code = if key.is_empty() {
-                    IssueCode::KeyBlank
-                } else {
-                    IssueCode::ValueMissing
-                };
-                let mut row = row.clone();
-                if row.is_secret && row.value.is_none() {
-                    row.value = Some(String::new());
-                }
-                let error = row.into_domain("", &[]).err()?;
-                (code, error.message().to_owned())
-            } else if unique && !seen.insert(key) {
-                (IssueCode::KeyDuplicate, duplicate_key_message(key))
-            } else {
-                return None;
-            };
-            Some(ValidationIssue {
-                code: Some(code),
-                row: Some(index),
-                ..issue(format!("{prefix}[{index}]"), message)
-            })
-        })
-        .collect()
-}
-
-/// Issues of a folder save: a blank name.
-#[must_use]
-pub fn validate_folder(folder_name: &str) -> Vec<ValidationIssue> {
-    name_issue("folder", folder_name).into_iter().collect()
-}
-
-/// Issues of a globals save: every invalid variable row.
-#[must_use]
-pub fn validate_globals(variables: &[EnvironmentVariableInput]) -> Vec<ValidationIssue> {
-    variable_issues("variables", variables, true)
-}
-
-/// Issues of a collection save: a blank name, then every invalid variable row.
-#[must_use]
-pub fn validate_collection(
-    collection_name: &str,
-    variables: &[EnvironmentVariableInput],
-) -> Vec<ValidationIssue> {
-    let mut issues: Vec<_> = name_issue("collection", collection_name)
-        .into_iter()
-        .collect();
-    issues.extend(variable_issues("variables", variables, false));
-    issues
-}
-
-/// Issues of an environment save: a blank name, then every invalid variable row.
-#[must_use]
-pub fn validate_environment(
-    environment_name: &str,
-    variables: &[EnvironmentVariableInput],
-) -> Vec<ValidationIssue> {
-    let mut issues: Vec<_> = name_issue("environment", environment_name)
-        .map(|issue| ValidationIssue {
-            code: Some(IssueCode::NameBlank),
-            ..issue
-        })
-        .into_iter()
-        .collect();
-    issues.extend(variable_issues("variables", variables, true));
-    issues
 }
 
 /// Every issue of a mock server: blank id/name, port, latency, routes and their responses.

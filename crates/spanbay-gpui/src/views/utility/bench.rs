@@ -122,7 +122,6 @@ pub struct NativeBenchState {
     pub ime_editor: Entity<EditorState>,
     pub large_json_editor: Entity<EditorState>,
     pub large_json_stats: String,
-    pub last_json_load_ms: Option<f64>,
     pub stream_md: String,
     pub stream_tokens: usize,
     pub table_state: Entity<TableState<BenchTableDelegate>>,
@@ -162,7 +161,6 @@ impl NativeBenchState {
             ime_editor,
             large_json_editor,
             large_json_stats: "Ready (0 B)".into(),
-            last_json_load_ms: None,
             stream_md: u
                 .bench_stream_sample(crate::app::actions::format_live_key("secondary-c", cx)),
             stream_tokens: 0,
@@ -185,7 +183,6 @@ impl NativeBenchState {
             ed.set_value(buf, window, cx);
         });
         let ms = start.elapsed().as_secs_f64() * 1000.0;
-        self.last_json_load_ms = Some(ms);
         self.large_json_stats = format!(
             "Loaded {:.2} MiB into Rope Editor in {:.1} ms",
             (bytes as f64) / (1024.0 * 1024.0),

@@ -7,7 +7,7 @@
 //! the result
 //! against `ai.agent.blocked_commands` patterns and literal argv-prefix rules. It is a safety net
 //! for the user's blocklist, not a shell parser: variables, aliases, `rm -fr /` flag shuffles and
-//! scripts that build commands at run time are out of reach (the sandbox is the real boundary).
+//! scripts that build commands at run time are out of reach.
 
 use super::glob_match;
 

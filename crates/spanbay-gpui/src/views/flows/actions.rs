@@ -120,6 +120,7 @@ impl FlowsView {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn create_flow(&mut self, cx: &mut Context<Self>) {
         self.create_flow_named(None, cx);
     }

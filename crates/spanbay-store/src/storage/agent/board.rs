@@ -11,7 +11,6 @@ use spanbay_model::agent::{CurrencyCost, CurrencyTotal};
 use spanbay_model::hub::HubPart;
 
 use super::super::{StorageError, WorkspaceStore};
-use super::messages::PATH_CTE;
 use super::runs::ACTIVE_RUN_STATUSES;
 use crate::sqlite::{to_i64, to_u32, to_u64};
 
@@ -221,6 +220,7 @@ impl WorkspaceStore {
     }
 
     /// How many sub-agent runs each of `run_ids` started.
+    #[cfg(test)]
     pub fn agent_subagent_counts(
         &self,
         run_ids: &[String],
@@ -345,31 +345,6 @@ impl WorkspaceStore {
                 cost_micro: row.get(1)?,
             })
         })?;
-        rows.collect::<Result<_, _>>().map_err(Into::into)
-    }
-
-    /// Ids of the pending file changes of `session_id` (and its sub-agent chats) whose run is not
-    /// on the chat's active path: the files an abandoned branch left on disk.
-    pub fn off_branch_pending_change_ids(
-        &self,
-        session_id: &str,
-    ) -> Result<Vec<String>, StorageError> {
-        let mut statement = self.connection.prepare_cached(&format!(
-            "{PATH_CTE},
-             on_path(run_id) AS (
-                 SELECT DISTINCT m.run_id FROM agent_messages m JOIN path ON m.id = path.id
-                 WHERE m.run_id IS NOT NULL
-             )
-             SELECT c.id FROM agent_file_changes c
-             WHERE c.status IN ('pending', 'conflict')
-               AND (c.session_id = ?1
-                    OR c.session_id IN (SELECT id FROM agent_sessions WHERE parent_session_id = ?1))
-               AND c.run_id NOT IN (SELECT run_id FROM on_path)
-               AND COALESCE((SELECT parent_run_id FROM agent_runs WHERE id = c.run_id), '')
-                   NOT IN (SELECT run_id FROM on_path)
-             ORDER BY c.created_ms DESC, c.rowid DESC"
-        ))?;
-        let rows = statement.query_map(params![session_id], |row| row.get::<_, String>(0))?;
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 }

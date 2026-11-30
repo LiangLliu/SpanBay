@@ -1,9 +1,6 @@
 //! App-global profiles and app-global shared variable/secret vault persistence.
 
 use std::collections::BTreeMap;
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hash, Hasher};
-use std::sync::OnceLock;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -13,6 +10,7 @@ use spanbay_model::models::{EnvColor, EnvironmentVariable, GlobalProfile, Profil
 use spanbay_model::variables::{VariableScopes, global_scopes};
 
 use crate::sqlite::i64_from_usize;
+use crate::storage::environments::{column_value, revision_of, variable_row};
 use crate::storage::{StorageError, WorkspaceStore, secrets};
 
 /// SQL expression resolving a stored variable value: secret values live in `vault.secrets`
@@ -49,30 +47,10 @@ pub fn profile_variable_secret_ref(profile_id: &str, key: &str) -> String {
     format!("profile.{profile_id}.{key}")
 }
 
-fn revision_hash(head: impl Hash, variables: &[EnvironmentVariable]) -> String {
-    static KEY: OnceLock<RandomState> = OnceLock::new();
-    let mut hasher = KEY.get_or_init(RandomState::new).build_hasher();
-    head.hash(&mut hasher);
-    variables.len().hash(&mut hasher);
-    for variable in variables {
-        (
-            &variable.id,
-            &variable.key,
-            &variable.value,
-            &variable.local_value,
-            variable.is_secret,
-            variable.enabled,
-            &variable.note,
-        )
-            .hash(&mut hasher);
-    }
-    format!("{:016x}", hasher.finish())
-}
-
 /// Opaque per-process revision of a saved [`GlobalProfile`].
 #[must_use]
 pub fn global_profile_revision(profile: &GlobalProfile) -> String {
-    revision_hash(
+    revision_of(
         (
             &profile.name,
             profile.color,
@@ -91,22 +69,7 @@ pub fn global_profile_revision(profile: &GlobalProfile) -> String {
 /// Opaque per-process revision of the app-global shared variables list.
 #[must_use]
 pub fn app_globals_revision(variables: &[EnvironmentVariable]) -> String {
-    revision_hash((), variables)
-}
-
-fn column_value<'a>(
-    connection: &Connection,
-    secret_ref: &str,
-    variable: &'a EnvironmentVariable,
-    now: i64,
-) -> Result<Option<&'a str>, StorageError> {
-    match variable.value.as_deref() {
-        Some(value) if variable.is_secret && !value.is_empty() => {
-            secrets::put(connection, secret_ref, value, now)?;
-            Ok(Some(""))
-        }
-        other => Ok(other),
-    }
+    revision_of((), variables)
 }
 
 struct StoredProfile {
@@ -137,58 +100,6 @@ fn profile_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredProfile> {
     })
 }
 
-struct StoredVar {
-    key: String,
-    value: Option<String>,
-    local_value: Option<String>,
-    is_secret: bool,
-    enabled: bool,
-    note: String,
-    id: String,
-}
-
-fn var_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredVar> {
-    Ok(StoredVar {
-        key: row.get(0)?,
-        value: row.get(1)?,
-        local_value: row.get(2)?,
-        is_secret: row.get(3)?,
-        enabled: row.get(4)?,
-        note: row.get(5)?,
-        id: row.get(6)?,
-    })
-}
-
-impl StoredVar {
-    fn into_domain(self, owner: &str) -> Result<EnvironmentVariable, StorageError> {
-        let value = self
-            .value
-            .ok_or_else(|| StorageError::InvalidStoredVariable {
-                environment_id: owner.to_owned(),
-                key: self.key.clone(),
-                reason: if self.is_secret {
-                    "secret variable is missing value"
-                } else {
-                    "plain variable is missing value"
-                },
-            })?;
-        let mut variable = if self.is_secret {
-            EnvironmentVariable::masked(&self.key, value)?
-        } else {
-            EnvironmentVariable::plain(&self.key, value)?
-        };
-        variable.local_value = if self.is_secret {
-            None
-        } else {
-            self.local_value
-        };
-        variable.enabled = self.enabled;
-        variable.note = self.note;
-        variable.id = self.id;
-        Ok(variable)
-    }
-}
-
 fn load_profile_variables_on(
     connection: &Connection,
     profile_id: &str,
@@ -201,7 +112,7 @@ fn load_profile_variables_on(
          WHERE v.profile_id = ?1 \
          ORDER BY v.position ASC, v.key ASC"
     ))?;
-    let rows = statement.query_map(params![profile_id], var_row)?;
+    let rows = statement.query_map(params![profile_id], variable_row)?;
     let mut variables = Vec::new();
     for row in rows {
         variables.push(row?.into_domain(profile_id)?);
@@ -246,7 +157,7 @@ pub fn list_app_global_variables_on(
            ON s.secret_ref = 'app_global.' || v.key \
          ORDER BY v.position ASC, v.key ASC"
     ))?;
-    let rows = statement.query_map([], var_row)?;
+    let rows = statement.query_map([], variable_row)?;
     let mut variables = Vec::new();
     for row in rows {
         variables.push(row?.into_domain("app_global")?);
@@ -510,6 +421,7 @@ impl WorkspaceStore {
     }
 
     /// Resolves the app-global [`VariableScopes`] (active profile overriding Global Vault).
+    #[cfg(test)]
     pub fn resolve_global_scopes(&self) -> Result<VariableScopes, StorageError> {
         resolve_global_scopes_on(&self.connection)
     }

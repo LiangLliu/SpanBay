@@ -1,6 +1,6 @@
 /* SpanBay Prototype — Unified Overlay Engine (Dialogs, Wizards, Drawers, Popovers, Toasts) */
 window.SpanBayOverlays = (() => {
-  const byId = (id) => document.getElementById(id);
+  const byId = window.PD.byId;
   const dialogRoot = () => byId("dialog-root");
   const drawerRoot = () => byId("drawer-root");
   const popRoot = () => byId("popover-root");
@@ -652,5 +652,5 @@ window.SpanBayOverlays = (() => {
     }
   }, true);
 
-  return { openDialog, openDrawer, openPopover, closeAllPopovers, closeDialog, closeDrawer, toast };
+  return { openDialog, openDrawer, closeAllPopovers, closeDialog, closeDrawer, toast };
 })();

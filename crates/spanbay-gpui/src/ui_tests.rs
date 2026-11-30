@@ -53,7 +53,6 @@ mod gpui_integration {
         let shell = shell_slot.expect("mounted AppShell");
 
         // 1. Navigate and render every single one of the 11 modules cleanly (including Runs).
-        assert_eq!(NavModule::ALL.len(), 11);
         for module in NavModule::ALL {
             visual.update(|window, cx| {
                 shell.update(cx, |s, cx| s.navigate(module, cx));
@@ -1516,14 +1515,6 @@ mod gpui_integration {
                 v.turn_inputs_version += 1;
                 cx.notify();
             });
-            view.update(cx, |v, cx| {
-                v.pending_handoff.set(Some(ChatHandoff::OpenProviders));
-                cx.notify();
-            });
-            assert!(matches!(
-                view.read(cx).take_pending_handoff(),
-                Some(ChatHandoff::OpenProviders)
-            ));
         });
 
         // The thread is a virtual list: it tails new output, leaving the tail keeps the
@@ -1555,8 +1546,7 @@ mod gpui_integration {
         use spanbay_desktop::core::agent::model::{
             AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentTodoItem,
             AgentTodoStatus, ApprovalCard, ApprovalScope, LiveApprovalRequest, RiskLevel, RiskTag,
-            SandboxKind, SandboxState, SandboxStatus, SessionSearchHit, ToolApprovalPreview,
-            ToolClass,
+            SessionSearchHit, ToolApprovalPreview, ToolClass,
         };
         use spanbay_desktop::core::model::hub::{HubPart, HubUsage};
         use spanbay_desktop::state::LiveApproval;
@@ -1579,20 +1569,18 @@ mod gpui_integration {
             class: ToolClass::Exec,
             read_only: false,
             destructive: true,
-            sandbox: SandboxKind::None,
             reason: "deletes files".to_owned(),
             preview: Some(ToolApprovalPreview::Command {
                 cmd: cmd.to_owned(),
                 cwd: "/tmp/work".to_owned(),
             }),
-            network: true,
             risk: RiskLevel::High,
             summary: "Run rm -rf build".to_owned(),
             full_text: None,
             card: Some(Box::new(ApprovalCard {
                 risk: RiskLevel::High,
                 risk_reason: Some("deletes files".to_owned()),
-                tags: vec![RiskTag::ChainedCommand, RiskTag::NoSandbox],
+                tags: vec![RiskTag::ChainedCommand],
                 operators: vec![
                     OperatorHit {
                         op: "\\n".to_owned(),
@@ -1613,16 +1601,12 @@ mod gpui_integration {
                 ],
                 why: None,
                 rule_not_used: Some("cargo test *".to_owned()),
-                sandbox: SandboxStatus {
-                    state: SandboxState::Missing,
-                    tier: SandboxKind::None,
-                },
                 summary: "Run rm -rf build".to_owned(),
                 offered_scopes: vec![ApprovalScope::Once, ApprovalScope::Session],
                 rule_label: None,
                 scope_disabled_reason: None,
                 layer: Some("forced_ask".to_owned()),
-                why_code: Some("no_sandbox".to_owned()),
+                why_code: Some("protected_path".to_owned()),
             })),
             requested_at_ms: 1_000,
         };
@@ -1748,8 +1732,7 @@ mod gpui_integration {
         use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
         use spanbay_desktop::core::agent::model::{
             AgentSessionInput, ApprovalCard, ApprovalDecision, ApprovalScope, HumanGateBody,
-            HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel,
-            SandboxKind, SandboxState, SandboxStatus, ToolClass,
+            HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel, ToolClass,
         };
         use spanbay_desktop::core::app::agent_session_create_impl;
         use spanbay_desktop::state::LiveApproval;
@@ -1776,10 +1759,8 @@ mod gpui_integration {
                 class: ToolClass::Exec,
                 read_only: false,
                 destructive: false,
-                sandbox: SandboxKind::Seatbelt,
                 reason: "mode".to_owned(),
                 preview: None,
-                network: false,
                 risk: RiskLevel::Medium,
                 summary: "Run cargo test".to_owned(),
                 full_text: None,
@@ -1790,10 +1771,6 @@ mod gpui_integration {
                     operators: Vec::new(),
                     why: None,
                     rule_not_used: None,
-                    sandbox: SandboxStatus {
-                        state: SandboxState::Available,
-                        tier: SandboxKind::Seatbelt,
-                    },
                     summary: "Run cargo test".to_owned(),
                     offered_scopes: vec![ApprovalScope::Once, ApprovalScope::Session],
                     rule_label: Some("cargo test *".to_owned()),
@@ -3132,7 +3109,6 @@ mod gpui_integration {
                             parallel_safe: true,
                             risk: Some("medium".to_owned()),
                             decision: Some("allow".to_owned()),
-                            sandbox: Some("seatbelt".to_owned()),
                             file_change_id: Some("fc_1".to_owned()),
                             file_path: Some("src/auth.rs".to_owned()),
                             file_added: 12,
@@ -3175,7 +3151,6 @@ mod gpui_integration {
                 waiting_for_slot: false,
                 wait: None,
                 pending_approval: None,
-                inline_allow: false,
                 plan_done: 1,
                 plan_total: 3,
                 cost_currency: Some("USD".to_owned()),
@@ -3194,8 +3169,6 @@ mod gpui_integration {
                 max_subagents: 3,
                 max_steps: 20,
                 approval_timeout_s: 600,
-                queue_messages: 5,
-                auto_compact_pct: Some(85),
             },
             cost_today: Vec::new(),
             tokens_today: TokensToday {
@@ -4425,7 +4398,7 @@ mod gpui_integration {
         use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
         use spanbay_desktop::core::agent::model::{
             AgentMessage, AgentRole, AgentSessionInput, ApprovalDecision, ApprovalScope,
-            LiveApprovalRequest, RiskLevel, SandboxKind, ToolCallStatus, ToolClass,
+            LiveApprovalRequest, RiskLevel, ToolCallStatus, ToolClass,
         };
         use spanbay_desktop::core::app::agent_session_create_impl;
         use spanbay_desktop::core::model::hub::HubPart;
@@ -4714,10 +4687,8 @@ mod gpui_integration {
                         class: ToolClass::Exec,
                         read_only: false,
                         destructive: false,
-                        sandbox: SandboxKind::Seatbelt,
                         reason: "mode".to_owned(),
                         preview: None,
-                        network: false,
                         risk: RiskLevel::Medium,
                         summary: "Run cargo test".to_owned(),
                         full_text: None,
@@ -6705,7 +6676,6 @@ mod gpui_integration {
                     kind: spanbay_desktop::state::TriggerKind::At,
                     query: "extra".into(),
                     range: trigger_start..trigger_end,
-                    occurrence: 0,
                 });
                 v.triggers.flat_actions = vec![
                     crate::views::chat::composer_triggers::TriggerRowAction::InsertChip(
@@ -9353,8 +9323,7 @@ mod gpui_integration {
         use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
         use spanbay_desktop::core::agent::model::{
             AgentRunStatus, AgentSessionInput, ApprovalDecision, ApprovalScope, HumanGateBody,
-            HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel,
-            SandboxKind, ToolClass,
+            HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel, ToolClass,
         };
         use spanbay_desktop::core::app::agent_session_create_impl;
         use spanbay_desktop::core::model::settings::ToolApproval;
@@ -9503,10 +9472,8 @@ mod gpui_integration {
                     class: ToolClass::Exec,
                     read_only: false,
                     destructive: false,
-                    sandbox: SandboxKind::Seatbelt,
                     reason: "mode".to_owned(),
                     preview: None,
-                    network: false,
                     risk: RiskLevel::Medium,
                     summary: "Run cargo test".to_owned(),
                     full_text: None,
@@ -9874,12 +9841,18 @@ mod gpui_integration {
         assert_eq!(before_sid, s1.id);
         visual.simulate_keystrokes("ctrl-tab");
         assert!(
-            wait_until(visual, &|cx| chat.read(cx).thread.session_id == s2.id),
+            wait_until(visual, &|cx| {
+                let v = chat.read(cx);
+                v.thread.session_id == s2.id && v.session.is_some()
+            }),
             "Ctrl+Tab in Chat must cycle to next recent session"
         );
         visual.simulate_keystrokes("ctrl-shift-tab");
         assert!(
-            wait_until(visual, &|cx| chat.read(cx).thread.session_id == s1.id),
+            wait_until(visual, &|cx| {
+                let v = chat.read(cx);
+                v.thread.session_id == s1.id && v.session.is_some()
+            }),
             "Ctrl+Shift+Tab in Chat must cycle back to previous session"
         );
 
@@ -9912,14 +9885,33 @@ mod gpui_integration {
             visual.read(|cx| chat.read(cx).composer.read(cx).value().to_string()),
             "stop and send now"
         );
+        let stop_send_capture = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let cap_cb = std::rc::Rc::clone(&stop_send_capture);
+        let _stop_send_obs = visual.update(|_, cx| {
+            cx.observe(&chat, move |entity, cx| {
+                let v = entity.read(cx);
+                if cap_cb.borrow().is_none() && v.thread.active_run.is_none() {
+                    *cap_cb.borrow_mut() = Some((
+                        v.thread.active_run.is_none(),
+                        v.pending_user_text.clone(),
+                        v.composer.read(cx).value().is_empty(),
+                        v.thread.queued_turns.is_empty(),
+                    ));
+                }
+            })
+        });
         visual.simulate_keystrokes(&sec("shift-enter"));
         draw(visual);
         assert_eq!(
-            visual.read(|cx| chat.read(cx).pending_user_text.clone()),
-            Some("stop and send now".to_owned()),
-            "⇧⌘↵ in composer must stop active turn and send composer text immediately"
+            *stop_send_capture.borrow(),
+            Some((true, Some("stop and send now".to_owned()), true, true)),
+            "⇧⌘↵ in composer must stop active turn and send composer text immediately without queueing"
         );
-        assert!(visual.read(|cx| chat.read(cx).composer.read(cx).value().is_empty()));
+        drop(_stop_send_obs);
+        assert!(
+            wait_until(visual, &|cx| !chat.read(cx).is_submitting()),
+            "stop-and-send dispatch must settle before subsequent session creation"
+        );
 
         // ⌘N creates a brand new chat session.
         let before_count = visual.read(|cx| chat.read(cx).sessions.len());

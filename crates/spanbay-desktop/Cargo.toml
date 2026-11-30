@@ -9,6 +9,10 @@ publish = false
 [lints]
 workspace = true
 
+
+[features]
+default = []
+test-support = []
 [dependencies]
 arboard.workspace = true
 base64.workspace = true

@@ -535,17 +535,6 @@ pub fn environment_delete_impl(
     Ok(token)
 }
 
-/// The Undo toast of `token` was dismissed: the held environment stays restorable for 1 s more
-/// (never past 60 s after the delete) and is then dropped with its secret values. Returns
-/// `false` for an unknown or expired token.
-pub fn environment_undo_commit_impl(state: &AppState, token: UndoToken) -> bool {
-    let committed = state.env_undo.commit_at(Instant::now(), &token.0);
-    if committed {
-        state.env_undo.arm_timer();
-    }
-    committed
-}
-
 pub(crate) fn environment_delete_at(
     state: &AppState,
     workspace_id: &str,
@@ -938,14 +927,6 @@ pub fn environment_variable_define(
         owner_id,
         created,
     })
-}
-
-/// `environment_variable_save`: [`environment_variable_define`] for the webview.
-pub fn environment_variable_save_impl(
-    state: &AppState,
-    input: DefineVariableInput,
-) -> Result<DefineVariableResult, AppError> {
-    environment_variable_define(state, input, "ui")
 }
 
 /// One layer that holds a name, as the Resolved tab lists it under the winner.

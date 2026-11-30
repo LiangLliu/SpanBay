@@ -3,8 +3,12 @@
 
 use rusqlite::{Connection, params};
 
-use super::{ProviderModel, atomic, db, get_model, json_text, to_i64};
-use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
+#[cfg(any(test, feature = "test-support"))]
+use super::{ProviderModel, atomic};
+use super::{db, get_model, json_text};
+use crate::llm::capabilities::ModelCapabilities;
+#[cfg(any(test, feature = "test-support"))]
+use crate::llm::capabilities::{Capability, CapabilitySource};
 use crate::llm::probe::apply::CapabilityChange;
 use crate::llm::probe::capability::CapabilityUpdate;
 use spanbay_base::error::AppError;
@@ -35,6 +39,7 @@ fn write_capabilities(
 ///
 /// # Errors
 /// [`AppError::NotFound`] when the model does not exist, [`AppError::Database`] otherwise.
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_model_capabilities_override(
     connection: &Connection,
     provider_id: &str,
@@ -90,28 +95,6 @@ pub fn record_measured(
         write_capabilities(connection, provider_id, model_id, &capabilities)?;
     }
     Ok(changed)
-}
-
-/// Records the context window a full context probe measured: it beats the listed value and never
-/// the user's. Returns whether a stored model changed.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn record_measured_context(
-    connection: &Connection,
-    provider_id: &str,
-    model_id: &str,
-    window: u64,
-) -> Result<bool, AppError> {
-    let changed = connection
-        .execute(
-            "UPDATE llm_provider_models SET measured_context = ?3 \
-             WHERE provider_id = ?1 AND model_id = ?2 \
-               AND (measured_context IS NULL OR measured_context <> ?3)",
-            params![provider_id, model_id, to_i64(window)],
-        )
-        .map_err(db)?;
-    Ok(changed > 0)
 }
 
 /// Writes the capability states an apply planned, or restores them on undo (`undo = true`): a

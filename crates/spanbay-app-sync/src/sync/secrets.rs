@@ -52,12 +52,6 @@ use super::SyncKind;
 /// One row of the slot mapping table: which stored secret a placeholder slot stands for.
 /// `<…>` in a template matches one or more characters.
 pub(crate) struct SlotMapping {
-    /// What the secret belongs to (documentation of the table).
-    #[allow(dead_code, reason = "documents the table; the tests print it")]
-    pub(crate) entity: &'static str,
-    /// Where it lives in the secret store, or in the URL it was cut out of (documentation).
-    #[allow(dead_code, reason = "documents the table; the tests print it")]
-    pub(crate) secret_ref: &'static str,
     /// The placeholder key in an export file.
     pub(crate) slot: &'static str,
     /// The document kinds that carry the slot.
@@ -68,8 +62,6 @@ pub(crate) struct SlotMapping {
 /// placeholders use only these slots; the test of every export fixture enforces it.
 pub(crate) const SLOT_TABLE: &[SlotMapping] = &[
     SlotMapping {
-        entity: "environment, global, global profile, app global or collection secret variable",
-        secret_ref: "env.<environment id>.<key> | global.<workspace id>.<key> | app_global.<key> | profile.<profile id>.<key> | collection.<collection id>.<key>",
         slot: "<key>",
         kinds: &[
             SyncKind::AppGlobals,
@@ -80,158 +72,106 @@ pub(crate) const SLOT_TABLE: &[SlotMapping] = &[
         ],
     },
     SlotMapping {
-        entity: "environment proxy URL user info or query",
-        secret_ref: "(part of the stored URL)",
         slot: "env.<environment id>.proxy_url.<userinfo|query>",
         kinds: &[SyncKind::Environment],
     },
     SlotMapping {
-        entity: "global profile proxy URL user info or query",
-        secret_ref: "(part of the stored URL)",
         slot: "profile.<profile id>.proxy_url.<userinfo|query>",
         kinds: &[SyncKind::GlobalProfile],
     },
     SlotMapping {
-        entity: "provider key",
-        secret_ref: "llm.key.<key id>",
         slot: "llm.<provider id>.key.<key id>",
         kinds: &[SyncKind::LlmProvider],
     },
     SlotMapping {
-        entity: "provider extra header",
-        secret_ref: "llm.<provider id>.header.<name>",
         slot: "llm.<provider id>.header.<name>",
         kinds: &[SyncKind::LlmProvider],
     },
     SlotMapping {
-        entity: "provider base URL user info or query",
-        secret_ref: "(part of the stored URL)",
         slot: "llm.<provider id>.base_url.<userinfo|query>",
         kinds: &[SyncKind::LlmProvider],
     },
     SlotMapping {
-        entity: "provider proxy URL user info or query",
-        secret_ref: "(part of the stored URL)",
         slot: "llm.<provider id>.proxy_url.<userinfo|query>",
         kinds: &[SyncKind::LlmProvider],
     },
     SlotMapping {
-        entity: "MCP environment value",
-        secret_ref: "mcp.<server id>.env.<name>",
         slot: "mcp.<server name>.env.<name>",
         kinds: &[SyncKind::McpServer],
     },
     SlotMapping {
-        entity: "MCP header value",
-        secret_ref: "mcp.<server id>.header.<name>",
         slot: "mcp.<server name>.header.<name>",
         kinds: &[SyncKind::McpServer],
     },
     SlotMapping {
-        entity: "MCP argument value",
-        secret_ref: "mcp.<server id>.arg.<flag>",
         slot: "mcp.<server name>.arg.<flag>",
         kinds: &[SyncKind::McpServer],
     },
     SlotMapping {
-        entity: "MCP URL user info or query",
-        secret_ref: "(part of the stored URL)",
         slot: "mcp.<server name>.url.<userinfo|query>",
         kinds: &[SyncKind::McpServer],
     },
     SlotMapping {
-        entity: "request, folder or collection auth credential (a literal, not a {{variable}})",
-        secret_ref: "(the `*_ref` field of the auth config)",
         slot: "<scope>.<id>.auth.<field>",
         kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
     },
     SlotMapping {
-        entity: "request credential header (Authorization, Cookie, X-Api-Key, …)",
-        secret_ref: "(the header row value)",
         slot: "request.<request id>.header.<name>",
         kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
     },
     SlotMapping {
-        entity: "request credential query row (key, token, client_secret, …)",
-        secret_ref: "(the query row value)",
         slot: "request.<request id>.query.<name>",
         kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
     },
     SlotMapping {
-        entity: "request credential form field (urlencoded or multipart text)",
-        secret_ref: "(the field value)",
         slot: "request.<request id>.form.<name>",
         kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
     },
     SlotMapping {
-        entity: "request URL user info",
-        secret_ref: "(part of the request URL)",
         slot: "request.<request id>.url.userinfo",
         kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
     },
     SlotMapping {
-        entity: "request URL credential query value",
-        secret_ref: "(part of the request URL)",
         slot: "request.<request id>.url.query.<name>",
         kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
     },
     SlotMapping {
-        entity: "flow step credential header",
-        secret_ref: "(the header override row value)",
         slot: "flow.<flow id>.step.<step id>.header.<name>",
         kinds: &[SyncKind::Flow],
     },
     SlotMapping {
-        entity: "flow step credential query row",
-        secret_ref: "(the query override row value)",
         slot: "flow.<flow id>.step.<step id>.query.<name>",
         kinds: &[SyncKind::Flow],
     },
     SlotMapping {
-        entity: "flow step credential form line (form-urlencoded body override)",
-        secret_ref: "(part of the body override text)",
         slot: "flow.<flow id>.step.<step id>.form.<name>",
         kinds: &[SyncKind::Flow],
     },
     SlotMapping {
-        entity: "flow step URL user info",
-        secret_ref: "(part of the URL override)",
         slot: "flow.<flow id>.step.<step id>.url.userinfo",
         kinds: &[SyncKind::Flow],
     },
     SlotMapping {
-        entity: "flow step URL credential query value",
-        secret_ref: "(part of the URL override)",
         slot: "flow.<flow id>.step.<step id>.url.query.<name>",
         kinds: &[SyncKind::Flow],
     },
     SlotMapping {
-        entity: "flow credential-named run input",
-        secret_ref: "(the initial variable value)",
         slot: "flow.<flow id>.var.<name>",
         kinds: &[SyncKind::Flow],
     },
     SlotMapping {
-        entity: "mock proxy request credential header",
-        secret_ref: "(the header row value)",
         slot: "mock.<server id>.proxy_header.<name>",
         kinds: &[SyncKind::Mock],
     },
     SlotMapping {
-        entity: "mock callback credential header",
-        secret_ref: "(the header row value)",
         slot: "mock.<server id>.callback.<callback id>.header.<name>",
         kinds: &[SyncKind::Mock],
     },
     SlotMapping {
-        entity: "Tavily search key",
-        secret_ref: "ai.search.tavily",
         slot: "ai.search.tavily",
         kinds: &[SyncKind::Settings],
     },
     SlotMapping {
-        entity: "Brave search key",
-        secret_ref: "ai.search.brave",
         slot: "ai.search.brave",
         kinds: &[SyncKind::Settings],
     },

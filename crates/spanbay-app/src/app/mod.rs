@@ -13,7 +13,6 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::agent::runtime::AgentRuntime;
@@ -22,7 +21,7 @@ use crate::cancel::CancellationRegistry;
 use crate::error::AppError;
 use crate::llm::client::LlmClient;
 use crate::llm::runtime::{DbHandle, LlmRuntime};
-use crate::mock::{MockHistorySink, MockHistoryWriter, MockServerManager};
+use crate::mock::{MockHistoryWriter, MockServerManager};
 use crate::platform::DataDirs;
 use crate::secrets::{SecretStore, SqliteSecretStore};
 use crate::settings::{Settings, SettingsHub};
@@ -32,7 +31,6 @@ use sync_runtime::SyncRuntime;
 
 pub(crate) mod ai_run_service;
 pub mod app_info_service;
-pub mod client_error_service;
 pub(crate) mod data_service;
 pub mod dto;
 pub mod environment_service;
@@ -76,66 +74,63 @@ mod tests;
 
 // Shell-facing API: DTOs and `*_impl` use-cases the `src-tauri` commands call.
 pub use ai_run_service::{
-    AiCompareEstimateDto, AiCompareEvent, AiCompareExportFormat, AiCompareResultDto, AiCompareRow,
-    AiCompareRunInput, AiDetectInput, AiRequestRunInput, ai_compare_estimate_impl,
-    ai_compare_export_impl, ai_compare_run_impl, ai_detect_impl, ai_request_cancel_impl,
+    AiCompareEstimateDto, AiCompareEvent, AiCompareResultDto, AiCompareRow, AiCompareRunInput,
+    AiRequestRunInput, ai_compare_estimate_impl, ai_compare_run_impl, ai_request_cancel_impl,
     ai_request_run_impl,
 };
 pub use app_info_service::{
-    AppInfoDto, SandboxInfo, SandboxSelftest, SecretStoreState, ShellInfo, app_diagnostics_impl,
-    app_info_impl, settings_registry_get_impl, workspace_counts_impl,
+    AppInfoDto, SecretStoreState, ShellInfo, app_diagnostics_impl, app_info_impl,
+    settings_registry_get_impl,
 };
-pub use client_error_service::app_report_client_error_impl;
 pub use data_service::{
     ChatRetentionPreviewDto, ClearAttachmentsOptions, DataBackupDto, DataClearReportDto,
     DataCompactDto, StorageUsageDto, chat_retention_apply_impl, chat_retention_preview_impl,
     chat_retention_run_impl, clear_attachments_impl, clear_captured_bodies_impl, data_backup_impl,
     data_compact_impl, start_chat_retention_job, storage_usage_impl,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use dto::ExecuteRequestInput;
 pub use dto::{
     CollectionRunStatus, CollectionRunSummary, EnvironmentVariableInput, ExecuteDraftRequestInput,
-    ExecuteRequestInput, GlobalsSaveInput, MockExportSaveResult, MockImportResultDto,
-    MockLiveDataDto, MockRecordingRoutesDto, MockRecordingStatusDto, MockServerStatusDto,
-    MockoonImportResultDto, MoveFolderInput, MoveRequestInput, PostmanExportDto,
-    PostmanExportSaveResult, PostmanImportResult, ResponseBodyEncoding, ResponseSaveResult,
-    RunCollectionInput, RunnerItem, RunnerResult, SaveCollectionInput, SaveEnvironmentInput,
-    SaveFolderInput, SaveRequestInput,
+    GlobalsSaveInput, MockExportSaveResult, MockImportResultDto, MockLiveDataDto,
+    MockRecordingRoutesDto, MockRecordingStatusDto, MockServerStatusDto, MockoonImportResultDto,
+    MoveRequestInput, PostmanExportDto, PostmanExportSaveResult, PostmanImportResult,
+    ResponseBodyEncoding, ResponseSaveResult, RunCollectionInput, RunnerItem, RunnerResult,
+    SaveCollectionInput, SaveEnvironmentInput, SaveFolderInput, SaveRequestInput,
 };
 pub use environment_service::{
     CollectionDto, CompareRowDto, CompareState, DefineVariableInput, DefineVariableResult,
     EnvironmentDto, EnvironmentVariableDto, GlobalsDto, ResolvedLayer, ResolvedVariable, UndoToken,
     VariableScope, environment_compare_impl, environment_delete_impl, environment_duplicate_impl,
     environment_list_impl, environment_resolved_list_impl, environment_restore_impl,
-    environment_save_impl, environment_secret_copy_impl, environment_undo_commit_impl,
-    environment_variable_define, environment_variable_save_impl, notify_environments_changed,
+    environment_save_impl, environment_secret_copy_impl, environment_variable_define,
+    notify_environments_changed,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use execution_service::request_execute_impl;
 pub use execution_service::{
-    collection_run_get_impl, execution_cancel_impl, request_body_pick_file_from_path_impl,
-    request_body_validate_file_path_with_context_impl, request_execute_draft_impl,
-    request_execute_draft_to_file_impl, request_execute_impl, response_body_fetch_impl,
-    run_collection_impl,
+    execution_cancel_impl, request_body_validate_file_path_with_context_impl,
+    request_execute_draft_impl, request_execute_draft_to_file_impl, run_collection_impl,
 };
 pub use flow_service::{
-    FlowListEntryDto, FlowRequestRef, flow_delete_impl, flow_list_impl, flow_ref_list_impl,
-    flow_run_impl, flow_run_list_impl, flow_save_impl,
+    FlowListEntryDto, flow_delete_impl, flow_list_impl, flow_run_impl, flow_run_list_impl,
+    flow_save_impl,
 };
 pub use global_context_service::{
     AppGlobalsDto, GlobalContextSnapshotDto, GlobalKeyUsageDto, GlobalProfileDto, GlobalRefItemDto,
-    SaveAppGlobalsInput, SaveGlobalProfileInput, app_global_secret_copy_impl, app_globals_get_impl,
-    app_globals_save_impl, current_global_scopes, global_context_get_impl, global_key_impact_impl,
-    global_profile_activate_impl, global_profile_delete_impl, global_profile_list_impl,
-    global_profile_save_impl, notify_global_context_changed, scan_global_references,
+    SaveAppGlobalsInput, SaveGlobalProfileInput, app_global_secret_copy_impl,
+    app_globals_save_impl, current_global_scopes, global_context_get_impl,
+    global_profile_activate_impl, global_profile_delete_impl, global_profile_save_impl,
+    notify_global_context_changed, scan_global_references,
 };
 pub use history_cookies_service::{
     HISTORY_EXPORT_FILE_NAME, HistoryExportResult, HistoryExportScope,
     cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl, cookie_jar_export_impl,
     cookie_jar_export_save_suggested_filename, cookie_jar_export_save_to_path_impl,
     cookie_jar_import_impl, cookie_jar_import_open_file_from_path_impl, cookie_jar_list_impl,
-    cookie_jar_restore_many_impl, cookie_jar_update_expiry_impl, cookie_jar_update_flags_impl,
-    cookie_jar_update_key_impl, cookie_jar_update_scope_impl, cookie_jar_update_value_impl,
-    history_clear_filtered_impl, history_clear_impl, history_delete_many_impl,
-    history_export_har_impl, history_export_save_to_path_impl, history_get_impl,
-    history_restore_many_impl,
+    cookie_jar_restore_many_impl, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
+    history_clear_filtered_impl, history_export_har_impl, history_export_save_to_path_impl,
+    history_get_impl, history_restore_many_impl,
 };
 pub use import_export_service::{
     collection_import_text_impl, environment_export_impl, environment_import_text_impl,
@@ -169,7 +164,6 @@ pub use oauth_service::{
 };
 pub use open_service::{
     agent_attachment_open_impl, agent_image_open_impl, open_path_impl, open_path_validate,
-    save_text_file_impl,
 };
 pub use response_service::{BodySource, response_filter_jsonpath_impl, response_format_body_impl};
 pub use reveal_service::{reveal_path_impl, reveal_path_validate};
@@ -179,7 +173,6 @@ pub use settings_service::{
     settings_restore_impl, settings_secret_set_impl, settings_subscribe_impl,
     settings_undo_last_reset_impl, settings_unsubscribe_impl, settings_update_impl,
 };
-pub use startup_notices::app_startup_report_impl;
 pub use system_checks::{
     CaBundleInfoDto, ProxyTestDto, ProxyTestOutcome, SearchTestResultDto, ai_search_test_impl,
     network_ca_test_impl, network_proxy_test_impl,
@@ -187,9 +180,8 @@ pub use system_checks::{
 pub use system_service::{open_external_validate, system_open_external_impl};
 pub use tree_copy_service::{CopyItemInput, CopyItemKind, CopyItemResult, tree_copy_impl};
 pub use tree_service::{
-    DeletedKind, RestoreFailureDto, RestoreReportDto, collection_delete_impl, collection_get_impl,
-    commit_delete_undo_impl, folder_delete_impl, folder_get_impl, list_dynamic_variable_names_impl,
-    request_delete_impl, request_get_impl, restore_deleted_impl, workspace_tree_impl,
+    DeletedKind, RestoreFailureDto, RestoreReportDto, collection_delete_impl, folder_delete_impl,
+    request_delete_impl, restore_deleted_impl,
 };
 pub use unresolved_scan::{
     UnresolvedCollectionDto, UnresolvedRequestDto, UnresolvedVariableDto,
@@ -197,8 +189,8 @@ pub use unresolved_scan::{
 };
 pub use workspace_service::{
     collection_list_impl, collection_save_checked_impl, collection_save_impl, folder_list_impl,
-    folder_move_impl, folder_revision, folder_save_checked_impl, folder_save_impl,
-    globals_get_impl, globals_save_impl, request_list_impl, request_move_impl, request_revision,
+    folder_revision, folder_save_checked_impl, folder_save_impl, globals_get_impl,
+    globals_save_impl, request_list_impl, request_move_impl, request_revision,
     request_save_checked_impl, request_save_impl, workspace_create_impl, workspace_delete_impl,
     workspace_list_impl, workspace_touch_impl,
 };
@@ -323,8 +315,7 @@ impl AppState {
         let store = Arc::new(Mutex::new(store));
         let mock_history =
             Arc::new(MockHistoryWriter::with_store(Arc::clone(&store)).map_err(StorageError::Io)?);
-        let history_sink: Arc<dyn MockHistorySink> = mock_history.clone();
-        let mocks = MockServerManager::with_history(history_sink);
+        let mocks = MockServerManager::with_history(Arc::clone(&mock_history));
         settings_service::apply_to_mocks(&mocks, &settings.snapshot());
         let secrets: Arc<dyn SecretStore> =
             Arc::new(SqliteSecretStore::for_database(Arc::clone(&store), &db));
@@ -507,13 +498,7 @@ pub fn command_error(error: impl Into<AppError>) -> AppError {
 }
 
 /// Current wall clock in Unix milliseconds.
-#[must_use]
-pub fn current_time_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
+pub use spanbay_base::time::now_ms as current_time_ms;
 
 /// Fails when `workspace_id` has no row, for use-cases that must not write into
 /// a deleted workspace.

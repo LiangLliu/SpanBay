@@ -103,6 +103,17 @@ pub struct KeyValue {
     pub description: Option<String>,
 }
 
+impl KeyValue {
+    /// Case-insensitive value of the first enabled header matching `name`.
+    #[must_use]
+    pub fn header_value<'a>(headers: &'a [Self], name: &str) -> Option<&'a str> {
+        headers
+            .iter()
+            .find(|header| header.enabled && header.key.eq_ignore_ascii_case(name))
+            .map(|header| header.value.as_str())
+    }
+}
+
 /// A multipart form part carrying either a text value or a file path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormPart {

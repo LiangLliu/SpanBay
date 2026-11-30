@@ -22,12 +22,7 @@ window.PD.ProcessView = (() => {
   const LANE_PAD_Y = 18;
   const LANE_GAP = 14;
 
-  const esc = (s) =>
-    String(s ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  const esc = window.PD.esc;
 
   function nodeSize(node) {
     if (node.kind === "condition") return { w: COND_W, h: COND_H };
@@ -663,5 +658,5 @@ window.PD.ProcessView = (() => {
     });
   }
 
-  return { renderGraph, renderSteps, renderTimeline, computeLayout };
+  return { renderGraph, renderSteps, renderTimeline };
 })();

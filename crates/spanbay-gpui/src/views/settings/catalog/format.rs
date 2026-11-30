@@ -6,19 +6,7 @@ use spanbay_desktop::core::model::model_catalog::{
 };
 use spanbay_desktop::core::model::settings::Language;
 
-use crate::ui::Tone;
-
-/// Maps supported ISO 4217 currency codes to their display symbol.
-#[must_use]
-pub fn currency_symbol(code: &str) -> &'static str {
-    match code.trim().to_ascii_uppercase().as_str() {
-        "CNY" | "JPY" => "¥",
-        "EUR" => "€",
-        "GBP" => "£",
-        "HKD" => "HK$",
-        _ => "$",
-    }
-}
+use crate::ui::{Tone, currency_symbol};
 
 /// Formats a non-negative price with clean precision (2 decimals for normal prices, up to 4 for
 /// tiny fractions such as cache-read tokens).
@@ -45,26 +33,7 @@ pub fn format_money(amount: f64, currency: &str) -> String {
 /// Formats optional token limits compactly (`128K`, `1M`, `16.4K`, `—`).
 #[must_use]
 pub fn format_tokens(tokens: Option<u64>) -> String {
-    let Some(n) = tokens else {
-        return "—".into();
-    };
-    if n >= 1_000_000 {
-        let m = n as f64 / 1_000_000.0;
-        if (m - m.round()).abs() < 0.05 {
-            format!("{}M", m.round() as u64)
-        } else {
-            format!("{m:.1}M")
-        }
-    } else if n >= 1_000 {
-        let k = n as f64 / 1_000.0;
-        if (k - k.round()).abs() < 0.05 {
-            format!("{}K", k.round() as u64)
-        } else {
-            format!("{k:.1}K")
-        }
-    } else {
-        n.to_string()
-    }
+    tokens.map_or_else(|| "—".into(), crate::ui::format_tokens)
 }
 
 /// Formats a Unix millisecond timestamp as `YYYY-MM-DD` (UTC) without external date crates.

@@ -64,18 +64,6 @@ impl<E> StreamReceiver<E> {
         self.rx.recv().await
     }
 
-    /// Drains all immediately available events without awaiting (for single-frame UI coalescing).
-    pub fn drain_ready(&mut self, max_batch: usize) -> Vec<E> {
-        let mut batch = Vec::new();
-        while batch.len() < max_batch {
-            match self.rx.try_recv() {
-                Ok(ev) => batch.push(ev),
-                Err(_) => break,
-            }
-        }
-        batch
-    }
-
     /// Awaits the first event and greedily drains any immediately queued siblings up to `max_batch`.
     pub async fn recv_batch(&mut self, max_batch: usize) -> Option<Vec<E>> {
         let first = self.rx.recv().await?;
@@ -411,6 +399,19 @@ mod tests {
     use spanbay_core::model::events::COALESCE_WINDOW;
 
     use super::*;
+
+    impl<E> StreamReceiver<E> {
+        fn drain_ready(&mut self, max_batch: usize) -> Vec<E> {
+            let mut batch = Vec::new();
+            while batch.len() < max_batch {
+                match self.rx.try_recv() {
+                    Ok(ev) => batch.push(ev),
+                    Err(_) => break,
+                }
+            }
+            batch
+        }
+    }
 
     fn text(seq: u64, value: &str) -> AgentEnvelope {
         AgentEnvelope {

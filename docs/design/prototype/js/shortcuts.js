@@ -2,21 +2,22 @@
 window.PD = window.PD || {};
 
 (() => {
-  const esc = (s) =>
+  const esc = (window.PD.esc = (s) =>
     String(s ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+      .replace(/'/g, "&#39;"));
+  const byId = (window.PD.byId = (id) => document.getElementById(id));
 
   const GROUPS = [
-    { id: "global", zh: "全局与窗口", en: "Global & Window", scopeZh: "全局", scopeEn: "Global", ctx: "SpanBay" },
-    { id: "navigation", zh: "导航与模块", en: "Navigation & Modules", scopeZh: "导航", scopeEn: "Navigation", ctx: "SpanBay" },
-    { id: "editing", zh: "通用编辑与执行", en: "Common Edit & Run", scopeZh: "通用", scopeEn: "Common", ctx: "SpanBay" },
-    { id: "requests", zh: "请求工作台", en: "Requests Workbench", scopeZh: "请求", scopeEn: "Requests", ctx: "Requests" },
-    { id: "chat", zh: "AI 智能体对话", en: "AI Chat Agent", scopeZh: "对话", scopeEn: "Chat", ctx: "Chat" },
-    { id: "chat_context", zh: "对话上下文与关卡交互", en: "Chat Context & Gates", scopeZh: "固定", scopeEn: "Fixed", ctx: "ChatContext", readonlyGroup: true },
+    { id: "global", zh: "全局与窗口", en: "Global & Window", ctx: "SpanBay" },
+    { id: "navigation", zh: "导航与模块", en: "Navigation & Modules", ctx: "SpanBay" },
+    { id: "editing", zh: "通用编辑与执行", en: "Common Edit & Run", ctx: "SpanBay" },
+    { id: "requests", zh: "请求工作台", en: "Requests Workbench", ctx: "Requests" },
+    { id: "chat", zh: "AI 智能体对话", en: "AI Chat Agent", ctx: "Chat" },
+    { id: "chat_context", zh: "对话上下文与关卡交互", en: "Chat Context & Gates", ctx: "ChatContext", readonlyGroup: true },
   ];
 
   // Canonical single source of truth — matches .overhaul/shortcuts-redesign-spec.md §3.3
@@ -47,7 +48,7 @@ window.PD = window.PD || {};
     { id: "nav.7", group: "navigation", scope: "global", mac: "secondary-7", linux: "secondary-7", rebindable: true, zh: "切换到「运行看板」", en: "Switch to Runs", zhDesc: "侧栏第 7 项：全局并发运行监控与执行图（严格对齐侧栏顺序）。", enDesc: "Sidebar #7: Global Runs monitor (aligned with sidebar order)." },
     { id: "nav.8", group: "navigation", scope: "global", mac: "secondary-8", linux: "secondary-8", rebindable: true, zh: "切换到「服务商」", en: "Switch to Providers", zhDesc: "侧栏第 8 项：AI 服务商、密钥探测与定价倍率。", enDesc: "Sidebar #8: AI providers, probing, and pricing." },
     { id: "nav.9", group: "navigation", scope: "global", mac: "secondary-9", linux: "secondary-9", rebindable: true, zh: "切换到「本地网关」", en: "Switch to Local Gateway", zhDesc: "侧栏第 9 项：本地代理入口、客户端令牌与备用链。", enDesc: "Sidebar #9: Local AI gateway, tokens, and fallback routes." },
-    { id: "nav.usage", group: "navigation", scope: "global", mac: "", linux: "", rebindable: true, optional: true, zh: "切换到「用量与日志」", en: "Switch to Usage & Logs", zhDesc: "侧栏第 10 项：默认经 ⌘K 跳转（不占 ⌘0 重置缩放与 Ctrl+Shift+U IBus 键），可按需自绑。", enDesc: "Sidebar #10: Unbound by default (preserves ⌘0 Zoom Reset & Linux IBus); bind here if desired." },
+    { id: "nav.usage", group: "navigation", scope: "global", mac: "", linux: "", rebindable: true, zh: "切换到「用量与日志」", en: "Switch to Usage & Logs", zhDesc: "侧栏第 10 项：默认经 ⌘K 跳转（不占 ⌘0 重置缩放与 Ctrl+Shift+U IBus 键），可按需自绑。", enDesc: "Sidebar #10: Unbound by default (preserves ⌘0 Zoom Reset & Linux IBus); bind here if desired." },
 
     // ── Common Edit & Run Verbs ──
     { id: "edit.new", group: "editing", scope: "global", mac: "secondary-n", linux: "secondary-n", rebindable: true, zh: "新建当前模块对象", en: "New Item (Active Module)", zhDesc: "按模块新建主对象：请求弹窗 / 新对话 / 新 Mock / 新流程 / 新环境 / 新服务商。", enDesc: "Create primary item in current module (request modal, new chat, mock, flow, env, provider)." },
@@ -86,7 +87,6 @@ window.PD = window.PD || {};
     { id: "ctx.gate_options", group: "chat_context", scope: "chat_ctx", mac: "1", linux: "1", displayOverride: "1–9", rebindable: false, cheatsheetOnly: true, zh: "提问卡：数字键快速勾选选项", en: "Question Card: Toggle Options 1–9", zhDesc: "仅提问卡非输入聚焦时有效，↵ 提交回答，Esc 跳过。", enDesc: "Active only on focused question gate; Enter submits, Esc skips." },
   ];
 
-  const byId = (id) => document.getElementById(id);
   const specMap = new Map(SPECS.map((s) => [s.id, s]));
   const overrides = {}; // id -> canonical keystroke string ("" means explicitly unbound for optional)
   let recordingId = null;
@@ -771,12 +771,8 @@ window.PD = window.PD || {};
   );
 
   window.PD.Shortcuts = {
-    GROUPS,
-    SPECS,
     overrides,
-    formatKey,
     displayKey,
-    effectiveKey,
     syncAllHints,
     renderSettingsHtml,
     renderSettingsInto,

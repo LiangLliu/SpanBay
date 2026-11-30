@@ -35,46 +35,39 @@ pub enum CheatsheetGroup {
 
 struct StructuralEntry {
     label_fn: fn(ShellTr) -> &'static str,
-    mac_keys: &'static [&'static str],
-    linux_keys: &'static [&'static str],
+    keys: &'static [&'static str],
     literal_prefix: Option<&'static str>,
 }
 
 const STRUCTURAL_ENTRIES: &[StructuralEntry] = &[
     StructuralEntry {
         label_fn: ShellTr::shortcuts_ctx_composer_send,
-        mac_keys: &["enter", "shift-enter"],
-        linux_keys: &["enter", "shift-enter"],
+        keys: &["enter", "shift-enter"],
         literal_prefix: None,
     },
     StructuralEntry {
         label_fn: ShellTr::shortcuts_ctx_composer_popup,
-        mac_keys: &["tab", "enter", "backspace", "escape"],
-        linux_keys: &["tab", "enter", "backspace", "escape"],
+        keys: &["tab", "enter", "backspace", "escape"],
         literal_prefix: None,
     },
     StructuralEntry {
         label_fn: ShellTr::shortcuts_ctx_approval_allow,
-        mac_keys: &["enter", "shift-enter"],
-        linux_keys: &["enter", "shift-enter"],
+        keys: &["enter", "shift-enter"],
         literal_prefix: None,
     },
     StructuralEntry {
         label_fn: ShellTr::shortcuts_ctx_approval_deny,
-        mac_keys: &["tab", "escape"],
-        linux_keys: &["tab", "escape"],
+        keys: &["tab", "escape"],
         literal_prefix: None,
     },
     StructuralEntry {
         label_fn: ShellTr::shortcuts_ctx_gate_options,
-        mac_keys: &["enter", "escape"],
-        linux_keys: &["enter", "escape"],
+        keys: &["enter", "escape"],
         literal_prefix: Some("1–9"),
     },
     StructuralEntry {
         label_fn: ShellTr::shortcuts_ctx_palette_nav,
-        mac_keys: &["up", "down", "enter", "escape"],
-        linux_keys: &["up", "down", "enter", "escape"],
+        keys: &["up", "down", "enter", "escape"],
         literal_prefix: None,
     },
 ];
@@ -151,6 +144,7 @@ impl ShortcutsOverlayView {
         self.open_settings_shortcuts.replace(false)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Returns the live formatted shortcut label currently displayed for `spec_id`.
     #[must_use]
     pub fn displayed_key_for(&self, spec_id: &str) -> Option<String> {
@@ -202,16 +196,11 @@ impl ShortcutsOverlayView {
     }
 
     fn format_structural_keys(&self, entry: &StructuralEntry) -> String {
-        let raw = if self.os.is_mac() {
-            entry.mac_keys
-        } else {
-            entry.linux_keys
-        };
-        let mut parts: Vec<String> = Vec::with_capacity(raw.len() + 1);
+        let mut parts: Vec<String> = Vec::with_capacity(entry.keys.len() + 1);
         if let Some(prefix) = entry.literal_prefix {
             parts.push(prefix.to_owned());
         }
-        for key in raw {
+        for key in entry.keys {
             parts.push(format_key_display(key, self.os));
         }
         parts.join(" / ")

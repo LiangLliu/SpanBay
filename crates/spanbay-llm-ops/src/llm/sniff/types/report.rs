@@ -3,10 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    super::{diff::SniffDiff, models::ModelKind},
-    PhaseSummary,
-};
+use super::{super::models::ModelKind, PhaseSummary};
 use crate::llm::{
     balance::BalanceReport,
     capabilities::ModelCapabilities,
@@ -345,6 +342,7 @@ pub struct SniffReport {
     pub phases: Vec<PhaseSummary>,
     /// `curl` line of the first model-list request with `$PROVIDER_API_KEY`.
     pub models_curl: String,
-    /// Changes since the saved provider's last scan (re-sniff only).
-    pub diff: Option<SniffDiff>,
+    /// Whether this scan is a re-sniff of an already-saved provider.
+    #[serde(default)]
+    pub is_resniff: bool,
 }

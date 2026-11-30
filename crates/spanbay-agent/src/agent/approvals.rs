@@ -1,6 +1,6 @@
 //! Pending tool approvals: the approval facade over [`HumanGate`](super::gate::HumanGate) (the
 //! registry, the wait and the timeout rule of `docs/architecture.md` §11.2, `docs/decisions.md`
-//! §5 D-119), plus the per-chat "Run without a sandbox" acknowledgement (process lifetime only).
+//! §5 D-119).
 //!
 //! Single responsibility: hand one [`ApprovalAnswer`] from `agent_approval_answer` to the run
 //! waiting for it. A watched run (a live subscriber and a focused window) never times out; an
@@ -13,8 +13,7 @@ pub use spanbay_model::agent::approvals::RuleContext;
 
 pub use super::gate::GateWatch as ApprovalGate;
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -40,9 +39,6 @@ pub struct ApprovalAnswer {
     /// Arguments the user edited on the card; the run re-validates them before running.
     #[serde(default)]
     pub edited_arguments: Option<String>,
-    /// Run this one shell call with network access ("Allow once with network").
-    #[serde(default)]
-    pub allow_network_once: bool,
 }
 
 /// How a wait for an approval ended.
@@ -58,14 +54,10 @@ pub enum ApprovalOutcome {
     Cancelled,
 }
 
-/// Every approval waiting for an answer, by (run id, call id), and the chats that acknowledged
-/// "Run without a sandbox".
+/// Every approval waiting for an answer, by (run id, call id).
 #[derive(Default)]
 pub struct Approvals {
     gates: Arc<HumanGate>,
-    /// Chats that chose to run commands without the sandbox. Never persisted: the choice lasts
-    /// for the app process and is never inherited by a new chat.
-    sandbox_off: Mutex<HashSet<String>>,
 }
 
 /// A registered request; dropping it unanswered forgets the request.
@@ -75,10 +67,7 @@ impl Approvals {
     /// Approvals kept in `gates`, beside the other kinds of wait.
     #[must_use]
     pub fn over(gates: Arc<HumanGate>) -> Self {
-        Self {
-            gates,
-            sandbox_off: Mutex::default(),
-        }
+        Self { gates }
     }
 
     /// Registers a request for `summary.run_id` / `summary.call_id`, before it is announced so an
@@ -130,28 +119,6 @@ impl Approvals {
             .deliver(run_id, call_id, GateAnswer::Approval(answer))
     }
 
-    /// Whether `session_id` acknowledged "Run without a sandbox".
-    #[must_use]
-    pub fn sandbox_acknowledged(&self, session_id: &str) -> bool {
-        self.sandbox_off
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(session_id)
-    }
-
-    /// Records (`on`) or withdraws the chat's "Run without a sandbox" acknowledgement.
-    pub fn acknowledge_sandbox(&self, session_id: &str, on: bool) {
-        let mut set = self
-            .sandbox_off
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if on {
-            set.insert(session_id.to_owned());
-        } else {
-            set.remove(session_id);
-        }
-    }
-
     /// Every pending request, oldest first.
     #[must_use]
     pub fn list(&self) -> Vec<PendingApprovalSummary> {
@@ -166,6 +133,7 @@ impl Approvals {
     }
 
     /// Whether `run_id` has a pending request.
+    #[cfg(test)]
     #[must_use]
     pub fn has_pending(&self, run_id: &str) -> bool {
         self.gates.has_open(run_id, GateKind::Approval)

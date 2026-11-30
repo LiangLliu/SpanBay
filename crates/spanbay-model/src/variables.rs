@@ -53,13 +53,6 @@ impl VariableScopes {
         self
     }
 
-    /// Replaces the globals scope; legacy alias of `with_globals`.
-    #[must_use]
-    pub fn with_workspace_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
-        self.globals = variables;
-        self
-    }
-
     /// Replaces the workspace globals scope.
     #[must_use]
     pub fn with_globals(mut self, variables: Vec<EnvironmentVariable>) -> Self {
@@ -91,13 +84,6 @@ impl VariableScopes {
     /// Replaces the local scope, the narrowest and highest-priority one.
     #[must_use]
     pub fn with_local_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
-        self.local = variables;
-        self
-    }
-
-    /// Replaces the local scope; alias of `with_local_vars` for per-request variables.
-    #[must_use]
-    pub fn with_request_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.local = variables;
         self
     }

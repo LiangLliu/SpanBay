@@ -316,6 +316,7 @@ impl ActiveRun {
     }
 
     /// Queues a user message for the next step boundary and wakes a waiting approval.
+    #[cfg(test)]
     pub fn push_steer(&self, message: SteerMessage) {
         let _ = self.try_push_steer(message);
     }
@@ -850,6 +851,7 @@ impl RunRegistry {
 
     /// Forgets finished runs that ended at least [`RETAIN_FINISHED`] before `now`; tests pass a
     /// later `now` instead of waiting.
+    #[cfg(test)]
     pub fn prune_at(&self, now: Instant) {
         Self::prune(&mut self.state(), now);
     }
@@ -1143,6 +1145,7 @@ impl RunRegistry {
     }
 
     /// The user opened one run; returns whether it was unseen.
+    #[cfg(test)]
     pub fn see_run(&self, run_id: &str) -> bool {
         self.state().unseen.remove(run_id).is_some()
     }
@@ -1222,6 +1225,7 @@ impl RunRegistry {
     }
 
     /// Slots in use.
+    #[cfg(test)]
     #[must_use]
     pub fn slots_in_use(&self) -> usize {
         *lock(&self.slots.used)

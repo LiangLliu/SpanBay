@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::llm::events::{LlmEvent, LlmEventHub, new_hub};
 use crate::llm::gateway::logwriter::{LOG_QUEUE, LogQueue};
@@ -33,13 +33,7 @@ mod http;
 use self::http::SharedClients;
 
 /// Current wall clock in Unix milliseconds.
-#[must_use]
-pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
+pub use spanbay_base::time::now_ms;
 
 #[derive(Debug)]
 struct Cached {
@@ -454,10 +448,6 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
         keys,
         models,
         gateway_fallbacks: store::list_fallbacks(connection)?,
-        legacy_names: store::list_legacy_names(connection)?
-            .into_iter()
-            .map(|legacy| (legacy.name, legacy.target))
-            .collect(),
         former_names: store::list_former_names(connection, 0)?
             .into_iter()
             .map(|former| {

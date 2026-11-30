@@ -192,19 +192,6 @@ fn restore_keeps_unsaved_edits_of_deleted_requests_and_drops_the_rest() {
     );
 }
 
-fn restored_tab(tab_id: &str, request_id: Option<&str>) -> RestoredTab {
-    RestoredTab {
-        tab_id: tab_id.into(),
-        request_id: request_id.map(Into::into),
-        history_entry_id: None,
-        dirty: false,
-        draft: request("req_d", "D"),
-        editor_tab: None,
-        preview: false,
-        proxy_password_lost: false,
-    }
-}
-
 #[test]
 fn a_typed_proxy_password_is_never_stored_and_its_restored_tab_is_flagged() {
     let proxied = |id: &str, url: &str| {
@@ -260,52 +247,6 @@ fn a_typed_proxy_password_is_never_stored_and_its_restored_tab_is_flagged() {
             ("t2", true, Some("http://u@proxy:8080")),
             ("t3", false, Some("http://u:****@proxy:8080")),
         ]
-    );
-}
-
-#[test]
-fn merge_skips_tabs_already_open_and_only_fills_a_missing_active_tab() {
-    let restored = RestoredSession {
-        tabs: vec![
-            restored_tab("t1", Some("r1")),
-            restored_tab("t2", Some("r2")),
-            restored_tab("t3", None),
-            restored_tab("t4", Some("r4")),
-        ],
-        active_tab_id: Some("t4".into()),
-        dropped: vec![],
-    };
-    let open = || {
-        vec![
-            restored_tab("t1", Some("r9")),
-            restored_tab("open", Some("r2")),
-        ]
-    };
-    let merged = tab_session_merge(open(), None, restored.clone());
-    let ids: Vec<&str> = merged.tabs.iter().map(|tab| tab.tab_id.as_str()).collect();
-    assert_eq!(ids, ["t1", "open", "t3", "t4"]);
-    assert_eq!(merged.active_tab_id.as_deref(), Some("t4"));
-    let reasons: Vec<_> = merged
-        .dropped
-        .iter()
-        .map(|d| (&*d.tab_id, d.reason))
-        .collect();
-    assert_eq!(
-        reasons,
-        [
-            ("t1", DropReason::AlreadyOpen),
-            ("t2", DropReason::AlreadyOpen)
-        ]
-    );
-    let kept = tab_session_merge(open(), Some("open".into()), restored.clone());
-    assert_eq!(kept.active_tab_id.as_deref(), Some("open"));
-    let mut elsewhere = restored;
-    elsewhere.active_tab_id = Some("t1".into());
-    assert_eq!(
-        tab_session_merge(vec![], None, elsewhere)
-            .active_tab_id
-            .as_deref(),
-        Some("t1")
     );
 }
 
@@ -412,42 +353,6 @@ fn restored_drafts_get_a_name_and_an_id_when_blank_or_whitespace() {
     assert_eq!(draft.name, "Untitled Request");
     assert!(draft.id.as_str().starts_with("req_"), "{:?}", draft.id);
     assert_eq!(draft.workspace_id, ws());
-}
-
-#[test]
-fn merge_drops_duplicates_inside_the_restored_list_and_always_picks_an_active_tab() {
-    let restored = RestoredSession {
-        tabs: vec![
-            restored_tab("t1", Some("r1")),
-            restored_tab("t1", Some("r2")),
-            restored_tab("t2", Some("r1")),
-            restored_tab("t3", None),
-        ],
-        active_tab_id: Some("gone".into()),
-        dropped: vec![],
-    };
-    let merged = tab_session_merge(vec![], None, restored.clone());
-    let ids: Vec<&str> = merged.tabs.iter().map(|tab| tab.tab_id.as_str()).collect();
-    assert_eq!(ids, ["t1", "t3"]);
-    let dropped: Vec<_> = merged.dropped.iter().map(|d| &*d.tab_id).collect();
-    assert_eq!(dropped, ["t1", "t2"]);
-    assert_eq!(merged.active_tab_id.as_deref(), Some("t1"));
-    // A stale active id from the shell does not leave tabs without an active one.
-    let stale = tab_session_merge(vec![], Some("stale".into()), restored);
-    assert_eq!(stale.active_tab_id.as_deref(), Some("t1"));
-    assert_eq!(
-        tab_session_merge(
-            vec![],
-            None,
-            RestoredSession {
-                tabs: vec![],
-                active_tab_id: None,
-                dropped: vec![],
-            }
-        )
-        .active_tab_id,
-        None
-    );
 }
 
 fn stored_session(tab_extras: Value) -> String {

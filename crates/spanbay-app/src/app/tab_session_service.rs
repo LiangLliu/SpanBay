@@ -15,7 +15,7 @@
 //! removes the password from the draft's proxy URL and flags the tab (`proxy_password_lost`), so
 //! a send can neither use the saved request's older password nor the literal mask.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -167,8 +167,6 @@ pub enum DropReason {
     RequestDeleted,
     /// A new or history tab without a stored draft.
     MissingDraft,
-    /// The shell already has a tab with this id or for this request open.
-    AlreadyOpen,
 }
 
 /// A saved tab that was not restored.
@@ -332,52 +330,6 @@ pub fn tab_session_restore(
         .list_requests(workspace_id.as_str())
         .map_err(command_error)?;
     restore_tabs(session, &workspace_id, &requests)
-}
-
-/// Adds restored tabs to the tabs the shell already has open (it may have opened some while the
-/// restore was running): a restored tab is skipped when its id or its request is already open
-/// or was already kept from the restored list itself. The active tab is the shell's, else the
-/// restored one, else the first tab, so tabs never end up without one.
-#[must_use]
-pub fn tab_session_merge(
-    open_tabs: Vec<RestoredTab>,
-    open_active_tab_id: Option<String>,
-    restored: RestoredSession,
-) -> RestoredSession {
-    let mut seen_ids: HashSet<String> = open_tabs.iter().map(|tab| tab.tab_id.clone()).collect();
-    let mut seen_requests: HashSet<String> = open_tabs
-        .iter()
-        .filter_map(|tab| tab.request_id.clone())
-        .collect();
-    let mut tabs = open_tabs;
-    let mut dropped = restored.dropped;
-    for tab in restored.tabs {
-        let duplicate = seen_ids.contains(&tab.tab_id)
-            || tab
-                .request_id
-                .as_ref()
-                .is_some_and(|id| seen_requests.contains(id));
-        if duplicate {
-            dropped.push(DroppedTab {
-                tab_id: tab.tab_id,
-                request_id: tab.request_id,
-                reason: DropReason::AlreadyOpen,
-            });
-        } else {
-            seen_ids.insert(tab.tab_id.clone());
-            seen_requests.extend(tab.request_id.clone());
-            tabs.push(tab);
-        }
-    }
-    let present = |id: Option<String>| id.filter(|id| tabs.iter().any(|tab| &tab.tab_id == id));
-    let active_tab_id = present(open_active_tab_id)
-        .or_else(|| present(restored.active_tab_id))
-        .or_else(|| tabs.first().map(|tab| tab.tab_id.clone()));
-    RestoredSession {
-        tabs,
-        active_tab_id,
-        dropped,
-    }
 }
 
 /// The restore rules against an explicit request list.

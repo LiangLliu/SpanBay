@@ -13,7 +13,7 @@ test = false
 
 [features]
 default = []
-test-support = ["gpui-kit/test-support"]
+test-support = ["gpui-kit/test-support", "spanbay-desktop/test-support"]
 
 [lints]
 workspace = true

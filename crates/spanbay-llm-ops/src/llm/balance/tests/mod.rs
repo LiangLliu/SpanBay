@@ -14,7 +14,6 @@ mod adapters_gateway;
 mod adapters_quota;
 mod adapters_vendor;
 mod custom_run;
-mod custom_test_query;
 mod custom_validation;
 mod secrets;
 mod selection;
@@ -234,16 +233,4 @@ pub(super) fn zhipu_with(custom: &CustomBalanceQuery) -> BalanceTarget<'_> {
 pub(super) fn zhipu_body() -> Value {
     json!({"code": 200, "msg": "ok", "success": true,
         "data": {"availableBalance": 128.5, "balance": 128.5, "frozenBalance": 0, "email": "a@b.c"}})
-}
-
-/// Runs "Test query" and expects an answer.
-pub(super) async fn run_test_query(
-    http: &ScriptedHttp,
-    target: &BalanceTarget<'_>,
-    query: &CustomBalanceQuery,
-    cancel: &CancelToken,
-) -> CustomQueryTest {
-    test_custom_query(http, target, query, cancel, NOW)
-        .await
-        .unwrap_or_else(|e| panic!("{e:?}"))
 }

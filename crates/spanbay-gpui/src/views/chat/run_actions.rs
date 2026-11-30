@@ -59,10 +59,6 @@ impl ChatView {
         self._tasks.push(task);
     }
 
-    pub fn confirm_edit_message(&mut self, message_id: String, cx: &mut Context<Self>) {
-        self.confirm_edit_message_with_undo(message_id, false, cx);
-    }
-
     pub fn confirm_edit_message_with_undo(
         &mut self,
         message_id: String,

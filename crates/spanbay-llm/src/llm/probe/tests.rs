@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use super::checks::cache_system_prompt;
-use super::context::filler;
 use super::http::{MAX_LIST_PAGES, model_entries, parse_model_list};
 use super::test_support::*;
 use super::*;
@@ -64,18 +63,6 @@ fn model_list_shapes_prompts_and_bundled_pdf() {
 
     let words = cache_system_prompt().split_whitespace().count();
     assert!((1300..1600).contains(&words));
-    let text = filler(4000);
-    assert_eq!(text, filler(4000));
-    assert!(text.len() >= 4000 && text.len() < 4020);
-
-    let unknown = ContextProbeInfo::for_window(None);
-    assert_eq!(
-        (unknown.start_tokens, unknown.total_tokens),
-        (8_000, 168_000)
-    );
-    assert_eq!(unknown.warning, CONTEXT_PROBE_WARNING);
-    assert_eq!(ContextProbeInfo::for_window(Some(4_000)).total_tokens, 0);
-
     let pdf = native::pdf_bytes();
     assert!(pdf.starts_with(b"%PDF-1.4\n") && pdf.ends_with(b"%%EOF\n"));
     let pdf_str = String::from_utf8(pdf).unwrap();
@@ -422,45 +409,6 @@ async fn embeddings_decision_search_and_pdf_checks() {
         ProbeStatus::from_result(&res),
         Some(ProbeStatus::Unsupported)
     );
-}
-
-#[tokio::test]
-async fn context_probe_opt_in_and_ladder_stopping() {
-    let fake = spawn_fake(|req| {
-        if req.body.len() > 100_000 {
-            Reply::json(
-                400,
-                &json!({"error": {"message": "context length exceeded"}}),
-            )
-        } else {
-            oa_message(
-                &json!({"role": "assistant", "content": "OK"}),
-                "stop",
-                &json!({"prompt_tokens": req.body.len() / 4, "completion_tokens": 1}),
-            )
-        }
-    })
-    .await;
-    assert_eq!(
-        run(&fake, OPENAI, ProbeTest::Context).await.failure_kind,
-        Some(FailureKind::PolicyBlocked)
-    );
-
-    let opts_200k = ProbeOptions {
-        allow_context_probe: true,
-        declared_context: Some(200_000),
-        ..opts()
-    };
-    let result = run_with(&fake, OPENAI, ProbeTest::Context, &opts_200k).await;
-    assert!(result.ok && result.detail["max_ok_tokens"] == 8000);
-    assert_eq!(result.detail["tried"].as_array().unwrap().len(), 2);
-
-    let tiny = ProbeOptions {
-        allow_context_probe: true,
-        declared_context: Some(4096),
-        ..opts()
-    };
-    assert!(!run_with(&fake, OPENAI, ProbeTest::Context, &tiny).await.ok);
 }
 
 #[tokio::test]

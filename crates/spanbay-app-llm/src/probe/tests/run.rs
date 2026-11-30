@@ -15,8 +15,7 @@ use crate::llm::probe::{ProbeStatus, ProbeTest};
 use crate::llm::store::{self, LogFilter};
 use crate::llm::wire::Quirks;
 use crate::{
-    ProbeEvent, ProbeItem, llm_model_list_impl, llm_probe_results_impl, llm_probe_run_get_impl,
-    llm_probe_run_impl, llm_probe_runs_list_impl,
+    ProbeEvent, ProbeItem, llm_model_list_impl, llm_probe_results_impl, llm_probe_run_impl,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -56,7 +55,7 @@ async fn standard_run_records_cells_capabilities_and_logs_while_isolating_creden
         8
     );
     assert_eq!(
-        llm_probe_run_get_impl(&state, &summary.run_id)
+        store::probe_run_results(state.store().connection(), &summary.run_id)
             .unwrap()
             .len(),
         16
@@ -141,7 +140,7 @@ async fn cost_confirmation_and_input_validation_guard_runs() {
         Err(AppError::ConfirmationRequired { .. })
     ));
     assert!(
-        llm_probe_runs_list_impl(&state, None, None)
+        llm_probe_results_impl(&state, Some(&a.key_id))
             .unwrap()
             .is_empty()
     );

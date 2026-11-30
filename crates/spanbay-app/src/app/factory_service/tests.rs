@@ -8,10 +8,7 @@ use crate::workspace::models::{Assertion, KeyValue};
 
 use super::defaults::{first_free_port, mock_server_new_with, port_is_bindable, unused_name};
 use super::*;
-use crate::app::{
-    AppState, collection_list_impl, environment_list_impl, flow_save_impl, mock_server_save_impl,
-    request_list_impl, workspace_create_impl, workspace_list_impl,
-};
+use crate::app::{AppState, flow_save_impl, mock_server_save_impl, workspace_create_impl};
 
 fn state_with_workspaces(ids: &[&str]) -> AppState {
     let state = AppState::open_in_memory().expect("in-memory store opens");
@@ -41,58 +38,6 @@ fn entity_ids_carry_the_prefix_and_never_repeat() {
         ids.iter()
             .all(|id| id.starts_with("mock_") && id.len() == 5 + 36)
     );
-}
-
-// ---- starter workspace ----
-
-#[test]
-fn starter_workspace_creates_every_row() {
-    let state = state_with_workspaces(&[]);
-    let starter = workspace_create_starter(&state, "ws_starter", "Starter Workspace")
-        .expect("starter is created");
-
-    assert_eq!(workspace_list_impl(&state).expect("lists").len(), 1);
-    let environments = environment_list_impl(&state, "ws_starter".into()).expect("lists");
-    assert_eq!(
-        environments,
-        vec![crate::app::EnvironmentDto::from(&starter.environment)]
-    );
-    let token = &starter.environment.variables[1];
-    assert_eq!(token.key, "apiToken");
-    assert!(token.is_secret && !token.enabled);
-    assert_eq!(token.value.as_deref(), Some("replace-with-your-token"));
-    assert_eq!(
-        starter.environment.variables[0].value.as_deref(),
-        Some("https://api.example.com")
-    );
-    let collections = collection_list_impl(&state, "ws_starter".into()).expect("lists");
-    assert_eq!(
-        collections,
-        vec![crate::app::CollectionDto::from(&starter.collection)]
-    );
-    let requests = request_list_impl(&state, "ws_starter".into()).expect("lists");
-    assert_eq!(
-        requests,
-        vec![crate::workspace::Request {
-            revision: Some(crate::app::request_revision(&starter.request)),
-            ..starter.request.clone()
-        }]
-    );
-    assert_eq!(starter.request.url, "{{baseUrl}}/health");
-    assert_eq!(
-        starter.request.collection_id.as_ref(),
-        Some(&starter.collection.id)
-    );
-}
-
-#[test]
-fn starter_workspace_refuses_an_existing_id_and_a_blank_name() {
-    let state = state_with_workspaces(&["ws_taken"]);
-    let error = workspace_create_starter(&state, "ws_taken", "Again").expect_err("id is taken");
-    assert_eq!(kind(error), "Conflict");
-    let error = workspace_create_starter(&state, "ws_new", "  ").expect_err("name is blank");
-    assert_eq!(kind(error), "Validation");
-    assert_eq!(workspace_list_impl(&state).expect("lists").len(), 1);
 }
 
 // ---- store-aware defaults ----
@@ -248,24 +193,32 @@ fn kind_id(assertion: &Assertion) -> &'static str {
 }
 
 #[test]
-fn assertion_new_builds_every_cataloged_kind() {
-    let kinds = assertion_kinds();
-    assert_eq!(kinds.len(), 17);
-    let mut seen = HashSet::new();
-    for info in &kinds {
-        assert!(!info.label.is_empty());
-        let assertion = assertion_new(&info.id).expect("kind builds");
-        assert_eq!(kind_id(&assertion), info.id);
-        // These start blank on purpose: the user types the text before saving.
-        let blank = ["BodyContains", "AiReplyContains", "AiReplyMatches"];
-        assert_eq!(
-            assertion.validate().is_ok(),
-            !blank.contains(&info.id.as_str())
-        );
-        assert_eq!(info.ai_only, info.id.starts_with("Ai"), "{}", info.id);
-        seen.insert(info.id.clone());
+fn assertion_new_builds_every_kind() {
+    let kinds = [
+        "StatusEquals",
+        "StatusIn",
+        "HeaderExists",
+        "HeaderEquals",
+        "JsonPathExists",
+        "JsonPathEquals",
+        "BodyContains",
+        "ResponseTimeLessThanMs",
+        "BodySizeLessThanBytes",
+        "Check",
+        "JsonSchemaValid",
+        "AiReplyContains",
+        "AiReplyMatches",
+        "AiJsonSchemaValid",
+        "AiTtftLessThanMs",
+        "AiTokensLessThan",
+        "AiNoError",
+    ];
+    let blank = ["BodyContains", "AiReplyContains", "AiReplyMatches"];
+    for id in kinds {
+        let assertion = assertion_new(id).expect("kind builds");
+        assert_eq!(kind_id(&assertion), id);
+        assert_eq!(assertion.validate().is_ok(), !blank.contains(&id));
     }
-    assert_eq!(seen.len(), 17);
     assert_eq!(
         kind(assertion_new("Nope").expect_err("unknown")),
         "Validation"
@@ -518,13 +471,4 @@ fn adding_a_crud_route_links_or_creates_a_bucket() {
         kind(mock_server_add_route(http, "nope").expect_err("unknown")),
         "Validation"
     );
-}
-
-#[test]
-fn duplicating_a_request_gets_a_fresh_id_and_a_copy_suffix() {
-    let request = crate::workspace::Request::new("req_1", "ws", "List", "http://x").unwrap();
-    let copy = request_duplicate(request.clone());
-    assert_ne!(copy.id, request.id);
-    assert_eq!(copy.name, "List copy");
-    assert_eq!(copy.url, request.url);
 }

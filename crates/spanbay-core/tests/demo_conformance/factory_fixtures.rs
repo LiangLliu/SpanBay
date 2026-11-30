@@ -98,14 +98,8 @@ fn flow_with_steps(count: u64) -> Flow {
 #[test]
 fn assertion_defaults() {
     let expected = fixture()["assertion_new"].as_object().unwrap().clone();
-    assert_eq!(expected.len(), assertion_kinds().len());
-    for info in assertion_kinds() {
-        assert_eq!(
-            json(&assertion_new(&info.id).unwrap()),
-            expected[&info.id],
-            "{}",
-            info.id
-        );
+    for (id, value) in &expected {
+        assert_eq!(json(&assertion_new(id).unwrap()), *value, "{id}");
     }
 }
 

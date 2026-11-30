@@ -4,7 +4,7 @@
 //! - Phase 1: Runtime [`AgentRunTopology`] rendered as a left-to-right stage Execution Graph
 //!   (`执行图`), alongside adaptive routing between `Steps`, `Graph`, and `Timeline`.
 //! - Phase 2: Structured `TaskGraph` blueprints (`depends_on`, multi-stage skip edges, parallel
-//!   groups, and live run overlay) via the exact same [`layout_dag_nodes`] engine.
+//!   groups, and live run overlay) via the exact same [`layout_dag_nodes_with_policy`] engine.
 //! - Future HTTP `Flows` visual DAG rendering without duplicating layout geometry.
 
 use std::collections::{HashMap, HashSet};
@@ -19,20 +19,12 @@ use spanbay_core::agent::model::{
 
 use super::process_graph::{
     LayoutPolicy, PositionedLaneBand, PositionedPort, ProcessEdgeKind, ProcessEdgeLayer,
-    ProcessEdgeSpec, ProcessEdgeTone, ProcessGraphInput, ProcessLaneSpec, ProcessNodeArchetype,
-    ProcessNodeSpec, ProcessNodeStatus, layout_process_graph,
+    ProcessEdgeSpec, ProcessEdgeTone, ProcessGraphInput, ProcessLaneSpec, ProcessNodeSpec,
+    ProcessNodeStatus, layout_process_graph,
 };
 
 /// Default card width in unscaled logical pixels.
 pub const GRAPH_NODE_W: f32 = 240.0;
-/// Horizontal corridor between adjacent stage columns (gives generous room for smooth Bézier buses).
-pub const GRAPH_STAGE_GAP: f32 = 72.0;
-/// Vertical gap between sibling cards in the same stage column.
-pub const GRAPH_NODE_GAP_Y: f32 = 16.0;
-/// Canvas outer padding.
-pub const GRAPH_PAD_X: f32 = 28.0;
-pub const GRAPH_PAD_TOP: f32 = 44.0;
-pub const GRAPH_PAD_BOTTOM: f32 = 32.0;
 /// Height of the top tab flap on GitHub-Actions-style parallel group cards.
 pub const GRAPH_GROUP_TAB_H: f32 = 22.0;
 /// Standard single-node card height (compact).
@@ -194,7 +186,7 @@ pub enum GraphNodePayload {
     },
 }
 
-/// Logical DAG node fed into [`layout_dag_nodes`].
+/// Logical DAG node fed into [`layout_dag_nodes_with_policy`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphNode {
     pub id: String,
@@ -344,8 +336,6 @@ pub struct ExecutionGraphLayout {
     pub collapsible_group_ids: Vec<String>,
     pub total_nodes: usize,
     pub completed_nodes: usize,
-    pub active_nodes: usize,
-    pub failed_nodes: usize,
 }
 
 /// Resolved selection target when a user clicks either a top-level node or an expanded group member.
@@ -423,15 +413,6 @@ impl ExecutionGraphLayout {
             .iter()
             .filter(|n| n.node.depends_on.iter().any(|dep| dep == node_id))
             .map(|n| (n.node.id.clone(), n.node.title.clone()))
-            .collect()
-    }
-
-    /// Returns titles of immediate upstream dependencies of `node_id`.
-    #[must_use]
-    pub fn upstream_titles(&self, node_id: &str) -> Vec<String> {
-        self.upstream_nodes(node_id)
-            .into_iter()
-            .map(|(_, title)| title)
             .collect()
     }
 
@@ -544,25 +525,6 @@ pub fn build_plan_preview_graph(
         LayoutPolicy::default(),
         &HashMap::new(),
         0,
-        labels,
-    )
-}
-
-/// Converts a runtime [`AgentRunTopology`] into a laid-out Execution Graph using the default
-/// layout policy (`LeftToRight` + `Center`).
-#[must_use]
-pub fn build_graph_from_topology(
-    topo: &AgentRunTopology,
-    expanded_groups: &HashSet<String>,
-    now_ms: i64,
-    labels: &GraphBuildLabels<'_>,
-) -> ExecutionGraphLayout {
-    build_graph_from_topology_with_policy(
-        topo,
-        expanded_groups,
-        LayoutPolicy::default(),
-        &HashMap::new(),
-        now_ms,
         labels,
     )
 }
@@ -877,7 +839,7 @@ pub fn build_graph_from_topology_with_policy(
     layout_dag_nodes_with_policy(nodes, policy, &agent_role_lanes(labels), pinned_positions)
 }
 
-/// Localized labels passed into [`build_graph_from_topology`] so Layer 2 stays language-neutral.
+/// Localized labels passed into [`build_graph_from_topology_with_policy`] so Layer 2 stays language-neutral.
 pub struct GraphBuildLabels<'a> {
     pub trigger_title: &'a str,
     pub summary_title: &'a str,
@@ -956,18 +918,6 @@ const fn map_to_process_status(status: GraphNodeStatus) -> ProcessNodeStatus {
     }
 }
 
-const fn map_to_process_archetype(kind: GraphNodeKind) -> ProcessNodeArchetype {
-    match kind {
-        GraphNodeKind::Main => ProcessNodeArchetype::Trigger,
-        GraphNodeKind::Gate => ProcessNodeArchetype::Decision,
-        GraphNodeKind::Group => ProcessNodeArchetype::Group,
-        GraphNodeKind::Explore
-        | GraphNodeKind::Implement
-        | GraphNodeKind::Verify
-        | GraphNodeKind::Tool => ProcessNodeArchetype::Action,
-    }
-}
-
 const fn map_to_process_tone(tone: GraphEdgeTone) -> ProcessEdgeTone {
     match tone {
         GraphEdgeTone::Neutral => ProcessEdgeTone::Neutral,
@@ -988,12 +938,6 @@ const fn map_from_process_tone(tone: ProcessEdgeTone) -> GraphEdgeTone {
         ProcessEdgeTone::Danger => GraphEdgeTone::Danger,
         ProcessEdgeTone::Skipped => GraphEdgeTone::Skipped,
     }
-}
-
-/// Pure, reusable layered DAG layout engine backed by [`super::process_graph::layout_process_graph`].
-#[must_use]
-pub fn layout_dag_nodes(nodes: Vec<GraphNode>) -> ExecutionGraphLayout {
-    layout_dag_nodes_with_policy(nodes, LayoutPolicy::default(), &[], &HashMap::new())
 }
 
 /// Lays out `nodes` using the unified [`super::process_graph`] engine with custom [`LayoutPolicy`],
@@ -1018,8 +962,6 @@ pub fn layout_dag_nodes_with_policy(
             collapsible_group_ids: Vec::new(),
             total_nodes: 0,
             completed_nodes: 0,
-            active_nodes: 0,
-            failed_nodes: 0,
         };
     }
 
@@ -1030,7 +972,6 @@ pub fn layout_dag_nodes_with_policy(
         .iter()
         .map(|node| ProcessNodeSpec {
             id: node.id.clone(),
-            archetype: map_to_process_archetype(node.kind),
             status: map_to_process_status(node.status),
             lane_id: Some(infer_agent_lane_id(node).to_owned()),
             stage_hint: node.stage_hint,
@@ -1144,14 +1085,6 @@ pub fn layout_dag_nodes_with_policy(
         .iter()
         .filter(|p| p.node.status == GraphNodeStatus::Completed)
         .count();
-    let active_nodes = positioned
-        .iter()
-        .filter(|p| p.node.status.is_active())
-        .count();
-    let failed_nodes = positioned
-        .iter()
-        .filter(|p| p.node.status.is_terminal_error())
-        .count();
 
     ExecutionGraphLayout {
         policy: geom.policy,
@@ -1165,8 +1098,6 @@ pub fn layout_dag_nodes_with_policy(
         collapsible_group_ids,
         total_nodes,
         completed_nodes,
-        active_nodes,
-        failed_nodes,
     }
 }
 
@@ -2019,6 +1950,28 @@ mod tests {
     use spanbay_core::agent::model::{AgentRunKind, AgentRunSummary};
     use spanbay_core::llm::hub::HubUsage;
 
+    const GRAPH_NODE_GAP_Y: f32 = 16.0;
+
+    fn build_graph_from_topology(
+        topo: &AgentRunTopology,
+        expanded_groups: &HashSet<String>,
+        now_ms: i64,
+        labels: &GraphBuildLabels<'_>,
+    ) -> ExecutionGraphLayout {
+        build_graph_from_topology_with_policy(
+            topo,
+            expanded_groups,
+            LayoutPolicy::default(),
+            &HashMap::new(),
+            now_ms,
+            labels,
+        )
+    }
+
+    fn layout_dag_nodes(nodes: Vec<GraphNode>) -> ExecutionGraphLayout {
+        layout_dag_nodes_with_policy(nodes, LayoutPolicy::default(), &[], &HashMap::new())
+    }
+
     fn sample_labels() -> GraphBuildLabels<'static> {
         GraphBuildLabels {
             trigger_title: "Main agent · start",
@@ -2398,7 +2351,6 @@ mod tests {
             started_ms: None,
             ended_ms: None,
             exit_code: None,
-            sandbox: None,
             truncated: false,
             output_bytes: 0,
             spill_ref: None,

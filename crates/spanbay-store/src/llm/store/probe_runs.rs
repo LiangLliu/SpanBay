@@ -13,7 +13,7 @@ use super::{
 };
 use crate::llm::failure::FailureKind;
 use crate::llm::probe::ProbeRequest;
-use crate::llm::probe::apply::{ApplyReport, undo_available};
+use crate::llm::probe::apply::ApplyReport;
 use crate::llm::probe::run::RequestRecord;
 use crate::llm::usage::CostUsage;
 use crate::sqlite::i64_from_usize;
@@ -190,44 +190,6 @@ pub fn finish_probe_run(
     Ok(())
 }
 
-/// The newest run of any provider (the "Last run 12/38 ok" line of the pane).
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn latest_probe_run(connection: &Connection) -> Result<Option<ProbeRunRow>, AppError> {
-    connection
-        .query_row(
-            &format!(
-                "SELECT {RUN_COLUMNS} FROM llm_probe_runs ORDER BY started_at_ms DESC, rowid DESC LIMIT 1"
-            ),
-            [],
-            run_from_row,
-        )
-        .optional()
-        .map_err(db)
-}
-
-/// The newest `limit` runs, optionally only those of one provider, newest first.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn list_probe_runs(
-    connection: &Connection,
-    provider_id: Option<&str>,
-    limit: usize,
-) -> Result<Vec<ProbeRunRow>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM llm_probe_runs WHERE (?1 IS NULL OR provider_id = ?1) \
-             ORDER BY started_at_ms DESC, rowid DESC LIMIT ?2"
-        ))
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![provider_id, i64_from_usize(limit)], run_from_row)
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
-}
-
 /// What `previous_json` holds: the provider (the table has no column for it) and the report.
 #[derive(Serialize, Deserialize)]
 struct StoredApply {
@@ -324,34 +286,6 @@ pub(crate) fn latest_probe_apply(
         .optional()
         .map_err(db)?
         .transpose()
-}
-
-/// The apply "Undo last apply" offers: the newest apply of probe results (never a bulk switch
-/// of the Models tab, run id `bulk:`) of `provider_id` (any provider when `None`), while it is
-/// younger than 24 hours. The bench of provider A never offers to undo an apply on provider B.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure or an unreadable stored report.
-pub fn latest_undoable_apply(
-    connection: &Connection,
-    now_ms: i64,
-    provider_id: Option<&str>,
-) -> Result<Option<ProbeApplyRecord>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT apply_id, run_id, applied_at_ms, previous_json FROM llm_probe_apply_log \
-             WHERE run_id NOT LIKE 'bulk:%' ORDER BY applied_at_ms DESC, rowid DESC",
-        )
-        .map_err(db)?;
-    let rows = statement.query_map([], apply_from_row).map_err(db)?;
-    for row in rows {
-        let record = row.map_err(db)??;
-        if provider_id.is_some_and(|id| id != record.provider_id) {
-            continue;
-        }
-        return Ok(undo_available(record.applied_at_ms, now_ms, false).then_some(record));
-    }
-    Ok(None)
 }
 
 /// When the newest still-logged apply of probe results of `provider_id` happened (never a bulk

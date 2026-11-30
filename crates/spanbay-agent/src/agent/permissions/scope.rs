@@ -7,7 +7,6 @@
 //! (chat scope only) for a trusted-server MCP tool. [`derive_rule`] makes the pattern at approval
 //! time (or says why none can be made); [`recheck`] re-checks a stored rule every time it is about
 //! to apply and says why it is ignored (the card then shows "Saved rule not used: <reason>").
-//! Stored rules never grant network: that is a per-call choice.
 
 use std::path::Path;
 

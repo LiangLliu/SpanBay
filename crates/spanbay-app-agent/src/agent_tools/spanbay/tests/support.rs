@@ -27,7 +27,7 @@ use crate::workspace::models::{Collection, Folder, KeyValue, Request};
 use crate::workspace::storage::SpanBayBinding;
 use crate::workspace::{Environment, EnvironmentVariable, Workspace};
 use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_save_impl, llm_model_save_impl, llm_provider_save_impl,
+    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
 };
 
 /// The chat the tools run in.
@@ -314,7 +314,7 @@ pub(super) fn add_provider(state: &AppState, id: &str, base_url: &str, models: &
         },
     )
     .expect("provider");
-    llm_key_save_impl(
+    llm_key_save_guarded_impl(
         state,
         SaveProviderKeyInput {
             id: format!("k-{id}"),
@@ -329,6 +329,7 @@ pub(super) fn add_provider(state: &AppState, id: &str, base_url: &str, models: &
             group_name: None,
             protocols: None,
         },
+        None,
     )
     .expect("key");
     for model in models {

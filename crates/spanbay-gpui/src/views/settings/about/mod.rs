@@ -3,7 +3,7 @@
 //! Displays three focused areas with live core data loaded off the UI thread:
 //! 1. Build identity (version, build date, dev badge, licence, and optional repository links);
 //! 2. Runtime environment (core & schema versions, OS/arch/renderer, secret store probe,
-//!    OS command sandbox self-test, and read-only gateway/provider/log summary);
+//!    and read-only gateway/provider/log summary);
 //! 3. Redacted diagnostic report (one-click copy with confirmed clipboard feedback plus an
 //!    inline selectable preview).
 

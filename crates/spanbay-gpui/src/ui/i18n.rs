@@ -9,7 +9,7 @@ pub use spanbay_desktop::i18n::Tr;
 
 /// GPUI global holding the active interface [`Language`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SpanBayLanguage(pub Language);
+struct SpanBayLanguage(Language);
 
 impl Global for SpanBayLanguage {}
 

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{ApprovalScope, approvals::RuleContext, sandbox::SandboxStatus};
+use crate::agent::{ApprovalScope, approvals::RuleContext};
 
 /// What a per-tool setting or a stored rule does to a matching call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,10 +99,6 @@ impl OperatorHit {
 pub enum RiskTag {
     /// The command chains, substitutes or redirects ("Chained command").
     ChainedCommand,
-    /// The system has no usable sandbox ("No sandbox on this system").
-    NoSandbox,
-    /// The chat chose to run without the sandbox ("Sandbox off").
-    SandboxOff,
 }
 
 /// Everything the approval card shows about a call, computed in the core. Carried by the
@@ -122,8 +118,6 @@ pub struct ApprovalCard {
     pub why: Option<String>,
     /// "Saved rule not used: …": a stored rule matched but could not be used.
     pub rule_not_used: Option<String>,
-    /// The sandbox self-test result.
-    pub sandbox: SandboxStatus,
     /// One line for the board.
     pub summary: String,
     /// The scopes the approval menu offers; `Once` is always first.

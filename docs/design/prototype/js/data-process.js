@@ -312,7 +312,7 @@ window.PD = window.PD || {};
           title: "运行 cargo clippy", subtitle: "shell · 等待用户批准", metric: "待审批", status: "warn",
           startMs: 10320, durationMs: 1080,
           phases: [{ label: "等待审批", ms: 1080, color: "var(--warn)" }],
-          pills: [{ text: "OS 沙箱", tone: "warn" }],
+          pills: [{ text: "权限审批", tone: "warn" }],
           model: "DeepSeek/deepseek-v4-pro", meta: "已等待 1 分钟 · 3,750 tok",
           log: "等待批准命令：\ncargo clippy -p spanbay-core -- -D warnings\n审批统一在对话底部关卡区处理。",
         },

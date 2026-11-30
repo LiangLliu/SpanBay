@@ -214,12 +214,6 @@ impl EnvironmentVariable {
         self.value.as_deref()
     }
 
-    /// Whether a plain variable currently has a local-only override active.
-    #[must_use]
-    pub fn has_local_override(&self) -> bool {
-        !self.is_secret && self.local_value.is_some()
-    }
-
     /// Returns a copy with `local_value` cleared (used when exporting or syncing).
     #[must_use]
     pub fn without_local_override(&self) -> Self {

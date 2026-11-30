@@ -56,22 +56,8 @@ pub const DEV_DATA_DIR_NAME: &str = "com.spanbay.desktop.dev";
 /// Environment variable naming an explicit data directory; honoured only when absolute.
 pub const DATA_DIR_ENV: &str = "SPANBAY_DATA_DIR";
 
-/// Resolves the application data directory for the current process environment.
-///
-/// An absolute `SPANBAY_DATA_DIR` wins in every build. Otherwise the directory name is
-/// `com.spanbay.desktop` (`com.spanbay.desktop.dev` when `dev_build`) under:
-///
-/// - **macOS**: `$HOME/Library/Application Support`
-/// - **Linux**: `$XDG_DATA_HOME` (when absolute), otherwise `$HOME/.local/share`
-/// - **Windows**: `%APPDATA%`, falling back to `%LOCALAPPDATA%`, then
-///   `%USERPROFILE%\AppData\Roaming`
-#[must_use]
-pub fn resolve_app_data_dir(dev_build: bool) -> Option<PathBuf> {
-    resolve_app_data_dir_with_env(HostOs::current(), dev_build, |key| std::env::var_os(key))
-}
-
-/// Testable implementation of [`resolve_app_data_dir`] accepting an explicit
-/// [`HostOs`], build flavour and environment variable lookup closure.
+/// Resolves the application data directory for an explicit [`HostOs`], build flavour, and
+/// environment variable lookup closure.
 pub fn resolve_app_data_dir_with_env<F>(
     os: HostOs,
     dev_build: bool,
@@ -272,7 +258,7 @@ pub struct DataDirs {
     pub skills: PathBuf,
     /// Content-addressed attachments (`<root>/attachments/<sha256[0..2]>/<sha256>`).
     pub attachments: PathBuf,
-    /// Scratch space for staged writes and sandboxed shell commands (`<root>/tmp`).
+    /// Scratch space for staged writes and session temp directories (`<root>/tmp`).
     pub tmp: PathBuf,
     /// Rotating diagnostic log files (`<root>/logs`).
     pub logs: PathBuf,

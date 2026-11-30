@@ -302,7 +302,6 @@ fn every_ai_range_is_enforced_at_both_ends() {
         ("agent", "max_subagents", 1, 8),
         ("agent", "max_image_mb", 1, 20),
         ("agent", "max_file_mb", 1, 100),
-        ("agent", "image_max_edge_px", 512, 2048),
         ("agent", "compact_threshold_pct", 50, 95),
         ("agent", "keep_recent_turns", 1, 20),
         ("agent", "shell_timeout_s", 1, 3600),
@@ -520,7 +519,7 @@ fn appearance_has_its_own_section_and_ranges() {
         appearance,
         json!({
             "theme": "system", "ui_font_size": 13, "mono_font_size": 12,
-            "density": "comfortable", "reduce_motion": "system", "sidebar": "auto"
+            "density": "comfortable", "sidebar": "auto"
         })
     );
     for (field, low, high) in [("ui_font_size", 10, 26), ("mono_font_size", 10, 24)] {
@@ -539,11 +538,10 @@ fn appearance_has_its_own_section_and_ranges() {
     let patched = Settings::default()
         .patched(
             SettingsSection::Appearance,
-            &json!({"density": "compact", "reduce_motion": "on", "sidebar": "rail", "theme": "dark"}),
+            &json!({"density": "compact", "sidebar": "rail", "theme": "dark"}),
         )
         .expect("valid");
     assert_eq!(patched.appearance.density, Density::Compact);
-    assert_eq!(patched.appearance.reduce_motion, ReduceMotion::On);
     assert_eq!(patched.appearance.sidebar, SidebarMode::Rail);
     assert_eq!(patched.appearance.theme, Theme::Dark);
 }
@@ -776,24 +774,21 @@ fn a_stored_approval_timeout_of_zero_reads_as_600_and_out_of_range_values_are_cl
 }
 
 #[test]
-fn stored_sub_agent_and_image_edge_values_above_the_prd_range_are_clamped() {
+fn stored_sub_agent_values_above_the_prd_range_are_clamped() {
     let settings = Settings::from_rows(&[StoredSetting {
         section: "ai".to_owned(),
         version: SETTINGS_VERSION,
-        value_json: r#"{"agent": {"max_subagents": 16, "image_max_edge_px": 4096}}"#.to_owned(),
+        value_json: r#"{"agent": {"max_subagents": 16}}"#.to_owned(),
     }]);
     assert_eq!(settings.ai.agent.max_subagents, 8);
-    assert_eq!(settings.ai.agent.image_max_edge_px, 2048);
-    for patch in [
-        json!({"max_subagents": 9}),
-        json!({"image_max_edge_px": 2049}),
-    ] {
-        assert!(
-            Settings::default()
-                .patched(SettingsSection::Ai, &json!({ "agent": patch }))
-                .is_err()
-        );
-    }
+    assert!(
+        Settings::default()
+            .patched(
+                SettingsSection::Ai,
+                &json!({ "agent": {"max_subagents": 9} })
+            )
+            .is_err()
+    );
 }
 
 #[test]
@@ -1042,4 +1037,34 @@ fn mock_extra_allowed_hosts_are_patchable_validated_and_omitted_while_empty() {
         );
         assert!(error.contains("mock.extra_allowed_hosts"), "{error}");
     }
+}
+
+#[test]
+fn persisted_rows_ignore_removed_settings_keys() {
+    let settings = Settings::from_rows(&[
+        StoredSetting {
+            section: "general".to_owned(),
+            version: SETTINGS_VERSION,
+            value_json: r#"{"language": "en", "check_updates_on_launch": true}"#.to_owned(),
+        },
+        StoredSetting {
+            section: "appearance".to_owned(),
+            version: SETTINGS_VERSION,
+            value_json: r#"{"density": "compact", "reduce_motion": "on"}"#.to_owned(),
+        },
+        StoredSetting {
+            section: "editor".to_owned(),
+            version: SETTINGS_VERSION,
+            value_json: r#"{"tab_size": 4, "word_wrap": true, "editor_highlight_limit_bytes": 1024, "viewer_highlight_limit_bytes": 2048}"#.to_owned(),
+        },
+        StoredSetting {
+            section: "ai".to_owned(),
+            version: SETTINGS_VERSION,
+            value_json: r#"{"agent": {"max_subagents": 5, "image_max_edge_px": 1024, "sandbox_writes_to_workspace": false, "sandbox_auto_run": true}}"#.to_owned(),
+        },
+    ]);
+    assert_eq!(settings.general.language, Language::En);
+    assert_eq!(settings.appearance.density, Density::Compact);
+    assert_eq!(settings.editor.tab_size, 4);
+    assert_eq!(settings.ai.agent.max_subagents, 5);
 }

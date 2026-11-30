@@ -122,23 +122,15 @@ fn is_md(f: &str) -> bool {
 }
 
 fn is_code(f: &str) -> bool {
-    let ext_ok = [".rs", ".ts", ".tsx", ".mjs", ".js", ".css", ".sh", ".toml"]
+    let ext_ok = [".rs", ".js", ".css", ".sh", ".toml"]
         .iter()
         .any(|ext| f.ends_with(ext));
     if !ext_ok {
         return false;
     }
-    let skip = [
-        "node_modules/",
-        "target/",
-        "dist/",
-        "dist-demo/",
-        "fixtures/",
-        "src/api/generated/",
-        ".overhaul/",
-    ]
-    .iter()
-    .any(|p| f.starts_with(p));
+    let skip = ["target/", "fixtures/", ".overhaul/"]
+        .iter()
+        .any(|p| f.starts_with(p));
     !skip && f != "xtask/src/docs.rs"
 }
 
@@ -250,8 +242,7 @@ fn check_markdown_files(
     let Ok(scheme_re) = Regex::new(r"(?i)^[a-z]+:") else {
         return;
     };
-    let Ok(repo_path_re) =
-        Regex::new(r"^(crates|src|src-tauri|docs|scripts|fixtures|xtask|tokens|\.github)/")
+    let Ok(repo_path_re) = Regex::new(r"^(crates|docs|scripts|fixtures|xtask|tokens|\.github)/")
     else {
         return;
     };
@@ -428,7 +419,7 @@ fn check_section_refs(
     ) else {
         return;
     };
-    let Ok(area_re) = Regex::new(r"^src/features/([^/]+)/") else {
+    let Ok(area_re) = Regex::new(r"^crates/spanbay-gpui/src/views/([^/]+)/") else {
         return;
     };
 
@@ -598,7 +589,7 @@ mod tests {
             Some("fn real_test() {}\n".to_owned()),
         );
         m.insert(
-            "src/features/usage/a.ts".to_owned(),
+            "crates/spanbay-gpui/src/views/usage/a.rs".to_owned(),
             Some("// docs/product.md §10, docs/architecture.md §4.5\n".to_owned()),
         );
         m
@@ -674,20 +665,23 @@ mod tests {
         );
         assert_eq!(
             kinds_with(vec![(
-                "src/x.ts",
+                "crates/y.rs",
                 Some("// docs/architecture.md §4.9\n".to_owned())
             )]),
             vec!["section"]
         );
         assert_eq!(
             kinds_with(vec![(
-                "src/features/usage/a.ts",
+                "crates/spanbay-gpui/src/views/usage/a.rs",
                 Some("// docs/product.md §7\n".to_owned())
             )]),
             vec!["module-chapter"]
         );
         assert_eq!(
-            kinds_with(vec![("docs/README.md", Some("`src/nope.ts`\n".to_owned()))]),
+            kinds_with(vec![(
+                "docs/README.md",
+                Some("`crates/nope.rs`\n".to_owned())
+            )]),
             vec!["path"]
         );
         assert_eq!(

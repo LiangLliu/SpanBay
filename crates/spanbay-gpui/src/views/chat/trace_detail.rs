@@ -512,9 +512,6 @@ pub(super) fn format_tech_details(
     if let Some(code) = exit_code {
         kv.push(format!("exit_code={code}"));
     }
-    if let Some(sb) = audit.and_then(|a| a.sandbox.as_deref()) {
-        kv.push(format!("sandbox={sb}"));
-    }
     if let Some(by) = audit.and_then(|a| a.decided_by.as_deref()) {
         kv.push(format!("decided_by={by}"));
     }

@@ -40,6 +40,7 @@ url.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 time = "0.3"
+spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
 
 [lib]
 doctest = false

@@ -377,19 +377,6 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
         ));
     }
     assert_eq!(env_secret_rows(&state), 0);
-
-    save_env(&state, "env_a", "A", vec![row("token", Some(SECRET), true)]).unwrap();
-    let token3 = crate::app::environment_delete_impl(&state, "ws1".into(), "env_a".into()).unwrap();
-    assert!(crate::app::environment_undo_commit_impl(
-        &state,
-        token3.clone()
-    ));
-    let restored3 = crate::app::environment_restore_impl(&state, "ws1".into(), token3).unwrap();
-    assert_eq!(restored3.id, "env_a");
-    assert!(!crate::app::environment_undo_commit_impl(
-        &state,
-        UndoToken("undo_unknown".into())
-    ));
 }
 
 #[test]
@@ -830,26 +817,16 @@ fn a_stale_globals_save_is_refused() {
 }
 
 #[test]
-fn duplicate_keys_are_refused_with_a_code_in_environments_and_globals() {
-    use crate::app::misc_logic_service::{IssueCode, validate_environment, validate_globals};
+fn duplicate_keys_are_refused_in_environments_and_globals() {
     let state = state();
     let rows = vec![
         row("token", Some("a"), false),
         row("other", Some("b"), false),
         row(" token ", Some("c"), false),
     ];
-    let issues = validate_environment("A", &rows);
-    assert_eq!(issues.len(), 1);
-    assert_eq!(
-        (issues[0].code, issues[0].row),
-        (Some(IssueCode::KeyDuplicate), Some(2))
-    );
     let error = save_env(&state, "env_a", "A", rows.clone()).unwrap_err();
     assert!(matches!(error, AppError::Validation { .. }));
-    assert_eq!(error.message(), issues[0].message);
 
-    let issues = validate_globals(&rows);
-    assert_eq!(issues[0].code, Some(IssueCode::KeyDuplicate));
     let error = globals_save_impl(
         &state,
         GlobalsSaveInput {
@@ -859,7 +836,7 @@ fn duplicate_keys_are_refused_with_a_code_in_environments_and_globals() {
         },
     )
     .unwrap_err();
-    assert_eq!(error.message(), issues[0].message);
+    assert!(matches!(error, AppError::Validation { .. }));
     assert!(
         globals_get_impl(&state, "ws1".into())
             .unwrap()

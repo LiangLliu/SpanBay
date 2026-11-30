@@ -131,10 +131,6 @@ pub struct EffectiveNetworkConfig {
     pub ca_bundle_path: String,
     /// Effective TLS verification preference (honoured by API requests only; LLM/MCP enforce true).
     pub verify_tls: bool,
-    /// Active profile id when a profile is active.
-    pub active_profile_id: Option<String>,
-    /// Active profile name when a profile is active.
-    pub active_profile_name: Option<String>,
 }
 
 impl EffectiveNetworkConfig {
@@ -164,8 +160,6 @@ impl EffectiveNetworkConfig {
             no_proxy,
             ca_bundle_path,
             verify_tls,
-            active_profile_id: profile.map(|profile| profile.id.as_str().to_owned()),
-            active_profile_name: profile.map(|profile| profile.name.clone()),
         }
     }
 

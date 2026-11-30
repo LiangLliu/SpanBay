@@ -229,25 +229,6 @@ pub fn agent_image_open_impl(
     launch_confirmed(&target)
 }
 
-/// Largest text `save_text_file` writes, in bytes.
-const MAX_SAVED_TEXT_BYTES: usize = 64 * 1024 * 1024;
-
-/// Writes `content` to the file the user chose in a save dialog and lets `reveal_path` show it.
-/// Blocking.
-///
-/// # Errors
-/// [`AppError::Validation`] for a text over 64 MiB, [`AppError::Io`] when the file cannot be
-/// written.
-pub fn save_text_file_impl(state: &AppState, path: &Path, content: &str) -> Result<(), AppError> {
-    if content.len() > MAX_SAVED_TEXT_BYTES {
-        return Err(AppError::validation("the text is too large to save"));
-    }
-    crate::platform::write_atomic(path, content, false)
-        .map_err(|error| AppError::io(format!("{}: {error}", path.display())))?;
-    state.note_user_file(path);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,30 +317,6 @@ mod tests {
             let resolved = open_path_validate(&state, &alias.to_string_lossy()).unwrap();
             assert_eq!(launch_plan(HostOs::MacOs, &resolved).1[0], "-R");
         }
-        let _ = std::fs::remove_dir_all(&top);
-    }
-
-    #[test]
-    fn a_saved_text_is_written_and_may_be_revealed() {
-        let top = std::env::temp_dir().join(format!("pd-save-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&top);
-        std::fs::create_dir_all(&top).unwrap();
-        let top = top.canonicalize().unwrap();
-        std::fs::create_dir_all(top.join("data")).unwrap();
-        let state = AppState::open(top.join("data").join("spanbay.sqlite3")).unwrap();
-        state.on_start().unwrap();
-        let target = top.join("chat.md");
-        save_text_file_impl(&state, &target, "# chat\n").unwrap();
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "# chat\n");
-        assert!(
-            super::super::reveal_service::reveal_path_validate(&state, &target.to_string_lossy())
-                .is_ok()
-        );
-        let missing_parent = top.join("nope").join("chat.md");
-        assert!(matches!(
-            save_text_file_impl(&state, &missing_parent, "x"),
-            Err(AppError::Io { .. })
-        ));
         let _ = std::fs::remove_dir_all(&top);
     }
 

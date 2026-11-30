@@ -21,7 +21,6 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::task::JoinHandle;
 
 use crate::persistence::{ChatDraftsStore, UiLocalState};
-use crate::services::ImportGrants;
 
 /// Title of the native error dialog shown when the database cannot be opened.
 pub const FAILURE_DIALOG_TITLE: &str = "SpanBay could not open its database";
@@ -61,7 +60,6 @@ pub struct DesktopRuntime {
     state: AppState,
     data_dirs: Option<DataDirs>,
     tokio: Arc<Runtime>,
-    grants: ImportGrants,
     set_aside_notice: Option<String>,
 }
 
@@ -94,6 +92,7 @@ impl DesktopRuntime {
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Opens a database at an explicit path without taking the global process `OnceLock` lock
     /// (intended for isolated headless tests and custom embedded sessions).
     pub fn open_at(path: &Path) -> Result<Self, StartFailure> {
@@ -130,12 +129,10 @@ impl DesktopRuntime {
                 StartFailure::failed(format!("failed to start async runtime: {error}"))
             })?;
         let tokio = Arc::new(tokio);
-        let grants = ImportGrants::new(tokio.handle().clone());
         Ok(Self {
             state,
             data_dirs,
             tokio,
-            grants,
             set_aside_notice,
         })
     }
@@ -156,12 +153,6 @@ impl DesktopRuntime {
     #[must_use]
     pub fn tokio_handle(&self) -> Handle {
         self.tokio.handle().clone()
-    }
-
-    /// Window path-grant registry for native drag-drop and file pickers.
-    #[must_use]
-    pub fn grants(&self) -> &ImportGrants {
-        &self.grants
     }
 
     /// Notice explaining where a mismatched-schema database was moved aside, if any.

@@ -418,12 +418,12 @@ fn the_dropped_header_lists_each_name_once_in_order() {
         dropped_header(&[note("a"), note("b"), note("a")]),
         Some("a,b".to_owned())
     );
-    let renamed = TranslationNote {
+    let changed = TranslationNote {
         field: "x".to_owned(),
-        kind: TranslationKind::Renamed,
+        kind: TranslationKind::Changed,
         reason: "r".to_owned(),
     };
-    assert_eq!(dropped_header(&[renamed]), None);
+    assert_eq!(dropped_header(&[changed]), None);
 }
 
 #[test]

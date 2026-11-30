@@ -74,16 +74,12 @@ pub struct LogDetailDto {
     pub capture: Option<CapturedExchange>,
     /// The reply the client received, reassembled by the hub decoders.
     pub merged_reply: Option<MergedReply>,
-    /// For a translated row, the reply the provider sent; `None` otherwise.
-    pub merged_upstream_reply: Option<MergedReply>,
     /// "Copy as curl" of the gateway request.
     pub curl_gateway: Availability,
     /// "Copy as curl" of the upstream request.
     pub curl_upstream: Availability,
     /// "Replay".
     pub replay: Availability,
-    /// "Open in API client" is always offered (an empty body opens with a note).
-    pub open_in_api_client: bool,
 }
 
 /// The input of [`super::llm_diagnostics_bundle_impl`].
@@ -391,23 +387,22 @@ fn availability_of_curl(
 fn detail_dto(detail: LogDetail, provider_exists: bool, gateway_base: &str) -> LogDetailDto {
     let LogDetail { entry, capture } = detail;
     let facts = row_facts(&entry, provider_exists);
-    let (merged, merged_upstream) = capture.as_ref().map_or((None, None), |capture| {
+    let merged = capture.as_ref().and_then(|capture| {
         let client = side_reply(
             capture.client_protocol,
             capture.client_frames.as_ref(),
             capture.client_resp_body.as_ref(),
         );
-        let upstream_protocol = facts.protocol_out.unwrap_or(capture.client_protocol);
-        let upstream = side_reply(
-            upstream_protocol,
-            capture.upstream_frames.as_ref(),
-            capture.upstream_resp_body.as_ref(),
-        );
-        if entry.translated {
-            (client, upstream)
+        if entry.translated || client.is_some() {
+            client
         } else {
             // Same protocol on both sides: one reply, whichever side was stored.
-            (client.or(upstream), None)
+            let upstream_protocol = facts.protocol_out.unwrap_or(capture.client_protocol);
+            side_reply(
+                upstream_protocol,
+                capture.upstream_frames.as_ref(),
+                capture.upstream_resp_body.as_ref(),
+            )
         }
     });
     let replay = match replay_eligibility(capture.as_ref(), false) {
@@ -428,9 +423,7 @@ fn detail_dto(detail: LogDetail, provider_exists: bool, gateway_base: &str) -> L
             gateway_base,
         ),
         replay,
-        open_in_api_client: true,
         merged_reply: merged,
-        merged_upstream_reply: merged_upstream,
         entry,
         capture,
     }

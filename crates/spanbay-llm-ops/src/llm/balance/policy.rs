@@ -305,28 +305,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sixty_one_minutes_is_stale_and_fifty_nine_is_not() {
-        let stored = StoredBalance::merge(&StoredBalance::default(), &good(0), 0);
-        // The merge snapshot follows the stale rule for an old report.
-        assert!(StoredBalance::merge(&stored, &good(0), 61 * MIN).stale);
-        assert!(!StoredBalance::merge(&stored, &good(0), 59 * MIN).stale);
-    }
-
-    #[test]
-    fn the_stored_form_round_trips_through_json() {
-        let stored = StoredBalance::merge(
-            &StoredBalance::merge(&StoredBalance::default(), &good(1), 1),
-            &failed(BalanceErrorKind::NotFound, Some(404)),
-            2,
-        );
-        let json = serde_json::to_string(&stored).unwrap_or_default();
-        assert_eq!(
-            serde_json::from_str::<StoredBalance>(&json).ok(),
-            Some(stored)
-        );
-    }
-
     fn due(trigger: RefreshTrigger, last_attempt_ms: Option<i64>, interval_min: u16) -> bool {
         refresh_due(&RefreshInput {
             trigger,

@@ -17,7 +17,6 @@ use self::{
 use super::{
     auth::AuthFamily,
     balance_hook::BalanceStep,
-    diff::diff_against_provider,
     exec::{Collected, Exec},
     identify::{Identity, score},
     key_guard::KeyConcern,
@@ -458,7 +457,7 @@ pub(super) fn assemble(
         .or(preset.map(|provider| provider.name.as_str()))
         .unwrap_or(&url.host);
 
-    let mut report = SniffReport {
+    SniffReport {
         report_id,
         typed_url: url.typed.clone(),
         root_url: url.origin.clone(),
@@ -504,10 +503,6 @@ pub(super) fn assemble(
         skipped,
         phases,
         models_curl: models_curl_line,
-        diff: None,
-    };
-    report.diff = ctx
-        .stored
-        .map(|stored| diff_against_provider(&report, stored));
-    report
+        is_resniff: ctx.is_resniff,
+    }
 }

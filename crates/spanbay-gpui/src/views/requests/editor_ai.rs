@@ -10,7 +10,7 @@ use crate::ui::{
 
 use super::RequestsView;
 pub use super::editor_ai_bar::render_ai_url_strip;
-use super::editor_auth_net::render_assertions_tab;
+use super::editor_assertions::render_assertions_tab;
 use super::editor_http::render_scripts_tab;
 use super::model::AiEdTab;
 

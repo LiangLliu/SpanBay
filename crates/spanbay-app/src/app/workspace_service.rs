@@ -5,14 +5,14 @@
 
 use crate::error::AppError;
 use crate::workspace::{
-    Collection, CollectionId, EnvironmentVariable, Folder, FolderId, FolderMoveResult, Request,
-    RequestId, Workspace, WorkspaceId,
+    Collection, CollectionId, EnvironmentVariable, Folder, FolderId, Request, RequestId, Workspace,
+    WorkspaceId,
 };
 
 use super::environment_service::{ensure_revision, redact_variables, variables_from_rows};
 use super::{
-    AppState, CollectionDto, GlobalsDto, GlobalsSaveInput, MoveFolderInput, MoveRequestInput,
-    SaveCollectionInput, SaveFolderInput, SaveRequestInput, command_error, ensure_workspace_exists,
+    AppState, CollectionDto, GlobalsDto, GlobalsSaveInput, MoveRequestInput, SaveCollectionInput,
+    SaveFolderInput, SaveRequestInput, command_error, ensure_workspace_exists,
 };
 use crate::storage::{collection_revision, globals_revision};
 use spanbay_base::crypto::{hex_lower, sha256};
@@ -257,40 +257,6 @@ pub fn folder_list_impl(
         .into_iter()
         .map(with_folder_revision)
         .collect())
-}
-
-/// Moves a folder subtree to another collection or parent folder.
-pub fn folder_move_impl(
-    state: &AppState,
-    input: MoveFolderInput,
-) -> Result<Option<FolderMoveResult>, AppError> {
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(command_error)?;
-    let folder_id = FolderId::new(&input.folder_id).map_err(command_error)?;
-    let target_collection_id =
-        CollectionId::new(&input.target_collection_id).map_err(command_error)?;
-    let target_parent_folder_id = input
-        .target_parent_folder_id
-        .as_deref()
-        .map(FolderId::new)
-        .transpose()
-        .map_err(command_error)?;
-
-    let store = state.store();
-    let moved = store
-        .move_folder_tree(
-            &workspace_id,
-            &folder_id,
-            &target_collection_id,
-            target_parent_folder_id.as_ref(),
-        )
-        .map_err(command_error)?;
-    state.sync.notify_changed();
-    moved.map(Some).ok_or_else(|| {
-        AppError::not_found(format!(
-            "folder {} not found in workspace {}",
-            input.folder_id, input.workspace_id
-        ))
-    })
 }
 
 /// Moves a request to another collection/folder/position.

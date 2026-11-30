@@ -135,6 +135,7 @@ impl AdapterId {
     }
 
     /// Whether the adapter is a declarative entry of the probe fixture.
+    #[cfg(test)]
     #[must_use]
     pub const fn is_declarative(self) -> bool {
         matches!(

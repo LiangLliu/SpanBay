@@ -325,24 +325,6 @@ pub fn render_fallback_chain(
     row
 }
 
-/// Formats relative time compactly.
-#[must_use]
-pub fn format_ago_short(ts_ms: i64, now_ms: i64, lang: Language) -> String {
-    let diff_s = (now_ms - ts_ms).max(0) / 1000;
-    if diff_s < 60 {
-        crate::ui::Tr(lang).common().time_just_now().to_owned()
-    } else if diff_s < 3600 {
-        let m = diff_s / 60;
-        crate::ui::Tr(lang).settings().widgets_m_ago(m)
-    } else if diff_s < 86_400 {
-        let h = diff_s / 3600;
-        crate::ui::Tr(lang).settings().widgets_h_ago(h)
-    } else {
-        let d = diff_s / 86_400;
-        crate::ui::Tr(lang).settings().widgets_d_ago(d)
-    }
-}
-
 pub(super) fn format_mcp_status(
     sv: &AgentMcpServerView,
     lang: Language,

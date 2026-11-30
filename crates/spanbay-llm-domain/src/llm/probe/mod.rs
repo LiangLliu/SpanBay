@@ -6,7 +6,6 @@ pub mod estimate;
 pub mod export;
 pub mod listing;
 pub mod plan;
-pub mod quirks;
 pub mod status;
 pub mod timeouts;
 
@@ -134,6 +133,7 @@ impl ProbeTest {
     }
 
     /// Whether the test spends model tokens (everything except the free key-scoped HTTP checks).
+    #[cfg(test)]
     #[must_use]
     pub const fn costs_tokens(self) -> bool {
         !self.is_key_scoped()

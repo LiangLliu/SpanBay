@@ -178,6 +178,7 @@ pub fn latest_applied_for_app(
 ///
 /// # Errors
 /// [`AppError::Database`] on SQLite failure.
+#[cfg(test)]
 pub fn delete_applied(connection: &Connection, id: &str) -> Result<bool, AppError> {
     let deleted = connection
         .execute("DELETE FROM llm_client_applied WHERE id = ?1", params![id])

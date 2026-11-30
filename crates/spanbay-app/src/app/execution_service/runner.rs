@@ -2,7 +2,10 @@ use std::{collections::BTreeMap, time::Duration};
 
 use tokio::time::sleep;
 
-use super::super::misc_logic_service::{RUNNER_MAX_DELAY_MS, RUNNER_MAX_ITERATIONS};
+/// Most iterations a single collection run executes.
+const RUNNER_MAX_ITERATIONS: u32 = 1000;
+/// Longest per-request delay in milliseconds.
+const RUNNER_MAX_DELAY_MS: u64 = 60_000;
 use super::super::prod_guard::guard_run;
 use super::super::run_activity::RunKind;
 use super::super::{
@@ -383,20 +386,6 @@ pub async fn run_collection_impl(
         );
     }
     Ok(result)
-}
-
-/// A stored collection run of `workspace_id` (the newest 20 of each collection are kept); an
-/// unknown, pruned or foreign run is `NotFound`.
-pub fn collection_run_get_impl(
-    state: &AppState,
-    workspace_id: String,
-    run_id: String,
-) -> Result<CollectionRunSummary, AppError> {
-    state
-        .store()
-        .get_collection_run(&workspace_id, &run_id)
-        .map_err(command_error)?
-        .ok_or_else(|| AppError::not_found(format!("collection run {run_id} not found")))
 }
 
 /// The requests a run covers: `requests` (the collection's, in author order) narrowed to

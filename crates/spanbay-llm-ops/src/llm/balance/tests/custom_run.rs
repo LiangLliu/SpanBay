@@ -240,25 +240,16 @@ async fn a_header_value_echoed_by_the_service_is_redacted_everywhere() {
     let t = zhipu_with(&custom);
     let report = report_of(check(&http, &t).await);
     assert!(!report.raw_json.to_string().contains(SECRET_VALUE));
-    let tested = run_test_query(&http, &t, &custom, &CancelToken::new()).await;
-    assert!(!tested.body.contains(SECRET_VALUE), "{}", tested.body);
 }
 
-// The saved query's schema error goes through `safe_text` like the
-// Test query's, so both report the same bounded, one-line text.
+// The saved query's schema error goes through `safe_text` for a bounded one-line message.
 #[tokio::test]
-async fn a_saved_query_and_the_test_query_report_the_same_bounded_schema_error() {
+async fn a_saved_query_reports_a_bounded_schema_error() {
     let http = ScriptedHttp::new().route(SafeMethod::Get, ZHIPU_PATH, ok(&json!({"data": {}})));
     let mut custom = query(ZHIPU_URL, BalanceAuth::Raw, UnitName::Cny);
     custom.remaining_path = format!("$.data.{}", "a".repeat(250));
     assert_eq!(custom.validate(), Ok(()));
     let saved = error_of(check(&http, &zhipu_with(&custom)).await);
-    let t = vendor("zhipu", "https://open.bigmodel.cn");
-    let tested = run_test_query(&http, &t, &custom, &CancelToken::new()).await;
-    let previewed = tested
-        .preview_error
-        .unwrap_or_else(|| panic!("expected a preview error"));
-    assert_eq!(saved, previewed);
     assert_eq!(saved.kind, BalanceErrorKind::SchemaMismatch);
     assert_eq!(saved.endpoint.as_deref(), Some(ZHIPU_PATH));
     assert_eq!(saved.message.chars().count(), 200, "{}", saved.message);

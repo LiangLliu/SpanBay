@@ -486,7 +486,6 @@ impl ChatView {
         call_id: String,
         decision: ApprovalDecision,
         scope: ApprovalScope,
-        allow_network_once: bool,
         cx: &mut Context<Self>,
     ) {
         let answer = ApprovalAnswer {
@@ -494,7 +493,6 @@ impl ChatView {
             scope,
             message: None,
             edited_arguments: None,
-            allow_network_once,
         };
         self.send_approval_answer(run_id, call_id, answer, cx);
     }

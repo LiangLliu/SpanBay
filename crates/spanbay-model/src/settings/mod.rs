@@ -29,8 +29,8 @@ pub use sections::{
     AdvancedSettings, AgentFallbacks, AiAgentSettings, AiGatewaySettings, AiProvidersSettings,
     AiSearchSettings, AiSettings, AppearanceSettings, DataSettings, Density, EditorSettings,
     GeneralSettings, Language, MockSettings, NetworkSettings, NotifyWhenAway, PromptCacheMode,
-    ReasoningEffortOrAuto, ReduceMotion, RoleModels, SearchBackend, ShortcutsSettings, SidebarMode,
-    SyncSettings, Theme, ToolApproval,
+    ReasoningEffortOrAuto, RoleModels, SearchBackend, ShortcutsSettings, SidebarMode, SyncSettings,
+    Theme, ToolApproval,
 };
 
 /// Schema version written with every settings row.

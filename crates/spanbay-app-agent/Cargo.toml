@@ -33,6 +33,8 @@ flate2.workspace = true
 spanbay-app = { path = "../spanbay-app", features = ["test-support"] }
 spanbay-executor = { path = "../spanbay-executor", features = ["test-support"] }
 spanbay-llm = { path = "../spanbay-llm", features = ["test-support"] }
+spanbay-agent = { path = "../spanbay-agent", features = ["test-support"] }
+spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 

@@ -10,15 +10,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::agent::mcp::{
-    AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpStreamEvent,
-    McpTool, McpTransportConfig, McpTrustState, TEST_ID_PREFIX, config_fingerprint,
-    delete_server_secrets, effective_hints, externalize_transport, mcp_name_key, mcp_policy_key,
-    mcp_tool_name, prune_server_secrets, resolve_transport_with_globals, tool_fingerprint,
+    AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpTool,
+    McpTransportConfig, McpTrustState, TEST_ID_PREFIX, config_fingerprint, delete_server_secrets,
+    effective_hints, externalize_transport, mcp_name_key, mcp_policy_key, mcp_tool_name,
+    prune_server_secrets, resolve_transport_with_globals, tool_fingerprint,
 };
 use crate::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
 use crate::agent::skills::{MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill};
 use crate::error::AppError;
-use crate::events::{EventSink, Sequenced};
 use crate::settings::Settings;
 
 use super::tools::{builtin_available, builtin_specs, list_mcp_tools};
@@ -264,7 +263,7 @@ fn start_confirmation(
     };
     (server.enabled && unapproved).then(|| {
         format!(
-            "confirm the command before {} starts; it runs outside the sandbox: {command} {}",
+            "confirm the command before {} starts: {command} {}",
             server.name,
             args.join(" ")
         )
@@ -391,19 +390,6 @@ pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result
     Ok(policies)
 }
 
-/// The status of every configured server, with its cached tool count.
-pub fn agent_mcp_status_list_impl(state: &AppState) -> Result<Vec<McpServerStatusDto>, AppError> {
-    Ok(agent_mcp_server_list_impl(state)?
-        .into_iter()
-        .map(|view| McpServerStatusDto {
-            server_id: view.server.id,
-            status: view.status,
-            tool_count: view.tool_count,
-            read_only_count: view.read_only_count,
-        })
-        .collect())
-}
-
 /// Stops a server, reconnects it and returns its status: the way out of an `Error` or
 /// `NeedsAuth` after fixing the cause. A disabled server or one that needs review is refused.
 ///
@@ -476,30 +462,10 @@ pub fn agent_mcp_server_log_impl(
     Ok(state.agent.mcp.log(server_id))
 }
 
-/// Watches server status changes: replays the remembered ones after `from_seq`, then delivers new
-/// ones to `sink`; a `from_seq` whose events were evicted is announced with
-/// [`McpStreamEvent::Gap`] first. Returns the subscription id for [`agent_mcp_unsubscribe_impl`].
-///
-/// # Errors
-/// [`AppError::Conflict`] when `from_seq` is `None` and the replay ring no longer starts at 1, or
-/// there are too many watchers.
-pub fn agent_mcp_subscribe_impl(
-    state: &AppState,
-    from_seq: Option<u64>,
-    sink: Arc<dyn EventSink<Sequenced<McpStreamEvent>>>,
-) -> Result<u64, AppError> {
-    state.agent.mcp.subscribe(from_seq, sink)
-}
-
 /// The position of the MCP status stream: subscribe from it and no event is lost.
 #[must_use]
 pub fn agent_mcp_last_seq(state: &AppState) -> u64 {
     state.agent.mcp.last_seq()
-}
-
-/// Ends a status subscription; returns whether it was still active.
-pub fn agent_mcp_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
-    state.agent.mcp.unsubscribe(subscription_id)
 }
 
 /// Resolves `transport`'s `{{secret:mcp.*}}` and `{{global.KEY}}` placeholders on a blocking
@@ -707,7 +673,7 @@ pub async fn agent_tool_list_impl(
     if let Some(session) = &session {
         skills.retain(|skill| !session.disabled_skills.contains(&skill.name));
     }
-    let available = builtin_available(state, &settings, &skills);
+    let available = builtin_available(&skills);
     let mut tools: Vec<AgentToolInfo> = builtin_specs()
         .into_iter()
         .map(|spec| AgentToolInfo {

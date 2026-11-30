@@ -284,7 +284,6 @@ mod tests {
             started_ms: None,
             ended_ms: None,
             exit_code: None,
-            sandbox: None,
             truncated: true,
             output_bytes: 0,
             spill_ref: Some(call_id.to_owned()),

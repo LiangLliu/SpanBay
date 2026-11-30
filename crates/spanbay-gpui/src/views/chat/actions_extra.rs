@@ -11,11 +11,10 @@ use spanbay_desktop::core::agent::model::{
 use spanbay_desktop::core::agent::tools::ask_user::check_answer;
 use spanbay_desktop::core::app::{
     AppState, PickedKind, agent_attachment_describe_path_impl, agent_attachment_put_bytes_impl,
-    agent_attachment_put_path_impl, agent_attachment_read_image_impl, agent_plan_set_impl,
-    agent_question_answer_impl, agent_queue_add_impl, agent_queue_resume_impl,
-    agent_queue_steer_impl, agent_run_steer_impl, agent_session_bind_spanbay_impl,
-    agent_session_create_impl, agent_session_list_impl, agent_session_restore_impl,
-    environment_list_impl, workspace_list_impl,
+    agent_attachment_put_path_impl, agent_attachment_read_image_impl, agent_question_answer_impl,
+    agent_queue_add_impl, agent_queue_resume_impl, agent_queue_steer_impl, agent_run_steer_impl,
+    agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_list_impl,
+    agent_session_restore_impl, environment_list_impl, workspace_list_impl,
 };
 use spanbay_desktop::services::{FilePickerSpec, HostDialog, RfdDialog};
 use spanbay_desktop::state::RunError;
@@ -196,29 +195,7 @@ impl ChatView {
     }
 
     pub fn toggle_plan_mode(&mut self, cx: &mut Context<Self>) {
-        let sid = self.thread.session_id.clone();
-        if sid.is_empty() {
-            self.plan_mode = !self.plan_mode;
-            cx.notify();
-            return;
-        }
-        let sid_check = sid.clone();
-        let next = !self.plan_mode;
-        let task = spawn_async_into(
-            cx,
-            move |state| async move { agent_plan_set_impl(&state, &sid, next).await },
-            move |this, res, cx| {
-                if this.thread.session_id != sid_check {
-                    return;
-                }
-                match res {
-                    Ok(on) => this.plan_mode = on,
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
+        self.set_plan_mode(!self.plan_mode, cx);
     }
 
     pub fn answer_question(

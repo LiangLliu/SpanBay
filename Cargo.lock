@@ -8325,7 +8325,6 @@ dependencies = [
  "bytes",
  "futures-util",
  "http",
- "httpdate",
  "percent-encoding",
  "regex",
  "reqwest",
@@ -8401,7 +8400,6 @@ dependencies = [
  "spanbay-model",
  "spanbay-store",
  "spanbay-workbench",
- "tokio",
  "url",
 ]
 
@@ -8551,7 +8549,6 @@ dependencies = [
  "spanbay-model",
  "spanbay-store",
  "tokio",
- "tower",
  "url",
 ]
 

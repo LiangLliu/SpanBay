@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::model::{CapturedBody, CapturedFrames};
 use crate::llm::adapters::{self, embeddings};
-use crate::llm::hub::{HubEvent, HubFinish, HubPart, HubResponse, HubUsage, collect_events};
+use crate::llm::hub::{HubEvent, HubPart, HubResponse, HubUsage, collect_events};
 use crate::llm::sse::SseEvent;
 use crate::llm::wire::Protocol;
 
@@ -91,21 +91,10 @@ impl MergedReply {
                     arguments: arguments.to_owned(),
                 })
                 .collect(),
-            finish_reason: Some(finish_word(&response.finish)),
+            finish_reason: Some(response.finish.as_str().to_owned()),
             usage: Some(response.usage.clone()),
             ..Self::default()
         }
-    }
-}
-
-fn finish_word(finish: &HubFinish) -> String {
-    match finish {
-        HubFinish::Stop => "stop".to_owned(),
-        HubFinish::Length => "length".to_owned(),
-        HubFinish::Pause => "pause".to_owned(),
-        HubFinish::ToolCalls => "tool_calls".to_owned(),
-        HubFinish::ContentFilter => "content_filter".to_owned(),
-        HubFinish::Other(other) => other.clone(),
     }
 }
 

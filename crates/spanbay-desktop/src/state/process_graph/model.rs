@@ -93,18 +93,6 @@ impl Default for LayoutPolicy {
     }
 }
 
-/// Semantic shape archetype for heterogeneous workflow nodes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ProcessNodeArchetype {
-    Trigger,
-    #[default]
-    Action,
-    Decision,
-    Join,
-    Group,
-    Summary,
-}
-
 /// Unified execution lifecycle status across all SpanBay process workflows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ProcessNodeStatus {
@@ -149,9 +137,7 @@ pub enum ProcessEdgeKind {
     #[default]
     Sequence,
     Conditional,
-    ParallelFork,
     ParallelJoin,
-    OnError,
     DataFlow,
 }
 
@@ -237,31 +223,10 @@ pub struct ProcessTimingPhase {
     pub tone: ProcessEdgeTone,
 }
 
-/// Unified timing span powering the shared Timeline waterfall view.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProcessTimingSpan {
-    pub started_ms: Option<i64>,
-    pub ended_ms: Option<i64>,
-    pub duration_ms: Option<u64>,
-    pub phases: Vec<ProcessTimingPhase>,
-}
-
-/// Capabilities declared by the hosting domain so the shared UI enables only valid controls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct InteractionCapabilities {
-    pub can_drag_reposition: bool,
-    pub can_change_lane: bool,
-    pub can_insert_on_edge: bool,
-    pub can_edit_topology: bool,
-    pub can_partial_run: bool,
-    pub can_recover_node: bool,
-}
-
 /// Minimal geometry & topology descriptor for one node fed into [`super::layout_process_graph`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessNodeSpec {
     pub id: String,
-    pub archetype: ProcessNodeArchetype,
     pub status: ProcessNodeStatus,
     pub lane_id: Option<String>,
     pub stage_hint: Option<usize>,

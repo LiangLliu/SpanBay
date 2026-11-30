@@ -11,13 +11,9 @@ use spanbay_core::{
         request_save_impl, workspace_create_impl,
     },
     error::AppError,
-    model::settings::NetworkSettings,
     model::{
         Request,
-        models::{
-            AuthConfig, HttpMethod, KeyValue, NetworkField, NetworkOptions, ProtocolKind,
-            RequestBody,
-        },
+        models::{AuthConfig, KeyValue},
     },
 };
 
@@ -34,15 +30,6 @@ fn rows(value: &Value) -> Vec<KeyValue> {
 
 fn text(case: &Value, key: &str) -> String {
     case[key].as_str().unwrap().to_owned()
-}
-
-fn row(key: &str, value: &str, enabled: bool) -> KeyValue {
-    KeyValue {
-        key: key.to_owned(),
-        value: value.to_owned(),
-        enabled,
-        description: None,
-    }
 }
 
 #[test]
@@ -121,31 +108,6 @@ fn mask_new_id(mut request: Value) -> Value {
 }
 
 #[test]
-fn new_request_drafts_match_the_fixture() {
-    for case in cases("new_request_draft") {
-        let overrides: Option<model::RequestDraftOverrides> =
-            serde_json::from_value(case["overrides"].clone()).unwrap();
-        let template: model::RequestTemplate =
-            serde_json::from_value(case["template"].clone()).unwrap();
-        let draft = model::request_new_draft(
-            &NetworkOptions::from(&NetworkSettings::default()),
-            &text(&case, "workspace_id"),
-            case["collection_id"].as_str(),
-            case["folder_id"].as_str(),
-            template,
-            overrides,
-        )
-        .unwrap();
-        assert_eq!(
-            mask_new_id(json!(draft)),
-            case["expected"],
-            "{}",
-            case["name"]
-        );
-    }
-}
-
-#[test]
 fn draft_normalize_matches_the_fixture() {
     for case in cases("draft_normalize") {
         let request: Request = serde_json::from_value(case["request"].clone()).unwrap();
@@ -160,185 +122,8 @@ fn draft_normalize_matches_the_fixture() {
 }
 
 #[test]
-fn the_default_network_settings_are_the_core_default_options_followed_from_settings() {
-    assert_eq!(
-        NetworkOptions::from(&NetworkSettings::default()),
-        NetworkOptions {
-            inherit: NetworkField::ALL.to_vec(),
-            ..NetworkOptions::default()
-        }
-    );
-}
-
-#[test]
-fn new_drafts_start_with_the_given_network_options() {
-    let options = NetworkOptions {
-        timeout_ms: 1234,
-        ..NetworkOptions::default()
-    };
-    let draft = model::request_new_draft(
-        &options,
-        "ws",
-        None,
-        None,
-        model::RequestTemplate::HttpGet,
-        None,
-    )
-    .unwrap();
-    assert_eq!(draft.network_options, options);
-    let from_history =
-        model::request_draft_from_history(&options, history_entry(None), "ws", None).unwrap();
-    assert_eq!(from_history.network_options, options);
-}
-
-#[test]
-fn new_drafts_follow_their_template() {
-    let get = model::request_new_draft(
-        &NetworkOptions::default(),
-        "ws",
-        Some("col"),
-        Some("fold"),
-        model::RequestTemplate::HttpGet,
-        None,
-    )
-    .unwrap();
-    assert!(get.id.as_str().starts_with("req_"));
-    assert_eq!(
-        (get.name.as_str(), get.url.as_str(), get.method),
-        ("Untitled Request", "{{baseUrl}}/path", HttpMethod::Get)
-    );
-    assert_eq!(
-        get.collection_id.as_ref().map(|id| id.as_str()),
-        Some("col")
-    );
-    assert_eq!(get.folder_id.as_ref().map(|id| id.as_str()), Some("fold"));
-    assert_eq!(get.headers, vec![row("Accept", "application/json", true)]);
-    assert_ne!(
-        get.id,
-        model::request_new_draft(
-            &NetworkOptions::default(),
-            "ws",
-            None,
-            None,
-            model::RequestTemplate::HttpGet,
-            None
-        )
-        .unwrap()
-        .id
-    );
-
-    let post = model::request_new_draft(
-        &NetworkOptions::default(),
-        "ws",
-        None,
-        None,
-        model::RequestTemplate::HttpPostJson,
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        (post.name.as_str(), post.method),
-        ("Create resource", HttpMethod::Post)
-    );
-    assert_eq!(
-        post.headers,
-        vec![row("Content-Type", "application/json", true)]
-    );
-    assert_eq!(
-        post.body,
-        RequestBody::Json {
-            content: "{\n  \"name\": \"example\"\n}".to_owned()
-        }
-    );
-
-    let graphql = model::request_new_draft(
-        &NetworkOptions::default(),
-        "ws",
-        None,
-        None,
-        model::RequestTemplate::Graphql,
-        None,
-    )
-    .unwrap();
-    assert_eq!(graphql.protocol, ProtocolKind::Graphql);
-    assert_eq!(graphql.url, "{{baseUrl}}/graphql");
-    assert!(graphql.headers.is_empty());
-
-    assert!(matches!(
-        model::request_new_draft(
-            &NetworkOptions::default(),
-            " ",
-            None,
-            None,
-            model::RequestTemplate::HttpGet,
-            None
-        ),
-        Err(AppError::Validation { .. })
-    ));
-}
-
-#[test]
-fn overrides_derive_name_rows_and_variables_from_the_url() {
-    let overrides = model::RequestDraftOverrides {
-        method: Some(HttpMethod::Post),
-        url: Some("http://127.0.0.1:3000/users/:id?limit=5".to_owned()),
-        body: Some(RequestBody::RawText {
-            language: None,
-            content: "hello".to_owned(),
-        }),
-        ..Default::default()
-    };
-    let draft = model::request_new_draft(
-        &NetworkOptions::default(),
-        "ws",
-        None,
-        None,
-        model::RequestTemplate::HttpGet,
-        Some(overrides),
-    )
-    .unwrap();
-    assert_eq!(draft.name, "http://127.0.0.1:3000/users/:id?limit=5");
-    assert_eq!(draft.method, HttpMethod::Post);
-    assert_eq!(draft.query_params, vec![row("limit", "5", true)]);
-    assert_eq!(draft.path_variables, vec![row("id", "", true)]);
-    assert_eq!(
-        draft.body,
-        RequestBody::RawText {
-            language: None,
-            content: "hello".to_owned()
-        }
-    );
-
-    let named = model::RequestDraftOverrides {
-        name: Some("Mine".to_owned()),
-        url: Some("   ".to_owned()),
-        path_variables: Some(vec![row("x", "1", false)]),
-        ..Default::default()
-    };
-    let draft = model::request_new_draft(
-        &NetworkOptions::default(),
-        "ws",
-        None,
-        None,
-        model::RequestTemplate::HttpGet,
-        Some(named),
-    )
-    .unwrap();
-    assert_eq!((draft.name.as_str(), draft.url.as_str()), ("Mine", "   "));
-    assert_eq!(draft.path_variables, vec![row("x", "1", false)]);
-}
-
-#[test]
 fn normalize_assigns_workspace_id_and_name() {
-    let mut request = model::request_new_draft(
-        &NetworkOptions::default(),
-        "old",
-        None,
-        None,
-        model::RequestTemplate::HttpGet,
-        None,
-    )
-    .unwrap();
+    let mut request = Request::new("req_1", "old", "Name", "{{baseUrl}}/path").unwrap();
     request.name = "  ".to_owned();
     let normalized = model::draft_normalize(request, "new").unwrap();
     assert_eq!(normalized.workspace_id.as_str(), "new");
@@ -347,59 +132,6 @@ fn normalize_assigns_workspace_id_and_name() {
         model::draft_normalize(normalized, ""),
         Err(AppError::Validation { .. })
     ));
-}
-
-fn history_entry(snapshot: Option<&Request>) -> spanbay_core::model::ExecutionHistoryEntry {
-    serde_json::from_value(json!({
-        "id": "h1", "workspace_id": "ws", "request_id": null, "environment_id": null,
-        "result_kind": "Success", "request_name": "From history", "method": "Put",
-        "request_url": "https://x/users/:id?a=1", "status_code": 200, "status_text": "OK",
-        "final_url": "https://x/users/1", "elapsed_ms": 5, "body_size_bytes": 0, "attempt_count": 1,
-        "response_body_preview": "", "response_body_truncated": false, "error_kind": null,
-        "error_message": null, "executed_at": "2026-01-01T00:00:00Z", "request_snapshot": snapshot,
-    }))
-    .unwrap()
-}
-
-#[test]
-fn history_entries_reopen_as_unsaved_drafts() {
-    let rebuilt = model::request_draft_from_history(
-        &NetworkOptions::default(),
-        history_entry(None),
-        "ws2",
-        None,
-    )
-    .unwrap();
-    assert_eq!(rebuilt.name, "From history");
-    assert_eq!(rebuilt.method, HttpMethod::Put);
-    assert_eq!(rebuilt.url, "https://x/users/:id?a=1");
-    assert_eq!(rebuilt.query_params, vec![row("a", "1", true)]);
-    assert_eq!(rebuilt.path_variables, vec![row("id", "", true)]);
-    assert_eq!(rebuilt.workspace_id.as_str(), "ws2");
-    assert!(rebuilt.collection_id.is_none() && rebuilt.folder_id.is_none());
-
-    let mut saved = model::request_new_draft(
-        &NetworkOptions::default(),
-        "ws",
-        Some("col"),
-        None,
-        model::RequestTemplate::Graphql,
-        None,
-    )
-    .unwrap();
-    saved.url = "https://snapshot/graphql".to_owned();
-    let from_snapshot = model::request_draft_from_history(
-        &NetworkOptions::default(),
-        history_entry(Some(&saved)),
-        "ws2",
-        None,
-    )
-    .unwrap();
-    assert_eq!(from_snapshot.url, "https://snapshot/graphql");
-    assert_eq!(from_snapshot.protocol, ProtocolKind::Graphql);
-    assert_eq!(from_snapshot.name, "From history");
-    assert_ne!(from_snapshot.id, saved.id);
-    assert!(from_snapshot.collection_id.is_none());
 }
 
 fn save<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -524,15 +256,10 @@ fn effective_auth_of_a_saved_request_uses_the_stored_request() {
         })),
     )
     .unwrap();
-    let draft = model::request_new_draft(
-        &NetworkOptions::default(),
-        "ws",
-        Some("col"),
-        None,
-        model::RequestTemplate::HttpGet,
-        None,
-    )
-    .unwrap();
+    let draft = Request::new("req_1", "ws", "Get", "{{baseUrl}}/path")
+        .unwrap()
+        .with_collection("col")
+        .unwrap();
     let saved = request_save_impl(&state, save(serde_json::to_value(&draft).unwrap())).unwrap();
 
     // Draft fields are ignored when a request id is given.

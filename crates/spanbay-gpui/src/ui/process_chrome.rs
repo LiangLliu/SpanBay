@@ -7,11 +7,13 @@
 //!   `DNS / TLS / TTFB / Body` bars)
 
 use gpui_kit::{
-    AnyElement, App, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
+    AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
+    div, px,
 };
 use spanbay_desktop::state::{PositionedLaneBand, ProcessEdgeTone, ProcessTimingPhase};
 
 use super::dag_canvas::ProcessLaneDraw;
+use super::data::choice_chip;
 use super::primitives::{h_row, v_col};
 use super::theme::{palette, to_hsla};
 
@@ -234,4 +236,17 @@ pub fn process_segmented_waterfall_bar(
         .bg(to_hsla(p.sunken))
         .child(bar)
         .into_any_element()
+}
+
+/// Selectable zoom preset chip shared by Process Graph toolbars (`Flows` and `Runs`).
+pub fn process_zoom_pill<V: 'static>(
+    id: &'static str,
+    label: &'static str,
+    target: f32,
+    current: f32,
+    on_zoom: impl Fn(&mut V, f32, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> impl IntoElement {
+    choice_chip(id, label, (current - target).abs() < 0.02, cx)
+        .on_click(cx.listener(move |this, _, _, cx| on_zoom(this, target, cx)))
 }

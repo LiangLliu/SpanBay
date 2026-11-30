@@ -16,7 +16,7 @@ use super::common::{
     Scope, Tree, bound_scope, error_output, json_output, tool_spec, workspace_secrets,
 };
 use super::draft::{
-    DraftBody, MAX_BODY, Pair, body_size, draft_body, method_name, method_of, pair_schema, pairs,
+    DraftBody, MAX_BODY, Pair, body_size, draft_body, method_of, pair_schema, pairs,
 };
 use super::redact::{NamedSecret, is_credential_param, row_value_shown, template_only};
 use super::schema::parse_args;
@@ -582,7 +582,7 @@ fn fields(request: &Request, location: &str) -> Vec<(&'static str, Vec<String>)>
     vec![
         ("name", line(&request.name)),
         ("location", line(location)),
-        ("method", line(method_name(request.method))),
+        ("method", line(request.method.as_str())),
         ("url", line(&request.url)),
         ("headers", rows_text(&request.headers, true)),
         ("query", rows_text(&request.query_params, false)),

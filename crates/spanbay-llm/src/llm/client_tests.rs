@@ -35,14 +35,16 @@ fn hello() -> HubRequest {
 }
 
 fn named(name: &str) -> ChatTarget {
-    let fallbacks: &[&str] = match name {
-        "fo" => &["b/mb"],
-        "dup" => &["a/m2"],
-        "many" => &["p1/m", "p2/m", "p3/m", "p4/m"],
-        _ => &[],
+    let (resolved, fallbacks): (&str, &[&str]) = match name {
+        "fo" => ("a/ma", &["b/mb"]),
+        "solo" => ("a/ma", &[]),
+        "dup" => ("a/m1", &["a/m2"]),
+        "many" => ("p0/m", &["p1/m", "p2/m", "p3/m", "p4/m"]),
+        "claude-code" => ("p4/m", &[]),
+        _ => (name, &[]),
     };
     ChatTarget::Named {
-        name: name.into(),
+        name: resolved.into(),
         fallbacks: fallbacks.iter().map(|f| (*f).to_owned()).collect(),
     }
 }
@@ -131,7 +133,6 @@ fn targets_for(protocol: Protocol) -> Vec<ChatTarget> {
     let t = tag(protocol);
     let model = format!("m-{t}");
     vec![
-        named(&format!("al-{t}")),
         named(&format!("{t}/{model}")),
         pinned(t, Some(&format!("k-{t}")), &model),
         pinned(t, None, &model),
@@ -211,7 +212,7 @@ async fn complete_and_stream_work_across_protocols_and_targets() {
             assert!(decode_request(protocol, &seen[round * 2 + 1], &model).stream);
         }
     }
-    assert_eq!(m.h.health("k-chat", "m-chat").unwrap().total, 8);
+    assert_eq!(m.h.health("k-chat", "m-chat").unwrap().total, 6);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -798,7 +799,7 @@ async fn failover_retry_after_model_errors_and_attempt_budget() {
         .unwrap_err();
     assert_eq!(
         open_err.message(),
-        "No target available for 'claude-code'. The earliest retry is in 30 s."
+        "No target available for 'p4/m'. The earliest retry is in 30 s."
     );
 }
 
@@ -868,7 +869,7 @@ async fn capability_gap_typed_streams_and_agent_logs() {
     let (ev, err) = typed(
         &client,
         ChatTarget::Named {
-            name: "cut-fo".into(),
+            name: "cut/mc".into(),
             fallbacks: vec!["b/mb".into()],
         },
     )

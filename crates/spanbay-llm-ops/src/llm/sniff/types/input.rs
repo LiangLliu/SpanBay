@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::{auth::AuthMemory, diff::StoredProviderView};
+use super::super::auth::AuthMemory;
 use crate::llm::wire::Protocol;
 use spanbay_base::error::AppError;
 use spanbay_model::catalog_entry::CatalogEntry;
@@ -157,8 +157,8 @@ pub struct SniffContext<'a> {
     /// Catalogue lookup by model id; must be cheap and non-blocking (an in-memory
     /// snapshot), it runs on the scan's task.
     pub catalog: &'a (dyn Fn(&str) -> Option<CatalogEntry> + Send + Sync),
-    /// The saved provider of a re-sniff; the report then carries the diff.
-    pub stored: Option<&'a StoredProviderView>,
+    /// Whether this scan is a re-sniff of an already-saved provider.
+    pub is_resniff: bool,
 }
 
 /// Why the scan did not produce a report.

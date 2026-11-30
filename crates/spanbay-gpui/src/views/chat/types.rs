@@ -56,8 +56,6 @@ pub struct ReviewToolOutput {
 #[derive(Debug, Clone)]
 pub enum ChatHandoff {
     OpenSettings(SettingsSection),
-    OpenProviders,
-    OpenUsageRun(String),
     /// A saved request a tool result points at (`ToolResultView::SavedRequest`).
     OpenRequest {
         workspace_id: Option<String>,

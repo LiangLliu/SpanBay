@@ -14,11 +14,9 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::events::{EventSink, Sequenced};
 use crate::llm::events::LlmEvent;
-use crate::llm::gateway::{GatewayError, GatewayManager, GatewayStatus, RestartReport};
-use crate::llm::health::HealthSnapshot;
+use crate::llm::gateway::{GatewayError, GatewayStatus, RestartReport};
 use crate::llm::store;
 use crate::llm::usage::{SummaryContext, UsageQuery, UsageSource, summarize};
-use crate::settings::Settings;
 
 // ------------------------------------------------------------------ lifecycle
 
@@ -40,13 +38,6 @@ pub fn llm_gateway_start_impl(state: &AppState) -> Result<GatewayStatus, AppErro
 #[must_use]
 pub fn llm_gateway_stop_impl(state: &AppState) -> GatewayStatus {
     state.llm.gateway.stop(&state.llm)
-}
-
-/// Stops the gateway at once ("Stop now"); called while another thread is draining, it ends that
-/// drain. Blocks briefly.
-#[must_use]
-pub fn llm_gateway_stop_now_impl(state: &AppState) -> GatewayStatus {
-    state.llm.gateway.stop_now(&state.llm)
 }
 
 /// Stops (draining) and starts again, which also applies the Failover settings a running gateway
@@ -82,19 +73,6 @@ pub fn llm_gateway_autostart_impl(state: &AppState) -> Option<GatewayError> {
                 }),
         ),
     }
-}
-
-// ------------------------------------------------------------------ settings hooks
-
-/// Refuses an `ai` settings write the gateway cannot honour: serving the local network needs
-/// "Require a token" and at least one active client, which settings validation cannot
-/// see. Call before storing `next`.
-///
-/// # Errors
-/// [`AppError::Validation`] naming what to do first; [`AppError::Database`] when the clients
-/// cannot be read.
-pub fn llm_gateway_check_settings_impl(state: &AppState, next: &Settings) -> Result<(), AppError> {
-    GatewayManager::validate_lan(&state.llm, &next.ai.gateway)
 }
 
 // ------------------------------------------------------------------ overview
@@ -173,12 +151,6 @@ fn today_figures(
 }
 
 // ------------------------------------------------------------------ health
-
-/// Health (circuit state, failure rate, latency) of every `(key, model)` the gateway used.
-#[must_use]
-pub fn llm_health_list_impl(state: &AppState) -> Vec<HealthSnapshot> {
-    state.llm.health.snapshot()
-}
 
 /// Resets one key's health, or all when `key_id` is `None`. A key's reset also ends its cooldown
 /// ("Reset circuit breaker" makes the key usable now); the UI hears `HealthChanged` and,

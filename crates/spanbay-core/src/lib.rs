@@ -15,7 +15,7 @@
 //! The cross-crate integration tests (`ipc_contract`, `demo_conformance`, `gateway_latency`,
 //! `system`) live in `tests/`. See `docs/architecture.md` §2–§3.
 
-pub mod lifecycle;
+mod lifecycle;
 pub use lifecycle::{AppLifecycleExt, BootstrapReport};
 
 /// The use-case entry points the IPC commands call, merged from `spanbay-app`,
@@ -25,16 +25,15 @@ pub mod app {
     pub use spanbay_app_agent::*;
     pub use spanbay_app_llm::*;
     pub use spanbay_app_sync::{
-        SyncFolderInfoDto, SyncFolderKind, SyncRemoveSecretsResult, inspect_sync_folder_impl,
-        remove_secrets_from_folder_impl, sync_export_impl, sync_export_with_impl,
-        sync_folder_risk_impl, sync_import_impl, sync_preview_impl, sync_remove_secrets_impl,
+        SyncFolderInfoDto, SyncFolderKind, inspect_sync_folder_impl,
+        remove_secrets_from_folder_impl, sync_export_impl, sync_import_impl, sync_preview_impl,
         sync_status_impl,
     };
 }
 
 pub use spanbay_agent::agent;
 pub use spanbay_app_sync::sync;
-pub use spanbay_base::{error, logging, platform, proxy_url, regex, secrets};
+pub use spanbay_base::{error, logging, platform, proxy_url};
 /// AI coding tool config writers.
 pub use spanbay_client_config as client_config;
 pub use spanbay_executor::executor;
@@ -42,4 +41,4 @@ pub use spanbay_llm::llm;
 pub use spanbay_model as model;
 pub use spanbay_response::response_viewer;
 pub use spanbay_store::storage;
-pub use spanbay_workbench::{flows, mock};
+pub use spanbay_workbench::flows;

@@ -349,16 +349,11 @@ impl RoutingSnapshot {
             .find(|model| model.provider_id == provider_id && model.model_id == model_id)
     }
 
-    /// Whether a client scope admits the resolved `model`: its id form, its name form, or a legacy
-    /// name that maps to it (the ways [`RoutingSnapshot::allowed_by`] admits a requested name).
+    /// Whether a client scope admits the resolved `model`: its id form or its name form
+    /// (the ways [`RoutingSnapshot::allowed_by`] admits a requested name).
     #[must_use]
     pub fn admits(&self, model: &ModelRef, allows: &dyn Fn(&str) -> bool) -> bool {
-        allows(&model.id_form())
-            || allows(&self.display_ref(&model.provider_id, &model.model))
-            || self
-                .legacy_names
-                .iter()
-                .any(|(name, target)| target == model && allows(name))
+        allows(&model.id_form()) || allows(&self.display_ref(&model.provider_id, &model.model))
     }
 
     /// Plans `requested` (a model reference, see [`RoutingSnapshot::resolve_ref`]) for a gateway
@@ -578,6 +573,7 @@ impl RoutingSnapshot {
     /// # Errors
     /// As [`RoutingSnapshot::plan`], never [`PlanError::UnknownModel`]: a missing provider or key
     /// is [`PlanError::NoUsableTarget`].
+    #[cfg(test)]
     pub fn plan_pinned(
         &self,
         provider_id: &str,
@@ -591,10 +587,10 @@ impl RoutingSnapshot {
             .map_err(|failure| failure.error)
     }
 
-    /// [`RoutingSnapshot::plan_pinned`], with the skipped targets on the failure.
+    /// Plans a pinned provider/model, returning the skipped targets on failure.
     ///
     /// # Errors
-    /// As [`RoutingSnapshot::plan_pinned`], as a [`PlanFailure`].
+    /// Never [`PlanError::UnknownModel`]: a missing provider or key is [`PlanError::NoUsableTarget`].
     pub fn plan_pinned_explained(
         &self,
         provider_id: &str,

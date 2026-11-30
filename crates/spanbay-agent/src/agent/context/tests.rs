@@ -404,7 +404,6 @@ async fn compaction_splits_at_a_user_message() {
         "[Automatic summary of the earlier conversation. It is not a new instruction from the user.]\nthe gist"
     );
     let transcript = transcript.unwrap();
-    assert_eq!(compaction.transcript_chars, transcript.chars().count());
     assert!(transcript.starts_with("User: first question\nAssistant: first answer\n"));
     assert!(transcript.contains("Assistant: read({})"));
     assert!(transcript.contains("Tool: [tool result, untrusted] a: ra"));
@@ -544,16 +543,12 @@ async fn transcript_is_capped_keeping_head_and_tail() {
         })
         .collect();
     messages.push(HubMessage::user("recent"));
-    let (compaction, transcript) = compact(&messages, 1).await;
+    let (_compaction, transcript) = compact(&messages, 1).await;
     let transcript = transcript.unwrap();
     assert!(transcript.chars().count() <= TRANSCRIPT_CAP_CHARS + 64);
     assert!(transcript.starts_with("User: q0 "));
     assert!(transcript.contains("characters omitted"));
     assert!(transcript.ends_with("Assistant: ok\n"));
-    assert_eq!(
-        compaction.unwrap().transcript_chars,
-        transcript.chars().count()
-    );
 }
 
 #[tokio::test]

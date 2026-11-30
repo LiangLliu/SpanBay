@@ -7,14 +7,7 @@ use crate::workspace::models::{
     RawLanguage, RequestBody,
 };
 
-pub(super) fn scalar_string(value: &Value) -> Option<String> {
-    match value {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
-        Value::Bool(flag) => Some(flag.to_string()),
-        Value::Null | Value::Array(_) | Value::Object(_) => None,
-    }
-}
+pub(super) use crate::importers::helpers::scalar_string;
 
 pub(super) fn parse_url(
     value: Option<&Value>,

@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 
 use super::{
     auth::AuthMemory,
-    diff::StoredProviderView,
     engine::scan_with_limits,
     exec::Limits,
     models::MAX_PAGES,
@@ -49,18 +48,14 @@ fn no_catalog(_: &str) -> Option<CatalogEntry> {
     None
 }
 
-fn context<'a>(
-    memory: &'a AuthMemory,
-    uses_proxy: bool,
-    stored: Option<&'a StoredProviderView>,
-) -> SniffContext<'a> {
+fn context<'a>(memory: &'a AuthMemory, uses_proxy: bool, is_resniff: bool) -> SniffContext<'a> {
     SniffContext {
         now_ms: 1_000,
         app_version: "1.2.3",
         auth_memory: memory,
         uses_proxy,
         catalog: &no_catalog,
-        stored,
+        is_resniff,
     }
 }
 
@@ -72,7 +67,7 @@ struct Outcome {
 async fn run_limited(
     http: &ScriptedHttp,
     input: SniffInput,
-    stored: Option<&StoredProviderView>,
+    is_resniff: bool,
     uses_proxy: bool,
     limits: Limits,
     cancel: &CancelToken,
@@ -83,7 +78,7 @@ async fn run_limited(
         true
     };
     let memory = AuthMemory::new();
-    let ctx = context(&memory, uses_proxy, stored);
+    let ctx = context(&memory, uses_proxy, is_resniff);
     let result = scan_with_limits(http, input, &ctx, &sink, cancel, limits).await;
     let events = events.into_inner().unwrap();
     Outcome { result, events }
@@ -93,7 +88,7 @@ async fn run(http: &ScriptedHttp, input: SniffInput) -> Outcome {
     run_limited(
         http,
         input,
-        None,
+        false,
         false,
         Limits::scaled(100),
         &CancelToken::new(),
@@ -314,7 +309,7 @@ async fn pre_cancelled_scan_sends_nothing() {
     let outcome = run_limited(
         &fresh,
         keyed("https://relay.acme.dev"),
-        None,
+        false,
         false,
         Limits::PRODUCTION,
         &cancel,
@@ -341,7 +336,7 @@ async fn total_cap_returns_a_partial_report() {
     let report = run_limited(
         &slow,
         keyed("https://relay.acme.dev"),
-        None,
+        false,
         false,
         limits,
         &CancelToken::new(),
@@ -371,7 +366,7 @@ async fn a_stop_after_an_answer_returns_the_partial_report_like_the_time_limit()
     let report = run_limited(
         &slow,
         keyed("https://relay.acme.dev"),
-        None,
+        false,
         false,
         Limits::PRODUCTION,
         &cancel,
@@ -481,7 +476,7 @@ async fn verification_requests_do_not_crowd_out_the_balance_step() {
     let report = run_limited(
         &new_api(),
         billable,
-        None,
+        false,
         false,
         limits,
         &CancelToken::new(),
@@ -573,18 +568,11 @@ async fn html_route_answer_stops_the_scan() {
 
 /// A re-sniff of a stored relay through a proxy.
 async fn resniff_scan() -> (ScriptedHttp, Outcome) {
-    let stored = StoredProviderView {
-        family: GatewayFamily::UnknownCompatible,
-        brand_name: Some("relay.acme.dev".into()),
-        balance_adapter: None,
-        protocols: vec![Protocol::OpenaiChat, Protocol::AnthropicMessages],
-        model_ids: vec!["gpt-4o".into(), "retired-model".into()],
-    };
     let http = relay();
     let outcome = run_limited(
         &http,
         keyed("https://relay.acme.dev"),
-        Some(&stored),
+        true,
         true,
         Limits::scaled(100),
         &CancelToken::new(),
@@ -594,11 +582,9 @@ async fn resniff_scan() -> (ScriptedHttp, Outcome) {
 }
 
 #[tokio::test]
-async fn a_resniff_reports_the_models_added_and_removed() {
+async fn a_resniff_marks_the_report_as_resniff() {
     let (_, outcome) = resniff_scan().await;
-    let diff = outcome.result.unwrap().diff.unwrap();
-    assert_eq!(diff.models_added, ["gemini-3.2-pro", "text-embedding-3"]);
-    assert_eq!(diff.models_removed, ["retired-model"]);
+    assert!(outcome.result.unwrap().is_resniff);
 }
 
 #[tokio::test]
@@ -807,7 +793,7 @@ async fn a_timed_out_scan_still_finishes_every_planned_row() {
     let outcome = run_limited(
         &slow,
         chat_only("https://relay.acme.dev"),
-        None,
+        false,
         false,
         limits,
         &CancelToken::new(),

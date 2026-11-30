@@ -41,7 +41,6 @@ use spanbay_base::error::AppError;
 pub(crate) use attempts::retry_wait;
 use attempts::{Run, Spent};
 use journal::Ended;
-pub(crate) use journal::SkippedAttribution;
 pub use reshape::{Reshape, TargetFacts, shape_for};
 
 /// Whole-request timeout of a non-streaming call.
@@ -469,12 +468,14 @@ impl LlmClient {
     }
 }
 
-async fn complete_once(
+async fn send_once(
     runtime: &Arc<LlmRuntime>,
     target: &Target,
     request: &HubRequest,
+    stream: bool,
+    timeout: Duration,
     cancel: Option<&CancelToken>,
-) -> (Result<HubResponse, AttemptError>, Spent) {
+) -> (Result<(Protocol, reqwest::Response), AttemptError>, Spent) {
     let needs = crate::llm::router::RequestNeeds::from_hub(request);
     let Some(protocol) = target.chat_protocol_for(&needs) else {
         return (
@@ -485,7 +486,7 @@ async fn complete_once(
             Spent::unsent(None),
         );
     };
-    let body = match encode_for(target, protocol, request, false) {
+    let body = match encode_for(target, protocol, request, stream) {
         Ok(body) => body,
         Err(error) => {
             return (
@@ -498,10 +499,10 @@ async fn complete_once(
         runtime,
         target,
         protocol,
-        stream: false,
+        stream,
         url: None,
         body: &body,
-        timeout: REQUEST_TIMEOUT,
+        timeout,
         cancel,
     };
     let (sent, meta) = send_measured(&call).await;
@@ -509,8 +510,21 @@ async fn complete_once(
         protocol: Some(protocol),
         meta,
     };
-    let response = match sent {
-        Ok(response) => response,
+    match sent {
+        Ok(response) => (Ok((protocol, response)), spent),
+        Err(error) => (Err(error), spent),
+    }
+}
+
+async fn complete_once(
+    runtime: &Arc<LlmRuntime>,
+    target: &Target,
+    request: &HubRequest,
+    cancel: Option<&CancelToken>,
+) -> (Result<HubResponse, AttemptError>, Spent) {
+    let (sent, spent) = send_once(runtime, target, request, false, REQUEST_TIMEOUT, cancel).await;
+    let (protocol, response) = match sent {
+        Ok(pair) => pair,
         Err(error) => return (Err(error), spent),
     };
     let json = match read_json(response, cancel).await {

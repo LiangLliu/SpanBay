@@ -122,19 +122,3 @@ pub(crate) fn history_entries_undo_at(
         .map(|id| id.as_str().to_owned())
         .collect())
 }
-
-/// How many history rows a retention of `keep` would delete: in `workspace_id`, or summed over
-/// every workspace when it is `None`.
-pub fn history_prune_preview_impl(
-    state: &AppState,
-    workspace_id: Option<String>,
-    keep: u32,
-) -> Result<u64, AppError> {
-    let workspace = workspace_id
-        .map(|id| WorkspaceId::new(&id).map_err(command_error))
-        .transpose()?;
-    state
-        .store()
-        .history_prune_count(workspace.as_ref().map(WorkspaceId::as_str), keep as usize)
-        .map_err(command_error)
-}

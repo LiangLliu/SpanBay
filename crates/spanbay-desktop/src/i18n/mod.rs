@@ -37,93 +37,12 @@ pub fn lookup(lang: Language, key: &str) -> Option<&'static str> {
         Language::En => en,
     })
 }
-
-/// Looks up a dynamic localized string for `lang`, falling back to `key` if absent.
-///
-/// Prefer the compile-time typed `tr(lang).<area>().<key>(...)` methods for all static strings;
-/// reserve `t` / `lookup` for genuinely runtime-computed keys (such as `set.f.tools.<name>.d`).
-#[must_use]
-pub fn t(lang: Language, key: &str) -> &str {
-    lookup(lang, key).unwrap_or(key)
-}
-
-/// Looks up a dynamic localized string and substitutes `{name}` placeholders in a single pass,
-/// leaving escaped `{{...}}` template text and replacement values untouched.
-#[must_use]
-pub fn t_args(lang: Language, key: &str, args: &[(&str, &str)]) -> String {
-    interpolate_args(t(lang, key), args)
-}
-
-fn interpolate_args(template: &str, args: &[(&str, &str)]) -> String {
-    if args.is_empty() || !template.contains('{') {
-        return template.to_owned();
-    }
-    let bytes = template.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len);
-    let mut i = 0;
-    while i < len {
-        if bytes[i] == b'{' {
-            if i + 1 < len && bytes[i + 1] == b'{' {
-                out.push_str("{{");
-                i += 2;
-                continue;
-            }
-            let mut j = i + 1;
-            while j < len && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
-                j += 1;
-            }
-            if j > i + 1
-                && j < len
-                && bytes[j] == b'}'
-                && !(j + 1 < len && bytes[j + 1] == b'}')
-                && let Some((_, val)) = args.iter().find(|(name, _)| *name == &template[i + 1..j])
-            {
-                out.push_str(val);
-                i = j + 1;
-                continue;
-            }
-            out.push('{');
-            i += 1;
-            continue;
-        }
-        if bytes[i] == b'}' && i + 1 < len && bytes[i + 1] == b'}' {
-            out.push_str("}}");
-            i += 2;
-            continue;
-        }
-        if let Some(ch) = template[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-/// Looks up a dynamic `.one` / `.other` plural pair and substitutes `{count}`.
-#[must_use]
-pub fn t_plural(lang: Language, base_key: &str, count: usize) -> String {
-    let suffix = if count == 1 { "one" } else { "other" };
-    let full_key = format!("{base_key}.{suffix}");
-    let count_str = count.to_string();
-    t_args(lang, &full_key, &[("count", &count_str)])
-}
-
-/// Total number of compiled bilingual keys across all 14 locale areas.
-#[must_use]
-pub const fn total_keys() -> usize {
-    generated::TOTAL_KEYS
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn compiled_typed_catalogue_and_dynamic_lookup_work() {
-        assert!(total_keys() > 1000, "got {} keys", total_keys());
         assert_eq!(tr(Language::ZhCn).shell().nav_requests(), "请求");
         assert_eq!(tr(Language::En).shell().nav_requests(), "Requests");
         assert_eq!(lookup(Language::En, "shell.nav.requests"), Some("Requests"));
@@ -137,16 +56,5 @@ mod tests {
             "Unresolved {{var}} Scan"
         );
         assert!(lookup(Language::ZhCn, "set.f.tools.get_request.d").is_some());
-    }
-
-    #[test]
-    fn interpolate_args_is_single_pass_and_preserves_double_braces() {
-        assert_eq!(
-            interpolate_args(
-                "Hello {a}, keep {{a}} and {b}",
-                &[("a", "{b}"), ("b", "world")]
-            ),
-            "Hello {b}, keep {{a}} and world"
-        );
     }
 }

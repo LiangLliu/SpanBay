@@ -91,7 +91,6 @@ impl UsageView {
             status_msg: None,
             pending_open_call_id: None,
             pending_handoff: Cell::new(None),
-            llm_sub_id: None,
             llm_stream_task: None,
             _subscriptions: vec![search_sub],
             _tasks: Vec::new(),

@@ -136,8 +136,8 @@ pub(super) fn legacy_flags(capabilities: &ModelCapabilities) -> (bool, bool) {
 ///
 /// Updates the user-editable columns (source, role, context, max output, notes, enabled). The
 /// server-owned ones (`presence`, `first_seen_ms`, `new_cleared_at_ms`) and the stored matrix are
-/// kept on update: the matrix changes through [`super::set_model_capabilities_override`],
-/// [`super::record_measured`] and [`super::apply_model_listing`], so a stale payload cannot erase
+/// kept on update: the matrix changes through [`super::record_measured`] and
+/// [`super::apply_model_listing`], so a stale payload cannot erase
 /// a measurement. A `vision` or `tools` flag only adds a catalogue-strength fact where the matrix
 /// has no opinion. A new row takes the payload's matrix, presence and `first_seen_ms`.
 ///

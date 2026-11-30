@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::AppError;
@@ -23,54 +22,7 @@ const ROUTE_KINDS: [&str; 9] = [
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY", "CRUD",
 ];
 
-/// Assertion catalog: stable kind id (the `Assertion` variant name), display label and whether
-/// the kind only applies to AI API requests.
-const ASSERTION_KINDS: [(&str, &str, bool); 17] = [
-    ("StatusEquals", "Status equals", false),
-    ("StatusIn", "Status in", false),
-    ("HeaderExists", "Header exists", false),
-    ("HeaderEquals", "Header equals", false),
-    ("JsonPathExists", "JSON path exists", false),
-    ("JsonPathEquals", "JSON path equals", false),
-    ("BodyContains", "Body contains", false),
-    ("ResponseTimeLessThanMs", "Response time < ms", false),
-    ("BodySizeLessThanBytes", "Body size < bytes", false),
-    ("Check", "Compare a value", false),
-    ("JsonSchemaValid", "Body matches JSON schema", false),
-    ("AiReplyContains", "Reply contains", true),
-    ("AiReplyMatches", "Reply matches regex", true),
-    ("AiJsonSchemaValid", "JSON schema valid", true),
-    ("AiTtftLessThanMs", "TTFT less than N ms", true),
-    ("AiTokensLessThan", "Tokens less than N", true),
-    ("AiNoError", "No error", true),
-];
-
-/// One entry of the assertion catalog.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AssertionKindInfo {
-    /// Kind id accepted by [`assertion_new`] (the `Assertion` variant name).
-    pub id: String,
-    /// Label to show in a kind picker.
-    pub label: String,
-    /// The kind checks an AI API run: list it only for AI API requests.
-    pub ai_only: bool,
-}
-
-/// Lists every assertion kind with its label, in picker order. A picker for an HTTP request
-/// skips the kinds with `ai_only`.
-#[must_use]
-pub fn assertion_kinds() -> Vec<AssertionKindInfo> {
-    ASSERTION_KINDS
-        .iter()
-        .map(|(id, label, ai_only)| AssertionKindInfo {
-            id: (*id).to_owned(),
-            label: (*label).to_owned(),
-            ai_only: *ai_only,
-        })
-        .collect()
-}
-
-/// Builds an assertion of `kind` (an id from [`assertion_kinds`]) with sensible defaults.
+/// Builds an assertion of `kind` with sensible defaults.
 pub fn assertion_new(kind: &str) -> Result<Assertion, AppError> {
     Ok(match kind {
         "StatusEquals" => Assertion::StatusEquals { value: 200 },

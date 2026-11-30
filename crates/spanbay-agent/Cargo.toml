@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-agent"
-description = "The agent harness: run loop, permissions and approvals, the OS sandbox, MCP, skills, search/fetch, the tool contract, chat-attachment bridge and path grants."
+description = "The agent harness: run loop, permissions and approvals, MCP, skills, search/fetch, the tool contract, chat-attachment bridge and path grants."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [features]
+test-support = []
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
 spanbay-model = { path = "../spanbay-model" }

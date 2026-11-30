@@ -240,15 +240,6 @@ impl MockView {
         srv.data_buckets.iter().find(|b| b.id == id)
     }
 
-    pub fn selected_bucket_mut(&mut self) -> Option<&mut MockDataBucket> {
-        let id = self.selected_bucket_id.clone()?;
-        self.draft
-            .as_mut()?
-            .data_buckets
-            .iter_mut()
-            .find(|b| b.id == id)
-    }
-
     #[must_use]
     pub fn selected_callback(&self) -> Option<&MockCallback> {
         let srv = self.draft.as_ref()?;

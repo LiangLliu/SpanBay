@@ -23,12 +23,6 @@ use crate::app::{AppState, command_error};
 /// The first message of the run after Approve plan when the caller sent no text.
 pub const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";
 
-/// Whether `session_id` is in Plan mode.
-#[must_use]
-pub fn agent_plan_get_impl(state: &AppState, session_id: &str) -> bool {
-    state.agent.plan_active(session_id)
-}
-
 /// Puts the chat in or out of Plan mode, stores it, and returns the mode now. Takes effect at
 /// the next step boundary of a run in progress.
 ///

@@ -33,8 +33,6 @@ pub struct ActiveTrigger {
     pub query: String,
     /// Byte range covering `{trigger}{query}` in the composer document.
     pub range: Range<usize>,
-    /// Count of identical `{trigger}{query}` occurrences strictly before `range.start`.
-    pub occurrence: usize,
 }
 
 /// Recorded `Esc` dismissal for one specific trigger token occurrence, keyed by start byte
@@ -763,20 +761,10 @@ fn parse_trigger_token_inner(
         }
     }
 
-    // Count prior occurrences of identical `{trigger}{query}` before `abs_start`.
-    let full_tok = &before[abs_start..cursor_byte];
-    let mut occurrence = 0usize;
-    let mut scan = 0usize;
-    while let Some(rel) = before[scan..abs_start].find(full_tok) {
-        occurrence += 1;
-        scan += rel + full_tok.len();
-    }
-
     Some(ActiveTrigger {
         kind,
         query: query.to_owned(),
         range: abs_start..cursor_byte,
-        occurrence,
     })
 }
 
@@ -1559,7 +1547,6 @@ mod tests {
     fn tracks_occurrence_index_for_esc_dismissal() {
         let text = "/rev and /rev";
         let second = parse_trigger_token(text, text.len(), &[]).expect("second /rev");
-        assert_eq!(second.occurrence, 1);
         let dismissed = DismissedTrigger::from_active(&second);
         assert!(dismissed.matches(&second));
 

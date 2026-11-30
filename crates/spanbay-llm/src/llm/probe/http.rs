@@ -22,6 +22,7 @@ pub(super) const MAX_LIST_PAGES: usize = 5;
 const MAX_ERROR_BYTES: usize = 64 * 1024;
 
 /// Timeout of one model-list request outside a probe run.
+#[cfg(test)]
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A credentialed GET to the provider that is recorded in the request log of its check.
@@ -94,6 +95,7 @@ impl Get<'_> {
 ///
 /// # Errors
 /// [`AttemptError`] for a transport failure, a non-2xx status, or a body that is not a model list.
+#[cfg(test)]
 pub async fn fetch_model_ids(
     runtime: &LlmRuntime,
     target: &Target,
@@ -111,7 +113,7 @@ pub async fn fetch_model_ids(
     list_model_ids(&get, models_endpoint).await
 }
 
-/// [`fetch_model_ids`] over an explicit request context (a probe run logs and times it).
+/// Lists the model ids over an explicit request context (a probe run logs and times it).
 pub(super) async fn list_model_ids(
     get: &Get<'_>,
     models_endpoint: &str,

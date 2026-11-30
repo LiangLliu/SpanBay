@@ -138,11 +138,4 @@ fn a_tool_result_is_indexed_by_its_head_and_tail_only() {
             .unwrap()
             .is_empty()
     );
-
-    let session_hits = store.find_in_session("s", "headword").unwrap();
-    assert_eq!(session_hits.len(), 1);
-    assert_eq!(
-        (session_hits[0].turn_index, session_hits[0].in_tool_output),
-        (29, true)
-    );
 }

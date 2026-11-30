@@ -24,7 +24,7 @@ use common::{
 use serde_json::{Value, json};
 use spanbay_core::app::{
     AppState, ProbeEvent, ProbeItem, ProbeRunInput, SaveProviderKeyInput, llm_gateway_start_impl,
-    llm_gateway_status_impl, llm_gateway_stop_impl, llm_key_save_impl, llm_log_list_impl,
+    llm_gateway_status_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl, llm_log_list_impl,
     llm_probe_results_impl, llm_probe_run_impl,
 };
 use spanbay_core::client_config::{ClientApp, ClientConfigRequest, DetectEnv, detect_all, preview};
@@ -280,7 +280,7 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
     });
     let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
     let setup = configure_llm(&state, upstream.port);
-    let bad_key = llm_key_save_impl(
+    let bad_key = llm_key_save_guarded_impl(
         &state,
         SaveProviderKeyInput {
             id: "bad-key".into(),
@@ -295,6 +295,7 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
             group_name: None,
             protocols: None,
         },
+        None,
     )
     .unwrap();
 
@@ -317,7 +318,6 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
             concurrency: None,
             retry_of: None,
             remaining_of: None,
-            alias: None,
             confirmed_cost: false,
         },
         None,
@@ -386,7 +386,6 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
             concurrency: None,
             retry_of: None,
             remaining_of: None,
-            alias: None,
             confirmed_cost: false,
         },
         None,

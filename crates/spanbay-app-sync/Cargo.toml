@@ -22,8 +22,11 @@ serde_json.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+# Re-exported via `spanbay_app::llm::store` for `*_for_test` helpers in `sync/tests.rs`.
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
-tokio = { workspace = true, features = ["test-util"] }
+
+[package.metadata.cargo-machete]
+ignored = ["spanbay-store"]
 
 [lib]
 doctest = false

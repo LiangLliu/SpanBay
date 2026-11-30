@@ -34,8 +34,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use spanbay_base::proxy_url;
 use spanbay_model::items::{Flow, FlowStepKind, MockRouteType, MockServer};
 
-use super::host::blocking;
-use super::sessions::load_session;
 use crate::agent::attachments::{INLINE_TEXT_LIMIT, count_lines};
 use crate::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
 use crate::agent::model::{
@@ -108,11 +106,6 @@ const fn body_budget(usage: ContextUse) -> usize {
         ContextUse::Mention => MENTION_BODY,
         ContextUse::AskAgent => ASK_BODY,
     }
-}
-
-/// Upper-case name of an HTTP method.
-fn method_name(method: crate::workspace::models::HttpMethod) -> String {
-    format!("{method:?}").to_ascii_uppercase()
 }
 
 /// `text` cut to `budget` bytes at a character boundary, with a note of what was left out.
@@ -196,7 +189,7 @@ fn body_text(body: &RequestBody) -> Option<(&'static str, String)> {
 
 fn request_text(request: &Request, body_budget: usize) -> String {
     let url = proxy_url::split(&request.url).masked;
-    let mut text = format!("{} {url}\n", method_name(request.method));
+    let mut text = format!("{} {url}\n", request.method.as_str());
     let headers = header_lines(&request.headers);
     if !headers.is_empty() {
         text.push_str("Headers:\n");
@@ -216,7 +209,7 @@ fn history_text(entry: &ExecutionHistoryEntry, body_budget: usize) -> String {
     let url = proxy_url::split(&entry.request_url).masked;
     let mut text = format!(
         "{} {url}\nStatus: {} {}\nTime: {} ms, {} bytes, {} attempt(s)\n",
-        method_name(entry.method),
+        entry.method.as_str(),
         entry.status_code,
         entry.status_text,
         entry.elapsed_ms,
@@ -353,7 +346,7 @@ fn flow_text(flow: &Flow) -> String {
         let target = match (&step.method_override, &step.url_override) {
             (Some(method), Some(url)) => {
                 let safe_url = proxy_url::split(url).masked;
-                format!(" [{} {}]", method_name(*method), cut(&safe_url, 160))
+                format!(" [{} {}]", method.as_str(), cut(&safe_url, 160))
             }
             (None, Some(url)) => {
                 let safe_url = proxy_url::split(url).masked;
@@ -436,7 +429,7 @@ fn mock_server_text(server: &MockServer) -> String {
                 format!(
                     "{} ({} {})",
                     cut(&cb.name, 40),
-                    method_name(cb.method),
+                    cb.method.as_str(),
                     cut(&safe_url, 80)
                 )
             })
@@ -1138,7 +1131,7 @@ fn render(
         ContextRef::Request { .. } => {
             let request = request.map(|request| {
                 (
-                    format!("Request: {} {}", method_name(request.method), request.name),
+                    format!("Request: {} {}", request.method.as_str(), request.name),
                     request_text(request, body_budget(usage)),
                 )
             });
@@ -1151,7 +1144,7 @@ fn render(
                     (
                         format!(
                             "Response: {} {} {}",
-                            method_name(entry.method),
+                            entry.method.as_str(),
                             cut(&entry.request_name, 60),
                             entry.status_code
                         ),
@@ -1545,44 +1538,6 @@ fn build_with_budget(
     }
 }
 
-/// The payload of `reference` as the model would receive it (the chip's label and text), for a
-/// preview. Nothing is sent. `File` and `Folder` references resolve against `session_id`'s bound
-/// `workspace_dir`, and workspace-scoped SpanBay object references must match `session_id`'s bound
-/// `spanbay_workspace_id` (never client-supplied overrides).
-///
-/// # Errors
-/// [`AppError::NotFound`] for an object or session that does not exist, [`AppError::Validation`]
-/// for a bad id, unbound folder/workspace, cross-workspace ref, or disallowed path.
-pub async fn agent_context_preview_impl(
-    state: &AppState,
-    session_id: Option<String>,
-    reference: ContextRef,
-    usage: ContextUse,
-) -> Result<ContextPayload, AppError> {
-    blocking(state, move |state| {
-        let session = session_id
-            .as_deref()
-            .map(|id| load_session(state, id))
-            .transpose()?;
-        let workspace_dir = session.as_ref().and_then(|s| s.workspace_dir.as_deref());
-        let bound_workspace_id = session
-            .as_ref()
-            .and_then(|s| s.spanbay_workspace_id.as_deref());
-        let vault_needles = vault_redaction_needles(state);
-        let mut budget = MESSAGE_FILE_INLINE_BUDGET;
-        build_with_budget(
-            state,
-            workspace_dir,
-            bound_workspace_id,
-            &reference,
-            usage,
-            &vault_needles,
-            &mut budget,
-        )
-    })
-    .await?
-}
-
 /// The text parts and structural [`MessageContextRef`] metadata of `references`, one per object,
 /// in order. Blocking.
 ///
@@ -1591,8 +1546,8 @@ pub async fn agent_context_preview_impl(
 /// without reading file bytes once exhausted.
 ///
 /// # Errors
-/// As [`agent_context_preview_impl`]; exceeding [`MAX_CONTEXTS_PER_MESSAGE`] or any missing /
-/// disallowed / cross-workspace object fails the whole message before anything is stored.
+/// Exceeding [`MAX_CONTEXTS_PER_MESSAGE`] or any missing / disallowed / cross-workspace object
+/// fails the whole message before anything is stored.
 pub(super) fn context_parts(
     state: &AppState,
     workspace_dir: Option<&str>,

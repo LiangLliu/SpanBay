@@ -18,13 +18,9 @@ use regex::Regex;
 use spanbay_base::crypto::hex_lower;
 use spanbay_base::id::random_bytes;
 
-/// The characters treated as hidden, except [`KEPT`]: `\p{Cc}` is removed, the rest is written as
-/// `⟦U+XXXX⟧`. Same class as `HIDDEN` in `src/features/chat/approvals/Visible.tsx`.
+/// The characters treated as hidden, except `\n` and `\t`: `\p{Cc}` is removed, the rest is
+/// written as `⟦U+XXXX⟧`. Same class as `HIDDEN` in `src/features/chat/approvals/Visible.tsx`.
 pub const HIDDEN_CLASS: &str = r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]";
-
-/// Characters of [`HIDDEN_CLASS`] that stay as they are.
-pub const KEPT: [char; 2] = ['\n', '\t'];
-
 #[allow(clippy::expect_used)] // a constant pattern; the parity test compiles it
 static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"[{HIDDEN_CLASS}--[\n\t]]")).expect("HIDDEN_CLASS is a valid class")

@@ -94,7 +94,6 @@ impl ModuleHost {
         let tab = match target {
             EnvironmentResourceTarget::GlobalProfiles => EnvResourceTab::GlobalProfiles,
             EnvironmentResourceTarget::GlobalVault => EnvResourceTab::GlobalVault,
-            EnvironmentResourceTarget::Globals => EnvResourceTab::Globals,
             EnvironmentResourceTarget::Cookies => EnvResourceTab::Cookies,
             EnvironmentResourceTarget::Certificates => EnvResourceTab::Certificates,
         };
@@ -518,11 +517,6 @@ impl AppShell {
         if let Some(handoff) = self.modules.poll_chat_handoff(cx) {
             match handoff {
                 ChatHandoff::OpenSettings(sec) => self.open_settings_section(sec, cx),
-                ChatHandoff::OpenProviders => self.navigate(NavModule::Providers, cx),
-                ChatHandoff::OpenUsageRun(run_id) => {
-                    self.navigate(NavModule::Usage, cx);
-                    self.modules.open_usage_run_id(run_id, window, cx);
-                }
                 ChatHandoff::OpenRequest {
                     workspace_id,
                     request_id,
@@ -562,10 +556,6 @@ impl AppShell {
                     self.navigate(NavModule::Chat, cx);
                     self.modules
                         .open_chat_session_mounted(session_id, window, cx);
-                }
-                RunsHandoff::OpenUsageRun(run_id) => {
-                    self.navigate(NavModule::Usage, cx);
-                    self.modules.open_usage_run_id(run_id, window, cx);
                 }
             }
         }

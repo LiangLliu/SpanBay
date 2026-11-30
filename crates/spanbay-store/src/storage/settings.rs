@@ -34,6 +34,7 @@ impl WorkspaceStore {
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_app_setting(
         &self,
         setting: &StoredSetting,

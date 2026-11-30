@@ -8,15 +8,16 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use super::{with_connection, with_db_blocking};
 use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
-use crate::llm::events::LlmEvent;
 use crate::llm::store::{self, UsageFailure, UsageLatency};
 use crate::llm::usage::{
     MAX_BUCKETS, MAX_TZ_OFFSET_MINUTES, PriceOverride, SummaryContext, UsageLatencyMode,
-    UsageQuery, UsageSource, UsageSummary, UsageToday, add_days, bucket_start_ms, local_day,
-    local_midnight_ms, summarize,
+    UsageQuery, UsageSource, UsageSummary, add_days, bucket_start_ms, local_day, local_midnight_ms,
+    summarize,
 };
 
 /// Providers whose models cost nothing: a local runtime (loopback or private address) that needs
@@ -171,28 +172,6 @@ fn today_query(now_ms: i64, tz: i16) -> UsageQuery {
 /// currency of the local day, read from the rollup (so it equals the row count of `since:today`
 /// whatever the log retention did). "Failed" is a final status of 400 or more or a failure
 /// outcome (a stream that broke after a 200 counts, so the log's `is:failed` matches it, not a
-/// status filter), never a served failover; a cancellation is in `canceled`, not in `failed`.
-/// The Usage module's Today window uses the same rule. The day is cut with the offset the shell set through
-/// [`llm_usage_set_tz_offset_impl`].
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub async fn llm_today_summary_impl(state: &AppState) -> Result<UsageToday, AppError> {
-    let now_ms = current_time_ms();
-    let tz = state.llm.tz_offset_minutes();
-    with_db_blocking(state, move |connection| {
-        let query = today_query(now_ms, tz);
-        let rows = store::today_gateway_rows(connection, now_ms, tz)?;
-        let failures = store::failure_counts(connection, &query)?;
-        let context = SummaryContext {
-            now_ms,
-            free_providers: free_providers(connection)?,
-        };
-        Ok(summarize(&rows, &failures, &query, &context).today)
-    })
-    .await
-}
-
 /// Pins the UTC offset, in minutes east, that cuts local days for the usage rollup and "Today".
 /// The shell calls it at startup and when the zone changes (daylight saving).
 ///
@@ -218,56 +197,37 @@ pub fn llm_price_override_list_impl(state: &AppState) -> Result<Vec<PriceOverrid
     })
 }
 
-/// Saves the override of one model as a `custom` pricing row of that provider: prices between 0
-/// and 1,000,000 per million tokens, a
-/// three-letter currency (normalised to upper case), an existing provider. The change applies to
-/// requests made from now on; rows already logged keep their cost.
-///
-/// # Errors
-/// [`AppError::Validation`] for a bad price, currency or id, [`AppError::NotFound`] for an unknown
-/// provider.
-pub fn llm_price_override_save_impl(
-    state: &AppState,
-    price: PriceOverride,
-) -> Result<PriceOverride, AppError> {
-    let saved = with_connection(state, |connection| {
-        let price = price.validated()?;
-        if store::get_provider(connection, &price.provider_id)?.is_none() {
-            return Err(AppError::not_found(format!(
-                "provider {} not found",
-                price.provider_id
-            )));
-        }
-        store::save_price_override(connection, price, current_time_ms())
-    })?;
-    state.llm.touch();
-    state.llm.emit(LlmEvent::ModelsChanged {
-        provider_id: saved.provider_id.clone(),
-    });
-    Ok(saved)
+/// What a shorter usage retention would do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageRetentionPreview {
+    /// Daily rollup rows older than `days` that the next prune deletes.
+    pub rows_to_delete: u64,
+    /// Size of the rollup table now, in bytes (an estimate of the stored payload).
+    pub table_bytes: u64,
 }
 
-/// Removes the override of one model ("Reset to the catalog price"); `true` when one existed.
-/// A `fixed` or `dynamic` row of the provider is left to `llm_model_pricing_delete`.
+/// How many daily rows keeping only `days` days would delete, and the rollup's size now.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn llm_price_override_delete_impl(
+/// [`AppError::Validation`] for `days` of 0 or more than a century, [`AppError::Database`] on
+/// SQLite failure.
+pub fn llm_usage_retention_preview_impl(
     state: &AppState,
-    provider_id: &str,
-    model_id: &str,
-) -> Result<bool, AppError> {
-    let deleted = with_connection(state, |connection| {
-        store::delete_price_override(connection, provider_id, model_id)
-    })?;
-    if deleted {
-        state.llm.touch();
-        state.llm.emit(LlmEvent::ModelsChanged {
-            provider_id: provider_id.to_owned(),
-        });
+    days: u16,
+) -> Result<UsageRetentionPreview, AppError> {
+    if days == 0 || days > 36_500 {
+        return Err(AppError::validation(
+            "usage retention must be between 1 and 36500 days",
+        ));
     }
-    Ok(deleted)
+    let now_ms = current_time_ms();
+    let (rows_to_delete, table_bytes) = with_connection(state, |connection| {
+        store::usage_retention_preview(connection, days, now_ms)
+    })?;
+    Ok(UsageRetentionPreview {
+        rows_to_delete,
+        table_bytes,
+    })
 }
-
 #[cfg(test)]
 mod tests;

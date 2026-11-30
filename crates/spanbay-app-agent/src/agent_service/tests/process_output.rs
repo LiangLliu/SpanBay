@@ -103,7 +103,6 @@ fn call_record(session_id: &str, call_id: &str) -> AgentToolCallRecord {
         started_ms: None,
         ended_ms: None,
         exit_code: None,
-        sandbox: None,
         truncated: false,
         output_bytes: 0,
         spill_ref: None,

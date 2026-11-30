@@ -11,16 +11,15 @@ use serde_json::json;
 
 use super::uc_support::{Fx, upstream_saying, wait_status, watch_status};
 use super::{
-    llm_gateway_autostart_impl, llm_gateway_check_settings_impl, llm_gateway_client_create_impl,
-    llm_gateway_reset_circuits_impl, llm_gateway_restart_impl, llm_gateway_start_impl,
-    llm_gateway_status_impl, llm_gateway_stop_impl, llm_gateway_stop_now_impl,
-    llm_health_list_impl, llm_health_reset_impl, llm_subscribe_impl, llm_unsubscribe_impl,
+    llm_gateway_autostart_impl, llm_gateway_client_create_impl, llm_gateway_reset_circuits_impl,
+    llm_gateway_restart_impl, llm_gateway_start_impl, llm_gateway_status_impl,
+    llm_gateway_stop_impl, llm_health_reset_impl, llm_subscribe_impl, llm_unsubscribe_impl,
 };
 use crate::app::settings_update_impl;
 use crate::error::AppError;
 use crate::events::Sequenced;
 use crate::llm::events::LlmEvent;
-use crate::llm::gateway::{GatewayState, tests::free_port};
+use crate::llm::gateway::{GatewayManager, GatewayState, tests::free_port};
 use crate::llm::health::Outcome;
 use crate::llm::runtime::circuit_config;
 use crate::llm::store::ClientInput;
@@ -83,10 +82,10 @@ fn starting_a_running_gateway_is_a_no_op_and_stop_now_stops_it() {
         (first.port, first.started_at_ms),
         (again.port, again.started_at_ms)
     );
-    let stopped = llm_gateway_stop_now_impl(&fx.state);
+    let stopped = fx.state.llm().gateway.stop_now(fx.state.llm());
     assert_eq!(stopped.state, GatewayState::Stopped);
     assert_eq!(
-        llm_gateway_stop_now_impl(&fx.state).state,
+        fx.state.llm().gateway.stop_now(fx.state.llm()).state,
         GatewayState::Stopped
     );
 }
@@ -199,16 +198,16 @@ fn serving_the_lan_needs_a_token_and_an_active_client() {
 fn the_settings_check_refuses_lan_without_a_client_and_passes_loopback() {
     let fx = Fx::new();
     let mut next = (*fx.state.settings()).clone();
-    assert!(llm_gateway_check_settings_impl(&fx.state, &next).is_ok());
+    assert!(GatewayManager::validate_lan(fx.state.llm(), &next.ai.gateway).is_ok());
     next.ai.gateway.serve_lan = true;
     assert!(matches!(
-        llm_gateway_check_settings_impl(&fx.state, &next),
+        GatewayManager::validate_lan(fx.state.llm(), &next.ai.gateway),
         Err(AppError::Validation { .. })
     ));
     any_client(&fx);
-    assert!(llm_gateway_check_settings_impl(&fx.state, &next).is_ok());
+    assert!(GatewayManager::validate_lan(fx.state.llm(), &next.ai.gateway).is_ok());
     next.ai.gateway.require_token = false;
-    let open = llm_gateway_check_settings_impl(&fx.state, &next).unwrap_err();
+    let open = GatewayManager::validate_lan(fx.state.llm(), &next.ai.gateway).unwrap_err();
     assert!(
         matches!(&open, AppError::Validation { message, .. } if message.contains("Require a token")),
         "{open:?}"
@@ -249,11 +248,11 @@ async fn reset_circuits_clears_the_breakers_and_health_calls_pass_through() {
         Duration::from_millis(3),
         config,
     );
-    assert_eq!(llm_health_list_impl(&fx.state).len(), 2);
+    assert_eq!(fx.state.llm().health.snapshot().len(), 2);
     llm_health_reset_impl(&fx.state, Some("other-key"));
-    assert_eq!(llm_health_list_impl(&fx.state).len(), 1);
+    assert_eq!(fx.state.llm().health.snapshot().len(), 1);
     llm_gateway_reset_circuits_impl(&fx.state);
-    assert!(llm_health_list_impl(&fx.state).is_empty());
+    assert!(fx.state.llm().health.snapshot().is_empty());
 }
 
 #[test]
@@ -261,7 +260,7 @@ fn a_subscriber_gets_the_events_after_from_seq_and_a_live_one_only_new_ones() {
     let fx = Fx::new();
     let hub = fx.state.llm().events();
     let first = hub.last_seq();
-    fx.state.llm().emit(LlmEvent::AliasesChanged);
+    fx.state.llm().emit(LlmEvent::ClientsChanged);
     fx.state.llm().emit(LlmEvent::ProvidersChanged);
     let (replayed, replay_rx) = std::sync::mpsc::channel();
     llm_subscribe_impl(
@@ -273,7 +272,7 @@ fn a_subscriber_gets_the_events_after_from_seq_and_a_live_one_only_new_ones() {
     let kinds: Vec<LlmEvent> = replay_rx.try_iter().map(|event| event.event).collect();
     assert_eq!(
         kinds,
-        [LlmEvent::AliasesChanged, LlmEvent::ProvidersChanged]
+        [LlmEvent::ClientsChanged, LlmEvent::ProvidersChanged]
     );
     let (live, live_rx) = std::sync::mpsc::channel();
     llm_subscribe_impl(
@@ -283,8 +282,8 @@ fn a_subscriber_gets_the_events_after_from_seq_and_a_live_one_only_new_ones() {
     )
     .unwrap();
     assert!(live_rx.try_recv().is_err(), "nothing from the past");
-    fx.state.llm().emit(LlmEvent::AliasesChanged);
-    assert_eq!(live_rx.try_recv().unwrap().event, LlmEvent::AliasesChanged);
+    fx.state.llm().emit(LlmEvent::ClientsChanged);
+    assert_eq!(live_rx.try_recv().unwrap().event, LlmEvent::ClientsChanged);
     // Sequence numbers are strictly increasing without gaps.
     let seqs: Vec<u64> = replay_rx.try_iter().map(|event| event.seq).collect();
     assert_eq!(seqs.len(), 1);
@@ -295,7 +294,7 @@ fn a_subscriber_gets_the_events_after_from_seq_and_a_live_one_only_new_ones() {
 fn resuming_from_a_sequence_the_hub_no_longer_holds_announces_a_gap_first() {
     let fx = Fx::new();
     for _ in 0..600 {
-        fx.state.llm().emit(LlmEvent::AliasesChanged);
+        fx.state.llm().emit(LlmEvent::ClientsChanged);
     }
     let first = fx.state.llm().events().first_seq();
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -327,6 +326,6 @@ fn unsubscribing_ends_one_subscription_and_reports_a_stale_id() {
     .unwrap();
     assert!(llm_unsubscribe_impl(&fx.state, id));
     assert!(!llm_unsubscribe_impl(&fx.state, id));
-    fx.state.llm().emit(LlmEvent::AliasesChanged);
+    fx.state.llm().emit(LlmEvent::ClientsChanged);
     assert!(receiver.try_recv().is_err());
 }

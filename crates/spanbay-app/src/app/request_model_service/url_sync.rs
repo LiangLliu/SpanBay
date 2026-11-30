@@ -45,7 +45,7 @@ fn token_len(bytes: &[u8], at: usize) -> Option<usize> {
 
 /// Copies `input`, running `convert` on every stretch of text outside `{{…}}` tokens and
 /// leaving the tokens verbatim.
-pub(super) fn map_outside_tokens(
+pub(crate) fn map_outside_tokens(
     input: &str,
     mut convert: impl FnMut(&str, &mut String),
 ) -> String {
@@ -95,7 +95,7 @@ pub(crate) const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b')');
 
 /// `encodeURIComponent` for the text outside tokens.
-fn encode_component(input: &str) -> String {
+pub(crate) fn encode_component(input: &str) -> String {
     map_outside_tokens(input, |plain, out| {
         out.extend(utf8_percent_encode(plain, URI_COMPONENT));
     })

@@ -20,9 +20,7 @@ use crate::llm::probe::plan::{
 use crate::llm::probe::run::RunItem;
 use crate::llm::probe::{ProbeOptions, ProbeTest};
 use crate::llm::router::RoutingSnapshot;
-use crate::llm::sniff::SniffReport;
 use crate::llm::store;
-use crate::llm::wire::Protocol;
 use crate::{ensure_catalog, with_db_blocking};
 
 /// A run ready to be estimated or started.
@@ -197,18 +195,12 @@ fn empty_plan(plan: &ProbePlan, what: &str) -> Result<(), AppError> {
 ///
 /// # Errors
 /// [`AppError::Validation`] for a bad item list, mixed modes or an empty plan,
-/// [`AppError::NotFound`] for a key or run that does not exist; [`AppError::Validation`] for
-/// an alias test (retired).
+/// [`AppError::NotFound`] for a key or run that does not exist.
 pub(super) async fn plan_input(
     state: &AppState,
     snapshot: &RoutingSnapshot,
     input: &ProbeRunInput,
 ) -> Result<Planned, AppError> {
-    if input.alias.is_some() {
-        return Err(AppError::validation(
-            "aliases were removed: test the models of the chain instead",
-        ));
-    }
     if input.retry_of.is_some() && input.remaining_of.is_some() {
         return Err(AppError::validation("choose one of retry or run remaining"));
     }
@@ -219,20 +211,6 @@ pub(super) async fn plan_input(
         return plan_resume(state, snapshot, run_id, false, input).await;
     }
     plan_new(state, snapshot, input).await
-}
-
-/// The provider of an enabled key.
-///
-/// # Errors
-/// [`AppError::NotFound`] when the key is missing or disabled.
-pub(super) fn provider_of_key(
-    snapshot: &RoutingSnapshot,
-    key_id: &str,
-) -> Result<String, AppError> {
-    key_providers(snapshot)
-        .get(key_id)
-        .map(|provider_id| (*provider_id).to_owned())
-        .ok_or_else(|| AppError::not_found(format!("key {key_id} is missing or disabled")))
 }
 
 fn key_providers(snapshot: &RoutingSnapshot) -> HashMap<&str, &str> {
@@ -279,57 +257,6 @@ async fn plan_new(
         check_set: set_name(&input.checks).to_owned(),
         previous_run_id: None,
         protocol: input.protocol,
-    })
-}
-
-/// Plans the checks of `checks` over models of a scan that is not saved yet, for the estimate
-/// only: there is no provider or key, so every row carries the report id as both. Nothing can
-/// be run from it (a run takes its keys from the snapshot and refuses the unknown one).
-///
-/// # Errors
-/// [`AppError::Validation`] for no model, more than 500, an id the scan did not list or no check.
-pub(super) fn plan_sniff(
-    report: &SniffReport,
-    model_ids: &[String],
-    checks: &CheckSelection,
-    protocol: Option<Protocol>,
-) -> Result<Planned, AppError> {
-    if model_ids.is_empty() || model_ids.len() > MAX_PROBE_ITEMS {
-        return Err(AppError::validation(format!(
-            "select between 1 and {MAX_PROBE_ITEMS} models to test"
-        )));
-    }
-    let protocols: Vec<Protocol> = report
-        .endpoints
-        .iter()
-        .filter(|endpoint| endpoint.supported)
-        .map(|endpoint| endpoint.protocol)
-        .collect();
-    let mut seen = HashSet::new();
-    let mut items = Vec::new();
-    for id in model_ids.iter().filter(|id| seen.insert(id.as_str())) {
-        let model = report
-            .models
-            .iter()
-            .find(|model| &model.id == id)
-            .ok_or_else(|| AppError::validation(format!("the scan did not list the model {id}")))?;
-        items.push(PlanItem {
-            provider_id: report.report_id.clone(),
-            key_id: report.report_id.clone(),
-            model_id: model.id.clone(),
-            kind: model.kind.into(),
-            protocols: protocols.clone(),
-        });
-    }
-    let plan = plan_run(&items, checks);
-    empty_plan(&plan, "select at least one check to run")?;
-    Ok(Planned {
-        contexts: vec![None; items.len()],
-        items,
-        plan,
-        check_set: set_name(checks).to_owned(),
-        previous_run_id: None,
-        protocol,
     })
 }
 
@@ -425,7 +352,6 @@ pub(super) fn run_items(
                 options: ProbeOptions {
                     prompt: prompt.clone(),
                     protocol: planned.protocol,
-                    allow_context_probe: false,
                     models_endpoint,
                     declared_context: *context,
                     reasoning_model,

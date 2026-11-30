@@ -4,11 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use reqwest::Method;
 use url::Url;
 
 use crate::workspace::items::{MockCallback, MockCallbackResult, MockResponse, MockServer};
-use crate::workspace::models::HttpMethod;
 
 use super::http::sanitized_header;
 use super::logs::{elapsed_ms, record_callback};
@@ -147,7 +145,7 @@ async fn fire_callback(client: &reqwest::Client, callback: &MockCallback) -> Moc
 async fn send(client: &reqwest::Client, callback: &MockCallback) -> Result<u16, String> {
     let url = Url::parse(&callback.url).map_err(|_| "invalid URL".to_owned())?;
     ensure_target_allowed(&url).await?;
-    let mut builder = client.request(method_for(callback.method), url);
+    let mut builder = client.request(crate::executor::request_method(callback.method), url);
     for header in callback.headers.iter().filter(|header| header.enabled) {
         if let Some((name, value)) = sanitized_header(&header.key, &header.value) {
             builder = builder.header(name, value);
@@ -161,16 +159,4 @@ async fn send(client: &reqwest::Client, callback: &MockCallback) -> Result<u16, 
         .await
         .map(|response| response.status().as_u16())
         .map_err(|error| error.without_url().to_string())
-}
-
-fn method_for(method: HttpMethod) -> Method {
-    match method {
-        HttpMethod::Get => Method::GET,
-        HttpMethod::Post => Method::POST,
-        HttpMethod::Put => Method::PUT,
-        HttpMethod::Patch => Method::PATCH,
-        HttpMethod::Delete => Method::DELETE,
-        HttpMethod::Head => Method::HEAD,
-        HttpMethod::Options => Method::OPTIONS,
-    }
 }

@@ -48,11 +48,8 @@ impl ShortcutOs {
 pub mod contexts {
     // ── Root & overlay identifiers ──
     pub const ROOT: &str = "SpanBay";
-    pub const MODAL_OVERLAY: &str = "ModalOverlay";
     pub const COMMAND_PALETTE: &str = "CommandPalette";
-    pub const SHORTCUTS_OVERLAY: &str = "ShortcutsOverlay";
     pub const SHORTCUT_RECORDER: &str = "ShortcutRecorder";
-    pub const APP_MODAL: &str = "AppModal";
 
     // ── Module identifiers ──
     pub const REQUESTS: &str = "Requests";
@@ -72,7 +69,6 @@ pub mod contexts {
     pub const COMPOSER_POPUP: &str = "composer_popup";
     pub const CHAT_APPROVAL_CARD: &str = "ChatApprovalCard";
     pub const CHAT_GATE_CARD: &str = "ChatGateCard";
-    pub const SIDEBAR_LIST: &str = "SidebarList";
 
     // ── Composite `.key_context(...)` strings for overlays ──
     pub const PALETTE_OVERLAY: &str = "CommandPalette ModalOverlay";
@@ -204,7 +200,6 @@ pub struct ShortcutSpec {
     pub scope: ShortcutScope,
     pub category: ShortcutCategory,
     pub rebindable: bool,
-    pub show_in_palette: bool,
     title_fn: fn(SettingsTr) -> &'static str,
     desc_fn: fn(SettingsTr) -> &'static str,
 }
@@ -252,7 +247,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_app_palette_title,
         desc_fn: SettingsTr::shortcut_app_palette_desc,
     },
@@ -266,7 +260,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_app_command_palette_title,
         desc_fn: SettingsTr::shortcut_app_command_palette_desc,
     },
@@ -280,7 +273,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_app_shortcuts_title,
         desc_fn: SettingsTr::shortcut_app_shortcuts_desc,
     },
@@ -294,7 +286,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_app_sidebar_title,
         desc_fn: SettingsTr::shortcut_app_sidebar_desc,
     },
@@ -308,7 +299,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_app_settings_title,
         desc_fn: SettingsTr::shortcut_app_settings_desc,
     },
@@ -322,7 +312,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_app_diagnostics_title,
         desc_fn: SettingsTr::shortcut_app_diagnostics_desc,
     },
@@ -336,7 +325,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_app_zoom_in_title,
         desc_fn: SettingsTr::shortcut_app_zoom_in_desc,
     },
@@ -350,7 +338,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_app_zoom_out_title,
         desc_fn: SettingsTr::shortcut_app_zoom_out_desc,
     },
@@ -364,7 +351,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_app_zoom_reset_title,
         desc_fn: SettingsTr::shortcut_app_zoom_reset_desc,
     },
@@ -378,7 +364,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: false,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_app_hide_title,
         desc_fn: SettingsTr::shortcut_app_hide_desc,
     },
@@ -392,7 +377,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: false,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_app_quit_title,
         desc_fn: SettingsTr::shortcut_app_quit_desc,
     },
@@ -406,7 +390,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Global,
         rebindable: false,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_app_close_overlay_title,
         desc_fn: SettingsTr::shortcut_app_close_overlay_desc,
     },
@@ -421,7 +404,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_nav_back_title,
         desc_fn: SettingsTr::shortcut_nav_back_desc,
     },
@@ -435,7 +417,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_nav_forward_title,
         desc_fn: SettingsTr::shortcut_nav_forward_desc,
     },
@@ -449,7 +430,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_1_title,
         desc_fn: SettingsTr::shortcut_nav_1_desc,
     },
@@ -463,7 +443,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_2_title,
         desc_fn: SettingsTr::shortcut_nav_2_desc,
     },
@@ -477,7 +456,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_3_title,
         desc_fn: SettingsTr::shortcut_nav_3_desc,
     },
@@ -491,7 +469,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_4_title,
         desc_fn: SettingsTr::shortcut_nav_4_desc,
     },
@@ -505,7 +482,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_5_title,
         desc_fn: SettingsTr::shortcut_nav_5_desc,
     },
@@ -519,7 +495,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_6_title,
         desc_fn: SettingsTr::shortcut_nav_6_desc,
     },
@@ -533,7 +508,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_7_title,
         desc_fn: SettingsTr::shortcut_nav_7_desc,
     },
@@ -547,7 +521,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_8_title,
         desc_fn: SettingsTr::shortcut_nav_8_desc,
     },
@@ -561,7 +534,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_9_title,
         desc_fn: SettingsTr::shortcut_nav_9_desc,
     },
@@ -575,7 +547,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Navigation,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_nav_usage_title,
         desc_fn: SettingsTr::shortcut_nav_usage_desc,
     },
@@ -590,7 +561,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Editing,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_edit_new_title,
         desc_fn: SettingsTr::shortcut_edit_new_desc,
     },
@@ -604,7 +574,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Editing,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_edit_save_title,
         desc_fn: SettingsTr::shortcut_edit_save_desc,
     },
@@ -618,7 +587,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Global,
         category: ShortcutCategory::Editing,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_edit_find_title,
         desc_fn: SettingsTr::shortcut_edit_find_desc,
     },
@@ -632,7 +600,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::DuplicateModules,
         category: ShortcutCategory::Editing,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_edit_duplicate_title,
         desc_fn: SettingsTr::shortcut_edit_duplicate_desc,
     },
@@ -646,7 +613,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::RenameModules,
         category: ShortcutCategory::Editing,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_edit_rename_title,
         desc_fn: SettingsTr::shortcut_edit_rename_desc,
     },
@@ -660,7 +626,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::RequestsOrFlows,
         category: ShortcutCategory::Editing,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_run_primary_title,
         desc_fn: SettingsTr::shortcut_run_primary_desc,
     },
@@ -674,7 +639,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::StopModules,
         category: ShortcutCategory::Editing,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_run_stop_title,
         desc_fn: SettingsTr::shortcut_run_stop_desc,
     },
@@ -689,7 +653,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Requests,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_req_new_tab_title,
         desc_fn: SettingsTr::shortcut_req_new_tab_desc,
     },
@@ -703,7 +666,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Requests,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_req_close_tab_title,
         desc_fn: SettingsTr::shortcut_req_close_tab_desc,
     },
@@ -717,7 +679,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::RequestsOrChat,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_req_next_tab_title,
         desc_fn: SettingsTr::shortcut_req_next_tab_desc,
     },
@@ -731,7 +692,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::RequestsOrChat,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_req_prev_tab_title,
         desc_fn: SettingsTr::shortcut_req_prev_tab_desc,
     },
@@ -745,7 +705,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Requests,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_req_focus_url_title,
         desc_fn: SettingsTr::shortcut_req_focus_url_desc,
     },
@@ -759,7 +718,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Requests,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_req_console_title,
         desc_fn: SettingsTr::shortcut_req_console_desc,
     },
@@ -773,7 +731,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Requests,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_req_copy_curl_title,
         desc_fn: SettingsTr::shortcut_req_copy_curl_desc,
     },
@@ -787,7 +744,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Requests,
         category: ShortcutCategory::Requests,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_req_save_as_title,
         desc_fn: SettingsTr::shortcut_req_save_as_desc,
     },
@@ -802,7 +758,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Chat,
         category: ShortcutCategory::Chat,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_chat_focus_composer_title,
         desc_fn: SettingsTr::shortcut_chat_focus_composer_desc,
     },
@@ -816,7 +771,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Chat,
         category: ShortcutCategory::Chat,
         rebindable: false,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_chat_steer_or_send_title,
         desc_fn: SettingsTr::shortcut_chat_steer_or_send_desc,
     },
@@ -830,7 +784,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Chat,
         category: ShortcutCategory::Chat,
         rebindable: true,
-        show_in_palette: false,
         title_fn: SettingsTr::shortcut_chat_stop_and_send_title,
         desc_fn: SettingsTr::shortcut_chat_stop_and_send_desc,
     },
@@ -844,7 +797,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Chat,
         category: ShortcutCategory::Chat,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_chat_cycle_mode_title,
         desc_fn: SettingsTr::shortcut_chat_cycle_mode_desc,
     },
@@ -858,7 +810,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Chat,
         category: ShortcutCategory::Chat,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_chat_toggle_review_title,
         desc_fn: SettingsTr::shortcut_chat_toggle_review_desc,
     },
@@ -872,7 +823,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Chat,
         category: ShortcutCategory::Chat,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_chat_workflow_modal_title,
         desc_fn: SettingsTr::shortcut_chat_workflow_modal_desc,
     },
@@ -886,7 +836,6 @@ pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
         scope: ShortcutScope::Chat,
         category: ShortcutCategory::Chat,
         rebindable: true,
-        show_in_palette: true,
         title_fn: SettingsTr::shortcut_chat_cycle_density_title,
         desc_fn: SettingsTr::shortcut_chat_cycle_density_desc,
     },
@@ -901,7 +850,7 @@ const LEGACY_ID_ALIASES: &[(&str, &str)] = &[
 
 /// Resolves a legacy override ID to its canonical spec ID when applicable.
 #[must_use]
-pub fn canonical_spec_id(id: &str) -> &str {
+fn canonical_spec_id(id: &str) -> &str {
     for &(old_id, new_id) in LEGACY_ID_ALIASES {
         if id == old_id {
             return new_id;
@@ -1026,7 +975,7 @@ impl ParsedStroke {
 /// On non-macOS, legacy `cmd-*` values from pre-redesign saves or Mac-synced folders are
 /// transparently rewritten to `secondary-*` (since `Super` is OS-reserved on Linux/Windows).
 #[must_use]
-pub fn normalize_override_value(raw: &str, os: ShortcutOs) -> Option<String> {
+fn normalize_override_value(raw: &str, os: ShortcutOs) -> Option<String> {
     let mut parts = Vec::new();
     for stroke_raw in raw.split_whitespace() {
         let mut parsed = parse_single_stroke(stroke_raw)?;
@@ -1064,10 +1013,7 @@ pub fn canonicalize_user_input(raw: &str) -> Option<String> {
 
 /// Looks up a user override for `spec_id`, falling back to legacy ID aliases on read (§8.4).
 #[must_use]
-pub fn raw_override_for<'a>(
-    spec_id: &str,
-    overrides: &'a BTreeMap<String, String>,
-) -> Option<&'a str> {
+fn raw_override_for<'a>(spec_id: &str, overrides: &'a BTreeMap<String, String>) -> Option<&'a str> {
     if let Some(val) = overrides.get(spec_id) {
         return Some(val.trim());
     }
@@ -1088,7 +1034,7 @@ pub const UNBOUND_KEY: &str = "none";
 
 /// Returns `true` when an override value explicitly unbinds a command.
 #[must_use]
-pub fn is_unbound_override(raw: &str) -> bool {
+fn is_unbound_override(raw: &str) -> bool {
     raw.trim().eq_ignore_ascii_case(UNBOUND_KEY)
 }
 

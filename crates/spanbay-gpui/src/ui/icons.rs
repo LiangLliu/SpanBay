@@ -2,12 +2,9 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, Size};
-use gpui_kit::{
-    App, Div, ObjectFit, ParentElement as _, Styled as _, StyledImage as _, div, img, px, svg,
-};
+use gpui_kit::{Div, ObjectFit, ParentElement as _, Styled as _, StyledImage as _, div, img, px};
 
-use super::assets::{APP_ICON_PATH, SPANMARK_BODY_SVG_PATH, SPANMARK_DOT_SVG_PATH};
-use super::theme::{palette, to_hsla};
+use super::assets::APP_ICON_PATH;
 
 /// Semantic icons used across SpanBay views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,7 +23,6 @@ pub enum UiIcon {
     FolderOpen,
     FileCode,
     FileDiff,
-    FilePen,
     FileText,
     Plus,
     Trash,
@@ -40,17 +36,12 @@ pub enum UiIcon {
     ChevronDown,
     ChevronUp,
     PanelLeft,
-    PanelRight,
-    PanelRightClose,
-    PanelRightOpen,
     Globe,
     Key,
     Shield,
     ShieldAlert,
     ShieldCheck,
-    Lock,
     Terminal,
-    SquareTerminal,
     Sun,
     Moon,
     Sparkles,
@@ -59,27 +50,19 @@ pub enum UiIcon {
     Download,
     Upload,
     Warning,
-    Info,
     Cookie,
     Certificate,
     Activity,
     Sliders,
     Zap,
-    Wrench,
     Branch,
     Eye,
     EyeOff,
     ArrowLeft,
     ArrowUp,
-    CornerDownRight,
-    CornerUpRight,
-    Database,
-    Timer,
-    Coins,
     Archive,
     Pin,
     PinOff,
-    Paperclip,
     ListChecks,
     ListTodo,
     Pencil,
@@ -89,8 +72,6 @@ pub enum UiIcon {
     MessageSquarePlus,
     CircleCheck,
     CircleAlert,
-    CircleDot,
-    CircleX,
     Diamond,
     Triangle,
 }
@@ -113,7 +94,6 @@ impl UiIcon {
             Self::FolderOpen => IconName::FolderOpen,
             Self::FileCode => IconName::FileCode,
             Self::FileDiff => IconName::FileDiff,
-            Self::FilePen => IconName::FilePen,
             Self::FileText => IconName::FileText,
             Self::Plus => IconName::Plus,
             Self::Trash => IconName::Trash,
@@ -127,17 +107,12 @@ impl UiIcon {
             Self::ChevronDown => IconName::ChevronDown,
             Self::ChevronUp => IconName::ChevronUp,
             Self::PanelLeft => IconName::PanelLeft,
-            Self::PanelRight => IconName::PanelRight,
-            Self::PanelRightClose => IconName::PanelRightClose,
-            Self::PanelRightOpen => IconName::PanelRightOpen,
             Self::Globe => IconName::Globe,
             Self::Key => IconName::KeyRound,
             Self::Shield => IconName::Shield,
             Self::ShieldAlert => IconName::ShieldAlert,
             Self::ShieldCheck => IconName::ShieldCheck,
-            Self::Lock => IconName::Lock,
             Self::Terminal => IconName::Terminal,
-            Self::SquareTerminal => IconName::SquareTerminal,
             Self::Sun => IconName::Sun,
             Self::Moon => IconName::Moon,
             Self::Sparkles => IconName::Sparkles,
@@ -146,27 +121,19 @@ impl UiIcon {
             Self::Download => IconName::Download,
             Self::Upload => IconName::Upload,
             Self::Warning => IconName::TriangleAlert,
-            Self::Info => IconName::Info,
             Self::Cookie => IconName::Cookie,
             Self::Certificate => IconName::FileCheck,
             Self::Activity => IconName::Activity,
             Self::Sliders => IconName::SlidersHorizontal,
             Self::Zap => IconName::Zap,
-            Self::Wrench => IconName::Wrench,
             Self::Branch => IconName::GitBranch,
             Self::Eye => IconName::Eye,
             Self::EyeOff => IconName::EyeOff,
             Self::ArrowLeft => IconName::ArrowLeft,
             Self::ArrowUp => IconName::ArrowUp,
-            Self::CornerDownRight => IconName::CornerDownRight,
-            Self::CornerUpRight => IconName::CornerUpRight,
-            Self::Database => IconName::Database,
-            Self::Timer => IconName::Timer,
-            Self::Coins => IconName::Coins,
             Self::Archive => IconName::Archive,
             Self::Pin => IconName::Pin,
             Self::PinOff => IconName::PinOff,
-            Self::Paperclip => IconName::Paperclip,
             Self::ListChecks => IconName::ListChecks,
             Self::ListTodo => IconName::ListTodo,
             Self::Pencil => IconName::Pencil,
@@ -176,8 +143,6 @@ impl UiIcon {
             Self::MessageSquarePlus => IconName::MessageSquarePlus,
             Self::CircleCheck => IconName::CircleCheck,
             Self::CircleAlert => IconName::CircleAlert,
-            Self::CircleDot => IconName::CircleDot,
-            Self::CircleX => IconName::CircleX,
             Self::Diamond => IconName::Diamond,
             Self::Triangle => IconName::Triangle,
         }
@@ -198,7 +163,7 @@ pub fn icon_xs(glyph: UiIcon) -> Icon {
 
 /// Renders a semantic icon at an explicit component size.
 #[must_use]
-pub fn icon_sized(glyph: UiIcon, size: Size) -> Icon {
+pub(super) fn icon_sized(glyph: UiIcon, size: Size) -> Icon {
     Icon::from(glyph.to_asset()).with_size(size)
 }
 
@@ -215,29 +180,5 @@ pub fn app_icon(size_px: f32) -> Div {
             img(APP_ICON_PATH)
                 .size(px(size_px))
                 .object_fit(ObjectFit::Contain),
-        )
-}
-
-/// Renders SpanBay's crisp two-color vector SpanMark (staggered span bars + accent origin dot).
-#[must_use]
-pub fn spanmark(size_px: f32, cx: &App) -> Div {
-    let p = palette(cx);
-    div()
-        .relative()
-        .size(px(size_px))
-        .flex_shrink_0()
-        .child(
-            svg()
-                .path(SPANMARK_BODY_SVG_PATH)
-                .size(px(size_px))
-                .text_color(to_hsla(p.ink)),
-        )
-        .child(
-            svg()
-                .path(SPANMARK_DOT_SVG_PATH)
-                .absolute()
-                .inset_0()
-                .size(px(size_px))
-                .text_color(to_hsla(p.accent)),
         )
 }

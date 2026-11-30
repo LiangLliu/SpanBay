@@ -13,11 +13,12 @@ use spanbay_desktop::core::llm::store::ProbeResult;
 
 use crate::ui::{
     DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_icon, card,
-    checkbox, h_row, page_slice, pagination_bar, palette, to_hsla, toggle_switch, v_col,
+    checkbox, format_tokens, h_row, page_slice, pagination_bar, palette, to_hsla, toggle_switch,
+    v_col,
 };
 
 use super::ProvidersView;
-use super::format::{format_price_state, format_probe_status, format_tokens};
+use super::format::{format_price_state, format_probe_status};
 
 pub(super) fn render_models_table(
     view: &ProvidersView,

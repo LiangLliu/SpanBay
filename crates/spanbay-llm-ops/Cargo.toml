@@ -12,7 +12,6 @@ workspace = true
 # Exposes test doubles and fixtures to other crates' tests: `safe_http::scripted` and
 # `ca_bundle::TEST_CA_PEM`; never enabled by a release build.
 test-support = []
-# release build.
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
 spanbay-llm-domain = { path = "../spanbay-llm-domain" }
@@ -32,6 +31,8 @@ url.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+spanbay-llm-domain = { path = "../spanbay-llm-domain", features = ["test-support"] }
+spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
 
 [lib]
 doctest = false

@@ -103,12 +103,6 @@ fn the_override_view_lists_only_provider_scoped_custom_rows() {
         overrides[&("p3".to_owned(), "m1".to_owned())].input_per_mtok,
         2.0
     );
-    // Deleting an override never removes the other kinds of row.
-    assert!(!delete_price_override(&c, "p1", "m1").unwrap());
-    assert!(!delete_price_override(&c, "", "m1").unwrap());
-    assert!(delete_price_override(&c, "p3", "m1").unwrap());
-    assert!(!delete_price_override(&c, "p3", "m1").unwrap());
-    assert_eq!(list_pricing(&c, None).unwrap().len(), 3);
 }
 
 #[test]

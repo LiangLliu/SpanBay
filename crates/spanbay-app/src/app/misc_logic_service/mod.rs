@@ -4,22 +4,16 @@
 //! (runner data dialog, history panel, save-request dialog, script snippets, form pre-checks),
 //! as plain use-cases any shell can call.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::{
     error::AppError,
-    workspace::{
-        ExecutionHistoryEntry, HistoryCursor, HistoryFilter, HistoryRunSummary, models::Folder,
-    },
+    workspace::{ExecutionHistoryEntry, HistoryCursor, HistoryFilter, HistoryRunSummary},
 };
 
 use super::{AppState, command_error};
 
 mod history_remove;
-mod runner_data;
-mod snippets;
 #[cfg(test)]
 mod tests;
 mod validation;
@@ -27,20 +21,13 @@ mod validation;
 pub(crate) use history_remove::HistoryUndoStore;
 pub use history_remove::{
     HISTORY_UNDO_MAX_ROWS, HistoryRemoveResult, history_entries_delete_impl,
-    history_entries_undo_impl, history_prune_preview_impl,
+    history_entries_undo_impl,
 };
 #[cfg(test)]
 pub(crate) use history_remove::{history_entries_delete_at, history_entries_undo_at};
-pub use runner_data::{
-    RUNNER_MAX_DELAY_MS, RUNNER_MAX_ITERATIONS, RunnerData, RunnerDataKind, RunnerLimits,
-    runner_limits, runner_parse_data,
-};
-pub use snippets::{ScriptPhase, ScriptSnippet, script_snippet_catalog};
 pub use validation::{
-    IssueCode, ValidationIssue, validate_collection, validate_environment, validate_flow,
-    validate_folder, validate_globals, validate_mock_server,
+    ValidationIssue, first_flow_issue_error, first_issue_error, validate_flow, validate_mock_server,
 };
-pub use validation::{first_flow_issue_error, first_issue_error};
 
 /// Default history page size.
 pub const HISTORY_PAGE_SIZE: u32 = 50;
@@ -147,121 +134,4 @@ pub fn history_run_children_impl(
         workspace_total: None,
         mock_dropped: None,
     })
-}
-
-/// Whether a save destination is a collection or a folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SaveDestinationKind {
-    /// A collection root.
-    Collection,
-    /// A folder inside a collection.
-    Folder,
-}
-
-/// One pickable "save request into…" target, in display order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SaveDestinationRow {
-    /// Stable list key: `collection:<id>` or `folder:<id>`.
-    pub key: String,
-    /// The collection or folder name.
-    pub label: String,
-    /// Collection or folder.
-    pub kind: SaveDestinationKind,
-    /// Nesting level: 0 for a collection, 1 for its top-level folders, and so on.
-    pub depth: u32,
-    /// The owning collection (the collection itself for a collection row).
-    pub collection_id: String,
-    /// The folder, or `None` for a collection row.
-    pub folder_id: Option<String>,
-}
-
-/// Case-insensitive name order, uppercase after lowercase on a tie (close to `localeCompare`).
-fn name_order(left: &str, right: &str) -> std::cmp::Ordering {
-    left.to_lowercase()
-        .cmp(&right.to_lowercase())
-        .then_with(|| right.cmp(left))
-}
-
-fn push_folders(
-    rows: &mut Vec<SaveDestinationRow>,
-    children: &BTreeMap<Option<&str>, Vec<&Folder>>,
-    collection_id: &str,
-    parent: Option<&str>,
-    depth: u32,
-) {
-    for folder in children.get(&parent).into_iter().flatten() {
-        rows.push(SaveDestinationRow {
-            key: format!("folder:{}", folder.id.as_str()),
-            label: folder.name.clone(),
-            kind: SaveDestinationKind::Folder,
-            depth,
-            collection_id: collection_id.to_owned(),
-            folder_id: Some(folder.id.as_str().to_owned()),
-        });
-        push_folders(
-            rows,
-            children,
-            collection_id,
-            Some(folder.id.as_str()),
-            depth + 1,
-        );
-    }
-}
-
-/// Lists every collection of the workspace followed by its folder tree, siblings ordered by
-/// position then name; folders whose parent is missing are not reachable and are left out.
-pub fn request_save_destinations(
-    state: &AppState,
-    workspace_id: String,
-) -> Result<Vec<SaveDestinationRow>, AppError> {
-    let (collections, folders) = {
-        let store = state.store();
-        let collections = store
-            .list_collections(&workspace_id)
-            .map_err(command_error)?;
-        let mut folders = Vec::new();
-        for collection in &collections {
-            folders.push(
-                store
-                    .list_folders(&collection.workspace_id, &collection.id)
-                    .map_err(command_error)?,
-            );
-        }
-        (collections, folders)
-    };
-    let mut paired: Vec<_> = collections.into_iter().zip(folders).collect();
-    paired.sort_by(|(a, _), (b, _)| {
-        a.position
-            .cmp(&b.position)
-            .then_with(|| name_order(&a.name, &b.name))
-    });
-
-    let mut rows = Vec::new();
-    for (collection, folders) in &paired {
-        rows.push(SaveDestinationRow {
-            key: format!("collection:{}", collection.id.as_str()),
-            label: collection.name.clone(),
-            kind: SaveDestinationKind::Collection,
-            depth: 0,
-            collection_id: collection.id.as_str().to_owned(),
-            folder_id: None,
-        });
-        let mut children: BTreeMap<Option<&str>, Vec<&Folder>> = BTreeMap::new();
-        for folder in folders {
-            children
-                .entry(folder.parent_folder_id.as_ref().map(|id| id.as_str()))
-                .or_default()
-                .push(folder);
-        }
-        for siblings in children.values_mut() {
-            siblings.sort_by(|a, b| {
-                a.position
-                    .cmp(&b.position)
-                    .then_with(|| name_order(&a.name, &b.name))
-            });
-        }
-        push_folders(&mut rows, &children, collection.id.as_str(), None, 1);
-    }
-    Ok(rows)
 }

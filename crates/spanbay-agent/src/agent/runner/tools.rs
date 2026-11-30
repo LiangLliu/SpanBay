@@ -21,13 +21,11 @@ use super::super::tool_output_files::{READ_OUTPUT, head_with_marker};
 use super::super::tools::{ToolOutput, envelope_parts};
 use super::progress::{Observed, ProgressProbe};
 use super::{
-    AskInfo, CANCEL_GRACE, CallAudit, MAX_PARALLEL_CALLS, RunHost, RunOptions, ToolCall, ToolPlan,
-    Verdict, approval_timed_out_text, unrun_text,
+    AskInfo, CANCEL_GRACE, CallAudit, MAX_PARALLEL_CALLS, RunHost, ToolCall, ToolPlan, Verdict,
+    approval_timed_out_text, unrun_text,
 };
 
-fn now_ms() -> i64 {
-    spanbay_base::time::now_ms()
-}
+use spanbay_base::time::now_ms;
 
 /// How one call ended, before it is stored.
 struct Settled {
@@ -300,7 +298,7 @@ impl<H: RunHost> CallRun<'_, H> {
                 ..Settled::text(ToolCallStatus::Blocked, format!("Not run: {reason}."), call)
             },
             Verdict::Run => {
-                let mut settled = self.run_now(call, RunOptions::default(), None).await;
+                let mut settled = self.run_now(call, None).await;
                 settled.decided_by =
                     Some(plan.decided_by.clone().unwrap_or_else(|| "mode".to_owned()));
                 settled.decision = Some("allow");
@@ -365,12 +363,7 @@ impl<H: RunHost> CallRun<'_, H> {
                         Verdict::Run | Verdict::Ask(_) => {}
                     }
                 }
-                let options = RunOptions {
-                    allow_network_once: answer.allow_network_once,
-                };
-                let settled = self
-                    .run_now(&effective, options, answer.message.as_deref())
-                    .await;
+                let settled = self.run_now(&effective, answer.message.as_deref()).await;
                 decided(settled, "user", "allow")
             }
             ApprovalOutcome::TimedOut => decided(
@@ -396,9 +389,9 @@ impl<H: RunHost> CallRun<'_, H> {
     }
 
     /// Executes the tool, abandoning it a short while after a cancel.
-    async fn run_now(&self, call: &ToolCall, options: RunOptions, note: Option<&str>) -> Settled {
+    async fn run_now(&self, call: &ToolCall, note: Option<&str>) -> Settled {
         let started_ms = Some(now_ms());
-        let run = self.host.run_tool(call, options);
+        let run = self.host.run_tool(call);
         tokio::pin!(run);
         let (output, cancelled) = tokio::select! {
             output = &mut run => (output, self.cancel.is_cancelled()),

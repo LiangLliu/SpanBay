@@ -257,6 +257,7 @@ pub fn price_overrides(
 /// # Errors
 /// [`AppError::Validation`] for a bad price, currency or id, [`AppError::Database`] on `SQLite`
 /// failure.
+#[cfg(any(test, feature = "test-support"))]
 pub fn save_price_override(
     connection: &Connection,
     price: PriceOverride,
@@ -266,26 +267,6 @@ pub fn save_price_override(
     price.updated_at_ms = now_ms;
     save_pricing(connection, price.to_pricing(), now_ms)?;
     Ok(price)
-}
-
-/// Removes the provider's `custom` row of one model; `true` when one existed. A `fixed` or
-/// `dynamic` row of the same provider and model is left alone (it is not an override).
-///
-/// # Errors
-/// [`AppError::Database`] on `SQLite` failure.
-pub fn delete_price_override(
-    connection: &Connection,
-    provider_id: &str,
-    model_id: &str,
-) -> Result<bool, AppError> {
-    let deleted = connection
-        .execute(
-            "DELETE FROM model_pricing \
-             WHERE provider_id = ?1 AND model_id = ?2 AND mode = 'custom' AND provider_id <> ''",
-            params![provider_id, model_id],
-        )
-        .map_err(db)?;
-    Ok(deleted > 0)
 }
 
 /// Every provider that follows a catalog family's prices.

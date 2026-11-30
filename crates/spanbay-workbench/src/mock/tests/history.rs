@@ -8,7 +8,7 @@ use crate::workspace::models::{
 };
 use crate::workspace::{HistoryFilter, WorkspaceStore};
 
-use super::super::history::{MockHistorySink, MockHistoryWriter, hit_row};
+use super::super::history::{MockHistoryWriter, hit_row};
 use super::super::http::ParsedRequest;
 use super::super::reply::MockReply;
 use super::super::server::MockServerManager;
@@ -69,7 +69,7 @@ fn row(number: usize) -> ExecutionHistoryEntry {
 fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_methods() {
     let store = store_with_workspace("ws_mock");
     let writer = Arc::new(MockHistoryWriter::with_store(Arc::clone(&store)).unwrap());
-    let manager = MockServerManager::with_history(Arc::clone(&writer) as Arc<dyn MockHistorySink>);
+    let manager = MockServerManager::with_history(Arc::clone(&writer));
     let mut ok_route = route(
         "route_ok",
         "GET",

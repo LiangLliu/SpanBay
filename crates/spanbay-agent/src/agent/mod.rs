@@ -24,7 +24,6 @@ pub mod prompt;
 pub mod registry;
 pub mod runner;
 pub mod runtime;
-pub mod sandbox;
 pub mod search;
 pub mod secret_guard;
 pub mod skills;

@@ -196,28 +196,3 @@ impl Default for ProviderModel {
         }
     }
 }
-
-/// One ordered failover target of a retired alias: kept only because frozen DTOs embed the
-/// type (`AiConfigDto.aliases` is always empty).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AliasTarget {
-    pub provider_id: String,
-    /// A specific key, or `None` for "any enabled key of the provider, in order".
-    #[serde(default)]
-    pub key_id: Option<String>,
-    pub model_id: String,
-    pub enabled: bool,
-}
-
-/// A retired client-facing alias (see [`AliasTarget`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Alias {
-    pub id: String,
-    /// The model name clients send.
-    pub name: String,
-    pub enabled: bool,
-    #[serde(default)]
-    pub notes: String,
-    /// Targets in failover order.
-    pub targets: Vec<AliasTarget>,
-}

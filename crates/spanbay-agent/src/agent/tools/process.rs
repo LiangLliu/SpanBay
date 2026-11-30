@@ -4,8 +4,8 @@
 //! Single responsibility: own every background process group the agent started: cap their number
 //! (4 per session, 8 app-wide), keep a bounded ring of each one's output, end them (process-group
 //! `SIGTERM`, then `SIGKILL`) on request, at the 8-hour lifetime and for a deleted session, and
-//! forget finished ones after a while. Spawning the command and building its sandbox invocation is
-//! the shell tool's job; the registry receives the spawned [`Child`].
+//! forget finished ones after a while. Spawning the command is the shell tool's job; the registry
+//! receives the spawned [`Child`].
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -275,6 +275,7 @@ impl ProcessRegistry {
     }
 
     /// Forgets finished processes older than the retention time; returns how many were removed.
+    #[cfg(test)]
     pub fn reap(&self) -> usize {
         let mut inner = lock(&self.inner);
         let before = inner.entries.len();
