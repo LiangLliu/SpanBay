@@ -138,6 +138,18 @@ impl UsageView {
         cx.notify();
     }
 
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.active_tab != UsageViewTab::Calls {
+            self.active_tab = UsageViewTab::Calls;
+        }
+        self.calls_search_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
+
     pub fn open_calls_for_run(
         &mut self,
         run_id: String,

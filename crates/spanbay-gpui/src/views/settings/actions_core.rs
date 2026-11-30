@@ -1,6 +1,8 @@
-//! Settings mutations, validation helpers, live proxy/CA checks, list chip mutations,
-//! and live keyboard shortcut editing with conflict detection.
+//! Settings mutations, validation helpers, live proxy/CA checks, and list chip mutations.
 
+use crate::app::actions::{UNBOUND_KEY, current_shortcut_os, spec_by_id};
+use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::ui::Tone;
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
     network_ca_test_impl, network_proxy_test_impl, settings_get_impl, settings_reset_all_impl,
@@ -9,10 +11,6 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::model::settings::{Settings, SettingsSection as CoreSection};
 use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec, HostDialog as _, RfdDialog};
-
-use crate::app::actions::{SHORTCUT_SPECS, effective_key, normalize_keystroke};
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
-use crate::ui::Tone;
 
 use super::SettingsView;
 use super::state_inputs::ProxyModeChoice;
@@ -480,84 +478,31 @@ impl SettingsView {
         }
     }
 
-    // --------------------------------------------------- Shortcuts editing
-
-    pub fn start_edit_shortcut(
-        &mut self,
-        spec_id: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let current = SHORTCUT_SPECS
-            .iter()
-            .find(|s| s.id == spec_id)
-            .map(|s| effective_key(s, &self.settings.shortcuts.overrides))
-            .unwrap_or_default();
-        self.editing_shortcut = Some(spec_id);
-        self.inputs
-            .shortcut_key
-            .update(cx, |i, cx| i.set_value(current, window, cx));
-        cx.notify();
-    }
-
-    pub fn cancel_edit_shortcut(&mut self, cx: &mut Context<Self>) {
-        self.editing_shortcut = None;
-        cx.notify();
-    }
-
-    pub fn save_shortcut_override(
-        &mut self,
-        spec_id: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let lang = self.settings.general.language;
-        let raw = self.inputs.shortcut_key.read(cx).value().to_string();
-        let normalized = match normalize_keystroke(&raw, lang, cx) {
-            Ok(k) => k,
-            Err(msg) => {
-                self.set_flash(Tone::Danger, msg, cx);
-                return;
-            }
+    /// Explicitly clears (unbinds) a rebindable command, persisting `UNBOUND_KEY` when the
+    /// command has a non-empty platform default or removing the override when optional.
+    pub fn clear_shortcut_override(&mut self, spec_id: &'static str, cx: &mut Context<Self>) {
+        let Some(spec) = spec_by_id(spec_id) else {
+            return;
         };
-
-        // Detect conflicts against all other commands.
-        let overrides = &self.settings.shortcuts.overrides;
-        if let Some(clash) = SHORTCUT_SPECS
-            .iter()
-            .filter(|s| s.id != spec_id)
-            .find(|s| effective_key(s, overrides).eq_ignore_ascii_case(&normalized))
-        {
-            let name = clash.title(lang);
-            let s = spanbay_desktop::i18n::tr(lang).settings();
-            self.set_flash(
-                Tone::Warning,
-                s.shortcut_err_conflict(&normalized, name),
-                cx,
-            );
+        if !spec.rebindable {
             return;
         }
-
-        let default_key = SHORTCUT_SPECS
-            .iter()
-            .find(|s| s.id == spec_id)
-            .map(|s| s.default_key)
-            .unwrap_or_default();
-
-        let patch = if normalized == default_key {
-            serde_json::json!({ "overrides": { spec_id: serde_json::Value::Null } })
+        let os = current_shortcut_os(cx);
+        let val = if spec.default_key(os).is_empty() {
+            serde_json::Value::Null
         } else {
-            serde_json::json!({ "overrides": { spec_id: normalized } })
+            serde_json::Value::String(UNBOUND_KEY.to_owned())
         };
-        self.editing_shortcut = None;
-        self.inputs
-            .shortcut_key
-            .update(cx, |i, cx| i.set_value("", window, cx));
-        self.patch_section(CoreSection::Shortcuts, patch, cx);
+        self.shortcut_recorder = None;
+        self.patch_section(
+            CoreSection::Shortcuts,
+            serde_json::json!({ "overrides": { spec_id: val } }),
+            cx,
+        );
     }
 
     pub fn reset_shortcut_override(&mut self, spec_id: &'static str, cx: &mut Context<Self>) {
-        self.editing_shortcut = None;
+        self.shortcut_recorder = None;
         self.patch_section(
             CoreSection::Shortcuts,
             serde_json::json!({ "overrides": { spec_id: serde_json::Value::Null } }),
@@ -566,7 +511,7 @@ impl SettingsView {
     }
 
     pub fn reset_all_shortcuts(&mut self, cx: &mut Context<Self>) {
-        self.editing_shortcut = None;
+        self.shortcut_recorder = None;
         self.reset_section(CoreSection::Shortcuts, cx);
     }
 }

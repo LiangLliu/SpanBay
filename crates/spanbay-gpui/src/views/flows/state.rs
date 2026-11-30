@@ -400,4 +400,68 @@ impl FlowsView {
         }
         self.syncing = false;
     }
+
+    pub fn handle_run_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.running || self.draft.is_none() {
+            return false;
+        }
+        self.run_flow(None, None, None, cx);
+        true
+    }
+
+    pub fn handle_stop_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.running {
+            return false;
+        }
+        self.cancel_run(cx);
+        true
+    }
+
+    pub fn handle_save_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_none() {
+            return false;
+        }
+        self.save_flow(cx);
+        true
+    }
+
+    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workspace_id.is_none() {
+            return false;
+        }
+        self.open_create_flow_modal(window, cx);
+        true
+    }
+
+    pub fn handle_duplicate_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_none() {
+            return false;
+        }
+        self.duplicate_selected(cx);
+        true
+    }
+
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workspace_id.is_none() {
+            return false;
+        }
+        self.search_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
+
+    pub fn handle_rename_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_none() {
+            return false;
+        }
+        self.flow_name_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
 }

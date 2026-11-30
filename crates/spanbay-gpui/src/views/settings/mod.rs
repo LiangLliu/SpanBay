@@ -26,8 +26,8 @@ pub mod state_inputs;
 use std::cell::Cell;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Task, Window, div, px,
+    AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Task, Window, div, px,
 };
 use spanbay_desktop::core::agent::mcp::AgentMcpServerView;
 use spanbay_desktop::core::app::{
@@ -71,7 +71,8 @@ pub struct SettingsView {
     pub proxy_test_result: Option<ProxyTestDto>,
     pub ca_testing: bool,
     pub ca_test_result: Option<CaBundleInfoDto>,
-    pub editing_shortcut: Option<&'static str>,
+    pub shortcut_recorder: Option<page_shortcuts::ShortcutRecorderState>,
+    pub recorder_focus: FocusHandle,
     pub storage_usage: Option<StorageUsageDto>,
     pub data_dir_path: Option<String>,
     pub storage_loading: bool,
@@ -206,7 +207,8 @@ impl SettingsView {
             proxy_test_result: None,
             ca_testing: false,
             ca_test_result: None,
-            editing_shortcut: None,
+            shortcut_recorder: None,
+            recorder_focus: cx.focus_handle(),
             storage_usage: None,
             data_dir_path: None,
             storage_loading: false,
@@ -258,7 +260,7 @@ impl SettingsView {
 
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active = section;
-        self.editing_shortcut = None;
+        self.shortcut_recorder = None;
         if section == SettingsSection::About
             && let Some(about) = &self.about_view
         {
@@ -307,11 +309,11 @@ impl SettingsView {
     }
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.modal.take().is_some() {
+        if self.shortcut_recorder.take().is_some() {
             cx.notify();
             return true;
         }
-        if self.editing_shortcut.take().is_some() {
+        if self.modal.take().is_some() {
             cx.notify();
             return true;
         }

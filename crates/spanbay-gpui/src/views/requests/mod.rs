@@ -43,6 +43,7 @@ pub mod resp_http;
 pub mod resp_http_tabs;
 pub mod resp_http_timing;
 pub mod runner_and_settings;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod sidebar_nodes;
 pub mod state_hydrate;
@@ -280,47 +281,6 @@ impl RequestsView {
         if let Some(tab) = self.active_req_mut() {
             tab.dirty = true;
             cx.notify();
-        }
-    }
-
-    pub fn handle_save_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.snapshot_active_tab(cx);
-        match self.active_tab() {
-            Some(OpenTab::Request(_)) => self.save_active_tab(false, window, cx),
-            Some(OpenTab::Container(_)) => self.save_container_settings_tab(cx),
-            _ => {}
-        }
-    }
-
-    pub fn handle_send_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.snapshot_active_tab(cx);
-        match self.active_tab() {
-            Some(OpenTab::Request(t)) if t.is_ai() => {
-                self.send_active_ai_request(None, window, cx);
-            }
-            Some(OpenTab::Request(_)) => {
-                self.send_active_request(None, None, window, cx);
-            }
-            Some(OpenTab::Runner(r)) if !r.running => {
-                let tid = r.tab_id.clone();
-                self.start_collection_run(tid, None, cx);
-            }
-            _ => {}
-        }
-    }
-
-    pub fn handle_toggle_console(&mut self, cx: &mut Context<Self>) {
-        self.console_open = !self.console_open;
-        cx.notify();
-    }
-
-    pub fn handle_new_tab_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_new_request_tab(model::NewItemKind::HttpGet, None, None, window, cx);
-    }
-
-    pub fn handle_close_tab_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tid) = self.active_tab_id.clone() {
-            self.request_close_tab(&tid, window, cx);
         }
     }
 

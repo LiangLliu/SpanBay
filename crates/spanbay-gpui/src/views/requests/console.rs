@@ -257,7 +257,10 @@ pub fn render_footer_bar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                             crate::ui::tr(cx).requests().console_console(console_count),
                         )),
                 )
-                .child(kbd_chip("⌘J", cx)),
+                .children(
+                    crate::app::actions::live_shortcut_label("req.console", cx)
+                        .map(|k| kbd_chip(SharedString::from(k), cx)),
+                ),
         )
         .child(
             div()

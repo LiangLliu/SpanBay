@@ -196,7 +196,7 @@ pub fn render_dock(
     if let Some(pause) = &view.thread.cost_pause {
         stack.push((
             Some(Tone::Warning),
-            render_cost_pause(pause, cx).into_any_element(),
+            render_cost_pause(view, pause, cx).into_any_element(),
         ));
     }
     if !view.thread.queued_turns.is_empty() {
@@ -417,7 +417,20 @@ pub fn render_dock(
                                 )
                                 .child(
                                     btn_ghost("chat-steer", ch.gates_extra_steer_now())
-                                        .tooltip(ch.composer_steer_run_now_enter())
+                                        .tooltip(
+                                            ch.composer_steer_run_now_enter(
+                                                crate::app::actions::live_shortcut_label(
+                                                    "chat.steer_or_send",
+                                                    cx,
+                                                )
+                                                .unwrap_or_else(|| {
+                                                    crate::app::actions::format_live_key(
+                                                        "secondary-enter",
+                                                        cx,
+                                                    )
+                                                }),
+                                            ),
+                                        )
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.steer_active_run(window, cx);
                                         })),
@@ -425,6 +438,11 @@ pub fn render_dock(
                                 .child(
                                     btn_danger("chat-status-stop", ch.card_stop())
                                         .icon(icon_xs(UiIcon::Stop))
+                                        .tooltip(crate::app::actions::label_with_shortcut(
+                                            ch.card_stop(),
+                                            "run.stop",
+                                            cx,
+                                        ))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.stop_active_run(cx);
                                         })),
@@ -432,7 +450,9 @@ pub fn render_dock(
                                 .into_any_element()
                         } else {
                             round_icon_btn("chat-send", UiIcon::ArrowUp, Tone::Accent)
-                                .tooltip(ch.composer_send_enter())
+                                .tooltip(ch.composer_send_enter(
+                                    crate::app::actions::format_live_key("enter", cx),
+                                ))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.send_message(window, cx);
                                 }))

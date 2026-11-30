@@ -56,6 +56,7 @@ pub enum PaletteAction {
     OpenSniffWizard,
     OpenConnectClientWizard,
     ToggleSidebar,
+    ToggleShortcutsOverlay,
     CycleThemeMode,
     ToggleLanguage,
 }
@@ -110,6 +111,25 @@ impl PaletteEngine {
         workspaces: &[(String, String)],
         attention_sessions: &[(String, String)],
         dynamic: &PaletteDynamicItems,
+    ) -> Self {
+        Self::build_full_with_shortcuts(
+            lang,
+            workspaces,
+            attention_sessions,
+            dynamic,
+            &BTreeMap::new(),
+            crate::shortcuts::ShortcutOs::current(),
+        )
+    }
+
+    #[must_use]
+    pub fn build_full_with_shortcuts(
+        lang: Language,
+        workspaces: &[(String, String)],
+        attention_sessions: &[(String, String)],
+        dynamic: &PaletteDynamicItems,
+        overrides: &BTreeMap<String, String>,
+        os: crate::shortcuts::ShortcutOs,
     ) -> Self {
         let sh = tr(lang).shell();
         let other_lang = match lang {
@@ -173,7 +193,7 @@ impl PaletteEngine {
                 subtitle: Some(module.label(other_lang).into()),
                 badge_label: None,
                 keywords: format!("{zh_label} {en_label}"),
-                shortcut: Some(module.shortcut_label().into()),
+                shortcut: module.shortcut_label_for(overrides, os),
                 action: PaletteAction::Navigate(module),
             });
         }
@@ -263,6 +283,9 @@ impl PaletteEngine {
         for utility in UtilityDialog::ALL {
             let zh_label = utility.label(Language::ZhCn);
             let en_label = utility.label(Language::En);
+            let shortcut = (utility == UtilityDialog::Diagnostics)
+                .then(|| crate::shortcuts::shortcut_label("app.diagnostics", overrides, os))
+                .flatten();
             items.push(PaletteItem {
                 id: format!("util:{en_label}"),
                 category: PaletteCategory::Utility,
@@ -270,11 +293,10 @@ impl PaletteEngine {
                 subtitle: Some(sh.palette_utility_sub().into()),
                 badge_label: None,
                 keywords: format!("{zh_label} {en_label}"),
-                shortcut: None,
+                shortcut,
                 action: PaletteAction::OpenUtility(utility),
             });
         }
-
         // Canonical deep-links for workspace tools previously duplicated inside UtilityPanel.
         let zh_sh = tr(Language::ZhCn).shell();
         let en_sh = tr(Language::En).shell();
@@ -394,8 +416,18 @@ impl PaletteEngine {
             subtitle: None,
             badge_label: None,
             keywords: sh.palette_cmd_toggle_sidebar_kw().into(),
-            shortcut: Some("⌘B".into()),
+            shortcut: crate::shortcuts::shortcut_label("app.sidebar", overrides, os),
             action: PaletteAction::ToggleSidebar,
+        });
+        items.push(PaletteItem {
+            id: "cmd:shortcuts-overlay".into(),
+            category: PaletteCategory::Command,
+            title: sh.palette_cmd_shortcuts_overlay().into(),
+            subtitle: None,
+            badge_label: None,
+            keywords: sh.palette_cmd_shortcuts_overlay_kw().into(),
+            shortcut: crate::shortcuts::shortcut_label("app.shortcuts", overrides, os),
+            action: PaletteAction::ToggleShortcutsOverlay,
         });
         items.push(PaletteItem {
             id: "cmd:cycle-theme".into(),
@@ -422,6 +454,9 @@ impl PaletteEngine {
     }
 
     /// Searches and ranks items by fuzzy score + frecency boost.
+    ///
+    /// A leading `>` filters exclusively to executable commands, wizards, and utilities
+    /// (`⇧⌘P` / `Ctrl+Shift+P` command-palette mode).
     #[must_use]
     pub fn search<'a>(
         &'a self,
@@ -429,11 +464,25 @@ impl PaletteEngine {
         frecency: &BTreeMap<String, (u32, i64)>,
         limit: usize,
     ) -> Vec<&'a PaletteItem> {
-        let q = query.trim().to_lowercase();
+        let trimmed = query.trim();
+        let (cmd_only, raw_term) = match trimmed.strip_prefix('>') {
+            Some(rest) => (true, rest.trim()),
+            None => (false, trimmed),
+        };
+        let q = raw_term.to_lowercase();
         let mut scored: Vec<(i64, usize, &PaletteItem)> = self
             .items
             .iter()
             .enumerate()
+            .filter(|(_, item)| {
+                !cmd_only
+                    || matches!(
+                        item.category,
+                        PaletteCategory::Command
+                            | PaletteCategory::Wizard
+                            | PaletteCategory::Utility
+                    )
+            })
             .filter_map(|(idx, item)| {
                 let base = if q.is_empty() {
                     category_base_priority(item.category)
@@ -446,7 +495,6 @@ impl PaletteEngine {
                 Some((base + boost, idx, item))
             })
             .collect();
-
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         scored
             .into_iter()
@@ -541,5 +589,63 @@ mod tests {
                 .iter()
                 .any(|h| h.action == PaletteAction::SwitchWorkspace("ws1".into()))
         );
+    }
+
+    #[test]
+    fn leading_gt_filters_to_commands_and_wizards_only() {
+        let engine = PaletteEngine::build_default(
+            Language::En,
+            &[("ws1".into(), "Payment API".into())],
+            &[],
+        );
+        let empty = BTreeMap::new();
+        let cmds = engine.search(">", &empty, 30);
+        assert!(!cmds.is_empty());
+        assert!(cmds.iter().all(|item| {
+            matches!(
+                item.category,
+                PaletteCategory::Command | PaletteCategory::Wizard | PaletteCategory::Utility
+            )
+        }));
+    }
+
+    #[test]
+    fn palette_shortcuts_reflect_live_overrides_and_platform() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("app.sidebar".to_owned(), "secondary-shift-k".to_owned());
+        overrides.insert("nav.1".to_owned(), "secondary-shift-1".to_owned());
+        let engine = PaletteEngine::build_full_with_shortcuts(
+            Language::En,
+            &[],
+            &[],
+            &PaletteDynamicItems::default(),
+            &overrides,
+            crate::shortcuts::ShortcutOs::Linux,
+        );
+        let empty = BTreeMap::new();
+        let sidebar = engine
+            .search("> toggle sidebar", &empty, 10)
+            .into_iter()
+            .find(|i| i.id == "cmd:toggle-sidebar")
+            .expect("toggle-sidebar command");
+        assert_eq!(sidebar.shortcut.as_deref(), Some("Ctrl+Shift+K"));
+        let cheatsheet = engine
+            .search("> shortcuts", &empty, 10)
+            .into_iter()
+            .find(|i| i.id == "cmd:shortcuts-overlay")
+            .expect("shortcuts-overlay command");
+        assert_eq!(cheatsheet.shortcut.as_deref(), Some("Ctrl+/"));
+        let diag = engine
+            .search("> diagnostics", &empty, 10)
+            .into_iter()
+            .find(|i| i.action == PaletteAction::OpenUtility(UtilityDialog::Diagnostics))
+            .expect("diagnostics utility");
+        assert_eq!(diag.shortcut.as_deref(), Some("Ctrl+Shift+J"));
+        let req_nav = engine
+            .search("requests", &empty, 10)
+            .into_iter()
+            .find(|i| i.action == PaletteAction::Navigate(NavModule::Requests))
+            .expect("requests nav item");
+        assert_eq!(req_nav.shortcut.as_deref(), Some("Ctrl+Shift+1"));
     }
 }

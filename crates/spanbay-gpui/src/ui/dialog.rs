@@ -7,11 +7,11 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     anchored, deferred, div, point, px,
 };
+use spanbay_desktop::shortcuts::contexts;
 
 use super::icons::UiIcon;
 use super::primitives::{btn_icon, h_row, v_col};
 use super::theme::{palette, to_hsla};
-
 /// Computes responsive viewport-percentage modal `(width_px, max_height_px)` from a baseline
 /// `base_width_px` (authored for a 1280px window) so dialogs scale naturally in fullscreen without
 /// bloating compact confirmations or cramping large wizards.
@@ -134,8 +134,8 @@ pub fn modal_dialog(
         anchored().position(point(px(0.0), px(0.0))).child(
             div()
                 .id(backdrop_id)
+                .key_context(contexts::APP_MODAL_OVERLAY)
                 .occlude()
-                .w(vp.width)
                 .h(vp.height)
                 .bg(to_hsla(p.scrim))
                 .flex()
@@ -219,8 +219,8 @@ pub fn viewport_modal(
         anchored().position(point(px(0.0), px(0.0))).child(
             div()
                 .id(backdrop_id)
+                .key_context(contexts::APP_MODAL_OVERLAY)
                 .occlude()
-                .w(vp.width)
                 .h(vp.height)
                 .bg(to_hsla(p.scrim))
                 .flex()

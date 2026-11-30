@@ -81,13 +81,23 @@ pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>
         });
 
     let send_btn: gpui_kit::AnyElement = if sending {
-        btn_danger("req-stop-btn", crate::ui::tr(cx).requests().send_stop())
+        let stop_lbl = crate::ui::tr(cx).requests().send_stop();
+        btn_danger("req-stop-btn", stop_lbl)
             .icon(icon_xs(UiIcon::Stop))
+            .tooltip(crate::app::actions::label_with_shortcut(
+                stop_lbl, "run.stop", cx,
+            ))
             .on_click(cx.listener(|this, _, _, cx| this.stop_active_request(cx)))
             .into_any_element()
     } else {
-        btn_primary("req-send-btn", crate::ui::tr(cx).requests().send_send())
+        let send_lbl = crate::ui::tr(cx).requests().send_send();
+        btn_primary("req-send-btn", send_lbl)
             .icon(icon_xs(UiIcon::Send))
+            .tooltip(crate::app::actions::label_with_shortcut(
+                send_lbl,
+                "run.primary",
+                cx,
+            ))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.send_active_request(None, None, window, cx);
             }))

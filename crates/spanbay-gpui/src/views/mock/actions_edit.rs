@@ -453,4 +453,69 @@ impl MockView {
         });
         cx.notify();
     }
+
+    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workspace_id.is_none() {
+            return false;
+        }
+        self.open_create_server_modal(window, cx);
+        true
+    }
+
+    pub fn handle_save_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_none() {
+            return false;
+        }
+        self.save_draft(cx);
+        true
+    }
+
+    pub fn handle_duplicate_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.active_tab == MockSubTab::Routes
+            && let Some(route_id) = self.selected_route_id.clone().or_else(|| {
+                self.draft
+                    .as_ref()
+                    .and_then(|s| s.routes.first())
+                    .map(|r| r.id.clone())
+            })
+        {
+            self.duplicate_route(route_id, cx);
+            return true;
+        }
+        if self.selected_id.is_some() {
+            self.duplicate_selected(cx);
+            return true;
+        }
+        false
+    }
+
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workspace_id.is_none() {
+            return false;
+        }
+        let target = if self.active_tab == MockSubTab::Traffic {
+            &self.traffic_search_input
+        } else {
+            &self.search_input
+        };
+        target.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
+
+    pub fn handle_rename_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_none() {
+            return false;
+        }
+        self.active_tab = MockSubTab::Settings;
+        self.srv_name_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
 }

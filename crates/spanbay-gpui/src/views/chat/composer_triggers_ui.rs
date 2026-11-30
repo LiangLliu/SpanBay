@@ -2,7 +2,7 @@
 //! inline atomic chip styling, hover tooltips, capture-phase key routing, and footer `/` button.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, div,
 };
 use spanbay_desktop::state::{
@@ -154,8 +154,7 @@ pub fn render_composer_textarea_with_triggers(
 
     // Capture-phase key routing sits directly around the textarea so Enter/Tab/↑/↓/⌃N/⌃P/Esc
     // are intercepted BEFORE TextareaState runs send/caret-move/indent/escape.
-    div()
-        .w_full()
+    ChatView::attach_composer_shortcuts(div().w_full(), view.triggers.is_open(), cx)
         .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
             if this.triggers.is_open()
                 && !textarea_is_composing(&this.composer, window, cx)
@@ -187,21 +186,13 @@ pub fn render_composer_textarea_with_triggers(
         }))
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
             if textarea_is_composing(&this.composer, window, cx) {
-                this.triggers.ime_escape_consumed = true;
+                // Handled uniformly by `ime_escape_guarded` inside `borderless_multiline_with_tokens`.
                 return;
             }
             if this.triggers.is_open() {
                 this.close_trigger_popup(true, cx);
                 cx.stop_propagation();
             }
-        }))
-        .on_action(cx.listener(|this, _: &Escape, _, cx| {
-            if this.triggers.ime_escape_consumed {
-                this.triggers.ime_escape_consumed = false;
-                // Consume after TextareaState::escape() unmarked IME so outer Sheets stay open.
-                return;
-            }
-            cx.propagate();
         }))
         .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
             if this.triggers.is_open()
@@ -241,24 +232,6 @@ pub fn render_composer_textarea_with_triggers(
             } else {
                 // Weak or no match: close popup and let Enter send as normal.
                 this.close_trigger_popup(false, cx);
-            }
-        }))
-        .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-            if !this.triggers.is_open()
-                || this.triggers.flat_actions.is_empty()
-                || textarea_is_composing(&this.composer, window, cx)
-            {
-                return;
-            }
-            let ks = &ev.keystroke;
-            if ks.modifiers.control && !ks.modifiers.platform && !ks.modifiers.alt {
-                if ks.key.eq_ignore_ascii_case("n") {
-                    this.move_trigger_selection(1, cx);
-                    cx.stop_propagation();
-                } else if ks.key.eq_ignore_ascii_case("p") {
-                    this.move_trigger_selection(-1, cx);
-                    cx.stop_propagation();
-                }
             }
         }))
         .capture_action(cx.listener(|this, _: &Copy, _, cx| {
@@ -499,7 +472,14 @@ fn render_trigger_popup(
         loading_bar,
         crumb_bar,
         list_children,
-        ch.triggers_hint().into(),
+        ch.triggers_hint(
+            crate::app::actions::format_live_key("ctrl-p", cx),
+            crate::app::actions::format_live_key("ctrl-n", cx),
+            crate::app::actions::format_live_key("tab", cx),
+            crate::app::actions::format_live_key("enter", cx),
+            crate::app::actions::format_live_key("escape", cx),
+        )
+        .into(),
         weak_note,
         on_dismiss_out,
         cx,

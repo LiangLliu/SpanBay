@@ -34,11 +34,10 @@ use spanbay_desktop::state::{FlowViewMode, build_flow_graph_layout};
 
 use crate::bridge::runtime;
 use crate::ui::{
-    Anchor, EditorState, InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_danger,
-    btn_icon, btn_primary, btn_secondary, dismissible_banner, empty_state_with_actions,
-    h_resizable, h_row, icon_xs, menu_divider, menu_option, meta_pill, palette, popover,
-    popover_header, progress_bar, resizable_panel, select_pill_with_dot, status_indicator,
-    text_input, to_hsla, toolbar_strip, v_col,
+    Anchor, EditorState, InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_primary,
+    dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs, menu_divider,
+    menu_option, meta_pill, palette, popover, popover_header, progress_bar, resizable_panel,
+    select_pill_with_dot, status_indicator, text_input, to_hsla, toolbar_strip, v_col,
 };
 use crate::views::global_ref_picker::{env_color_dot, env_color_hsla};
 
@@ -125,6 +124,17 @@ impl FlowsView {
                 }
             }));
         }
+        subs.push(
+            cx.subscribe(&new_flow_name_input, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. })
+                    && matches!(this.active_modal, Some(FlowModal::CreateFlow))
+                {
+                    let name = this.new_flow_name_input.read(cx).value().trim().to_owned();
+                    this.active_modal = None;
+                    this.create_flow_named((!name.is_empty()).then_some(name), cx);
+                }
+            }),
+        );
 
         let mut view = Self {
             workspace_id: workspace_id.clone(),
@@ -420,54 +430,9 @@ impl Render for FlowsView {
                         .child(env_picker)
                         .child(toolbar::render_history_switcher(self, cx))
                         .child(toolbar::render_variables_btn(self, cx))
-                        .child(
-                            btn_secondary("flow-opt-btn", fl.flows_options())
-                                .icon(icon_xs(UiIcon::Sliders))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_modal = Some(FlowModal::Options);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(if self.dirty {
-                            btn_primary("flow-save-btn", crate::ui::Tr(self.lang).common().save())
-                                .icon(icon_xs(UiIcon::Check))
-                                .on_click(cx.listener(|this, _, _, cx| this.save_flow(cx)))
-                        } else {
-                            btn_secondary(
-                                "flow-save-btn",
-                                crate::ui::Tr(self.lang).common().save_saved(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.save_flow(cx)))
-                        })
-                        .child(if self.running {
-                            btn_danger("flow-run-btn", fl.flows_stop())
-                                .icon(icon_xs(UiIcon::Stop))
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_run(cx)))
-                        } else {
-                            btn_primary("flow-run-btn", fl.flows_run_flow())
-                                .icon(icon_xs(UiIcon::Play))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.run_flow(None, None, None, cx);
-                                }))
-                        })
-                        .child(
-                            btn_icon("flow-dup-btn", UiIcon::Copy)
-                                .tooltip(fl.head_duplicate())
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.duplicate_selected(cx)),
-                                ),
-                        )
-                        .child(
-                            btn_icon("flow-del-btn", UiIcon::Trash)
-                                .tooltip(fl.head_delete())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.active_modal = Some(FlowModal::DeleteFlow {
-                                        id: fid_del.clone(),
-                                        name: fname_del.clone(),
-                                    });
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(toolbar::render_flow_action_buttons(
+                            self, fid_del, fname_del, cx,
+                        )),
                 );
 
             let view_bar = toolbar::render_view_toolbar(self, &flow, &graph_layout, cx);
@@ -566,19 +531,20 @@ impl Render for FlowsView {
             ))
         };
 
-        let mut root = div().relative().size_full().bg(to_hsla(p.surface)).child(
-            h_resizable("flow-main-split")
-                .child(
-                    resizable_panel()
-                        .size(px(240.0))
-                        .size_range(px(200.0)..px(340.0))
-                        .child(left),
-                )
-                .child(resizable_panel().child(right)),
-        );
-        if let Some(modal) = modals::render_modal(self, window, cx) {
-            root = root.child(modal);
-        }
-        root
+        div()
+            .relative()
+            .size_full()
+            .bg(to_hsla(p.surface))
+            .child(
+                h_resizable("flow-main-split")
+                    .child(
+                        resizable_panel()
+                            .size(px(240.0))
+                            .size_range(px(200.0)..px(340.0))
+                            .child(left),
+                    )
+                    .child(resizable_panel().child(right)),
+            )
+            .children(modals::render_modal(self, window, cx))
     }
 }

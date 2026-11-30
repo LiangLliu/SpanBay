@@ -72,8 +72,11 @@ impl EnvironmentsView {
 
     pub fn open_create_profile_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let n = self.global_profiles.len() + 1;
-        self.new_profile_name_input
-            .update(cx, |s, cx| s.set_value(format!("Profile {n}"), window, cx));
+        self.new_profile_name_input.update(cx, |s, cx| {
+            s.set_value(format!("Profile {n}"), window, cx);
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
         self.active_modal = Some(EnvModal::CreateProfile);
         cx.notify();
     }
@@ -355,13 +358,82 @@ impl EnvironmentsView {
     }
 
     /// Saves whichever draft is currently focused (called by `⌘S`).
-    pub fn save_active_draft(&mut self, cx: &mut Context<Self>) {
+    pub fn save_active_draft(&mut self, cx: &mut Context<Self>) -> bool {
         match self.resource_tab {
-            EnvResourceTab::Environments => self.save_env(cx),
-            EnvResourceTab::Globals => self.save_globals(cx),
-            EnvResourceTab::GlobalProfiles => self.save_profile(false, cx),
-            EnvResourceTab::GlobalVault => self.save_app_globals(false, cx),
-            EnvResourceTab::Cookies | EnvResourceTab::Certificates => {}
+            EnvResourceTab::Environments if self.selected_env_id.is_some() => {
+                self.save_env(cx);
+                true
+            }
+            EnvResourceTab::Globals if self.workspace_id.is_some() => {
+                self.save_globals(cx);
+                true
+            }
+            EnvResourceTab::GlobalProfiles if self.selected_profile_id.is_some() => {
+                self.save_profile(false, cx);
+                true
+            }
+            EnvResourceTab::GlobalVault => {
+                self.save_app_globals(false, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.resource_tab == EnvResourceTab::GlobalProfiles {
+            self.open_create_profile_modal(window, cx);
+            return true;
+        }
+        if self.workspace_id.is_some() {
+            self.open_create_env_modal(window, cx);
+            return true;
+        }
+        false
+    }
+
+    pub fn handle_duplicate_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.resource_tab == EnvResourceTab::Environments && self.selected_env_id.is_some() {
+            self.duplicate_selected_env(cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let target = match self.resource_tab {
+            EnvResourceTab::Cookies => &self.cookie_search_input,
+            EnvResourceTab::Globals | EnvResourceTab::GlobalVault => &self.var_filter_input,
+            _ => &self.env_search_input,
+        };
+        target.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
+
+    pub fn handle_rename_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.resource_tab {
+            EnvResourceTab::Environments if self.selected_env_id.is_some() => {
+                self.env_name_input.update(cx, |i, cx| {
+                    i.focus(window, cx);
+                    i.select_all(window, cx);
+                });
+                cx.notify();
+                true
+            }
+            EnvResourceTab::GlobalProfiles if self.selected_profile_id.is_some() => {
+                self.profile_name_input.update(cx, |i, cx| {
+                    i.focus(window, cx);
+                    i.select_all(window, cx);
+                });
+                cx.notify();
+                true
+            }
+            _ => false,
         }
     }
 }

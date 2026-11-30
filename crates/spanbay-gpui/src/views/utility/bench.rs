@@ -163,7 +163,8 @@ impl NativeBenchState {
             large_json_editor,
             large_json_stats: "Ready (0 B)".into(),
             last_json_load_ms: None,
-            stream_md: u.bench_stream_sample().to_owned(),
+            stream_md: u
+                .bench_stream_sample(crate::app::actions::format_live_key("secondary-c", cx)),
             stream_tokens: 0,
             table_state,
         }

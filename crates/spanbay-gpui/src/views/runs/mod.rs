@@ -107,6 +107,15 @@ impl RunsView {
         false
     }
 
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.search_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
+
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
         self.load_board(cx);
         self.load_processes(cx);

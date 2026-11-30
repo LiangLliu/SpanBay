@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Menu, MenuItem, QuitMode, SystemMenuType,
-    WeakEntity, WindowBounds, WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, QuitMode, WeakEntity, WindowBounds,
+    WindowOptions, px, size,
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::logging::{LogLevel, log_line};
@@ -26,9 +26,7 @@ use crate::ui::{
 };
 use crate::views::shell::AppShell;
 
-use actions::{
-    HideWindow, OpenSettings, QuitApp, TogglePalette, ToggleSidebar, bind_app_shortcuts,
-};
+use actions::{QuitApp, bind_keys_and_menus};
 
 const BUNDLE_IDENTIFIER: &str = "com.spanbay.desktop";
 
@@ -218,32 +216,4 @@ pub fn run() {
 
         cx.activate(true);
     });
-}
-
-fn bind_keys_and_menus(overrides: &std::collections::BTreeMap<String, String>, cx: &mut App) {
-    bind_app_shortcuts(overrides, cx);
-
-    cx.set_menus(vec![
-        Menu {
-            name: "SpanBay".into(),
-            items: vec![
-                MenuItem::action("Settings…", OpenSettings),
-                MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Hide SpanBay", HideWindow),
-                MenuItem::separator(),
-                MenuItem::action("Quit SpanBay", QuitApp),
-            ],
-            disabled: false,
-        },
-        Menu {
-            name: "View".into(),
-            items: vec![
-                MenuItem::action("Toggle Sidebar", ToggleSidebar),
-                MenuItem::action("Search or Jump To…", TogglePalette),
-            ],
-            disabled: false,
-        },
-    ]);
 }

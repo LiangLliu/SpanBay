@@ -52,7 +52,8 @@
     </div>
 
     <span class="proto-spacer"></span>
-    <span class="proto-hint"><span class="kbd">⌘K</span> 搜索或跳转 · <span class="kbd">⌘B</span> 折叠侧栏</span>
+    <span class="proto-hint"><span class="kbd" data-kbd-id="app.palette">⌘K</span> 搜索 · <span class="kbd" data-kbd-id="app.command_palette">⇧⌘P</span> 命令 · <span class="kbd" data-kbd-id="app.shortcuts">⌘/</span> 快捷键 · <span class="kbd" data-kbd-id="app.sidebar">⌘B</span> 侧栏</span>
+    <button class="btn btn-sm" data-action="open-shortcuts">快捷键速查 (<span data-kbd-id="app.shortcuts">⌘/</span>)</button>
     <button class="btn btn-sm" data-action="toggle-frameless">纯净全屏 (Esc 退出)</button>
   </header>
 
@@ -79,7 +80,7 @@
       <header class="app-titlebar" aria-label="窗口顶栏">
         <div class="tb-left">
           <div class="tb-traffic" aria-hidden="true"><span></span><span></span><span></span></div>
-          <button class="tb-icon-btn tb-toggle-btn" data-action="toggle-rail" aria-expanded="true" title="收起/展开侧边栏 (⌘B)">
+          <button class="tb-icon-btn tb-toggle-btn" data-action="toggle-rail" aria-expanded="true" title="收起/展开侧边栏 (⌘B)" data-kbd-title-id="app.sidebar" data-kbd-title-zh="收起/展开侧边栏" data-kbd-title-en="Toggle Sidebar">
             <svg class="icon icon-collapse" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
             <svg class="icon icon-expand" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>
           </button>
@@ -93,7 +94,7 @@
             <span id="tb-proxy-label" class="tb-pill-label">公司 VPN</span>
             <span class="text-faint fs-2xs">▾</span>
           </button>
-          <button class="tb-icon-btn" data-action="toggle-console" title="诊断控制台 (⌘J)">
+          <button class="tb-icon-btn" data-drawer="diagnostics" title="诊断与日志 (⇧⌘J)" data-kbd-title-id="app.diagnostics" data-kbd-title-zh="诊断与日志" data-kbd-title-en="Diagnostics & Logs">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
           </button>
           <button class="tb-icon-btn" data-action="toggle-mode-quick" title="切换浅/深色">
@@ -120,7 +121,7 @@
         <button class="nav-search" data-action="open-cmd">
           <span class="nav-ico"><svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
           <span class="nav-search-text">搜索或跳转</span>
-          <span class="kbd nav-kbd">⌘K</span>
+          <span class="kbd nav-kbd" data-kbd-id="app.palette">⌘K</span>
         </button>
 
         <nav class="nav-scroll">
@@ -199,13 +200,13 @@
             <div class="pane">
               <div class="pane-head">
                 <span class="pane-title">请求</span>
-                <button class="btn btn-sm" data-modal="new-request">+ 新建</button>
+                <button class="btn btn-sm" data-modal="new-request" title="新建请求或集合 (⌘N)" data-kbd-title-id="edit.new" data-kbd-title-zh="新建请求或集合" data-kbd-title-en="New Request or Collection">+ 新建</button>
               </div>
               <div class="pane-search">
                 <div class="input-box sunken">
                   <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                   <input data-filter-rows="#req-tree-list .tree-item" placeholder="筛选请求…" />
-                  <span class="kbd">⌘F</span>
+                  <span class="kbd" data-kbd-id="edit.find">⌘F</span>
                 </div>
               </div>
               <div id="req-tree-list" class="pane-body">
@@ -244,7 +245,7 @@
                 <button class="doc-tab" data-req-mode="http"><span class="m-post">POST</span> Create invoice <span class="dirty-dot"></span></button>
                 <button class="doc-tab" data-req-mode="http"><span class="m-get">GET</span> Get invoice by ID</button>
                 <button class="doc-tab" data-req-mode="ai" data-req-primary="ai"><span class="tag tag-accent" style="height:17px;padding:0 5px">AI</span> Ping test <span class="doc-tab-x">×</span></button>
-                <button class="btn-icon ml-auto" data-modal="new-request" title="新建标签页 (⌘N)">+</button>
+                <button class="btn-icon ml-auto" data-action="new-req-tab" title="新建空白请求标签页 (⌘T)" data-kbd-title-id="req.new_tab" data-kbd-title-zh="新建空白请求标签页" data-kbd-title-en="New Blank Request Tab">+</button>
               </div>
 
               <!-- Request Identity, Breadcrumb & HTTP/AI Mode Bar -->
@@ -258,8 +259,8 @@
                     <button data-req-mode="ai" data-req-primary="ai">AI API</button>
                   </div>
                   <button id="req-vars-btn" class="btn btn-sm btn-ghost" data-popover="var-inspect" title="快速查看、搜索、行内编辑生效变量并补全未解析变量">变量 (5) <span class="tag tag-warn" style="height:16px;padding:0 5px;font-size:10px">1 未解析</span></button>
-                  <button class="btn btn-sm btn-ghost" data-modal="code-snippets" title="生成 cURL / fetch / Python / Go 代码">代码</button>
-                  <button class="btn btn-sm" data-toast="已保存请求「List invoices」(⌘S)">保存</button>
+                  <button class="btn btn-sm btn-ghost" data-modal="code-snippets" title="生成代码片段 / 复制为 cURL (⇧⌘C)" data-kbd-title-id="req.copy_curl" data-kbd-title-zh="复制为 cURL / 查看代码片段" data-kbd-title-en="Copy as cURL / Code Snippets">代码</button>
+                  <button class="btn btn-sm" data-action="save-req" title="保存当前请求 (⌘S)" data-kbd-title-id="edit.save" data-kbd-title-zh="保存当前请求" data-kbd-title-en="Save Request">保存</button>
                 </div>
               </div>
 
@@ -268,10 +269,10 @@
                 <div class="url-strip">
                   <div class="url-field">
                     <button class="url-method" data-popover="method"><span id="req-method-label" class="m-get">GET</span><span class="text-faint fs-2xs">▾</span></button>
-                    <div class="url-text"><span class="url-var">{{base_url}}</span>/invoices/:invoice_id?status=open&amp;limit=25</div>
+                    <div id="req-url-bar" class="url-text" tabindex="0" title="聚焦 URL 地址栏 (⌘L)" data-kbd-title-id="req.focus_url" data-kbd-title-zh="聚焦 URL 地址栏" data-kbd-title-en="Focus URL Bar"><span class="url-var">{{base_url}}</span>/invoices/:invoice_id?status=open&amp;limit=25</div>
                   </div>
                   <button class="select-pill" data-popover="env-pick"><span id="req-env-dot" class="ec-dot ec-green"></span> <span id="req-env-label">Staging</span> <span class="text-faint">▾</span></button>
-                  <button class="btn btn-primary" data-action="send-http" title="发送请求 (⌘↵)">发送</button>
+                  <button class="btn btn-primary" data-action="send-http" title="发送请求 (⌘↵)" data-kbd-title-id="run.primary" data-kbd-title-zh="发送请求" data-kbd-title-en="Send Request">发送</button>
                   <button class="btn-icon" title="发送并保存到文件…" data-toast="已打开保存文件对话框（发送并流式写入完整响应）">⬇</button>
                 </div>
 
@@ -486,7 +487,7 @@
               </div>
 
               <div class="footbar">
-                <button data-action="toggle-console" class="row-center text-ink2 fw-600">&gt;_ 控制台 2 <span class="kbd">⌘J</span></button>
+                <button data-action="toggle-console" class="row-center text-ink2 fw-600">&gt;_ 控制台 2 <span class="kbd" data-kbd-id="req.console">⌘J</span></button>
                 <span class="mono flex-1 truncate">GET https://billing.staging.acme.dev/invoices?status=open&amp;limit=25</span>
               </div>
             </div>
@@ -970,7 +971,7 @@
                   <button class="ec-swatch" data-env-color="teal" title="松石青"><span class="ec-dot ec-teal"></span></button>
                 </div>
                 <span id="env-work-badge" class="tag tag-ok">● 当前生效</span>
-                <span id="env-dirty-dot" class="dirty-dot" hidden title="有未保存更改（⌘S 保存）"></span>
+                <span id="env-dirty-dot" class="dirty-dot" hidden title="有未保存更改 (⌘S)" data-kbd-title-id="edit.save" data-kbd-title-zh="有未保存更改" data-kbd-title-en="Unsaved changes"></span>
                 <span id="env-work-meta" class="work-meta">10 个变量（2 个机密）</span>
                 <div class="work-actions">
                   <div id="env-detail-seg" class="seg">
@@ -979,7 +980,7 @@
                     <button data-env-tab="compare">对比</button>
                     <button data-env-tab="protect">保护与网络</button>
                   </div>
-                  <button id="env-save-btn" class="btn btn-sm btn-primary" data-action="save-env-draft">保存 (⌘S)</button>
+                  <button id="env-save-btn" class="btn btn-sm btn-primary" data-action="save-env-draft">保存 (<span data-kbd-id="edit.save">⌘S</span>)</button>
                 </div>
               </div>
 
@@ -1121,9 +1122,9 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                     <button class="tag mono" data-popover="chat-ws" title="切换工作区、目录与环境">Billing · ~/me/SpanBay (main) ▾</button>
                   </div>
                   <div class="work-actions" style="gap:6px;position:relative">
-                    <button class="btn btn-sm mono cs-changes-pill" data-cs="toggle-review" title="打开/收起右侧代码改动审查面板 (⌘⇧D)">±2 <span class="text-ok">+24</span> <span class="text-bad">−6</span></button>
-                    <button class="btn btn-sm btn-ghost" data-modal="run-monitor" data-rm-run-idx="0" title="打开工作流执行图与瀑布时间轴 (⌘⇧A)">工作流</button>
-                    <button class="btn-icon" data-cs="toggle-head-more" title="更多操作与过程视图切换 (⌃O)">⋯</button>
+                    <button class="btn btn-sm mono cs-changes-pill" data-cs="toggle-review" title="打开/收起右侧代码改动审查面板 (⇧⌘D)" data-kbd-title-id="chat.toggle_review" data-kbd-title-zh="打开/收起右侧代码改动审查面板" data-kbd-title-en="Toggle Review Panel">±2 <span class="text-ok">+24</span> <span class="text-bad">−6</span></button>
+                    <button class="btn btn-sm btn-ghost" data-modal="run-monitor" data-rm-run-idx="0" title="打开工作流执行图与瀑布时间轴 (⇧⌘A)" data-kbd-title-id="chat.workflow_modal" data-kbd-title-zh="打开对话工作流监控模态" data-kbd-title-en="Toggle Chat Workflow Modal">工作流</button>
+                    <button class="btn-icon" data-cs="toggle-head-more" title="更多操作与过程详略切换 (⌃O)" data-kbd-title-id="chat.cycle_density" data-kbd-title-zh="更多操作与过程详略切换" data-kbd-title-en="More & Cycle Transcript Density">⋯</button>
                   </div>
                 </div>
               </div>
@@ -1150,7 +1151,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                   <div class="composer-bar">
                     <button class="btn-icon" data-cs="attach-demo" title="添加附件、截图或工作区请求 (+)">+</button>
                     <button id="chat-skills-btn" class="btn btn-sm btn-ghost mono ct-slash-btn" data-cs="trigger-slash" title="调用技能或斜杠命令 (/)">/ 技能</button>
-                    <button id="chat-perm-chip" class="tag tag-ok" data-popover="chat-perm" title="切换执行与权限模式 (⌘⇧M)">自动批准只读 ▾</button>
+                    <button id="chat-perm-chip" class="tag tag-ok" data-popover="chat-perm" title="切换执行与权限模式 (⇧⌘O)" data-kbd-title-id="chat.cycle_mode" data-kbd-title-zh="轮换执行与权限模式" data-kbd-title-en="Cycle Execution Mode">自动批准只读 ▾</button>
                     <span id="cs-ctx-slot" class="cs-ctx-wrap ml-auto"></span>
                     <button id="chat-model-label" class="btn btn-sm btn-ghost mono" data-cs="toggle-model-pop" title="选择模型、推理强度与联网开关">deepseek-v4-pro · 低 ▾</button>
                     <span id="chat-send-slot" class="row-center" style="gap:4px">
@@ -1640,13 +1641,13 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
           <section class="module-view" data-module="settings">
             <div class="pane">
               <div class="pane-head">
-                <button class="btn btn-sm btn-ghost" data-nav-to="requests">‹ 返回请求</button>
+                <button class="btn btn-sm btn-ghost" data-action="leave-settings" title="返回上一模块 (⌘[ / ⌘,)" data-kbd-title-id="nav.back" data-kbd-title-zh="返回上一模块" data-kbd-title-en="Back to Previous Module">‹ 返回</button>
               </div>
               <div class="pane-search">
                 <div class="input-box sunken">
                   <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                   <input id="set-search-input" placeholder="搜索设置…" />
-                  <span class="kbd">⌘F</span>
+                  <span class="kbd" data-kbd-id="edit.find">⌘F</span>
                 </div>
               </div>
               <div id="set-nav-list" class="pane-body">
@@ -1971,7 +1972,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                         <div class="app-sub-well">
                           <div class="set-row-info">
                             <span class="set-row-label">侧栏呈现</span>
-                            <span class="set-row-desc">自动模式沿用 ⌘B 切换状态；也可锁定展开或窄轨。</span>
+                            <span class="set-row-desc">自动模式沿用 <span class="kbd" data-kbd-id="app.sidebar">⌘B</span> 切换状态；也可锁定展开或窄轨。</span>
                           </div>
                           <div class="seg">
                             <button class="active" data-action="seg-pick">自动</button>
@@ -2016,33 +2017,45 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
     <div class="wire-pop-row"><span class="wire-pop-swatch" style="background:var(--ph-recv)"></span><span style="width:52px">接收正文</span><div class="wire-pop-bar"><i style="width:12%;background:var(--ph-recv)"></i></div><span class="mono">12 ms</span></div>
   </div>
 
-  <!-- ── Command Palette Modal (⌘K) ── -->
+  <!-- ── Command Palette Modal (⌘K / ⇧⌘P) ── -->
   <div id="cmd-modal" class="modal-scrim" hidden>
     <div class="palette-dialog" role="dialog" aria-label="搜索或跳转">
       <div class="palette-input-row">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input id="cmd-input" placeholder="跳转到请求、服务商、设置项，或输入命令…" />
+        <input id="cmd-input" placeholder="跳转到请求、对话、服务商，或输入 > 搜索命令…" />
         <span class="kbd">Esc</span>
       </div>
       <div id="cmd-list" class="palette-list">
-        <div class="list-group-head"><span>快速跳转</span></div>
-        <button class="palette-item active" data-nav-to="requests" data-sub-view="http"><span class="m-get">GET</span><span class="flex-1">List invoices</span><span class="text-faint fs-2xs">请求</span></button>
-        <button class="palette-item" data-nav-to="requests" data-sub-view="ai"><span class="tag tag-accent">AI</span><span class="flex-1">Ping test (deepseek-v4-flash)</span><span class="text-faint fs-2xs">AI 请求</span></button>
-        <button class="palette-item" data-nav-to="flows"><span class="tag tag-ok">流程</span><span class="flex-1">电商下单支付全链路（条件分支 + 并行汇合 + 泳道）</span><span class="text-faint fs-2xs">流程</span></button>
-        <button class="palette-item" data-nav-to="chat"><span class="dot dot-warn"></span><span class="flex-1">修复网关 429 熔断与退避（待审批）</span><span class="text-faint fs-2xs">对话</span></button>
-        <button class="palette-item" data-nav-to="runs"><span class="tag tag-accent">看板</span><span class="flex-1">全局运行看板（并发槽位 1/3）</span><span class="text-faint fs-2xs">运行看板</span></button>
-        <button class="palette-item" data-nav-to="environments" data-env-tab="global-profiles"><span class="ec-dot ec-teal"></span><span class="flex-1">全局情景（Global Profiles · 公司 VPN）</span><span class="text-faint fs-2xs">应用全局</span></button>
-        <button class="palette-item" data-nav-to="environments" data-env-tab="global-vault"><span class="tag tag-accent">全局</span><span class="flex-1">全局变量库（Global Vault · 4 项）</span><span class="text-faint fs-2xs">应用全局</span></button>
-        <button class="palette-item" data-nav-to="gateway"><span class="dot dot-live"></span><span class="flex-1">本地网关 :4141</span><span class="kbd">⌘8</span></button>
-        <button class="palette-item" data-nav-to="settings"><span class="flex-1">外观与多主题设置</span><span class="kbd">⌘,</span></button>
-        <div class="list-group-head"><span>快捷向导与弹窗</span></div>
-        <button class="palette-item" data-modal="add-provider" data-action="close-cmd"><span class="tag tag-accent">向导</span><span class="flex-1">添加 AI 服务商（智能扫描）…</span></button>
-        <button class="palette-item" data-modal="connect-client" data-action="close-cmd"><span class="tag">网关</span><span class="flex-1">接入编码工具（Claude Code / Codex / Zed）…</span></button>
-        <button class="palette-item" data-modal="import-export" data-action="close-cmd"><span class="tag">数据</span><span class="flex-1">导入 / 导出工作区（OpenAPI / Postman / cURL）…</span></button>
-        <button class="palette-item" data-modal="code-snippets" data-action="close-cmd"><span class="tag">代码</span><span class="flex-1">生成请求代码片段（cURL / fetch / Python / Rust）…</span></button>
+        <div class="list-group-head" data-cmd-group="entity"><span>快速跳转</span></div>
+        <button class="palette-item active" data-cmd-kind="entity" data-nav-to="requests" data-sub-view="http"><span class="m-get">GET</span><span class="flex-1">List invoices</span><span class="kbd" data-kbd-id="nav.1">⌘1</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="requests" data-sub-view="ai"><span class="tag tag-accent">AI</span><span class="flex-1">Ping test (deepseek-v4-flash)</span><span class="text-faint fs-2xs">AI 请求</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="mock"><span class="dot dot-live"></span><span class="flex-1">Mock 服务 · Billing stub :4010</span><span class="kbd" data-kbd-id="nav.2">⌘2</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="flows"><span class="tag tag-ok">流程</span><span class="flex-1">电商下单支付全链路（条件分支 + 并行汇合 + 泳道）</span><span class="kbd" data-kbd-id="nav.3">⌘3</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="chat"><span class="dot dot-warn"></span><span class="flex-1">修复网关 429 熔断与退避（待审批）</span><span class="kbd" data-kbd-id="nav.6">⌘6</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="runs"><span class="tag tag-accent">看板</span><span class="flex-1">全局运行看板（并发槽位 1/3）</span><span class="kbd" data-kbd-id="nav.7">⌘7</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="providers"><span class="dot dot-warn"></span><span class="flex-1">AI 服务商 · relay.acme.dev</span><span class="kbd" data-kbd-id="nav.8">⌘8</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="gateway"><span class="dot dot-live"></span><span class="flex-1">本地网关 :4141</span><span class="kbd" data-kbd-id="nav.9">⌘9</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="usage"><span class="tag">用量</span><span class="flex-1">用量与日志</span><span class="text-faint fs-2xs">搜索直达</span></button>
+        <button class="palette-item" data-cmd-kind="entity" data-nav-to="settings"><span class="flex-1">外观与多主题设置</span><span class="kbd" data-kbd-id="app.settings">⌘,</span></button>
+        <div class="list-group-head" data-cmd-group="command"><span>命令与向导</span></div>
+        <button class="palette-item" data-cmd-kind="command" data-action="open-shortcuts" data-close-cmd="1"><span class="tag tag-accent">帮助</span><span class="flex-1">打开键盘快捷键速查表</span><span class="kbd" data-kbd-id="app.shortcuts">⌘/</span></button>
+        <button class="palette-item" data-cmd-kind="command" data-nav-to="settings" data-set-page="shortcuts"><span class="tag">设置</span><span class="flex-1">自定义快捷键（录制与冲突检测）</span><span class="text-faint fs-2xs">设置 › 快捷键</span></button>
+        <button class="palette-item" data-cmd-kind="command" data-action="toggle-rail" data-close-cmd="1"><span class="tag">视图</span><span class="flex-1">折叠或展开侧边栏</span><span class="kbd" data-kbd-id="app.sidebar">⌘B</span></button>
+        <button class="palette-item" data-cmd-kind="command" data-drawer="diagnostics" data-close-cmd="1"><span class="tag">诊断</span><span class="flex-1">打开诊断与日志抽屉</span><span class="kbd" data-kbd-id="app.diagnostics">⇧⌘J</span></button>
+        <button class="palette-item" data-cmd-kind="command" data-modal="code-snippets" data-close-cmd="1"><span class="tag">代码</span><span class="flex-1">复制请求为 cURL / 查看代码片段…</span><span class="kbd" data-kbd-id="req.copy_curl">⇧⌘C</span></button>
+        <button class="palette-item" data-cmd-kind="command" data-modal="add-provider" data-close-cmd="1"><span class="tag tag-accent">向导</span><span class="flex-1">添加 AI 服务商（智能扫描）…</span></button>
+        <button class="palette-item" data-cmd-kind="command" data-modal="connect-client" data-close-cmd="1"><span class="tag">网关</span><span class="flex-1">接入编码工具（Claude Code / Codex / Zed）…</span></button>
+        <button class="palette-item" data-cmd-kind="command" data-modal="import-export" data-close-cmd="1"><span class="tag">数据</span><span class="flex-1">导入 / 导出工作区（OpenAPI / Postman / cURL）…</span></button>
+      </div>
+      <div class="palette-foot">
+        <span>↑↓ 选择 · ↵ 执行 · 键入 <code>&gt;</code> 仅过滤命令</span>
+        <span><span class="kbd" data-kbd-id="app.shortcuts">⌘/</span> 全部快捷键</span>
       </div>
     </div>
   </div>
+
+  <!-- ── Keyboard Shortcuts Cheatsheet Overlay (⌘/) ── -->
+  <div id="shortcuts-modal" class="dialog-scrim" hidden></div>
 
   <!-- ── Unified Overlay Roots ── -->
   <div id="popover-root"></div>
@@ -2050,6 +2063,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
   <div id="dialog-root"></div>
   <div id="toast-root" class="toast-stack" aria-live="polite"></div>
 
+  <script src="./js/shortcuts.js"></script>
   <script src="./js/data-settings.js"></script>
   <script src="./js/data-subtabs.js"></script>
   <script src="./js/process-canvas.js"></script>

@@ -126,6 +126,18 @@ impl HistoryView {
     pub fn take_pending_handoff(&self) -> Option<HistoryHandoff> {
         self.pending_handoff.take()
     }
+
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workspace_id.is_none() {
+            return false;
+        }
+        self.search_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
 }
 
 impl Render for HistoryView {

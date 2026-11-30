@@ -8,6 +8,7 @@ use gpui_kit::{
 use spanbay_desktop::core::agent::model::{ApprovalDecision, ApprovalScope};
 use spanbay_desktop::state::{GraphNodeStatus, LiveApproval, LiveCostPause};
 
+use crate::app::actions::{SkipGate, SubmitGate, contexts, format_live_key, live_shortcut_label};
 use crate::ui::{
     Disableable as _, Tone, WaitKind, alert_banner, btn_primary, btn_secondary, h_row,
     modal_dialog, mono_font_family, palette, progress_bar, status_badge, to_hsla, v_col,
@@ -17,11 +18,17 @@ use super::ChatView;
 use super::approval_card::render_preview;
 use super::metrics::{format_money, format_tokens_int};
 use super::types::{ChatModal, LastApprovalNotice};
-pub fn render_cost_pause(pause: &LiveCostPause, cx: &mut Context<ChatView>) -> impl IntoElement {
+pub fn render_cost_pause(
+    view: &ChatView,
+    pause: &LiveCostPause,
+    cx: &mut Context<ChatView>,
+) -> impl IntoElement {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
     let rid_go = pause.run_id.clone();
     let rid_stop = pause.run_id.clone();
+    let rid_act_go = pause.run_id.clone();
+    let rid_act_stop = pause.run_id.clone();
     let timeout_m = (crate::bridge::runtime(cx)
         .state()
         .settings()
@@ -101,7 +108,25 @@ pub fn render_cost_pause(pause: &LiveCostPause, cx: &mut Context<ChatView>) -> i
                 )),
         );
     }
-    v_col().w_full().child(
+    let mut card = v_col().w_full().key_context(contexts::CHAT_GATE_CARD);
+    if view.thread.open_gates.is_empty() {
+        card = card.track_focus(&view.gate_focus);
+    }
+    card.on_action(cx.listener(move |this, _: &SubmitGate, _, cx| {
+        if this.active_modal.is_some() {
+            cx.propagate();
+            return;
+        }
+        this.continue_cost_pause(rid_act_go.clone(), true, cx);
+    }))
+    .on_action(cx.listener(move |this, _: &SkipGate, _, cx| {
+        if this.active_modal.is_some() {
+            this.dismiss_modal_if_open(cx);
+            return;
+        }
+        this.continue_cost_pause(rid_act_stop.clone(), false, cx);
+    }))
+    .child(
         v_col()
             .p(px(12.0))
             .gap(px(8.0))
@@ -360,5 +385,24 @@ impl ChatView {
             false,
             cx,
         );
+    }
+
+    pub(super) fn composer_placeholder(cx: &App) -> String {
+        let ch = crate::ui::tr(cx).chat();
+        let enter = format_live_key("enter", cx);
+        let steer = live_shortcut_label("chat.steer_or_send", cx)
+            .unwrap_or_else(|| format_live_key("secondary-enter", cx));
+        let newline = format_live_key("shift-enter", cx);
+        ch.ph_composer(&enter, &steer, &newline)
+    }
+
+    pub(super) fn reset_composer_placeholder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ph = Self::composer_placeholder(cx);
+        self.composer
+            .update(cx, |c, cx| c.set_placeholder(ph, window, cx));
     }
 }

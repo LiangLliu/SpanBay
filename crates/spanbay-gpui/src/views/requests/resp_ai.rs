@@ -125,7 +125,10 @@ pub fn render_ai_response(
                             this.send_active_ai_request(None, window, cx);
                         })),
                     )
-                    .child(kbd_chip("⌘↵", cx))
+                    .children(
+                        crate::app::actions::live_shortcut_label("run.primary", cx)
+                            .map(|k| kbd_chip(SharedString::from(k), cx)),
+                    )
                     .into_any_element(),
             ),
             cx,

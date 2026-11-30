@@ -143,8 +143,11 @@ impl EnvironmentsView {
         let default_name = crate::ui::Tr(self.lang)
             .environments()
             .actions_environment(n);
-        self.new_env_name_input
-            .update(cx, |s, cx| s.set_value(default_name, window, cx));
+        self.new_env_name_input.update(cx, |s, cx| {
+            s.set_value(default_name, window, cx);
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
         self.active_modal = Some(EnvModal::CreateEnv);
         cx.notify();
     }

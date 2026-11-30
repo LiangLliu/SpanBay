@@ -67,7 +67,6 @@ pub struct SettingsInputs {
     pub accent_hex: Entity<InputState>,
 
     pub shortcut_filter: Entity<InputState>,
-    pub shortcut_key: Entity<InputState>,
 
     pub req_timeout_ms: Entity<InputState>,
     pub req_retry_count: Entity<InputState>,
@@ -166,7 +165,6 @@ impl SettingsInputs {
                 window,
                 cx,
             ),
-            shortcut_key: new_input(String::new(), "cmd-shift-p / ctrl-k", window, cx),
             req_timeout_ms: new_input(net.timeout_ms.to_string(), "30000", window, cx),
             req_retry_count: new_input(net.retry_count.to_string(), "0", window, cx),
             req_max_redirects: new_input(net.max_redirects.to_string(), "10", window, cx),

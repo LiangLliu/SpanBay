@@ -94,9 +94,6 @@ pub struct ComposerTriggersState {
     pub allow_empty_slash_before_space: bool,
     /// `true` once the user moves selection via keyboard/hover so async updates preserve their pick.
     pub selection_pinned_by_user: bool,
-    /// Set during `capture_action(Escape)` while IME is composing so bubble `on_action(Escape)`
-    /// stops `Escape` after the textarea unmarks text without closing outer sheets/overlays.
-    pub ime_escape_consumed: bool,
     pub last_observed: (String, usize, usize, bool),
     /// Non-chip `ContextRef` variants preserved losslessly while editing a queued turn.
     pub editing_queue_preserved_contexts: Vec<ContextRef>,

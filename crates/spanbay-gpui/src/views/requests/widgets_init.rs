@@ -21,7 +21,7 @@ impl RequestsView {
         let mk_ed =
             |lang: &'static str, init: &'static str, w: &mut Window, cx: &mut Context<Self>| {
                 cx.new(|cx| {
-                    let mut ed = EditorState::new(w, cx).default_value(init);
+                    let mut ed = EditorState::new(w, cx).searchable(true).default_value(init);
                     ed.set_highlighter(lang, cx);
                     ed
                 })
@@ -99,6 +99,7 @@ impl RequestsView {
 
         let response_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
+                .searchable(true)
                 .soft_wrap(true)
                 .default_value(r.ph_resp_init());
             ed.set_highlighter("json", cx);
@@ -150,7 +151,15 @@ impl RequestsView {
         }));
         subs.push(
             cx.subscribe_in(&url_input, window, |this, _, ev, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+                // Plain Enter in the URL bar sends directly; `⌘↵`/`Ctrl+Enter` propagates to
+                // `RunPrimary` so the request is never sent twice.
+                if matches!(
+                    ev,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        ..
+                    }
+                ) {
                     this.send_active_request(None, None, window, cx);
                 }
             }),

@@ -74,7 +74,10 @@ pub fn render_http_response(
                             this.send_active_request(None, None, window, cx);
                         })),
                     )
-                    .child(kbd_chip("⌘↵", cx))
+                    .children(
+                        crate::app::actions::live_shortcut_label("run.primary", cx)
+                            .map(|k| kbd_chip(SharedString::from(k), cx)),
+                    )
                     .into_any_element(),
             ),
             cx,

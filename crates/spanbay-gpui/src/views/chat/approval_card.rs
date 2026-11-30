@@ -7,9 +7,8 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Focusable as _, HighlightStyle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, SharedString, Styled as _, StyledText, Window,
-    div, px,
+    AnyElement, App, Context, Div, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, StyledText, Window, div, px,
 };
 use spanbay_desktop::core::agent::approvals::ApprovalAnswer;
 use spanbay_desktop::core::agent::model::{
@@ -97,7 +96,7 @@ impl ChatView {
 
     /// Esc on the focused card: closes an open reason field first (innermost layer), otherwise
     /// denies without a reason; focus returns to the composer.
-    fn escape_card(
+    pub(super) fn escape_card(
         &mut self,
         run_id: String,
         call_id: String,
@@ -265,40 +264,7 @@ pub fn render_approval_gate(
         );
     let mut card = v_col().w_full();
     if first {
-        let (run_key, call_key) = (appr.run_id.clone(), appr.call_id.clone());
-        card = card
-            .track_focus(&view.approval_focus)
-            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
-                if this.active_modal.is_some() {
-                    if ev.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.dismiss_modal_if_open(cx);
-                    }
-                    return;
-                }
-                let in_deny_input = this
-                    .deny_reason_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window);
-                if ev.keystroke.key == "tab" && !in_deny_input {
-                    cx.stop_propagation();
-                    this.start_deny(call_key.clone(), window, cx);
-                } else if ev.keystroke.key == "enter" && !in_deny_input {
-                    cx.stop_propagation();
-                    this.answer_approval_ext(
-                        run_key.clone(),
-                        call_key.clone(),
-                        ApprovalDecision::Allow,
-                        ApprovalScope::Once,
-                        false,
-                        cx,
-                    );
-                } else if ev.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.escape_card(run_key.clone(), call_key.clone(), window, cx);
-                }
-            }));
+        card = ChatView::attach_approval_card_shortcuts(card, appr, &view.approval_focus, cx);
     }
     let risk_tone = match risk {
         RiskLevel::High => Tone::Danger,
@@ -345,13 +311,19 @@ pub fn render_approval_gate(
         );
     }
     let esc_hint = first.then(|| {
+        let (enter, scope, tab, esc) = (
+            crate::app::actions::format_live_key("enter", cx),
+            crate::app::actions::format_live_key("shift-enter", cx),
+            crate::app::actions::format_live_key("tab", cx),
+            crate::app::actions::format_live_key("escape", cx),
+        );
         div()
             .text_size(px(11.0))
             .text_color(to_hsla(p.faint))
             .child(if denying {
-                ch.approval_esc_hint_open()
+                ch.approval_esc_hint_open(&enter, &esc)
             } else {
-                ch.approval_esc_hint()
+                ch.approval_esc_hint(&enter, &scope, &tab, &esc)
             })
     });
 

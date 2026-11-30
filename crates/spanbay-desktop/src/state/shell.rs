@@ -1,6 +1,8 @@
 //! Shell navigation, settings taxonomy (all 20 pages), shell-level utility overlays
 //! (Import/Export modal & Diagnostics slide-over), toast notifications, and shell-level ViewModel.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use spanbay_core::{
     agent::attention::AgentAttention,
@@ -13,6 +15,7 @@ use spanbay_core::{
 
 use crate::i18n::tr;
 use crate::persistence::UiLocalState;
+use crate::shortcuts::{ShortcutOs, contexts, shortcut_label};
 use crate::theme::{AccentChoice, PaletteId, SyntaxThemeId, ThemePreferences};
 
 /// Sidebar navigation group.
@@ -104,6 +107,8 @@ impl NavModule {
         }
     }
 
+    /// Sidebar 1..=9 digit binding matching visual sidebar order (`Usage` #10 is unassigned by
+    /// default so `⌘0` stays Zoom Reset and Linux avoids `Ctrl+Shift+U` IBus conflicts).
     #[must_use]
     pub const fn shortcut_digit(self) -> Option<u8> {
         match self {
@@ -113,29 +118,64 @@ impl NavModule {
             Self::History => Some(4),
             Self::Environments => Some(5),
             Self::Chat => Some(6),
-            Self::Runs => None,
-            Self::Providers => Some(7),
-            Self::Gateway => Some(8),
-            Self::Usage => Some(9),
-            Self::Settings => None,
+            Self::Runs => Some(7),
+            Self::Providers => Some(8),
+            Self::Gateway => Some(9),
+            Self::Usage | Self::Settings => None,
         }
     }
 
+    /// Canonical shortcut spec ID for navigating to this module.
     #[must_use]
-    pub const fn shortcut_label(self) -> &'static str {
+    pub const fn shortcut_id(self) -> &'static str {
         match self {
-            Self::Requests => "⌘1",
-            Self::Mock => "⌘2",
-            Self::Flows => "⌘3",
-            Self::History => "⌘4",
-            Self::Environments => "⌘5",
-            Self::Chat => "⌘6",
-            Self::Runs => "⌘⇧A",
-            Self::Providers => "⌘7",
-            Self::Gateway => "⌘8",
-            Self::Usage => "⌘9",
-            Self::Settings => "⌘,",
+            Self::Requests => "nav.1",
+            Self::Mock => "nav.2",
+            Self::Flows => "nav.3",
+            Self::History => "nav.4",
+            Self::Environments => "nav.5",
+            Self::Chat => "nav.6",
+            Self::Runs => "nav.7",
+            Self::Providers => "nav.8",
+            Self::Gateway => "nav.9",
+            Self::Usage => "nav.usage",
+            Self::Settings => "app.settings",
         }
+    }
+
+    /// Canonical GPUI `key_context` name mounted on this module's root view.
+    #[must_use]
+    pub const fn key_context(self) -> &'static str {
+        match self {
+            Self::Requests => contexts::REQUESTS,
+            Self::Mock => contexts::MOCK,
+            Self::Flows => contexts::FLOWS,
+            Self::History => contexts::HISTORY,
+            Self::Environments => contexts::ENVIRONMENTS,
+            Self::Chat => contexts::CHAT,
+            Self::Runs => contexts::RUNS,
+            Self::Providers => contexts::PROVIDERS,
+            Self::Gateway => contexts::GATEWAY,
+            Self::Usage => contexts::USAGE,
+            Self::Settings => contexts::SETTINGS,
+        }
+    }
+
+    /// Registry-derived shortcut label honoring live user overrides and target platform.
+    #[must_use]
+    pub fn shortcut_label_for(
+        self,
+        overrides: &BTreeMap<String, String>,
+        os: ShortcutOs,
+    ) -> Option<String> {
+        shortcut_label(self.shortcut_id(), overrides, os)
+    }
+
+    /// Registry-derived default shortcut label for the current host platform.
+    #[must_use]
+    pub fn shortcut_label(self) -> Option<String> {
+        let empty = BTreeMap::new();
+        self.shortcut_label_for(&empty, ShortcutOs::current())
     }
 
     #[must_use]
@@ -147,9 +187,9 @@ impl NavModule {
             4 => Some(Self::History),
             5 => Some(Self::Environments),
             6 => Some(Self::Chat),
-            7 => Some(Self::Providers),
-            8 => Some(Self::Gateway),
-            9 => Some(Self::Usage),
+            7 => Some(Self::Runs),
+            8 => Some(Self::Providers),
+            9 => Some(Self::Gateway),
             _ => None,
         }
     }
@@ -378,8 +418,11 @@ pub struct ShellState {
     pub gateway_port: Option<u16>,
     pub startup_notices: Vec<String>,
     pub palette_open: bool,
+    pub shortcuts_overlay_open: bool,
     pub active_utility: Option<UtilityDialog>,
     pub toasts: Vec<ToastMessage>,
+    nav_back: Vec<NavModule>,
+    nav_forward: Vec<NavModule>,
     next_toast_id: u64,
 }
 
@@ -421,23 +464,79 @@ impl ShellState {
             gateway_port: None,
             startup_notices: Vec::new(),
             palette_open: false,
+            shortcuts_overlay_open: false,
             active_utility: None,
             toasts: Vec::new(),
+            nav_back: Vec::new(),
+            nav_forward: Vec::new(),
             next_toast_id: 1,
         }
     }
 
     pub fn navigate(&mut self, module: NavModule) {
+        if module == self.active_module {
+            return;
+        }
         if module == NavModule::Settings && self.active_module != NavModule::Settings {
             self.previous_non_settings_module = self.active_module;
         }
+        self.nav_back.push(self.active_module);
+        if self.nav_back.len() > 32 {
+            self.nav_back.remove(0);
+        }
+        self.nav_forward.clear();
         self.active_module = module;
     }
 
     pub fn leave_settings(&mut self) {
-        self.active_module = self.previous_non_settings_module;
+        if self.active_module == NavModule::Settings {
+            self.active_module = self.previous_non_settings_module;
+        }
     }
 
+    /// Toggles Settings (`⌘,` / `Ctrl+,`): enters Settings, or returns to the previous module
+    /// when already viewing Settings.
+    pub fn toggle_settings(&mut self) -> NavModule {
+        if self.active_module == NavModule::Settings {
+            self.leave_settings();
+        } else {
+            self.navigate(NavModule::Settings);
+        }
+        self.active_module
+    }
+
+    /// Steps backward in module navigation history (`⌘[` on macOS / `Alt+Left` on Linux).
+    pub fn navigate_back(&mut self) -> Option<NavModule> {
+        if self.active_module == NavModule::Settings {
+            self.leave_settings();
+            return Some(self.active_module);
+        }
+        let prev = self.nav_back.pop()?;
+        self.nav_forward.push(self.active_module);
+        self.active_module = prev;
+        Some(prev)
+    }
+
+    /// Steps forward in module navigation history (`⌘]` on macOS / `Alt+Right` on Linux).
+    pub fn navigate_forward(&mut self) -> Option<NavModule> {
+        let next = self.nav_forward.pop()?;
+        self.nav_back.push(self.active_module);
+        if next == NavModule::Settings && self.active_module != NavModule::Settings {
+            self.previous_non_settings_module = self.active_module;
+        }
+        self.active_module = next;
+        Some(next)
+    }
+
+    #[must_use]
+    pub fn can_go_back(&self) -> bool {
+        self.active_module == NavModule::Settings || !self.nav_back.is_empty()
+    }
+
+    #[must_use]
+    pub fn can_go_forward(&self) -> bool {
+        !self.nav_forward.is_empty()
+    }
     pub fn toggle_sidebar(&mut self) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
     }
@@ -498,13 +597,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_navigation_remembers_previous_module() {
+    fn settings_navigation_and_toggle_remember_previous_module() {
         let mut shell = ShellState::new(&UiLocalState::default(), Settings::default(), vec![]);
         shell.navigate(NavModule::Flows);
-        shell.navigate(NavModule::Settings);
+        assert_eq!(shell.toggle_settings(), NavModule::Settings);
         assert_eq!(shell.active_module, NavModule::Settings);
-        shell.leave_settings();
+        assert_eq!(shell.toggle_settings(), NavModule::Flows);
         assert_eq!(shell.active_module, NavModule::Flows);
+    }
+
+    #[test]
+    fn module_digits_match_sidebar_order_and_leave_usage_unassigned() {
+        let sidebar: Vec<NavModule> = NavModule::WORKSPACE_MODULES
+            .into_iter()
+            .chain(NavModule::AI_MODULES)
+            .collect();
+        for (idx, module) in sidebar.iter().take(9).enumerate() {
+            let digit = (idx + 1) as u8;
+            assert_eq!(module.shortcut_digit(), Some(digit));
+            assert_eq!(NavModule::from_digit(digit), Some(*module));
+        }
+        assert_eq!(NavModule::Runs.shortcut_digit(), Some(7));
+        assert_eq!(NavModule::Providers.shortcut_digit(), Some(8));
+        assert_eq!(NavModule::Gateway.shortcut_digit(), Some(9));
+        assert_eq!(NavModule::Usage.shortcut_digit(), None);
+        assert_eq!(
+            NavModule::Usage.shortcut_label_for(&BTreeMap::new(), ShortcutOs::Mac),
+            None
+        );
+    }
+
+    #[test]
+    fn back_and_forward_navigation_history_tracks_module_transitions() {
+        let mut shell = ShellState::new(&UiLocalState::default(), Settings::default(), vec![]);
+        assert!(!shell.can_go_back());
+        shell.navigate(NavModule::Chat);
+        shell.navigate(NavModule::Runs);
+        assert!(shell.can_go_back());
+        assert_eq!(shell.navigate_back(), Some(NavModule::Chat));
+        assert_eq!(shell.navigate_back(), Some(NavModule::Requests));
+        assert_eq!(shell.navigate_back(), None);
+        assert!(shell.can_go_forward());
+        assert_eq!(shell.navigate_forward(), Some(NavModule::Chat));
+        // Navigating to a new destination clears forward history.
+        shell.navigate(NavModule::Providers);
+        assert!(!shell.can_go_forward());
     }
 
     #[test]

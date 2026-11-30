@@ -283,6 +283,36 @@ impl ProvidersView {
     pub fn pricing_of(&self, provider_id: &str) -> Option<&ProviderPricingView> {
         self.provider_pricing.get(provider_id)
     }
+
+    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.open_sniff_sheet(None, None, None, window, cx);
+        true
+    }
+
+    pub fn handle_save_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.provider_tab == ProviderTab::Config
+            && let Some(form) = self.config_form.clone()
+        {
+            form.update(cx, |f, cx| f.save(false, cx));
+            return true;
+        }
+        if let Some(kid) = self.editing_key_id.clone()
+            && let Some(key) = self.keys.iter().find(|k| k.id == kid).cloned()
+        {
+            self.save_edited_key(key, window, cx);
+            return true;
+        }
+        false
+    }
+
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.search_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
 }
 
 impl Render for ProvidersView {

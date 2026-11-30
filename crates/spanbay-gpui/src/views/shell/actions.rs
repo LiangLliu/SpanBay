@@ -20,42 +20,6 @@ use crate::ui::{
 use crate::views::runs::WorkflowTab;
 
 impl ModuleHost {
-    /// Dispatches workspace-level Requests shortcuts to the mounted Requests view.
-    pub fn requests_save<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) {
-        if let Some(v) = &self.requests {
-            v.update(cx, |r, cx| r.handle_save_shortcut(window, cx));
-        }
-    }
-
-    pub fn requests_send<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) {
-        if let Some(v) = &self.requests {
-            v.update(cx, |r, cx| r.handle_send_shortcut(window, cx));
-        }
-    }
-
-    pub fn requests_toggle_console<V: 'static>(&mut self, cx: &mut Context<V>) {
-        if let Some(v) = &self.requests {
-            v.update(cx, |r, cx| r.handle_toggle_console(cx));
-        }
-    }
-
-    pub fn requests_new_tab<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) {
-        if let Some(v) = &self.requests {
-            v.update(cx, |r, cx| r.handle_new_tab_shortcut(window, cx));
-        }
-    }
-
-    pub fn requests_close_tab<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) {
-        if let Some(v) = &self.requests {
-            v.update(cx, |r, cx| r.handle_close_tab_shortcut(window, cx));
-        }
-    }
-    pub fn environments_save<V: 'static>(&mut self, cx: &mut Context<V>) {
-        if let Some(v) = &self.environments {
-            v.update(cx, |e, cx| e.save_active_draft(cx));
-        }
-    }
-
     pub fn refresh_after_context_change<V: 'static>(
         &mut self,
         envs_changed: bool,
@@ -322,8 +286,16 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Handles global `CloseOverlay` (`Esc`). During an active IME composition in the chat
-    /// composer, propagates without closing overlays so `Escape` reaches the textarea/IME.
+    /// Handles `CloseOverlay` (`Esc`) in strict top-to-bottom peel order (§4):
+    /// IME is already consumed by `ime_escape_guarded`; here we peel:
+    /// 1. `⌘/` shortcuts overlay,
+    /// 2. Command Palette (always BEFORE underlying module modals),
+    /// 3. Quit confirmation modal,
+    /// 4. Workflow Monitor modal,
+    /// 5. Active slide-over Sheet,
+    /// 6. Shell utility / new-workspace modal,
+    /// 7. Active module modal,
+    /// 8. Leave Settings back to the previous module.
     pub fn handle_close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .modules
@@ -332,6 +304,18 @@ impl AppShell {
             .is_some_and(|c| c.update(cx, |v, cx| v.is_composer_composing(window, cx)))
         {
             cx.propagate();
+            return;
+        }
+        if self.state.shortcuts_overlay_open {
+            self.state.shortcuts_overlay_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        if self.state.palette_open {
+            self.state.palette_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
             return;
         }
         if self.dismiss_quit_confirm(cx) {
@@ -348,29 +332,24 @@ impl AppShell {
             window.close_sheet(cx);
             return;
         }
+        if self.new_workspace_input.is_some() {
+            self.cancel_create_workspace(cx);
+            return;
+        }
+        if self.state.active_utility.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self
             .modules
             .dismiss_active_modal(self.state.active_module, cx)
         {
             return;
         }
-        self.close_overlays(cx);
-    }
-
-    /// `⌘⇧A` shortcut: toggles the active chat's 90% Workflow Monitor modal when inside `Chat`,
-    /// or jumps straight to the standalone global `Run Monitor` module from anywhere else.
-    pub fn handle_toggle_run_monitor(&mut self, cx: &mut Context<Self>) {
-        if self.workflow_modal.read(cx).is_open() {
-            self.workflow_modal.update(cx, |m, cx| m.close(cx));
-            cx.notify();
+        if self.state.active_module == NavModule::Settings {
+            self.leave_settings(cx);
             return;
         }
-        if self.state.active_module == NavModule::Chat
-            && let Some((sid, rid)) = self.modules.active_chat_workflow_target(cx)
-        {
-            self.open_workflow_modal(sid, rid, None, cx);
-            return;
-        }
-        self.navigate(NavModule::Runs, cx);
+        cx.propagate();
     }
 }

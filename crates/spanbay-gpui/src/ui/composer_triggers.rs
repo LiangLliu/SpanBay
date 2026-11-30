@@ -21,7 +21,7 @@ use gpui_kit::{
 
 use super::icons::{UiIcon, icon_sized, icon_xs};
 use super::menus::method_color;
-use super::primitives::{h_row, v_col};
+use super::primitives::{h_row, ime_escape_guarded, v_col};
 use super::theme::{mono_font_family, palette, to_hsla};
 use super::widgets::{StatusShape, status_indicator};
 
@@ -105,12 +105,15 @@ pub fn borderless_multiline_with_tokens<R: IntoElement>(
     state: &Entity<TextareaState>,
     render_token: impl Fn(&InlineTokenContext, &mut Window, &mut App) -> R + 'static,
     on_hover: impl Fn(&InlineTokenHoverEvent, &mut Window, &mut App) + 'static,
-) -> Textarea {
-    Textarea::new(state)
-        .appearance(false)
-        .bordered(false)
-        .token(render_token)
-        .on_token_hover(on_hover)
+) -> Div {
+    ime_escape_guarded(
+        state,
+        Textarea::new(state)
+            .appearance(false)
+            .bordered(false)
+            .token(render_token)
+            .on_token_hover(on_hover),
+    )
 }
 
 /// Attaches a prepaint bounds observer onto `element` without leaking `ElementExt` into views.

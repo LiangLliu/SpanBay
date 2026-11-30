@@ -23,6 +23,7 @@ pub mod i18n;
 pub mod persistence;
 pub mod runtime;
 pub mod services;
+pub mod shortcuts;
 pub mod state;
 pub mod streams;
 pub mod theme;

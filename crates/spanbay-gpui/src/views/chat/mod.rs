@@ -23,6 +23,7 @@ pub mod review_panel;
 pub mod run_actions;
 pub mod run_topology_subagent;
 pub mod session_sync;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod sidebar_board;
 pub mod stream_sync;
@@ -46,9 +47,9 @@ use crate::ui::{
     textarea_is_composing, to_hsla, v_col,
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, FollowMode,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState,
-    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, FollowMode, IntoElement,
+    ListAlignment, ListState, ParentElement as _, Render, Styled as _, Subscription, Task, Window,
+    div, px,
 };
 use spanbay_desktop::core::agent::dto::AgentBoard;
 use spanbay_desktop::core::agent::model::{
@@ -206,7 +207,7 @@ impl ChatView {
         let modal_textarea = cx.new(|cx| TextareaState::new(window, cx).rows(5));
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(ch.ph_composer())
+                .placeholder(Self::composer_placeholder(cx))
                 .rows(3)
                 .submit_on_enter(true)
         });
@@ -217,18 +218,11 @@ impl ChatView {
         });
 
         let enter_sub = cx.subscribe_in(&composer, window, |this, _, ev, window, cx| match ev {
+            // `⌘↵` / `Ctrl+Enter` propagates to `SteerOrSend` on `ChatComposer` so it never fires twice.
             InputEvent::PressEnter {
-                secondary: true, ..
+                secondary: false,
+                shift: false,
             } if !textarea_is_composing(&this.composer, window, cx) => {
-                if this.is_run_active() {
-                    this.steer_active_run(window, cx);
-                } else {
-                    this.send_message(window, cx);
-                }
-            }
-            InputEvent::PressEnter { shift: false, .. }
-                if !textarea_is_composing(&this.composer, window, cx) =>
-            {
                 this.send_message(window, cx);
             }
             InputEvent::Change => this.sync_composer_trigger(true, window, cx),
@@ -292,6 +286,25 @@ impl ChatView {
         let rv_comment_sub = cx.subscribe(&review_comment_input, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.submit_review_comment(cx);
+            }
+        });
+        let modal_input_sub = cx.subscribe(&modal_input, |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. })
+                && let Some(ChatModal::RenameSession { session_id }) = this.active_modal.clone()
+            {
+                let val = this.modal_input.read(cx).value().trim().to_owned();
+                this.active_modal = None;
+                if !val.is_empty() {
+                    this.patch_session_by_id(
+                        session_id,
+                        spanbay_desktop::core::agent::model::AgentSessionPatch {
+                            title: Some(val),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                }
+                cx.notify();
             }
         });
         let initial_rv_w = rt
@@ -418,6 +431,7 @@ impl ChatView {
                 question_other_sub,
                 deny_sub,
                 rv_comment_sub,
+                modal_input_sub,
             ],
             _tasks: Vec::new(),
         };
@@ -506,6 +520,12 @@ impl Render for ChatView {
                         .first()
                         .map(|a| (a.call_id.clone(), self.approval_focus.clone()))
                 })
+                .or_else(|| {
+                    self.thread
+                        .cost_pause
+                        .as_ref()
+                        .map(|p| (format!("cost:{}", p.run_id), self.gate_focus.clone()))
+                })
         };
         match first_gate {
             Some((id, handle)) if self.last_focused_gate_id.as_deref() != Some(id.as_str()) => {
@@ -565,21 +585,7 @@ impl Render for ChatView {
             );
         }
 
-        let mut root = div()
-            .relative()
-            .size_full()
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                let ks = &ev.keystroke;
-                if ks.modifiers.control && !ks.modifiers.shift && ks.key.eq_ignore_ascii_case("o") {
-                    this.cycle_density(cx);
-                } else if (ks.modifiers.platform || ks.modifiers.control)
-                    && ks.modifiers.shift
-                    && ks.key.eq_ignore_ascii_case("d")
-                {
-                    this.toggle_review(cx);
-                }
-            }))
-            .child(split);
+        let mut root = Self::attach_chat_shortcuts(div().relative().size_full(), cx).child(split);
         if let Some(modal) = self.active_modal.clone() {
             root = root.child(modals::render_active_modal(self, modal, window, cx));
         }

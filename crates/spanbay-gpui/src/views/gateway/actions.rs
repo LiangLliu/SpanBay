@@ -516,4 +516,66 @@ impl GatewayView {
         );
         self._tasks.push(task);
     }
+
+    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.open_create_token(window, cx);
+        true
+    }
+
+    pub fn handle_save_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.rule_editor.is_some() {
+            self.save_rule_editor(cx);
+            return true;
+        }
+        if let Some(cid) = self.editing_client_policy.clone() {
+            self.save_client_limits(cid, cx);
+            return true;
+        }
+        if self.gateway_tab == super::GatewayTab::Access {
+            let raw_port = self.gw_port_input.read(cx).value().trim().to_owned();
+            match raw_port.parse::<u16>() {
+                Ok(port) if port >= 1024 => {
+                    let raw_hosts = self.gw_extra_hosts_input.read(cx).value().to_string();
+                    let hosts: Vec<String> = raw_hosts
+                        .split([',', '\n', ' '])
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    self.patch_gateway_setting(
+                        serde_json::json!({
+                            "port": port,
+                            "extra_allowed_hosts": hosts,
+                        }),
+                        true,
+                        cx,
+                    );
+                }
+                _ => {
+                    self.status_msg = Some((
+                        Tone::Danger,
+                        crate::ui::tr(cx)
+                            .providers()
+                            .prov_gateway_access_enter_a_port_between_1024()
+                            .into(),
+                    ));
+                    cx.notify();
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.gateway_tab != super::GatewayTab::Traffic {
+            self.set_tab(super::GatewayTab::Traffic, cx);
+        }
+        self.traffic_search_input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        cx.notify();
+        true
+    }
 }

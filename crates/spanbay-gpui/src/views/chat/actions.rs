@@ -237,7 +237,7 @@ impl ChatView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn dispatch_run(
+    pub(super) fn dispatch_run(
         &mut self,
         sid: String,
         text: String,

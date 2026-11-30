@@ -56,12 +56,19 @@ pub fn render_perm_popover(
 
     popover("chat-perm-popover")
         .anchor(Anchor::BottomLeft)
-        .trigger(pill_btn(
-            "chat-perm-trigger",
-            label,
-            Some(glyph),
-            plan_on || mode == ToolApproval::AutoAll,
-        ))
+        .trigger(
+            pill_btn(
+                "chat-perm-trigger",
+                label,
+                Some(glyph),
+                plan_on || mode == ToolApproval::AutoAll,
+            )
+            .tooltip(crate::app::actions::label_with_shortcut(
+                label,
+                "chat.cycle_mode",
+                cx,
+            )),
+        )
         .content(move |_st, _window, pop_cx| {
             let pop_p = palette(pop_cx);
             let mut box_el = v_col().w(px(284.0)).gap(px(4.0)).child(

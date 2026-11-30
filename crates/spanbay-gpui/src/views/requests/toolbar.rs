@@ -50,11 +50,15 @@ pub fn render_doc_tabbar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
         };
 
         let close_btn = btn_icon(SharedString::from(format!("tab-x-{tid_x}")), UiIcon::Close)
+            .tooltip(crate::app::actions::label_with_shortcut(
+                crate::ui::tr(cx).common().close(),
+                "req.close_tab",
+                cx,
+            ))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.request_close_tab(&tid_x, window, cx);
             }))
             .into_any_element();
-
         tabs_row = tabs_row.child(doc_tab(
             SharedString::from(format!("doc-tab-{tid}")),
             active,
@@ -73,7 +77,11 @@ pub fn render_doc_tabbar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
     tabs_row = tabs_row.child(
         div().pb(px(3.0)).flex_shrink_0().child(
             btn_icon("doc-tab-plus", UiIcon::Plus)
-                .tooltip(crate::ui::tr(cx).requests().toolbar_new_tab_t())
+                .tooltip(crate::app::actions::label_with_shortcut(
+                    crate::ui::tr(cx).requests().toolbar_new_tab_t(),
+                    "req.new_tab",
+                    cx,
+                ))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_new_request_tab(NewItemKind::HttpGet, None, None, window, cx);
                 })),
@@ -303,6 +311,11 @@ pub fn render_identity_strip(view: &RequestsView, cx: &mut Context<RequestsView>
                 .child(
                     btn_ghost("req-code-btn", crate::ui::tr(cx).requests().code_title())
                         .icon(icon_xs(UiIcon::FileCode))
+                        .tooltip(crate::app::actions::label_with_shortcut(
+                            crate::ui::tr(cx).requests().code_title(),
+                            "req.copy_curl",
+                            cx,
+                        ))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_code_snippets_modal(window, cx);
                         })),
@@ -316,6 +329,11 @@ pub fn render_identity_strip(view: &RequestsView, cx: &mut Context<RequestsView>
                             crate::ui::tr(cx).requests().toolbar_save_to()
                         },
                     )
+                    .tooltip(crate::app::actions::label_with_shortcut(
+                        crate::ui::tr(cx).common().save(),
+                        "edit.save",
+                        cx,
+                    ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if is_saved {
                             this.save_active_tab(false, window, cx);

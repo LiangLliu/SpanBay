@@ -167,6 +167,15 @@ impl MockView {
                 }
             }),
         );
+        for create_inp in [&new_srv_name_input, &new_srv_port_input] {
+            subs.push(cx.subscribe(create_inp, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. })
+                    && matches!(this.active_modal, Some(MockModal::CreateServer))
+                {
+                    this.create_server_from_modal(cx);
+                }
+            }));
+        }
 
         let mut view = Self {
             workspace_id: workspace_id.clone(),

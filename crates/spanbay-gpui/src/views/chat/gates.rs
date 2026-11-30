@@ -3,13 +3,14 @@
 
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::agent::model::{HumanGateBody, HumanGateDto};
 use spanbay_desktop::core::app::agent_plan_approve_impl;
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::GraphNodeStatus;
 
+use crate::app::actions::{SkipGate, SubmitGate, ToggleGateOption, contexts, format_live_key};
 use crate::bridge::spawn_async_into;
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, WaitKind, badge, btn_ghost, btn_primary,
@@ -179,16 +180,6 @@ impl ChatView {
             self.question_other_inputs.insert(cid, input);
         }
     }
-
-    pub(super) fn reset_composer_placeholder(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ph = crate::ui::tr(cx).chat().ph_composer();
-        self.composer
-            .update(cx, |c, cx| c.set_placeholder(ph, window, cx));
-    }
 }
 
 pub fn render_human_gate(
@@ -248,17 +239,42 @@ pub fn render_human_gate(
             let c_skip = gate.call_id.clone();
             let mut card = v_col().w_full();
             if first {
-                let r_key = run_id.to_owned();
-                let c_key = gate.call_id.clone();
+                let c_opt = gate.call_id.clone();
+                let (r_sub_act, c_sub_act) = (run_id.to_owned(), gate.call_id.clone());
+                let (r_skip_act, c_skip_act) = (run_id.to_owned(), gate.call_id.clone());
                 let opt_len = options.len();
                 let is_multi = *multi;
-                card = card.track_focus(&view.gate_focus).on_key_down(cx.listener(
-                    move |this, ev: &KeyDownEvent, window, cx| {
+                card = card
+                    .key_context(contexts::CHAT_GATE_CARD)
+                    .track_focus(&view.gate_focus)
+                    .on_action(cx.listener(move |this, action: &ToggleGateOption, _, cx| {
                         if this.active_modal.is_some() {
-                            if ev.keystroke.key == "escape" {
-                                cx.stop_propagation();
-                                this.dismiss_modal_if_open(cx);
-                            }
+                            cx.propagate();
+                            return;
+                        }
+                        let idx = action.0;
+                        if usize::from(idx) >= 1 && usize::from(idx) <= opt_len {
+                            this.toggle_question_choice(&c_opt, idx, is_multi, cx);
+                        } else {
+                            cx.propagate();
+                        }
+                    }))
+                    .on_action(cx.listener(move |this, _: &SubmitGate, window, cx| {
+                        if this.active_modal.is_some() {
+                            cx.propagate();
+                            return;
+                        }
+                        this.answer_question(
+                            r_sub_act.clone(),
+                            c_sub_act.clone(),
+                            false,
+                            window,
+                            cx,
+                        );
+                    }))
+                    .on_action(cx.listener(move |this, _: &SkipGate, window, cx| {
+                        if this.active_modal.is_some() {
+                            this.dismiss_modal_if_open(cx);
                             return;
                         }
                         let in_other = this
@@ -266,39 +282,19 @@ pub fn render_human_gate(
                             .read(cx)
                             .focus_handle(cx)
                             .is_focused(window);
-                        if !in_other
-                            && !ev.keystroke.modifiers.platform
-                            && !ev.keystroke.modifiers.control
-                            && !ev.keystroke.modifiers.alt
-                            && let [b @ b'1'..=b'9'] = ev.keystroke.key.as_bytes()
-                        {
-                            let idx = b - b'0';
-                            if usize::from(idx) <= opt_len {
-                                cx.stop_propagation();
-                                this.toggle_question_choice(&c_key, idx, is_multi, cx);
-                                return;
-                            }
+                        if in_other {
+                            window.focus(&this.gate_focus, cx);
+                            cx.notify();
+                        } else {
+                            this.answer_question(
+                                r_skip_act.clone(),
+                                c_skip_act.clone(),
+                                true,
+                                window,
+                                cx,
+                            );
                         }
-                        if !in_other && ev.keystroke.key == "enter" {
-                            cx.stop_propagation();
-                            this.answer_question(r_key.clone(), c_key.clone(), false, window, cx);
-                        } else if ev.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            if in_other {
-                                window.focus(&this.gate_focus, cx);
-                                cx.notify();
-                            } else {
-                                this.answer_question(
-                                    r_key.clone(),
-                                    c_key.clone(),
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                    },
-                ));
+                    }));
             }
             card.child(
                 v_col()
@@ -343,7 +339,10 @@ pub fn render_human_gate(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(to_hsla(p.faint))
-                                    .child(ch.gates_question_keys()),
+                                    .child(ch.gates_question_keys(
+                                        format_live_key("enter", cx),
+                                        format_live_key("escape", cx),
+                                    )),
                             )
                             .child(
                                 h_row()
@@ -426,21 +425,23 @@ pub fn render_human_gate(
 
             let mut card = v_col().w_full();
             if first {
-                card = card.track_focus(&view.gate_focus).on_key_down(cx.listener(
-                    |this, ev: &KeyDownEvent, window, cx| {
+                card = card
+                    .key_context(contexts::CHAT_GATE_CARD)
+                    .track_focus(&view.gate_focus)
+                    .on_action(cx.listener(|this, _: &SubmitGate, window, cx| {
                         if this.active_modal.is_some() {
-                            if ev.keystroke.key == "escape" {
-                                cx.stop_propagation();
-                                this.dismiss_modal_if_open(cx);
-                            }
+                            cx.propagate();
                             return;
                         }
-                        if ev.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            this.keep_planning(window, cx);
+                        this.approve_plan(Some(ToolApproval::AutoReadOnly), window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SkipGate, window, cx| {
+                        if this.active_modal.is_some() {
+                            this.dismiss_modal_if_open(cx);
+                            return;
                         }
-                    },
-                ));
+                        this.keep_planning(window, cx);
+                    }));
             }
             card.child(
                 v_col()
@@ -524,7 +525,7 @@ pub fn render_human_gate(
                         div()
                             .text_xs()
                             .text_color(to_hsla(p.accent_ink))
-                            .child(ch.gates_revise_waiting())
+                            .child(ch.gates_revise_waiting(format_live_key("enter", cx)))
                     }))
                     .child(
                         h_row()
@@ -535,7 +536,10 @@ pub fn render_human_gate(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(to_hsla(p.faint))
-                                    .child(ch.gates_plan_keys()),
+                                    .child(ch.gates_plan_keys(
+                                        format_live_key("enter", cx),
+                                        format_live_key("escape", cx),
+                                    )),
                             )
                             .child(
                                 h_row()

@@ -8,14 +8,13 @@ pub mod handoffs;
 pub mod module_host;
 pub mod palette;
 pub mod quit_guard;
+pub mod shortcuts;
+pub mod shortcuts_dispatch;
+pub mod shortcuts_overlay;
 pub mod sidebar;
 pub mod sidebar_popovers;
 pub mod theme_popover;
 pub mod titlebar;
-
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
@@ -35,12 +34,11 @@ use spanbay_desktop::persistence::UiLocalState;
 use spanbay_desktop::state::{NavModule, SettingsSection, ShellState, ToastKind};
 use spanbay_desktop::streams::{StreamReceiver, channel_sink};
 use spanbay_desktop::theme::{PaletteId, ThemePreferences};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use crate::app::actions::{
-    CloseOverlay, CloseTab, HideWindow, Nav1, Nav2, Nav3, Nav4, Nav5, Nav6, Nav7, Nav8, Nav9,
-    NewTab, OpenSettings, QuitApp, SaveActive, SendRequest, ToggleConsole, TogglePalette,
-    ToggleRunMonitor, ToggleSidebar, bind_app_shortcuts,
-};
+use crate::app::actions::bind_keys_and_menus;
 use crate::bridge::{runtime, subscribe_stream_into};
 use crate::platform::{GpuiHostWindow, HostCommand};
 use crate::ui::{
@@ -51,13 +49,14 @@ use crate::views::runs::WorkflowMonitorModal;
 use crate::views::utility::{DiagnosticsHandoff, DiagnosticsSheet, ImportExportModal};
 
 use chrome::{
-    render_palette_overlay, render_startup_banner, render_toast_stack, render_utility_overlay,
+    render_palette_overlay, render_shortcuts_overlay, render_startup_banner, render_toast_stack,
+    render_utility_overlay,
 };
 use module_host::ModuleHost;
 use palette::CommandPaletteView;
+use shortcuts_overlay::ShortcutsOverlayView;
 use sidebar::render_sidebar;
 use titlebar::render_title_bar;
-
 /// Top-level SpanBay window view managing navigation, overlays, and live core subscriptions.
 pub struct AppShell {
     pub state: ShellState,
@@ -66,6 +65,7 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     pub(crate) modules: ModuleHost,
     pub(crate) palette_view: Entity<CommandPaletteView>,
+    pub(crate) shortcuts_overlay: Entity<ShortcutsOverlayView>,
     pub(crate) import_export_view: Entity<ImportExportModal>,
     pub(crate) diagnostics_view: Entity<DiagnosticsSheet>,
     pub(crate) workflow_modal: Entity<WorkflowMonitorModal>,
@@ -113,10 +113,10 @@ impl AppShell {
                 .default_value(initial_custom_proxy)
         });
         let palette_view = cx.new(|cx| CommandPaletteView::new(window, cx));
+        let shortcuts_overlay = cx.new(|cx| ShortcutsOverlayView::new(window, cx));
         let import_export_view = cx.new(|cx| ImportExportModal::new(window, cx));
         let diagnostics_view = cx.new(|cx| DiagnosticsSheet::new(window, cx));
         let workflow_modal = cx.new(|cx| WorkflowMonitorModal::new(window, cx));
-
         let mut tasks = Vec::new();
 
         // 1. Background post-paint startup (bootstrap_ai + chat retention).
@@ -251,7 +251,11 @@ impl AppShell {
                 }
             }
             if this.state.settings.shortcuts.overrides != prev_shortcuts {
-                bind_app_shortcuts(&this.state.settings.shortcuts.overrides, cx);
+                let overrides = this.state.settings.shortcuts.overrides.clone();
+                bind_keys_and_menus(&overrides, cx);
+                this.shortcuts_overlay
+                    .update(cx, |v, cx| v.sync_overrides(overrides, cx));
+                cx.refresh_windows();
             }
             this.reapply_theme(cx);
             cx.notify();
@@ -284,6 +288,11 @@ impl AppShell {
                 cx.notify();
             }
         });
+        let sc_ov_sub = cx.observe(&shortcuts_overlay, |_, view, cx| {
+            if view.read(cx).has_pending_signal() {
+                cx.notify();
+            }
+        });
         let io_sub = cx.observe(&import_export_view, |_, view, cx| {
             if view.read(cx).has_pending_signal() {
                 cx.notify();
@@ -312,6 +321,7 @@ impl AppShell {
             focus_handle,
             modules,
             palette_view,
+            shortcuts_overlay,
             import_export_view,
             diagnostics_view,
             workflow_modal,
@@ -327,7 +337,9 @@ impl AppShell {
             window_handle: window.window_handle(),
             allow_close: Arc::new(AtomicBool::new(false)),
             quit_confirm: None,
-            _subscriptions: vec![act_sub, app_sub, pal_sub, io_sub, diag_sub, wf_sub],
+            _subscriptions: vec![
+                act_sub, app_sub, pal_sub, sc_ov_sub, io_sub, diag_sub, wf_sub,
+            ],
             _tasks: tasks,
         };
         shell.refresh_running_work(cx);
@@ -380,6 +392,7 @@ impl AppShell {
 
     pub fn close_overlays(&mut self, cx: &mut Context<Self>) {
         self.state.palette_open = false;
+        self.state.shortcuts_overlay_open = false;
         self.state.active_utility = None;
         self.new_workspace_input = None;
         self.new_workspace_sub = None;
@@ -435,6 +448,20 @@ impl Render for AppShell {
         }
         if self.palette_view.read(cx).take_dismissed_flag() {
             self.state.palette_open = false;
+            self.focus_handle.focus(window, cx);
+        }
+        if self.shortcuts_overlay.read(cx).take_dismissed() {
+            self.state.shortcuts_overlay_open = false;
+            self.focus_handle.focus(window, cx);
+        }
+        if self
+            .shortcuts_overlay
+            .read(cx)
+            .take_open_settings_shortcuts()
+        {
+            self.state.shortcuts_overlay_open = false;
+            self.focus_handle.focus(window, cx);
+            self.open_settings_section(SettingsSection::Shortcuts, cx);
         }
         if self.import_export_view.read(cx).take_dismissed_flag() {
             self.state.active_utility = None;
@@ -464,6 +491,7 @@ impl Render for AppShell {
                 .flex_1()
                 .min_h_0()
                 .w_full()
+                .key_context(self.state.active_module.key_context())
                 .rounded(px(10.0))
                 .overflow_hidden()
                 .bg(to_hsla(p.surface))
@@ -471,8 +499,7 @@ impl Render for AppShell {
                 .border_color(to_hsla(p.page_edge.composite_over(p.canvas)))
                 .child(main_view),
         );
-
-        let mut root = div()
+        let root = div()
             .id("spanbay-app-root")
             .relative()
             .size_full()
@@ -492,62 +519,9 @@ impl Render for AppShell {
                         cx,
                     );
                 }
-            }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
-                this.toggle_palette(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleRunMonitor, _, cx| {
-                this.handle_toggle_run_monitor(cx);
-            }))
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.navigate(NavModule::Settings, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
-                this.handle_close_overlay(window, cx);
-            }))
-            .on_action(cx.listener(
-                |this, _: &SaveActive, w, cx| match this.state.active_module {
-                    NavModule::Requests => this.modules.requests_save(w, cx),
-                    NavModule::Environments => this.modules.environments_save(cx),
-                    _ => {}
-                },
-            ))
-            .on_action(cx.listener(|this, _: &SendRequest, w, cx| {
-                if this.state.active_module == NavModule::Requests {
-                    this.modules.requests_send(w, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ToggleConsole, _, cx| {
-                if this.state.active_module == NavModule::Requests {
-                    this.modules.requests_toggle_console(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &NewTab, w, cx| {
-                if this.state.active_module == NavModule::Requests {
-                    this.modules.requests_new_tab(w, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &CloseTab, w, cx| {
-                if this.state.active_module == NavModule::Requests {
-                    this.modules.requests_close_tab(w, cx);
-                }
-            }))
-            .on_action(cx.listener(|_, _: &HideWindow, _, cx| cx.hide()))
-            .on_action(cx.listener(|this, _: &QuitApp, window, cx| {
-                this.request_quit_with_window(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Nav1, _, cx| this.navigate(NavModule::Requests, cx)))
-            .on_action(cx.listener(|this, _: &Nav2, _, cx| this.navigate(NavModule::Mock, cx)))
-            .on_action(cx.listener(|this, _: &Nav3, _, cx| this.navigate(NavModule::Flows, cx)))
-            .on_action(cx.listener(|this, _: &Nav4, _, cx| this.navigate(NavModule::History, cx)))
-            .on_action(
-                cx.listener(|this, _: &Nav5, _, cx| this.navigate(NavModule::Environments, cx)),
-            )
-            .on_action(cx.listener(|this, _: &Nav6, _, cx| this.navigate(NavModule::Chat, cx)))
-            .on_action(cx.listener(|this, _: &Nav7, _, cx| this.navigate(NavModule::Providers, cx)))
-            .on_action(cx.listener(|this, _: &Nav8, _, cx| this.navigate(NavModule::Gateway, cx)))
-            .on_action(cx.listener(|this, _: &Nav9, _, cx| this.navigate(NavModule::Usage, cx)))
+            }));
+        let mut root = self
+            .attach_shell_shortcuts(root, cx)
             .child(render_title_bar(self, cx))
             .child(
                 h_row()
@@ -560,6 +534,9 @@ impl Render for AppShell {
             );
 
         if let Some(overlay) = render_palette_overlay(self, cx) {
+            root = root.child(overlay);
+        }
+        if let Some(overlay) = render_shortcuts_overlay(self, cx) {
             root = root.child(overlay);
         }
         if let Some(overlay) = render_utility_overlay(self, window, cx) {

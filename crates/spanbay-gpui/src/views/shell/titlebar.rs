@@ -11,11 +11,11 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::proxy_url;
 
-use crate::ui::{UiIcon, app_title_bar, palette, titlebar_icon_btn, to_hsla, tr};
-
 use super::AppShell;
 use super::global_context::render_global_profile_popover;
 use super::theme_popover::render_theme_popover;
+use crate::app::actions::{current_shortcut_os, shortcut_label};
+use crate::ui::{UiIcon, app_title_bar, palette, titlebar_icon_btn, to_hsla, tr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GlobalProxyMode {
@@ -60,19 +60,25 @@ pub(crate) fn compact_proxy_host(raw: &str) -> String {
 pub fn render_title_bar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl IntoElement {
     let p = palette(cx);
     let sh = tr(cx).shell();
+    let os = current_shortcut_os(cx);
+    let overrides = &shell.state.settings.shortcuts.overrides;
     let collapsed = shell.state.sidebar_collapsed;
+    let sidebar_tip = match shortcut_label("app.sidebar", overrides, os) {
+        Some(key) if collapsed => sh.titlebar_expand_sidebar(&key),
+        Some(key) => sh.titlebar_collapse_sidebar(&key),
+        None => sh.palette_cmd_toggle_sidebar().to_owned(),
+    };
+    let diag_tip = match shortcut_label("app.diagnostics", overrides, os) {
+        Some(key) => format!("{} ({key})", sh.util_console()),
+        None => sh.util_console().to_owned(),
+    };
 
     let toggle_btn = titlebar_icon_btn("tb-sidebar-toggle", UiIcon::PanelLeft, None, cx)
-        .tooltip(if collapsed {
-            sh.titlebar_expand_sidebar()
-        } else {
-            sh.titlebar_collapse_sidebar()
-        })
+        .tooltip(sidebar_tip)
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.toggle_sidebar(cx);
         }));
-
     // Stop MouseDown and Click propagation on both interactive clusters so rapid multi-clicks on
     // any titlebar control never reach `TitleBar`'s double-click window zoom handler.
     let left_cluster = div()
@@ -104,7 +110,7 @@ pub fn render_title_bar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl In
         .child(render_global_profile_popover(shell, cx))
         .child(
             titlebar_icon_btn("tb-console", UiIcon::Terminal, None, cx)
-                .tooltip(sh.util_console())
+                .tooltip(diag_tip)
                 .on_click(cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
                     this.open_diagnostics(window, cx);

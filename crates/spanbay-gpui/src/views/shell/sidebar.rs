@@ -2,19 +2,18 @@
 //! native anchored workspace popover, `⌘K` quick jump, 2-pillar navigation (API Workspace +
 //! Shared AI) with live status badges, and Running Work / Gateway / Settings footer.
 
+use super::AppShell;
+use super::sidebar_popovers::{render_running_work_popover, render_workspace_popover};
+use crate::app::actions::{current_shortcut_os, shortcut_label};
+use crate::ui::{
+    StatusShape, Tone, UiIcon, badge, btn_icon, h_row, icon, icon_xs, kbd_chip, list_row, palette,
+    section_heading, status_indicator, text_tooltip, to_hsla, tr, v_col,
+};
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::state::NavModule;
-
-use crate::ui::{
-    StatusShape, Tone, UiIcon, badge, btn_icon, h_row, icon, icon_xs, kbd_chip, list_row, palette,
-    section_heading, status_indicator, to_hsla, tr, v_col,
-};
-
-use super::AppShell;
-use super::sidebar_popovers::{render_running_work_popover, render_workspace_popover};
 
 fn module_icon(module: NavModule) -> UiIcon {
     match module {
@@ -35,6 +34,9 @@ fn module_icon(module: NavModule) -> UiIcon {
 pub fn render_sidebar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl IntoElement {
     let p = palette(cx);
     let sh = tr(cx).shell();
+    let os = current_shortcut_os(cx);
+    let overrides = &shell.state.settings.shortcuts.overrides;
+    let palette_key = shortcut_label("app.palette", overrides, os);
     let collapsed = shell.state.sidebar_collapsed;
     let width = if collapsed {
         px(52.0)
@@ -78,15 +80,19 @@ pub fn render_sidebar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl Into
                             .child(icon_xs(UiIcon::Search))
                             .child(sh.sidebar_search_placeholder()),
                     )
-                    .child(kbd_chip("⌘K", cx)),
+                    .children(palette_key.map(|k| kbd_chip(SharedString::from(k), cx))),
             );
     } else {
+        let search_tip = match palette_key {
+            Some(key) => sh.sidebar_search_tooltip(&key),
+            None => sh.sidebar_search_placeholder().to_owned(),
+        };
         top = top
             .items_center()
             .child(render_workspace_popover(shell, true, active_ws_name, cx))
             .child(
                 btn_icon("sidebar-palette-rail", UiIcon::Search)
-                    .tooltip(sh.sidebar_search_tooltip())
+                    .tooltip(search_tip)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
             );
     }
@@ -230,6 +236,12 @@ fn render_nav_item(
 
     let id = SharedString::from(format!("nav-{}", module.id_slug()));
     if collapsed {
+        let os = current_shortcut_os(cx);
+        let rail_tip =
+            match module.shortcut_label_for(&shell.state.settings.shortcuts.overrides, os) {
+                Some(key) => format!("{label} ({key})"),
+                None => label.to_owned(),
+            };
         let hover_bg = to_hsla(p.hover.composite_over(p.canvas));
         let mut tile = div()
             .id(id)
@@ -240,6 +252,7 @@ fn render_nav_item(
             .items_center()
             .justify_center()
             .cursor_pointer()
+            .tooltip(text_tooltip(rail_tip))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.navigate(module, cx);
             }));

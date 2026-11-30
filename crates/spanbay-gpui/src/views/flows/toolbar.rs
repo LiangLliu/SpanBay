@@ -9,13 +9,14 @@ use gpui_kit::{
 use spanbay_desktop::core::model::items::{Flow, FlowLayoutDirectionPref, FlowStepKind};
 use spanbay_desktop::state::{FlowGraphLayout, FlowViewMode};
 
-use crate::ui::{
-    Anchor, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_ghost, btn_icon,
-    btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs, kv_line, list_row,
-    meta_pill, modal_dialog, palette, popover, select_pill, status_indicator, to_hsla, v_col,
-};
-
 use super::state::{FlowModal, FlowsView};
+use crate::app::actions::label_with_shortcut;
+use crate::ui::{
+    Anchor, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost,
+    btn_icon, btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs, kv_line,
+    list_row, meta_pill, modal_dialog, palette, popover, select_pill, status_indicator, to_hsla,
+    v_col,
+};
 
 /// Compact history run switcher (`[‹] [#N · PASS ▾] [›]`) matching Agent's WorkflowMonitorModal.
 pub fn render_history_switcher(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyElement {
@@ -437,4 +438,73 @@ pub fn render_variables_modal(
         cx,
         on_close,
     )
+}
+
+/// Right-side primary flow actions (Options, Save, Run/Stop, Duplicate, Delete) with live shortcut tooltips.
+pub fn render_flow_action_buttons(
+    view: &FlowsView,
+    fid_del: String,
+    fname_del: String,
+    cx: &mut Context<FlowsView>,
+) -> gpui_kit::Div {
+    let fl = crate::ui::Tr(view.lang).flows();
+    let save_lbl = crate::ui::Tr(view.lang).common().save();
+    let save_tip = label_with_shortcut(save_lbl, "edit.save", cx);
+    let save_btn = if view.dirty {
+        btn_primary("flow-save-btn", save_lbl).icon(icon_xs(UiIcon::Check))
+    } else {
+        btn_secondary(
+            "flow-save-btn",
+            crate::ui::Tr(view.lang).common().save_saved(),
+        )
+    };
+    h_row()
+        .gap(px(5.0))
+        .flex_shrink_0()
+        .child(
+            btn_secondary("flow-opt-btn", fl.flows_options())
+                .icon(icon_xs(UiIcon::Sliders))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_modal = Some(FlowModal::Options);
+                    cx.notify();
+                })),
+        )
+        .child(
+            save_btn
+                .tooltip(save_tip)
+                .on_click(cx.listener(|this, _, _, cx| this.save_flow(cx))),
+        )
+        .child(if view.running {
+            btn_danger("flow-run-btn", fl.flows_stop())
+                .icon(icon_xs(UiIcon::Stop))
+                .tooltip(label_with_shortcut(fl.flows_stop(), "run.stop", cx))
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_run(cx)))
+        } else {
+            btn_primary("flow-run-btn", fl.flows_run_flow())
+                .icon(icon_xs(UiIcon::Play))
+                .tooltip(label_with_shortcut(fl.flows_run_flow(), "run.primary", cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.run_flow(None, None, None, cx);
+                }))
+        })
+        .child(
+            btn_icon("flow-dup-btn", UiIcon::Copy)
+                .tooltip(label_with_shortcut(
+                    fl.head_duplicate(),
+                    "edit.duplicate",
+                    cx,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.duplicate_selected(cx))),
+        )
+        .child(
+            btn_icon("flow-del-btn", UiIcon::Trash)
+                .tooltip(fl.head_delete())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.active_modal = Some(FlowModal::DeleteFlow {
+                        id: fid_del.clone(),
+                        name: fname_del.clone(),
+                    });
+                    cx.notify();
+                })),
+        )
 }

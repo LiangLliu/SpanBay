@@ -166,6 +166,24 @@ impl EnvironmentsView {
                 }
             }),
         );
+        subs.push(
+            cx.subscribe(&new_env_name_input, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. })
+                    && matches!(this.active_modal, Some(EnvModal::CreateEnv))
+                {
+                    this.create_env_from_modal(cx);
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&new_profile_name_input, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. })
+                    && matches!(this.active_modal, Some(EnvModal::CreateProfile))
+                {
+                    this.create_profile_from_modal(cx);
+                }
+            }),
+        );
 
         let mut view = Self {
             workspace_id: workspace_id.clone(),

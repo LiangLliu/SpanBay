@@ -937,10 +937,12 @@
     el.composer.placeholder = isRunning ? t("composer.ph_run") : t("composer.ph");
     if (el.slashBtn) el.slashBtn.textContent = t("composer.slash_btn");
     if (isRunning) {
+      const steerKey = window.PD?.Shortcuts?.displayKey("chat.steer_or_send") || "⌘↵";
+      const stopKey = window.PD?.Shortcuts?.displayKey("run.stop") || "⌘.";
       el.sendSlot.innerHTML = `
         <button class="btn btn-sm" data-cs="queue-add" title="排入下一轮队列 (↵)">排队 ↵</button>
-        <button class="btn btn-sm" data-cs="steer-send" title="立即引导当前轮 (⌘↵)">引导 ⌘↵</button>
-        <button class="btn btn-sm btn-danger" data-cs="stop-run" title="停止当前运行">■ ${t("run.stop")}</button>`;
+        <button class="btn btn-sm" data-cs="steer-send" title="立即引导当前轮 (${steerKey})">引导 ${steerKey}</button>
+        <button class="btn btn-sm btn-danger" data-cs="stop-run" title="停止当前运行 (${stopKey})">■ ${t("run.stop")}</button>`;
     } else {
       el.sendSlot.innerHTML = `<button class="send-circle" data-action="send-chat" title="发送 (↵)">↑</button>`;
     }
@@ -1141,7 +1143,7 @@
     const vb = e.target.closest("[data-cs-variant]");
     if (vb) { render(current.id, vb.dataset.csVariant); return; }
     const lb = e.target.closest("[data-cs-lang]");
-    if (lb) { CS.lang = lb.dataset.csLang; render(current.id, variant); return; }
+    if (lb) { CS.lang = lb.dataset.csLang; render(current.id, variant); window.PD?.Shortcuts?.syncAllHints?.(); return; }
     const nav = e.target.closest("[data-cs-step]");
     if (nav) { step(Number(nav.dataset.csStep)); return; }
     const goBtn = e.target.closest("[data-cs-go]");
@@ -1170,9 +1172,10 @@
         const actions = tgt.closest(".work-actions");
         const existing = $(".cs-head-more-pop", actions);
         if (existing) { existing.remove(); break; }
+        const densityKey = window.PD?.Shortcuts?.displayKey("chat.cycle_density") || "⌃O";
         actions.insertAdjacentHTML("beforeend", `
           <div class="cs-head-more-pop">
-            <div class="row-between fs-2xs text-muted" style="padding:2px 6px"><span>过程详略视图 (⌃O)</span></div>
+            <div class="row-between fs-2xs text-muted" style="padding:2px 6px"><span>过程详略视图 (${densityKey})</span></div>
             <div class="seg cs-view-seg" style="width:100%">
               <button type="button" style="flex:1" class="${viewMode === "compact" ? "active" : ""}" data-cs="view-mode" data-cs-mode="compact">${t("head.compact")}</button>
               <button type="button" style="flex:1" class="${viewMode === "normal" ? "active" : ""}" data-cs="view-mode" data-cs-mode="normal">${t("head.normal")}</button>
@@ -1561,6 +1564,9 @@
   // ── Keyboard Shortcuts (Capture phase) ────────────────────────────────────
   document.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229 || (e.target === el.composer && trig?.isComposing?.())) return;
+    if (window.PD?.Shortcuts?.isRecording?.()) return;
+    const chatActive = document.querySelector('section[data-module="chat"]')?.classList.contains("active");
+    if (!chatActive) return;
     if (e.key === "Escape" && viewer) { closeViewer(); e.stopImmediatePropagation(); return; }
     if (e.key === "Escape" && ($(".cs-ctx-pop") || $(".cs-model-pop") || $("#cs-turn-metrics-pop"))) {
       $(".cs-ctx-pop")?.remove();
@@ -1569,7 +1575,7 @@
       e.stopImmediatePropagation();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+    if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "o") {
       e.preventDefault();
       const order = ["compact", "normal", "verbose"];
       viewMode = order[(order.indexOf(viewMode) + 1) % order.length];
@@ -1579,7 +1585,7 @@
       }
       return;
     }
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "d") {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") {
       e.preventDefault();
       rvState.open = !rvState.open;
       syncReviewPanel();
@@ -1604,6 +1610,7 @@
       if (e.key === "Enter") {
         e.preventDefault();
         if (inInput) appr.querySelector('[data-cs="deny-confirm"]').click();
+        else if (e.shiftKey) ov()?.openDialog("cs-scope");
         else appr.querySelector('[data-cs="allow"]').click();
         return;
       }
@@ -1620,7 +1627,8 @@
       if (e.key === "Escape") { e.stopImmediatePropagation(); qg.querySelector('[data-cs="resolve-gate"]').click(); return; }
       if (e.key === "Enter") { e.preventDefault(); qg.querySelectorAll('[data-cs="resolve-gate"]')[1].click(); return; }
     }
-    if (e.target === el.composer && e.key === "Enter" && !e.shiftKey && !e.altKey) {
+    if (e.target === el.composer && e.key === "Enter" && !e.altKey) {
+      if (e.shiftKey && !(e.metaKey || e.ctrlKey)) return; // Shift+Enter = newline
       if (trig?.isOpen() && !e.metaKey && !e.ctrlKey && trig?.hasSelection?.()) return;
       if (trig?.isOpen()) trig.closePopup(false);
       if (editingQueueIdx !== null) {
@@ -1635,8 +1643,13 @@
       }
       if (current?.running) {
         e.preventDefault();
-        if (e.metaKey || e.ctrlKey) $('[data-cs="steer-send"]')?.click();
-        else $('[data-cs="queue-add"]')?.click();
+        if ((e.metaKey || e.ctrlKey) && e.shiftKey) {
+          ov()?.toast(CS.lang === "en" ? "Stopped active turn and sent immediately (⇧⌘↵)" : "已停止当前回合，并立即发送输入框内容 (⇧⌘↵)", { tone: "warn" });
+        } else if (e.metaKey || e.ctrlKey) {
+          $('[data-cs="steer-send"]')?.click();
+        } else {
+          $('[data-cs="queue-add"]')?.click();
+        }
         return;
       }
       const txt = el.composer.value.trim();
@@ -1692,4 +1705,5 @@
   } else {
     render("turn", "expanded");
   }
+  window.PD?.Shortcuts?.syncAllHints?.();
 })();

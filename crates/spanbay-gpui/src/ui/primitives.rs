@@ -3,18 +3,23 @@
 //! `src/ui/` is the ONLY directory allowed to import `gpui_kit::component::*` (enforced by
 //! `cargo xtask check-arch`). All feature views in `src/views/` import solely from `crate::ui::*`.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::{
     Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
-    input::{Editor, EditorState, Input, InputState, Textarea, TextareaState},
+    input::{
+        Editor, EditorState, Escape as InputEscape, Input, InputState, Textarea, TextareaState,
+    },
     switch::Switch,
     table::{Column, DataTable, TableDelegate, TableState},
     text::TextView,
 };
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    TitlebarOptions, Window, div, px,
+    App, ClickEvent, Div, ElementId, Entity, EntityInputHandler, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, div, px,
 };
 
 use super::icons::{UiIcon, icon};
@@ -59,22 +64,73 @@ pub fn app_title_bar(cx: &App) -> TitleBar {
     }
 }
 
-/// Single-line text input widget.
+/// Wraps any [`EntityInputHandler`]-backed input widget (`Input`, `Textarea`, `Editor`) so
+/// pressing `Escape` during an active OS IME composition unmarks the preedit text and stops
+/// propagation instead of leaking `input::Escape` / `CloseOverlay` to outer modals or sheets.
 #[must_use]
-pub fn text_input(state: &Entity<InputState>) -> Input {
-    Input::new(state).small()
+pub fn ime_escape_guarded<S, E>(state: &Entity<S>, child: E) -> Div
+where
+    S: EntityInputHandler + 'static,
+    E: IntoElement,
+{
+    let state_cap = state.clone();
+    let consumed = Rc::new(Cell::new(false));
+    let consumed_cap = Rc::clone(&consumed);
+    let consumed_bub = Rc::clone(&consumed);
+    div()
+        .w_full()
+        .capture_action(move |_: &InputEscape, window, cx| {
+            let composing = state_cap.update(cx, |s, cx| s.marked_text_range(window, cx).is_some());
+            consumed_cap.set(composing);
+        })
+        .on_action(move |_: &InputEscape, _window, cx| {
+            if consumed_bub.replace(false) {
+                // Stop propagation after `Input::escape` unmarked IME so outer overlays stay open.
+                return;
+            }
+            cx.propagate();
+        })
+        .child(child)
+}
+
+/// Single-line text input widget guarded against IME Escape propagation.
+#[must_use]
+pub fn text_input(state: &Entity<InputState>) -> Div {
+    ime_escape_guarded(state, Input::new(state).small())
 }
 
 /// Single-line masked secret input widget with a built-in eye show/hide toggle.
 #[must_use]
-pub fn secret_input(state: &Entity<InputState>) -> Input {
-    Input::new(state).small().mask_toggle()
+pub fn secret_input(state: &Entity<InputState>) -> Div {
+    ime_escape_guarded(state, Input::new(state).small().mask_toggle())
 }
 
 /// Multi-line ordinary text area widget (chat composer, instructions, notes).
 #[must_use]
-pub fn multiline_input(state: &Entity<TextareaState>) -> Textarea {
-    Textarea::new(state).small()
+pub fn multiline_input(state: &Entity<TextareaState>) -> Div {
+    ime_escape_guarded(state, Textarea::new(state).small())
+}
+
+/// IME-Escape-guarded wrapper around `gpui-component`'s [`Editor`] preserving `.readonly(bool)`.
+#[derive(IntoElement)]
+pub struct GuardedEditor {
+    state: Entity<EditorState>,
+    editor: Editor,
+}
+
+impl GuardedEditor {
+    /// Sets whether the editor rejects text edits while keeping selection and copy enabled.
+    #[must_use]
+    pub fn readonly(mut self, readonly: bool) -> Self {
+        self.editor = self.editor.readonly(readonly);
+        self
+    }
+}
+
+impl RenderOnce for GuardedEditor {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        ime_escape_guarded(&self.state, self.editor).h_full()
+    }
 }
 
 /// Tree-sitter syntax-highlighted source code editor widget (JSON, JS, YAML, SQL, etc.).
@@ -82,10 +138,12 @@ pub fn multiline_input(state: &Entity<TextareaState>) -> Textarea {
 /// Fills 100% of its bounded parent container height (`h(relative(1.0))`) instead of collapsing
 /// to `gpui-component`'s 2-line `h_auto()` default.
 #[must_use]
-pub fn code_editor(state: &Entity<EditorState>) -> Editor {
-    Editor::new(state).small().h(gpui_kit::relative(1.0))
+pub fn code_editor(state: &Entity<EditorState>) -> GuardedEditor {
+    GuardedEditor {
+        state: state.clone(),
+        editor: Editor::new(state).small().h(gpui_kit::relative(1.0)),
+    }
 }
-
 /// Virtualized high-performance data table (10,000+ rows at 120fps).
 #[must_use]
 pub fn virtual_table<D: TableDelegate>(state: &Entity<TableState<D>>) -> DataTable<D> {

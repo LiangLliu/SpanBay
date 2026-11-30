@@ -112,8 +112,10 @@ impl FlowsView {
     }
 
     pub fn open_create_flow_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_flow_name_input
-            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.new_flow_name_input.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
         self.active_modal = Some(FlowModal::CreateFlow);
         cx.notify();
     }

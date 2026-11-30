@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::state::{NavModule, ToastKind, UtilityDialog};
 
+use crate::app::actions::{contexts, current_shortcut_os};
 use crate::ui::{
     Disableable as _, StatusShape, Tone, UiIcon, WindowExt as _, btn_icon, btn_primary,
     btn_secondary, dismissible_banner, h_row, icon_xs, modal_dialog, palette, status_indicator,
@@ -16,33 +17,55 @@ use crate::views::utility::{ImportExportOutcome, IoTab};
 use super::AppShell;
 
 impl AppShell {
-    /// Toggles the `⌘K` Command Palette overlay and refreshes its dynamic index when opening.
+    /// Toggles the `⌘K` Quick Jump & Command Palette overlay.
     pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.palette_open = !self.state.palette_open;
         if self.state.palette_open {
-            let lang = self.language();
-            let workspaces = self
-                .state
-                .workspaces
-                .iter()
-                .map(|w| (w.id.as_str().to_owned(), w.name.clone()))
-                .collect();
-            let attention = self
-                .state
-                .attention
-                .approvals
-                .iter()
-                .map(|a| (a.session_id.clone(), a.summary.clone()))
-                .collect();
-            let dynamic = self.collect_palette_dynamic_items(cx);
-            let frecency = self.local_ui.palette_frecency.clone();
-            self.palette_view.update(cx, |view, cx| {
-                view.open(lang, workspaces, attention, dynamic, frecency, window, cx);
-            });
+            self.state.palette_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            return;
         }
-        cx.notify();
+        self.open_palette_with_prefix("", window, cx);
     }
 
+    /// Opens the palette pre-filtered to commands (`>`) for `⇧⌘P` / `Ctrl+Shift+P`.
+    pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with_prefix("> ", window, cx);
+    }
+
+    fn open_palette_with_prefix(
+        &mut self,
+        prefix: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.shortcuts_overlay_open = false;
+        self.state.palette_open = true;
+        let lang = self.language();
+        let workspaces = self
+            .state
+            .workspaces
+            .iter()
+            .map(|w| (w.id.as_str().to_owned(), w.name.clone()))
+            .collect();
+        let attention = self
+            .state
+            .attention
+            .approvals
+            .iter()
+            .map(|a| (a.session_id.clone(), a.summary.clone()))
+            .collect();
+        let dynamic = self.collect_palette_dynamic_items(cx);
+        let frecency = self.local_ui.palette_frecency.clone();
+        let overrides = self.state.settings.shortcuts.overrides.clone();
+        let os = current_shortcut_os(cx);
+        self.palette_view.update(cx, |view, cx| {
+            view.open(
+                lang, workspaces, attention, dynamic, frecency, &overrides, os, prefix, window, cx,
+            );
+        });
+        cx.notify();
+    }
     /// Opens the unified workspace Import / Export modal dialog.
     pub fn open_import_export(
         &mut self,
@@ -168,14 +191,16 @@ pub fn render_palette_overlay(
     Some(
         div()
             .id("palette-backdrop")
+            .key_context(contexts::PALETTE_OVERLAY)
             .absolute()
             .inset_0()
             .bg(to_hsla(p.scrim))
             .flex()
             .justify_center()
             .pt(px(72.0))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.state.palette_open = false;
+                this.focus_handle.focus(window, cx);
                 cx.notify();
             }))
             .child(
@@ -186,6 +211,41 @@ pub fn render_palette_overlay(
                     .shadow_lg()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(shell.palette_view.clone()),
+            ),
+    )
+}
+
+pub fn render_shortcuts_overlay(
+    shell: &AppShell,
+    cx: &mut Context<AppShell>,
+) -> Option<gpui_kit::Stateful<gpui_kit::Div>> {
+    if !shell.state.shortcuts_overlay_open {
+        return None;
+    }
+    let p = palette(cx);
+    Some(
+        div()
+            .id("shortcuts-overlay-backdrop")
+            .key_context(contexts::SHORTCUTS_MODAL_OVERLAY)
+            .absolute()
+            .inset_0()
+            .bg(to_hsla(p.scrim))
+            .flex()
+            .justify_center()
+            .pt(px(56.0))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.state.shortcuts_overlay_open = false;
+                this.focus_handle.focus(window, cx);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("shortcuts-overlay-card")
+                    .w(px(760.0))
+                    .max_h(px(620.0))
+                    .shadow_lg()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(shell.shortcuts_overlay.clone()),
             ),
     )
 }

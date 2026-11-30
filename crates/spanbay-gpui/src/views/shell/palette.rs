@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use spanbay_desktop::core::app::{
     agent_session_list_impl, flow_list_impl, llm_provider_list_impl, mock_server_list_impl,
@@ -15,8 +14,10 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::tr as tr_lang;
+use spanbay_desktop::shortcuts::ShortcutOs;
 use spanbay_desktop::state::{PaletteAction, PaletteCategory, PaletteDynamicItems, PaletteEngine};
 
+use crate::app::actions::{PaletteConfirm, PaletteDismiss, PaletteNext, PalettePrev, contexts};
 use crate::bridge::runtime;
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, active_language, badge, card,
@@ -70,24 +71,50 @@ impl CommandPaletteView {
         attention: Vec<(String, String)>,
         dynamic: PaletteDynamicItems,
         frecency: BTreeMap<String, (u32, i64)>,
+        overrides: &BTreeMap<String, String>,
+        os: ShortcutOs,
+        initial_query: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.lang = lang;
-        self.engine = PaletteEngine::build_full(lang, &workspaces, &attention, &dynamic);
+        self.engine = PaletteEngine::build_full_with_shortcuts(
+            lang,
+            &workspaces,
+            &attention,
+            &dynamic,
+            overrides,
+            os,
+        );
         self.frecency = frecency;
         self.selected_idx = 0;
         self.pending_action = None;
         self.dismissed.set(false);
         let placeholder = tr_lang(lang).shell().palette_placeholder();
+        let init_val = initial_query.to_owned();
         self.search_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx);
-            input.set_value("", window, cx);
+            input.set_value(init_val, window, cx);
             input.focus_handle(cx).focus(window, cx);
         });
         cx.notify();
     }
 
+    /// Returns the current search box text (used by tests and callers inspecting `>` prefix).
+    #[must_use]
+    pub fn query_text(&self, cx: &App) -> String {
+        self.search_input.read(cx).value().to_string()
+    }
+
+    /// Returns the live shortcut badge displayed for the palette item with `item_id`.
+    #[must_use]
+    pub fn shortcut_for_item(&self, item_id: &str) -> Option<String> {
+        self.engine
+            .search("", &self.frecency, 200)
+            .into_iter()
+            .find(|item| item.id == item_id)
+            .and_then(|item| item.shortcut.clone())
+    }
     pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let query = self.search_input.read(cx).value().to_string();
         let count = self.engine.search(&query, &self.frecency, 24).len();
@@ -220,41 +247,32 @@ impl Render for CommandPaletteView {
         }
 
         card(cx)
+            .key_context(contexts::PALETTE_OVERLAY)
             .w_full()
             .bg(to_hsla(p.overlay))
             .overflow_hidden()
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                match ev.keystroke.key.as_str() {
-                    "down" => {
-                        this.move_selection(1, cx);
-                        cx.stop_propagation();
-                    }
-                    "up" => {
-                        this.move_selection(-1, cx);
-                        cx.stop_propagation();
-                    }
-                    "enter" => {
-                        this.trigger_selected(cx);
-                        cx.stop_propagation();
-                    }
-                    "escape" => {
-                        this.dismissed.set(true);
-                        cx.notify();
-                        cx.stop_propagation();
-                    }
-                    _ => {}
-                }
+            .on_action(cx.listener(|this, _: &PaletteNext, _, cx| {
+                this.move_selection(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PalettePrev, _, cx| {
+                this.move_selection(-1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PaletteConfirm, _, cx| {
+                this.trigger_selected(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PaletteDismiss, _, cx| {
+                this.dismissed.set(true);
+                cx.notify();
             }))
             .child(
                 h_row()
-                    .gap(px(8.0))
                     .px(px(12.0))
                     .py(px(10.0))
                     .border_b_1()
                     .border_color(to_hsla(p.line.composite_over(p.overlay)))
                     .child(icon(UiIcon::Search))
                     .child(div().flex_1().child(text_input(&self.search_input)))
-                    .child(kbd_chip("ESC", cx)),
+                    .child(kbd_chip("Esc", cx)),
             )
             .child(
                 div()

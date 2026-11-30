@@ -197,8 +197,11 @@ impl MockView {
             .max()
             .map_or(3001, |p| p.saturating_add(1));
         let default_name = crate::ui::Tr(self.lang).mock().actions_local_mock(idx);
-        self.new_srv_name_input
-            .update(cx, |s, cx| s.set_value(default_name, window, cx));
+        self.new_srv_name_input.update(cx, |s, cx| {
+            s.set_value(default_name, window, cx);
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
         self.new_srv_port_input
             .update(cx, |s, cx| s.set_value(next_port.to_string(), window, cx));
         self.active_modal = Some(MockModal::CreateServer);

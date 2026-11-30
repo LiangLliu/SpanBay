@@ -19,6 +19,7 @@
     usageView: "overview", usageScope: "全部服务商", setPage: "appearance",
     palette: "slate", accent: "follow", customAccentHex: null, syntaxTheme: "catppuccin",
     mode: "light", density: "comfortable", platform: "macos", rail: false, frameless: false,
+    prevModule: "requests", navBack: [], navForward: [], zoom: 100,
   };
 
   const ACCENT_HEX = {
@@ -137,12 +138,41 @@
     }
   }
 
-  function setModule(id) {
+  function setModule(id, opts = {}) {
+    if (!id) return;
+    if (id !== state.module) {
+      if (id === "settings" && state.module !== "settings") {
+        state.prevModule = state.module;
+      }
+      if (!opts.skipHistory) {
+        state.navBack.push(state.module);
+        if (state.navBack.length > 24) state.navBack.shift();
+        state.navForward = [];
+      }
+    }
     state.module = id;
     document.querySelectorAll(".module-view").forEach((v) => v.classList.toggle("active", v.dataset.module === id));
     document.querySelectorAll(".nav-item[data-nav-to]").forEach((btn) => btn.classList.toggle("active", btn.dataset.navTo === id));
     if (wirePop) wirePop.hidden = true;
     ov()?.closeAllPopovers();
+  }
+  function leaveSettings() {
+    if (state.module === "settings") setModule(state.prevModule || "requests");
+  }
+  function navigateBack() {
+    if (state.module === "settings") { leaveSettings(); return; }
+    const prev = state.navBack.pop();
+    if (!prev) { ov()?.toast("已是历史记录起点"); return; }
+    state.navForward.push(state.module);
+    setModule(prev, { skipHistory: true });
+    ov()?.toast(`已返回「${prev}」`);
+  }
+  function navigateForward() {
+    const next = state.navForward.pop();
+    if (!next) { ov()?.toast("已是历史记录终点"); return; }
+    state.navBack.push(state.module);
+    setModule(next, { skipHistory: true });
+    ov()?.toast(`已前进至「${next}」`);
   }
 
   function setSettingsPage(pageId) {
@@ -167,6 +197,7 @@
         const sub = info.sub || "更改即时自动保存；仅标注「仅这台电脑」的项目不会随同步文件夹导出。";
         const hero = def === "about" ? "" : `<div class="set-page-hero"><h2 class="set-page-title">${info.title}</h2><p class="set-page-sub">${sub}</p></div>`;
         dynEl.innerHTML = `${hero}${info.html()}`;
+        if (def === "shortcuts") window.PD?.Shortcuts?.renderSettingsInto?.(byId("sc-settings-root"));
       }
     }
   }
@@ -547,27 +578,54 @@
   const togglePanel = (id, force) => { const el = byId(id); if (el) el.hidden = force !== undefined ? !force : !el.hidden; };
 
   function filterCmdItems(q) {
-    const term = q.trim().toLowerCase();
+    const raw = q.trim();
+    const cmdOnly = raw.startsWith(">");
+    const term = (cmdOnly ? raw.slice(1) : raw).trim().toLowerCase();
     let first = true;
+    document.querySelectorAll("#cmd-list [data-cmd-group]").forEach((g) => {
+      g.hidden = cmdOnly && g.dataset.cmdGroup !== "command";
+    });
     document.querySelectorAll("#cmd-list .palette-item").forEach((item) => {
-      const hit = !term || item.textContent.toLowerCase().includes(term);
+      const kindOk = !cmdOnly || item.dataset.cmdKind === "command";
+      const hit = kindOk && (!term || item.textContent.toLowerCase().includes(term));
       item.hidden = !hit;
       item.classList.toggle("active", hit && first);
       if (hit) first = false;
     });
   }
 
-  function toggleCmd(open) {
+  function moveCmdSelection(delta) {
+    const items = [...document.querySelectorAll("#cmd-list .palette-item:not([hidden])")];
+    if (!items.length) return;
+    const cur = items.findIndex((i) => i.classList.contains("active"));
+    const next = cur < 0 ? 0 : (cur + delta + items.length) % items.length;
+    items.forEach((it, idx) => it.classList.toggle("active", idx === next));
+    items[next].scrollIntoView({ block: "nearest" });
+  }
+
+  function toggleCmd(open, prefix = "") {
     const show = open ?? cmdModal.hidden;
     cmdModal.hidden = !show;
-    if (show && cmdInput) { cmdInput.value = ""; filterCmdItems(""); setTimeout(() => cmdInput.focus(), 10); }
+    if (show && cmdInput) {
+      cmdInput.value = prefix;
+      filterCmdItems(prefix);
+      setTimeout(() => { cmdInput.focus(); cmdInput.setSelectionRange(prefix.length, prefix.length); }, 10);
+    }
   }
 
   if (cmdInput) {
     cmdInput.addEventListener("input", () => filterCmdItems(cmdInput.value));
     cmdInput.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "n")) {
+        e.preventDefault(); moveCmdSelection(1); return;
+      }
+      if (e.key === "ArrowUp" || (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "p")) {
+        e.preventDefault(); moveCmdSelection(-1); return;
+      }
       if (e.key === "Enter") {
-        const hit = document.querySelector("#cmd-list .palette-item:not([hidden])");
+        const hit = document.querySelector("#cmd-list .palette-item.active:not([hidden])")
+          || document.querySelector("#cmd-list .palette-item:not([hidden])");
         if (hit) { e.preventDefault(); hit.click(); }
       }
     });
@@ -909,8 +967,10 @@
       state.platform = t.dataset.setPlatform;
       if (appWin) appWin.dataset.platform = state.platform;
       document.querySelectorAll("[data-set-platform]").forEach((el) => el.classList.toggle("active", el.dataset.setPlatform === state.platform));
+      window.PD?.Shortcuts?.syncAllHints?.();
       return;
     }
+    if (t.dataset.closeCmd === "1" && !cmdModal.hidden) toggleCmd(false);
 
     switch (t.dataset.action) {
       case "toggle-rail": toggleRail(); break;
@@ -932,6 +992,13 @@
       }
       case "open-cmd": toggleCmd(true); break;
       case "close-cmd": toggleCmd(false); break;
+      case "leave-settings": leaveSettings(); break;
+      case "new-req-tab":
+        ov()?.toast(`已新建空白 HTTP GET 标签页 (${window.PD?.Shortcuts?.displayKey("req.new_tab") || "⌘T"})`);
+        break;
+      case "save-req":
+        ov()?.toast(`已保存请求「List invoices」(${window.PD?.Shortcuts?.displayKey("edit.save") || "⌘S"})`, { tone: "ok" });
+        break;
       case "toggle-wrap-code": {
         const on = t.classList.toggle("tag-accent");
         const target = byId(t.dataset.wrapTarget);
@@ -1218,30 +1285,180 @@
     jump.hidden = dist <= 40;
   });
 
-  const MODULE_ORDER = ["requests", "mock", "flows", "history", "environments", "chat", "runs", "providers", "gateway", "usage"];
+  // Strictly matches crates/spanbay-desktop/src/state/shell.rs sidebar order (#1–#9; Usage #10 unbound by default)
+  const MODULE_ORDER = ["requests", "mock", "flows", "history", "environments", "chat", "runs", "providers", "gateway"];
+  const sc = () => window.PD?.Shortcuts;
+  const inEditable = (target) => Boolean(target?.closest?.("input, textarea, select, [contenteditable='true']"));
+  const hasModalOverlay = () =>
+    !cmdModal.hidden ||
+    Boolean(sc()?.isCheatsheetOpen?.()) ||
+    Boolean(byId("dialog-root")?.innerHTML) ||
+    Boolean(byId("drawer-root")?.innerHTML);
+
+  function focusModuleSearch() {
+    const sel = {
+      requests: 'section[data-module="requests"] .pane-search input',
+      mock: 'section[data-module="mock"] .pane-search input',
+      flows: 'section[data-module="flows"] .pane-search input',
+      history: 'section[data-module="history"] .pane-search input',
+      environments: 'section[data-module="environments"] .kv-wrap input',
+      chat: 'section[data-module="chat"] .pane-search input',
+      settings: "#set-search-input",
+    }[state.module];
+    const inp = sel ? document.querySelector(sel) : null;
+    if (inp) { inp.focus(); inp.select?.(); return true; }
+    return false;
+  }
+
   document.addEventListener("keydown", (e) => {
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); toggleCmd(); return; }
-    if (mod && e.key.toLowerCase() === "s" && state.module === "environments") {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (sc()?.isRecording?.()) return;
+
+    const isMac = state.platform === "macos";
+    const mod = isMac ? (e.metaKey || e.ctrlKey) : e.ctrlKey; // browser fallback allows Ctrl on Mac preview too
+    const key = e.key.toLowerCase();
+
+    // ── Always-available global toggles (except while Key Recorder is active) ──
+    if (mod && !e.shiftKey && !e.altKey && key === "k") { e.preventDefault(); toggleCmd(); return; }
+    if (mod && e.shiftKey && !e.altKey && key === "p") { e.preventDefault(); toggleCmd(true, ">"); return; }
+    if (mod && !e.shiftKey && !e.altKey && e.key === "/") { e.preventDefault(); sc()?.toggleCheatsheet?.(); return; }
+    if (mod && !e.shiftKey && !e.altKey && e.key === ",") {
       e.preventDefault();
-      markEnvDirty(false);
-      ov()?.toast(`已保存「${byId("env-work-title")?.textContent || state.envName}」(⌘S)`);
+      if (state.module === "settings") leaveSettings();
+      else setModule("settings");
       return;
     }
-    if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); toggleRail(); return; }
-    if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); if (state.module === "requests") togglePanel("console-drawer"); return; }
-    if (mod && e.key === ",") { e.preventDefault(); setModule("settings"); return; }
-    if (mod && /^[1-9]$/.test(e.key)) { e.preventDefault(); setModule(MODULE_ORDER[Number(e.key) - 1]); return; }
+
+    // ── Esc strict peel stack (spec §4) ──
     if (e.key === "Escape") {
+      if (sc()?.isCheatsheetOpen?.()) { sc().toggleCheatsheet(false); return; }
       if (!cmdModal.hidden) { toggleCmd(false); return; }
       if (wirePop && !wirePop.hidden) { wirePop.hidden = true; return; }
+      if (state.module === "settings" && !hasModalOverlay()) { leaveSettings(); return; }
       if (state.frameless) { state.frameless = false; stage.classList.remove("frameless"); protoBar.hidden = false; }
+      return;
+    }
+
+    // Pause module & navigation shortcuts while a modal overlay is open
+    if (hasModalOverlay()) return;
+
+    // ── Navigation & Shell ──
+    if (mod && !e.shiftKey && !e.altKey && key === "b") { e.preventDefault(); toggleRail(); return; }
+    if (mod && e.shiftKey && !e.altKey && key === "j") { e.preventDefault(); ov()?.openDrawer("diagnostics"); return; }
+    if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+      e.preventDefault();
+      const target = MODULE_ORDER[Number(e.key) - 1];
+      if (target) setModule(target);
+      return;
+    }
+    if ((isMac && mod && !e.shiftKey && e.key === "[") || (!isMac && e.altKey && e.key === "ArrowLeft")) {
+      e.preventDefault(); navigateBack(); return;
+    }
+    if ((isMac && mod && !e.shiftKey && e.key === "]") || (!isMac && e.altKey && e.key === "ArrowRight")) {
+      e.preventDefault(); navigateForward(); return;
+    }
+    if (mod && !e.altKey && (e.key === "=" || e.key === "+")) {
+      e.preventDefault(); state.zoom = Math.min(130, state.zoom + 10);
+      ov()?.toast(`界面缩放 ${state.zoom}% (${sc()?.displayKey("app.zoom_in")})`); return;
+    }
+    if (mod && !e.altKey && e.key === "-") {
+      e.preventDefault(); state.zoom = Math.max(80, state.zoom - 10);
+      ov()?.toast(`界面缩放 ${state.zoom}% (${sc()?.displayKey("app.zoom_out")})`); return;
+    }
+    if (mod && !e.altKey && e.key === "0") {
+      e.preventDefault(); state.zoom = 100;
+      ov()?.toast(`已重置界面缩放 100% (${sc()?.displayKey("app.zoom_reset")})`); return;
+    }
+
+    // ── Unified Verbs ──
+    if (mod && !e.shiftKey && !e.altKey && key === "f") {
+      if (focusModuleSearch()) { e.preventDefault(); return; }
+    }
+    if (mod && !e.shiftKey && !e.altKey && key === "s") {
+      e.preventDefault();
+      if (state.module === "environments") {
+        markEnvDirty(false);
+        ov()?.toast(`已保存「${byId("env-work-title")?.textContent || state.envName}」(${sc()?.displayKey("edit.save")})`, { tone: "ok" });
+      } else if (state.module === "requests") {
+        ov()?.toast(`已保存请求「List invoices」(${sc()?.displayKey("edit.save")})`, { tone: "ok" });
+      } else {
+        ov()?.toast(`当前配置已保存 (${sc()?.displayKey("edit.save")})`, { tone: "ok" });
+      }
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && key === "n") {
+      e.preventDefault();
+      const modalMap = { requests: "new-request", mock: "new-mock", flows: "new-flow", environments: "new-env", providers: "add-provider" };
+      if (modalMap[state.module]) ov()?.openDialog(modalMap[state.module]);
+      else if (state.module === "chat") ov()?.toast(`已新建对话 (${sc()?.displayKey("edit.new")})`);
+      else ov()?.toast(`新建对象 (${sc()?.displayKey("edit.new")})`);
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && key === ".") {
+      if (["requests", "flows", "chat"].includes(state.module)) {
+        e.preventDefault();
+        ov()?.toast(`已停止当前运行 (${sc()?.displayKey("run.stop")})`, { tone: "warn" });
+        return;
+      }
+    }
+    if (mod && !e.shiftKey && !e.altKey && key === "d" && !inEditable(e.target)) {
+      if (["requests", "mock", "flows", "environments"].includes(state.module)) {
+        e.preventDefault();
+        ov()?.toast(`已复制当前选中条目 (${sc()?.displayKey("edit.duplicate")})`);
+        return;
+      }
+    }
+    if (e.key === "F2" && !inEditable(e.target)) {
+      e.preventDefault();
+      ov()?.toast("已进入就地重命名 (F2)");
+      return;
+    }
+
+    // ── Module-scoped Run / Primary Execution (⌘↵) — never swallows Chat Composer ──
+    if (mod && !e.shiftKey && !e.altKey && e.key === "Enter" && state.module !== "chat") {
+      if (state.module === "requests") {
+        e.preventDefault();
+        document.querySelector('[data-action="send-http"]')?.click();
+        return;
+      }
+      if (state.module === "flows") {
+        e.preventDefault();
+        document.querySelector('[data-action="toggle-flow-run"]')?.click();
+        return;
+      }
+    }
+
+    // ── Requests-scoped Shortcuts ──
+    if (state.module === "requests") {
+      if (mod && !e.shiftKey && !e.altKey && key === "t") { e.preventDefault(); ov()?.toast(`已新建空白请求标签页 (${sc()?.displayKey("req.new_tab")})`); return; }
+      if (mod && !e.shiftKey && !e.altKey && key === "w") { e.preventDefault(); ov()?.toast(`已关闭当前请求标签页 (${sc()?.displayKey("req.close_tab")})`); return; }
+      if (mod && !e.shiftKey && !e.altKey && key === "l") { e.preventDefault(); byId("req-url-bar")?.focus(); ov()?.toast(`已聚焦 URL 地址栏 (${sc()?.displayKey("req.focus_url")})`); return; }
+      if (mod && !e.shiftKey && !e.altKey && key === "j") { e.preventDefault(); togglePanel("console-drawer"); return; }
+      if (mod && e.shiftKey && !e.altKey && key === "c") { e.preventDefault(); ov()?.toast(`已复制脱敏 cURL 到剪贴板 (${sc()?.displayKey("req.copy_curl")})`, { tone: "ok" }); return; }
+      if (mod && e.shiftKey && !e.altKey && key === "s") { e.preventDefault(); ov()?.openDialog("new-request"); return; }
+    }
+
+    // ── Chat-scoped Shortcuts (handled when Chat is active) ──
+    if (state.module === "chat") {
+      if (mod && !e.shiftKey && !e.altKey && key === "l") { e.preventDefault(); byId("chat-composer-input")?.focus(); return; }
+      if (mod && e.shiftKey && !e.altKey && key === "a") { e.preventDefault(); ov()?.openDialog("run-monitor"); return; }
+      if (mod && e.shiftKey && !e.altKey && key === "o") {
+        e.preventDefault();
+        const chip = byId("chat-perm-chip");
+        if (chip) {
+          const modes = ["自动批准只读 ▾", "每次询问 ▾", "计划模式 ▾"];
+          const idx = Math.max(0, modes.indexOf(chip.textContent.trim()));
+          chip.textContent = modes[(idx + 1) % modes.length];
+          ov()?.toast(`执行模式：${chip.textContent.replace(" ▾", "")} (${sc()?.displayKey("chat.cycle_mode")})`);
+        }
+        return;
+      }
     }
   });
 
   // ── URL Query Params for Direct Preview & Automated Visual QA ─────────────
   const q = new URLSearchParams(location.search);
-  ["palette", "mode", "density", "module", "req", "prov", "env", "usage", "set"].forEach((k) => {
+  ["palette", "mode", "density", "platform", "module", "req", "prov", "env", "usage", "set"].forEach((k) => {
     const v = q.get(k);
     if (!v) return;
     if (k === "req") state.reqMode = v;
@@ -1251,21 +1468,29 @@
     else if (k === "set") state.setPage = v;
     else state[k] = v;
   });
+  if (q.get("lang") === "en" && window.PD?.CS) window.PD.CS.lang = "en";
   if (q.get("rail") === "1") { state.rail = true; appWin.classList.add("rail"); }
   if (q.get("frameless") === "1") { state.frameless = true; stage.classList.add("frameless"); protoBar.hidden = true; }
 
+  if (appWin) appWin.dataset.platform = state.platform;
+  document.querySelectorAll("[data-set-platform]").forEach((el) => el.classList.toggle("active", el.dataset.setPlatform === state.platform));
   applyTheme();
-  setModule(state.module);
+  setModule(state.module, { skipHistory: true });
   setReqMode(state.reqMode);
   setProvView(state.provView);
   setEnvTab(state.envTab);
   setUsageView(state.usageView);
   setSettingsPage(state.setPage);
   renderFlowsWorkbench();
+  window.PD?.Shortcuts?.syncAllHints?.();
 
   if (q.get("tab")) { const [g, tb] = q.get("tab").split(":"); if (g && tb) setSubTab(g, tb); }
   if (q.get("console") === "1") togglePanel("console-drawer", true);
   if (q.get("details") === "1") togglePanel("chat-details-panel", true);
   if (q.get("modal")) ov()?.openDialog(q.get("modal"));
   if (q.get("drawer")) ov()?.openDrawer(q.get("drawer"));
+  const ovParam = q.get("overlay");
+  if (ovParam === "shortcuts") window.PD?.Shortcuts?.toggleCheatsheet?.(true);
+  else if (ovParam === "palette") toggleCmd(true);
+  else if (ovParam === "command-palette") toggleCmd(true, ">");
 })();

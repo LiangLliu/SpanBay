@@ -27,19 +27,8 @@ window.PD = window.PD || {};
     appearance: { group: "通用", title: "外观", changed: 1 },
     shortcuts: {
       group: "通用", title: "快捷键", changed: 0,
-      html: () => `
-        <div class="row-center">
-          <div class="input-box sunken flex-1"><input data-filter-rows="#shortcuts-rows .set-row" placeholder="筛选命令或快捷键…" /></div>
-          <button class="btn btn-sm" data-modal="restore-page">恢复全部默认</button>
-        </div>
-        <div id="shortcuts-rows">${sec("全局与窗口", [
-          row("打开命令面板", "搜索请求、工作区、设置页面与快捷动作。", `<span class="kbd">⌘K</span>`),
-          row("折叠或展开侧栏", "在完整导航栏与紧凑图标窄轨之间切换。", `<span class="kbd">⌘B</span>`),
-          row("打开设置", "快速进入全局设置或返回之前所在模块。", `<span class="kbd">⌘,</span>`),
-          row("切换底部控制台", "展开或收起请求工作台底部的执行与脚本日志控制台。", `<span class="kbd">⌘J</span>`),
-          row("发送当前请求", "在请求工作台立即执行当前 HTTP / GraphQL / AI 标签页。", `<span class="kbd">⌘↵</span>`),
-          row("关闭浮层与弹窗", "关闭命令面板、工具浮层或当前确认对话框。", `<span class="kbd">Esc</span>`),
-        ].join(""), false)}</div>`,
+      sub: "点击任意键帽直接按下组合键录制；自动检测同作用域冲突与系统保留键，保存后立即同步菜单、命令面板、悬停提示与速查浮层。",
+      html: () => window.PD?.Shortcuts?.renderSettingsHtml?.() || "",
     },
     requests: {
       group: "请求与数据", title: "请求默认值", changed: 0,

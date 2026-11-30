@@ -205,6 +205,11 @@ pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoEl
                 Some(UiIcon::FileDiff),
                 view.review_open,
             )
+            .tooltip(crate::app::actions::label_with_shortcut(
+                ch.rv_title(),
+                "chat.toggle_review",
+                cx,
+            ))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_review(cx);
             }))
@@ -241,9 +246,13 @@ pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoEl
                     p.ink
                 }))
                 .tooltip(text_tooltip(if has_workflow {
-                    ch.monitor_workflow_tooltip()
+                    crate::app::actions::label_with_shortcut(
+                        ch.monitor_workflow_tooltip(),
+                        "chat.workflow_modal",
+                        cx,
+                    )
                 } else {
-                    ch.monitor_workflow_empty_tooltip()
+                    ch.monitor_workflow_empty_tooltip().to_owned()
                 }))
                 .when(has_workflow, |el| {
                     el.cursor_pointer()
@@ -338,7 +347,14 @@ fn render_more_menu(
             let mut m = v_col()
                 .w(px(236.0))
                 .gap(px(4.0))
-                .child(section_heading(pch.density_label(), pop_cx))
+                .child(section_heading(
+                    crate::app::actions::label_with_shortcut(
+                        pch.density_label(),
+                        "chat.cycle_density",
+                        pop_cx,
+                    ),
+                    pop_cx,
+                ))
                 .child(seg)
                 .child(menu_divider(pop_cx));
             if has_any_reasoning {

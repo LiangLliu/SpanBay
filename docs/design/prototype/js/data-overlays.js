@@ -751,4 +751,22 @@ Content-Type: application/json
       </div>`,
     foot: `<button class="btn btn-ghost" style="margin-right:auto" data-toast="已恢复默认定价">恢复默认</button><button class="btn" data-action="close-drawer">取消</button><button class="btn btn-primary" data-drawer-done="已保存未收录模型 gemini-4-neon 的关联与定价">保存</button>`,
   },
+  "diagnostics": {
+    title: "诊断与日志",
+    subtitle: "仅展示已脱敏的运行日志、在途任务与焦点键位上下文",
+    wide: true,
+    body: `
+      <div class="card-panel">
+        <div class="card-panel-head"><span>运行中本地服务</span><span class="tag tag-ok">3 项在线</span></div>
+        <div class="fs-xs text-ink2">• 本地网关 <code class="mono">127.0.0.1:4141</code> · 412 次转发</div>
+        <div class="fs-xs text-ink2">• Mock 服务 <code class="mono">Billing stub :4010</code> / <code class="mono">Webhook sink :4011</code></div>
+      </div>
+      <div class="card-panel">
+        <div class="card-panel-head"><span>最近日志（已按秘密库自动脱敏）</span><span class="mono fs-2xs text-faint">logs/spanbay.log</span></div>
+        <div class="code-box fs-2xs" style="white-space:pre-wrap">14:26:12.104 [INFO] http_exec: GET https://billing.staging.acme.dev/invoices → 200 OK (184ms)
+14:26:18.420 [WARN] llm_router: relay.acme.dev returned 429; honored Retry-After=2s
+14:27:02.011 [INFO] keymap: active context stack = SpanBay › Requests (secondary=cmd)</div>
+      </div>`,
+    foot: `<button class="btn btn-sm" data-toast="已复制脱敏诊断摘要到剪贴板">复制诊断摘要</button><button class="btn btn-sm btn-primary" data-action="close-drawer">关闭</button>`,
+  },
 };

@@ -44,12 +44,16 @@ pub(super) fn render_new_item(
 
     let folder_needs_col = kind == NewItemKind::Folder && view.collections.is_empty();
     let r = crate::ui::tr(cx).requests();
-    let hint = match kind {
-        NewItemKind::Collection => r.overlays_hint_collection(),
-        NewItemKind::Folder => r.overlays_hint_folder(),
-        NewItemKind::AiApi => r.overlays_hint_ai(),
-        NewItemKind::Graphql => r.overlays_hint_graphql(),
-        _ => r.overlays_hint_http(),
+    let hint: SharedString = match kind {
+        NewItemKind::Collection => r.overlays_hint_collection().into(),
+        NewItemKind::Folder => r.overlays_hint_folder().into(),
+        NewItemKind::AiApi => r.overlays_hint_ai().into(),
+        NewItemKind::Graphql => r.overlays_hint_graphql().into(),
+        _ => {
+            let save_k = crate::app::actions::live_shortcut_label("edit.save", cx)
+                .unwrap_or_else(|| crate::app::actions::format_live_key("secondary-s", cx));
+            r.overlays_hint_http(&save_k).into()
+        }
     };
 
     let mut body = v_col()

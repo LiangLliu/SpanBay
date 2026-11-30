@@ -9,6 +9,7 @@ use spanbay_desktop::core::model::settings::{
     Density, ReduceMotion, SettingsSection as CoreSection, SidebarMode,
 };
 
+use crate::app::actions::{current_shortcut_os, shortcut_label};
 use crate::ui::{
     Tone, badge, h_row, meta_pill, palette, settings_section_padded, settings_sub_well, slider,
     syntax_palette, tab_bar_segmented, tab_item, to_hsla, v_col,
@@ -360,7 +361,7 @@ pub(super) fn render_layout_motion_section(
         );
 
     let domain_card = |title: &'static str,
-                       desc: &'static str,
+                       desc: SharedString,
                        schematic: gpui_kit::Div,
                        control: crate::ui::TabBar| {
         settings_sub_well(cx)
@@ -389,13 +390,19 @@ pub(super) fn render_layout_motion_section(
             .child(control)
     };
 
+    let sidebar_key = shortcut_label(
+        "app.sidebar",
+        &view.settings.shortcuts.overrides,
+        current_shortcut_os(cx),
+    )
+    .unwrap_or_else(|| tr_set.shortcut_unassigned().to_owned());
     let cards = h_row()
         .w_full()
         .items_stretch()
         .gap(px(12.0))
         .child(domain_card(
             tr_set.appearance_density(),
-            tr_set.appearance_compact_tightens_row_padding_for(),
+            SharedString::from(tr_set.appearance_compact_tightens_row_padding_for()),
             density_schematic,
             tab_bar_segmented("appearance-density-seg")
                 .selected_index(density_idx)
@@ -414,7 +421,7 @@ pub(super) fn render_layout_motion_section(
         ))
         .child(domain_card(
             tr_set.appearance_sidebar_layout(),
-            tr_set.appearance_auto_remembers_your_b_toggle(),
+            SharedString::from(tr_set.appearance_auto_remembers_your_b_toggle(&sidebar_key)),
             sidebar_schematic,
             tab_bar_segmented("appearance-sidebar-seg")
                 .selected_index(sidebar_idx)
@@ -438,7 +445,7 @@ pub(super) fn render_layout_motion_section(
         ))
         .child(domain_card(
             tr_set.f_appearance_reduce_motion(),
-            tr_set.appearance_minimize_transitions_collapsible_animation(),
+            SharedString::from(tr_set.appearance_minimize_transitions_collapsible_animation()),
             motion_schematic,
             tab_bar_segmented("appearance-motion-seg")
                 .selected_index(motion_idx)

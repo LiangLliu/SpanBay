@@ -29,58 +29,45 @@ use crate::views::{
 use super::AppShell;
 use super::module_host::ModuleHost;
 
+fn poll_entity<T: 'static, H>(
+    slot: &Option<gpui_kit::Entity<T>>,
+    cx: &gpui_kit::App,
+    f: impl FnOnce(&T) -> Option<H>,
+) -> Option<H> {
+    slot.as_ref().and_then(|v| f(v.read(cx)))
+}
+
 impl ModuleHost {
     pub fn poll_requests_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<RequestsHandoff> {
-        self.requests
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.requests, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_mock_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<MockHandoff> {
-        self.mock
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.mock, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_flows_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<FlowsHandoff> {
-        self.flows
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.flows, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_history_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<HistoryHandoff> {
-        self.history
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.history, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_usage_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<UsageHandoff> {
-        self.usage
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.usage, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_providers_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<ProvidersHandoff> {
-        self.providers
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.providers, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_gateway_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<GatewayHandoff> {
-        self.gateway
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.gateway, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_chat_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<ChatHandoff> {
-        self.chat
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.chat, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_runs_handoff<V: 'static>(&self, cx: &Context<V>) -> Option<RunsHandoff> {
-        self.runs
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_handoff())
+        poll_entity(&self.runs, cx, |v| v.take_pending_handoff())
     }
     pub fn poll_env_active_change<V: 'static>(&self, cx: &Context<V>) -> Option<Option<String>> {
-        self.environments
-            .as_ref()
-            .and_then(|v| v.read(cx).take_pending_active_env())
+        poll_entity(&self.environments, cx, |v| v.take_pending_active_env())
     }
-
     /// Reloads mounted workspace-scoped views after an Import/Export modal commits changes.
     pub fn refresh_workspace_after_import<V: 'static>(&mut self, cx: &mut Context<V>) {
         if let Some(v) = &self.requests {
@@ -328,6 +315,7 @@ impl AppShell {
                 self.modules.open_connect_client_wizard(window, cx);
             }
             PaletteAction::ToggleSidebar => self.toggle_sidebar(cx),
+            PaletteAction::ToggleShortcutsOverlay => self.toggle_shortcuts_overlay(window, cx),
             PaletteAction::CycleThemeMode => self.toggle_theme_mode(cx),
             PaletteAction::ToggleLanguage => self.toggle_language(cx),
         }

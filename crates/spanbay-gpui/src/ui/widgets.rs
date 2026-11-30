@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 
 use super::icons::{UiIcon, icon_sized, icon_xs};
-use super::primitives::{Tone, h_row, v_col};
+use super::primitives::{Tone, h_row, ime_escape_guarded, v_col};
 use super::theme::{mono_font_family, mono_font_size, palette, to_hsla};
 
 /// Wraps the top-level shell view in `gpui-component`'s [`Root`] so native popovers, tooltips,
@@ -285,16 +285,19 @@ pub fn slider(state: &Entity<SliderState>) -> Slider {
 
 /// Seamless borderless multi-line textarea (used inside rounded composer cards).
 #[must_use]
-pub fn borderless_multiline(state: &Entity<TextareaState>) -> Textarea {
-    Textarea::new(state).appearance(false).bordered(false)
+pub fn borderless_multiline(state: &Entity<TextareaState>) -> Div {
+    ime_escape_guarded(
+        state,
+        Textarea::new(state).appearance(false).bordered(false),
+    )
 }
 
 /// Sunken macOS-style search field with leading magnifying-glass icon, comfortable 30px height,
 /// subtle sunken fill, hairline border, crisp 1px accent focus edge, and built-in clear button.
 #[must_use]
-pub fn search_input(state: &Entity<InputState>, cx: &App) -> Input {
+pub fn search_input(state: &Entity<InputState>, cx: &App) -> Div {
     let p = palette(cx);
-    Input::new(state)
+    let input = Input::new(state)
         .small()
         .cleanable(true)
         .prefix(
@@ -310,7 +313,8 @@ pub fn search_input(state: &Entity<InputState>, cx: &App) -> Input {
         .text_xs()
         .rounded(px(8.0))
         .bg(to_hsla(p.sunken))
-        .border_color(to_hsla(p.line_strong.composite_over(p.sunken)))
+        .border_color(to_hsla(p.line_strong.composite_over(p.sunken)));
+    ime_escape_guarded(state, input)
 }
 
 /// Bordered dropdown trigger pill (`label ▾`) with trailing chevron and active highlight,
