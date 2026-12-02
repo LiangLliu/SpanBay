@@ -8,9 +8,10 @@ use spanbay_desktop::core::model::items::{FlowBodyKind, FlowExtractionSource, Fl
 use spanbay_desktop::core::model::{HttpMethod, KeyValue};
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_secondary, card, checkbox,
-    choice_chip, code_editor, data_row, empty_inline, empty_state, h_row, meta_pill, palette,
-    section_header, subtab_strip, tab_bar_underline, tab_item, text_input, to_hsla, v_col,
+    Anchor, ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_secondary, card, checkbox,
+    code_editor, data_row, empty_inline, empty_state, h_row, meta_pill, palette, section_header,
+    segmented_toggle, select_dropdown, subtab_strip, tab_bar_underline, tab_item, text_input,
+    to_hsla, toggle_switch, v_col,
 };
 
 use super::inspector_exec::{render_assertions_tab, render_control_tab, render_output_tab};
@@ -178,48 +179,68 @@ fn render_request_tab(
         (Some(HttpMethod::Delete), "DELETE"),
     ];
 
-    let mut m_row = h_row().gap(px(4.0)).flex_wrap();
-    for (m, lbl) in methods {
-        m_row = m_row.child(
-            choice_chip(
-                SharedString::from(format!("flow-sm-{lbl}")),
-                lbl,
-                step.method_override == m,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(st) = this.selected_step_mut() {
-                    st.method_override = m;
-                    this.dirty = true;
-                    cx.notify();
-                }
-            })),
-        );
-    }
-
-    let mut bk_row = h_row().gap(px(4.0)).flex_wrap().child(
-        div()
-            .text_xs()
-            .text_color(to_hsla(p.muted))
-            .child(fl.inspector_body_kind()),
+    let method_opts: Vec<(SharedString, Option<HttpMethod>)> = methods
+        .iter()
+        .map(|&(m, lbl)| (SharedString::from(lbl), m))
+        .collect();
+    let method_cur_lbl = methods
+        .iter()
+        .find_map(|&(m, lbl)| (m == step.method_override).then_some(lbl))
+        .unwrap_or("Inherit");
+    let ent_m = cx.entity().clone();
+    let m_row = h_row().gap(px(8.0)).flex_wrap().child(
+        select_dropdown(
+            "flow-sm",
+            method_cur_lbl,
+            step.method_override.is_some(),
+            148.0,
+            method_opts,
+            step.method_override,
+            move |m, _, cx| {
+                ent_m.update(cx, |this, cx| {
+                    if let Some(st) = this.selected_step_mut() {
+                        st.method_override = m;
+                        this.dirty = true;
+                        cx.notify();
+                    }
+                });
+            },
+            cx,
+        )
+        .anchor(Anchor::TopLeft),
     );
-    for (bk, lbl) in BODY_KINDS {
-        bk_row = bk_row.child(
-            choice_chip(
-                SharedString::from(format!("flow-bk-{lbl}")),
-                lbl,
-                step.body_override_kind == bk,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(st) = this.selected_step_mut() {
-                    st.body_override_kind = bk;
-                    this.dirty = true;
-                    cx.notify();
-                }
-            })),
-        );
-    }
+
+    let bk_active = BODY_KINDS
+        .iter()
+        .position(|(bk, _)| *bk == step.body_override_kind)
+        .unwrap_or(0);
+    let bk_labels: Vec<&str> = BODY_KINDS.iter().map(|(_, lbl)| *lbl).collect();
+    let ent_bk = cx.entity().clone();
+    let bk_row = h_row()
+        .gap(px(8.0))
+        .flex_wrap()
+        .child(
+            div()
+                .text_xs()
+                .text_color(to_hsla(p.muted))
+                .child(fl.inspector_body_kind()),
+        )
+        .child(segmented_toggle(
+            "flow-bk",
+            &bk_labels,
+            bk_active,
+            move |idx, _, cx| {
+                let bk = BODY_KINDS.get(idx).map(|(k, _)| *k).unwrap_or(None);
+                ent_bk.update(cx, |this, cx| {
+                    if let Some(st) = this.selected_step_mut() {
+                        st.body_override_kind = bk;
+                        this.dirty = true;
+                        cx.notify();
+                    }
+                });
+            },
+            cx,
+        ));
 
     let source_bar = h_row()
         .w_full()
@@ -468,29 +489,54 @@ fn render_extractions_tab(
         }
     }
 
-    let mut src_row = h_row().gap(px(4.0)).flex_wrap();
-    for (src, lbl) in EXTRACTION_SOURCES {
-        src_row = src_row.child(
-            choice_chip(
-                SharedString::from(format!("flow-esrc-{lbl}")),
-                lbl,
-                view.new_ext_source == src,
+    let src_opts: Vec<(SharedString, FlowExtractionSource)> = EXTRACTION_SOURCES
+        .iter()
+        .map(|&(src, lbl)| (SharedString::from(lbl), src))
+        .collect();
+    let src_cur_lbl = EXTRACTION_SOURCES
+        .iter()
+        .find_map(|&(src, lbl)| (src == view.new_ext_source).then_some(lbl))
+        .unwrap_or("JSONPath");
+    let ent_src = cx.entity().clone();
+    let src_row = h_row()
+        .gap(px(12.0))
+        .flex_wrap()
+        .child(
+            select_dropdown(
+                "flow-esrc",
+                src_cur_lbl,
+                false,
+                168.0,
+                src_opts,
+                view.new_ext_source,
+                move |src, _, cx| {
+                    ent_src.update(cx, |this, cx| {
+                        this.new_ext_source = src;
+                        cx.notify();
+                    });
+                },
                 cx,
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.new_ext_source = src;
-                cx.notify();
-            })),
+            .anchor(Anchor::TopLeft),
+        )
+        .child(
+            h_row()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.ink_2))
+                        .child(fl.inspector_secret()),
+                )
+                .child(
+                    toggle_switch("flow-esec", view.new_ext_secret).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.new_ext_secret = !this.new_ext_secret;
+                            cx.notify();
+                        },
+                    )),
+                ),
         );
-    }
-    src_row = src_row.child(
-        choice_chip("flow-esec", fl.inspector_secret(), view.new_ext_secret, cx).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.new_ext_secret = !this.new_ext_secret;
-                cx.notify();
-            }),
-        ),
-    );
 
     box_el
         .child(src_row)

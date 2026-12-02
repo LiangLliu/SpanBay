@@ -7,8 +7,9 @@ use gpui_kit::{
 use spanbay_desktop::core::model::model_catalog::{CatalogSource, ModelCatalogRow};
 
 use crate::ui::{
-    DEFAULT_PAGE_SIZES, PaginationBar, StatusShape, Tone, UiIcon, badge, btn_ghost, filter_chip,
-    h_row, pagination_bar, palette, search_input, status_indicator, to_hsla, v_col,
+    DEFAULT_PAGE_SIZES, PaginationBar, StatusShape, Tone, UiIcon, btn_ghost, filter_chip, h_row,
+    inline_tag, mono_font_family, pagination_bar, palette, search_input, status_indicator, to_hsla,
+    v_col,
 };
 
 use super::CatalogSettingsView;
@@ -255,23 +256,24 @@ fn render_catalog_row(
     };
     let row_clone = row.clone();
 
+    let mono = mono_font_family(cx);
     let mut caps = h_row().gap(px(4.0)).flex_wrap();
     if row.source == CatalogSource::User {
-        caps = caps.child(badge(
+        caps = caps.child(inline_tag(
             crate::ui::tr(cx).settings().catalog_source_user(),
             Tone::Accent,
             cx,
         ));
     }
     if row.in_use.unwrap_or(0) > 0 {
-        caps = caps.child(badge(
+        caps = caps.child(inline_tag(
             crate::ui::tr(cx).settings().models_table_in_use(),
             Tone::Success,
             cx,
         ));
     }
     if row.provider_overrides > 0 {
-        caps = caps.child(badge(
+        caps = caps.child(inline_tag(
             crate::ui::tr(cx)
                 .settings()
                 .models_table_ovr(row.provider_overrides),
@@ -280,16 +282,25 @@ fn render_catalog_row(
         ));
     }
     if row.reasoning {
-        caps = caps.child(cap_chip(
+        caps = caps.child(inline_tag(
             crate::ui::tr(cx).settings().models_table_reason(),
+            Tone::Neutral,
             cx,
         ));
     }
     if row.vision {
-        caps = caps.child(cap_chip(crate::ui::tr(cx).common().cap_vision(), cx));
+        caps = caps.child(inline_tag(
+            crate::ui::tr(cx).common().cap_vision(),
+            Tone::Neutral,
+            cx,
+        ));
     }
     if row.tools {
-        caps = caps.child(cap_chip(crate::ui::tr(cx).common().cap_tools(), cx));
+        caps = caps.child(inline_tag(
+            crate::ui::tr(cx).common().cap_tools(),
+            Tone::Neutral,
+            cx,
+        ));
     }
 
     let mut el = div()
@@ -335,6 +346,7 @@ fn render_catalog_row(
                         .flex_wrap()
                         .child(
                             div()
+                                .font_family(mono.clone())
                                 .text_xs()
                                 .text_color(to_hsla(p.muted))
                                 .truncate()
@@ -346,6 +358,7 @@ fn render_catalog_row(
         .child(
             div()
                 .w(px(108.0))
+                .font_family(mono.clone())
                 .text_xs()
                 .text_color(to_hsla(p.ink_2))
                 .child(SharedString::from(ctx_str)),
@@ -355,6 +368,7 @@ fn render_catalog_row(
                 .w(px(82.0))
                 .flex()
                 .justify_end()
+                .font_family(mono.clone())
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(to_hsla(p.ink))
@@ -365,6 +379,7 @@ fn render_catalog_row(
                 .w(px(82.0))
                 .flex()
                 .justify_end()
+                .font_family(mono.clone())
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(to_hsla(p.ink))
@@ -375,6 +390,7 @@ fn render_catalog_row(
                 .w(px(110.0))
                 .flex()
                 .justify_end()
+                .font_family(mono)
                 .text_xs()
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(cache)),
@@ -384,7 +400,7 @@ fn render_catalog_row(
                 .w(px(88.0))
                 .flex()
                 .justify_end()
-                .child(badge(mode_label, mode_tone, cx)),
+                .child(inline_tag(mode_label, mode_tone, cx)),
         );
 
     if has_border {
@@ -393,18 +409,4 @@ fn render_catalog_row(
             .border_color(to_hsla(p.line.composite_over(p.surface)));
     }
     el
-}
-
-fn cap_chip(label: &'static str, cx: &gpui_kit::App) -> Div {
-    let p = palette(cx);
-    div()
-        .px(px(5.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .bg(to_hsla(p.sunken))
-        .border_1()
-        .border_color(to_hsla(p.line.composite_over(p.sunken)))
-        .text_size(px(10.5))
-        .text_color(to_hsla(p.muted))
-        .child(label)
 }

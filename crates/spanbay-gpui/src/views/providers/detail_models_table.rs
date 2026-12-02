@@ -13,8 +13,8 @@ use spanbay_desktop::core::llm::store::ProbeResult;
 
 use crate::ui::{
     DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_icon, card,
-    checkbox, format_tokens, h_row, page_slice, pagination_bar, palette, to_hsla, toggle_switch,
-    v_col,
+    checkbox, format_tokens, h_row, inline_tag, page_slice, pagination_bar, palette, to_hsla,
+    toggle_switch, v_col,
 };
 
 use super::ProvidersView;
@@ -189,19 +189,28 @@ pub(super) fn render_models_table(
                 ));
             }
             if m.tools {
-                tags = tags.child(cap_tag(crate::ui::tr(cx).common().cap_tools(), cx));
+                tags = tags.child(inline_tag(
+                    crate::ui::tr(cx).common().cap_tools(),
+                    Tone::Neutral,
+                    cx,
+                ));
             }
             if m.capabilities.reasoning.supported {
-                tags = tags.child(cap_tag(
+                tags = tags.child(inline_tag(
                     crate::ui::tr(cx).providers().prov_bench_table_reason(),
+                    Tone::Neutral,
                     cx,
                 ));
             }
             if m.vision || mv.inputs.iter().any(|i| i.modality == InputModality::Image) {
-                tags = tags.child(cap_tag(crate::ui::tr(cx).common().cap_vision(), cx));
+                tags = tags.child(inline_tag(
+                    crate::ui::tr(cx).common().cap_vision(),
+                    Tone::Neutral,
+                    cx,
+                ));
             }
             if mv.inputs.iter().any(|i| i.modality == InputModality::Pdf) {
-                tags = tags.child(cap_tag("PDF", cx));
+                tags = tags.child(inline_tag("PDF", Tone::Neutral, cx));
             }
 
             let row_bg = to_hsla(if checked { p.accent_soft } else { p.surface });
@@ -378,18 +387,4 @@ pub(super) fn render_models_table(
     }
 
     table_card
-}
-
-fn cap_tag(text: &'static str, cx: &gpui_kit::App) -> Div {
-    let p = palette(cx);
-    div()
-        .px(px(5.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .bg(to_hsla(p.sunken))
-        .border_1()
-        .border_color(to_hsla(p.line.composite_over(p.sunken)))
-        .text_size(px(10.5))
-        .text_color(to_hsla(p.muted))
-        .child(text)
 }

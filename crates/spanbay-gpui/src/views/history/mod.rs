@@ -25,8 +25,8 @@ use spanbay_desktop::core::model::HistoryFilter;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, PayloadViewer, btn_danger, btn_secondary, h_resizable, h_row,
-    modal_dialog, palette, resizable_panel, to_hsla,
+    InputEvent, InputState, PayloadViewer, Tone, btn_danger, btn_secondary, h_resizable, h_row,
+    palette, resizable_panel, to_hsla, toned_modal_dialog,
 };
 
 use state::{HistoryDetailTab, HistoryModal};
@@ -214,11 +214,12 @@ impl Render for HistoryView {
                     .on_click(cx.listener(|this, _, _, cx| this.clear_filtered(cx))),
                 )
                 .into_any_element();
-            root = root.child(modal_dialog(
+            root = root.child(toned_modal_dialog(
                 "hist-clear-modal",
                 crate::ui::Tr(self.lang)
                     .history()
                     .history_clear_filtered_history(),
+                Some(Tone::Danger),
                 440.0,
                 body,
                 footer,

@@ -4,8 +4,9 @@ use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styl
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_primary, btn_secondary,
-    empty_state, h_row, icon_xs, palette, settings_sub_well, to_hsla, toggle_switch, v_col,
+    Disableable as _, Tone, UiIcon, btn_danger, btn_ghost, btn_primary, btn_secondary, empty_state,
+    h_row, icon_xs, inline_tag, inline_tag_mono, meta_pill, mono_font_family, palette,
+    settings_sub_well, to_hsla, toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
@@ -23,6 +24,10 @@ pub(super) fn render_skills(
     let toolbar = h_row()
         .gap(px(8.0))
         .flex_wrap()
+        .child(meta_pill(
+            crate::ui::tr(cx).settings().page_defaults_local_only(),
+            cx,
+        ))
         .child(
             btn_secondary(
                 "skills-rescan",
@@ -59,19 +64,20 @@ pub(super) fn render_skills(
         );
 
     // ── Section 1: Skill folders ─────────────────────────────────────────────
+    let mono = mono_font_family(cx);
     let mut folder_rows = v_col();
     let folders = &view.skill_folders;
     for (idx, f) in folders.iter().enumerate() {
         let path_open = f.path.clone();
         let path_rm = f.path.clone();
         let status_badge = if !f.scanned {
-            badge(
+            inline_tag(
                 crate::ui::Tr(lang).settings().skills_not_found().to_owned(),
                 Tone::Warning,
                 cx,
             )
         } else if f.skill_count == 0 {
-            badge(
+            inline_tag(
                 crate::ui::Tr(lang)
                     .settings()
                     .skills_folder_empty()
@@ -80,7 +86,7 @@ pub(super) fn render_skills(
                 cx,
             )
         } else {
-            badge(
+            inline_tag(
                 crate::ui::tr(cx)
                     .settings()
                     .page_skills_skill_s(f.skill_count),
@@ -109,6 +115,7 @@ pub(super) fn render_skills(
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .font_family(mono.clone())
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(to_hsla(p.ink))
@@ -272,7 +279,7 @@ pub(super) fn render_skills(
                 let muted_fg = if sk.enabled { p.muted } else { p.faint };
 
                 let origin_cell = if is_managed {
-                    badge(
+                    inline_tag(
                         crate::ui::tr(cx).settings().page_skills_imported(),
                         if sk.enabled {
                             Tone::Accent
@@ -283,6 +290,7 @@ pub(super) fn render_skills(
                     )
                 } else {
                     div()
+                        .font_family(mono.clone())
                         .text_xs()
                         .text_color(to_hsla(muted_fg))
                         .truncate()
@@ -313,7 +321,7 @@ pub(super) fn render_skills(
                                             .child(SharedString::from(sk.name.clone())),
                                     )
                                     .children(entry.invalid.is_some().then(|| {
-                                        badge(
+                                        inline_tag(
                                             crate::ui::tr(cx)
                                                 .settings()
                                                 .page_skills_missing_description(),
@@ -331,7 +339,7 @@ pub(super) fn render_skills(
                             })),
                     )
                     .child(div().w(px(170.0)).min_w_0().child(origin_cell))
-                    .child(div().w(px(140.0)).child(badge(
+                    .child(div().w(px(140.0)).child(inline_tag_mono(
                         format!("/{}", sk.name),
                         Tone::Neutral,
                         cx,

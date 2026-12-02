@@ -23,7 +23,8 @@ use spanbay_desktop::state::NavModule;
 
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, active_language, badge, btn_icon,
-    btn_primary, btn_secondary, card, h_row, kbd_chip, palette, search_input, to_hsla, tr, v_col,
+    btn_primary, btn_secondary, card, h_row, kbd_chip, kbd_chip_accent, palette, search_input,
+    to_hsla, tr, v_col,
 };
 
 /// Logical card group rendered in the shortcuts cheatsheet grid.
@@ -274,7 +275,7 @@ impl Render for ShortcutsOverlayView {
                                         .flex_shrink_0()
                                         .gap(px(4.0))
                                         .child(if is_custom {
-                                            badge(disp, Tone::Accent, cx).into_any_element()
+                                            kbd_chip_accent(disp, cx).into_any_element()
                                         } else {
                                             kbd_chip(disp, cx).into_any_element()
                                         })

@@ -11,8 +11,9 @@ use spanbay_desktop::core::app::UnlistedModel;
 
 use crate::ui::{
     Anchor, DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, StatusShape, Tone, UiIcon,
-    badge, btn_ghost, btn_secondary, filter_chip, h_row, icon_xs, list_row, page_slice,
-    pagination_bar, palette, popover, search_input, select_pill, status_indicator, to_hsla, v_col,
+    btn_ghost, btn_secondary, filter_chip, h_row, icon_xs, inline_tag, menu_option,
+    mono_font_family, page_slice, pagination_bar, palette, popover, search_input, select_pill,
+    status_indicator, to_hsla, v_col,
 };
 
 use super::format::{format_basis, format_effective_price};
@@ -113,7 +114,7 @@ pub fn render_unlisted_tab(
             let e0 = ent.clone();
             let ph0 = pop_cx.entity().clone();
             list = list.child(
-                list_row("cat-unlisted-prov-all", sel_all, pop_cx, move |_, w, cx| {
+                menu_option("cat-unlisted-prov-all", sel_all, pop_cx, move |_, w, cx| {
                     e0.update(cx, |this, cx| {
                         this.unlisted_provider = None;
                         this.unlisted_page = 0;
@@ -131,7 +132,7 @@ pub fn render_unlisted_tab(
                 )
                 .children(sel_all.then(|| {
                     div()
-                        .text_color(to_hsla(pop_p.accent))
+                        .text_color(to_hsla(pop_p.accent_ink))
                         .child(icon_xs(UiIcon::Check))
                 })),
             );
@@ -141,7 +142,7 @@ pub fn render_unlisted_tab(
                 let pid_v = pid.clone();
                 let ph = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("cat-unlisted-prov-{i}")),
                         sel,
                         pop_cx,
@@ -165,7 +166,7 @@ pub fn render_unlisted_tab(
                     )
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -298,6 +299,7 @@ pub fn render_unlisted_tab(
                 ),
         );
     } else {
+        let mono = mono_font_family(cx);
         for (idx, item) in page_items.iter().enumerate() {
             let item_click = (*item).clone();
             let item_btn = (*item).clone();
@@ -310,6 +312,7 @@ pub fn render_unlisted_tab(
                         .gap(px(1.0))
                         .child(
                             div()
+                                .font_family(mono.clone())
                                 .text_xs()
                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(to_hsla(p.ink))
@@ -324,7 +327,7 @@ pub fn render_unlisted_tab(
                                 .child(SharedString::from(basis_str)),
                         )
                 }
-                None => div().w(px(175.0)).flex().items_center().child(badge(
+                None => div().w(px(175.0)).flex().items_center().child(inline_tag(
                     s.catalog_unlisted_status_unpriced(),
                     Tone::Warning,
                     cx,
@@ -350,6 +353,7 @@ pub fn render_unlisted_tab(
                     div()
                         .flex_1()
                         .min_w(px(200.0))
+                        .font_family(mono.clone())
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(to_hsla(p.accent_ink))

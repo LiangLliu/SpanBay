@@ -8,8 +8,8 @@ use spanbay_desktop::core::model::models::TlsCertificateKind;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec, HostDialog as _, RfdDialog};
 
 use crate::ui::{
-    Tone, alert_banner, btn_danger, btn_primary, btn_secondary, choice_chip, h_row, modal_dialog,
-    setting_row, text_input, v_col,
+    Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog,
+    segmented_toggle, setting_row, text_input, toggle_switch, toned_modal_dialog, v_col,
 };
 
 use super::state::{EnvModal, EnvironmentsView};
@@ -61,32 +61,32 @@ pub fn render_add_cookie_modal(
             div().w(px(280.0)).child(text_input(&view.ck_path_input)),
             cx,
         ))
-        .child(
-            h_row()
-                .gap(px(8.0))
-                .child(
-                    choice_chip("ck-m-sec", "Secure", secure, cx).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.active_modal = Some(EnvModal::AddCookie {
-                                secure: !secure,
-                                http_only,
-                            });
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    choice_chip("ck-m-http", "HttpOnly", http_only, cx).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.active_modal = Some(EnvModal::AddCookie {
-                                secure,
-                                http_only: !http_only,
-                            });
-                            cx.notify();
-                        },
-                    )),
-                ),
-        )
+        .child(setting_row(
+            "Secure",
+            None,
+            None,
+            toggle_switch("ck-m-sec", secure).on_click(cx.listener(move |this, _, _, cx| {
+                this.active_modal = Some(EnvModal::AddCookie {
+                    secure: !secure,
+                    http_only,
+                });
+                cx.notify();
+            })),
+            cx,
+        ))
+        .child(setting_row(
+            "HttpOnly",
+            None,
+            None,
+            toggle_switch("ck-m-http", http_only).on_click(cx.listener(move |this, _, _, cx| {
+                this.active_modal = Some(EnvModal::AddCookie {
+                    secure,
+                    http_only: !http_only,
+                });
+                cx.notify();
+            })),
+            cx,
+        ))
         .into_any_element();
     let footer = h_row()
         .gap(px(8.0))
@@ -132,45 +132,35 @@ pub fn render_add_cert_modal(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let is_client = kind == TlsCertificateKind::Client;
+    let cert_labels = [
+        crate::ui::Tr(view.lang)
+            .environments()
+            .modals_resources_client_mtls(),
+        crate::ui::Tr(view.lang)
+            .environments()
+            .modals_resources_custom_ca(),
+    ];
+    let ent_ck = cx.entity().clone();
     let body = v_col()
         .w_full()
         .gap(px(8.0))
-        .child(
-            h_row()
-                .gap(px(6.0))
-                .child(
-                    choice_chip(
-                        "cert-k-client",
-                        crate::ui::Tr(view.lang)
-                            .environments()
-                            .modals_resources_client_mtls(),
-                        is_client,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = Some(EnvModal::AddCert {
-                            kind: TlsCertificateKind::Client,
-                        });
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    choice_chip(
-                        "cert-k-ca",
-                        crate::ui::Tr(view.lang)
-                            .environments()
-                            .modals_resources_custom_ca(),
-                        !is_client,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = Some(EnvModal::AddCert {
-                            kind: TlsCertificateKind::Ca,
-                        });
-                        cx.notify();
-                    })),
-                ),
-        )
+        .child(segmented_toggle(
+            "cert-k",
+            &cert_labels,
+            usize::from(!is_client),
+            move |idx, _, cx| {
+                let next_kind = if idx == 1 {
+                    TlsCertificateKind::Ca
+                } else {
+                    TlsCertificateKind::Client
+                };
+                ent_ck.update(cx, |this, cx| {
+                    this.active_modal = Some(EnvModal::AddCert { kind: next_kind });
+                    cx.notify();
+                });
+            },
+            cx,
+        ))
         .child(setting_row(
             crate::ui::Tr(view.lang)
                 .environments()
@@ -353,11 +343,12 @@ pub fn render_delete_cert_modal(
             })),
         )
         .into_any_element();
-    modal_dialog(
+    toned_modal_dialog(
         "env-del-cert-modal",
         crate::ui::Tr(view.lang)
             .environments()
             .modals_resources_delete_tls_certificate(),
+        Some(Tone::Danger),
         440.0,
         body,
         footer,

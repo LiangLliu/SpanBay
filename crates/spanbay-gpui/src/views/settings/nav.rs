@@ -6,12 +6,120 @@ use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::state::{SettingsGroup, SettingsSection};
 
 use crate::ui::{
-    ScrollableElement as _, StatusShape, UiIcon, btn_secondary, empty_inline, h_row, icon_xs,
-    list_row, palette, search_input, status_indicator, to_hsla, v_col,
+    ScrollableElement as _, StatusShape, UiIcon, btn_ghost, btn_secondary, empty_inline, h_row,
+    icon_xs, is_compact, list_row, palette, search_input_with_kbd, status_indicator, to_hsla,
+    v_col,
 };
 
-use super::state_inputs::section_matches_query;
+use super::input_subs;
+use super::state_inputs::{SettingsModal, section_matches_query};
 use super::{SettingsView, agent};
+
+pub(super) fn render_settings_header(
+    view: &SettingsView,
+    lang: Language,
+    cx: &mut Context<SettingsView>,
+) -> gpui_kit::Div {
+    let p = palette(cx);
+    let group_lbl = view.active.group().label(lang);
+    let page_lbl = view.active.label(lang);
+    let show_group_crumb = group_lbl != page_lbl;
+    let mcp_sub_crumb = if view.active == SettingsSection::Mcp {
+        view.agent_view
+            .as_ref()
+            .and_then(|ag| ag.read(cx).mcp_sub_breadcrumb(cx))
+    } else {
+        None
+    };
+    let page_crumb_text = match mcp_sub_crumb {
+        Some(sub) => format!("{page_lbl} › {sub}"),
+        None => page_lbl.to_owned(),
+    };
+    let breadcrumb_row = h_row()
+        .gap(px(6.0))
+        .children(show_group_crumb.then(|| {
+            h_row()
+                .gap(px(6.0))
+                .text_xs()
+                .text_color(to_hsla(p.muted))
+                .child(group_lbl)
+                .child("›")
+        }))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(to_hsla(p.ink))
+                .child(page_crumb_text),
+        );
+    let (agent_err, agent_unsaved) = if view.active.group() == SettingsGroup::Agent
+        && let Some(ag) = &view.agent_view
+    {
+        let av = ag.read(cx);
+        (av.has_error(cx), av.has_unsaved())
+    } else {
+        (false, false)
+    };
+    let status_mark = (view.active != SettingsSection::About).then(|| {
+        let (fg, shape, text) = if view.last_save_error || agent_err {
+            (
+                to_hsla(p.bad),
+                StatusShape::Bad,
+                crate::ui::tr(cx).settings().settings_save_error(),
+            )
+        } else if agent_unsaved {
+            (
+                to_hsla(p.warn),
+                StatusShape::Warn,
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_personalization_unsaved_changes(),
+            )
+        } else {
+            (
+                to_hsla(p.ink_2),
+                StatusShape::Ok,
+                crate::ui::tr(cx).settings().settings_auto_saved(),
+            )
+        };
+        h_row()
+            .gap(px(6.0))
+            .text_xs()
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .text_color(fg)
+            .child(status_indicator(shape, cx))
+            .child(text)
+    });
+    let restore_page_btn = input_subs::can_reset_page(view.active).then(|| {
+        let sec = view.active;
+        btn_ghost(
+            "settings-restore-page",
+            crate::ui::tr(cx)
+                .settings()
+                .settings_restore_page_defaults(),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.modal = Some(SettingsModal::ConfirmRestorePage(sec));
+            cx.notify();
+        }))
+    });
+    let header_h = if is_compact(cx) { 42.0 } else { 48.0 };
+    h_row()
+        .h(px(header_h))
+        .flex_shrink_0()
+        .justify_between()
+        .px(px(16.0))
+        .bg(to_hsla(p.surface))
+        .border_b_1()
+        .border_color(to_hsla(p.line.composite_over(p.surface)))
+        .child(breadcrumb_row)
+        .child(
+            h_row()
+                .gap(px(10.0))
+                .children(status_mark)
+                .children(restore_page_btn),
+        )
+}
 
 pub(super) fn render_settings_sidebar(
     view: &SettingsView,
@@ -44,20 +152,14 @@ pub(super) fn render_settings_sidebar(
             continue;
         }
         nav_hits += matching.len();
-        let mut grp_hdr = h_row()
+        let grp_hdr = h_row()
             .px(px(8.0))
-            .pt(px(if group_idx == 0 { 4.0 } else { 10.0 }))
+            .pt(px(if group_idx == 0 { 4.0 } else { 14.0 }))
             .pb(px(4.0))
             .text_size(px(11.0))
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(to_hsla(p.faint))
             .child(group.label(lang));
-        if group_idx > 0 {
-            grp_hdr = grp_hdr
-                .mt(px(8.0))
-                .border_t_1()
-                .border_color(to_hsla(p.line.composite_over(p.pane)));
-        }
         group_idx += 1;
         nav = nav.child(grp_hdr);
         for sec in matching {
@@ -119,8 +221,15 @@ pub(super) fn render_settings_sidebar(
         ));
     }
 
+    let header_h = if is_compact(cx) { 42.0 } else { 48.0 };
+    let find_kbd = if cfg!(target_os = "macos") {
+        "⌘F"
+    } else {
+        "Ctrl+F"
+    };
+
     v_col()
-        .w(px(230.0))
+        .w(px(256.0))
         .h_full()
         .bg(to_hsla(p.pane))
         .border_r_1()
@@ -128,46 +237,27 @@ pub(super) fn render_settings_sidebar(
         .child(
             h_row()
                 .w_full()
-                .h(px(44.0))
+                .h(px(header_h))
                 .flex_shrink_0()
                 .px(px(10.0))
                 .border_b_1()
                 .border_color(to_hsla(p.line.composite_over(p.pane)))
                 .child(
-                    list_row(
-                        "settings-back",
-                        false,
-                        cx,
-                        cx.listener(|this, _, _, cx| {
+                    btn_ghost("settings-back", crate::ui::tr(cx).settings().nav_back())
+                        .icon(icon_xs(UiIcon::ChevronLeft))
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.pending_back.set(true);
                             cx.notify();
-                        }),
-                    )
-                    .w_full()
-                    .gap(px(6.0))
-                    .text_color(to_hsla(p.ink_2))
-                    .child(
-                        h_row()
-                            .gap(px(6.0))
-                            .child(icon_xs(UiIcon::ArrowLeft))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .child(crate::ui::tr(cx).settings().nav_back()),
-                            ),
-                    ),
+                        })),
                 ),
         )
         .child(
             div()
                 .w_full()
                 .px(px(10.0))
-                .pt(px(8.0))
-                .pb(px(6.0))
-                .border_b_1()
-                .border_color(to_hsla(p.line.composite_over(p.pane)))
-                .child(search_input(&view.search_input, cx)),
+                .pt(px(10.0))
+                .pb(px(4.0))
+                .child(search_input_with_kbd(&view.search_input, find_kbd, cx)),
         )
         .child(nav)
 }

@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use crate::ui::{
     Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog, palette,
-    setting_row, text_input, to_hsla, v_col,
+    setting_row, text_input, to_hsla, toned_modal_dialog, v_col,
 };
 
 use super::state::{EnvModal, EnvResourceTab, EnvironmentsView, PendingNavTransition};
@@ -211,9 +211,10 @@ pub fn render_delete_profile_modal(
             )),
         )
         .into_any_element();
-    modal_dialog(
+    toned_modal_dialog(
         "prof-delete-modal",
         ev.global_delete_profile_title(),
+        Some(Tone::Danger),
         430.0,
         body,
         footer,
@@ -257,9 +258,10 @@ pub fn render_host_change_confirm_modal(
             )),
         )
         .into_any_element();
-    modal_dialog(
+    toned_modal_dialog(
         "glob-host-confirm-modal",
         ev.global_host_confirm_title(),
+        Some(Tone::Warning),
         480.0,
         body,
         footer,
@@ -317,9 +319,10 @@ pub fn render_unsaved_guard_modal(
             )),
         )
         .into_any_element();
-    modal_dialog(
+    toned_modal_dialog(
         "env-unsaved-guard-modal",
         ev.unsaved_title(),
+        Some(Tone::Warning),
         460.0,
         body,
         footer,

@@ -21,12 +21,25 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
             .page_advanced_script_sandbox_limits(),
         Some(
             btn_ghost(
-                "adv-reset-all-sec",
+                "adv-reset-script-sec",
                 crate::ui::tr(cx).settings().page_defaults_reset(),
             )
             .icon(icon_xs(UiIcon::RotateCcw))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.reset_section(CoreSection::Advanced, cx);
+                this.reset_keys(
+                    CoreSection::Advanced,
+                    Some(
+                        [
+                            "script_loop_iteration_limit",
+                            "script_recursion_limit",
+                            "script_max_send_requests",
+                        ]
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                    ),
+                    cx,
+                );
             }))
             .into_any_element(),
         ),
@@ -42,23 +55,7 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .settings()
                         .page_advanced_stops_runaway_loops_in_pre(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(&view.inputs.adv_loop_limit, None, 116.0, cx))
-                    .child(
-                        btn_secondary("adv-save-loop", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.adv_loop_limit.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    1_000,
-                                    100_000_000,
-                                    CoreSection::Advanced,
-                                    |n| serde_json::json!({ "script_loop_iteration_limit": n }),
-                                    cx,
-                                );
-                            })),
-                    ),
+                number_field(&view.inputs.adv_loop_limit, None, 128.0, cx),
                 cx,
             ))
             .child(setting_row(
@@ -71,29 +68,7 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .settings()
                         .page_advanced_maximum_call_stack_depth_permitted(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.adv_recursion_limit,
-                        None,
-                        88.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary("adv-save-rec", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v =
-                                    this.inputs.adv_recursion_limit.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    16,
-                                    4_096,
-                                    CoreSection::Advanced,
-                                    |n| serde_json::json!({ "script_recursion_limit": n }),
-                                    cx,
-                                );
-                            })),
-                    ),
+                number_field(&view.inputs.adv_recursion_limit, None, 128.0, cx),
                 cx,
             ))
             .child(setting_row(
@@ -106,31 +81,12 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .settings()
                         .page_advanced_maximum_outbound_pm_sendrequest_calls(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.adv_send_requests,
-                        Some(crate::ui::tr(cx).settings().page_advanced_x()),
-                        84.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary(
-                            "adv-save-sendreq",
-                            crate::ui::tr(cx).common().kv_bulk_apply(),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let v = this.inputs.adv_send_requests.read(cx).value().to_string();
-                            this.commit_u64(
-                                &v,
-                                0,
-                                1_000,
-                                CoreSection::Advanced,
-                                |n| serde_json::json!({ "script_max_send_requests": n }),
-                                cx,
-                            );
-                        })),
-                    ),
+                number_field(
+                    &view.inputs.adv_send_requests,
+                    Some(crate::ui::tr(cx).settings().page_advanced_x()),
+                    128.0,
+                    cx,
+                ),
                 cx,
             )),
         cx,
@@ -140,7 +96,30 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
         crate::ui::tr(cx)
             .settings()
             .page_advanced_console_test_output_budgets(),
-        None,
+        Some(
+            btn_ghost(
+                "adv-reset-console-sec",
+                crate::ui::tr(cx).settings().page_defaults_reset(),
+            )
+            .icon(icon_xs(UiIcon::RotateCcw))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.reset_keys(
+                    CoreSection::Advanced,
+                    Some(
+                        [
+                            "console_max_entries",
+                            "console_max_message_bytes",
+                            "max_test_results",
+                        ]
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                    ),
+                    cx,
+                );
+            }))
+            .into_any_element(),
+        ),
         v_col()
             .w_full()
             .child(setting_row(
@@ -153,29 +132,12 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .settings()
                         .page_advanced_console_entries_retained_per_request(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.adv_console_entries,
-                        Some(crate::ui::tr(cx).settings().page_advanced_rows()),
-                        96.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary("adv-save-cent", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v =
-                                    this.inputs.adv_console_entries.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    10,
-                                    100_000,
-                                    CoreSection::Advanced,
-                                    |n| serde_json::json!({ "console_max_entries": n }),
-                                    cx,
-                                );
-                            })),
-                    ),
+                number_field(
+                    &view.inputs.adv_console_entries,
+                    Some(crate::ui::tr(cx).settings().page_advanced_rows()),
+                    128.0,
+                    cx,
+                ),
                 cx,
             ))
             .child(setting_row(
@@ -188,31 +150,7 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .settings()
                         .page_advanced_maximum_bytes_kept_per_console(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.adv_console_msg_kib,
-                        Some("KiB"),
-                        88.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary(
-                            "adv-save-cbytes",
-                            crate::ui::tr(cx).common().kv_bulk_apply(),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let v = this.inputs.adv_console_msg_kib.read(cx).value().to_string();
-                            this.commit_kib(
-                                &v,
-                                1,
-                                4_096,
-                                CoreSection::Advanced,
-                                "console_max_message_bytes",
-                                cx,
-                            );
-                        })),
-                    ),
+                number_field(&view.inputs.adv_console_msg_kib, Some("KiB"), 128.0, cx),
                 cx,
             ))
             .child(setting_row(
@@ -225,28 +163,12 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .settings()
                         .page_advanced_maximum_pm_test_assertion_results(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.adv_test_results,
-                        Some(crate::ui::tr(cx).settings().page_advanced_rows()),
-                        96.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary("adv-save-tests", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.adv_test_results.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    10,
-                                    100_000,
-                                    CoreSection::Advanced,
-                                    |n| serde_json::json!({ "max_test_results": n }),
-                                    cx,
-                                );
-                            })),
-                    ),
+                number_field(
+                    &view.inputs.adv_test_results,
+                    Some(crate::ui::tr(cx).settings().page_advanced_rows()),
+                    128.0,
+                    cx,
+                ),
                 cx,
             )),
         cx,

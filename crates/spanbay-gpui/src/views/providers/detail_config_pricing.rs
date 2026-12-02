@@ -13,7 +13,7 @@ use spanbay_desktop::core::model::model_catalog::{
 use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{
     Anchor, Disableable as _, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_primary,
-    btn_secondary, card, field_row, h_row, icon_xs, list_row, palette, popover, section_heading,
+    btn_secondary, card, field_row, h_row, icon_xs, menu_option, palette, popover, section_heading,
     select_pill, text_input, to_hsla, v_col,
 };
 
@@ -440,7 +440,7 @@ fn render_basis_picker(
             let sel_off = cur_fam.is_none();
             let (e0, ph0) = (ent.clone(), pop_cx.entity().clone());
             list = list.child(
-                list_row("cfg-pb-off", sel_off, pop_cx, move |_, window, cx| {
+                menu_option("cfg-pb-off", sel_off, pop_cx, move |_, window, cx| {
                     e0.update(cx, |this, cx| this.save_catalog_basis(None, cx));
                     ph0.update(cx, |st, cx| st.dismiss(window, cx));
                 })
@@ -455,7 +455,7 @@ fn render_basis_picker(
                 let sel = cur_fam.as_deref() == Some(sf.as_str());
                 let (e1, sf_v, ph1) = (ent.clone(), sf.clone(), pop_cx.entity().clone());
                 list = list.child(
-                    list_row("cfg-pb-sug", sel, pop_cx, move |_, window, cx| {
+                    menu_option("cfg-pb-sug", sel, pop_cx, move |_, window, cx| {
                         e1.update(cx, |this, cx| {
                             this.save_catalog_basis(Some(sf_v.clone()), cx)
                         });
@@ -481,7 +481,7 @@ fn render_basis_picker(
                 let (ef, fid, phf) = (ent.clone(), fam.id.clone(), pop_cx.entity().clone());
                 list =
                     list.child(
-                        list_row(
+                        menu_option(
                             SharedString::from(format!("cfg-pb-f-{fi}")),
                             sel,
                             pop_cx,
@@ -531,7 +531,7 @@ fn render_currency_picker(
             let sel_auto = current.is_none();
             let (e0, ph0) = (ent.clone(), pop_cx.entity().clone());
             list = list.child(
-                list_row("cfg-rc-auto", sel_auto, pop_cx, move |_, window, cx| {
+                menu_option("cfg-rc-auto", sel_auto, pop_cx, move |_, window, cx| {
                     e0.update(cx, |this, cx| {
                         this.relay_currency = None;
                         this.pricing_flash = None;
@@ -553,7 +553,7 @@ fn render_currency_picker(
                 let sel = current.as_deref() == Some(code);
                 let (ec, phc) = (ent.clone(), pop_cx.entity().clone());
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("cfg-rc-{code}")),
                         sel,
                         pop_cx,

@@ -6,10 +6,10 @@ use gpui_kit::{
 };
 
 use crate::ui::{
-    PaginationBar, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger,
-    btn_ghost, btn_icon, btn_primary, btn_secondary, card, choice_chip, empty_inline, empty_state,
-    h_row, icon_xs, kv_line, list_row, page_slice, pagination_bar, palette, search_input,
-    section_header, setting_row, text_input, to_hsla, toggle_switch, toolbar_strip, v_col,
+    Anchor, PaginationBar, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger,
+    btn_ghost, btn_icon, btn_primary, btn_secondary, card, empty_inline, empty_state, h_row,
+    icon_xs, kv_line, list_row, page_slice, pagination_bar, palette, search_input, section_header,
+    select_dropdown, setting_row, text_input, to_hsla, toggle_switch, toolbar_strip, v_col,
 };
 
 use super::state::{EnvModal, EnvironmentsView};
@@ -197,31 +197,32 @@ pub fn render_cookies_tab(
         let cur_http = ck.http_only;
         let cur_ss = ck.same_site.clone();
         let cur_ss_http = ck.same_site.clone();
-        let ss_opts: [(Option<&str>, &str); 4] = [
-            (None, "Default"),
-            (Some("Lax"), "Lax"),
-            (Some("Strict"), "Strict"),
-            (Some("None"), "None"),
+        let ss_opts: Vec<(SharedString, Option<String>)> = vec![
+            (SharedString::from("Default"), None),
+            (SharedString::from("Lax"), Some("Lax".to_owned())),
+            (SharedString::from("Strict"), Some("Strict".to_owned())),
+            (SharedString::from("None"), Some("None".to_owned())),
         ];
-        let mut ss_row = h_row().gap(px(4.0));
-        for (opt, lbl) in ss_opts {
-            let cid_ss = ck.id.as_str().to_owned();
-            let active = cur_ss.as_deref() == opt;
-            let next_ss = opt.map(str::to_owned);
-            ss_row = ss_row.child(
-                choice_chip(SharedString::from(format!("ck-ss-{lbl}")), lbl, active, cx).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.update_cookie_flags(
-                            cid_ss.clone(),
-                            cur_sec,
-                            cur_http,
-                            next_ss.clone(),
-                            cx,
-                        );
-                    }),
-                ),
-            );
-        }
+        let cur_ss_lbl = cur_ss.as_deref().unwrap_or("Default").to_owned();
+        let cid_ss = ck.id.as_str().to_owned();
+        let ent_ss = cx.entity().clone();
+        let ss_row = h_row().child(
+            select_dropdown(
+                "ck-ss",
+                cur_ss_lbl,
+                cur_ss.is_some(),
+                148.0,
+                ss_opts,
+                cur_ss.clone(),
+                move |next_ss, _, cx| {
+                    ent_ss.update(cx, |this, cx| {
+                        this.update_cookie_flags(cid_ss.clone(), cur_sec, cur_http, next_ss, cx);
+                    });
+                },
+                cx,
+            )
+            .anchor(Anchor::TopRight),
+        );
 
         div()
             .id("ck-detail-scroll")

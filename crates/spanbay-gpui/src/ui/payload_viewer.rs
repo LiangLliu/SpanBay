@@ -35,9 +35,9 @@ use crate::bridge::runtime;
 
 use super::data::choice_chip;
 use super::icons::{UiIcon, icon_xs};
+use super::menus::menu_option;
 use super::primitives::{
-    Tone, badge, btn_ghost, btn_icon, btn_secondary, code_editor, h_row, list_row, text_input,
-    v_col,
+    Tone, badge, btn_ghost, btn_icon, btn_secondary, code_editor, h_row, text_input, v_col,
 };
 use super::theme::{palette, to_hsla};
 use super::widgets::{popover, select_pill, tab_bar_segmented, tab_item};
@@ -310,13 +310,14 @@ pub fn payload_format_picker(
                     cx,
                 ))
                 .content(move |_, _, pop_cx| {
-                    let mut col = v_col().w(px(116.0)).gap(px(2.0));
+                    let pop_p = palette(pop_cx);
+                    let mut col = v_col().w(px(124.0)).gap(px(2.0));
                     for fmt in ALL_RESPONSE_FORMATS {
                         let sel = fmt == format;
                         let cb = on_pick_format.clone();
                         let ph = pop_cx.entity().clone();
                         col = col.child(
-                            list_row(
+                            menu_option(
                                 SharedString::from(format!("{id_prefix}-fmt-{fmt:?}")),
                                 sel,
                                 pop_cx,
@@ -325,7 +326,13 @@ pub fn payload_format_picker(
                                     ph.update(cx, |s, cx| s.dismiss(window, cx));
                                 },
                             )
-                            .child(div().text_xs().child(format_label(fmt))),
+                            .justify_between()
+                            .child(div().text_xs().child(format_label(fmt)))
+                            .children(sel.then(|| {
+                                div()
+                                    .text_color(to_hsla(pop_p.accent_ink))
+                                    .child(icon_xs(UiIcon::Check))
+                            })),
                         );
                     }
                     col

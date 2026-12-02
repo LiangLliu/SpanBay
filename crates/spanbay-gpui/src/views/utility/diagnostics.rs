@@ -24,8 +24,8 @@ use spanbay_desktop::state::NavModule;
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, WindowExt as _, badge, btn_ghost,
-    btn_secondary, card, choice_chip, empty_inline, h_row, icon_xs, palette, search_input,
-    section_heading, to_hsla, tr, v_col,
+    btn_secondary, card, empty_inline, h_row, icon_xs, palette, search_input, section_heading,
+    segmented_toggle, to_hsla, tr, v_col,
 };
 #[cfg(any(debug_assertions, feature = "test-support"))]
 use crate::ui::{tab_bar_segmented, tab_item};
@@ -334,46 +334,32 @@ impl DiagnosticsSheet {
                             ),
                     ),
             )
-            .child(
-                h_row()
-                    .gap(px(4.0))
-                    .child(
-                        choice_chip(
-                            "diag-pf-all",
-                            u.con_filter_all(),
-                            self.problem_filter == ProblemFilter::All,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.problem_filter = ProblemFilter::All;
+            .child({
+                let pf_labels = [u.con_filter_all(), u.con_filter_err(), u.con_filter_warn()];
+                let pf_active = match self.problem_filter {
+                    ProblemFilter::All => 0,
+                    ProblemFilter::Errors => 1,
+                    ProblemFilter::Warnings => 2,
+                };
+                let ent_pf = cx.entity().clone();
+                segmented_toggle(
+                    "diag-pf",
+                    &pf_labels,
+                    pf_active,
+                    move |idx, _, cx| {
+                        let next = match idx {
+                            1 => ProblemFilter::Errors,
+                            2 => ProblemFilter::Warnings,
+                            _ => ProblemFilter::All,
+                        };
+                        ent_pf.update(cx, |this, cx| {
+                            this.problem_filter = next;
                             cx.notify();
-                        })),
-                    )
-                    .child(
-                        choice_chip(
-                            "diag-pf-err",
-                            u.con_filter_err(),
-                            self.problem_filter == ProblemFilter::Errors,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.problem_filter = ProblemFilter::Errors;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        choice_chip(
-                            "diag-pf-warn",
-                            u.con_filter_warn(),
-                            self.problem_filter == ProblemFilter::Warnings,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.problem_filter = ProblemFilter::Warnings;
-                            cx.notify();
-                        })),
-                    ),
-            );
+                        });
+                    },
+                    cx,
+                )
+            });
 
         if filtered_problems.is_empty() {
             prob_card = prob_card.child(empty_inline(u.con_problems_empty(), None, None, cx));

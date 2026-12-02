@@ -82,7 +82,6 @@
   "req.editor_ai.add_message": "+ Add message",
   "req.editor_ai.assertions": "Assertions ({assert_cnt})",
   "req.editor_ai.captures_this_exchange_in_usage": "Captures this exchange in Usage & Logs regardless of global policy",
-  "req.editor_ai.click_to_cycle_role": "Click to cycle role",
   "req.editor_ai.from_builder": "From builder",
   "req.editor_ai.insert_sample_tool": "+ Insert sample tool",
   "req.editor_ai.keep_exchange_in_log": "Keep exchange in log",

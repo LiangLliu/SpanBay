@@ -7,8 +7,8 @@ use gpui_kit::{
 };
 
 use crate::ui::{
-    BarChart, UiIcon, card, choice_chip, currency_symbol, empty_state, h_row, palette,
-    section_header, to_hsla,
+    BarChart, UiIcon, card, currency_symbol, empty_state, h_row, palette, section_header,
+    segmented_toggle, to_hsla,
 };
 
 use super::state::{ChartMetric, UsageView, fmt_compact, fmt_latency};
@@ -78,41 +78,53 @@ fn format_tooltip_value(metric: ChartMetric, value: f64, currency: &str) -> Shar
 pub fn render_trend_chart(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement {
     let p = palette(cx);
     let cur = view.active_currency();
-    let mut metric_bar = h_row().gap(px(4.0)).flex_wrap();
-    for m in ChartMetric::ALL {
-        metric_bar = metric_bar.child(
-            choice_chip(
-                SharedString::from(format!("u-cm-{m:?}")),
-                m.label(view.lang),
-                view.chart_metric == m,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+    let metric_labels: Vec<&str> = ChartMetric::ALL
+        .iter()
+        .map(|m| m.label(view.lang))
+        .collect();
+    let metric_active = ChartMetric::ALL
+        .iter()
+        .position(|m| *m == view.chart_metric)
+        .unwrap_or(0);
+    let ent_m = cx.entity().clone();
+    let mut metric_bar = h_row().gap(px(8.0)).flex_wrap().child(segmented_toggle(
+        "u-cm",
+        &metric_labels,
+        metric_active,
+        move |idx, _, cx| {
+            let m = ChartMetric::ALL
+                .get(idx)
+                .copied()
+                .unwrap_or(ChartMetric::Calls);
+            ent_m.update(cx, |this, cx| {
                 this.chart_metric = m;
                 cx.notify();
-            })),
-        );
-    }
+            });
+        },
+        cx,
+    ));
 
     if view.chart_metric == ChartMetric::Cost
         && let Some(sum) = &view.summary
         && sum.currencies.len() > 1
     {
-        for c in &sum.currencies {
-            let cc = c.clone();
-            metric_bar = metric_bar.child(
-                choice_chip(
-                    SharedString::from(format!("u-cur-{c}")),
-                    c.clone(),
-                    cur == *c,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected_currency = Some(cc.clone());
-                    cx.notify();
-                })),
-            );
-        }
+        let currencies = sum.currencies.clone();
+        let cur_active = currencies.iter().position(|c| *c == cur).unwrap_or(0);
+        let ent_c = cx.entity().clone();
+        metric_bar = metric_bar.child(segmented_toggle(
+            "u-cur",
+            &sum.currencies,
+            cur_active,
+            move |idx, _, cx| {
+                if let Some(cc) = currencies.get(idx).cloned() {
+                    ent_c.update(cx, |this, cx| {
+                        this.selected_currency = Some(cc);
+                        cx.notify();
+                    });
+                }
+            },
+            cx,
+        ));
     }
 
     let series = view

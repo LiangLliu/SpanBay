@@ -6,6 +6,7 @@
 //! - Segmented waterfall timing bars (supports single-span Agent steps and multi-phase HTTP
 //!   `DNS / TLS / TTFB / Body` bars)
 
+use gpui_kit::component::Disableable as _;
 use gpui_kit::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
     div, px,
@@ -13,7 +14,6 @@ use gpui_kit::{
 use spanbay_desktop::state::{PositionedLaneBand, ProcessEdgeTone, ProcessTimingPhase};
 
 use super::dag_canvas::ProcessLaneDraw;
-use super::data::choice_chip;
 use super::primitives::{h_row, v_col};
 use super::theme::{palette, to_hsla};
 
@@ -238,15 +238,45 @@ pub fn process_segmented_waterfall_bar(
         .into_any_element()
 }
 
-/// Selectable zoom preset chip shared by Process Graph toolbars (`Flows` and `Runs`).
-pub fn process_zoom_pill<V: 'static>(
-    id: &'static str,
-    label: &'static str,
-    target: f32,
+/// Compact `[-] 100% [+]` zoom stepper matching prototype `.pv-bar` zoom controls (shared by
+/// `Flows` and `Runs`). Clicking the percentage readout resets zoom to `100%`.
+pub fn process_zoom_stepper<V: 'static>(
+    id_prefix: &'static str,
     current: f32,
-    on_zoom: impl Fn(&mut V, f32, &mut Context<V>) + 'static,
+    on_zoom: impl Fn(&mut V, f32, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
-    choice_chip(id, label, (current - target).abs() < 0.02, cx)
-        .on_click(cx.listener(move |this, _, _, cx| on_zoom(this, target, cx)))
+    let p = palette(cx);
+    let clamped = current.clamp(0.75, 1.15);
+    let pct = (clamped * 100.0).round() as i32;
+    let out_cb = on_zoom.clone();
+    let reset_cb = on_zoom.clone();
+    let in_cb = on_zoom;
+    let zoom_out = if clamped > 1.01 { 1.0 } else { 0.75 };
+    let zoom_in = if clamped < 0.99 { 1.0 } else { 1.15 };
+    h_row()
+        .h(px(28.0))
+        .rounded(px(6.0))
+        .bg(to_hsla(p.surface))
+        .border_1()
+        .border_color(to_hsla(p.line_control.composite_over(p.surface)))
+        .overflow_hidden()
+        .child(
+            super::primitives::btn_ghost(SharedString::from(format!("{id_prefix}-out")), "−")
+                .disabled(clamped <= 0.76)
+                .on_click(cx.listener(move |this, _, _, cx| out_cb(this, zoom_out, cx))),
+        )
+        .child(
+            super::primitives::btn_ghost(
+                SharedString::from(format!("{id_prefix}-100")),
+                format!("{pct}%"),
+            )
+            .font_family(super::theme::mono_font_family(cx))
+            .on_click(cx.listener(move |this, _, _, cx| reset_cb(this, 1.0, cx))),
+        )
+        .child(
+            super::primitives::btn_ghost(SharedString::from(format!("{id_prefix}-in")), "+")
+                .disabled(clamped >= 1.14)
+                .on_click(cx.listener(move |this, _, _, cx| in_cb(this, zoom_in, cx))),
+        )
 }

@@ -8,8 +8,8 @@ use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
     Anchor, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, card, h_row, icon_xs, list_row, palette, popover, section_heading, select_pill,
-    table_header, to_hsla, v_col,
+    btn_secondary, card, h_row, icon_xs, menu_option, palette, popover, section_heading,
+    select_pill, table_header, to_hsla, v_col,
 };
 use crate::views::providers::format::format_rule_status;
 
@@ -64,7 +64,7 @@ pub fn render_rules_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> gp
                     let ent = ent.clone();
                     let pop_h = cx.entity().clone();
                     list = list.child(
-                        list_row(
+                        menu_option(
                             SharedString::from(format!("rule-pick-{idx}")),
                             false,
                             cx,
@@ -396,7 +396,7 @@ fn render_rule_editor_card(
                 let pop_h = cx.entity().clone();
                 let pname = ent.read(cx).provider_name(&pid);
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("fb-cand-{i}")),
                         false,
                         cx,

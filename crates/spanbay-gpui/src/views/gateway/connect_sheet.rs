@@ -17,8 +17,8 @@ use spanbay_desktop::core::llm::store::ClientInput;
 
 use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{
-    Anchor, InputState, ScrollableElement as _, Tone, alert_banner, badge, btn_secondary, h_row,
-    list_row, modal_dialog, palette, popover, select_pill, to_hsla, v_col,
+    Anchor, InputState, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_secondary,
+    h_row, icon_xs, menu_option, modal_dialog, palette, popover, select_pill, to_hsla, v_col,
 };
 
 use super::connect_sheet_body::{
@@ -386,10 +386,20 @@ impl Render for ConnectClientSheet {
                     .map_or_else(|| id.to_owned(), |(_, d)| d.clone())
             })
             .unwrap_or_else(|| pr.prov_connect_sheet_pick_default_model().into());
+        let cur_model_id = self.selected_model.clone();
         let model_picker = popover("conn-model-pop")
             .anchor(Anchor::TopLeft)
-            .trigger(select_pill("conn-model-trig", cur_model, false, cx).w_full())
+            .trigger(
+                select_pill(
+                    "conn-model-trig",
+                    cur_model,
+                    self.selected_model.is_some(),
+                    cx,
+                )
+                .w_full(),
+            )
             .content(move |_, _, cx| {
+                let pop_p = palette(cx);
                 let list_h = ((models_list.len().min(60) as f32) * 30.0 + 12.0).clamp(56.0, 280.0);
                 let mut col = v_col().w(px(300.0)).gap(px(2.0)).p(px(6.0));
                 if models_list.is_empty() {
@@ -403,12 +413,13 @@ impl Render for ConnectClientSheet {
                 } else {
                     for (i, (m_id, m_disp)) in models_list.iter().take(60).enumerate() {
                         let m_val = m_id.clone();
+                        let sel = cur_model_id.as_deref() == Some(m_id.as_str());
                         let ent = ent_m.clone();
                         let pop_h = cx.entity().clone();
                         col = col.child(
-                            list_row(
+                            menu_option(
                                 SharedString::from(format!("conn-m-{i}")),
-                                false,
+                                sel,
                                 cx,
                                 move |_, window, cx| {
                                     ent.update(cx, |this, cx| {
@@ -418,12 +429,22 @@ impl Render for ConnectClientSheet {
                                     pop_h.update(cx, |s, cx| s.dismiss(window, cx));
                                 },
                             )
+                            .justify_between()
+                            .gap(px(6.0))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_xs()
                                     .truncate()
                                     .child(SharedString::from(m_disp.clone())),
-                            ),
+                            )
+                            .children(sel.then(|| {
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(to_hsla(pop_p.accent_ink))
+                                    .child(icon_xs(UiIcon::Check))
+                            })),
                         );
                     }
                 }

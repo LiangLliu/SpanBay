@@ -8,7 +8,8 @@ use spanbay_desktop::core::llm::store::GatewayClient;
 
 use crate::ui::{
     PaginationBar, Tone, UiIcon, badge, btn_ghost, btn_primary, btn_secondary, card, choice_chip,
-    h_row, icon_xs, page_slice, pagination_bar, palette, text_input, to_hsla, toggle_switch, v_col,
+    h_row, icon_xs, number_field, page_slice, pagination_bar, palette, to_hsla, toggle_switch,
+    v_col,
 };
 
 use super::GatewayView;
@@ -155,7 +156,7 @@ pub fn render_client_policy_editor(
                 h_row()
                     .gap(px(4.0))
                     .child(div().text_xs().text_color(to_hsla(p.muted)).child("RPM"))
-                    .child(div().w(px(80.0)).child(text_input(&view.client_rpm_input))),
+                    .child(number_field(&view.client_rpm_input, None, 104.0, cx)),
             )
             .child(
                 h_row()
@@ -166,7 +167,7 @@ pub fn render_client_policy_editor(
                             .text_color(to_hsla(p.muted))
                             .child(pr.prov_gateway_backups_max_conc()),
                     )
-                    .child(div().w(px(72.0)).child(text_input(&view.client_conc_input))),
+                    .child(number_field(&view.client_conc_input, None, 104.0, cx)),
             )
             .child(
                 btn_primary("cl-save-pol", pr.gwa_gateway_limits_save()).on_click(cx.listener(

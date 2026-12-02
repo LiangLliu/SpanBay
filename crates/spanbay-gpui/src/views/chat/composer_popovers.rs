@@ -2,15 +2,15 @@
 //! unified Execution Mode (`Ask / Auto read-only / Plan / Full access`), and
 //! unified Model · Reasoning Effort · Web Search selector.
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::agent::model::ReasoningEffort;
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
-    Anchor, ScrollableElement as _, UiIcon, btn_ghost, h_row, icon_xs, list_row, palette, pill_btn,
-    popover, search_input, section_heading, to_hsla, v_col,
+    Anchor, ScrollableElement as _, UiIcon, btn_ghost, h_row, icon_xs, menu_option,
+    mono_font_family, palette, pill_btn, popover, search_input, section_heading, segmented_toggle,
+    to_hsla, toggle_switch, v_col,
 };
 
 use super::ChatView;
@@ -83,7 +83,7 @@ pub fn render_perm_popover(
                 let entity = chat_ref.clone();
                 let pop_handle = pop_cx.entity().clone();
                 box_el = box_el.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("perm-opt-{opt:?}")),
                         selected,
                         pop_cx,
@@ -97,6 +97,10 @@ pub fn render_perm_popover(
                             pop_handle.update(cx, |st, cx| st.dismiss(window, cx));
                         },
                     )
+                    .h_auto()
+                    .py(px(6.0))
+                    .justify_between()
+                    .gap(px(8.0))
                     .child(
                         v_col()
                             .flex_1()
@@ -112,7 +116,8 @@ pub fn render_perm_popover(
                     )
                     .children(selected.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .flex_shrink_0()
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -120,10 +125,14 @@ pub fn render_perm_popover(
             let ent_plan = chat_ref.clone();
             let pop_plan = pop_cx.entity().clone();
             box_el = box_el.child(
-                list_row("chat-plan-toggle", plan_on, pop_cx, move |_, window, cx| {
+                menu_option("chat-plan-toggle", plan_on, pop_cx, move |_, window, cx| {
                     ent_plan.update(cx, |this, cx| this.toggle_plan_mode(cx));
                     pop_plan.update(cx, |st, cx| st.dismiss(window, cx));
                 })
+                .h_auto()
+                .py(px(6.0))
+                .justify_between()
+                .gap(px(8.0))
                 .child(
                     v_col()
                         .flex_1()
@@ -144,7 +153,8 @@ pub fn render_perm_popover(
                 )
                 .children(plan_on.then(|| {
                     div()
-                        .text_color(to_hsla(pop_p.accent))
+                        .flex_shrink_0()
+                        .text_color(to_hsla(pop_p.accent_ink))
                         .child(icon_xs(UiIcon::Check))
                 })),
             );
@@ -267,7 +277,7 @@ pub fn render_model_popover(
                     let entity = chat_ref.clone();
                     let pop_handle = pop_cx.entity().clone();
                     rows = rows.child(
-                        list_row(
+                        menu_option(
                             SharedString::from(format!("model-opt-{i}")),
                             selected,
                             pop_cx,
@@ -298,6 +308,7 @@ pub fn render_model_popover(
                                     div()
                                         .flex_1()
                                         .min_w_0()
+                                        .font_family(mono_font_family(pop_cx))
                                         .text_xs()
                                         .font_weight(if selected {
                                             gpui_kit::FontWeight::SEMIBOLD
@@ -312,7 +323,7 @@ pub fn render_model_popover(
                         .children(selected.then(|| {
                             div()
                                 .flex_shrink_0()
-                                .text_color(to_hsla(pop_p.accent))
+                                .text_color(to_hsla(pop_p.accent_ink))
                                 .child(icon_xs(UiIcon::Check))
                         })),
                     );
@@ -340,26 +351,27 @@ pub fn render_model_popover(
                 (Some(ReasoningEffort::High), pch.composer_popovers_high()),
                 (Some(ReasoningEffort::Max), pch.composer_popovers_max()),
             ];
-            let mut effort_row = h_row().w_full().gap(px(2.0)).flex_wrap();
-            for (val, text) in effort_opts {
-                let selected = val == effort;
-                let entity = chat_ref.clone();
-                effort_row = effort_row.child(
-                    btn_ghost(SharedString::from(format!("effort-opt-{val:?}")), text)
-                        .when(selected, |b| {
-                            b.bg(to_hsla(pop_p.accent_soft))
-                                .text_color(to_hsla(pop_p.accent_ink))
-                        })
-                        .on_click(move |_, _, cx| {
-                            entity.update(cx, |this, cx| this.set_reasoning_effort(val, cx));
-                        }),
-                );
-            }
+            let effort_active = effort_opts
+                .iter()
+                .position(|(val, _)| *val == effort)
+                .unwrap_or(0);
+            let effort_labels: Vec<&str> = effort_opts.iter().map(|(_, text)| *text).collect();
+            let ent_eff = chat_ref.clone();
+            let effort_row = segmented_toggle(
+                "effort-opt",
+                &effort_labels,
+                effort_active,
+                move |idx, _, cx| {
+                    let val = effort_opts.get(idx).map(|(v, _)| *v).unwrap_or(None);
+                    ent_eff.update(cx, |this, cx| this.set_reasoning_effort(val, cx));
+                },
+                pop_cx,
+            );
             let ent_web = chat_ref.clone();
             let footer = v_col()
                 .w_full()
-                .gap(px(6.0))
-                .pt(px(6.0))
+                .gap(px(8.0))
+                .pt(px(8.0))
                 .px(px(6.0))
                 .border_t_1()
                 .border_color(to_hsla(pop_p.line.composite_over(pop_p.surface)))
@@ -375,26 +387,29 @@ pub fn render_model_popover(
                         .w_full()
                         .justify_between()
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(to_hsla(pop_p.ink_2))
-                                .child(pch.composer_web()),
+                            h_row()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_color(to_hsla(pop_p.muted))
+                                        .child(icon_xs(UiIcon::Globe)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(to_hsla(pop_p.ink_2))
+                                        .child(pch.composer_web()),
+                                ),
                         )
-                        .child(
-                            pill_btn(
-                                "chat-web-toggle",
-                                pch.composer_web(),
-                                Some(UiIcon::Globe),
-                                web_on,
-                            )
-                            .on_click(move |_, _, cx| {
+                        .child(toggle_switch("chat-web-toggle", web_on).on_click(
+                            move |_, _, cx| {
                                 ent_web.update(cx, |this, cx| this.toggle_web_enabled(cx));
-                            }),
-                        ),
+                            },
+                        )),
                 );
 
             v_col()
-                .w(px(348.0))
+                .w(px(380.0))
                 .gap(px(2.0))
                 .child(header)
                 .child(body)

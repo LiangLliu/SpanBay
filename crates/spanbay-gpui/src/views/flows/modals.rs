@@ -11,7 +11,8 @@ use spanbay_desktop::core::model::items::FlowStepKind;
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, btn_danger, btn_icon, btn_primary,
     btn_secondary, data_row, empty_inline, h_row, icon_xs, list_row, method_badge, modal_dialog,
-    palette, search_input, section_header, setting_row, text_input, to_hsla, toggle_switch, v_col,
+    palette, search_input, section_header, setting_row, text_input, to_hsla, toggle_switch,
+    toned_modal_dialog, v_col,
 };
 
 use super::state::{FlowModal, FlowsView};
@@ -100,9 +101,10 @@ pub fn render_modal(
                     )),
                 )
                 .into_any_element();
-            modal_dialog(
+            toned_modal_dialog(
                 "flow-delete-modal",
                 fl.modals_delete_flow(),
+                Some(Tone::Danger),
                 430.0,
                 body,
                 footer,
@@ -140,9 +142,10 @@ pub fn render_modal(
                     )),
                 )
                 .into_any_element();
-            modal_dialog(
+            toned_modal_dialog(
                 "flow-guard-modal",
                 fl.modals_production_environment_guard(),
+                Some(Tone::Warning),
                 460.0,
                 body,
                 footer,

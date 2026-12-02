@@ -34,7 +34,7 @@ use spanbay_desktop::streams::channel_sink;
 
 use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::{
-    InputEvent, InputState, Tone, WindowExt as _, badge, btn_primary, card, h_row, palette,
+    InputEvent, InputState, Tone, WindowExt as _, btn_primary, card, h_row, inline_tag, palette,
     tab_bar_underline, tab_item, to_hsla, v_col,
 };
 
@@ -531,7 +531,7 @@ impl Render for CatalogSettingsView {
             .gap(px(8.0))
             .pb(px(5.0))
             .children((unpriced_count > 0).then(|| {
-                badge(
+                inline_tag(
                     s.catalog_unlisted_unpriced_badge(unpriced_count),
                     Tone::Warning,
                     cx,

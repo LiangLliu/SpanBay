@@ -31,9 +31,9 @@ use spanbay_desktop::time::format_local_time;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, UiIcon, btn_danger, btn_ghost, btn_secondary, dismissible_banner,
-    h_resizable, h_row, icon_xs, modal_dialog, palette, resizable_panel, tab_bar_segmented,
-    tab_bar_underline, tab_item, to_hsla, toolbar_strip, v_col,
+    InputEvent, InputState, Tone, UiIcon, btn_danger, btn_ghost, btn_secondary, dismissible_banner,
+    h_resizable, h_row, icon_xs, palette, resizable_panel, tab_bar_segmented, tab_bar_underline,
+    tab_item, to_hsla, toned_modal_dialog, toolbar_strip, v_col,
 };
 
 use state::{BreakdownDim, CallsQuickFilter, ChartMetric, RangePreset, UsageModal, UsageViewTab};
@@ -422,9 +422,10 @@ impl Render for UsageView {
                     })),
                 )
                 .into_any_element();
-            root = root.child(modal_dialog(
+            root = root.child(toned_modal_dialog(
                 "usage-confirm-modal",
                 title,
+                Some(Tone::Danger),
                 440.0,
                 body,
                 footer,

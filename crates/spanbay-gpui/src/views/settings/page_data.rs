@@ -7,9 +7,10 @@ use spanbay_desktop::core::app::SyncFolderKind;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, badge, btn_danger, btn_ghost, btn_primary,
-    btn_secondary, choice_chip, h_row, icon_xs, kpi_card, number_field, palette, setting_row,
-    settings_section, settings_sub_well, spinner_xs, to_hsla, toggle_switch, v_col,
+    Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_ghost, btn_primary,
+    btn_secondary, h_row, icon_xs, inline_tag, kpi_card, meta_pill, number_field, palette,
+    select_dropdown, setting_row, settings_section, settings_sub_well, spinner_xs, to_hsla,
+    toggle_switch, v_col,
 };
 
 use super::SettingsView;
@@ -121,11 +122,21 @@ fn render_storage_section(view: &SettingsView, cx: &mut Context<SettingsView>) -
                         .min_w_0()
                         .gap(px(2.5))
                         .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .text_color(to_hsla(p.ink))
-                                .child(crate::ui::tr(cx).settings().page_data_data_directory()),
+                            h_row()
+                                .gap(px(7.0))
+                                .child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .text_color(to_hsla(p.ink))
+                                        .child(
+                                            crate::ui::tr(cx).settings().page_data_data_directory(),
+                                        ),
+                                )
+                                .child(meta_pill(
+                                    crate::ui::tr(cx).settings().page_defaults_local_only(),
+                                    cx,
+                                )),
                         )
                         .child(
                             div()
@@ -255,74 +266,81 @@ fn render_storage_section(view: &SettingsView, cx: &mut Context<SettingsView>) -
 
 fn render_retention_section(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_kit::Div {
     let data = &view.settings.data;
+    let s = crate::ui::tr(cx).settings();
+    let label_for_days = |days: u16| -> SharedString {
+        if days == 0 {
+            SharedString::from(s.notify_off())
+        } else {
+            SharedString::from(s.page_data_d(days))
+        }
+    };
+    let mut presets: Vec<u16> = vec![0, 30, 90, 180, 365];
+    if !presets.contains(&data.chat_retention_days) {
+        presets.push(data.chat_retention_days);
+        presets.sort_unstable();
+    }
+    let chat_ret_opts: Vec<(SharedString, u16)> = presets
+        .into_iter()
+        .map(|d| (label_for_days(d), d))
+        .collect();
+    let cur_chat_ret_label = label_for_days(data.chat_retention_days);
+    let ent_ret = cx.entity().clone();
+
     let rows = v_col()
         .w_full()
         .child(setting_row(
-            crate::ui::tr(cx)
-                .settings()
-                .page_data_request_history_limit_per_workspace(),
+            s.page_data_request_history_limit_per_workspace(),
             None,
             Some(SharedString::from(
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_data_oldest_request_history_entries_are(),
+                s.page_data_oldest_request_history_entries_are(),
             )),
-            h_row()
-                .gap(px(6.0))
-                .child(number_field(
-                    &view.inputs.history_retention,
-                    Some(crate::ui::tr(cx).settings().page_advanced_rows()),
-                    96.0,
-                    cx,
-                ))
-                .child(
-                    btn_secondary("data-save-hist", crate::ui::tr(cx).common().kv_bulk_apply())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let v = this.inputs.history_retention.read(cx).value().to_string();
-                            this.commit_u64(
-                                &v,
-                                10,
-                                100_000,
-                                CoreSection::Data,
-                                |n| serde_json::json!({ "history_retention": n }),
-                                cx,
-                            );
-                        })),
-                ),
+            number_field(
+                &view.inputs.history_retention,
+                Some(s.page_advanced_rows()),
+                128.0,
+                cx,
+            ),
             cx,
         ))
         .child(setting_row(
-            crate::ui::tr(cx).settings().page_data_chat_auto_retention(),
+            s.page_data_chat_auto_retention(),
             None,
             Some(SharedString::from(
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_data_removes_inactive_chats_older_than(),
+                s.page_data_removes_inactive_chats_older_than(),
             )),
-            h_row()
-                .gap(px(5.0))
-                .children([0u16, 30, 90, 180, 365].into_iter().map(|days| {
-                    let label = if days == 0 {
-                        crate::ui::tr(cx).settings().notify_off().to_owned()
-                    } else {
-                        crate::ui::tr(cx).settings().page_data_d(days)
-                    };
-                    choice_chip(
-                        SharedString::from(format!("chat-ret-{days}")),
-                        label,
-                        data.chat_retention_days == days,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_chat_retention_days(days, cx);
-                    }))
-                })),
+            select_dropdown(
+                "chat-ret",
+                cur_chat_ret_label,
+                false,
+                160.0,
+                chat_ret_opts,
+                data.chat_retention_days,
+                move |days, _, cx| {
+                    ent_ret.update(cx, |this, cx| this.select_chat_retention_days(days, cx));
+                },
+                cx,
+            ),
             cx,
         ));
 
     let mut sec = v_col().w_full().gap(px(10.0)).child(settings_section(
-        crate::ui::tr(cx).settings().page_data_retention_policies(),
-        None,
+        s.page_data_retention_policies(),
+        Some(
+            btn_ghost("data-reset-ret", s.page_defaults_reset())
+                .icon(icon_xs(UiIcon::RotateCcw))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.chat_retention_preview = None;
+                    this.reset_keys(
+                        CoreSection::Data,
+                        Some(vec![
+                            "history_retention".into(),
+                            "chat_retention_days".into(),
+                        ]),
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+        ),
         rows,
         cx,
     ));
@@ -368,17 +386,17 @@ fn render_sync_section(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
     let has_dir = !sync.directory.trim().is_empty();
 
     let kind_badge = view.sync_folder_info.as_ref().map(|info| match info.kind {
-        SyncFolderKind::Plain => badge(
+        SyncFolderKind::Plain => inline_tag(
             crate::ui::tr(cx).settings().page_data_local_folder(),
             Tone::Neutral,
             cx,
         ),
-        SyncFolderKind::Git => badge(
+        SyncFolderKind::Git => inline_tag(
             crate::ui::tr(cx).settings().page_data_inside_git_repo(),
             Tone::Warning,
             cx,
         ),
-        SyncFolderKind::Cloud => badge(
+        SyncFolderKind::Cloud => inline_tag(
             info.cloud_name
                 .clone()
                 .unwrap_or_else(|| crate::ui::tr(cx).settings().page_data_cloud_drive().into()),
@@ -391,7 +409,9 @@ fn render_sync_section(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
         .w_full()
         .child(setting_row(
             crate::ui::tr(cx).settings().page_data_sync_folder(),
-            None,
+            Some(SharedString::from(
+                crate::ui::tr(cx).settings().page_defaults_local_only(),
+            )),
             Some(SharedString::from(if has_dir {
                 sync.directory.clone()
             } else {

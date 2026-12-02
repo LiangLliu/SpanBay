@@ -228,8 +228,13 @@ pub fn render_payloads_section(
             cx,
         ));
         for n in &cap.translation_notes {
+            let kind_lbl = match n.kind {
+                spanbay_desktop::core::llm::capture_record::TranslationKind::Dropped => "Dropped",
+                spanbay_desktop::core::llm::capture_record::TranslationKind::Added => "Added",
+                spanbay_desktop::core::llm::capture_record::TranslationKind::Changed => "Changed",
+            };
             n_card = n_card.child(kv_line(
-                format!("{:?} · {}", n.kind, n.field),
+                format!("{kind_lbl} · {}", n.field),
                 n.reason.clone(),
                 150.0,
                 cx,

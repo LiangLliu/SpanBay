@@ -60,7 +60,7 @@
   "chat.composer.web": "联网",
   "chat.composer_popovers.ask": "每次询问",
   "chat.composer_popovers.auto_allow_reads_ask_for": "读取类自动放行，写入和执行仍需审批",
-  "chat.composer_popovers.auto_model_default": "自动 (模型默认)",
+  "chat.composer_popovers.auto_model_default": "自动",
   "chat.composer_popovers.auto_read_only": "只读自动",
   "chat.composer_popovers.auto_reads": "只读自动",
   "chat.composer_popovers.auto_run_tools_hard_blocks": "自动放行常规工具（硬阻止与强制询问保持开启）",

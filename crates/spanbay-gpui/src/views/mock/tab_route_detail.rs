@@ -10,7 +10,8 @@ use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog};
 
 use crate::ui::{
     Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary, card, choice_chip, code_editor,
-    data_row, h_row, meta_pill, number_field, palette, section_header, text_input, to_hsla, v_col,
+    data_row, h_row, meta_pill, number_field, palette, section_header, segmented_toggle,
+    text_input, to_hsla, v_col,
 };
 
 use super::state::MockView;
@@ -160,8 +161,19 @@ pub fn render_response_branches(
     box_el = box_el.child(top_fields);
 
     // Fault simulation + Body mode selectors
+    let fault_idx = match resp.fault {
+        None => 0,
+        Some(MockFault::Hang) => 1,
+        Some(MockFault::Drop) => 2,
+    };
+    let fault_labels = [
+        mk.tab_route_detail_none(),
+        mk.tab_route_detail_hang(),
+        mk.tab_route_detail_drop(),
+    ];
+    let ent_fault = cx.entity().clone();
     let fault_row = h_row()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .flex_wrap()
         .child(
             div()
@@ -169,51 +181,26 @@ pub fn render_response_branches(
                 .text_color(to_hsla(p.muted))
                 .child(mk.tab_route_detail_fault()),
         )
-        .child(
-            choice_chip(
-                "mock-fault-none",
-                mk.tab_route_detail_none(),
-                resp.fault.is_none(),
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(rp) = this.selected_response_mut() {
-                    rp.fault = None;
-                    this.dirty = true;
-                    cx.notify();
-                }
-            })),
-        )
-        .child(
-            choice_chip(
-                "mock-fault-hang",
-                mk.tab_route_detail_hang(),
-                resp.fault == Some(MockFault::Hang),
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(rp) = this.selected_response_mut() {
-                    rp.fault = Some(MockFault::Hang);
-                    this.dirty = true;
-                    cx.notify();
-                }
-            })),
-        )
-        .child(
-            choice_chip(
-                "mock-fault-drop",
-                mk.tab_route_detail_drop(),
-                resp.fault == Some(MockFault::Drop),
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(rp) = this.selected_response_mut() {
-                    rp.fault = Some(MockFault::Drop);
-                    this.dirty = true;
-                    cx.notify();
-                }
-            })),
-        );
+        .child(segmented_toggle(
+            "mock-fault-seg",
+            &fault_labels,
+            fault_idx,
+            move |idx, _, cx| {
+                let next = match idx {
+                    1 => Some(MockFault::Hang),
+                    2 => Some(MockFault::Drop),
+                    _ => None,
+                };
+                ent_fault.update(cx, |this, cx| {
+                    if let Some(rp) = this.selected_response_mut() {
+                        rp.fault = next;
+                        this.dirty = true;
+                        cx.notify();
+                    }
+                });
+            },
+            cx,
+        ));
 
     let mode_idx = if resp.stream.is_some() {
         3
@@ -224,8 +211,15 @@ pub fn render_response_branches(
     } else {
         0
     };
+    let body_mode_labels = [
+        mk.tab_route_detail_template(),
+        mk.tab_route_detail_file(),
+        "Base64",
+        mk.tab_route_detail_sse_stream(),
+    ];
+    let ent_bm = cx.entity().clone();
     let body_mode_row = h_row()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .flex_wrap()
         .child(
             div()
@@ -233,83 +227,49 @@ pub fn render_response_branches(
                 .text_color(to_hsla(p.muted))
                 .child(mk.tab_route_detail_body()),
         )
-        .child(
-            choice_chip(
-                "mock-bm-tpl",
-                mk.tab_route_detail_template(),
-                mode_idx == 0,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.snapshot_inputs(cx);
-                if let Some(rp) = this.selected_response_mut() {
-                    rp.body_source = None;
-                    rp.stream = None;
-                    this.dirty = true;
-                    this.pending_sync = true;
-                    cx.notify();
-                }
-            })),
-        )
-        .child(
-            choice_chip(
-                "mock-bm-file",
-                mk.tab_route_detail_file(),
-                mode_idx == 1,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.snapshot_inputs(cx);
-                if let Some(rp) = this.selected_response_mut() {
-                    rp.body_source = Some(MockBodySource::File);
-                    rp.stream = None;
-                    this.dirty = true;
-                    this.pending_sync = true;
-                    cx.notify();
-                }
-            })),
-        )
-        .child(
-            choice_chip("mock-bm-b64", "Base64", mode_idx == 2, cx).on_click(cx.listener(
-                |this, _, _, cx| {
+        .child(segmented_toggle(
+            "mock-bm-seg",
+            &body_mode_labels,
+            mode_idx,
+            move |idx, _, cx| {
+                ent_bm.update(cx, |this, cx| {
                     this.snapshot_inputs(cx);
                     if let Some(rp) = this.selected_response_mut() {
-                        rp.body_source = Some(MockBodySource::Base64);
-                        rp.stream = None;
+                        match idx {
+                            1 => {
+                                rp.body_source = Some(MockBodySource::File);
+                                rp.stream = None;
+                            }
+                            2 => {
+                                rp.body_source = Some(MockBodySource::Base64);
+                                rp.stream = None;
+                            }
+                            3 => {
+                                rp.body_source = None;
+                                if rp.stream.is_none() {
+                                    rp.stream = Some(MockStream {
+                                        events: vec![MockStreamEvent {
+                                            event: "message".into(),
+                                            data: "{\"chunk\":1}".into(),
+                                        }],
+                                        interval_ms: 200,
+                                        end: MockStreamEnd::Close,
+                                    });
+                                }
+                            }
+                            _ => {
+                                rp.body_source = None;
+                                rp.stream = None;
+                            }
+                        }
                         this.dirty = true;
                         this.pending_sync = true;
                         cx.notify();
                     }
-                },
-            )),
-        )
-        .child(
-            choice_chip(
-                "mock-bm-sse",
-                mk.tab_route_detail_sse_stream(),
-                mode_idx == 3,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.snapshot_inputs(cx);
-                if let Some(rp) = this.selected_response_mut() {
-                    rp.body_source = None;
-                    if rp.stream.is_none() {
-                        rp.stream = Some(MockStream {
-                            events: vec![MockStreamEvent {
-                                event: "message".into(),
-                                data: "{\"chunk\":1}".into(),
-                            }],
-                            interval_ms: 200,
-                            end: MockStreamEnd::Close,
-                        });
-                    }
-                    this.dirty = true;
-                    this.pending_sync = true;
-                    cx.notify();
-                }
-            })),
-        );
+                });
+            },
+            cx,
+        ));
 
     box_el = box_el.child(fault_row).child(body_mode_row);
 
@@ -469,29 +429,36 @@ fn render_sse_editor(
                     cx,
                 )),
         )
-        .child(
-            h_row().gap(px(4.0)).children(
-                [
-                    ("mock-sse-close", "Close", MockStreamEnd::Close),
-                    ("mock-sse-hang", "Hang", MockStreamEnd::Hang),
-                    ("mock-sse-drop", "Drop", MockStreamEnd::Drop),
-                ]
-                .into_iter()
-                .map(|(id, lbl, end)| {
-                    choice_chip(id, lbl, stream.end == end, cx).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(st) =
-                                this.selected_response_mut().and_then(|r| r.stream.as_mut())
-                            {
-                                st.end = end;
-                                this.dirty = true;
-                                cx.notify();
-                            }
-                        },
-                    ))
-                }),
-            ),
-        );
+        .child({
+            let end_idx = match stream.end {
+                MockStreamEnd::Close => 0,
+                MockStreamEnd::Hang => 1,
+                MockStreamEnd::Drop => 2,
+            };
+            let ent_end = cx.entity().clone();
+            segmented_toggle(
+                "mock-sse-end-seg",
+                &["Close", "Hang", "Drop"],
+                end_idx,
+                move |idx, _, cx| {
+                    let end = match idx {
+                        1 => MockStreamEnd::Hang,
+                        2 => MockStreamEnd::Drop,
+                        _ => MockStreamEnd::Close,
+                    };
+                    ent_end.update(cx, |this, cx| {
+                        if let Some(st) =
+                            this.selected_response_mut().and_then(|r| r.stream.as_mut())
+                        {
+                            st.end = end;
+                            this.dirty = true;
+                            cx.notify();
+                        }
+                    });
+                },
+                cx,
+            )
+        });
     box_el = box_el.child(top);
 
     for (idx, ev) in stream.events.iter().enumerate() {

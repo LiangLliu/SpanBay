@@ -8,9 +8,11 @@ use spanbay_desktop::core::model::HttpMethod;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_secondary, card,
-    choice_chip, code_editor, empty_inline, empty_state, h_row, icon_xs, list_row, number_field,
-    palette, section_header, setting_row, text_input, to_hsla, toggle_switch, v_col,
+    code_editor, empty_inline, empty_state, h_row, icon_xs, list_row, number_field, palette,
+    section_header, select_dropdown, select_dropdown_with_dot, setting_row, text_input, to_hsla,
+    toggle_switch, v_col,
 };
+use crate::views::global_ref_picker::env_color_hsla;
 
 use super::state::{MockModal, MockView};
 use super::tab_extra::{KvListTarget, render_kv_card};
@@ -131,25 +133,29 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
             HttpMethod::Get,
             HttpMethod::Delete,
         ];
-        let mut m_row = h_row().gap(px(4.0)).flex_wrap();
-        for m in methods {
-            let label = format!("{m:?}").to_uppercase();
-            m_row = m_row.child(
-                choice_chip(
-                    SharedString::from(format!("mock-cbm-{label}")),
-                    label,
-                    cb.method == m,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
+        let m_opts: Vec<(SharedString, HttpMethod)> = methods
+            .into_iter()
+            .map(|m| (SharedString::from(m.as_str()), m))
+            .collect();
+        let ent_m = cx.entity().clone();
+        let method_picker = select_dropdown(
+            "mock-cbm",
+            cb.method.as_str(),
+            false,
+            124.0,
+            m_opts,
+            cb.method,
+            move |m, _, cx| {
+                ent_m.update(cx, |this, cx| {
                     if let Some(c) = this.selected_callback_mut() {
                         c.method = m;
                         this.dirty = true;
                         cx.notify();
                     }
-                })),
-            );
-        }
+                });
+            },
+            cx,
+        );
         let body = v_col()
             .w_full()
             .p(px(16.0))
@@ -173,11 +179,11 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
                         ),
                         cx,
                     ))
-                    .child(m_row)
                     .child(
                         h_row()
                             .w_full()
                             .gap(px(10.0))
+                            .child(method_picker)
                             .child(div().w(px(180.0)).child(text_input(&view.cb_name_input)))
                             .child(
                                 div()
@@ -185,7 +191,7 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
                                     .min_w_0()
                                     .child(text_input(&view.cb_url_input)),
                             )
-                            .child(number_field(&view.cb_delay_input, Some("ms"), 86.0, cx)),
+                            .child(number_field(&view.cb_delay_input, Some("ms"), 116.0, cx)),
                     )
                     .child(
                         div()
@@ -369,40 +375,43 @@ pub fn render_settings_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEl
         return div().into_any_element();
     };
     let running = view.is_running(&srv.id);
-    let mut env_chips = h_row().gap(px(4.0)).flex_wrap().child(
-        choice_chip(
-            "mock-env-none",
-            crate::ui::Tr(view.lang).mock().tab_ops_none(),
-            srv.environment_id.is_none(),
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(s) = this.draft.as_mut() {
-                s.environment_id = None;
-                this.dirty = true;
-                cx.notify();
-            }
-        })),
-    );
+    let none_lbl = crate::ui::Tr(view.lang).mock().tab_ops_none();
+    let cur_env = srv
+        .environment_id
+        .as_deref()
+        .and_then(|id| view.environments.iter().find(|e| e.id.as_str() == id));
+    let cur_env_dot = cur_env.map(|e| env_color_hsla(e.color, cx));
+    let cur_env_lbl: SharedString = cur_env
+        .map(|e| SharedString::from(e.name.clone()))
+        .unwrap_or_else(|| SharedString::from(none_lbl));
+    let mut env_opts = vec![(None, SharedString::from(none_lbl), None)];
     for env in &view.environments {
-        let eid = env.id.clone();
-        let active = srv.environment_id.as_deref() == Some(env.id.as_str());
-        env_chips = env_chips.child(
-            choice_chip(
-                SharedString::from(format!("mock-env-{}", env.id)),
-                env.name.clone(),
-                active,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+        env_opts.push((
+            Some(env_color_hsla(env.color, cx)),
+            SharedString::from(env.name.clone()),
+            Some(env.id.clone()),
+        ));
+    }
+    let ent_env = cx.entity().clone();
+    let env_chips = select_dropdown_with_dot(
+        "mock-env",
+        cur_env_dot,
+        cur_env_lbl,
+        srv.environment_id.is_some(),
+        210.0,
+        env_opts,
+        srv.environment_id.clone(),
+        move |picked, _, cx| {
+            ent_env.update(cx, |this, cx| {
                 if let Some(s) = this.draft.as_mut() {
-                    s.environment_id = Some(eid.clone());
+                    s.environment_id = picked;
                     this.dirty = true;
                     cx.notify();
                 }
-            })),
-        );
-    }
+            });
+        },
+        cx,
+    );
 
     let body = v_col()
         .w_full()

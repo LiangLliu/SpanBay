@@ -58,7 +58,11 @@ pub(super) fn render_personalization(
                             .to_owned(),
                     ),
                 )
-                .child(multiline_input(&view.instructions_input).h(px(280.0)))
+                .child(
+                    multiline_input(&view.instructions_input)
+                        .mono(cx)
+                        .h(px(280.0)),
+                )
                 .child(
                     h_row()
                         .justify_between()
@@ -72,17 +76,18 @@ pub(super) fn render_personalization(
                         .child(
                             h_row()
                                 .gap(px(8.0))
-                                .children((!is_empty).then(|| {
+                                .child(
                                     btn_ghost(
                                         "agent-pz-clear",
                                         crate::ui::Tr(lang).settings().pz_clear().to_owned(),
                                     )
+                                    .disabled(is_empty)
                                     .on_click(cx.listener(
                                         |this, _, window, cx| {
                                             this.clear_global_instructions(window, cx);
                                         },
-                                    ))
-                                }))
+                                    )),
+                                )
                                 .child(
                                     btn_primary(
                                         "agent-pz-save",

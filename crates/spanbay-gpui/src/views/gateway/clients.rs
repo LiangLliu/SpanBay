@@ -472,10 +472,16 @@ fn render_client_row(
                         vr.ttft_ms.unwrap_or(vr.latency_ms)
                     ),
                 ),
-                other => (
-                    Tone::Danger,
-                    format!("{other:?}: {}", vr.message.as_deref().unwrap_or("failed")),
-                ),
+                other => {
+                    let lbl = super::connect_sheet_body::verify_outcome_label(other);
+                    let msg = vr.message.as_deref().unwrap_or("");
+                    let txt = if msg.is_empty() {
+                        lbl.to_owned()
+                    } else {
+                        format!("{lbl}: {msg}")
+                    };
+                    (Tone::Danger, txt)
+                }
             };
             h_row()
                 .px(px(10.0))

@@ -2,8 +2,7 @@
 //! canvas zoom controls, and footer bar for [`WorkflowMonitorModal`].
 
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::AgentRunTopology;
 use spanbay_desktop::core::agent::tools::process::ProcessState;
@@ -13,8 +12,8 @@ use spanbay_desktop::state::{
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_primary, btn_secondary, card,
-    choice_chip, h_row, icon_xs, palette, process_zoom_pill, section_heading, status_indicator,
-    text_tooltip, to_hsla, v_col,
+    choice_chip, h_row, icon_xs, palette, process_zoom_stepper, section_heading, segmented_toggle,
+    segmented_toggle_with_disabled, status_indicator, to_hsla, v_col,
 };
 
 use super::modal::WorkflowMonitorModal;
@@ -247,10 +246,7 @@ pub fn render_modal_view_bar(
 ) -> AnyElement {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
-    let rid_s = topo.run.run_id.clone();
-    let rid_g = topo.run.run_id.clone();
-    let rid_t = topo.run.run_id.clone();
-    let rid_c = topo.run.run_id.clone();
+    let rid_tab = topo.run.run_id.clone();
     let change_count = view.changes.len();
     let changes_lbl = if change_count > 0 {
         ch.monitor_view_changes(change_count)
@@ -258,32 +254,40 @@ pub fn render_modal_view_bar(
         ch.monitor_view_changes_empty().to_owned()
     };
 
-    let graph_btn: AnyElement = if graph_ok {
-        choice_chip(
-            "wf-tab-graph",
-            ch.monitor_view_graph(),
-            active_tab == WorkflowTab::Graph,
-            cx,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.set_tab(rid_g.clone(), WorkflowTab::Graph, cx);
-        }))
-        .into_any_element()
-    } else {
-        div()
-            .id("wf-tab-graph-disabled")
-            .px(px(9.0))
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .bg(to_hsla(p.sunken))
-            .border_1()
-            .border_color(to_hsla(p.line.composite_over(p.sunken)))
-            .text_xs()
-            .text_color(to_hsla(p.faint))
-            .tooltip(text_tooltip(ch.monitor_view_graph_disabled()))
-            .child(ch.monitor_view_graph())
-            .into_any_element()
+    let tab_labels = [
+        ch.monitor_view_steps().to_owned(),
+        ch.monitor_view_graph().to_owned(),
+        ch.monitor_view_timeline().to_owned(),
+        changes_lbl,
+    ];
+    let tab_active = match active_tab {
+        WorkflowTab::Steps => 0,
+        WorkflowTab::Graph => 1,
+        WorkflowTab::Timeline => 2,
+        WorkflowTab::Changes => 3,
     };
+    let disabled_tips: Vec<(usize, SharedString)> = if graph_ok {
+        Vec::new()
+    } else {
+        vec![(1, SharedString::from(ch.monitor_view_graph_disabled()))]
+    };
+    let ent_tab = cx.entity().clone();
+    let tabs_seg = segmented_toggle_with_disabled(
+        "wf-tab",
+        &tab_labels,
+        tab_active,
+        &disabled_tips,
+        move |idx, _, cx| {
+            let tab = match idx {
+                1 => WorkflowTab::Graph,
+                2 => WorkflowTab::Timeline,
+                3 => WorkflowTab::Changes,
+                _ => WorkflowTab::Steps,
+            };
+            ent_tab.update(cx, |this, cx| this.set_tab(rid_tab.clone(), tab, cx));
+        },
+        cx,
+    );
 
     let graph_tools = (active_tab == WorkflowTab::Graph).then(|| {
         let scale = view.graph_zoom.clamp(0.75, 1.15);
@@ -298,48 +302,39 @@ pub fn render_modal_view_bar(
             CrossAlignment::Start => ch.graph_layout_align_start(),
             CrossAlignment::Center | CrossAlignment::Barycenter => ch.graph_layout_align_center(),
         };
+        let dir_active = if policy.direction == LayoutDirection::TopToBottom {
+            1
+        } else if policy.direction.is_serpentine() {
+            2
+        } else {
+            0
+        };
+        let dir_labels = [
+            ch.graph_layout_lr(),
+            ch.graph_layout_tb(),
+            ch.graph_layout_wrap(),
+        ];
+        let ent_dir = cx.entity().clone();
         h_row()
             .flex_shrink_0()
-            .gap(px(4.0))
+            .gap(px(5.0))
             .flex_wrap()
-            .child(
-                choice_chip(
-                    "wf-dir-lr",
-                    ch.graph_layout_lr(),
-                    policy.direction == LayoutDirection::LeftToRight,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.set_layout_direction(LayoutDirection::LeftToRight, cx);
-                })),
-            )
-            .child(
-                choice_chip(
-                    "wf-dir-tb",
-                    ch.graph_layout_tb(),
-                    policy.direction == LayoutDirection::TopToBottom,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.set_layout_direction(LayoutDirection::TopToBottom, cx);
-                })),
-            )
-            .child(
-                choice_chip(
-                    "wf-dir-wrap",
-                    ch.graph_layout_wrap(),
-                    policy.direction.is_serpentine(),
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.set_layout_direction(
-                        LayoutDirection::Serpentine {
+            .child(segmented_toggle(
+                "wf-dir",
+                &dir_labels,
+                dir_active,
+                move |idx, _, cx| {
+                    let dir = match idx {
+                        1 => LayoutDirection::TopToBottom,
+                        2 => LayoutDirection::Serpentine {
                             max_per_row: LayoutDirection::DEFAULT_SERPENTINE_COLS,
                         },
-                        cx,
-                    );
-                })),
-            )
+                        _ => LayoutDirection::LeftToRight,
+                    };
+                    ent_dir.update(cx, |this, cx| this.set_layout_direction(dir, cx));
+                },
+                cx,
+            ))
             .child(
                 choice_chip(
                     "wf-lanes-toggle",
@@ -375,26 +370,8 @@ pub fn render_modal_view_bar(
                     },
                 ))
             }))
-            .child(process_zoom_pill(
-                "wf-zoom-75",
-                "75%",
-                0.75,
-                scale,
-                WorkflowMonitorModal::set_zoom,
-                cx,
-            ))
-            .child(process_zoom_pill(
-                "wf-zoom-100",
-                "100%",
-                1.0,
-                scale,
-                WorkflowMonitorModal::set_zoom,
-                cx,
-            ))
-            .child(process_zoom_pill(
-                "wf-zoom-115",
-                "115%",
-                1.15,
+            .child(process_zoom_stepper(
+                "wf-zoom",
                 scale,
                 WorkflowMonitorModal::set_zoom,
                 cx,
@@ -417,41 +394,8 @@ pub fn render_modal_view_bar(
         .border_color(to_hsla(p.line.composite_over(p.pane)))
         .child(
             h_row()
-                .gap(px(5.0))
-                .child(
-                    choice_chip(
-                        "wf-tab-steps",
-                        ch.monitor_view_steps(),
-                        active_tab == WorkflowTab::Steps,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_tab(rid_s.clone(), WorkflowTab::Steps, cx);
-                    })),
-                )
-                .child(graph_btn)
-                .child(
-                    choice_chip(
-                        "wf-tab-timeline",
-                        ch.monitor_view_timeline(),
-                        active_tab == WorkflowTab::Timeline,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_tab(rid_t.clone(), WorkflowTab::Timeline, cx);
-                    })),
-                )
-                .child(
-                    choice_chip(
-                        "wf-tab-changes",
-                        changes_lbl,
-                        active_tab == WorkflowTab::Changes,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_tab(rid_c.clone(), WorkflowTab::Changes, cx);
-                    })),
-                )
+                .gap(px(6.0))
+                .child(tabs_seg)
                 .children(is_auto.then(|| badge(ch.monitor_view_auto_badge(), Tone::Neutral, cx))),
         )
         .children(graph_tools)

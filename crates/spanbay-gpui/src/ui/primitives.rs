@@ -99,6 +99,52 @@ pub fn text_input(state: &Entity<InputState>) -> Div {
     ime_escape_guarded(state, Input::new(state).small())
 }
 
+/// Single-line monospace text input widget (`30px` height) matching `.input-box.mono`.
+#[must_use]
+pub fn text_input_mono(state: &Entity<InputState>, cx: &App) -> Div {
+    let p = palette(cx);
+    ime_escape_guarded(
+        state,
+        Input::new(state)
+            .small()
+            .h(px(30.0))
+            .rounded(px(6.0))
+            .bg(to_hsla(p.surface))
+            .border_color(to_hsla(p.line_control.composite_over(p.surface)))
+            .font_family(mono_font_family(cx)),
+    )
+}
+
+/// Compact numeric input with an optional trailing muted unit rendered *inside* the same bordered
+/// `30px` `.input-box` frame (matching `docs/design/prototype/js/data-settings.js` `num()`).
+#[must_use]
+pub fn number_input_box(
+    state: &Entity<InputState>,
+    unit: Option<&'static str>,
+    width_px: f32,
+    cx: &App,
+) -> Div {
+    let p = palette(cx);
+    let mut input = Input::new(state)
+        .small()
+        .h(px(30.0))
+        .rounded(px(6.0))
+        .bg(to_hsla(p.surface))
+        .border_color(to_hsla(p.line_control.composite_over(p.surface)))
+        .font_family(mono_font_family(cx));
+    if let Some(u) = unit {
+        input = input.suffix(
+            div()
+                .pl(px(4.0))
+                .text_size(px(11.0))
+                .text_color(to_hsla(p.muted))
+                .flex_shrink_0()
+                .child(u),
+        );
+    }
+    ime_escape_guarded(state, input).w(px(width_px))
+}
+
 /// Single-line masked secret input widget with a built-in eye show/hide toggle.
 #[must_use]
 pub fn secret_input(state: &Entity<InputState>) -> Div {
@@ -283,6 +329,13 @@ impl GuardedTextarea {
     pub fn h_full(mut self) -> Self {
         self.textarea = self.textarea.h(gpui_kit::relative(1.0));
         self.fill_height = true;
+        self
+    }
+
+    /// Renders editor text in the configured monospace font family (code / instructions boxes).
+    #[must_use]
+    pub fn mono(mut self, cx: &App) -> Self {
+        self.textarea = self.textarea.font_family(mono_font_family(cx));
         self
     }
 }
@@ -763,10 +816,10 @@ pub fn btn_icon(id: impl Into<ElementId>, glyph: UiIcon) -> Button {
     Button::new(id).ghost().small().icon(icon(glyph))
 }
 
-/// Native boolean switch control.
+/// Native boolean switch control (unified `36x20px` sizing matching `.switch-ui`).
 #[must_use]
 pub fn toggle_switch(id: impl Into<ElementId>, checked: bool) -> Switch {
-    Switch::new(id).checked(checked).small()
+    Switch::new(id).checked(checked)
 }
 
 /// Medium boolean switch control (36x20px, matching `.switch-ui`).
@@ -873,6 +926,12 @@ pub fn inline_tag(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// Monospace variant of [`inline_tag`] matching `.tag.mono` (e.g. `/skill`, status codes).
+#[must_use]
+pub fn inline_tag_mono(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
+    inline_tag(text, tone, cx).font_family(mono_font_family(cx))
+}
+
 /// Colour-coded HTTP method badge matching SpanBay's `--m-*` OKLCH tokens.
 #[must_use]
 pub fn method_badge(method: &str, cx: &App) -> Div {
@@ -898,7 +957,26 @@ pub fn kbd_chip(text: impl Into<SharedString>, cx: &App) -> Div {
         .border_1()
         .border_color(to_hsla(p.line_strong.composite_over(p.surface)))
         .text_xs()
+        .font_family(mono_font_family(cx))
         .text_color(to_hsla(p.muted))
+        .child(text.into())
+}
+
+/// Accent-tinted shortcut keycap matching `.kbd.sc-kbd-accent` for customized bindings.
+#[must_use]
+pub fn kbd_chip_accent(text: impl Into<SharedString>, cx: &App) -> Div {
+    let p = palette(cx);
+    div()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .bg(to_hsla(p.accent_soft))
+        .border_1()
+        .border_color(to_hsla(p.accent_line.composite_over(p.accent_soft)))
+        .text_xs()
+        .font_family(mono_font_family(cx))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(to_hsla(p.accent_ink))
         .child(text.into())
 }
 
@@ -944,6 +1022,7 @@ pub fn list_row(
     let py_px = if compact { 4.5 } else { 6.0 };
     let hover_bg = to_hsla(p.hover.composite_over(p.pane));
     let active_bg = to_hsla(p.selected);
+    let active_border = to_hsla(p.line_strong.composite_over(p.selected));
     let mut row = div()
         .id(id)
         .relative()
@@ -954,23 +1033,26 @@ pub fn list_row(
         .pl(px(10.0))
         .pr(px(8.0))
         .py(px(py_px))
-        .rounded(px(7.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(transparent_black())
         .cursor_pointer()
         .on_click(on_click);
     if selected {
         row = row
             .bg(active_bg)
+            .border_color(active_border)
             .text_color(to_hsla(p.ink))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .child(
                 div()
                     .absolute()
-                    .left(px(0.0))
-                    .top(px(5.0))
-                    .bottom(px(5.0))
+                    .left(px(2.0))
+                    .top(px(6.0))
+                    .bottom(px(6.0))
                     .w(px(3.0))
-                    .rounded(px(2.0))
-                    .bg(to_hsla(p.accent)),
+                    .rounded(px(999.0))
+                    .bg(to_hsla(p.accent_mark)),
             );
     } else {
         row = row

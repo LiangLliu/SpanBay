@@ -15,8 +15,8 @@ use spanbay_desktop::core::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, Pro
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
-    Anchor, InputEvent, InputState, Tone, badge, btn_ghost, card, field_row, h_row, list_row,
-    palette, popover, section_heading, select_pill, text_input, to_hsla, toggle_switch, v_col,
+    InputEvent, InputState, Tone, badge, btn_ghost, card, field_row, h_row, palette,
+    section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::ProvidersView;
@@ -351,50 +351,32 @@ impl Render for ProviderConfigForm {
 
         let cur_auth = prov.auth;
         let ent_auth = ent;
-        let auth_picker = popover("cfg-auth-pop")
-            .anchor(Anchor::TopRight)
-            .trigger(select_pill(
-                "cfg-auth-trig",
-                format_auth(cur_auth, crate::ui::active_language(cx)),
-                false,
-                cx,
-            ))
-            .content(move |_, _, cx| {
-                let mut col = v_col().w(px(190.0)).gap(px(2.0)).p(px(6.0));
-                for (i, a) in [
-                    AuthStyle::Bearer,
-                    AuthStyle::XApiKey,
-                    AuthStyle::XGoogApiKey,
-                    AuthStyle::RawAuthorization,
-                    AuthStyle::None,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let ent = ent_auth.clone();
-                    let pop_h = cx.entity().clone();
-                    col = col.child(
-                        list_row(
-                            SharedString::from(format!("cfg-auth-{i}")),
-                            cur_auth == a,
-                            cx,
-                            move |_, window, cx| {
-                                ent.update(cx, |this, cx| {
-                                    this.view.provider.auth = a;
-                                    cx.notify();
-                                });
-                                pop_h.update(cx, |s, cx| s.dismiss(window, cx));
-                            },
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .child(format_auth(a, crate::ui::active_language(cx))),
-                        ),
-                    );
-                }
-                col
-            });
+        let lang = crate::ui::active_language(cx);
+        let auth_opts: Vec<(SharedString, AuthStyle)> = [
+            AuthStyle::Bearer,
+            AuthStyle::XApiKey,
+            AuthStyle::XGoogApiKey,
+            AuthStyle::RawAuthorization,
+            AuthStyle::None,
+        ]
+        .into_iter()
+        .map(|a| (SharedString::from(format_auth(a, lang)), a))
+        .collect();
+        let auth_picker = select_dropdown(
+            "cfg-auth",
+            format_auth(cur_auth, lang),
+            false,
+            190.0,
+            auth_opts,
+            cur_auth,
+            move |a, _, cx| {
+                ent_auth.update(cx, |this, cx| {
+                    this.view.provider.auth = a;
+                    cx.notify();
+                });
+            },
+            cx,
+        );
 
         let identity_card = card(cx).p(px(16.0)).child(
             v_col()
@@ -514,33 +496,36 @@ impl Render for ProviderConfigForm {
                         h_row()
                             .gap(px(6.0))
                             .children(enabled.then(|| {
-                                btn_ghost(
-                                    SharedString::from(format!("cfg-ep-astyped-{idx}")),
-                                    if as_typed {
-                                        crate::ui::tr(cx).providers().prov_detail_config_as_typed()
-                                    } else {
-                                        crate::ui::tr(cx).providers().prov_detail_config_standard()
-                                    },
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if let Some(ep) = this
-                                            .view
-                                            .provider
-                                            .endpoints
-                                            .iter_mut()
-                                            .find(|e| e.protocol == proto)
-                                        {
-                                            ep.url_mode = if ep.url_mode == EndpointUrlMode::AsTyped
+                                let url_labels = [
+                                    crate::ui::tr(cx).providers().prov_detail_config_standard(),
+                                    crate::ui::tr(cx).providers().prov_detail_config_as_typed(),
+                                ];
+                                let ent_um = cx.entity().clone();
+                                segmented_toggle(
+                                    SharedString::from(format!("cfg-ep-um-{idx}")),
+                                    &url_labels,
+                                    usize::from(as_typed),
+                                    move |sel, _, cx| {
+                                        let next_mode = if sel == 1 {
+                                            EndpointUrlMode::AsTyped
+                                        } else {
+                                            EndpointUrlMode::Standard
+                                        };
+                                        ent_um.update(cx, |this, cx| {
+                                            if let Some(ep) = this
+                                                .view
+                                                .provider
+                                                .endpoints
+                                                .iter_mut()
+                                                .find(|e| e.protocol == proto)
                                             {
-                                                EndpointUrlMode::Standard
-                                            } else {
-                                                EndpointUrlMode::AsTyped
-                                            };
-                                            cx.notify();
-                                        }
+                                                ep.url_mode = next_mode;
+                                                cx.notify();
+                                            }
+                                        });
                                     },
-                                ))
+                                    cx,
+                                )
                             }))
                             .children((enabled && proto.is_chat()).then(|| {
                                 if is_primary {

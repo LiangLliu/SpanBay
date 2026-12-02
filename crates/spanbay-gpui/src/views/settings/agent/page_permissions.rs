@@ -5,9 +5,9 @@ use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::model::settings::{Language, ToolApproval};
 
 use crate::ui::{
-    StatusShape, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary, h_row, icon_xs,
-    is_compact, meta_pill, palette, status_indicator, tab_bar_segmented, tab_item, text_input,
-    to_hsla, v_col,
+    StatusShape, Tone, UiIcon, btn_ghost, btn_icon, btn_secondary, h_row, icon_xs, inline_tag,
+    is_compact, meta_pill, mono_font_family, palette, segmented_toggle, status_indicator,
+    text_input_mono, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
@@ -174,7 +174,7 @@ pub(super) fn render_permissions(
                     .text_color(to_hsla(p.muted))
                     .child(SharedString::from(desc)),
             )
-            .child(div().flex_shrink_0().child(badge(tag, tone, cx)));
+            .child(div().flex_shrink_0().child(inline_tag(tag, tone, cx)));
         if idx < 5 {
             row = row
                 .border_b_1()
@@ -205,19 +205,16 @@ pub(super) fn render_permissions(
     // ── Section 2: Defaults, timeouts & safety rules ─────────────────────────
     let mode_idx = usize::from(ag.default_permission_mode != ToolApproval::Ask);
     let ent_mode = cx.entity().clone();
-    let mode_seg = tab_bar_segmented("agent-perm-mode-seg")
-        .selected_index(mode_idx)
-        .child(tab_item(
-            crate::ui::Tr(lang).settings().perm_mode_ask().to_owned(),
-        ))
-        .child(tab_item(
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_mode_auto_read_only()
-                .to_owned(),
-        ))
-        .on_click(move |idx, _, cx| {
-            let val = if *idx == 0 { "ask" } else { "auto_read_only" };
+    let mode_labels = [
+        crate::ui::Tr(lang).settings().perm_mode_ask(),
+        crate::ui::Tr(lang).settings().perm_mode_auto_read_only(),
+    ];
+    let mode_seg = segmented_toggle(
+        "agent-perm-mode-seg",
+        &mode_labels,
+        mode_idx,
+        move |idx, _, cx| {
+            let val = if idx == 0 { "ask" } else { "auto_read_only" };
             ent_mode.update(cx, |this, cx| {
                 this.patch_ai(
                     serde_json::json!({ "agent": { "default_permission_mode": val } }),
@@ -225,7 +222,9 @@ pub(super) fn render_permissions(
                     cx,
                 );
             });
-        });
+        },
+        cx,
+    );
 
     let reset_perm_btn = btn_ghost(
         "agent-perm-reset",
@@ -384,6 +383,7 @@ fn render_chip_list_row(
     cx: &mut Context<AgentSettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
+    let mono = mono_font_family(cx);
     let mut chips = h_row().gap(px(6.0)).flex_wrap().pt(px(6.0));
     for (idx, item) in items.iter().enumerate() {
         let item_c = item.clone();
@@ -397,6 +397,7 @@ fn render_chip_list_row(
                 .bg(to_hsla(p.sunken))
                 .border_1()
                 .border_color(to_hsla(p.line_strong.composite_over(p.sunken)))
+                .font_family(mono.clone())
                 .text_xs()
                 .text_color(to_hsla(p.ink_2))
                 .child(SharedString::from(item.clone()))
@@ -412,7 +413,7 @@ fn render_chip_list_row(
 
     let add_bar = h_row()
         .gap(px(6.0))
-        .child(div().w(px(190.0)).child(text_input(input)))
+        .child(div().w(px(190.0)).child(text_input_mono(input, cx)))
         .child(
             btn_secondary(
                 SharedString::from(format!("{id_prefix}-add")),

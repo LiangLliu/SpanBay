@@ -128,9 +128,29 @@ pub fn render_trace_tab(
                 cx,
             ));
             for var in &chain.variables {
+                let src_lbl = match var.source {
+                    spanbay_desktop::core::model::VariableResolutionSource::Runtime => "Runtime",
+                    spanbay_desktop::core::model::VariableResolutionSource::Environment => {
+                        "Environment"
+                    }
+                    spanbay_desktop::core::model::VariableResolutionSource::Collection => {
+                        "Collection"
+                    }
+                    spanbay_desktop::core::model::VariableResolutionSource::Global => "Global",
+                    spanbay_desktop::core::model::VariableResolutionSource::GlobalProfile => {
+                        "Global Profile"
+                    }
+                    spanbay_desktop::core::model::VariableResolutionSource::AppGlobal => {
+                        "App Global"
+                    }
+                    spanbay_desktop::core::model::VariableResolutionSource::BuiltIn => "Built-in",
+                    spanbay_desktop::core::model::VariableResolutionSource::Unresolved => {
+                        "Unresolved"
+                    }
+                };
                 v_card = v_card.child(
                     data_row(cx)
-                        .child(meta_pill(format!("{:?}", var.source), cx))
+                        .child(meta_pill(src_lbl, cx))
                         .child(
                             div()
                                 .w(px(140.0))

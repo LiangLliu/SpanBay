@@ -707,6 +707,42 @@ mod gpui_integration {
             "undo_last_reset must restore prior custom settings"
         );
 
+        // 7b. Numeric input auto-save on Blur (`ed_tab_size`) & per-page Restore Defaults modal.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.set_section(SettingsSection::Requests, cx);
+                v.inputs.ed_tab_size.update(cx, |i, cx| {
+                    i.set_value("8", window, cx);
+                    cx.emit(crate::ui::InputEvent::Blur);
+                });
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, |cx| view.read(cx).settings.editor.tab_size == 8),
+            "ed_tab_size must auto-save on Blur without an Apply button"
+        );
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.modal = Some(SettingsModal::ConfirmRestorePage(SettingsSection::Requests));
+                cx.notify();
+            });
+            window.refresh();
+            view.update(cx, |v, cx| {
+                v.modal = None;
+                v.reset_page_defaults(SettingsSection::Requests, window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, |cx| {
+                let s = &view.read(cx).settings;
+                s.network.timeout_ms == 30_000
+                    && s.editor.tab_size == 2
+                    && s.mock.default_latency_ms == 125
+            }),
+            "reset_page_defaults(Requests) must restore only Requests defaults"
+        );
+
         // 8. Switch language to English and render key pages cleanly.
         visual.update(|_window, cx| {
             view.update(cx, |v, cx| {

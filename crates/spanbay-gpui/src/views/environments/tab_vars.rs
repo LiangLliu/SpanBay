@@ -9,9 +9,9 @@ use gpui_kit::{
 
 use crate::ui::{
     PaginationBar, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_primary,
-    btn_secondary, card, choice_chip, empty_inline, h_row, icon_xs, meta_pill, page_slice,
-    pagination_bar, palette, search_input, section_header, tab_bar_segmented, tab_item,
-    table_header, text_input, to_hsla, toolbar_strip, v_col,
+    btn_secondary, card, empty_inline, h_row, icon_xs, meta_pill, page_slice, pagination_bar,
+    palette, search_input, section_header, tab_bar_segmented, tab_item, table_header, text_input,
+    to_hsla, toggle_switch, toolbar_strip, v_col,
 };
 
 use super::bulk_dotenv::render_bulk_dotenv_editor;
@@ -393,17 +393,25 @@ pub fn render_variables_table_section(
         .child(section_header(
             ev.tab_vars_add_variable(),
             Some(
-                choice_chip(
-                    SharedString::from(format!("var-new-sec-{slug}")),
-                    ev.tab_vars_mark_as_secret(),
-                    view.new_var_secret,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.new_var_secret = !this.new_var_secret;
-                    cx.notify();
-                }))
-                .into_any_element(),
+                h_row()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(to_hsla(p.ink_2))
+                            .child(ev.tab_vars_mark_as_secret()),
+                    )
+                    .child(
+                        toggle_switch(
+                            SharedString::from(format!("var-new-sec-{slug}")),
+                            view.new_var_secret,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.new_var_secret = !this.new_var_secret;
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element(),
             ),
             cx,
         ))

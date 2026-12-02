@@ -12,9 +12,9 @@ use spanbay_desktop::core::llm::probe::plan::CheckSet;
 
 use crate::ui::{
     Anchor, DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, Tone, UiIcon, badge,
-    btn_ghost, btn_primary, btn_secondary, card, checkbox, filter_chip, h_row, icon_xs, list_row,
-    page_slice, pagination_bar, palette, popover, search_input, select_pill, tab_bar_segmented,
-    tab_item, to_hsla, v_col,
+    btn_ghost, btn_primary, btn_secondary, card, checkbox, h_row, icon_xs, page_slice,
+    pagination_bar, palette, search_input, segmented_toggle, select_dropdown, to_hsla,
+    toggle_switch, v_col,
 };
 
 use super::bench::{BenchFilter, BenchView};
@@ -40,61 +40,49 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
                 .into()
         });
 
-    let provs_clone = view.providers.clone();
+    let prov_opts: Vec<(SharedString, Option<String>)> = view
+        .providers
+        .iter()
+        .map(|pr| (SharedString::from(pr.name.clone()), Some(pr.id.clone())))
+        .collect();
     let ent_p = ent.clone();
-    let prov_picker = popover("bench-prov-pop")
-        .anchor(Anchor::TopLeft)
-        .trigger(select_pill(
-            "bench-prov-trig",
-            cur_prov_name,
-            view.selected_provider_id.is_some(),
-            cx,
-        ))
-        .content(move |_, _, cx| {
-            let mut col = v_col().w(px(230.0)).gap(px(2.0)).p(px(6.0));
-            for (i, pr) in provs_clone.iter().enumerate() {
-                let pid = pr.id.clone();
-                let ent = ent_p.clone();
-                let pop_h = cx.entity().clone();
-                col = col.child(
-                    list_row(
-                        SharedString::from(format!("bp-{i}")),
-                        false,
-                        cx,
-                        move |_, window, cx| {
-                            ent.update(cx, |this, cx| {
-                                this.selected_provider_id = Some(pid.clone());
-                                this.selected_key_id = None;
-                                this.selected_models.clear();
-                                this.bench_page = 0;
-                                this.reload(cx);
-                            });
-                            pop_h.update(cx, |s, cx| s.dismiss(window, cx));
-                        },
-                    )
-                    .child(div().text_xs().child(SharedString::from(pr.name.clone()))),
-                );
-            }
-            col
-        });
+    let prov_picker = select_dropdown(
+        "bench-prov",
+        cur_prov_name,
+        view.selected_provider_id.is_some(),
+        230.0,
+        prov_opts,
+        view.selected_provider_id.clone(),
+        move |pid, _, cx| {
+            ent_p.update(cx, |this, cx| {
+                this.selected_provider_id = pid;
+                this.selected_key_id = None;
+                this.selected_models.clear();
+                this.bench_page = 0;
+                this.reload(cx);
+            });
+        },
+        cx,
+    )
+    .anchor(Anchor::TopLeft);
 
     let set_idx = match view.check_set {
         CheckSet::Quick => 0,
         CheckSet::Standard => 1,
         CheckSet::Full => 2,
     };
+    let set_labels = [
+        crate::ui::tr(cx).providers().prov_bench_table_quick(),
+        crate::ui::tr(cx).providers().bench_set_standard(),
+        crate::ui::tr(cx).providers().prov_bench_table_full(),
+    ];
     let ent_seg = ent.clone();
-    let set_seg = tab_bar_segmented("bench-check-set")
-        .selected_index(set_idx)
-        .child(tab_item(
-            crate::ui::tr(cx).providers().prov_bench_table_quick(),
-        ))
-        .child(tab_item(crate::ui::tr(cx).providers().bench_set_standard()))
-        .child(tab_item(
-            crate::ui::tr(cx).providers().prov_bench_table_full(),
-        ))
-        .on_click(move |idx, _, cx| {
-            let next = match *idx {
+    let set_seg = segmented_toggle(
+        "bench-check-set",
+        &set_labels,
+        set_idx,
+        move |idx, _, cx| {
+            let next = match idx {
                 1 => CheckSet::Standard,
                 2 => CheckSet::Full,
                 _ => CheckSet::Quick,
@@ -104,7 +92,9 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
                 this.recompute_estimate(cx);
                 cx.notify();
             });
-        });
+        },
+        cx,
+    );
 
     let run_label = if view.selected_models.is_empty() {
         crate::ui::tr(cx)
@@ -260,68 +250,56 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
                         .w(px(240.0))
                         .child(search_input(&view.search_input, cx)),
                 )
-                .child(
-                    filter_chip(
-                        "bf-all",
+                .child({
+                    let bf_labels = [
                         crate::ui::tr(cx).providers().models_filter_all(),
-                        None,
-                        view.filter == BenchFilter::All,
-                        cx,
-                    )
-                    .h(px(26.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.filter = BenchFilter::All;
-                        this.bench_page = 0;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    filter_chip(
-                        "bf-fail",
                         crate::ui::tr(cx).providers().models_filter_failed(),
-                        None,
-                        view.filter == BenchFilter::Failed,
-                        cx,
-                    )
-                    .h(px(26.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.filter = BenchFilter::Failed;
-                        this.bench_page = 0;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    filter_chip(
-                        "bf-slow",
                         crate::ui::tr(cx).providers().prov_bench_table_slow(),
-                        None,
-                        view.filter == BenchFilter::Slow,
+                    ];
+                    let bf_active = match view.filter {
+                        BenchFilter::All => 0,
+                        BenchFilter::Failed => 1,
+                        BenchFilter::Slow => 2,
+                    };
+                    let ent_bf = ent.clone();
+                    segmented_toggle(
+                        "bf-filter",
+                        &bf_labels,
+                        bf_active,
+                        move |idx, _, cx| {
+                            let next = match idx {
+                                1 => BenchFilter::Failed,
+                                2 => BenchFilter::Slow,
+                                _ => BenchFilter::All,
+                            };
+                            ent_bf.update(cx, |this, cx| {
+                                this.filter = next;
+                                this.bench_page = 0;
+                                cx.notify();
+                            });
+                        },
                         cx,
                     )
-                    .h(px(26.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.filter = BenchFilter::Slow;
-                        this.bench_page = 0;
-                        cx.notify();
-                    })),
-                )
+                })
                 .child(
-                    filter_chip(
-                        "bf-inc-dis",
-                        crate::ui::tr(cx)
-                            .providers()
-                            .prov_bench_table_include_disabled(),
-                        None,
-                        view.include_disabled,
-                        cx,
-                    )
-                    .h(px(26.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.include_disabled = !this.include_disabled;
-                        this.bench_page = 0;
-                        this.recompute_estimate(cx);
-                        cx.notify();
-                    })),
+                    h_row()
+                        .gap(px(6.0))
+                        .pl(px(4.0))
+                        .child(
+                            div().text_xs().text_color(to_hsla(p.ink_2)).child(
+                                crate::ui::tr(cx)
+                                    .providers()
+                                    .prov_bench_table_include_disabled(),
+                            ),
+                        )
+                        .child(toggle_switch("bf-inc-dis", view.include_disabled).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.include_disabled = !this.include_disabled;
+                                this.bench_page = 0;
+                                this.recompute_estimate(cx);
+                                cx.notify();
+                            }),
+                        )),
                 ),
         )
         .children(

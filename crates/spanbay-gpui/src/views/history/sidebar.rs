@@ -12,10 +12,12 @@ use spanbay_desktop::time::{date_bucket, format_local_time};
 use crate::bridge::runtime;
 
 use crate::ui::{
-    CursorPaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon,
-    choice_chip, cursor_pagination_bar, empty_inline, h_row, list_row, master_pane, meta_pill,
-    method_badge, palette, pane_footer, pane_header, search_input, section_heading, to_hsla, v_col,
+    Anchor, CursorPaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon,
+    choice_chip, cursor_pagination_bar, empty_inline, h_row, icon_xs, list_row, master_pane,
+    menu_option, meta_pill, method_badge, palette, pane_footer, pane_header, popover, search_input,
+    section_heading, select_pill_with_dot, to_hsla, v_col,
 };
+use crate::views::global_ref_picker::env_color_hsla;
 
 use super::state::{HistoryModal, HistoryView};
 
@@ -85,23 +87,88 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
         .child(st_row);
 
     if !view.environments.is_empty() {
-        let mut env_row = h_row().gap(px(4.0)).flex_wrap();
-        for env in &view.environments {
-            let eid = env.id.clone();
-            let on = view.filter.environment_ids.contains(&env.id);
-            env_row = env_row.child(
-                choice_chip(
-                    SharedString::from(format!("hist-env-{}", env.id)),
-                    env.name.clone(),
-                    on,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_env_filter(eid.clone(), cx);
-                })),
-            );
-        }
-        filter_box = filter_box.child(env_row);
+        let selected_envs: Vec<_> = view
+            .environments
+            .iter()
+            .filter(|e| view.filter.environment_ids.contains(&e.id))
+            .collect();
+        let (trigger_dot, trigger_label) = match selected_envs.as_slice() {
+            [] => (
+                None,
+                SharedString::from(crate::ui::Tr(view.lang).shell().nav_environments()),
+            ),
+            [only] => (
+                Some(env_color_hsla(only.color, cx)),
+                SharedString::from(only.name.clone()),
+            ),
+            many => (
+                Some(env_color_hsla(many[0].color, cx)),
+                SharedString::from(format!("{} (+{})", many[0].name, many.len() - 1)),
+            ),
+        };
+        let envs_owned: Vec<_> = view
+            .environments
+            .iter()
+            .map(|e| (e.id.clone(), e.name.clone(), e.color))
+            .collect();
+        let active_ids = view.filter.environment_ids.clone();
+        let ent = cx.entity().clone();
+        let env_picker = popover("hist-env-pop")
+            .anchor(Anchor::TopLeft)
+            .trigger(select_pill_with_dot(
+                "hist-env-btn",
+                trigger_dot,
+                trigger_label,
+                !active_ids.is_empty(),
+                cx,
+            ))
+            .content(move |_, _, pop_cx| {
+                let pop_p = palette(pop_cx);
+                let mut col = v_col()
+                    .w(px(210.0))
+                    .max_h(px(240.0))
+                    .gap(px(2.0))
+                    .overflow_y_scrollbar();
+                for (i, (eid, ename, color)) in envs_owned.iter().enumerate() {
+                    let on = active_ids.contains(eid);
+                    let e_id = eid.clone();
+                    let ent_c = ent.clone();
+                    let dot_col = env_color_hsla(*color, pop_cx);
+                    col = col.child(
+                        menu_option(
+                            SharedString::from(format!("hist-env-opt-{i}")),
+                            on,
+                            pop_cx,
+                            move |_, _, cx| {
+                                ent_c.update(cx, |this, cx| {
+                                    this.toggle_env_filter(e_id.clone(), cx)
+                                });
+                            },
+                        )
+                        .justify_between()
+                        .child(
+                            h_row()
+                                .gap(px(6.0))
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().size(px(7.0)).rounded(px(999.0)).bg(dot_col))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .truncate()
+                                        .child(SharedString::from(ename.clone())),
+                                ),
+                        )
+                        .children(on.then(|| {
+                            div()
+                                .text_color(to_hsla(pop_p.accent_ink))
+                                .child(icon_xs(UiIcon::Check))
+                        })),
+                    );
+                }
+                col
+            });
+        filter_box = filter_box.child(h_row().child(env_picker));
     }
 
     let right_actions = h_row()

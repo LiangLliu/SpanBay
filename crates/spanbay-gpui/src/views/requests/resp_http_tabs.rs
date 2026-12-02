@@ -376,7 +376,11 @@ pub(super) fn render_resp_trace(
                         "{{{{{}}}}} = {}",
                         v.name, v.resolved_value
                     ))))
-                    .child(badge(format!("{:?}", v.source), Tone::Neutral, cx)),
+                    .child(badge(
+                        crate::views::environments::state::var_source_label(v.source),
+                        Tone::Neutral,
+                        cx,
+                    )),
             );
         }
         col = col.child(card(cx).p(px(10.0)).child(vars));

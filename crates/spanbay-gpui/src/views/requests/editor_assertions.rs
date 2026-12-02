@@ -5,7 +5,7 @@ use spanbay_desktop::core::model::models::{Assertion, AssertionOp, AssertionTarg
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_secondary, data_row, h_row, palette,
-    tab_bar_segmented, tab_item, text_input, to_hsla, v_col,
+    select_dropdown, text_input, to_hsla, v_col,
 };
 
 use super::RequestsView;
@@ -32,53 +32,73 @@ pub fn render_assertions_tab(
     let ent_t = cx.entity().clone();
     let ent_o = cx.entity().clone();
 
-    let target_seg = if is_ai {
-        tab_bar_segmented("assert-ai-target-seg")
-            .selected_index(view.assert_target_kind.min(5))
-            .child(tab_item("NoError"))
-            .child(tab_item("Reply Contains"))
-            .child(tab_item("Reply Regex"))
-            .child(tab_item("TTFT < ms"))
-            .child(tab_item("Tokens <"))
-            .child(tab_item("JSON Schema"))
-            .on_click(move |idx, _, cx| {
-                ent_t.update(cx, |this, cx| {
-                    this.assert_target_kind = *idx;
-                    cx.notify();
-                });
-            })
+    let target_labels: [&str; 6] = if is_ai {
+        [
+            "NoError",
+            "Reply Contains",
+            "Reply Regex",
+            "TTFT < ms",
+            "Tokens <",
+            "JSON Schema",
+        ]
     } else {
-        tab_bar_segmented("assert-http-target-seg")
-            .selected_index(view.assert_target_kind.min(5))
-            .child(tab_item("Status"))
-            .child(tab_item("JSONPath"))
-            .child(tab_item("Header"))
-            .child(tab_item("Body"))
-            .child(tab_item("Time ms"))
-            .child(tab_item("JSON Schema"))
-            .on_click(move |idx, _, cx| {
-                ent_t.update(cx, |this, cx| {
-                    this.assert_target_kind = *idx;
-                    cx.notify();
-                });
-            })
+        [
+            "Status",
+            "JSONPath",
+            "Header",
+            "Body",
+            "Time ms",
+            "JSON Schema",
+        ]
     };
-
-    let op_seg = tab_bar_segmented("assert-op-seg")
-        .selected_index(view.assert_op_idx.min(6))
-        .child(tab_item("=="))
-        .child(tab_item("!="))
-        .child(tab_item("exists"))
-        .child(tab_item("contains"))
-        .child(tab_item("<"))
-        .child(tab_item(">"))
-        .child(tab_item("matches"))
-        .on_click(move |idx, _, cx| {
-            ent_o.update(cx, |this, cx| {
-                this.assert_op_idx = *idx;
+    let cur_target = view.assert_target_kind.min(5);
+    let target_opts: Vec<(SharedString, usize)> = target_labels
+        .iter()
+        .enumerate()
+        .map(|(i, lbl)| (SharedString::from(*lbl), i))
+        .collect();
+    let target_seg = select_dropdown(
+        if is_ai {
+            "assert-ai-target"
+        } else {
+            "assert-http-target"
+        },
+        target_labels[cur_target],
+        false,
+        170.0,
+        target_opts,
+        cur_target,
+        move |idx, _, cx| {
+            ent_t.update(cx, |this, cx| {
+                this.assert_target_kind = idx;
                 cx.notify();
             });
-        });
+        },
+        cx,
+    );
+
+    let op_labels = ["==", "!=", "exists", "contains", "<", ">", "matches"];
+    let cur_op = view.assert_op_idx.min(6);
+    let op_opts: Vec<(SharedString, usize)> = op_labels
+        .iter()
+        .enumerate()
+        .map(|(i, lbl)| (SharedString::from(*lbl), i))
+        .collect();
+    let op_seg = select_dropdown(
+        "assert-op",
+        op_labels[cur_op],
+        false,
+        140.0,
+        op_opts,
+        cur_op,
+        move |idx, _, cx| {
+            ent_o.update(cx, |this, cx| {
+                this.assert_op_idx = idx;
+                cx.notify();
+            });
+        },
+        cx,
+    );
 
     let needs_value = !((is_ai && view.assert_target_kind == 0)
         || (!is_ai && view.assert_target_kind < 5 && view.assert_op_idx == 2));

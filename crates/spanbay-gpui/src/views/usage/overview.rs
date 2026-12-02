@@ -9,8 +9,8 @@ use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::time::format_local_date;
 
 use crate::ui::{
-    Anchor, ScrollableElement as _, UiIcon, btn_ghost, h_row, icon_xs, kpi_card, list_row, palette,
-    popover, popover_header, select_pill, to_hsla, v_col,
+    Anchor, ScrollableElement as _, UiIcon, btn_ghost, h_row, icon_xs, kpi_card, menu_option,
+    palette, popover, popover_header, select_pill, to_hsla, v_col,
 };
 
 use super::breakdown::render_breakdown_card;
@@ -381,12 +381,12 @@ fn pick_row(
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let p = palette(cx);
-    list_row(id, selected, cx, on_click)
+    menu_option(id, selected, cx, on_click)
         .justify_between()
         .child(div().text_xs().truncate().child(label.into()))
         .children(selected.then(|| {
             div()
-                .text_color(to_hsla(p.accent))
+                .text_color(to_hsla(p.accent_ink))
                 .child(icon_xs(UiIcon::Check))
         }))
 }

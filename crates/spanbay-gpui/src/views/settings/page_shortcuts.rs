@@ -16,9 +16,9 @@ use crate::app::actions::{
     keystroke_to_canonical, normalize_keystroke, spec_by_id,
 };
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
-    empty_inline, h_row, icon_xs, kbd_chip, palette, search_input, settings_section, text_tooltip,
-    to_hsla, tr, v_col,
+    Disableable as _, Tone, UiIcon, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
+    empty_inline, h_row, icon_xs, inline_tag, kbd_chip, kbd_chip_accent, palette, search_input,
+    settings_section_flush, text_tooltip, to_hsla, tr, v_col,
 };
 
 /// Draft captured inside the Settings › Shortcuts Key Recorder before clicking Save.
@@ -105,8 +105,9 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                 h_row()
                     .gap(px(8.0))
                     .children(
-                        (custom_count > 0)
-                            .then(|| badge(s.shortcut_customized(custom_count), Tone::Accent, cx)),
+                        (custom_count > 0).then(|| {
+                            inline_tag(s.shortcut_customized(custom_count), Tone::Accent, cx)
+                        }),
                     )
                     .child(
                         btn_secondary("sc-reset-all", s.shortcut_restore_all())
@@ -178,10 +179,10 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                 };
                 let draft_content = match &rec.draft {
                     Some(RecorderDraft::Key(key)) => {
-                        badge(format_key_display(key, os), Tone::Accent, cx).into_any_element()
+                        kbd_chip_accent(format_key_display(key, os), cx).into_any_element()
                     }
                     Some(RecorderDraft::Clear) => {
-                        badge(s.shortcut_unassigned(), Tone::Neutral, cx).into_any_element()
+                        inline_tag(s.shortcut_unassigned(), Tone::Neutral, cx).into_any_element()
                     }
                     None => div()
                         .text_xs()
@@ -249,7 +250,7 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                 h_row()
                     .gap(px(6.0))
                     .child(kbd_chip(display_text, cx))
-                    .child(badge(s.shortcut_locked(), Tone::Neutral, cx))
+                    .child(inline_tag(s.shortcut_locked(), Tone::Neutral, cx))
                     .into_any_element()
             } else {
                 let key_cap = div()
@@ -264,7 +265,7 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                         h_row()
                             .gap(px(5.0))
                             .child(if is_custom {
-                                badge(display_text, Tone::Accent, cx).into_any_element()
+                                kbd_chip_accent(display_text, cx).into_any_element()
                             } else {
                                 kbd_chip(display_text, cx).into_any_element()
                             })
@@ -320,13 +321,15 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                     .child(format!("{prefix}{text}"))
             });
 
+            let hover_bg = to_hsla(p.hover.composite_over(p.surface));
             let mut row_el = h_row()
                 .w_full()
                 .justify_between()
                 .items_center()
                 .gap(px(16.0))
-                .px(px(14.0))
+                .px(px(16.0))
                 .py(px(10.0))
+                .hover(move |s| s.bg(hover_bg))
                 .child(
                     v_col()
                         .flex_1()
@@ -342,8 +345,10 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                                         .text_color(to_hsla(p.ink))
                                         .child(spec.title(lang)),
                                 )
-                                .child(badge(spec.scope.label(lang), Tone::Neutral, cx))
-                                .children(is_custom.then(|| badge(c.custom(), Tone::Accent, cx))),
+                                .child(inline_tag(spec.scope.label(lang), Tone::Neutral, cx))
+                                .children(
+                                    is_custom.then(|| inline_tag(c.custom(), Tone::Accent, cx)),
+                                ),
                         )
                         .child(
                             div()
@@ -355,9 +360,7 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                 )
                 .child(div().flex_shrink_0().child(control));
 
-            if idx == 0 {
-                row_el = row_el.rounded_t(px(9.0));
-            } else {
+            if idx > 0 {
                 row_el = row_el.border_t_1().border_color(border_col);
             }
             if recorder.is_some() {
@@ -366,7 +369,7 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
             rows = rows.child(row_el);
         }
         let section_title = format!("{} ({})", category.label(lang), specs.len());
-        root = root.child(settings_section(section_title, None, rows, cx));
+        root = root.child(settings_section_flush(section_title, None, rows, cx));
     }
 
     if total_visible == 0 {

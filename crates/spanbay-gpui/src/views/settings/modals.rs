@@ -11,7 +11,7 @@ use spanbay_desktop::core::sync::SyncKind;
 use crate::ui::{
     Disableable as _, ScrollableElement as _, Tone, alert_banner, badge, btn_danger, btn_primary,
     btn_secondary, data_row, h_row, modal_dialog, palette, text_input, to_hsla, toggle_switch,
-    v_col,
+    toned_modal_dialog, v_col,
 };
 
 use super::SettingsView;
@@ -72,10 +72,62 @@ pub fn render_settings_modal(
                 )
                 .into_any_element();
 
-            Some(modal_dialog(
+            Some(toned_modal_dialog(
                 "settings-reset-all-modal",
                 crate::ui::tr(cx).settings().modals_reset_all_settings_2(),
+                Some(Tone::Danger),
                 460.0,
+                body,
+                footer,
+                window,
+                cx,
+                on_close,
+            ))
+        }
+
+        SettingsModal::ConfirmRestorePage(section) => {
+            let section = *section;
+            let page_name = section.label(crate::ui::active_language(cx));
+            let body = v_col()
+                .gap(px(10.0))
+                .child(alert_banner(
+                    Tone::Warning,
+                    crate::ui::tr(cx)
+                        .settings()
+                        .modals_restore_page_body(page_name),
+                    None,
+                    cx,
+                ))
+                .into_any_element();
+
+            let footer = h_row()
+                .gap(px(8.0))
+                .child(
+                    btn_secondary(
+                        "modal-restore-page-cancel",
+                        crate::ui::tr(cx).common().cancel(),
+                    )
+                    .on_click(on_close.clone()),
+                )
+                .child(
+                    btn_primary(
+                        "modal-restore-page-confirm",
+                        crate::ui::tr(cx).settings().modals_restore_page_confirm(),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.modal = None;
+                        this.reset_page_defaults(section, window, cx);
+                    })),
+                )
+                .into_any_element();
+
+            Some(toned_modal_dialog(
+                "settings-restore-page-modal",
+                crate::ui::tr(cx)
+                    .settings()
+                    .modals_restore_page_title(page_name),
+                Some(Tone::Warning),
+                440.0,
                 body,
                 footer,
                 window,
@@ -163,11 +215,12 @@ pub fn render_settings_modal(
                 )
                 .into_any_element();
 
-            Some(modal_dialog(
+            Some(toned_modal_dialog(
                 "settings-sync-secrets-modal",
                 crate::ui::tr(cx)
                     .settings()
                     .modals_include_plaintext_secrets_in_sync(),
+                Some(if risky { Tone::Danger } else { Tone::Warning }),
                 500.0,
                 body_col.into_any_element(),
                 footer,
@@ -370,9 +423,10 @@ pub fn render_settings_modal(
                 )
                 .into_any_element();
 
-            Some(modal_dialog(
+            Some(toned_modal_dialog(
                 "settings-clear-att-modal",
                 crate::ui::tr(cx).settings().modals_clear_chat_attachments(),
+                Some(Tone::Warning),
                 460.0,
                 body,
                 footer,
@@ -413,11 +467,12 @@ pub fn render_settings_modal(
                 )
                 .into_any_element();
 
-            Some(modal_dialog(
+            Some(toned_modal_dialog(
                 "settings-clear-cap-modal",
                 crate::ui::tr(cx)
                     .settings()
                     .modals_clear_captured_gateway_bodies(),
+                Some(Tone::Danger),
                 460.0,
                 body,
                 footer,

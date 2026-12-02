@@ -333,7 +333,26 @@ fn render_log_inspector(
                         cx,
                     ))
                     .child(meta_pill(format!("{} ms", log.elapsed_ms), cx))
-                    .children(log.outcome.map(|o| meta_pill(format!("{o:?}"), cx)))
+                    .children(log.outcome.map(|o| {
+                        let lbl = match o {
+                            spanbay_desktop::core::model::items::MockLogOutcome::Route => "Route",
+                            spanbay_desktop::core::model::items::MockLogOutcome::Proxy => "Proxy",
+                            spanbay_desktop::core::model::items::MockLogOutcome::ProxyFailed => {
+                                "Proxy failed"
+                            }
+                            spanbay_desktop::core::model::items::MockLogOutcome::NoMatch => {
+                                "No match"
+                            }
+                            spanbay_desktop::core::model::items::MockLogOutcome::RejectedHost => {
+                                "Rejected Host"
+                            }
+                            spanbay_desktop::core::model::items::MockLogOutcome::RejectedOrigin => {
+                                "Rejected Origin"
+                            }
+                            spanbay_desktop::core::model::items::MockLogOutcome::Busy => "Busy",
+                        };
+                        meta_pill(lbl, cx)
+                    }))
                     .children(log.route_label.as_ref().map(|r| meta_pill(r.clone(), cx)))
                     .children(
                         log.response_label
@@ -344,10 +363,21 @@ fn render_log_inspector(
     );
 
     if let Some(sel) = &log.selected_by {
+        let kind_lbl = match sel.kind {
+            spanbay_desktop::core::model::items::MockSelectionKind::Rule => "Rule",
+            spanbay_desktop::core::model::items::MockSelectionKind::Default => "Default",
+            spanbay_desktop::core::model::items::MockSelectionKind::First => "First",
+            spanbay_desktop::core::model::items::MockSelectionKind::Sequence => "Sequence",
+            spanbay_desktop::core::model::items::MockSelectionKind::Random => "Random",
+            spanbay_desktop::core::model::items::MockSelectionKind::DisabledRules => {
+                "Rules disabled"
+            }
+            spanbay_desktop::core::model::items::MockSelectionKind::Prefer => "Prefer header",
+        };
         let detail_txt = match (&sel.rule_number, &sel.received) {
-            (Some(n), Some(recv)) => format!("{:?} · rule #{n} · received={recv}", sel.kind),
-            (Some(n), None) => format!("{:?} · rule #{n}", sel.kind),
-            _ => format!("{:?}", sel.kind),
+            (Some(n), Some(recv)) => format!("{kind_lbl} · rule #{n} · received={recv}"),
+            (Some(n), None) => format!("{kind_lbl} · rule #{n}"),
+            _ => kind_lbl.to_owned(),
         };
         content = content.child(kv_line(
             crate::ui::Tr(view.lang).mock().tab_traffic_selected_by(),

@@ -324,13 +324,16 @@ impl RequestsView {
         let mut ctx = r.act_ask_agent_ai_intro(&tab.draft.name);
         if let Some(ai) = &tab.last_ai {
             let reply: String = ai.reply.chars().take(1600).collect();
-            ctx.push_str(&r.act_ask_agent_ai_detail(
-                &ai.model,
-                ai.status.label(),
-                format!("{:?}", ai.http_status),
-                ai.total_ms,
-                &reply,
-            ));
+            ctx.push_str(
+                &r.act_ask_agent_ai_detail(
+                    &ai.model,
+                    ai.status.label(),
+                    ai.http_status
+                        .map_or_else(|| "—".to_owned(), |code| code.to_string()),
+                    ai.total_ms,
+                    &reply,
+                ),
+            );
         }
         self.emit_handoff(
             RequestsHandoff::AskAgent {

@@ -1,6 +1,5 @@
 //! Right-side inline Changes & Unified Diff Review Panel (`⌘⇧D`) view rendering for AI Chat.
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -11,7 +10,8 @@ use spanbay_desktop::services::clipboard;
 use crate::ui::{
     Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge,
     btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, empty_inline, h_row,
-    mono_font_family, mono_font_size, palette, status_indicator, text_input, to_hsla, v_col,
+    mono_font_family, mono_font_size, palette, segmented_toggle, status_indicator, text_input,
+    to_hsla, v_col,
 };
 use crate::views::runs::status::file_change_status_label;
 
@@ -38,23 +38,22 @@ pub fn render_review_panel(view: &ChatView, cx: &mut Context<ChatView>) -> impl 
         })
         .map(|c| c.id.clone())
         .collect();
-    let mut scope_seg = h_row()
-        .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(px(6.0))
-        .bg(to_hsla(p.sunken));
-    for (id, sc, lbl) in [
-        ("chat-rv-scope-turn", ReviewScope::Turn, ch.rv_scope_turn()),
-        ("chat-rv-scope-all", ReviewScope::All, ch.rv_scope_all()),
-    ] {
-        scope_seg = scope_seg.child(
-            btn_ghost(id, lbl)
-                .when(view.review_scope == sc, |b| {
-                    b.bg(to_hsla(p.surface)).text_color(to_hsla(p.ink))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_review_scope(sc, cx))),
-        );
-    }
+    let scope_labels = [ch.rv_scope_turn(), ch.rv_scope_all()];
+    let ent_sc = cx.entity().clone();
+    let scope_seg = segmented_toggle(
+        "chat-rv-scope",
+        &scope_labels,
+        usize::from(view.review_scope == ReviewScope::All),
+        move |idx, _, cx| {
+            let sc = if idx == 1 {
+                ReviewScope::All
+            } else {
+                ReviewScope::Turn
+            };
+            ent_sc.update(cx, |this, cx| this.set_review_scope(sc, cx));
+        },
+        cx,
+    );
 
     let keep_ids = pending_all_ids.clone();
     let header = h_row()
@@ -246,31 +245,27 @@ pub fn render_review_panel(view: &ChatView, cx: &mut Context<ChatView>) -> impl 
         .border_b_1()
         .border_color(to_hsla(p.line.composite_over(p.surface)))
         .bg(to_hsla(p.surface))
-        .child(
-            h_row()
-                .gap(px(2.0))
-                .p(px(2.0))
-                .rounded(px(6.0))
-                .bg(to_hsla(p.sunken))
-                .child(
-                    btn_ghost("chat-rv-mode-net", ch.rv_net_diff())
-                        .when(view.review_diff_mode == ReviewDiffMode::Net, |b| {
-                            b.bg(to_hsla(p.surface)).text_color(to_hsla(p.ink))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.set_review_diff_mode(ReviewDiffMode::Net, cx);
-                        })),
-                )
-                .child(
-                    btn_ghost("chat-rv-mode-edit", ch.rv_per_edit_count(edit_count))
-                        .when(view.review_diff_mode == ReviewDiffMode::PerEdit, |b| {
-                            b.bg(to_hsla(p.surface)).text_color(to_hsla(p.ink))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.set_review_diff_mode(ReviewDiffMode::PerEdit, cx);
-                        })),
-                ),
-        )
+        .child({
+            let mode_labels = [
+                ch.rv_net_diff().to_owned(),
+                ch.rv_per_edit_count(edit_count),
+            ];
+            let ent_dm = cx.entity().clone();
+            segmented_toggle(
+                "chat-rv-mode",
+                &mode_labels,
+                usize::from(view.review_diff_mode == ReviewDiffMode::PerEdit),
+                move |idx, _, cx| {
+                    let mode = if idx == 1 {
+                        ReviewDiffMode::PerEdit
+                    } else {
+                        ReviewDiffMode::Net
+                    };
+                    ent_dm.update(cx, |this, cx| this.set_review_diff_mode(mode, cx));
+                },
+                cx,
+            )
+        })
         .child(
             h_row()
                 .gap(px(4.0))

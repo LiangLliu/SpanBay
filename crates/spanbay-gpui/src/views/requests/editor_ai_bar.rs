@@ -5,8 +5,8 @@ use spanbay_desktop::core::model::ai_request::{AI_PROTOCOLS, AiTarget};
 
 use crate::ui::{
     Anchor, Popover, ScrollableElement as _, UiIcon, btn_danger, btn_primary, btn_secondary, h_row,
-    icon_xs, list_row, palette, popover, select_pill, tab_bar_segmented, tab_item, text_input,
-    to_hsla, toolbar_strip, v_col,
+    icon_xs, menu_option, palette, popover, segmented_toggle, select_pill, text_input, to_hsla,
+    toolbar_strip, v_col,
 };
 
 use super::RequestsView;
@@ -30,17 +30,18 @@ pub fn render_ai_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) 
         .trigger(select_pill(
             "ai-proto-trigger",
             ai_protocol_label(cur_proto),
-            true,
+            false,
             cx,
         ))
         .content(move |_, _, pop_cx| {
+            let pop_p = palette(pop_cx);
             let mut col = v_col().w(px(190.0)).gap(px(2.0));
             for proto in AI_PROTOCOLS {
                 let sel = proto == cur_proto;
                 let ent = ent_p.clone();
                 let ph = pop_cx.entity().clone();
                 col = col.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("ai-proto-{proto:?}")),
                         sel,
                         pop_cx,
@@ -49,22 +50,30 @@ pub fn render_ai_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) 
                             ph.update(cx, |s, cx| s.dismiss(window, cx));
                         },
                     )
-                    .child(div().text_xs().child(ai_protocol_label(proto))),
+                    .justify_between()
+                    .child(div().text_xs().child(ai_protocol_label(proto)))
+                    .children(sel.then(|| {
+                        div()
+                            .text_color(to_hsla(pop_p.accent_ink))
+                            .child(icon_xs(UiIcon::Check))
+                    })),
                 );
             }
             col
         });
 
     let ent_tgt = cx.entity().clone();
-    let target_seg = tab_bar_segmented("ai-target-kind-seg")
-        .selected_index(usize::from(!is_provider))
-        .child(tab_item(
-            crate::ui::tr(cx).requests().ai_url_provider_menu(),
-        ))
-        .child(tab_item(crate::ui::tr(cx).requests().ai_url_custom()))
-        .on_click(move |idx, window, cx| {
+    let target_labels = [
+        crate::ui::tr(cx).requests().ai_url_provider_menu(),
+        crate::ui::tr(cx).requests().ai_url_custom(),
+    ];
+    let target_seg = segmented_toggle(
+        "ai-target-kind-seg",
+        &target_labels,
+        usize::from(!is_provider),
+        move |idx, window, cx| {
             ent_tgt.update(cx, |this, cx| {
-                if *idx == 0 {
+                if idx == 0 {
                     if let Some((pid, pname, base, mid)) = this.first_enabled_model_tuple() {
                         this.set_ai_target_provider(pid, pname, base, mid, window, cx);
                     }
@@ -72,7 +81,9 @@ pub fn render_ai_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) 
                     this.set_ai_target_custom(window, cx);
                 }
             });
-        });
+        },
+        cx,
+    );
 
     let target_control: gpui_kit::AnyElement = if is_provider {
         render_provider_model_picker(view, cx).into_any_element()
@@ -174,6 +185,15 @@ fn render_provider_model_picker(view: &RequestsView, cx: &mut Context<RequestsVi
             ));
         }
     }
+    let active_pair: Option<(String, String)> = view
+        .active_req()
+        .and_then(|t| t.draft.ai.as_ref())
+        .and_then(|a| match &a.target {
+            AiTarget::Provider {
+                provider_id, model, ..
+            } if !model.is_empty() => Some((provider_id.clone(), model.clone())),
+            _ => None,
+        });
     let ent = cx.entity().clone();
 
     popover("ai-model-pop")
@@ -184,7 +204,7 @@ fn render_provider_model_picker(view: &RequestsView, cx: &mut Context<RequestsVi
                 "{cur_label}  ·  {}",
                 crate::ui::tr(cx).requests().editor_ai_bar_core_key()
             )),
-            true,
+            false,
             cx,
         ))
         .content(move |_, _, pop_cx| {
@@ -208,14 +228,17 @@ fn render_provider_model_picker(view: &RequestsView, cx: &mut Context<RequestsVi
                 );
             } else {
                 for (i, (pid, pname, base, mid)) in choices.iter().take(80).enumerate() {
+                    let sel = active_pair
+                        .as_ref()
+                        .is_some_and(|(ap, am)| ap == pid && am == mid);
                     let ent_c = ent.clone();
                     let (pid_c, pname_c, base_c, mid_c) =
                         (pid.clone(), pname.clone(), base.clone(), mid.clone());
                     let ph = pop_cx.entity().clone();
                     list = list.child(
-                        list_row(
+                        menu_option(
                             SharedString::from(format!("ai-mdl-opt-{i}")),
-                            false,
+                            sel,
                             pop_cx,
                             move |_, window, cx| {
                                 ent_c.update(cx, |this, cx| {
@@ -231,12 +254,20 @@ fn render_provider_model_picker(view: &RequestsView, cx: &mut Context<RequestsVi
                                 ph.update(cx, |s, cx| s.dismiss(window, cx));
                             },
                         )
+                        .justify_between()
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_xs()
                                 .truncate()
                                 .child(SharedString::from(format!("{pname} / {mid}"))),
-                        ),
+                        )
+                        .children(sel.then(|| {
+                            div()
+                                .text_color(to_hsla(pop_p.accent_ink))
+                                .child(icon_xs(UiIcon::Check))
+                        })),
                     );
                 }
             }

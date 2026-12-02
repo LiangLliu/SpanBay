@@ -5,13 +5,79 @@ use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
 use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, choice_chip, code_editor, h_row,
-    icon_xs, palette, section_heading, tab_bar_segmented, tab_item, text_input, to_hsla, v_col,
+    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, code_editor, h_row, icon_xs,
+    palette, section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
 };
 
 use super::RequestsView;
 use super::model::{ActiveModal, NewItemKind};
 use super::overlays::cancel_btn;
+
+fn collection_dropdown(
+    id_prefix: &'static str,
+    include_unfiled: bool,
+    target_col: &Option<String>,
+    view: &RequestsView,
+    on_select: impl Fn(Option<String>, &mut gpui_kit::Window, &mut gpui_kit::App) + Clone + 'static,
+    cx: &gpui_kit::App,
+) -> impl IntoElement {
+    let unfiled_lbl = crate::ui::tr(cx).requests().tree_unfiled();
+    let cur_label: SharedString = target_col
+        .as_deref()
+        .and_then(|id| view.collections.iter().find(|c| c.id.as_str() == id))
+        .map(|c| SharedString::from(c.name.clone()))
+        .unwrap_or_else(|| SharedString::from(unfiled_lbl));
+    let mut opts: Vec<(SharedString, Option<String>)> = Vec::new();
+    if include_unfiled {
+        opts.push((SharedString::from(unfiled_lbl), None));
+    }
+    for c in &view.collections {
+        opts.push((SharedString::from(c.name.clone()), Some(c.id.clone())));
+    }
+    select_dropdown(
+        id_prefix,
+        cur_label,
+        target_col.is_some(),
+        240.0,
+        opts,
+        target_col.clone(),
+        on_select,
+        cx,
+    )
+}
+
+fn folder_dropdown(
+    id_prefix: &'static str,
+    root_label: &'static str,
+    target_fld: &Option<String>,
+    flds: &[&spanbay_desktop::core::model::Folder],
+    on_select: impl Fn(Option<String>, &mut gpui_kit::Window, &mut gpui_kit::App) + Clone + 'static,
+    cx: &gpui_kit::App,
+) -> impl IntoElement {
+    let cur_label: SharedString = target_fld
+        .as_deref()
+        .and_then(|id| flds.iter().find(|f| f.id.as_str() == id))
+        .map(|f| SharedString::from(f.name.clone()))
+        .unwrap_or_else(|| SharedString::from(root_label));
+    let mut opts: Vec<(SharedString, Option<String>)> =
+        vec![(SharedString::from(root_label), None)];
+    for f in flds {
+        opts.push((
+            SharedString::from(f.name.clone()),
+            Some(f.id.as_str().to_owned()),
+        ));
+    }
+    select_dropdown(
+        id_prefix,
+        cur_label,
+        target_fld.is_some(),
+        240.0,
+        opts,
+        target_fld.clone(),
+        on_select,
+        cx,
+    )
+}
 
 pub(super) fn render_new_item(
     view: &RequestsView,
@@ -22,25 +88,29 @@ pub(super) fn render_new_item(
 ) -> (String, f32, gpui_kit::AnyElement, gpui_kit::Div) {
     let p = palette(cx);
     let ent = cx.entity().clone();
-    let seg = tab_bar_segmented("new-item-kind-seg")
-        .selected_index(kind.index())
-        .child(tab_item("HTTP GET"))
-        .child(tab_item("HTTP POST"))
-        .child(tab_item("GraphQL"))
-        .child(tab_item("AI API"))
-        .child(tab_item(crate::ui::tr(cx).requests().palette_collection()))
-        .child(tab_item(
-            crate::ui::tr(cx).requests().overlays_create_folder(),
-        ))
-        .on_click(move |idx, _, cx| {
-            let next = NewItemKind::from_index(*idx);
+    let kind_labels = [
+        "HTTP GET",
+        "HTTP POST",
+        "GraphQL",
+        "AI API",
+        crate::ui::tr(cx).requests().palette_collection(),
+        crate::ui::tr(cx).requests().overlays_create_folder(),
+    ];
+    let seg = segmented_toggle(
+        "new-item-kind-seg",
+        &kind_labels,
+        kind.index(),
+        move |idx, _, cx| {
+            let next = NewItemKind::from_index(idx);
             ent.update(cx, |this, cx| {
                 if let Some(ActiveModal::NewItem { kind, .. }) = &mut this.active_modal {
                     *kind = next;
                 }
                 cx.notify();
             });
-        });
+        },
+        cx,
+    );
 
     let folder_needs_col = kind == NewItemKind::Folder && view.collections.is_empty();
     let r = crate::ui::tr(cx).requests();
@@ -80,53 +150,7 @@ pub(super) fn render_new_item(
             cx,
         ));
     } else if kind != NewItemKind::Collection && !view.collections.is_empty() {
-        let mut col_row = h_row().gap(px(6.0)).flex_wrap();
-        if kind != NewItemKind::Folder {
-            col_row = col_row.child(
-                choice_chip(
-                    "new-col-pick-none",
-                    crate::ui::tr(cx).requests().tree_unfiled(),
-                    target_col.is_none(),
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(ActiveModal::NewItem {
-                        target_collection_id,
-                        target_folder_id,
-                        ..
-                    }) = &mut this.active_modal
-                    {
-                        *target_collection_id = None;
-                        *target_folder_id = None;
-                    }
-                    cx.notify();
-                })),
-            );
-        }
-        for c in &view.collections {
-            let sel = target_col.as_deref() == Some(c.id.as_str());
-            let cid = c.id.clone();
-            col_row = col_row.child(
-                choice_chip(
-                    SharedString::from(format!("new-col-pick-{cid}")),
-                    c.name.clone(),
-                    sel,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(ActiveModal::NewItem {
-                        target_collection_id,
-                        target_folder_id,
-                        ..
-                    }) = &mut this.active_modal
-                    {
-                        *target_collection_id = Some(cid.clone());
-                        *target_folder_id = None;
-                    }
-                    cx.notify();
-                })),
-            );
-        }
+        let ent_col = cx.entity().clone();
         body = body.child(
             v_col()
                 .gap(px(6.0))
@@ -134,7 +158,27 @@ pub(super) fn render_new_item(
                     crate::ui::tr(cx).requests().overlays_create_collection(),
                     cx,
                 ))
-                .child(col_row),
+                .child(collection_dropdown(
+                    "new-col-pick",
+                    kind != NewItemKind::Folder,
+                    &target_col,
+                    view,
+                    move |picked, _, cx| {
+                        ent_col.update(cx, |this, cx| {
+                            if let Some(ActiveModal::NewItem {
+                                target_collection_id,
+                                target_folder_id,
+                                ..
+                            }) = &mut this.active_modal
+                            {
+                                *target_collection_id = picked;
+                                *target_folder_id = None;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                )),
         );
         if let Some(cid_sel) = target_col.as_deref() {
             let flds: Vec<_> = view
@@ -143,44 +187,7 @@ pub(super) fn render_new_item(
                 .filter(|f| f.collection_id.as_str() == cid_sel)
                 .collect();
             if !flds.is_empty() {
-                let mut f_row = h_row().gap(px(6.0)).flex_wrap().child(
-                    choice_chip(
-                        "new-fld-root",
-                        crate::ui::tr(cx).requests().overlays_create_root(),
-                        target_fld.is_none(),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(ActiveModal::NewItem {
-                            target_folder_id, ..
-                        }) = &mut this.active_modal
-                        {
-                            *target_folder_id = None;
-                        }
-                        cx.notify();
-                    })),
-                );
-                for f in flds {
-                    let fid = f.id.as_str().to_owned();
-                    let sel = target_fld.as_deref() == Some(fid.as_str());
-                    f_row = f_row.child(
-                        choice_chip(
-                            SharedString::from(format!("new-fld-{fid}")),
-                            f.name.clone(),
-                            sel,
-                            cx,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(ActiveModal::NewItem {
-                                target_folder_id, ..
-                            }) = &mut this.active_modal
-                            {
-                                *target_folder_id = Some(fid.clone());
-                            }
-                            cx.notify();
-                        })),
-                    );
-                }
+                let ent_fld = cx.entity().clone();
                 body = body.child(
                     v_col()
                         .gap(px(6.0))
@@ -190,7 +197,24 @@ pub(super) fn render_new_item(
                                 .overlays_create_folder_optional(),
                             cx,
                         ))
-                        .child(f_row),
+                        .child(folder_dropdown(
+                            "new-fld-pick",
+                            crate::ui::tr(cx).requests().overlays_create_root(),
+                            &target_fld,
+                            &flds,
+                            move |picked, _, cx| {
+                                ent_fld.update(cx, |this, cx| {
+                                    if let Some(ActiveModal::NewItem {
+                                        target_folder_id, ..
+                                    }) = &mut this.active_modal
+                                    {
+                                        *target_folder_id = picked;
+                                    }
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        )),
                 );
             }
         }
@@ -226,49 +250,55 @@ pub(super) fn render_code_snippets(
     cx: &mut Context<RequestsView>,
 ) -> (String, f32, gpui_kit::AnyElement, gpui_kit::Div) {
     let p = palette(cx);
-    let mut lang_row = h_row().gap(px(5.0)).flex_wrap();
-    for lang in SnippetLanguage::ALL {
-        let sel = lang == view.snippet_lang;
-        lang_row = lang_row.child(
-            choice_chip(
-                SharedString::from(format!("snip-lang-{}", lang.id())),
-                lang.label(),
-                sel,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
+    let ent_lang = cx.entity().clone();
+    let lang_opts: Vec<(SharedString, SnippetLanguage)> = SnippetLanguage::ALL
+        .into_iter()
+        .map(|l| (SharedString::from(l.label()), l))
+        .collect();
+    let lang_picker = select_dropdown(
+        "snip-lang",
+        view.snippet_lang.label(),
+        false,
+        210.0,
+        lang_opts,
+        view.snippet_lang,
+        move |lang, window, cx| {
+            ent_lang.update(cx, |this, cx| {
                 this.refresh_snippet(lang, values_mode, window, cx);
-            })),
-        );
-    }
+            });
+        },
+        cx,
+    );
 
     let ent_m = cx.entity().clone();
-    let mode_seg = tab_bar_segmented("snip-mode-seg")
-        .selected_index(usize::from(!values_mode))
-        .child(tab_item(
-            crate::ui::tr(cx).requests().overlays_create_values(),
-        ))
-        .child(tab_item(
-            crate::ui::tr(cx).requests().overlays_create_template(),
-        ))
-        .on_click(move |idx, window, cx| {
-            let vm = *idx == 0;
+    let mode_labels = [
+        crate::ui::tr(cx).requests().overlays_create_values(),
+        crate::ui::tr(cx).requests().overlays_create_template(),
+    ];
+    let mode_seg = segmented_toggle(
+        "snip-mode-seg",
+        &mode_labels,
+        usize::from(!values_mode),
+        move |idx, window, cx| {
+            let vm = idx == 0;
             ent_m.update(cx, |this, cx| {
                 if let Some(ActiveModal::CodeSnippets { values_mode }) = &mut this.active_modal {
                     *values_mode = vm;
                 }
                 this.refresh_snippet(this.snippet_lang, vm, window, cx);
             });
-        });
+        },
+        cx,
+    );
 
     let body = v_col()
         .gap(px(10.0))
         .child(
             h_row()
                 .justify_between()
-                .items_start()
+                .items_center()
                 .gap(px(10.0))
-                .child(div().flex_1().min_w_0().child(lang_row))
+                .child(lang_picker)
                 .child(div().flex_shrink_0().child(mode_seg)),
         )
         .child(div().h(px(300.0)).child(code_editor(&view.snippet_editor)))
@@ -321,49 +351,7 @@ pub(super) fn render_save_as(
     target_fld: Option<String>,
     cx: &mut Context<RequestsView>,
 ) -> (String, f32, gpui_kit::AnyElement, gpui_kit::Div) {
-    let mut col_row = h_row().gap(px(6.0)).flex_wrap().child(
-        choice_chip(
-            "saveas-unfiled",
-            crate::ui::tr(cx).requests().tree_unfiled(),
-            target_col.is_none(),
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(ActiveModal::SaveAs {
-                target_collection_id,
-                target_folder_id,
-            }) = &mut this.active_modal
-            {
-                *target_collection_id = None;
-                *target_folder_id = None;
-            }
-            cx.notify();
-        })),
-    );
-    for c in &view.collections {
-        let sel = target_col.as_deref() == Some(c.id.as_str());
-        let cid = c.id.clone();
-        col_row = col_row.child(
-            choice_chip(
-                SharedString::from(format!("saveas-col-{cid}")),
-                c.name.clone(),
-                sel,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(ActiveModal::SaveAs {
-                    target_collection_id,
-                    target_folder_id,
-                }) = &mut this.active_modal
-                {
-                    *target_collection_id = Some(cid.clone());
-                    *target_folder_id = None;
-                }
-                cx.notify();
-            })),
-        );
-    }
-
+    let ent_col = cx.entity().clone();
     let mut body = v_col()
         .gap(px(12.0))
         .child(
@@ -382,7 +370,26 @@ pub(super) fn render_save_as(
                     crate::ui::tr(cx).requests().overlays_create_save_to(),
                     cx,
                 ))
-                .child(col_row),
+                .child(collection_dropdown(
+                    "saveas-col",
+                    true,
+                    &target_col,
+                    view,
+                    move |picked, _, cx| {
+                        ent_col.update(cx, |this, cx| {
+                            if let Some(ActiveModal::SaveAs {
+                                target_collection_id,
+                                target_folder_id,
+                            }) = &mut this.active_modal
+                            {
+                                *target_collection_id = picked;
+                                *target_folder_id = None;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                )),
         );
     if let Some(cid_sel) = target_col.as_deref() {
         let flds: Vec<_> = view
@@ -391,44 +398,7 @@ pub(super) fn render_save_as(
             .filter(|f| f.collection_id.as_str() == cid_sel)
             .collect();
         if !flds.is_empty() {
-            let mut f_row = h_row().gap(px(6.0)).flex_wrap().child(
-                choice_chip(
-                    "saveas-fld-root",
-                    crate::ui::tr(cx).requests().overlays_create_root_2(),
-                    target_fld.is_none(),
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(ActiveModal::SaveAs {
-                        target_folder_id, ..
-                    }) = &mut this.active_modal
-                    {
-                        *target_folder_id = None;
-                    }
-                    cx.notify();
-                })),
-            );
-            for f in flds {
-                let fid = f.id.as_str().to_owned();
-                let sel = target_fld.as_deref() == Some(fid.as_str());
-                f_row = f_row.child(
-                    choice_chip(
-                        SharedString::from(format!("saveas-fld-{fid}")),
-                        f.name.clone(),
-                        sel,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(ActiveModal::SaveAs {
-                            target_folder_id, ..
-                        }) = &mut this.active_modal
-                        {
-                            *target_folder_id = Some(fid.clone());
-                        }
-                        cx.notify();
-                    })),
-                );
-            }
+            let ent_fld = cx.entity().clone();
             body = body.child(
                 v_col()
                     .gap(px(6.0))
@@ -436,7 +406,24 @@ pub(super) fn render_save_as(
                         crate::ui::tr(cx).requests().overlays_create_folder_2(),
                         cx,
                     ))
-                    .child(f_row),
+                    .child(folder_dropdown(
+                        "saveas-fld",
+                        crate::ui::tr(cx).requests().overlays_create_root_2(),
+                        &target_fld,
+                        &flds,
+                        move |picked, _, cx| {
+                            ent_fld.update(cx, |this, cx| {
+                                if let Some(ActiveModal::SaveAs {
+                                    target_folder_id, ..
+                                }) = &mut this.active_modal
+                                {
+                                    *target_folder_id = picked;
+                                }
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    )),
             );
         }
     }
@@ -467,50 +454,7 @@ pub(super) fn render_move_request(
     target_fld: Option<String>,
     cx: &mut Context<RequestsView>,
 ) -> (String, f32, gpui_kit::AnyElement, gpui_kit::Div) {
-    let mut row = h_row().gap(px(6.0)).flex_wrap().child(
-        choice_chip(
-            "mv-unfiled",
-            crate::ui::tr(cx).requests().tree_unfiled(),
-            target_col.is_none(),
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(ActiveModal::MoveRequest {
-                target_collection_id,
-                target_folder_id,
-                ..
-            }) = &mut this.active_modal
-            {
-                *target_collection_id = None;
-                *target_folder_id = None;
-            }
-            cx.notify();
-        })),
-    );
-    for c in &view.collections {
-        let sel = target_col.as_deref() == Some(c.id.as_str());
-        let cid = c.id.clone();
-        row = row.child(
-            choice_chip(
-                SharedString::from(format!("mv-col-{cid}")),
-                c.name.clone(),
-                sel,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(ActiveModal::MoveRequest {
-                    target_collection_id,
-                    target_folder_id,
-                    ..
-                }) = &mut this.active_modal
-                {
-                    *target_collection_id = Some(cid.clone());
-                    *target_folder_id = None;
-                }
-                cx.notify();
-            })),
-        );
-    }
+    let ent_col = cx.entity().clone();
     let mut body = v_col()
         .gap(px(8.0))
         .child(section_heading(
@@ -519,7 +463,27 @@ pub(super) fn render_move_request(
                 .overlays_create_target_collection(),
             cx,
         ))
-        .child(row);
+        .child(collection_dropdown(
+            "mv-col",
+            true,
+            &target_col,
+            view,
+            move |picked, _, cx| {
+                ent_col.update(cx, |this, cx| {
+                    if let Some(ActiveModal::MoveRequest {
+                        target_collection_id,
+                        target_folder_id,
+                        ..
+                    }) = &mut this.active_modal
+                    {
+                        *target_collection_id = picked;
+                        *target_folder_id = None;
+                    }
+                    cx.notify();
+                });
+            },
+            cx,
+        ));
     if let Some(cid_sel) = target_col.as_deref() {
         let flds: Vec<_> = view
             .folders
@@ -527,50 +491,30 @@ pub(super) fn render_move_request(
             .filter(|f| f.collection_id.as_str() == cid_sel)
             .collect();
         if !flds.is_empty() {
-            let mut f_row = h_row().gap(px(6.0)).flex_wrap().child(
-                choice_chip(
-                    "mv-fld-root",
-                    crate::ui::tr(cx).requests().overlays_create_root_2(),
-                    target_fld.is_none(),
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(ActiveModal::MoveRequest {
-                        target_folder_id, ..
-                    }) = &mut this.active_modal
-                    {
-                        *target_folder_id = None;
-                    }
-                    cx.notify();
-                })),
-            );
-            for f in flds {
-                let fid = f.id.as_str().to_owned();
-                let sel = target_fld.as_deref() == Some(fid.as_str());
-                f_row = f_row.child(
-                    choice_chip(
-                        SharedString::from(format!("mv-fld-{fid}")),
-                        f.name.clone(),
-                        sel,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(ActiveModal::MoveRequest {
-                            target_folder_id, ..
-                        }) = &mut this.active_modal
-                        {
-                            *target_folder_id = Some(fid.clone());
-                        }
-                        cx.notify();
-                    })),
-                );
-            }
+            let ent_fld = cx.entity().clone();
             body = body
                 .child(section_heading(
                     crate::ui::tr(cx).requests().overlays_create_folder_2(),
                     cx,
                 ))
-                .child(f_row);
+                .child(folder_dropdown(
+                    "mv-fld",
+                    crate::ui::tr(cx).requests().overlays_create_root_2(),
+                    &target_fld,
+                    &flds,
+                    move |picked, _, cx| {
+                        ent_fld.update(cx, |this, cx| {
+                            if let Some(ActiveModal::MoveRequest {
+                                target_folder_id, ..
+                            }) = &mut this.active_modal
+                            {
+                                *target_folder_id = picked;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                ));
         }
     }
     let footer = h_row().gap(px(8.0)).child(cancel_btn(cx)).child(

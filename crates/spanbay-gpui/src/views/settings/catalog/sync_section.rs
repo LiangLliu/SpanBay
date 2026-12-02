@@ -5,9 +5,9 @@ use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::core::model::model_catalog::SYNC_INTERVAL_DAYS;
 
 use crate::ui::{
-    Anchor, StatusShape, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, dismissible_banner,
-    h_row, icon_xs, list_row, palette, popover, select_pill, settings_section_padded,
-    status_indicator, to_hsla, toggle_switch, v_col,
+    StatusShape, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, dismissible_banner, h_row,
+    icon_xs, palette, select_dropdown, settings_section_padded, status_indicator, to_hsla,
+    toggle_switch, v_col,
 };
 
 use super::CatalogSettingsView;
@@ -99,48 +99,29 @@ pub fn render_sync_section(
     };
 
     let view_entity = cx.entity().clone();
-    let interval_popover = popover("cat-sync-interval-pop")
-        .anchor(Anchor::TopRight)
-        .trigger(select_pill(
-            "cat-sync-interval-btn",
-            interval_label,
-            false,
-            cx,
-        ))
-        .content(move |_, _, pop_cx| {
-            let pop_p = palette(pop_cx);
-            let s_pop = crate::ui::tr(pop_cx).settings();
-            let mut col = v_col().w(px(160.0)).gap(px(2.0));
-            for days in SYNC_INTERVAL_DAYS {
-                let lbl = match days {
-                    1 => s_pop.catalog_interval_daily(),
-                    7 => s_pop.catalog_interval_7d(),
-                    _ => s_pop.catalog_interval_30d(),
-                };
-                let sel = days == interval_days;
-                let ent = view_entity.clone();
-                let pop_h = pop_cx.entity().clone();
-                col = col.child(
-                    list_row(
-                        SharedString::from(format!("cat-int-{days}")),
-                        sel,
-                        pop_cx,
-                        move |_, window, cx| {
-                            ent.update(cx, |this, cx| this.set_sync_interval(days, cx));
-                            pop_h.update(cx, |st, cx| st.dismiss(window, cx));
-                        },
-                    )
-                    .justify_between()
-                    .child(div().text_xs().child(lbl))
-                    .children(sel.then(|| {
-                        div()
-                            .text_color(to_hsla(pop_p.accent))
-                            .child(icon_xs(UiIcon::Check))
-                    })),
-                );
-            }
-            col
-        });
+    let interval_options: Vec<(SharedString, u16)> = SYNC_INTERVAL_DAYS
+        .into_iter()
+        .map(|days| {
+            let lbl = match days {
+                1 => s_tr.catalog_interval_daily(),
+                7 => s_tr.catalog_interval_7d(),
+                _ => s_tr.catalog_interval_30d(),
+            };
+            (SharedString::from(lbl), days)
+        })
+        .collect();
+    let interval_popover = select_dropdown(
+        "cat-sync-interval",
+        interval_label,
+        false,
+        160.0,
+        interval_options,
+        interval_days,
+        move |days, _, cx| {
+            view_entity.update(cx, |this, cx| this.set_sync_interval(days, cx));
+        },
+        cx,
+    );
 
     let mut box_el = v_col().gap(px(8.0)).child(
         h_row()

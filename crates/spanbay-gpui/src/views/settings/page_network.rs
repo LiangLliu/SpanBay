@@ -7,9 +7,9 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::state::NavModule;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_primary, btn_secondary,
-    h_row, icon_xs, palette, setting_row, settings_section, settings_section_padded,
-    settings_sub_well, spinner_xs, tab_bar_segmented, tab_item, text_input, to_hsla, v_col,
+    Disableable as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_secondary, h_row,
+    icon_xs, meta_pill, palette, segmented_toggle, setting_row, settings_section,
+    settings_section_padded, spinner_xs, text_input, text_input_mono, to_hsla, v_col,
 };
 
 use super::SettingsView;
@@ -18,82 +18,70 @@ use super::state_inputs::ProxyModeChoice;
 pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_kit::Div {
     let p = palette(cx);
     let net = &view.settings.network;
+    let s = crate::ui::tr(cx).settings();
     let mode_idx = match view.proxy_mode {
         ProxyModeChoice::System => 0,
         ProxyModeChoice::Custom => 1,
         ProxyModeChoice::Direct => 2,
     };
+    let mode_labels = [
+        s.appearance_system(),
+        s.network_mode_custom(),
+        s.page_network_direct(),
+    ];
     let ent_mode = cx.entity().clone();
 
     let mut proxy_rows = v_col().w_full().child(setting_row(
-        crate::ui::tr(cx).settings().page_network_proxy_mode(),
+        s.page_network_proxy_mode(),
         None,
         Some(SharedString::from(
-            crate::ui::tr(cx)
-                .settings()
-                .page_network_applies_to_http_requests_ai(),
+            s.page_network_applies_to_http_requests_ai(),
         )),
         h_row()
             .gap(px(8.0))
-            .child(
-                tab_bar_segmented("net-proxy-mode")
-                    .selected_index(mode_idx)
-                    .child(tab_item(crate::ui::tr(cx).settings().appearance_system()))
-                    .child(tab_item(crate::ui::tr(cx).settings().network_mode_custom()))
-                    .child(tab_item(crate::ui::tr(cx).settings().page_network_direct()))
-                    .on_click(move |idx, _, cx| {
-                        let mode = match *idx {
-                            1 => ProxyModeChoice::Custom,
-                            2 => ProxyModeChoice::Direct,
-                            _ => ProxyModeChoice::System,
-                        };
-                        ent_mode.update(cx, |this, cx| this.select_proxy_mode(mode, cx));
-                    }),
-            )
-            .child(
-                btn_secondary(
-                    "net-test-proxy",
-                    crate::ui::tr(cx).settings().page_network_test(),
-                )
-                .disabled(view.proxy_testing)
-                .on_click(cx.listener(|this, _, _, cx| this.test_proxy_connection(cx))),
-            ),
+            .child(segmented_toggle(
+                "net-proxy-mode",
+                &mode_labels,
+                mode_idx,
+                move |idx, _, cx| {
+                    let mode = match idx {
+                        1 => ProxyModeChoice::Custom,
+                        2 => ProxyModeChoice::Direct,
+                        _ => ProxyModeChoice::System,
+                    };
+                    ent_mode.update(cx, |this, cx| this.select_proxy_mode(mode, cx));
+                },
+                cx,
+            ))
+            .children((view.proxy_mode != ProxyModeChoice::Custom).then(|| {
+                btn_secondary("net-test-proxy", s.page_network_test())
+                    .disabled(view.proxy_testing)
+                    .on_click(cx.listener(|this, _, _, cx| this.test_proxy_connection(cx)))
+            })),
         cx,
     ));
 
     if view.proxy_mode == ProxyModeChoice::Custom {
-        proxy_rows = proxy_rows.child(
-            div()
-                .w_full()
-                .py(px(12.0))
-                .border_b_1()
-                .border_color(to_hsla(p.line.composite_over(p.surface)))
+        proxy_rows = proxy_rows.child(setting_row(
+            s.page_network_custom_proxy_url(),
+            None,
+            Some(SharedString::from(
+                s.page_network_supports_http_https_socks5_socks5h(),
+            )),
+            h_row()
+                .gap(px(8.0))
                 .child(
-                    settings_sub_well(cx)
-                        .child(
-                            h_row()
-                                .w_full()
-                                .gap(px(8.0))
-                                .child(div().flex_1().child(text_input(&view.inputs.proxy_url)))
-                                .child(
-                                    btn_primary(
-                                        "net-save-proxy",
-                                        crate::ui::tr(cx).settings().page_network_save_proxy(),
-                                    )
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.save_custom_proxy(cx)),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            div().text_xs().text_color(to_hsla(p.muted)).child(
-                                crate::ui::tr(cx)
-                                    .settings()
-                                    .page_network_supports_http_https_socks5_socks5h(),
-                            ),
-                        ),
+                    div()
+                        .w(px(236.0))
+                        .child(text_input_mono(&view.inputs.proxy_url, cx)),
+                )
+                .child(
+                    btn_secondary("net-test-proxy", s.page_network_test())
+                        .disabled(view.proxy_testing)
+                        .on_click(cx.listener(|this, _, _, cx| this.test_proxy_connection(cx))),
                 ),
-        );
+            cx,
+        ));
     }
 
     if view.proxy_testing {
@@ -269,11 +257,20 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
         .w_full()
         .gap(px(10.0))
         .child(
-            div().text_xs().text_color(to_hsla(p.muted)).child(
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_network_trust_extra_corporate_or_self(),
-            ),
+            h_row()
+                .gap(px(7.0))
+                .flex_wrap()
+                .child(
+                    div().text_xs().text_color(to_hsla(p.muted)).child(
+                        crate::ui::tr(cx)
+                            .settings()
+                            .page_network_trust_extra_corporate_or_self(),
+                    ),
+                )
+                .child(meta_pill(
+                    crate::ui::tr(cx).settings().page_defaults_local_only(),
+                    cx,
+                )),
         )
         .child(
             h_row()
@@ -282,7 +279,7 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                 .child(
                     div()
                         .flex_1()
-                        .child(text_input(&view.inputs.ca_bundle_path)),
+                        .child(text_input_mono(&view.inputs.ca_bundle_path, cx)),
                 )
                 .child(
                     btn_secondary(
@@ -293,10 +290,6 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.pick_ca_bundle(window, cx);
                     })),
-                )
-                .child(
-                    btn_secondary("net-save-ca", crate::ui::tr(cx).common().save())
-                        .on_click(cx.listener(|this, _, _, cx| this.save_ca_bundle(cx))),
                 )
                 .child(
                     btn_secondary(
@@ -337,8 +330,9 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
         Some(
             btn_ghost(
                 "net-reset-ca",
-                crate::ui::tr(cx).settings().page_defaults_clear(),
+                crate::ui::tr(cx).settings().page_defaults_reset(),
             )
+            .icon(icon_xs(UiIcon::RotateCcw))
             .disabled(net.ca_bundle_path.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.clear_ca_bundle(window, cx)))
             .into_any_element(),

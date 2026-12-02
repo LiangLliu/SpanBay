@@ -6,8 +6,8 @@ use spanbay_desktop::core::app::{RuleInactive, current_time_ms};
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    PaginationBar, Tone, badge, btn_danger, h_row, page_slice, pagination_bar, palette, to_hsla,
-    v_col,
+    PaginationBar, Tone, btn_danger, h_row, inline_tag, mono_font_family, page_slice,
+    pagination_bar, palette, to_hsla, v_col,
 };
 
 use super::super::catalog::format::format_ago;
@@ -69,6 +69,7 @@ pub(super) fn render_remembered_rules(
     }
 
     const RULES_PAGE_SIZE: usize = 20;
+    let mono = mono_font_family(cx);
     let mut list = v_col();
     let total = view.permission_rules.len();
     let (page_rules, clamped_page, _) =
@@ -113,9 +114,10 @@ pub(super) fn render_remembered_rules(
                         h_row()
                             .gap(px(6.0))
                             .flex_wrap()
-                            .child(badge(action_lbl.to_owned(), action_tone, cx))
+                            .child(inline_tag(action_lbl.to_owned(), action_tone, cx))
                             .child(
                                 div()
+                                    .font_family(mono.clone())
                                     .text_xs()
                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                     .text_color(to_hsla(p.ink))
@@ -132,10 +134,10 @@ pub(super) fn render_remembered_rules(
                                     Some(title) => s.tools_rules_chat(title),
                                     None => s.tools_rules_chat_unnamed().to_owned(),
                                 };
-                                badge(lbl, Tone::Accent, cx)
+                                inline_tag(lbl, Tone::Accent, cx)
                             }))
                             .children((!rv.folder_exists).then(|| {
-                                badge(
+                                inline_tag(
                                     crate::ui::Tr(lang)
                                         .settings()
                                         .tools_rules_no_folder()
@@ -152,7 +154,7 @@ pub(super) fn render_remembered_rules(
                                         s.tools_rules_inactive_chained()
                                     }
                                 };
-                                badge(label, Tone::Warning, cx)
+                                inline_tag(label, Tone::Warning, cx)
                             })),
                     )
                     .child(

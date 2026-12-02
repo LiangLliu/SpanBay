@@ -5,8 +5,8 @@ use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_danger, btn_ghost, btn_primary, empty_state, h_row, icon_xs, palette,
-    settings_sub_well, to_hsla, v_col,
+    Tone, UiIcon, btn_danger, btn_ghost, btn_primary, empty_state, h_row, icon_xs, inline_tag,
+    mono_font_family, palette, settings_sub_well, to_hsla, v_col,
 };
 
 use super::super::catalog::format::format_ago;
@@ -104,12 +104,13 @@ pub(super) fn render_memory(
         )
         .child(
             div()
-                .w(px(110.0))
+                .min_w(px(150.0))
                 .flex_shrink_0()
                 .text_right()
                 .child(crate::ui::tr(cx).settings().catalog_unlisted_action()),
         );
 
+    let mono = mono_font_family(cx);
     let mut rows = v_col().child(table_head);
     let total = view.trusted_folders.len();
     for (idx, item) in view.trusted_folders.iter().enumerate() {
@@ -127,17 +128,17 @@ pub(super) fn render_memory(
 
         let mut content_tags = h_row().w(px(180.0)).gap(px(5.0)).flex_wrap();
         if !trust.trusted {
-            content_tags = content_tags.child(badge(
+            content_tags = content_tags.child(inline_tag(
                 crate::ui::tr(cx).settings().page_memory_declined(),
                 Tone::Neutral,
                 cx,
             ));
         } else {
             if let Some(f) = instr_file {
-                content_tags = content_tags.child(badge(f, Tone::Neutral, cx));
+                content_tags = content_tags.child(inline_tag(f, Tone::Neutral, cx));
             }
             if skill_count > 0 {
-                content_tags = content_tags.child(badge(
+                content_tags = content_tags.child(inline_tag(
                     crate::ui::tr(cx)
                         .settings()
                         .page_memory_skill_s(skill_count),
@@ -165,6 +166,7 @@ pub(super) fn render_memory(
             .gap(px(3.0))
             .child(
                 div()
+                    .font_family(mono.clone())
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(to_hsla(p.ink))
@@ -174,7 +176,7 @@ pub(super) fn render_memory(
             .children((dir_missing || instr_changed).then(|| {
                 let mut warns = h_row().gap(px(6.0));
                 if dir_missing {
-                    warns = warns.child(badge(
+                    warns = warns.child(inline_tag(
                         crate::ui::Tr(lang)
                             .settings()
                             .agent_trusted_gone()
@@ -184,7 +186,7 @@ pub(super) fn render_memory(
                     ));
                 }
                 if instr_changed {
-                    warns = warns.child(badge(
+                    warns = warns.child(inline_tag(
                         crate::ui::tr(cx)
                             .settings()
                             .page_memory_changed_asks_again(),
@@ -199,9 +201,10 @@ pub(super) fn render_memory(
         let path_for_act = path.clone();
         let path_for_retrust = path;
         let action_el = h_row()
-            .w(px(110.0))
+            .min_w(px(150.0))
+            .flex_shrink_0()
             .justify_end()
-            .gap(px(4.0))
+            .gap(px(6.0))
             .children((instr_changed && exists).then(|| {
                 btn_ghost(
                     SharedString::from(format!("trust-re-{idx}")),

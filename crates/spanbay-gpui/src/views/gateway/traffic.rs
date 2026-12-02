@@ -10,7 +10,7 @@ use spanbay_desktop::time::format_local_time;
 
 use crate::ui::{
     DEFAULT_PAGE_SIZES, PaginationBar, Tone, UiIcon, badge, btn_ghost, btn_secondary, card,
-    choice_chip, data_row, empty_state, h_row, icon_xs, pagination_bar, palette, search_input,
+    data_row, empty_state, h_row, icon_xs, pagination_bar, palette, search_input, segmented_toggle,
     table_header, to_hsla, v_col,
 };
 use crate::views::usage::state::{fmt_latency, is_failed_over};
@@ -23,21 +23,31 @@ pub fn render_traffic_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
     let pr = crate::ui::tr(cx).providers();
     let cm = crate::ui::tr(cx).common();
 
-    let mut chips = h_row().gap(px(4.0)).flex_shrink_0();
-    for f in GatewayTrafficFilter::ALL {
-        chips = chips.child(
-            choice_chip(
-                SharedString::from(format!("gw-tf-{f:?}")),
-                f.label(cx),
-                view.traffic_filter == f,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+    let tf_labels: Vec<&str> = GatewayTrafficFilter::ALL
+        .iter()
+        .map(|f| f.label(cx))
+        .collect();
+    let tf_active = GatewayTrafficFilter::ALL
+        .iter()
+        .position(|f| *f == view.traffic_filter)
+        .unwrap_or(0);
+    let ent_tf = cx.entity().clone();
+    let chips = div().flex_shrink_0().child(segmented_toggle(
+        "gw-tf",
+        &tf_labels,
+        tf_active,
+        move |idx, _, cx| {
+            let f = GatewayTrafficFilter::ALL
+                .get(idx)
+                .copied()
+                .unwrap_or(GatewayTrafficFilter::All);
+            ent_tf.update(cx, |this, cx| {
                 this.traffic_filter = f;
                 this.reload_traffic_page(true, cx);
-            })),
-        );
-    }
+            });
+        },
+        cx,
+    ));
 
     let filter_bar = h_row()
         .w_full()

@@ -2,9 +2,9 @@
 
 use gpui_kit::{Context, Div, ParentElement as _, SharedString, Styled as _, div, px};
 
-use super::data::choice_chip;
-use super::primitives::{btn_ghost, btn_secondary, h_row};
+use super::primitives::{btn_secondary, h_row};
 use super::theme::{palette, to_hsla};
+use super::widgets::segmented_toggle;
 use super::{Disableable as _, tr};
 
 /// Standard page-size presets offered on full-width paginated data tables.
@@ -80,26 +80,35 @@ pub fn pagination_bar<V: 'static>(
         && !cfg.page_sizes.is_empty()
         && let Some(on_size) = on_page_size
     {
-        let mut size_group = h_row().gap(px(3.0)).mr(px(6.0));
-        for &sz in cfg.page_sizes {
-            let active = sz == size;
-            size_group = size_group.child(
-                choice_chip(
-                    SharedString::from(format!("{}-sz-{sz}", cfg.id_prefix)),
-                    c.page_per_page(sz),
-                    active,
-                    cx,
-                )
-                .disabled(cfg.loading)
-                .on_click(cx.listener(move |this, _, _, cx| on_size(this, sz, cx))),
-            );
-        }
-        controls = controls.child(size_group);
+        let labels: Vec<String> = cfg
+            .page_sizes
+            .iter()
+            .map(|&sz| c.page_per_page(sz))
+            .collect();
+        let active_idx = cfg
+            .page_sizes
+            .iter()
+            .position(|&sz| sz == size)
+            .unwrap_or(0);
+        let sizes_owned: Vec<usize> = cfg.page_sizes.to_vec();
+        let ent = cx.entity().clone();
+        let loading = cfg.loading;
+        controls = controls.child(div().mr(px(6.0)).child(segmented_toggle(
+            SharedString::from(format!("{}-sz", cfg.id_prefix)),
+            &labels,
+            active_idx,
+            move |idx, _, cx| {
+                if !loading && let Some(&sz) = sizes_owned.get(idx) {
+                    ent.update(cx, |this, cx| on_size(this, sz, cx));
+                }
+            },
+            cx,
+        )));
     }
 
     if !cfg.compact || page > 1 {
         controls = controls.child(
-            btn_ghost(SharedString::from(format!("{}-first", cfg.id_prefix)), "«")
+            btn_secondary(SharedString::from(format!("{}-first", cfg.id_prefix)), "«")
                 .tooltip(c.page_first())
                 .disabled(cfg.loading || at_first)
                 .on_click(cx.listener(move |this, _, _, cx| on_page(this, 0, cx))),
@@ -141,7 +150,7 @@ pub fn pagination_bar<V: 'static>(
     if !cfg.compact {
         let last_idx = total_pages - 1;
         controls = controls.child(
-            btn_ghost(SharedString::from(format!("{}-last", cfg.id_prefix)), "»")
+            btn_secondary(SharedString::from(format!("{}-last", cfg.id_prefix)), "»")
                 .tooltip(c.page_last())
                 .disabled(cfg.loading || at_last)
                 .on_click(cx.listener(move |this, _, _, cx| on_page(this, last_idx, cx))),
@@ -208,7 +217,7 @@ pub fn cursor_pagination_bar<V: 'static>(
     let mut controls = h_row().gap(px(4.0)).flex_shrink_0();
     if cfg.page > 0 {
         controls = controls.child(
-            btn_ghost(SharedString::from(format!("{}-first", cfg.id_prefix)), "«")
+            btn_secondary(SharedString::from(format!("{}-first", cfg.id_prefix)), "«")
                 .tooltip(c.page_first())
                 .disabled(cfg.loading)
                 .on_click(cx.listener(move |this, _, _, cx| on_first(this, cx))),

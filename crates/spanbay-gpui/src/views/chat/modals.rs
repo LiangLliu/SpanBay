@@ -10,9 +10,9 @@ use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_ghost, btn_primary,
-    btn_secondary, h_row, icon_xs, modal_dialog, multiline_input, palette, text_input, to_hsla,
-    v_col,
+    Disableable as _, Tone, alert_banner, btn_danger, btn_ghost, btn_primary, btn_secondary,
+    checkbox, h_row, modal_dialog, multiline_input, palette, text_input, to_hsla,
+    toned_modal_dialog, v_col,
 };
 
 use super::ChatView;
@@ -56,40 +56,36 @@ pub fn render_active_modal(
                 )
                 .child(
                     h_row()
-                        .id("chat-fa-ack")
                         .gap(px(8.0))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(ChatModal::FullAccessConfirm { acknowledged }) =
-                                &mut this.active_modal
-                            {
-                                *acknowledged = !*acknowledged;
-                                cx.notify();
-                            }
-                        }))
+                        .child(checkbox("chat-fa-ack", acknowledged).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                if let Some(ChatModal::FullAccessConfirm { acknowledged }) =
+                                    &mut this.active_modal
+                                {
+                                    *acknowledged = !*acknowledged;
+                                    cx.notify();
+                                }
+                            },
+                        )))
                         .child(
                             div()
-                                .size(px(16.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(to_hsla(if acknowledged {
-                                    p.accent
-                                } else {
-                                    p.line_strong
+                                .id("chat-fa-ack-lbl")
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(to_hsla(p.ink))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(ChatModal::FullAccessConfirm { acknowledged }) =
+                                        &mut this.active_modal
+                                    {
+                                        *acknowledged = !*acknowledged;
+                                        cx.notify();
+                                    }
                                 }))
-                                .bg(to_hsla(if acknowledged { p.accent } else { p.surface }))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_color(to_hsla(p.surface))
-                                .children(acknowledged.then(|| icon_xs(UiIcon::Check))),
-                        )
-                        .child(
-                            div().text_xs().text_color(to_hsla(p.ink)).child(
-                                crate::ui::tr(cx)
-                                    .chat()
-                                    .modals_i_understand_enable_full_access(),
-                            ),
+                                .child(
+                                    crate::ui::tr(cx)
+                                        .chat()
+                                        .modals_i_understand_enable_full_access(),
+                                ),
                         ),
                 )
                 .child(
@@ -135,9 +131,10 @@ pub fn render_active_modal(
                 .child(ok_btn)
                 .into_any_element();
 
-            modal_dialog(
+            toned_modal_dialog(
                 "chat-fa-modal",
                 crate::ui::tr(cx).chat().modals_enable_full_access_2(),
+                Some(Tone::Warning),
                 460.0,
                 body,
                 footer,
@@ -179,9 +176,10 @@ pub fn render_active_modal(
                     })),
                 )
                 .into_any_element();
-            modal_dialog(
+            toned_modal_dialog(
                 "chat-del-running-modal",
                 crate::ui::tr(cx).chat().modals_delete_running_chat(),
+                Some(Tone::Danger),
                 440.0,
                 body,
                 footer,

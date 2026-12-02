@@ -33,23 +33,7 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
                     .settings()
                     .page_mock_first_port_tried_for_new(),
             )),
-            h_row()
-                .gap(px(6.0))
-                .child(number_field(&view.inputs.mock_first_port, None, 88.0, cx))
-                .child(
-                    btn_secondary("mock-save-port", crate::ui::tr(cx).common().kv_bulk_apply())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let v = this.inputs.mock_first_port.read(cx).value().to_string();
-                            this.commit_u64(
-                                &v,
-                                1024,
-                                65_535,
-                                CoreSection::Mock,
-                                |n| serde_json::json!({ "first_port": n }),
-                                cx,
-                            );
-                        })),
-                ),
+            number_field(&view.inputs.mock_first_port, None, 128.0, cx),
             cx,
         ))
         .child(setting_row(
@@ -60,31 +44,7 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
                     .settings()
                     .page_mock_artificial_delay_added_before_responses(),
             )),
-            h_row()
-                .gap(px(6.0))
-                .child(number_field(
-                    &view.inputs.mock_latency_ms,
-                    Some("ms"),
-                    96.0,
-                    cx,
-                ))
-                .child(
-                    btn_secondary(
-                        "mock-save-latency",
-                        crate::ui::tr(cx).common().kv_bulk_apply(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let v = this.inputs.mock_latency_ms.read(cx).value().to_string();
-                        this.commit_u64(
-                            &v,
-                            0,
-                            60_000,
-                            CoreSection::Mock,
-                            |n| serde_json::json!({ "default_latency_ms": n }),
-                            cx,
-                        );
-                    })),
-                ),
+            number_field(&view.inputs.mock_latency_ms, Some("ms"), 128.0, cx),
             cx,
         ))
         .child(setting_row(
@@ -118,31 +78,12 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
                     .settings()
                     .page_mock_transactions_kept_in_each_running(),
             )),
-            h_row()
-                .gap(px(6.0))
-                .child(number_field(
-                    &view.inputs.mock_log_capacity,
-                    Some(crate::ui::tr(cx).settings().page_advanced_rows()),
-                    92.0,
-                    cx,
-                ))
-                .child(
-                    btn_secondary(
-                        "mock-save-logcap",
-                        crate::ui::tr(cx).common().kv_bulk_apply(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let v = this.inputs.mock_log_capacity.read(cx).value().to_string();
-                        this.commit_u64(
-                            &v,
-                            10,
-                            5_000,
-                            CoreSection::Mock,
-                            |n| serde_json::json!({ "log_capacity": n }),
-                            cx,
-                        );
-                    })),
-                ),
+            number_field(
+                &view.inputs.mock_log_capacity,
+                Some(crate::ui::tr(cx).settings().page_advanced_rows()),
+                128.0,
+                cx,
+            ),
             cx,
         ));
 

@@ -14,8 +14,8 @@ use crate::app::actions::{SkipGate, SubmitGate, ToggleGateOption, contexts, form
 use crate::bridge::spawn_async_into;
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, WaitKind, badge, btn_ghost, btn_primary,
-    btn_secondary, choice_chip, h_row, markdown_view, palette, status_badge, text_input, to_hsla,
-    v_col,
+    btn_secondary, choice_chip, h_row, markdown_view, palette, segmented_toggle, status_badge,
+    text_input, to_hsla, v_col,
 };
 
 use crate::views::runs::graph::render_plan_preview_graph;
@@ -404,7 +404,6 @@ pub fn render_human_gate(
                 None => ch.gates_steps(steps),
             };
             let gid_graph = gate.id.clone();
-            let gid_md = gate.id.clone();
 
             let body_el = if !show_md && let Some((_, graph_el)) = graph_preview {
                 graph_el
@@ -471,44 +470,24 @@ pub fn render_human_gate(
                                 h_row()
                                     .gap(px(5.0))
                                     .children(has_graph.then(|| {
-                                        h_row()
-                                            .gap(px(4.0))
-                                            .child(
-                                                choice_chip(
-                                                    SharedString::from(format!(
-                                                        "plan-tab-g-{}",
-                                                        gate.id
-                                                    )),
-                                                    ch.gates_plan_view_graph(),
-                                                    !show_md,
-                                                    cx,
-                                                )
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.set_plan_gate_markdown(
-                                                        gid_graph.clone(),
-                                                        false,
-                                                        cx,
-                                                    );
-                                                })),
-                                            )
-                                            .child(
-                                                choice_chip(
-                                                    SharedString::from(format!(
-                                                        "plan-tab-m-{}",
-                                                        gate.id
-                                                    )),
-                                                    ch.gates_plan_view_markdown(),
-                                                    show_md,
-                                                    cx,
-                                                )
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.set_plan_gate_markdown(
-                                                        gid_md.clone(),
-                                                        true,
-                                                        cx,
-                                                    );
-                                                })),
-                                            )
+                                        let plan_labels = [
+                                            ch.gates_plan_view_graph(),
+                                            ch.gates_plan_view_markdown(),
+                                        ];
+                                        let ent_pg = cx.entity().clone();
+                                        let gid_pg = gid_graph.clone();
+                                        segmented_toggle(
+                                            SharedString::from(format!("plan-tab-{}", gate.id)),
+                                            &plan_labels,
+                                            usize::from(show_md),
+                                            move |idx, _, cx| {
+                                                let gid = gid_pg.clone();
+                                                ent_pg.update(cx, |this, cx| {
+                                                    this.set_plan_gate_markdown(gid, idx == 1, cx);
+                                                });
+                                            },
+                                            cx,
+                                        )
                                     }))
                                     .child(badge(count_badge, Tone::Neutral, cx)),
                             ),

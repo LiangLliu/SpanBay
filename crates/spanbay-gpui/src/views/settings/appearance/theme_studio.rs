@@ -17,8 +17,9 @@ use spanbay_desktop::theme::{
 };
 
 use crate::ui::{
-    UiIcon, btn_ghost, btn_secondary, choice_chip, h_row, icon_xs, meta_pill, palette,
-    settings_section_padded, settings_sub_well, text_input, text_tooltip, to_hsla, v_col,
+    UiIcon, btn_ghost, btn_secondary, choice_chip, h_row, icon_xs, meta_pill, mono_font_family,
+    palette, settings_section_padded, settings_sub_well, text_input_mono, text_tooltip, to_hsla,
+    v_col,
 };
 
 use super::super::SettingsView;
@@ -403,7 +404,7 @@ fn render_accent_panel(
         .child(
             div()
                 .w(px(106.0))
-                .child(text_input(&view.inputs.accent_hex)),
+                .child(text_input_mono(&view.inputs.accent_hex, cx)),
         )
         .child(
             btn_secondary("app-accent-apply", tr_common.apply()).on_click(cx.listener(
@@ -416,6 +417,7 @@ fn render_accent_panel(
             div()
                 .flex_1()
                 .text_right()
+                .font_family(mono_font_family(cx))
                 .text_size(px(10.5))
                 .text_color(to_hsla(p.faint))
                 .truncate()

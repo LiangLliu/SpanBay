@@ -6,9 +6,9 @@ use gpui_kit::{
 };
 
 use crate::ui::{
-    Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary, choice_chip, code_editor,
-    h_row, icon_xs, modal_dialog, number_field, palette, setting_row, text_input, to_hsla,
-    toggle_switch, v_col,
+    Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary, code_editor, h_row,
+    icon_xs, modal_dialog, number_field, palette, segmented_toggle, setting_row, text_input,
+    to_hsla, toggle_switch, toned_modal_dialog, v_col,
 };
 
 use super::state::{MockImportFormat, MockModal, MockView};
@@ -118,9 +118,10 @@ pub fn render_modal(
                     })),
                 )
                 .into_any_element();
-            modal_dialog(
+            toned_modal_dialog(
                 "mock-delete-modal",
                 crate::ui::Tr(view.lang).mock().modals_delete_mock_server(),
+                Some(Tone::Danger),
                 440.0,
                 body,
                 footer,
@@ -130,50 +131,31 @@ pub fn render_modal(
             )
         }
         MockModal::Import { format } => {
+            let fmt_idx = match format {
+                MockImportFormat::SpanBayJson => 0,
+                MockImportFormat::Mockoon => 1,
+                MockImportFormat::OpenApi => 2,
+            };
+            let ent_fmt = cx.entity().clone();
             let fmt_row = h_row()
-                .gap(px(6.0))
-                .child(
-                    choice_chip(
-                        "mock-imp-pd",
-                        "SpanBay JSON",
-                        format == MockImportFormat::SpanBayJson,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = Some(MockModal::Import {
-                            format: MockImportFormat::SpanBayJson,
+                .gap(px(8.0))
+                .child(segmented_toggle(
+                    "mock-imp-fmt-seg",
+                    &["SpanBay JSON", "Mockoon JSON", "OpenAPI 3 / Swagger"],
+                    fmt_idx,
+                    move |idx, _, cx| {
+                        let next = match idx {
+                            1 => MockImportFormat::Mockoon,
+                            2 => MockImportFormat::OpenApi,
+                            _ => MockImportFormat::SpanBayJson,
+                        };
+                        ent_fmt.update(cx, |this, cx| {
+                            this.active_modal = Some(MockModal::Import { format: next });
+                            cx.notify();
                         });
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    choice_chip(
-                        "mock-imp-mk",
-                        "Mockoon JSON",
-                        format == MockImportFormat::Mockoon,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = Some(MockModal::Import {
-                            format: MockImportFormat::Mockoon,
-                        });
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    choice_chip(
-                        "mock-imp-oa",
-                        "OpenAPI 3 / Swagger",
-                        format == MockImportFormat::OpenApi,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = Some(MockModal::Import {
-                            format: MockImportFormat::OpenApi,
-                        });
-                        cx.notify();
-                    })),
-                )
+                    },
+                    cx,
+                ))
                 .child(div().flex_1())
                 .child(
                     btn_secondary(

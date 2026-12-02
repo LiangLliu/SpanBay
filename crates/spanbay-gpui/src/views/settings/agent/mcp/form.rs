@@ -47,7 +47,7 @@ pub(super) fn render_new_page(
                     div()
                         .text_size(px(22.0))
                         .line_height(relative(1.25))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .font_weight(gpui_kit::FontWeight::BOLD)
                         .text_color(to_hsla(p.ink))
                         .child(s.mcp_title_new()),
                 )

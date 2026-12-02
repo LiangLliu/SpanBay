@@ -8,8 +8,8 @@ use gpui_kit::{
 use crate::ui::{
     PaginationBar, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge,
     btn_danger, btn_primary, card, checkbox, data_row, h_row, icon_xs, kv_chip, method_badge,
-    page_slice, pagination_bar, palette, progress_bar, section_heading, status_indicator,
-    text_input, to_hsla, toggle_switch, v_col,
+    number_field, page_slice, pagination_bar, palette, progress_bar, section_heading,
+    status_indicator, to_hsla, toggle_switch, v_col,
 };
 
 use super::RequestsView;
@@ -119,7 +119,7 @@ pub fn render_runner_tab(
                                     .runner_and_settings_iterations(),
                             ),
                         )
-                        .child(div().w(px(72.0)).child(text_input(&view.runner_iter_input))),
+                        .child(number_field(&view.runner_iter_input, None, 104.0, cx)),
                 )
                 .child(
                     h_row()
@@ -129,11 +129,12 @@ pub fn render_runner_tab(
                                 .text_xs()
                                 .child(crate::ui::tr(cx).requests().runner_and_settings_delay_ms()),
                         )
-                        .child(
-                            div()
-                                .w(px(88.0))
-                                .child(text_input(&view.runner_delay_input)),
-                        ),
+                        .child(number_field(
+                            &view.runner_delay_input,
+                            Some("ms"),
+                            116.0,
+                            cx,
+                        )),
                 )
                 .child(
                     h_row()

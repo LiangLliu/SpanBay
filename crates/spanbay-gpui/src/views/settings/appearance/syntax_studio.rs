@@ -6,15 +6,15 @@
 //! `payload_block` primitive so every click previews real code rendering in a single frame.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, ParentElement as _, SharedString,
+    Context, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
 use spanbay_desktop::theme::{SyntaxThemeId, resolve_syntax_palette};
 
 use crate::ui::{
-    PayloadBlockOptions, Tone, UiIcon, badge, h_row, icon_xs, meta_pill, palette, payload_block,
-    settings_section_padded, settings_sub_well, tab_bar_segmented, tab_item, to_hsla, v_col,
+    PayloadBlockOptions, Tone, UiIcon, h_row, icon_xs, inline_tag, meta_pill, palette,
+    payload_block, segmented_toggle, settings_section_padded, settings_sub_well, to_hsla, v_col,
 };
 
 use super::super::SettingsView;
@@ -171,7 +171,7 @@ pub(super) fn render_syntax_studio(
                                 .truncate()
                                 .child(tr_set.appearance_syntax_preview_title()),
                         )
-                        .child(badge(
+                        .child(inline_tag(
                             SharedString::from(format!(
                                 "{} · {}",
                                 syntax_theme_name(active_st, cx),
@@ -181,24 +181,23 @@ pub(super) fn render_syntax_studio(
                             cx,
                         )),
                 )
-                .child(
-                    tab_bar_segmented("app-syntax-sample-seg")
-                        .selected_index(sample_idx)
-                        .child(tab_item("JSON"))
-                        .child(tab_item("XML"))
-                        .child(tab_item("Diff"))
-                        .on_click(move |idx, _, cx| {
-                            let next = match *idx {
-                                1 => SyntaxPreviewSample::Xml,
-                                2 => SyntaxPreviewSample::Diff,
-                                _ => SyntaxPreviewSample::Json,
-                            };
-                            ent_sample.update(cx, |this, cx| {
-                                this.syntax_preview = next;
-                                cx.notify();
-                            });
-                        }),
-                ),
+                .child(segmented_toggle(
+                    "app-syntax-sample-seg",
+                    &["JSON", "XML", "Diff"],
+                    sample_idx,
+                    move |idx, _, cx| {
+                        let next = match idx {
+                            1 => SyntaxPreviewSample::Xml,
+                            2 => SyntaxPreviewSample::Diff,
+                            _ => SyntaxPreviewSample::Json,
+                        };
+                        ent_sample.update(cx, |this, cx| {
+                            this.syntax_preview = next;
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                )),
         )
         .child(payload_block(
             SharedString::from(format!(
@@ -222,15 +221,10 @@ pub(super) fn render_syntax_studio(
         .w_full()
         .gap(px(12.0))
         .child(
-            h_row()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(to_hsla(p.muted))
-                        .child(tr_set.appearance_syntax_desc()),
-                )
-                .child(meta_pill(tr_set.page_defaults_local_only(), cx)),
+            div()
+                .text_size(px(11.5))
+                .text_color(to_hsla(p.muted))
+                .child(tr_set.appearance_syntax_desc()),
         )
         .child(
             h_row()
@@ -241,5 +235,10 @@ pub(super) fn render_syntax_studio(
                 .child(preview_panel),
         );
 
-    settings_section_padded(tr_set.appearance_sec_syntax(), None, body, cx)
+    settings_section_padded(
+        tr_set.appearance_sec_syntax(),
+        Some(meta_pill(tr_set.page_defaults_local_only(), cx).into_any_element()),
+        body,
+        cx,
+    )
 }

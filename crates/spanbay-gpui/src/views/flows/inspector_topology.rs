@@ -7,8 +7,9 @@ use gpui_kit::{
 use spanbay_desktop::core::model::items::{FlowStep, FlowStepKind};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_icon, btn_secondary, card, choice_chip, data_row, empty_inline, h_row,
-    icon_xs, meta_pill, palette, section_header, text_input, to_hsla, v_col,
+    Anchor, Tone, UiIcon, badge, btn_icon, btn_secondary, card, choice_chip, data_row,
+    empty_inline, h_row, icon_xs, meta_pill, palette, section_header, segmented_toggle,
+    select_dropdown, text_input, to_hsla, v_col,
 };
 
 use super::state::FlowsView;
@@ -30,18 +31,26 @@ pub fn render_topology_tab(
         (FlowStepKind::Condition, fl.kind_condition()),
         (FlowStepKind::Join, fl.kind_join()),
     ];
-    let mut kind_row = h_row().gap(px(5.0)).flex_wrap();
-    for (k, lbl) in kinds {
-        kind_row = kind_row.child(
-            choice_chip(
-                SharedString::from(format!("flow-skind-{k:?}")),
-                lbl,
-                step.step_kind == k,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.set_selected_step_kind(k, cx))),
-        );
-    }
+    let kind_active = kinds
+        .iter()
+        .position(|(k, _)| *k == step.step_kind)
+        .unwrap_or(0);
+    let kind_labels = [kinds[0].1, kinds[1].1, kinds[2].1];
+    let ent_sk = cx.entity().clone();
+    let kind_row = segmented_toggle(
+        "flow-skind",
+        &kind_labels,
+        kind_active,
+        move |idx, _, cx| {
+            let k = match idx {
+                1 => FlowStepKind::Condition,
+                2 => FlowStepKind::Join,
+                _ => FlowStepKind::Request,
+            };
+            ent_sk.update(cx, |this, cx| this.set_selected_step_kind(k, cx));
+        },
+        cx,
+    );
 
     let sid_fork = step.id.clone();
     let kind_card = card(cx)
@@ -65,30 +74,41 @@ pub fn render_topology_tab(
         );
 
     // 2. Swimlane assignment.
-    let mut lane_row = h_row().gap(px(5.0)).flex_wrap().child(
-        choice_chip(
-            "flow-lane-none",
-            fl.topo_lane_none(),
-            step.lane.is_none(),
+    let mut lane_opts: Vec<(SharedString, Option<String>)> =
+        vec![(SharedString::from(fl.topo_lane_none()), None)];
+    for lane in &flow.options.lanes {
+        lane_opts.push((
+            SharedString::from(lane.title.clone()),
+            Some(lane.id.clone()),
+        ));
+    }
+    let lane_cur_lbl = step
+        .lane
+        .as_deref()
+        .and_then(|lid| {
+            flow.options
+                .lanes
+                .iter()
+                .find(|l| l.id == lid)
+                .map(|l| l.title.clone())
+        })
+        .unwrap_or_else(|| fl.topo_lane_none().to_owned());
+    let ent_lane = cx.entity().clone();
+    let lane_row = h_row().child(
+        select_dropdown(
+            "flow-lane-pick",
+            lane_cur_lbl,
+            step.lane.is_some(),
+            200.0,
+            lane_opts,
+            step.lane.clone(),
+            move |lid, _, cx| {
+                ent_lane.update(cx, |this, cx| this.set_selected_step_lane(lid, cx));
+            },
             cx,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.set_selected_step_lane(None, cx))),
+        .anchor(Anchor::TopLeft),
     );
-    for lane in &flow.options.lanes {
-        let lid = lane.id.clone();
-        let active = step.lane.as_deref() == Some(lane.id.as_str());
-        lane_row = lane_row.child(
-            choice_chip(
-                SharedString::from(format!("flow-lane-pick-{}", lane.id)),
-                lane.title.clone(),
-                active,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_selected_step_lane(Some(lid.clone()), cx);
-            })),
-        );
-    }
     let lane_card = card(cx)
         .p(px(12.0))
         .gap(px(8.0))

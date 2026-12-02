@@ -7,9 +7,9 @@ use gpui_kit::{
 use spanbay_desktop::core::llm::wire::{MaxTokensField, ReasoningStyle};
 
 use crate::ui::{
-    Anchor, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
-    field_row, h_row, list_row, palette, popover, section_heading, select_pill, tab_bar_segmented,
-    tab_item, text_input, to_hsla, toggle_switch, v_col,
+    Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
+    field_row, h_row, palette, section_heading, select_dropdown, tab_bar_segmented, tab_item,
+    text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::detail_config::ProviderConfigForm;
@@ -113,64 +113,38 @@ pub(super) fn render_extra_cards(
         },
         |s| format_reasoning_style(s, crate::ui::active_language(cx)),
     );
-    let rs_picker = popover("cfg-rs-pop")
-        .anchor(Anchor::TopRight)
-        .trigger(select_pill("cfg-rs-trig", rs_lbl, cur_rs.is_some(), cx))
-        .content(move |_, _, cx| {
-            let mut col = v_col().w(px(230.0)).gap(px(2.0)).p(px(6.0));
-            let ent0 = ent_rs.clone();
-            let pop0 = cx.entity().clone();
-            col = col.child(
-                list_row("cfg-rs-auto", cur_rs.is_none(), cx, move |_, window, cx| {
-                    ent0.update(cx, |this, cx| {
-                        this.view.provider.quirks.reasoning_request = None;
-                        cx.notify();
-                    });
-                    pop0.update(cx, |s, cx| s.dismiss(window, cx));
-                })
-                .child(
-                    div()
-                        .text_xs()
-                        .child(crate::ui::tr(cx).providers().sniff_adv_protocol_auto()),
-                ),
-            );
-            for (i, s) in [
-                ReasoningStyle::ReasoningEffort,
-                ReasoningStyle::ReasoningObject,
-                ReasoningStyle::ThinkingType,
-                ReasoningStyle::EnableThinking,
-                ReasoningStyle::ChatTemplateKwargs,
-                ReasoningStyle::AnthropicAdaptive,
-                ReasoningStyle::GeminiThinkingLevel,
-                ReasoningStyle::None,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let ent = ent_rs.clone();
-                let pop_h = cx.entity().clone();
-                col = col.child(
-                    list_row(
-                        SharedString::from(format!("cfg-rs-{i}")),
-                        cur_rs == Some(s),
-                        cx,
-                        move |_, window, cx| {
-                            ent.update(cx, |this, cx| {
-                                this.view.provider.quirks.reasoning_request = Some(s);
-                                cx.notify();
-                            });
-                            pop_h.update(cx, |st, cx| st.dismiss(window, cx));
-                        },
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .child(format_reasoning_style(s, crate::ui::active_language(cx))),
-                    ),
-                );
-            }
-            col
-        });
+    let lang = crate::ui::active_language(cx);
+    let mut rs_opts: Vec<(SharedString, Option<ReasoningStyle>)> = vec![(
+        SharedString::from(crate::ui::tr(cx).providers().sniff_adv_protocol_auto()),
+        None,
+    )];
+    for s in [
+        ReasoningStyle::ReasoningEffort,
+        ReasoningStyle::ReasoningObject,
+        ReasoningStyle::ThinkingType,
+        ReasoningStyle::EnableThinking,
+        ReasoningStyle::ChatTemplateKwargs,
+        ReasoningStyle::AnthropicAdaptive,
+        ReasoningStyle::GeminiThinkingLevel,
+        ReasoningStyle::None,
+    ] {
+        rs_opts.push((SharedString::from(format_reasoning_style(s, lang)), Some(s)));
+    }
+    let rs_picker = select_dropdown(
+        "cfg-rs",
+        rs_lbl,
+        cur_rs.is_some(),
+        230.0,
+        rs_opts,
+        cur_rs,
+        move |next, _, cx| {
+            ent_rs.update(cx, |this, cx| {
+                this.view.provider.quirks.reasoning_request = next;
+                cx.notify();
+            });
+        },
+        cx,
+    );
 
     let mt_idx = match prov.quirks.max_tokens_field {
         None => 0,

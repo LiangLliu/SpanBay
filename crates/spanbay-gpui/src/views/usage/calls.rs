@@ -9,8 +9,8 @@ use spanbay_desktop::time::format_local_time;
 
 use crate::ui::{
     DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost,
-    btn_secondary, choice_chip, data_row, empty_state, h_row, icon_xs, pagination_bar, palette,
-    search_input, table_header, to_hsla, v_col,
+    btn_secondary, card, data_row, empty_state, h_row, icon_xs, pagination_bar, palette,
+    search_input, segmented_toggle, table_header, to_hsla, v_col,
 };
 
 use super::state::{
@@ -22,21 +22,31 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
     let p = palette(cx);
     let rows = &view.logs;
 
-    let mut pills = h_row().gap(px(4.0)).flex_shrink_0();
-    for q in CallsQuickFilter::ALL {
-        pills = pills.child(
-            choice_chip(
-                SharedString::from(format!("u-cq-{q:?}")),
-                q.label(view.lang),
-                view.calls_quick == q,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+    let cq_labels: Vec<&str> = CallsQuickFilter::ALL
+        .iter()
+        .map(|q| q.label(view.lang))
+        .collect();
+    let cq_active = CallsQuickFilter::ALL
+        .iter()
+        .position(|q| *q == view.calls_quick)
+        .unwrap_or(0);
+    let ent_cq = cx.entity().clone();
+    let pills = div().flex_shrink_0().child(segmented_toggle(
+        "u-cq",
+        &cq_labels,
+        cq_active,
+        move |idx, _, cx| {
+            let q = CallsQuickFilter::ALL
+                .get(idx)
+                .copied()
+                .unwrap_or(CallsQuickFilter::All);
+            ent_cq.update(cx, |this, cx| {
                 this.calls_quick = q;
                 this.reload_logs_page(true, cx);
-            })),
-        );
-    }
+            });
+        },
+        cx,
+    ));
 
     let filter_bar = h_row()
         .w_full()
@@ -312,14 +322,19 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
             })),
         );
 
+    let table_card = card(cx)
+        .p(px(12.0))
+        .gap(px(6.0))
+        .child(table)
+        .children(pager);
+
     let body = v_col()
         .w_full()
         .p(px(18.0))
         .gap(px(12.0))
         .child(filter_bar)
         .children(new_logs_banner)
-        .child(table)
-        .children(pager)
+        .child(table_card)
         .child(footer_bar);
 
     div()

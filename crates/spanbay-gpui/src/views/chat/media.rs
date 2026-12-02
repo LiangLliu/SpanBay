@@ -20,8 +20,8 @@ use spanbay_desktop::state::{decode_inline_image, format_human_bytes};
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, btn_icon, btn_secondary, choice_chip, h_row, icon_xs,
-    image_actual, image_fit, image_thumb, kv_chip, mono_font_family, palette, to_hsla,
+    ScrollableElement as _, Tone, UiIcon, btn_icon, btn_secondary, h_row, icon_xs, image_actual,
+    image_fit, image_thumb, kv_chip, mono_font_family, palette, segmented_toggle, to_hsla,
     viewport_modal,
 };
 
@@ -293,20 +293,21 @@ pub(super) fn render_image_viewer_modal(
             h_row()
                 .flex_shrink_0()
                 .gap(px(6.0))
-                .child(
-                    choice_chip("chat-img-fit", ch.viewer_fit(), !actual, cx).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.set_image_viewer_actual(false, cx);
-                        }),
-                    ),
-                )
-                .child(
-                    choice_chip("chat-img-actual", ch.viewer_actual(), actual, cx).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.set_image_viewer_actual(true, cx);
-                        }),
-                    ),
-                )
+                .child({
+                    let img_labels = [ch.viewer_fit(), ch.viewer_actual()];
+                    let ent_img = cx.entity().clone();
+                    segmented_toggle(
+                        "chat-img-mode",
+                        &img_labels,
+                        usize::from(actual),
+                        move |idx, _, cx| {
+                            ent_img.update(cx, |this, cx| {
+                                this.set_image_viewer_actual(idx == 1, cx);
+                            });
+                        },
+                        cx,
+                    )
+                })
                 .children(source.map(|src| {
                     btn_secondary("chat-img-open-sys", ch.viewer_open_system()).on_click(
                         cx.listener(move |this, _, _, cx| {

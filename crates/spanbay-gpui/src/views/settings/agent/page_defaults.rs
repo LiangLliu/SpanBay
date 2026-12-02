@@ -5,8 +5,8 @@ use spanbay_desktop::core::agent::model::AgentTarget;
 use spanbay_desktop::core::model::settings::{Language, PromptCacheMode, ReasoningEffortOrAuto};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_ghost, btn_secondary, disclosure_row_btn, h_row, icon_xs, palette,
-    tab_bar_segmented, tab_item, to_hsla, toggle_switch, v_col,
+    Tone, UiIcon, btn_ghost, btn_secondary, disclosure_row_btn, h_row, icon_xs, inline_tag,
+    palette, segmented_toggle, to_hsla, toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
@@ -93,14 +93,18 @@ pub(super) fn render_defaults(
         ReasoningEffortOrAuto::High | ReasoningEffortOrAuto::Max => 3,
     };
     let ent_effort = cx.entity().clone();
-    let effort_seg = tab_bar_segmented("agent-default-effort-seg")
-        .selected_index(effort_idx)
-        .child(tab_item(s.opt_network_http_version_auto()))
-        .child(tab_item(s.opt_ai_agent_default_effort_low()))
-        .child(tab_item(s.opt_ai_agent_default_effort_medium()))
-        .child(tab_item(s.opt_ai_agent_default_effort_high()))
-        .on_click(move |idx, _, cx| {
-            let val = match *idx {
+    let effort_labels = [
+        s.opt_network_http_version_auto(),
+        s.opt_ai_agent_default_effort_low(),
+        s.opt_ai_agent_default_effort_medium(),
+        s.opt_ai_agent_default_effort_high(),
+    ];
+    let effort_seg = segmented_toggle(
+        "agent-default-effort-seg",
+        &effort_labels,
+        effort_idx,
+        move |idx, _, cx| {
+            let val = match idx {
                 1 => "low",
                 2 => "medium",
                 3 => "high",
@@ -113,7 +117,9 @@ pub(super) fn render_defaults(
                     cx,
                 );
             });
-        });
+        },
+        cx,
+    );
 
     // Default project folder
     let ws_label = ag
@@ -124,6 +130,7 @@ pub(super) fn render_defaults(
         .gap(px(6.0))
         .child(
             btn_secondary("agent-pick-default-ws", ws_label)
+                .max_w(px(220.0))
                 .icon(icon_xs(UiIcon::FolderOpen))
                 .on_click(cx.listener(|this, _, _, cx| this.pick_default_workspace(cx))),
         )
@@ -142,12 +149,13 @@ pub(super) fn render_defaults(
     // Prompt cache mode
     let cache_idx = usize::from(ag.prompt_cache == PromptCacheMode::Off);
     let ent_cache = cx.entity().clone();
-    let cache_seg = tab_bar_segmented("agent-prompt-cache-seg")
-        .selected_index(cache_idx)
-        .child(tab_item(s.opt_network_http_version_auto()))
-        .child(tab_item(s.notify_off()))
-        .on_click(move |idx, _, cx| {
-            let val = if *idx == 1 { "off" } else { "auto" };
+    let cache_labels = [s.opt_network_http_version_auto(), s.notify_off()];
+    let cache_seg = segmented_toggle(
+        "agent-prompt-cache-seg",
+        &cache_labels,
+        cache_idx,
+        move |idx, _, cx| {
+            let val = if idx == 1 { "off" } else { "auto" };
             ent_cache.update(cx, |this, cx| {
                 this.patch_ai(
                     serde_json::json!({ "agent": { "prompt_cache": val } }),
@@ -155,7 +163,9 @@ pub(super) fn render_defaults(
                     cx,
                 );
             });
-        });
+        },
+        cx,
+    );
 
     let reset_defaults_btn = btn_ghost("agent-reset-defaults-sec", s.page_defaults_reset())
         .icon(icon_xs(UiIcon::RotateCcw))
@@ -367,7 +377,7 @@ pub(super) fn render_defaults(
                         .text_color(to_hsla(p.ink))
                         .child(s.page_defaults_advanced_run_spend_guardrails()),
                 )
-                .children((!view.limits_open).then(|| badge(summary_text, Tone::Neutral, cx))),
+                .child(inline_tag(summary_text, Tone::Neutral, cx)),
         )
         .child(
             div()
@@ -435,7 +445,10 @@ pub(super) fn render_defaults(
                         .gap(px(10.0))
                         .child(num_box(&view.cost_usd_input, Some("USD"), 76.0, cx))
                         .child(num_box(&view.cost_cny_input, Some("CNY"), 76.0, cx)),
-                    view.field_errors.get("cost_cap").map(String::as_str),
+                    view.field_errors
+                        .get("cost_cap_usd")
+                        .or_else(|| view.field_errors.get("cost_cap_cny"))
+                        .map(String::as_str),
                     cx,
                 ))
                 .child(set_row_err(
@@ -499,8 +512,7 @@ pub(super) fn render_defaults(
 
     let sec_limits = section_card_flush(
         s.page_defaults_run_limits_cost_caps(),
-        view.limits_open
-            .then(|| reset_limits_btn.into_any_element()),
+        Some(reset_limits_btn.into_any_element()),
         limits_inner,
         cx,
     );

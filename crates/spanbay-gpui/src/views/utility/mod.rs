@@ -9,6 +9,7 @@ pub mod bench;
 pub mod diagnostics;
 pub mod import_export;
 mod import_export_actions;
+mod import_export_tabs;
 
 #[cfg(any(debug_assertions, feature = "test-support"))]
 pub use diagnostics::ConsoleMode;

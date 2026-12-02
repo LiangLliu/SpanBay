@@ -313,7 +313,8 @@ impl CallDetailSheet {
             e.status,
             &e.outcome,
             e.latency_ms,
-            format!("{:?}", e.ttft_ms),
+            e.ttft_ms
+                .map_or_else(|| "—".to_owned(), |ms| format!("{ms}ms")),
             e.input_tokens.unwrap_or(0),
             e.output_tokens.unwrap_or(0),
             e.cached_tokens.unwrap_or(0),
@@ -486,6 +487,13 @@ impl Render for CallDetailSheet {
                     h_row()
                         .gap(px(6.0))
                         .child(
+                            btn_ghost("u-dr-cancel-rp", crate::ui::Tr(self.lang).common().cancel())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_redacted_replay = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
                             btn_primary(
                                 "u-dr-confirm-rp",
                                 crate::ui::Tr(self.lang).usage().usage_call_drawer_confirm(),
@@ -495,13 +503,6 @@ impl Render for CallDetailSheet {
                                     this.start_replay(mode, true, cx);
                                 },
                             )),
-                        )
-                        .child(
-                            btn_ghost("u-dr-cancel-rp", crate::ui::Tr(self.lang).common().cancel())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_redacted_replay = None;
-                                    cx.notify();
-                                })),
                         )
                         .into_any_element(),
                 ),

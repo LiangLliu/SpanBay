@@ -448,3 +448,30 @@ impl EnvironmentsView {
         self.syncing = false;
     }
 }
+
+pub fn var_source_label(
+    src: spanbay_desktop::core::model::VariableResolutionSource,
+) -> &'static str {
+    use spanbay_desktop::core::model::VariableResolutionSource as S;
+    match src {
+        S::Runtime => "Runtime",
+        S::Environment => "Environment",
+        S::Collection => "Collection",
+        S::Global => "Global",
+        S::GlobalProfile => "Profile",
+        S::AppGlobal => "App Global",
+        S::BuiltIn => "Built-in",
+        S::Unresolved => "Unresolved",
+    }
+}
+
+pub fn host_source_label(src: spanbay_desktop::core::app::HostSource) -> &'static str {
+    use spanbay_desktop::core::app::HostSource as H;
+    match src {
+        H::Variable => "Variable",
+        H::SavedRequest => "Request",
+        H::MockServer => "Mock",
+        H::Gateway => "Gateway",
+        H::Explicit => "Explicit",
+    }
+}

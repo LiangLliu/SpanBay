@@ -7,9 +7,9 @@ use spanbay_desktop::core::app::SettingsSecret;
 use spanbay_desktop::core::model::settings::{Language, SearchBackend};
 
 use crate::ui::{
-    Anchor, Disableable as _, Popover, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_secondary,
-    h_row, icon_xs, list_row, palette, popover, secret_input, select_pill, text_input, to_hsla,
-    toggle_switch, v_col,
+    Anchor, Disableable as _, Popover, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row,
+    icon_xs, inline_tag, menu_option, mono_font_family, palette, popover, secret_input,
+    select_pill, text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
@@ -74,6 +74,7 @@ pub(super) fn render_tools(
                 .child(crate::ui::tr(cx).settings().page_tools_policy()),
         );
 
+    let mono = mono_font_family(cx);
     let mut table_rows = v_col().child(table_head);
     let total = builtin_tools.len();
     for (idx, entry) in builtin_tools.iter().enumerate() {
@@ -93,44 +94,44 @@ pub(super) fn render_tools(
 
         let picker = render_policy_picker(idx, key, current, entry.allow_offered, lang, cx);
 
-        let mut row =
-            h_row()
-                .px(px(12.0))
-                .py(px(9.0))
-                .gap(px(10.0))
-                .child(
-                    h_row()
-                        .w(px(210.0))
-                        .flex_shrink_0()
-                        .gap(px(5.0))
-                        .flex_wrap()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .text_color(to_hsla(p.ink))
-                                .child(SharedString::from(entry.info.name.clone())),
-                        )
-                        .children(entry.info.read_only.then(|| {
-                            badge(crate::ui::tr(cx).shared().read_only(), Tone::Neutral, cx)
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(to_hsla(p.muted))
-                        .child(SharedString::from(desc)),
-                )
-                .child(
-                    div()
-                        .w(px(138.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_end()
-                        .child(picker),
-                );
+        let mut row = h_row()
+            .px(px(12.0))
+            .py(px(9.0))
+            .gap(px(10.0))
+            .child(
+                h_row()
+                    .w(px(210.0))
+                    .flex_shrink_0()
+                    .gap(px(5.0))
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .font_family(mono.clone())
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(to_hsla(p.ink))
+                            .child(SharedString::from(entry.info.name.clone())),
+                    )
+                    .children(entry.info.read_only.then(|| {
+                        inline_tag(crate::ui::tr(cx).shared().read_only(), Tone::Neutral, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(to_hsla(p.muted))
+                    .child(SharedString::from(desc)),
+            )
+            .child(
+                div()
+                    .w(px(138.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .child(picker),
+            );
 
         if idx + 1 < total {
             row = row
@@ -252,7 +253,7 @@ fn render_policy_picker(
                 let key_c = tool_key.clone();
                 let pop_h = pop_cx.entity().clone();
                 col = col.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("tool-pol-opt-{idx}-{oi}")),
                         selected,
                         pop_cx,
@@ -267,7 +268,7 @@ fn render_policy_picker(
                     .child(div().text_xs().child(policy_label(opt, lang)))
                     .children(selected.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -338,7 +339,7 @@ fn render_search_section(
                 let ent_c = ent_b.clone();
                 let pop_h = pop_cx.entity().clone();
                 col = col.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("search-backend-opt-{i}")),
                         sel,
                         pop_cx,
@@ -357,7 +358,7 @@ fn render_search_section(
                     .child(div().text_xs().child(backend_label(b)))
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );

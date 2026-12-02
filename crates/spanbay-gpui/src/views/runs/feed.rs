@@ -16,7 +16,7 @@ use spanbay_desktop::core::agent::tools::process::ProcessState;
 use crate::ui::{
     ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger, btn_icon, card,
     choice_chip, empty_inline, h_row, icon_xs, palette, search_input, section_heading,
-    status_indicator, to_hsla, v_col,
+    segmented_toggle, status_indicator, to_hsla, v_col,
 };
 
 use super::feed_cards::{render_board_row_card, render_history_item_card};
@@ -333,86 +333,60 @@ fn render_filter_toolbar(
                         .w(px(280.0))
                         .child(search_input(&view.search_input, cx)),
                 )
-                .child(
-                    h_row()
-                        .gap(px(4.0))
-                        .flex_wrap()
-                        .child(filter_pill(
-                            "rf-all",
-                            ch.monitor_filter_all().to_owned(),
-                            RunsFilter::All,
-                            view.filter,
-                            cx,
-                        ))
-                        .child(filter_pill(
-                            "rf-wait",
-                            ch.monitor_filter_waiting(waiting_n),
-                            RunsFilter::Waiting,
-                            view.filter,
-                            cx,
-                        ))
-                        .child(filter_pill(
-                            "rf-run",
-                            ch.monitor_filter_running(running_n),
-                            RunsFilter::Running,
-                            view.filter,
-                            cx,
-                        ))
-                        .child(filter_pill(
-                            "rf-fail",
-                            ch.monitor_filter_failed(failed_n),
-                            RunsFilter::Failed,
-                            view.filter,
-                            cx,
-                        ))
-                        .child(filter_pill(
-                            "rf-done",
-                            ch.monitor_filter_done().to_owned(),
-                            RunsFilter::Done,
-                            view.filter,
-                            cx,
-                        )),
-                ),
-        )
-        .child(
-            h_row()
-                .flex_shrink_0()
-                .gap(px(4.0))
-                .child(
-                    choice_chip(
-                        "runs-scope-24h",
-                        ch.monitor_scope_24h(),
-                        view.scope == RunsScope::Recent24h,
+                .child({
+                    let filter_labels = [
+                        ch.monitor_filter_all().to_owned(),
+                        ch.monitor_filter_waiting(waiting_n),
+                        ch.monitor_filter_running(running_n),
+                        ch.monitor_filter_failed(failed_n),
+                        ch.monitor_filter_done().to_owned(),
+                    ];
+                    let filter_active = match view.filter {
+                        RunsFilter::All => 0,
+                        RunsFilter::Waiting => 1,
+                        RunsFilter::Running => 2,
+                        RunsFilter::Failed => 3,
+                        RunsFilter::Done => 4,
+                    };
+                    let ent_f = cx.entity().clone();
+                    segmented_toggle(
+                        "runs-filter",
+                        &filter_labels,
+                        filter_active,
+                        move |idx, _, cx| {
+                            let target = match idx {
+                                1 => RunsFilter::Waiting,
+                                2 => RunsFilter::Running,
+                                3 => RunsFilter::Failed,
+                                4 => RunsFilter::Done,
+                                _ => RunsFilter::All,
+                            };
+                            ent_f.update(cx, |this, cx| this.set_filter(target, cx));
+                        },
                         cx,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.set_scope(RunsScope::Recent24h, cx);
-                    })),
-                )
-                .child(
-                    choice_chip(
-                        "runs-scope-all",
-                        ch.monitor_scope_all(),
-                        view.scope == RunsScope::AllHistory,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.set_scope(RunsScope::AllHistory, cx);
-                    })),
-                ),
+                }),
         )
+        .child({
+            let scope_labels = [ch.monitor_scope_24h(), ch.monitor_scope_all()];
+            let scope_active = usize::from(view.scope == RunsScope::AllHistory);
+            let ent_sc = cx.entity().clone();
+            div().flex_shrink_0().child(segmented_toggle(
+                "runs-scope",
+                &scope_labels,
+                scope_active,
+                move |idx, _, cx| {
+                    let target = if idx == 1 {
+                        RunsScope::AllHistory
+                    } else {
+                        RunsScope::Recent24h
+                    };
+                    ent_sc.update(cx, |this, cx| this.set_scope(target, cx));
+                },
+                cx,
+            ))
+        })
         .into_any_element()
-}
-
-fn filter_pill(
-    id: &'static str,
-    label: String,
-    target: RunsFilter,
-    active: RunsFilter,
-    cx: &mut Context<RunsView>,
-) -> impl IntoElement {
-    choice_chip(id, label, active == target, cx)
-        .on_click(cx.listener(move |this, _, _, cx| this.set_filter(target, cx)))
 }
 
 fn render_board_groups(

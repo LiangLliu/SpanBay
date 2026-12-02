@@ -6,8 +6,9 @@ use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styl
 use spanbay_desktop::core::model::CaptureMode;
 
 use crate::ui::{
-    Tone, alert_banner, badge, btn_danger, btn_ghost, btn_secondary, h_row, palette, setting_row,
-    settings_section, tab_bar_segmented, tab_item, text_input, to_hsla, toggle_switch, v_col,
+    Tone, alert_banner, badge, btn_danger, btn_ghost, btn_secondary, h_row, number_field, palette,
+    setting_row, settings_section, tab_bar_segmented, tab_item, text_input, to_hsla, toggle_switch,
+    v_col,
 };
 
 use super::GatewayView;
@@ -114,7 +115,7 @@ pub fn render_access_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> g
             desc(pr.prov_gwa_desc_port()),
             h_row()
                 .gap(px(6.0))
-                .child(div().w(px(84.0)).child(text_input(&view.gw_port_input)))
+                .child(number_field(&view.gw_port_input, None, 108.0, cx))
                 .child(
                     btn_secondary("gw-save-port", pr.prov_gateway_access_save_restart()).on_click(
                         cx.listener(|this, _, _, cx| {

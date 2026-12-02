@@ -9,8 +9,8 @@ use spanbay_desktop::core::model::items::{MockResponseMode, MockRouteType};
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_primary, btn_secondary,
-    card, checkbox, choice_chip, data_row, empty_inline, empty_state, h_row, icon_xs, list_row,
-    meta_pill, method_badge, palette, search_input, section_header, table_header, text_input,
+    card, checkbox, data_row, empty_inline, empty_state, h_row, icon_xs, list_row, meta_pill,
+    method_badge, palette, search_input, section_header, select_dropdown, table_header, text_input,
     to_hsla, v_col,
 };
 
@@ -349,89 +349,116 @@ fn render_route_editor(
         content = content.child(render_try_it_card(view, *code, *ms, url, body, cx));
     }
 
-    if !is_crud {
-        let mut method_row = h_row().gap(px(4.0)).flex_wrap();
-        for m in HTTP_METHODS {
-            let selected = route.method.eq_ignore_ascii_case(m);
-            method_row = method_row.child(
-                choice_chip(SharedString::from(format!("mock-m-{m}")), m, selected, cx).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        if let Some(r) = this.selected_route_mut() {
-                            r.method = m.to_owned();
-                            this.dirty = true;
-                            cx.notify();
-                        }
-                    }),
-                ),
-            );
-        }
-        def_card = def_card.child(method_row);
-    }
-
-    def_card = def_card.child(
-        h_row()
-            .w_full()
-            .gap(px(10.0))
-            .child(
-                v_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.0))
-                    .child(
-                        div().text_xs().text_color(to_hsla(p.muted)).child(
-                            crate::ui::Tr(view.lang)
-                                .mock()
-                                .tab_routes_path_supports_id_params(),
-                        ),
-                    )
-                    .child(text_input(&view.route_path_input)),
-            )
-            .child(
-                v_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(to_hsla(p.muted))
-                            .child(crate::ui::Tr(view.lang).shared().description()),
-                    )
-                    .child(text_input(&view.route_desc_input)),
-            ),
-    );
+    let path_row = h_row()
+        .w_full()
+        .gap(px(10.0))
+        .items_end()
+        .children((!is_crud).then(|| {
+            let cur_m = route.method.to_uppercase();
+            let ent_m = cx.entity().clone();
+            let m_opts: Vec<(SharedString, String)> = HTTP_METHODS
+                .into_iter()
+                .map(|m| (SharedString::from(m), m.to_owned()))
+                .collect();
+            v_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.muted))
+                        .child(crate::ui::Tr(view.lang).mock().target_method()),
+                )
+                .child(select_dropdown(
+                    "mock-route-method",
+                    cur_m.clone(),
+                    false,
+                    124.0,
+                    m_opts,
+                    cur_m,
+                    move |m, _, cx| {
+                        ent_m.update(cx, |this, cx| {
+                            if let Some(r) = this.selected_route_mut() {
+                                r.method = m;
+                                this.dirty = true;
+                                cx.notify();
+                            }
+                        });
+                    },
+                    cx,
+                ))
+        }))
+        .child(
+            v_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.0))
+                .child(
+                    div().text_xs().text_color(to_hsla(p.muted)).child(
+                        crate::ui::Tr(view.lang)
+                            .mock()
+                            .tab_routes_path_supports_id_params(),
+                    ),
+                )
+                .child(text_input(&view.route_path_input)),
+        )
+        .child(
+            v_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.muted))
+                        .child(crate::ui::Tr(view.lang).shared().description()),
+                )
+                .child(text_input(&view.route_desc_input)),
+        );
+    def_card = def_card.child(path_row);
 
     if is_crud {
         // Bucket picker + ID key + Generated CRUD endpoints preview
-        let mut bucket_row = h_row().gap(px(6.0)).flex_wrap();
-        if srv.data_buckets.is_empty() {
-            bucket_row = bucket_row.child(meta_pill(
+        let bucket_ctl: AnyElement = if srv.data_buckets.is_empty() {
+            meta_pill(
                 crate::ui::Tr(view.lang)
                     .mock()
                     .tab_routes_add_a_bucket_in_data(),
                 cx,
-            ));
+            )
+            .into_any_element()
         } else {
-            for b in &srv.data_buckets {
-                let bid = b.id.clone();
-                let selected = route.data_bucket_id == b.id;
-                bucket_row = bucket_row.child(
-                    choice_chip(
-                        SharedString::from(format!("mock-crud-b-{}", b.id)),
-                        b.name.clone(),
-                        selected,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            let cur_b = srv
+                .data_buckets
+                .iter()
+                .find(|b| b.id == route.data_bucket_id)
+                .map(|b| b.name.clone())
+                .unwrap_or_else(|| route.data_bucket_id.clone());
+            let b_opts: Vec<(SharedString, String)> = srv
+                .data_buckets
+                .iter()
+                .map(|b| (SharedString::from(b.name.clone()), b.id.clone()))
+                .collect();
+            let ent_b = cx.entity().clone();
+            select_dropdown(
+                "mock-crud-bucket",
+                cur_b,
+                false,
+                220.0,
+                b_opts,
+                route.data_bucket_id.clone(),
+                move |bid, _, cx| {
+                    ent_b.update(cx, |this, cx| {
                         if let Some(r) = this.selected_route_mut() {
-                            r.data_bucket_id = bid.clone();
+                            r.data_bucket_id = bid;
                             this.dirty = true;
                             cx.notify();
                         }
-                    })),
-                );
-            }
-        }
+                    });
+                },
+                cx,
+            )
+            .into_any_element()
+        };
         def_card = def_card.child(
             h_row()
                 .w_full()
@@ -448,7 +475,7 @@ fn render_route_editor(
                                 .text_color(to_hsla(p.muted))
                                 .child(crate::ui::Tr(view.lang).mock().tab_routes_data_bucket()),
                         )
-                        .child(bucket_row),
+                        .child(h_row().child(bucket_ctl)),
                 )
                 .child(
                     v_col()
@@ -513,52 +540,49 @@ fn render_route_editor(
             content = content.child(ep_card);
         }
     } else {
-        // Response selection mode chips
-        let mut mode_row = h_row().gap(px(4.0)).flex_wrap().child(
-            div()
-                .text_xs()
-                .text_color(to_hsla(p.muted))
-                .mr(px(4.0))
-                .child(crate::ui::Tr(view.lang).mock().tab_routes_mode()),
-        );
         let m_tr = crate::ui::Tr(view.lang).mock();
         let response_modes = [
-            (
-                MockResponseMode::FirstMatch,
-                "first",
-                m_tr.rmode_first_match(),
-            ),
-            (MockResponseMode::Sequential, "seq", m_tr.rmode_sequential()),
-            (MockResponseMode::Random, "rand", m_tr.rmode_random()),
-            (
-                MockResponseMode::Fallback,
-                "fallback",
-                m_tr.rmode_fallback(),
-            ),
-            (
-                MockResponseMode::DisableRules,
-                "disable",
-                m_tr.rmode_disable_rules(),
-            ),
+            (MockResponseMode::FirstMatch, m_tr.rmode_first_match()),
+            (MockResponseMode::Sequential, m_tr.rmode_sequential()),
+            (MockResponseMode::Random, m_tr.rmode_random()),
+            (MockResponseMode::Fallback, m_tr.rmode_fallback()),
+            (MockResponseMode::DisableRules, m_tr.rmode_disable_rules()),
         ];
-        for (mode, tag, lbl) in response_modes {
-            let selected = route.response_mode == mode;
-            mode_row = mode_row.child(
-                choice_chip(
-                    SharedString::from(format!("mock-rmode-{tag}")),
-                    lbl,
-                    selected,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(r) = this.selected_route_mut() {
-                        r.response_mode = mode;
-                        this.dirty = true;
-                        cx.notify();
-                    }
-                })),
-            );
-        }
+        let cur_mode_lbl = response_modes
+            .iter()
+            .find(|(m, _)| *m == route.response_mode)
+            .map_or(m_tr.rmode_first_match(), |(_, l)| *l);
+        let mode_opts: Vec<(SharedString, MockResponseMode)> = response_modes
+            .into_iter()
+            .map(|(m, l)| (SharedString::from(l), m))
+            .collect();
+        let ent_rm = cx.entity().clone();
+        let mode_row = h_row()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(to_hsla(p.muted))
+                    .child(m_tr.tab_routes_mode()),
+            )
+            .child(select_dropdown(
+                "mock-rmode",
+                cur_mode_lbl,
+                false,
+                210.0,
+                mode_opts,
+                route.response_mode,
+                move |mode, _, cx| {
+                    ent_rm.update(cx, |this, cx| {
+                        if let Some(r) = this.selected_route_mut() {
+                            r.response_mode = mode;
+                            this.dirty = true;
+                            cx.notify();
+                        }
+                    });
+                },
+                cx,
+            ));
         def_card = def_card.child(mode_row);
         content = content.child(def_card);
         content = content.child(render_response_branches(view, srv, route, cx));

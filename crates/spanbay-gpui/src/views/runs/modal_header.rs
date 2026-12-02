@@ -10,8 +10,8 @@ use spanbay_desktop::core::agent::model::AgentRunStatus;
 
 use crate::ui::{
     Anchor, Disableable as _, ScrollableElement as _, Tone, UiIcon, badge, btn_danger, btn_ghost,
-    btn_icon, btn_secondary, choice_chip, h_row, icon_xs, list_row, palette, pill_btn, popover,
-    popover_header, status_indicator, to_hsla, v_col,
+    btn_icon, btn_secondary, h_row, icon_xs, menu_option, palette, popover, popover_header,
+    segmented_toggle, select_pill, status_indicator, to_hsla, v_col,
 };
 
 use super::modal::WorkflowMonitorModal;
@@ -62,7 +62,7 @@ pub fn render_modal_header(
         h_row()
             .gap(px(3.0))
             .child(
-                btn_icon("wf-hist-prev", UiIcon::ArrowLeft)
+                btn_icon("wf-hist-prev", UiIcon::ChevronLeft)
                     .tooltip(ch.monitor_prev_run())
                     .disabled(!can_prev)
                     .on_click(cx.listener(|this, _, _, cx| this.step_history(1, cx))),
@@ -195,66 +195,43 @@ fn render_history_popover(
 
     popover("wf-history-popover")
         .anchor(Anchor::TopLeft)
-        .trigger(pill_btn(
-            "wf-history-trigger",
-            trigger_label,
-            Some(UiIcon::ChevronDown),
-            false,
-        ))
+        .trigger(select_pill("wf-history-trigger", trigger_label, false, cx))
         .content(move |_, _, pop_cx| {
             let pp = palette(pop_cx);
             let pch = crate::ui::tr(pop_cx).chat();
-            let ent_all = ent.clone();
-            let ent_cpx = ent.clone();
-            let ent_fail = ent.clone();
+            let ent_f = ent.clone();
+            let filter_labels = [
+                pch.monitor_history_all(),
+                pch.monitor_history_complex(),
+                pch.monitor_history_failed(),
+            ];
+            let filter_active = match active_filter {
+                HistoryPickerFilter::All => 0,
+                HistoryPickerFilter::Complex => 1,
+                HistoryPickerFilter::Failed => 2,
+            };
 
             let filter_bar = h_row()
                 .w_full()
-                .gap(px(4.0))
                 .px(px(6.0))
                 .pb(px(4.0))
-                .child(
-                    choice_chip(
-                        "wf-hf-all",
-                        pch.monitor_history_all(),
-                        active_filter == HistoryPickerFilter::All,
-                        pop_cx,
-                    )
-                    .on_click(move |_, _, cx| {
-                        ent_all.update(cx, |this, cx| {
-                            this.history_filter = HistoryPickerFilter::All;
+                .child(segmented_toggle(
+                    "wf-hf",
+                    &filter_labels,
+                    filter_active,
+                    move |idx, _, cx| {
+                        let next = match idx {
+                            1 => HistoryPickerFilter::Complex,
+                            2 => HistoryPickerFilter::Failed,
+                            _ => HistoryPickerFilter::All,
+                        };
+                        ent_f.update(cx, |this, cx| {
+                            this.history_filter = next;
                             cx.notify();
                         });
-                    }),
-                )
-                .child(
-                    choice_chip(
-                        "wf-hf-cpx",
-                        pch.monitor_history_complex(),
-                        active_filter == HistoryPickerFilter::Complex,
-                        pop_cx,
-                    )
-                    .on_click(move |_, _, cx| {
-                        ent_cpx.update(cx, |this, cx| {
-                            this.history_filter = HistoryPickerFilter::Complex;
-                            cx.notify();
-                        });
-                    }),
-                )
-                .child(
-                    choice_chip(
-                        "wf-hf-fail",
-                        pch.monitor_history_failed(),
-                        active_filter == HistoryPickerFilter::Failed,
-                        pop_cx,
-                    )
-                    .on_click(move |_, _, cx| {
-                        ent_fail.update(cx, |this, cx| {
-                            this.history_filter = HistoryPickerFilter::Failed;
-                            cx.notify();
-                        });
-                    }),
-                );
+                    },
+                    pop_cx,
+                ));
 
             let filtered: Vec<(usize, &SessionRunHistoryItem)> = items
                 .iter()
@@ -297,7 +274,7 @@ fn render_history_popover(
                         .unwrap_or_else(|| format_model_short(&item.run.model_label));
 
                     list = list.child(
-                        list_row(
+                        menu_option(
                             SharedString::from(format!("wf-hpick-{}", item.run.run_id)),
                             selected,
                             pop_cx,
@@ -308,6 +285,10 @@ fn render_history_popover(
                                 pop_h.update(cx, |s, cx| s.dismiss(w, cx));
                             },
                         )
+                        .h_auto()
+                        .py(px(6.0))
+                        .justify_between()
+                        .gap(px(8.0))
                         .child(
                             v_col()
                                 .flex_1()
@@ -365,7 +346,13 @@ fn render_history_popover(
                                         .truncate()
                                         .child(SharedString::from(prompt_line)),
                                 ),
-                        ),
+                        )
+                        .children(selected.then(|| {
+                            div()
+                                .text_color(to_hsla(pp.accent_ink))
+                                .flex_shrink_0()
+                                .child(icon_xs(UiIcon::Check))
+                        })),
                     );
                 }
             }

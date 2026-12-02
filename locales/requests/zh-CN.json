@@ -82,7 +82,6 @@
   "req.editor_ai.add_message": "+ 添加消息",
   "req.editor_ai.assertions": "断言 ({assert_cnt})",
   "req.editor_ai.captures_this_exchange_in_usage": "开启后本次调用载荷写入本地日志，可在「用量与日志」中复核",
-  "req.editor_ai.click_to_cycle_role": "点击切换角色 (system / user / assistant)",
   "req.editor_ai.from_builder": "从消息生成",
   "req.editor_ai.insert_sample_tool": "+ 插入示例工具",
   "req.editor_ai.keep_exchange_in_log": "保留完整交换到日志",

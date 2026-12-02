@@ -6,8 +6,8 @@ use gpui_kit::{
 use spanbay_desktop::core::llm::store::ProviderKey;
 
 use crate::ui::{
-    Anchor, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary, h_row, list_row,
-    palette, popover, progress_bar, select_pill, to_hsla, v_col,
+    Anchor, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary, h_row, palette,
+    progress_bar, select_dropdown, to_hsla, v_col,
 };
 
 use super::bench::BenchView;
@@ -30,57 +30,30 @@ pub(super) fn render_key_picker(
                 .prov_bench_panels_auto_key()
                 .into()
         });
-    let keys_for_pop = enabled_keys.to_vec();
-    popover("bench-key-pop")
-        .anchor(Anchor::TopLeft)
-        .trigger(select_pill(
-            "bench-key-trig",
-            cur_key_name,
-            view.selected_key_id.is_some(),
-            cx,
-        ))
-        .content(move |_, _, cx| {
-            let mut col = v_col().w(px(210.0)).gap(px(2.0)).p(px(6.0));
-            let ent0 = ent.clone();
-            let pop0 = cx.entity().clone();
-            col = col.child(
-                list_row("bk-auto", false, cx, move |_, window, cx| {
-                    ent0.update(cx, |this, cx| {
-                        this.selected_key_id = None;
-                        this.recompute_estimate(cx);
-                        cx.notify();
-                    });
-                    pop0.update(cx, |s, cx| s.dismiss(window, cx));
-                })
-                .child(
-                    div()
-                        .text_xs()
-                        .child(crate::ui::tr(cx).providers().prov_bench_panels_auto_key_2()),
-                ),
-            );
-            for (i, k) in keys_for_pop.iter().enumerate() {
-                let kid = k.id.clone();
-                let ent_i = ent.clone();
-                let pop_h = cx.entity().clone();
-                col = col.child(
-                    list_row(
-                        SharedString::from(format!("bk-{i}")),
-                        false,
-                        cx,
-                        move |_, window, cx| {
-                            ent_i.update(cx, |this, cx| {
-                                this.selected_key_id = Some(kid.clone());
-                                this.recompute_estimate(cx);
-                                cx.notify();
-                            });
-                            pop_h.update(cx, |s, cx| s.dismiss(window, cx));
-                        },
-                    )
-                    .child(div().text_xs().child(SharedString::from(k.name.clone()))),
-                );
-            }
-            col
-        })
+    let mut key_opts: Vec<(SharedString, Option<String>)> = vec![(
+        SharedString::from(crate::ui::tr(cx).providers().prov_bench_panels_auto_key_2()),
+        None,
+    )];
+    for k in enabled_keys {
+        key_opts.push((SharedString::from(k.name.clone()), Some(k.id.clone())));
+    }
+    select_dropdown(
+        "bench-key",
+        cur_key_name,
+        view.selected_key_id.is_some(),
+        210.0,
+        key_opts,
+        view.selected_key_id.clone(),
+        move |kid, _, cx| {
+            ent.update(cx, |this, cx| {
+                this.selected_key_id = kid;
+                this.recompute_estimate(cx);
+                cx.notify();
+            });
+        },
+        cx,
+    )
+    .anchor(Anchor::TopLeft)
 }
 
 pub(super) fn render_conc_picker(
@@ -89,45 +62,37 @@ pub(super) fn render_conc_picker(
     cx: &mut Context<BenchView>,
 ) -> impl gpui_kit::IntoElement + use<> {
     let cur_conc = view.concurrency;
-    popover("bench-conc-pop")
-        .anchor(Anchor::TopLeft)
-        .trigger(select_pill(
-            "bench-conc-trig",
-            crate::ui::tr(cx)
-                .providers()
-                .prov_bench_panels_label(cur_conc),
-            false,
-            cx,
-        ))
-        .content(move |_, _, cx| {
-            let mut col = v_col().w(px(120.0)).gap(px(2.0)).p(px(6.0));
-            for c in [1u8, 2, 4, 8] {
-                let ent_i = ent.clone();
-                let pop_h = cx.entity().clone();
-                col = col.child(
-                    list_row(
-                        SharedString::from(format!("bc-n-{c}")),
-                        cur_conc == c,
-                        cx,
-                        move |_, window, cx| {
-                            ent_i.update(cx, |this, cx| {
-                                this.concurrency = c;
-                                cx.notify();
-                            });
-                            pop_h.update(cx, |s, cx| s.dismiss(window, cx));
-                        },
-                    )
-                    .child(
-                        div().text_xs().child(SharedString::from(
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_bench_panels_concurrent(c),
-                        )),
-                    ),
-                );
-            }
-            col
+    let conc_opts: Vec<(SharedString, u8)> = [1u8, 2, 4, 8]
+        .into_iter()
+        .map(|c| {
+            (
+                SharedString::from(
+                    crate::ui::tr(cx)
+                        .providers()
+                        .prov_bench_panels_concurrent(c),
+                ),
+                c,
+            )
         })
+        .collect();
+    select_dropdown(
+        "bench-conc",
+        crate::ui::tr(cx)
+            .providers()
+            .prov_bench_panels_label(cur_conc),
+        false,
+        130.0,
+        conc_opts,
+        cur_conc,
+        move |c, _, cx| {
+            ent.update(cx, |this, cx| {
+                this.concurrency = c;
+                cx.notify();
+            });
+        },
+        cx,
+    )
+    .anchor(Anchor::TopLeft)
 }
 
 pub(super) fn render_confirm_banners(view: &BenchView, cx: &mut Context<BenchView>) -> Div {
@@ -275,17 +240,25 @@ pub(super) fn render_cell_detail_bar(view: &BenchView, cx: &mut Context<BenchVie
         .result
         .as_ref()
         .map(|r| {
-            format!(
-                "HTTP {:?} · {}ms · TTFT {:?}ms · {}",
-                r.status,
-                r.latency_ms.unwrap_or(0),
-                r.ttft_ms,
-                if r.message.is_empty() {
-                    &cell.reason
-                } else {
-                    &r.message
-                }
-            )
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(code) = r.status {
+                parts.push(format!("HTTP {code}"));
+            }
+            if let Some(ms) = r.latency_ms {
+                parts.push(format!("{ms}ms"));
+            }
+            if let Some(ttft) = r.ttft_ms {
+                parts.push(format!("TTFT {ttft}ms"));
+            }
+            let msg = if r.message.is_empty() {
+                cell.reason.as_str()
+            } else {
+                r.message.as_str()
+            };
+            if !msg.is_empty() {
+                parts.push(msg.to_owned());
+            }
+            parts.join(" · ")
         })
         .unwrap_or_else(|| cell.reason.clone());
     Some(

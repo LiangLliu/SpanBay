@@ -223,9 +223,10 @@ impl RequestsView {
         cx.notify();
     }
 
-    pub fn ai_cycle_message_role(
+    pub fn ai_set_message_role(
         &mut self,
         idx: usize,
+        role: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -234,11 +235,7 @@ impl RequestsView {
             return;
         };
         if let Some(m) = tab.ai_messages.get_mut(idx) {
-            m.role = match m.role.as_str() {
-                "system" => "user".into(),
-                "user" => "assistant".into(),
-                _ => "system".into(),
-            };
+            m.role = role.into();
         }
         self.ai_sync_builder_to_raw(window, cx);
     }

@@ -295,9 +295,9 @@ impl AgentSettingsView {
     ) {
         let raw = input.read(cx).value().trim().to_owned();
         if raw.is_empty() {
-            self.field_errors.remove("cost_cap");
+            self.field_errors.remove(key);
             self.patch_ai_for_field(
-                Some("cost_cap"),
+                Some(key),
                 serde_json::json!({ "agent": { key: null } }),
                 None,
                 cx,
@@ -306,9 +306,9 @@ impl AgentSettingsView {
         }
         match raw.parse::<f64>() {
             Ok(v) if v.is_finite() && v > 0.0 => {
-                self.field_errors.remove("cost_cap");
+                self.field_errors.remove(key);
                 self.patch_ai_for_field(
-                    Some("cost_cap"),
+                    Some(key),
                     serde_json::json!({ "agent": { key: v } }),
                     None,
                     cx,
@@ -316,7 +316,7 @@ impl AgentSettingsView {
             }
             _ => {
                 self.field_errors.insert(
-                    "cost_cap",
+                    key,
                     crate::ui::tr(cx)
                         .settings()
                         .actions_cost_cap_must_be_above()

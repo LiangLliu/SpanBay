@@ -9,9 +9,10 @@ use spanbay_desktop::core::model::Assertion;
 use spanbay_desktop::core::model::items::{FlowExtraction, FlowRetryOn, FlowStep};
 
 use crate::ui::{
-    PayloadBlockOptions, Tone, UiIcon, alert_banner, badge, btn_icon, btn_secondary, card,
+    Anchor, PayloadBlockOptions, Tone, UiIcon, alert_banner, badge, btn_icon, btn_secondary, card,
     choice_chip, data_row, empty_inline, h_row, kv_line, meta_pill, number_field, palette,
-    payload_block, section_header, setting_row, text_input, to_hsla, toggle_switch, v_col,
+    payload_block, section_header, select_dropdown, setting_row, text_input, to_hsla,
+    toggle_switch, v_col,
 };
 
 use super::state::FlowsView;
@@ -405,21 +406,33 @@ pub fn render_assertions_tab(
         );
     }
 
-    let mut kind_row = h_row().gap(px(4.0)).flex_wrap();
-    for (idx, lbl) in kinds {
-        kind_row = kind_row.child(
-            choice_chip(
-                SharedString::from(format!("flow-ak-{idx}")),
-                lbl,
-                view.new_assert_kind_idx == idx,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.new_assert_kind_idx = idx;
-                cx.notify();
-            })),
-        );
-    }
+    let kind_opts: Vec<(SharedString, usize)> = kinds
+        .iter()
+        .map(|&(idx, lbl)| (SharedString::from(lbl), idx))
+        .collect();
+    let kind_cur_lbl = kinds
+        .iter()
+        .find_map(|&(idx, lbl)| (idx == view.new_assert_kind_idx).then_some(lbl))
+        .unwrap_or(kinds[0].1);
+    let ent_ak = cx.entity().clone();
+    let kind_row = h_row().gap(px(6.0)).child(
+        select_dropdown(
+            "flow-ak",
+            kind_cur_lbl,
+            false,
+            210.0,
+            kind_opts,
+            view.new_assert_kind_idx,
+            move |idx, _, cx| {
+                ent_ak.update(cx, |this, cx| {
+                    this.new_assert_kind_idx = idx;
+                    cx.notify();
+                });
+            },
+            cx,
+        )
+        .anchor(Anchor::TopLeft),
+    );
 
     box_el
         .child(kind_row)
@@ -448,7 +461,14 @@ pub fn render_assertions_tab(
 fn format_assertion(a: &Assertion) -> String {
     match a {
         Assertion::StatusEquals { value } => format!("Status == {value}"),
-        Assertion::StatusIn { values } => format!("Status in {values:?}"),
+        Assertion::StatusIn { values } => {
+            let joined = values
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Status in [{joined}]")
+        }
         Assertion::HeaderExists { key } => format!("Header exists: {key}"),
         Assertion::HeaderEquals { key, value } => format!("Header {key} == {value}"),
         Assertion::JsonPathExists { path } => format!("JSONPath exists: {path}"),

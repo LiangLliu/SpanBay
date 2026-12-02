@@ -60,7 +60,7 @@
   "chat.composer.web": "Web",
   "chat.composer_popovers.ask": "Ask",
   "chat.composer_popovers.auto_allow_reads_ask_for": "Auto-allow reads; ask for edits and exec",
-  "chat.composer_popovers.auto_model_default": "Auto (model default)",
+  "chat.composer_popovers.auto_model_default": "Auto",
   "chat.composer_popovers.auto_read_only": "Auto read-only",
   "chat.composer_popovers.auto_reads": "Auto reads",
   "chat.composer_popovers.auto_run_tools_hard_blocks": "Auto-run tools (hard blocks & forced asks stay on)",

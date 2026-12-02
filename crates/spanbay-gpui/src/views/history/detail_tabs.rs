@@ -255,7 +255,7 @@ fn render_snapshot_tab(
         ))
         .child(kv_line(
             crate::ui::Tr(view.lang).history().filter_methods(),
-            format!("{:?}", snap.method).to_uppercase(),
+            snap.method.as_str().to_owned(),
             130.0,
             cx,
         ))
@@ -269,7 +269,7 @@ fn render_snapshot_tab(
         ))
         .child(kv_line(
             crate::ui::Tr(view.lang).history().detail_tabs_auth(),
-            format!("{:?}", snap.auth),
+            auth_label(&snap.auth).to_owned(),
             130.0,
             cx,
         ));
@@ -281,4 +281,18 @@ fn render_snapshot_tab(
         box_el = box_el.child(kv_line(format!("H: {}", h.key), h.value.clone(), 130.0, cx));
     }
     box_el.into_any_element()
+}
+
+fn auth_label(auth: &spanbay_desktop::core::model::AuthConfig) -> &'static str {
+    use spanbay_desktop::core::model::AuthConfig;
+    match auth {
+        AuthConfig::Inherit => "Inherit",
+        AuthConfig::None => "None",
+        AuthConfig::Bearer { .. } => "Bearer",
+        AuthConfig::Basic { .. } => "Basic",
+        AuthConfig::ApiKey { .. } => "API Key",
+        AuthConfig::OAuth2 { .. } => "OAuth 2.0",
+        AuthConfig::Digest { .. } => "Digest",
+        AuthConfig::AwsSignatureV4 { .. } => "AWS SigV4",
+    }
 }

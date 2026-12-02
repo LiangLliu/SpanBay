@@ -174,7 +174,7 @@ pub(super) fn render_step_two(
             RouteVerdict::Works => badge(pr.prov_ep_works(), Tone::Success, cx),
             RouteVerdict::Exists => badge(pr.prov_sniff_sheet_steps_exists(), Tone::Accent, cx),
             RouteVerdict::Absent => badge(pr.prov_sniff_sheet_steps_absent(), Tone::Neutral, cx),
-            _ => badge(format!("{:?}", ep.route), Tone::Warning, cx),
+            RouteVerdict::Unclear => badge("Unclear", Tone::Warning, cx),
         };
         ep_table = ep_table.child(
             h_row()
@@ -377,7 +377,15 @@ pub(super) fn render_step_three(
                         ),
                 )
                 .child(div().flex_shrink_0().child(badge(
-                    format!("{:?}", m.kind),
+                    match m.kind {
+                        spanbay_desktop::core::llm::sniff::ModelKind::Chat => "Chat",
+                        spanbay_desktop::core::llm::sniff::ModelKind::Embedding => "Embedding",
+                        spanbay_desktop::core::llm::sniff::ModelKind::Image => "Image",
+                        spanbay_desktop::core::llm::sniff::ModelKind::Audio => "Audio",
+                        spanbay_desktop::core::llm::sniff::ModelKind::Rerank => "Rerank",
+                        spanbay_desktop::core::llm::sniff::ModelKind::Moderation => "Moderation",
+                        spanbay_desktop::core::llm::sniff::ModelKind::Other => "Other",
+                    },
                     Tone::Neutral,
                     cx,
                 ))),

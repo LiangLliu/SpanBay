@@ -10,6 +10,7 @@ pub mod agent;
 pub mod appearance;
 pub mod catalog;
 mod dispatch;
+mod input_subs;
 pub mod modals;
 mod nav;
 pub mod page_advanced;
@@ -49,8 +50,8 @@ use spanbay_desktop::theme::{
 
 use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::{
-    InputEvent, InputState, ScrollableElement as _, SliderEvent, StatusShape, Tone, UiIcon,
-    btn_secondary, dismissible_banner, h_row, icon_xs, palette, status_indicator, to_hsla, v_col,
+    InputEvent, InputState, ScrollableElement as _, SliderEvent, Tone, UiIcon, btn_secondary,
+    dismissible_banner, h_row, icon_xs, palette, to_hsla, v_col,
 };
 
 use state_inputs::{ProxyModeChoice, SettingsInputs, SettingsModal};
@@ -197,6 +198,15 @@ impl SettingsView {
             }
         });
 
+        let mut subscriptions = vec![
+            search_sub,
+            accent_hex_sub,
+            sc_filter_sub,
+            ui_slider_sub,
+            mono_slider_sub,
+        ];
+        subscriptions.extend(input_subs::subscribe_core_inputs(&inputs, window, cx));
+
         let mut view = Self {
             active: initial_section,
             settings,
@@ -235,13 +245,7 @@ impl SettingsView {
             pending_theme_prefs: Cell::new(None),
             pending_back: Cell::new(false),
             pending_navigate: Cell::new(None),
-            _subscriptions: vec![
-                search_sub,
-                accent_hex_sub,
-                sc_filter_sub,
-                ui_slider_sub,
-                mono_slider_sub,
-            ],
+            _subscriptions: subscriptions,
             _tasks: vec![settings_task],
         };
         view.reload_aux(cx);
@@ -389,7 +393,7 @@ impl SettingsView {
         self.reset_keys(CoreSection::Appearance, Some(vec!["theme".to_owned()]), cx);
     }
 
-    fn sync_accent_hex_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_accent_hex_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_dark = palette(cx).is_dark;
         let resolved =
             resolve_palette_with_accent(self.theme_prefs.palette, self.theme_prefs.accent, is_dark);
@@ -417,93 +421,10 @@ impl Render for SettingsView {
         }
         let lang = crate::ui::active_language(cx);
         let left = nav::render_settings_sidebar(self, cx);
-
-        let group_lbl = self.active.group().label(lang);
         let page_lbl = self.active.label(lang);
-        let show_group_crumb = group_lbl != page_lbl;
         let page_sub = dispatch::page_subtitle(self.active, lang);
         let page_body = dispatch::render_page_body(self, window, cx);
-        let mcp_sub_crumb = if self.active == SettingsSection::Mcp {
-            self.agent_view
-                .as_ref()
-                .and_then(|ag| ag.read(cx).mcp_sub_breadcrumb(cx))
-        } else {
-            None
-        };
-
-        let page_crumb_text = match mcp_sub_crumb {
-            Some(sub) => format!("{page_lbl} › {sub}"),
-            None => page_lbl.to_owned(),
-        };
-
-        let breadcrumb_row = h_row()
-            .gap(px(6.0))
-            .children(show_group_crumb.then(|| {
-                h_row()
-                    .gap(px(6.0))
-                    .text_xs()
-                    .text_color(to_hsla(p.muted))
-                    .child(group_lbl)
-                    .child("›")
-            }))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(to_hsla(p.ink))
-                    .child(page_crumb_text),
-            );
-        let (agent_err, agent_unsaved) = if self.active.group() == SettingsGroup::Agent
-            && let Some(ag) = &self.agent_view
-        {
-            let view = ag.read(cx);
-            (view.has_error(cx), view.has_unsaved())
-        } else {
-            (false, false)
-        };
-
-        let status_pill = (self.active != SettingsSection::About).then(|| {
-            let (bg, border, fg, icon_el, text) = if self.last_save_error || agent_err {
-                (
-                    to_hsla(p.bad_soft),
-                    to_hsla(p.bad_line.composite_over(p.bad_soft)),
-                    to_hsla(p.bad),
-                    status_indicator(StatusShape::Bad, cx),
-                    crate::ui::tr(cx).settings().settings_save_error(),
-                )
-            } else if agent_unsaved {
-                (
-                    to_hsla(p.warn_soft),
-                    to_hsla(p.warn_line.composite_over(p.warn_soft)),
-                    to_hsla(p.warn),
-                    status_indicator(StatusShape::Warn, cx),
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_personalization_unsaved_changes(),
-                )
-            } else {
-                (
-                    to_hsla(p.ok_soft),
-                    to_hsla(p.ok_line.composite_over(p.ok_soft)),
-                    to_hsla(p.ok),
-                    icon_xs(UiIcon::Check).into_any_element(),
-                    crate::ui::tr(cx).settings().settings_auto_saved(),
-                )
-            };
-            h_row()
-                .gap(px(5.0))
-                .px(px(9.0))
-                .py(px(3.0))
-                .rounded(px(999.0))
-                .bg(bg)
-                .border_1()
-                .border_color(border)
-                .text_xs()
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(fg)
-                .child(icon_el)
-                .child(text)
-        });
+        let header_bar = nav::render_settings_header(self, lang, cx);
         let flash_banner = self.flash.clone().map(|(tone, msg)| {
             h_row()
                 .w_full()
@@ -554,18 +475,7 @@ impl Render for SettingsView {
             .h_full()
             .min_w_0()
             .bg(to_hsla(p.pane))
-            .child(
-                h_row()
-                    .h(px(44.0))
-                    .flex_shrink_0()
-                    .justify_between()
-                    .px(px(24.0))
-                    .bg(to_hsla(p.surface))
-                    .border_b_1()
-                    .border_color(to_hsla(p.line.composite_over(p.surface)))
-                    .child(breadcrumb_row)
-                    .children(status_pill),
-            )
+            .child(header_bar)
             .child(
                 div()
                     .flex_1()

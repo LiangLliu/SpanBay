@@ -10,111 +10,136 @@ use spanbay_desktop::core::client_config::{ClientApp, SnippetClient};
 use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
-    Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
-    choice_chip, diff_lines_preview, field_row, h_row, icon_xs, palette, settings_sub_well,
-    tab_bar_segmented, tab_item, text_input, to_hsla, toggle_switch, v_col,
+    Anchor, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary, btn_secondary,
+    card, diff_lines_preview, field_row, h_row, icon_xs, menu_divider, menu_option, palette,
+    popover, section_heading, select_pill, settings_sub_well, tab_bar_segmented, tab_item,
+    text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::connect_sheet::{ConnectClientSheet, ConnectToolKind};
+
+pub fn verify_outcome_label(outcome: VerifyOutcome) -> &'static str {
+    match outcome {
+        VerifyOutcome::Served => "Served",
+        VerifyOutcome::Stopped => "Gateway stopped",
+        VerifyOutcome::HostNotAllowed => "Host not allowed",
+        VerifyOutcome::ModelNotAllowed => "Model not allowed",
+        VerifyOutcome::NoHealthyTarget => "No healthy target",
+        VerifyOutcome::TokenRejected => "Token rejected",
+        VerifyOutcome::Failed => "Verification failed",
+    }
+}
 
 pub fn render_tool_picker(
     sheet: &ConnectClientSheet,
     cx: &mut Context<ConnectClientSheet>,
 ) -> gpui_kit::Div {
-    let p = palette(cx);
-    let pr = crate::ui::tr(cx).providers();
     let lang = crate::ui::active_language(cx);
+    let cur_tool = sheet.tool;
+    let cur_installed = match cur_tool {
+        ConnectToolKind::File(app) => sheet.installed_apps.contains(&app),
+        ConnectToolKind::Snippet(sc) => sheet.installed_snippets.contains(&sc),
+    };
+    let trigger_lbl = if cur_installed {
+        format!("{} ✓", cur_tool.label(lang))
+    } else {
+        cur_tool.label(lang).to_owned()
+    };
+    let installed_apps = sheet.installed_apps.clone();
+    let installed_snippets = sheet.installed_snippets.clone();
+    let ent = cx.entity().clone();
 
-    let auto_tools = [
-        ClientApp::ClaudeCode,
-        ClientApp::Codex,
-        ClientApp::OpenCode,
-        ClientApp::GeminiCli,
-    ];
-    let manual_tools = [
-        SnippetClient::Cursor,
-        SnippetClient::Zed,
-        SnippetClient::CherryStudio,
-        SnippetClient::GenericEnv,
-    ];
+    let tool_picker = popover("conn-tool-pop")
+        .anchor(Anchor::TopLeft)
+        .trigger(select_pill("conn-tool-trig", trigger_lbl, true, cx))
+        .content(move |_, _, pop_cx| {
+            let pop_p = palette(pop_cx);
+            let pr = crate::ui::tr(pop_cx).providers();
+            let auto_tools = [
+                ClientApp::ClaudeCode,
+                ClientApp::Codex,
+                ClientApp::OpenCode,
+                ClientApp::GeminiCli,
+            ];
+            let manual_tools = [
+                SnippetClient::Cursor,
+                SnippetClient::Zed,
+                SnippetClient::CherryStudio,
+                SnippetClient::GenericEnv,
+            ];
 
-    let mut auto_row = h_row().gap(px(6.0)).flex_wrap();
-    for (i, app) in auto_tools.into_iter().enumerate() {
-        let kind = ConnectToolKind::File(app);
-        let installed = sheet.installed_apps.contains(&app);
-        let lbl = if installed {
-            format!("{} ✓", kind.label(lang))
-        } else {
-            kind.label(lang).to_owned()
-        };
-        auto_row = auto_row.child(
-            choice_chip(
-                SharedString::from(format!("conn-auto-{i}")),
-                lbl,
-                sheet.tool == kind,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_tool(kind, window, cx);
-            })),
-        );
-    }
+            let mut col = v_col().w(px(260.0)).gap(px(2.0)).p(px(4.0)).child(
+                div()
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .child(section_heading(pr.prov_connect_modal_group_auto(), pop_cx)),
+            );
+            for (i, app) in auto_tools.into_iter().enumerate() {
+                let kind = ConnectToolKind::File(app);
+                let sel = cur_tool == kind;
+                let lbl = if installed_apps.contains(&app) {
+                    format!("{} ✓", kind.label(lang))
+                } else {
+                    kind.label(lang).to_owned()
+                };
+                let (e, ph) = (ent.clone(), pop_cx.entity().clone());
+                col = col.child(
+                    menu_option(
+                        SharedString::from(format!("conn-auto-{i}")),
+                        sel,
+                        pop_cx,
+                        move |_, window, cx| {
+                            e.update(cx, |this, cx| this.select_tool(kind, window, cx));
+                            ph.update(cx, |s, cx| s.dismiss(window, cx));
+                        },
+                    )
+                    .justify_between()
+                    .child(div().text_xs().child(SharedString::from(lbl)))
+                    .children(sel.then(|| {
+                        div()
+                            .text_color(to_hsla(pop_p.accent_ink))
+                            .child(icon_xs(UiIcon::Check))
+                    })),
+                );
+            }
+            col = col
+                .child(menu_divider(pop_cx))
+                .child(div().px(px(6.0)).py(px(3.0)).child(section_heading(
+                    pr.prov_connect_modal_group_manual(),
+                    pop_cx,
+                )));
+            for (i, sc) in manual_tools.into_iter().enumerate() {
+                let kind = ConnectToolKind::Snippet(sc);
+                let sel = cur_tool == kind;
+                let lbl = if installed_snippets.contains(&sc) {
+                    format!("{} ✓", kind.label(lang))
+                } else {
+                    kind.label(lang).to_owned()
+                };
+                let (e, ph) = (ent.clone(), pop_cx.entity().clone());
+                col = col.child(
+                    menu_option(
+                        SharedString::from(format!("conn-man-{i}")),
+                        sel,
+                        pop_cx,
+                        move |_, window, cx| {
+                            e.update(cx, |this, cx| this.select_tool(kind, window, cx));
+                            ph.update(cx, |s, cx| s.dismiss(window, cx));
+                        },
+                    )
+                    .justify_between()
+                    .child(div().text_xs().child(SharedString::from(lbl)))
+                    .children(sel.then(|| {
+                        div()
+                            .text_color(to_hsla(pop_p.accent_ink))
+                            .child(icon_xs(UiIcon::Check))
+                    })),
+                );
+            }
+            col
+        });
 
-    let mut manual_row = h_row().gap(px(6.0)).flex_wrap();
-    for (i, sc) in manual_tools.into_iter().enumerate() {
-        let kind = ConnectToolKind::Snippet(sc);
-        let installed = sheet.installed_snippets.contains(&sc);
-        let lbl = if installed {
-            format!("{} ✓", kind.label(lang))
-        } else {
-            kind.label(lang).to_owned()
-        };
-        manual_row = manual_row.child(
-            choice_chip(
-                SharedString::from(format!("conn-man-{i}")),
-                lbl,
-                sheet.tool == kind,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_tool(kind, window, cx);
-            })),
-        );
-    }
-
-    h_row()
-        .w_full()
-        .gap(px(16.0))
-        .items_start()
-        .flex_wrap()
-        .child(
-            v_col()
-                .flex_1()
-                .min_w(px(260.0))
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(to_hsla(p.muted))
-                        .child(pr.prov_connect_modal_group_auto()),
-                )
-                .child(auto_row),
-        )
-        .child(
-            v_col()
-                .flex_1()
-                .min_w(px(260.0))
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(to_hsla(p.muted))
-                        .child(pr.prov_connect_modal_group_manual()),
-                )
-                .child(manual_row),
-        )
+    h_row().w_full().child(tool_picker)
 }
 
 pub fn render_advanced_section(
@@ -230,10 +255,16 @@ pub fn render_connect_details(
                             vr.ttft_ms.unwrap_or(vr.latency_ms),
                         ),
                     ),
-                    other => (
-                        Tone::Danger,
-                        format!("{other:?}: {}", vr.message.as_deref().unwrap_or("")),
-                    ),
+                    other => {
+                        let lbl = verify_outcome_label(other);
+                        let msg = vr.message.as_deref().unwrap_or("");
+                        let txt = if msg.is_empty() {
+                            lbl.to_owned()
+                        } else {
+                            format!("{lbl}: {msg}")
+                        };
+                        (Tone::Danger, txt)
+                    }
                 };
                 out = out.child(alert_banner(tone, txt, None, cx));
             }

@@ -143,7 +143,7 @@
   "shell.settings_section.mock": "Mock 服务",
   "shell.settings_section.network": "网络",
   "shell.settings_section.permissions": "权限",
-  "shell.settings_section.personalization": "个性与指令",
+  "shell.settings_section.personalization": "个性化",
   "shell.settings_section.requests": "请求默认值",
   "shell.settings_section.routing": "重试与故障转移",
   "shell.settings_section.shortcuts": "快捷键",

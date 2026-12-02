@@ -8,7 +8,7 @@ use spanbay_desktop::core::model::{
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_secondary,
     checkbox, code_editor, data_row, empty_inline, h_row, palette, section_heading,
-    tab_bar_segmented, tab_item, table_header, text_input, to_hsla, v_col,
+    select_dropdown, tab_bar_segmented, tab_item, table_header, text_input, to_hsla, v_col,
 };
 
 use super::RequestsView;
@@ -90,31 +90,48 @@ pub(super) fn render_body_tab(
             })),
         );
     } else if let RequestBody::RawText { language, .. } = &tab.draft.body {
-        let cur_lang = *language;
+        let cur_lang = language.unwrap_or(RawLanguage::Text);
         let ent_l = cx.entity().clone();
-        top_bar = top_bar.child(
-            btn_secondary("req-raw-lang-cycle", raw_lang_label(cur_lang)).on_click(
-                move |_, window, cx| {
-                    let next = match cur_lang.unwrap_or(RawLanguage::Text) {
-                        RawLanguage::Text => RawLanguage::Xml,
-                        RawLanguage::Xml => RawLanguage::Html,
-                        RawLanguage::Html => RawLanguage::Javascript,
-                        RawLanguage::Javascript => RawLanguage::Text,
-                    };
-                    ent_l.update(cx, |this, cx| {
-                        this.snapshot_active_tab(cx);
-                        if let Some(t) = this.active_req_mut()
-                            && let RequestBody::RawText { language, .. } = &mut t.draft.body
-                        {
-                            *language = Some(next);
-                            t.recompute_dirty();
-                        }
-                        this.hydrate_active_tab(window, cx);
-                        cx.notify();
-                    });
-                },
+        let lang_opts = vec![
+            (
+                SharedString::from(raw_lang_label(Some(RawLanguage::Text))),
+                RawLanguage::Text,
             ),
-        );
+            (
+                SharedString::from(raw_lang_label(Some(RawLanguage::Xml))),
+                RawLanguage::Xml,
+            ),
+            (
+                SharedString::from(raw_lang_label(Some(RawLanguage::Html))),
+                RawLanguage::Html,
+            ),
+            (
+                SharedString::from(raw_lang_label(Some(RawLanguage::Javascript))),
+                RawLanguage::Javascript,
+            ),
+        ];
+        top_bar = top_bar.child(select_dropdown(
+            "req-raw-lang",
+            raw_lang_label(Some(cur_lang)),
+            false,
+            150.0,
+            lang_opts,
+            cur_lang,
+            move |next, window, cx| {
+                ent_l.update(cx, |this, cx| {
+                    this.snapshot_active_tab(cx);
+                    if let Some(t) = this.active_req_mut()
+                        && let RequestBody::RawText { language, .. } = &mut t.draft.body
+                    {
+                        *language = Some(next);
+                        t.recompute_dirty();
+                    }
+                    this.hydrate_active_tab(window, cx);
+                    cx.notify();
+                });
+            },
+            cx,
+        ));
     }
 
     let detail: gpui_kit::AnyElement = match &tab.draft.body {

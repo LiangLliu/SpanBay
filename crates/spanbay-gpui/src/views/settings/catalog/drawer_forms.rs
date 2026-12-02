@@ -10,8 +10,9 @@ use spanbay_desktop::core::model::model_catalog::{
 };
 
 use crate::ui::{
-    Anchor, Tone, UiIcon, badge, btn_ghost, card, h_row, icon_xs, list_row, palette, popover,
-    section_heading, select_pill, tab_bar_segmented, tab_item, text_input, to_hsla, v_col,
+    Anchor, Tone, UiIcon, btn_ghost, card, h_row, icon_xs, inline_tag, menu_option,
+    mono_font_family, palette, popover, section_heading, segmented_toggle, select_pill, text_input,
+    to_hsla, v_col,
 };
 
 use super::drawer::CatalogDrawer;
@@ -54,7 +55,7 @@ pub fn render_currency_popover(
                 let cb = on_pick.clone();
                 let ph = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("{id}-{code}")),
                         sel,
                         pop_cx,
@@ -67,7 +68,7 @@ pub fn render_currency_popover(
                     .child(div().text_xs().child(code))
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -79,7 +80,7 @@ pub fn render_currency_popover(
 pub fn render_model_facts(row: &ModelCatalogRow, offer_count: usize, cx: &App) -> gpui_kit::Div {
     let p = palette(cx);
     let mut caps = h_row().gap(px(5.0)).flex_wrap();
-    caps = caps.child(badge(
+    caps = caps.child(inline_tag(
         if row.source == CatalogSource::User {
             crate::ui::tr(cx).settings().drawer_forms_custom_model()
         } else {
@@ -93,21 +94,21 @@ pub fn render_model_facts(row: &ModelCatalogRow, offer_count: usize, cx: &App) -
         cx,
     ));
     if row.reasoning {
-        caps = caps.child(badge(
+        caps = caps.child(inline_tag(
             crate::ui::tr(cx).common().cap_reasoning(),
             Tone::Accent,
             cx,
         ));
     }
     if row.vision {
-        caps = caps.child(badge(
+        caps = caps.child(inline_tag(
             crate::ui::tr(cx).common().cap_vision(),
             Tone::Neutral,
             cx,
         ));
     }
     if row.tools {
-        caps = caps.child(badge(
+        caps = caps.child(inline_tag(
             crate::ui::tr(cx).settings().drawer_forms_tools(),
             Tone::Neutral,
             cx,
@@ -136,13 +137,14 @@ pub fn render_model_facts(row: &ModelCatalogRow, offer_count: usize, cx: &App) -
                             )
                             .child(
                                 div()
+                                    .font_family(mono_font_family(cx))
                                     .text_xs()
                                     .text_color(to_hsla(p.muted))
                                     .truncate()
                                     .child(SharedString::from(row.model_key.clone())),
                             ),
                     )
-                    .child(badge(
+                    .child(inline_tag(
                         crate::ui::tr(cx)
                             .settings()
                             .drawer_forms_offer_s(offer_count),
@@ -183,15 +185,17 @@ pub fn render_pricing_editor_fields(
         PricingMode::Fixed => 2,
     };
 
-    let seg = tab_bar_segmented("cat-drawer-mode-seg")
-        .selected_index(mode_idx)
-        .child(tab_item(
-            crate::ui::tr(cx).settings().drawer_forms_catalog(),
-        ))
-        .child(tab_item(crate::ui::tr(cx).settings().network_mode_custom()))
-        .child(tab_item(crate::ui::tr(cx).settings().catalog_mode_fixed()))
-        .on_click(move |idx, _, cx| {
-            let next = match *idx {
+    let mode_labels = [
+        crate::ui::tr(cx).settings().drawer_forms_catalog(),
+        crate::ui::tr(cx).settings().network_mode_custom(),
+        crate::ui::tr(cx).settings().catalog_mode_fixed(),
+    ];
+    let seg = segmented_toggle(
+        "cat-drawer-mode-seg",
+        &mode_labels,
+        mode_idx,
+        move |idx, _, cx| {
+            let next = match idx {
                 1 => PricingMode::Custom,
                 2 => PricingMode::Fixed,
                 _ => PricingMode::Dynamic,
@@ -200,7 +204,9 @@ pub fn render_pricing_editor_fields(
                 this.pricing_mode = next;
                 cx.notify();
             });
-        });
+        },
+        cx,
+    );
 
     let mut box_el = v_col().gap(px(10.0)).child(h_row().child(seg));
 
@@ -354,7 +360,7 @@ fn render_offer_family_row(
             let e0 = ent_f.clone();
             let ph0 = pop_cx.entity().clone();
             list = list.child(
-                list_row("dr-off-def", sel0, pop_cx, move |_, window, cx| {
+                menu_option("dr-off-def", sel0, pop_cx, move |_, window, cx| {
                     e0.update(cx, |this, cx| {
                         this.selected_catalog_family = None;
                         cx.notify();
@@ -371,7 +377,7 @@ fn render_offer_family_row(
                 )
                 .children(sel0.then(|| {
                     div()
-                        .text_color(to_hsla(pop_p.accent))
+                        .text_color(to_hsla(pop_p.accent_ink))
                         .child(icon_xs(UiIcon::Check))
                 })),
             );
@@ -381,7 +387,7 @@ fn render_offer_family_row(
                 let fv = fid.clone();
                 let ph = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("dr-off-{i}")),
                         sel,
                         pop_cx,
@@ -397,7 +403,7 @@ fn render_offer_family_row(
                     .child(div().text_xs().child(SharedString::from(fname.clone())))
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -497,7 +503,7 @@ fn render_provider_model_row(
                                 .child(SharedString::from(pm.provider_name.clone())),
                         )
                         .children((!pm.listed).then(|| {
-                            badge(
+                            inline_tag(
                                 crate::ui::tr(cx).settings().drawer_forms_unlisted(),
                                 Tone::Warning,
                                 cx,

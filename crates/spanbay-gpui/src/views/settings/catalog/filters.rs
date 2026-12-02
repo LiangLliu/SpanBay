@@ -7,7 +7,7 @@ use spanbay_desktop::core::model::model_catalog::{
 };
 
 use crate::ui::{
-    Anchor, ScrollableElement as _, UiIcon, icon_xs, list_row, palette, popover, select_pill,
+    Anchor, ScrollableElement as _, UiIcon, icon_xs, menu_option, palette, popover, select_pill,
     to_hsla, v_col,
 };
 
@@ -48,7 +48,7 @@ pub fn render_publisher_filter(
             let e0 = ent.clone();
             let ph0 = pop_cx.entity().clone();
             list = list.child(
-                list_row("cat-pub-all", sel_all, pop_cx, move |_, window, cx| {
+                menu_option("cat-pub-all", sel_all, pop_cx, move |_, window, cx| {
                     e0.update(cx, |this, cx| {
                         this.publisher = None;
                         this.load_page(false, cx);
@@ -63,7 +63,7 @@ pub fn render_publisher_filter(
                 )
                 .children(sel_all.then(|| {
                     div()
-                        .text_color(to_hsla(pop_p.accent))
+                        .text_color(to_hsla(pop_p.accent_ink))
                         .child(icon_xs(UiIcon::Check))
                 })),
             );
@@ -73,7 +73,7 @@ pub fn render_publisher_filter(
                 let fid = f.id.clone();
                 let ph = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("cat-pub-{i}")),
                         sel,
                         pop_cx,
@@ -96,7 +96,7 @@ pub fn render_publisher_filter(
                     )
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -140,7 +140,7 @@ pub fn render_kind_filter(
                 let e = ent.clone();
                 let ph = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("cat-kind-{val:?}")),
                         sel,
                         pop_cx,
@@ -156,7 +156,7 @@ pub fn render_kind_filter(
                     .child(div().text_xs().child(text))
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -197,7 +197,7 @@ pub fn render_source_filter(
                 let e = ent.clone();
                 let ph = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("cat-src-{val:?}")),
                         sel,
                         pop_cx,
@@ -213,7 +213,7 @@ pub fn render_source_filter(
                     .child(div().text_xs().child(text))
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );
@@ -267,7 +267,7 @@ pub fn render_mode_filter(
                 let e = ent.clone();
                 let ph = pop_cx.entity().clone();
                 list = list.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("cat-mode-{val:?}")),
                         sel,
                         pop_cx,
@@ -283,7 +283,7 @@ pub fn render_mode_filter(
                     .child(div().text_xs().child(text))
                     .children(sel.then(|| {
                         div()
-                            .text_color(to_hsla(pop_p.accent))
+                            .text_color(to_hsla(pop_p.accent_ink))
                             .child(icon_xs(UiIcon::Check))
                     })),
                 );

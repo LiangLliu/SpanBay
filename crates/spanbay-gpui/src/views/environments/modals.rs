@@ -8,7 +8,7 @@ use gpui_kit::{
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary, checkbox,
     code_editor, h_row, icon_xs, modal_dialog, palette, setting_row, text_input, to_hsla,
-    toggle_switch, v_col,
+    toggle_switch, toned_modal_dialog, v_col,
 };
 
 use super::modals_resources::{
@@ -117,11 +117,12 @@ pub fn render_modal(
                     })),
                 )
                 .into_any_element();
-            modal_dialog(
+            toned_modal_dialog(
                 "env-delete-modal",
                 crate::ui::Tr(view.lang)
                     .environments()
                     .modals_delete_environment(),
+                Some(Tone::Danger),
                 430.0,
                 body,
                 footer,

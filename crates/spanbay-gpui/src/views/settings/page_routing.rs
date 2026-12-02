@@ -7,8 +7,9 @@ use spanbay_desktop::core::model::settings::registry::RegistryConstant;
 use spanbay_desktop::state::NavModule;
 
 use crate::ui::{
-    StatusShape, Tone, UiIcon, badge, btn_ghost, btn_secondary, h_row, icon_xs, number_field,
-    palette, setting_row, settings_section, status_indicator, text_input, to_hsla, v_col,
+    StatusShape, Tone, UiIcon, btn_ghost, btn_secondary, h_row, icon_xs, inline_tag,
+    inline_tag_mono, number_field, palette, setting_row, settings_section, status_indicator,
+    text_input, to_hsla, v_col,
 };
 
 use super::SettingsView;
@@ -72,7 +73,7 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                                                         .page_routing_local_ai_gateway(),
                                                 ),
                                         )
-                                        .child(badge(
+                                        .child(inline_tag(
                                             if gw_running {
                                                 crate::ui::tr(cx)
                                                     .settings()
@@ -156,31 +157,12 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                         .settings()
                         .page_routing_retries_and_backup_key_failovers(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.gw_max_retries,
-                        Some(crate::ui::tr(cx).settings().page_advanced_x()),
-                        72.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary(
-                            "gw-save-retries",
-                            crate::ui::tr(cx).common().kv_bulk_apply(),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let v = this.inputs.gw_max_retries.read(cx).value().to_string();
-                            this.commit_u64(
-                                &v,
-                                0,
-                                10,
-                                CoreSection::Ai,
-                                |n| serde_json::json!({ "gateway": { "max_retries": n } }),
-                                cx,
-                            );
-                        })),
-                    ),
+                number_field(
+                    &view.inputs.gw_max_retries,
+                    Some(crate::ui::tr(cx).settings().page_advanced_x()),
+                    128.0,
+                    cx,
+                ),
                 cx,
             ))
             .child(setting_row(
@@ -193,28 +175,7 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                         .settings()
                         .page_routing_seconds_to_wait_for_the(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.gw_first_byte_s,
-                        Some("s"),
-                        80.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary("gw-save-fb", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.gw_first_byte_s.read(cx).value().to_string();
-                                this.commit_u64(
-                                &v,
-                                1,
-                                600,
-                                CoreSection::Ai,
-                                |n| serde_json::json!({ "gateway": { "first_byte_timeout_s": n } }),
-                                cx,
-                            );
-                            })),
-                    ),
+                number_field(&view.inputs.gw_first_byte_s, Some("s"), 128.0, cx),
                 cx,
             ))
             .child(setting_row(
@@ -227,23 +188,7 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                         .settings()
                         .page_routing_seconds_an_open_stream_may(),
                 )),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(&view.inputs.gw_idle_s, Some("s"), 80.0, cx))
-                    .child(
-                        btn_secondary("gw-save-idle", crate::ui::tr(cx).common().kv_bulk_apply())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.gw_idle_s.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    1,
-                                    3_600,
-                                    CoreSection::Ai,
-                                    |n| serde_json::json!({ "gateway": { "idle_timeout_s": n } }),
-                                    cx,
-                                );
-                            })),
-                    ),
+                number_field(&view.inputs.gw_idle_s, Some("s"), 128.0, cx),
                 cx,
             ))
             .child(setting_row(
@@ -258,7 +203,7 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                         .settings()
                         .page_routing_auth_quota_rate_limit_5xx(),
                 )),
-                badge(format!("{failover_codes} · 5xx"), Tone::Neutral, cx),
+                inline_tag_mono(format!("{failover_codes} · 5xx"), Tone::Neutral, cx),
                 cx,
             )),
         cx,
@@ -293,200 +238,131 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
         v_col()
             .w_full()
             .child(setting_row(
-                crate::ui::tr(cx).settings().page_routing_failure_threshold(),
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_routing_failure_threshold(),
                 None,
-                Some(SharedString::from(crate::ui::tr(cx).settings().page_routing_consecutive_failures_inside_the_window())),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(
-                        &view.inputs.gw_cb_threshold,
-                        Some(crate::ui::tr(cx).settings().page_advanced_x()),
-                        72.0,
-                        cx,
-                    ))
-                    .child(
-                        btn_secondary("gw-save-cbt", crate::ui::tr(cx).common().kv_bulk_apply()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.gw_cb_threshold.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    1,
-                                    100,
-                                    CoreSection::Ai,
-                                    |n| serde_json::json!({ "gateway": { "circuit_failure_threshold": n } }),
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                Some(SharedString::from(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_routing_consecutive_failures_inside_the_window(),
+                )),
+                number_field(
+                    &view.inputs.gw_cb_threshold,
+                    Some(crate::ui::tr(cx).settings().page_advanced_x()),
+                    128.0,
+                    cx,
+                ),
                 cx,
             ))
             .child(setting_row(
-                crate::ui::tr(cx).settings().page_routing_failure_counting_window(),
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_routing_failure_counting_window(),
                 None,
-                Some(SharedString::from(crate::ui::tr(cx).settings().page_routing_rolling_window_in_which_consecutive())),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(&view.inputs.gw_cb_window_s, Some("s"), 80.0, cx))
-                    .child(
-                        btn_secondary("gw-save-cbw", crate::ui::tr(cx).common().kv_bulk_apply()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.gw_cb_window_s.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    1,
-                                    3_600,
-                                    CoreSection::Ai,
-                                    |n| serde_json::json!({ "gateway": { "circuit_window_s": n } }),
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                Some(SharedString::from(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_routing_rolling_window_in_which_consecutive(),
+                )),
+                number_field(&view.inputs.gw_cb_window_s, Some("s"), 128.0, cx),
                 cx,
             ))
             .child(setting_row(
-                crate::ui::tr(cx).settings().page_routing_initial_open_cooldown(),
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_routing_initial_open_cooldown(),
                 None,
-                Some(SharedString::from(crate::ui::tr(cx).settings().page_routing_cooldown_before_a_half_open())),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(&view.inputs.gw_cb_open_s, Some("s"), 80.0, cx))
-                    .child(
-                        btn_secondary("gw-save-cbo", crate::ui::tr(cx).common().kv_bulk_apply()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.gw_cb_open_s.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    5,
-                                    3_600,
-                                    CoreSection::Ai,
-                                    |n| serde_json::json!({ "gateway": { "circuit_open_s": n } }),
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                Some(SharedString::from(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_routing_cooldown_before_a_half_open(),
+                )),
+                number_field(&view.inputs.gw_cb_open_s, Some("s"), 128.0, cx),
                 cx,
             ))
             .child(setting_row(
-                crate::ui::tr(cx).settings().page_routing_max_backoff_cooldown(),
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_routing_max_backoff_cooldown(),
                 None,
-                Some(SharedString::from(crate::ui::tr(cx).settings().page_routing_upper_cap_for_exponential_circuit())),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(&view.inputs.gw_cb_open_max_s, Some("s"), 88.0, cx))
-                    .child(
-                        btn_secondary("gw-save-cbm", crate::ui::tr(cx).common().kv_bulk_apply()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.gw_cb_open_max_s.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    5,
-                                    86_400,
-                                    CoreSection::Ai,
-                                    |n| serde_json::json!({ "gateway": { "circuit_open_max_s": n } }),
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                Some(SharedString::from(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_routing_upper_cap_for_exponential_circuit(),
+                )),
+                number_field(&view.inputs.gw_cb_open_max_s, Some("s"), 128.0, cx),
                 cx,
             )),
         cx,
     );
 
     let probe_sec = settings_section(
-        crate::ui::tr(cx).settings().page_routing_provider_connectivity_probing(),
+        crate::ui::tr(cx)
+            .settings()
+            .page_routing_provider_connectivity_probing(),
         Some(
-            btn_ghost("route-reset-probe", crate::ui::tr(cx).settings().page_defaults_reset())
-                .icon(icon_xs(UiIcon::RotateCcw))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.reset_keys(
-                        CoreSection::Ai,
-                        Some(
-                            [
-                                "providers.probe_concurrency",
-                                "providers.probe_timeout_s",
-                                "providers.default_test_prompt",
-                            ]
-                            .map(str::to_owned)
-                            .to_vec(),
-                        ),
-                        cx,
-                    );
-                }))
-                .into_any_element(),
+            btn_ghost(
+                "route-reset-probe",
+                crate::ui::tr(cx).settings().page_defaults_reset(),
+            )
+            .icon(icon_xs(UiIcon::RotateCcw))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.reset_keys(
+                    CoreSection::Ai,
+                    Some(
+                        [
+                            "providers.probe_concurrency",
+                            "providers.probe_timeout_s",
+                            "providers.default_test_prompt",
+                        ]
+                        .map(str::to_owned)
+                        .to_vec(),
+                    ),
+                    cx,
+                );
+            }))
+            .into_any_element(),
         ),
         v_col()
             .w_full()
             .child(setting_row(
-                crate::ui::tr(cx).settings().page_routing_probe_concurrency(),
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_routing_probe_concurrency(),
                 None,
-                Some(SharedString::from(crate::ui::tr(cx).settings().page_routing_models_tested_in_parallel_during())),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(&view.inputs.prov_probe_concurrency, None, 72.0, cx))
-                    .child(
-                        btn_secondary("prov-save-conc", crate::ui::tr(cx).common().kv_bulk_apply()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.prov_probe_concurrency.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    1,
-                                    16,
-                                    CoreSection::Ai,
-                                    |n| serde_json::json!({ "providers": { "probe_concurrency": n } }),
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                Some(SharedString::from(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_routing_models_tested_in_parallel_during(),
+                )),
+                number_field(&view.inputs.prov_probe_concurrency, None, 128.0, cx),
                 cx,
             ))
             .child(setting_row(
                 crate::ui::tr(cx).settings().page_routing_probe_timeout(),
                 None,
-                Some(SharedString::from(crate::ui::tr(cx).settings().page_routing_timeout_for_a_single_model())),
-                h_row()
-                    .gap(px(6.0))
-                    .child(number_field(&view.inputs.prov_probe_timeout_s, Some("s"), 80.0, cx))
-                    .child(
-                        btn_secondary("prov-save-pt", crate::ui::tr(cx).common().kv_bulk_apply()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.inputs.prov_probe_timeout_s.read(cx).value().to_string();
-                                this.commit_u64(
-                                    &v,
-                                    5,
-                                    300,
-                                    CoreSection::Ai,
-                                    |n| serde_json::json!({ "providers": { "probe_timeout_s": n } }),
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                Some(SharedString::from(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_routing_timeout_for_a_single_model(),
+                )),
+                number_field(&view.inputs.prov_probe_timeout_s, Some("s"), 128.0, cx),
                 cx,
             ))
             .child(setting_row(
-                crate::ui::tr(cx).settings().page_routing_default_model_test_prompt(),
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_routing_default_model_test_prompt(),
                 None,
-                Some(SharedString::from(crate::ui::tr(cx).settings().page_routing_short_prompt_sent_when_probing())),
-                h_row()
-                    .gap(px(6.0))
-                    .child(div().w(px(250.0)).child(text_input(&view.inputs.prov_test_prompt)))
-                    .child(
-                        btn_secondary("prov-save-prompt", crate::ui::tr(cx).common().save()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let prompt = this.inputs.prov_test_prompt.read(cx).value().to_string();
-                                this.patch_section(
-                                    CoreSection::Ai,
-                                    serde_json::json!({ "providers": { "default_test_prompt": prompt } }),
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                Some(SharedString::from(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .page_routing_short_prompt_sent_when_probing(),
+                )),
+                div()
+                    .w(px(260.0))
+                    .child(text_input(&view.inputs.prov_test_prompt)),
                 cx,
             )),
         cx,

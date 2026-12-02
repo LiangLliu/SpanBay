@@ -10,9 +10,9 @@ use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::AgentToolEntry;
 
 use crate::ui::{
-    Disableable as _, ScrollableElement as _, Tone, badge, btn_danger_link, disclosure_row_btn,
-    h_row, inline_tag, mcp_btn_primary_sm, mcp_btn_warning_sm, mono_font_family, palette,
-    text_tooltip, to_hsla, toggle_switch_md, v_col,
+    Disableable as _, ScrollableElement as _, Tone, btn_danger_link, disclosure_row_btn, h_row,
+    inline_tag, mcp_btn_primary_sm, mcp_btn_warning_sm, mono_font_family, palette, text_tooltip,
+    to_hsla, toggle_switch_md, v_col,
 };
 
 use super::McpSettingsView;
@@ -44,7 +44,7 @@ pub(super) fn render_detail_page(
             div()
                 .text_size(px(22.0))
                 .line_height(relative(1.25))
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .font_weight(gpui_kit::FontWeight::BOLD)
                 .text_color(to_hsla(p.ink))
                 .truncate()
                 .child(sv.server.name.clone()),
@@ -56,7 +56,7 @@ pub(super) fn render_detail_page(
             div()
                 .id("mcp-detail-restart-tip")
                 .tooltip(text_tooltip(tip))
-                .child(badge(s.mcp_needs_restart(), Tone::Warning, cx)),
+                .child(inline_tag(s.mcp_needs_restart(), Tone::Warning, cx)),
         );
     }
 

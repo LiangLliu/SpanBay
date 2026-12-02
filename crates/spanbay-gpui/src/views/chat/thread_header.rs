@@ -12,7 +12,8 @@ use gpui_kit::{
 use crate::ui::{
     Anchor, Selectable, StatusShape, UiIcon, badge, btn_ghost, btn_icon, h_row, icon_xs,
     menu_divider, menu_item, menu_option, palette, pill_btn, popover, popover_header,
-    section_heading, status_indicator, status_visual, text_tooltip, to_hsla, v_col,
+    section_heading, segmented_toggle, status_indicator, status_visual, text_tooltip, to_hsla,
+    v_col,
 };
 use spanbay_desktop::core::agent::model::{AgentRunStatus, FileChangeStatus};
 use spanbay_desktop::state::map_run_status;
@@ -305,45 +306,33 @@ fn render_more_menu(
                 .tooltip(crate::ui::tr(cx).chat().header_more_actions()),
         )
         .content(move |_, _, pop_cx| {
-            let pp = palette(pop_cx);
             let pch = crate::ui::tr(pop_cx).chat();
-            let mut seg = h_row()
-                .w_full()
-                .gap(px(2.0))
-                .p(px(2.0))
-                .rounded(px(6.0))
-                .bg(to_hsla(pp.sunken));
-            for (id, mode, label) in [
-                (
-                    "chat-density-compact",
-                    TranscriptDensity::Compact,
-                    pch.density_compact(),
-                ),
-                (
-                    "chat-density-normal",
-                    TranscriptDensity::Normal,
-                    pch.density_normal(),
-                ),
-                (
-                    "chat-density-verbose",
-                    TranscriptDensity::Verbose,
-                    pch.density_verbose(),
-                ),
-            ] {
-                let (ent, pop_h) = (chat_ent.clone(), pop_cx.entity().clone());
-                seg = seg.child(
-                    div().flex_1().child(
-                        btn_ghost(id, label)
-                            .when(cur_density == mode, |b| {
-                                b.bg(to_hsla(pp.surface)).text_color(to_hsla(pp.ink))
-                            })
-                            .on_click(move |_, w, cx| {
-                                ent.update(cx, |this, cx| this.set_density(mode, cx));
-                                pop_h.update(cx, |s, cx| s.dismiss(w, cx));
-                            }),
-                    ),
-                );
-            }
+            let density_labels = [
+                pch.density_compact(),
+                pch.density_normal(),
+                pch.density_verbose(),
+            ];
+            let density_active = match cur_density {
+                TranscriptDensity::Compact => 0,
+                TranscriptDensity::Normal => 1,
+                TranscriptDensity::Verbose => 2,
+            };
+            let (ent_d, pop_d) = (chat_ent.clone(), pop_cx.entity().clone());
+            let seg = segmented_toggle(
+                "chat-density",
+                &density_labels,
+                density_active,
+                move |idx, w, cx| {
+                    let mode = match idx {
+                        0 => TranscriptDensity::Compact,
+                        2 => TranscriptDensity::Verbose,
+                        _ => TranscriptDensity::Normal,
+                    };
+                    ent_d.update(cx, |this, cx| this.set_density(mode, cx));
+                    pop_d.update(cx, |s, cx| s.dismiss(w, cx));
+                },
+                pop_cx,
+            );
             let mut m = v_col()
                 .w(px(236.0))
                 .gap(px(4.0))

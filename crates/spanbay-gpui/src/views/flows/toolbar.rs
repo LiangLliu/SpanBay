@@ -14,8 +14,8 @@ use crate::app::actions::label_with_shortcut;
 use crate::ui::{
     Anchor, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost,
     btn_icon, btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs, kv_line,
-    list_row, meta_pill, modal_dialog, palette, popover, process_zoom_pill, select_pill,
-    status_indicator, to_hsla, v_col,
+    menu_option, meta_pill, modal_dialog, palette, popover, process_zoom_stepper, segmented_toggle,
+    select_pill, status_indicator, to_hsla, v_col,
 };
 
 /// Compact history run switcher (`[‹] [#N · PASS ▾] [›]`) matching Agent's WorkflowMonitorModal.
@@ -106,7 +106,7 @@ pub fn render_history_switcher(view: &FlowsView, cx: &mut Context<FlowsView>) ->
                         )
                     });
                 col = col.child(
-                    list_row(
+                    menu_option(
                         SharedString::from(format!("flow-hrun-{}", run.run_id)),
                         selected,
                         pop_cx,
@@ -137,11 +137,20 @@ pub fn render_history_switcher(view: &FlowsView, cx: &mut Context<FlowsView>) ->
                             ),
                     )
                     .child(
-                        div()
+                        h_row()
                             .flex_shrink_0()
-                            .text_size(px(10.5))
-                            .text_color(to_hsla(p.faint))
-                            .child(format!("{}ms", run.elapsed_ms)),
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(to_hsla(p.faint))
+                                    .child(format!("{}ms", run.elapsed_ms)),
+                            )
+                            .children(selected.then(|| {
+                                div()
+                                    .text_color(to_hsla(p.accent_ink))
+                                    .child(icon_xs(UiIcon::Check))
+                            })),
                     ),
                 );
             }
@@ -152,7 +161,7 @@ pub fn render_history_switcher(view: &FlowsView, cx: &mut Context<FlowsView>) ->
         .flex_shrink_0()
         .gap(px(2.0))
         .children(can_prev.then(|| {
-            btn_icon("flow-hist-prev", UiIcon::ArrowLeft)
+            btn_icon("flow-hist-prev", UiIcon::ChevronLeft)
                 .tooltip(fl.hist_prev_run())
                 .on_click(cx.listener(|this, _, _, cx| this.step_history(1, cx)))
         }))
@@ -180,36 +189,35 @@ pub fn render_view_toolbar(
     let pref = &flow.options.layout;
     let scale = view.graph_zoom.clamp(0.75, 1.15);
 
+    let view_modes = [
+        (FlowViewMode::Steps, ch.monitor_view_steps()),
+        (FlowViewMode::Graph, ch.monitor_view_graph()),
+        (FlowViewMode::Timeline, ch.monitor_view_timeline()),
+    ];
+    let view_active = view_modes
+        .iter()
+        .position(|(m, _)| *m == view.view_mode)
+        .unwrap_or(0);
+    let view_labels = [view_modes[0].1, view_modes[1].1, view_modes[2].1];
+    let ent_vm = cx.entity().clone();
+
     let left_group = h_row()
-        .gap(px(5.0))
+        .gap(px(6.0))
         .flex_wrap()
-        .child(
-            choice_chip(
-                "flow-view-steps",
-                ch.monitor_view_steps(),
-                view.view_mode == FlowViewMode::Steps,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.set_view_mode(FlowViewMode::Steps, cx))),
-        )
-        .child(
-            choice_chip(
-                "flow-view-graph",
-                ch.monitor_view_graph(),
-                view.view_mode == FlowViewMode::Graph,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.set_view_mode(FlowViewMode::Graph, cx))),
-        )
-        .child(
-            choice_chip(
-                "flow-view-timeline",
-                ch.monitor_view_timeline(),
-                view.view_mode == FlowViewMode::Timeline,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.set_view_mode(FlowViewMode::Timeline, cx))),
-        )
+        .child(segmented_toggle(
+            "flow-view",
+            &view_labels,
+            view_active,
+            move |idx, _, cx| {
+                let mode = match idx {
+                    1 => FlowViewMode::Graph,
+                    2 => FlowViewMode::Timeline,
+                    _ => FlowViewMode::Steps,
+                };
+                ent_vm.update(cx, |this, cx| this.set_view_mode(mode, cx));
+            },
+            cx,
+        ))
         .child(
             div()
                 .w(px(1.0))
@@ -247,12 +255,19 @@ pub fn render_view_toolbar(
         );
 
     let graph_tools = (view.view_mode == FlowViewMode::Graph).then(|| {
-        let is_lr = matches!(
-            eff_policy.direction,
-            spanbay_desktop::state::LayoutDirection::LeftToRight
-        );
-        let is_tb = eff_policy.direction.is_vertical();
-        let is_wrap = eff_policy.direction.is_serpentine();
+        let dir_active = if eff_policy.direction.is_vertical() {
+            1
+        } else if eff_policy.direction.is_serpentine() {
+            2
+        } else {
+            0
+        };
+        let dir_labels = [
+            ch.graph_layout_lr(),
+            ch.graph_layout_tb(),
+            ch.graph_layout_wrap(),
+        ];
+        let ent_dir = cx.entity().clone();
         let align_lbl = if pref.center_align {
             ch.graph_layout_align_center()
         } else {
@@ -261,29 +276,22 @@ pub fn render_view_toolbar(
 
         h_row()
             .flex_shrink_0()
-            .gap(px(4.0))
+            .gap(px(5.0))
             .flex_wrap()
-            .child(
-                choice_chip("flow-dir-lr", ch.graph_layout_lr(), is_lr, cx).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.set_layout_direction(FlowLayoutDirectionPref::LeftToRight, cx);
-                    },
-                )),
-            )
-            .child(
-                choice_chip("flow-dir-tb", ch.graph_layout_tb(), is_tb, cx).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.set_layout_direction(FlowLayoutDirectionPref::TopToBottom, cx);
-                    },
-                )),
-            )
-            .child(
-                choice_chip("flow-dir-wrap", ch.graph_layout_wrap(), is_wrap, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.set_layout_direction(FlowLayoutDirectionPref::Serpentine, cx);
-                    }),
-                ),
-            )
+            .child(segmented_toggle(
+                "flow-dir",
+                &dir_labels,
+                dir_active,
+                move |idx, _, cx| {
+                    let dir = match idx {
+                        1 => FlowLayoutDirectionPref::TopToBottom,
+                        2 => FlowLayoutDirectionPref::Serpentine,
+                        _ => FlowLayoutDirectionPref::LeftToRight,
+                    };
+                    ent_dir.update(cx, |this, cx| this.set_layout_direction(dir, cx));
+                },
+                cx,
+            ))
             .child(
                 choice_chip(
                     "flow-lanes-tog",
@@ -311,26 +319,8 @@ pub fn render_view_toolbar(
                     .icon(icon_xs(UiIcon::RotateCcw))
                     .on_click(cx.listener(|this, _, _, cx| this.reset_pinned_layout(cx)))
             }))
-            .child(process_zoom_pill(
-                "flow-zoom-75",
-                "75%",
-                0.75,
-                scale,
-                FlowsView::set_graph_zoom,
-                cx,
-            ))
-            .child(process_zoom_pill(
-                "flow-zoom-100",
-                "100%",
-                1.0,
-                scale,
-                FlowsView::set_graph_zoom,
-                cx,
-            ))
-            .child(process_zoom_pill(
-                "flow-zoom-115",
-                "115%",
-                1.15,
+            .child(process_zoom_stepper(
+                "flow-zoom",
                 scale,
                 FlowsView::set_graph_zoom,
                 cx,

@@ -3,9 +3,9 @@
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary, card,
-    code_editor, field_row, h_row, multiline_input, palette, section_heading, tab_bar_segmented,
-    tab_bar_underline, tab_item, text_input, to_hsla, toggle_switch, v_col,
+    ScrollableElement as _, UiIcon, btn_ghost, btn_icon, btn_secondary, card, code_editor,
+    field_row, h_row, multiline_input, palette, section_heading, select_dropdown,
+    tab_bar_segmented, tab_bar_underline, tab_item, text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::RequestsView;
@@ -152,26 +152,37 @@ fn render_ai_messages_tab(
         .overflow_y_scrollbar();
 
     for (idx, msg) in tab.ai_messages.iter().enumerate() {
-        let tone = match msg.role.as_str() {
-            "user" => Tone::Accent,
-            "assistant" => Tone::Success,
-            _ => Tone::Neutral,
+        let ent_role = cx.entity().clone();
+        let cur_role: &'static str = match msg.role.as_str() {
+            "system" => "system",
+            "assistant" => "assistant",
+            _ => "user",
         };
+        let role_opts = vec![
+            (SharedString::from("system"), "system"),
+            (SharedString::from("user"), "user"),
+            (SharedString::from("assistant"), "assistant"),
+        ];
         col = col.child(
             card(cx).p(px(8.0)).child(
                 h_row()
                     .w_full()
                     .items_start()
                     .gap(px(8.0))
-                    .child(
-                        btn_ghost(SharedString::from(format!("ai-role-{idx}")), "")
-                            .px(px(2.0))
-                            .tooltip(crate::ui::tr(cx).requests().editor_ai_click_to_cycle_role())
-                            .child(badge(format!("{} ▾", msg.role), tone, cx))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.ai_cycle_message_role(idx, window, cx);
-                            })),
-                    )
+                    .child(select_dropdown(
+                        SharedString::from(format!("ai-role-{idx}")),
+                        cur_role,
+                        false,
+                        132.0,
+                        role_opts,
+                        cur_role,
+                        move |next, window, cx| {
+                            ent_role.update(cx, |this, cx| {
+                                this.ai_set_message_role(idx, next, window, cx);
+                            });
+                        },
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex_1()

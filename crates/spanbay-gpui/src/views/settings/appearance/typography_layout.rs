@@ -11,8 +11,8 @@ use spanbay_desktop::core::model::settings::{
 
 use crate::app::actions::{current_shortcut_os, shortcut_label};
 use crate::ui::{
-    Tone, badge, h_row, palette, settings_section_padded, settings_sub_well, slider,
-    syntax_palette, tab_bar_segmented, tab_item, to_hsla, v_col,
+    Tone, h_row, inline_tag_mono, mono_font_family, palette, segmented_toggle,
+    settings_section_padded, settings_sub_well, slider, syntax_palette, to_hsla, v_col,
 };
 
 use super::super::SettingsView;
@@ -48,7 +48,7 @@ pub(super) fn render_typography_section(
                                 .text_color(to_hsla(p.ink))
                                 .child(label),
                         )
-                        .child(badge(
+                        .child(inline_tag_mono(
                             SharedString::from(format!("{val} px")),
                             Tone::Accent,
                             cx,
@@ -106,8 +106,10 @@ fn render_live_specimen(
     let tr_set = crate::ui::tr(cx).settings();
     let compact = density == Density::Compact;
 
+    let mono_font = mono_font_family(cx);
     let tok_span = |text: &'static str, color: spanbay_desktop::theme::RgbaColor| {
         div()
+            .font_family(mono_font.clone())
             .text_size(px(f32::from(mono_px)))
             .text_color(to_hsla(color))
             .child(text)
@@ -151,9 +153,10 @@ fn render_live_specimen(
                     h_row()
                         .gap(px(6.0))
                         .min_w_0()
-                        .child(badge("GET", Tone::Success, cx))
+                        .child(inline_tag_mono("GET", Tone::Success, cx))
                         .child(
                             div()
+                                .font_family(mono_font.clone())
                                 .text_size(px(f32::from(ui_px)))
                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(to_hsla(p.ink))
@@ -161,7 +164,7 @@ fn render_live_specimen(
                                 .child("/v1/invoices?status=open"),
                         ),
                 )
-                .child(badge("200 OK", Tone::Success, cx)),
+                .child(inline_tag_mono("200 OK", Tone::Success, cx)),
         )
         .child(
             h_row()
@@ -315,7 +318,7 @@ pub(super) fn render_layout_motion_section(
     let domain_card = |title: &'static str,
                        desc: SharedString,
                        schematic: gpui_kit::Div,
-                       control: crate::ui::TabBar| {
+                       control: gpui_kit::Div| {
         settings_sub_well(cx)
             .flex_1()
             .min_w(px(190.0))
@@ -348,6 +351,15 @@ pub(super) fn render_layout_motion_section(
         current_shortcut_os(cx),
     )
     .unwrap_or_else(|| tr_set.shortcut_unassigned().to_owned());
+    let density_labels = [
+        tr_set.opt_appearance_density_comfortable(),
+        tr_set.opt_appearance_density_compact(),
+    ];
+    let sidebar_labels = [
+        tr_set.opt_network_http_version_auto(),
+        tr_set.appearance_expanded(),
+        tr_set.appearance_rail(),
+    ];
     let cards = h_row()
         .w_full()
         .items_stretch()
@@ -356,12 +368,12 @@ pub(super) fn render_layout_motion_section(
             tr_set.appearance_density(),
             SharedString::from(tr_set.appearance_compact_tightens_row_padding_for()),
             density_schematic,
-            tab_bar_segmented("appearance-density-seg")
-                .selected_index(density_idx)
-                .child(tab_item(tr_set.opt_appearance_density_comfortable()))
-                .child(tab_item(tr_set.opt_appearance_density_compact()))
-                .on_click(move |idx, _, cx| {
-                    let density = if *idx == 1 { "compact" } else { "comfortable" };
+            segmented_toggle(
+                "appearance-density-seg",
+                &density_labels,
+                density_idx,
+                move |idx, _, cx| {
+                    let density = if idx == 1 { "compact" } else { "comfortable" };
                     ent_density.update(cx, |this, cx| {
                         this.patch_section(
                             CoreSection::Appearance,
@@ -369,19 +381,20 @@ pub(super) fn render_layout_motion_section(
                             cx,
                         );
                     });
-                }),
+                },
+                cx,
+            ),
         ))
         .child(domain_card(
             tr_set.appearance_sidebar_layout(),
             SharedString::from(tr_set.appearance_auto_remembers_your_b_toggle(&sidebar_key)),
             sidebar_schematic,
-            tab_bar_segmented("appearance-sidebar-seg")
-                .selected_index(sidebar_idx)
-                .child(tab_item(tr_set.opt_network_http_version_auto()))
-                .child(tab_item(tr_set.appearance_expanded()))
-                .child(tab_item(tr_set.appearance_rail()))
-                .on_click(move |idx, _, cx| {
-                    let val = match *idx {
+            segmented_toggle(
+                "appearance-sidebar-seg",
+                &sidebar_labels,
+                sidebar_idx,
+                move |idx, _, cx| {
+                    let val = match idx {
                         1 => "expanded",
                         2 => "rail",
                         _ => "auto",
@@ -393,7 +406,9 @@ pub(super) fn render_layout_motion_section(
                             cx,
                         );
                     });
-                }),
+                },
+                cx,
+            ),
         ));
 
     settings_section_padded(tr_set.appearance_sec_layout(), None, cards, cx)

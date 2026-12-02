@@ -12,6 +12,20 @@ use crate::ui::{
 use super::model::{AuthKind, ContainerSection, OpenTab, ScriptSubTab};
 use super::{RequestsView, default_auth_for_kind};
 
+fn auth_summary_label(auth: &spanbay_desktop::core::model::AuthConfig) -> &'static str {
+    use spanbay_desktop::core::model::AuthConfig;
+    match auth {
+        AuthConfig::Inherit => "Inherit",
+        AuthConfig::None => "None",
+        AuthConfig::Bearer { .. } => "Bearer",
+        AuthConfig::Basic { .. } => "Basic",
+        AuthConfig::ApiKey { .. } => "API Key",
+        AuthConfig::OAuth2 { .. } => "OAuth 2.0",
+        AuthConfig::Digest { .. } => "Digest",
+        AuthConfig::AwsSignatureV4 { .. } => "AWS SigV4",
+    }
+}
+
 pub fn render_container_settings_tab(
     view: &RequestsView,
     cx: &mut Context<RequestsView>,
@@ -119,7 +133,7 @@ pub fn render_container_settings_tab(
                         .child(SharedString::from(
                             crate::ui::tr(cx)
                                 .requests()
-                                .container_current_auth(format!("{:?}", c.auth)),
+                                .container_current_auth(auth_summary_label(&c.auth)),
                         )),
                 )
                 .into_any_element()

@@ -20,9 +20,9 @@ use spanbay_desktop::state::{PaletteAction, PaletteCategory, PaletteDynamicItems
 use crate::app::actions::{PaletteConfirm, PaletteDismiss, PaletteNext, PalettePrev, contexts};
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, active_language, badge, card,
-    h_row, icon, kbd_chip, list_row, method_badge, palette, section_heading, text_input, to_hsla,
-    tr, v_col,
+    InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, active_language, card, h_row,
+    icon, inline_tag, kbd_chip, menu_option, method_badge, palette, section_heading, text_input,
+    to_hsla, tr, v_col,
 };
 
 pub struct CommandPaletteView {
@@ -206,10 +206,10 @@ impl Render for CommandPaletteView {
                         } else {
                             Tone::Neutral
                         };
-                        badge(SharedString::from(lbl.to_owned()), tone, cx).into_any_element()
+                        inline_tag(SharedString::from(lbl.to_owned()), tone, cx).into_any_element()
                     }
                 });
-                let mut row = list_row(
+                let mut row = menu_option(
                     SharedString::from(format!("pal-{idx}")),
                     idx == clamped_idx,
                     cx,

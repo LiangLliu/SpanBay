@@ -41,6 +41,7 @@ impl ProxyModeChoice {
 #[derive(Debug, Clone)]
 pub enum SettingsModal {
     ConfirmResetAll,
+    ConfirmRestorePage(SettingsSection),
     ConfirmSyncSecrets {
         kind: SyncFolderKind,
         cloud_name: Option<String>,
@@ -71,6 +72,7 @@ pub struct SettingsInputs {
     pub req_timeout_ms: Entity<InputState>,
     pub req_retry_count: Entity<InputState>,
     pub req_max_redirects: Entity<InputState>,
+    pub ed_tab_size: Entity<InputState>,
     pub resp_body_cap_mib: Entity<InputState>,
     pub resp_inline_kib: Entity<InputState>,
     pub resp_preview_kib: Entity<InputState>,
@@ -97,8 +99,6 @@ pub struct SettingsInputs {
     pub prov_probe_concurrency: Entity<InputState>,
     pub prov_probe_timeout_s: Entity<InputState>,
     pub prov_test_prompt: Entity<InputState>,
-    pub prov_usage_days: Entity<InputState>,
-    pub prov_balance_min: Entity<InputState>,
 
     pub adv_loop_limit: Entity<InputState>,
     pub adv_recursion_limit: Entity<InputState>,
@@ -121,7 +121,7 @@ fn new_input(
     })
 }
 
-fn masked_custom_proxy(raw: &str) -> String {
+pub(super) fn masked_custom_proxy(raw: &str) -> String {
     match ProxyModeChoice::from_proxy_url(raw) {
         ProxyModeChoice::Custom => proxy_url::mask(raw.trim()),
         ProxyModeChoice::System | ProxyModeChoice::Direct => String::new(),
@@ -165,6 +165,7 @@ impl SettingsInputs {
             req_timeout_ms: new_input(net.timeout_ms.to_string(), "30000", window, cx),
             req_retry_count: new_input(net.retry_count.to_string(), "0", window, cx),
             req_max_redirects: new_input(net.max_redirects.to_string(), "10", window, cx),
+            ed_tab_size: new_input(settings.editor.tab_size.to_string(), "2", window, cx),
             resp_body_cap_mib: new_input(
                 (data.response_body_cap_bytes / MIB).max(1).to_string(),
                 "10",
@@ -217,8 +218,6 @@ impl SettingsInputs {
                 window,
                 cx,
             ),
-            prov_usage_days: new_input(prov.usage_retention_days.to_string(), "365", window, cx),
-            prov_balance_min: new_input(prov.balance_refresh_min.to_string(), "0", window, cx),
             adv_loop_limit: new_input(
                 adv.script_loop_iteration_limit.to_string(),
                 "5000000",
@@ -290,6 +289,12 @@ impl SettingsInputs {
         set(
             &self.req_max_redirects,
             net.max_redirects.to_string(),
+            window,
+            cx,
+        );
+        set(
+            &self.ed_tab_size,
+            settings.editor.tab_size.to_string(),
             window,
             cx,
         );
@@ -392,18 +397,6 @@ impl SettingsInputs {
         set(
             &self.prov_test_prompt,
             prov.default_test_prompt.clone(),
-            window,
-            cx,
-        );
-        set(
-            &self.prov_usage_days,
-            prov.usage_retention_days.to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.prov_balance_min,
-            prov.balance_refresh_min.to_string(),
             window,
             cx,
         );

@@ -10,9 +10,9 @@ use spanbay_desktop::core::agent::mcp::{
 use spanbay_desktop::state::{filter_mcp_servers, transport_summary};
 
 use crate::ui::{
-    Anchor, Tone, UiIcon, badge, h_row, icon_px, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
-    mcp_btn_primary_sm, palette, pill_search_input, pop_opt, popover, text_tooltip, to_hsla,
-    toggle_switch_md, v_col,
+    Anchor, Tone, UiIcon, h_row, icon_px, inline_tag, mcp_btn_icon, mcp_btn_icon_text,
+    mcp_btn_primary, mcp_btn_primary_sm, palette, pill_search_input, pop_opt, popover,
+    text_tooltip, to_hsla, toggle_switch_md, v_col,
 };
 
 use super::McpSettingsView;
@@ -31,7 +31,7 @@ pub(super) fn render_list(
 
     let overflow_menu = popover("mcp-list-more-pop")
         .anchor(Anchor::TopRight)
-        .trigger(mcp_btn_icon_text("mcp-list-more-btn", "⋯", cx).tooltip(s.mcp_more_import_json()))
+        .trigger(mcp_btn_icon_text("mcp-list-more-btn", "⋯", cx).tooltip(s.mcp_more()))
         .content(move |_, _, pop_cx| {
             let pop_s = crate::ui::tr(pop_cx).settings();
             let pop_h1 = pop_cx.entity().clone();
@@ -65,7 +65,7 @@ pub(super) fn render_list(
         div()
             .text_size(px(22.0))
             .line_height(relative(1.25))
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .font_weight(gpui_kit::FontWeight::BOLD)
             .text_color(to_hsla(p.ink))
             .child(s.mcp_title()),
     );
@@ -325,7 +325,7 @@ fn render_server_row(
             div()
                 .id(SharedString::from(format!("mcp-row-restart-tip-{idx}")))
                 .tooltip(text_tooltip(tip))
-                .child(badge(s.mcp_needs_restart(), Tone::Warning, cx)),
+                .child(inline_tag(s.mcp_needs_restart(), Tone::Warning, cx)),
         );
     }
 

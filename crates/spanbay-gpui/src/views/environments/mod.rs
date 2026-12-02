@@ -18,6 +18,7 @@ pub mod sidebar;
 pub mod state;
 pub mod tab_analysis;
 pub mod tab_certs;
+pub mod tab_compare;
 pub mod tab_cookies;
 pub mod tab_vars;
 pub mod unsaved_guard;

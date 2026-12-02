@@ -6,8 +6,8 @@ use spanbay_desktop::core::model::settings::{
 };
 
 use crate::ui::{
-    Disableable as _, UiIcon, btn_ghost, icon_xs, setting_row, settings_section, tab_bar_segmented,
-    tab_item, toggle_switch, v_col,
+    Disableable as _, UiIcon, btn_ghost, icon_xs, segmented_toggle, setting_row, settings_section,
+    toggle_switch, v_col,
 };
 
 use super::SettingsView;
@@ -23,6 +23,12 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
 
     let ent_lang = cx.entity().clone();
     let ent_notif = cx.entity().clone();
+    let lang_labels = [crate::ui::tr(cx).settings().language_zh_label(), "English"];
+    let notif_labels = [
+        crate::ui::tr(cx).settings().notify_off(),
+        crate::ui::tr(cx).settings().page_general_gates_only(),
+        crate::ui::tr(cx).settings().page_general_gates_finished(),
+    ];
 
     v_col()
         .w_full()
@@ -36,7 +42,11 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                 )
                 .icon(icon_xs(UiIcon::RotateCcw))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.reset_section(CoreSection::General, cx);
+                    this.reset_keys(
+                        CoreSection::General,
+                        Some(vec!["language".into(), "restore_session".into()]),
+                        cx,
+                    );
                 }))
                 .into_any_element(),
             ),
@@ -50,12 +60,12 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                             .settings()
                             .page_general_switch_ui_copy_immediately_ai(),
                     )),
-                    tab_bar_segmented("gen-lang-seg")
-                        .selected_index(lang_idx)
-                        .child(tab_item(crate::ui::tr(cx).settings().language_zh_label()))
-                        .child(tab_item("English"))
-                        .on_click(move |idx, _, cx| {
-                            let val = if *idx == 1 { "en" } else { "zh-CN" };
+                    segmented_toggle(
+                        "gen-lang-seg",
+                        &lang_labels,
+                        lang_idx,
+                        move |idx, _, cx| {
+                            let val = if idx == 1 { "en" } else { "zh-CN" };
                             ent_lang.update(cx, |this, cx| {
                                 this.patch_section(
                                     CoreSection::General,
@@ -63,7 +73,9 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                                     cx,
                                 );
                             });
-                        }),
+                        },
+                        cx,
+                    ),
                     cx,
                 ))
                 .child(setting_row(
@@ -93,7 +105,21 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
             crate::ui::tr(cx)
                 .settings()
                 .page_general_background_notifications(),
-            None,
+            Some(
+                btn_ghost(
+                    "gen-reset-notif",
+                    crate::ui::tr(cx).settings().page_defaults_reset(),
+                )
+                .icon(icon_xs(UiIcon::RotateCcw))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.reset_keys(
+                        CoreSection::General,
+                        Some(vec!["notify_when_away".into(), "dock_bounce".into()]),
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            ),
             v_col()
                 .w_full()
                 .child(setting_row(
@@ -106,17 +132,12 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                             .settings()
                             .page_general_sent_only_while_spanbay_is(),
                     )),
-                    tab_bar_segmented("gen-notify-seg")
-                        .selected_index(notif_idx)
-                        .child(tab_item(crate::ui::tr(cx).settings().notify_off()))
-                        .child(tab_item(
-                            crate::ui::tr(cx).settings().page_general_gates_only(),
-                        ))
-                        .child(tab_item(
-                            crate::ui::tr(cx).settings().page_general_gates_finished(),
-                        ))
-                        .on_click(move |idx, _, cx| {
-                            let val = match *idx {
+                    segmented_toggle(
+                        "gen-notify-seg",
+                        &notif_labels,
+                        notif_idx,
+                        move |idx, _, cx| {
+                            let val = match idx {
                                 0 => "off",
                                 2 => "gates_and_finished",
                                 _ => "gates",
@@ -128,7 +149,9 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                                     cx,
                                 );
                             });
-                        }),
+                        },
+                        cx,
+                    ),
                     cx,
                 ))
                 .child(setting_row(

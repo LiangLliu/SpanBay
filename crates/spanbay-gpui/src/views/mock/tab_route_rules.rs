@@ -9,8 +9,8 @@ use spanbay_desktop::core::model::items::{
 };
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_icon, btn_secondary, checkbox, choice_chip, data_row, h_row, icon_xs,
-    meta_pill, palette, section_header, text_input, to_hsla, v_col,
+    Tone, UiIcon, badge, btn_icon, btn_secondary, checkbox, data_row, h_row, icon_xs, meta_pill,
+    palette, section_header, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
 };
 
 use super::state::MockView;
@@ -152,39 +152,32 @@ pub fn render_matching_rules(
     cx: &mut Context<MockView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let op_toggle = h_row()
-        .gap(px(4.0))
-        .child(
-            choice_chip(
-                "mock-rop-and",
-                crate::ui::tr(cx).mock().tab_route_rules_match_all_and(),
-                resp.rules_operator == MockRulesOperator::And,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
+    let ent_rop = cx.entity().clone();
+    let rop_labels = [
+        crate::ui::tr(cx).mock().tab_route_rules_match_all_and(),
+        crate::ui::tr(cx).mock().tab_route_rules_match_any_or(),
+    ];
+    let op_toggle = segmented_toggle(
+        "mock-rop-seg",
+        &rop_labels,
+        usize::from(resp.rules_operator == MockRulesOperator::Or),
+        move |idx, _, cx| {
+            let next = if idx == 1 {
+                MockRulesOperator::Or
+            } else {
+                MockRulesOperator::And
+            };
+            ent_rop.update(cx, |this, cx| {
                 if let Some(rp) = this.selected_response_mut() {
-                    rp.rules_operator = MockRulesOperator::And;
+                    rp.rules_operator = next;
                     this.dirty = true;
                     cx.notify();
                 }
-            })),
-        )
-        .child(
-            choice_chip(
-                "mock-rop-or",
-                crate::ui::tr(cx).mock().tab_route_rules_match_any_or(),
-                resp.rules_operator == MockRulesOperator::Or,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(rp) = this.selected_response_mut() {
-                    rp.rules_operator = MockRulesOperator::Or;
-                    this.dirty = true;
-                    cx.notify();
-                }
-            })),
-        )
-        .into_any_element();
+            });
+        },
+        cx,
+    )
+    .into_any_element();
 
     let mut box_el = v_col().w_full().gap(px(6.0)).child(section_header(
         crate::ui::Tr(view.lang)
@@ -235,46 +228,71 @@ pub fn render_matching_rules(
         );
     }
 
-    let mut target_row = h_row().gap(px(4.0)).flex_wrap();
-    for (t, label) in RULE_TARGETS {
-        target_row = target_row.child(
-            choice_chip(
-                SharedString::from(format!("mock-rtgt-{label}")),
-                label,
-                view.new_rule_target == t,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+    let cur_tgt_lbl = RULE_TARGETS
+        .iter()
+        .find(|(t, _)| *t == view.new_rule_target)
+        .map_or("Query", |(_, l)| *l);
+    let tgt_opts: Vec<(SharedString, MockRuleTarget)> = RULE_TARGETS
+        .into_iter()
+        .map(|(t, l)| (SharedString::from(l), t))
+        .collect();
+    let ent_tgt = cx.entity().clone();
+    let target_picker = select_dropdown(
+        "mock-rtgt",
+        cur_tgt_lbl,
+        false,
+        150.0,
+        tgt_opts,
+        view.new_rule_target,
+        move |t, _, cx| {
+            ent_tgt.update(cx, |this, cx| {
                 this.new_rule_target = t;
                 cx.notify();
-            })),
-        );
-    }
-    let mut ops_row = h_row().gap(px(4.0)).flex_wrap();
-    for (op, label) in RULE_OPS {
-        ops_row = ops_row.child(
-            choice_chip(
-                SharedString::from(format!("mock-rop-{label}")),
-                label,
-                view.new_rule_op == op,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.new_rule_op = op;
-                cx.notify();
-            })),
-        );
-    }
-    ops_row = ops_row.child(
-        choice_chip("mock-rinv", "NOT", view.new_rule_invert, cx).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.new_rule_invert = !this.new_rule_invert;
-                cx.notify();
-            },
-        )),
+            });
+        },
+        cx,
     );
 
-    box_el = box_el.child(target_row).child(ops_row).child(
+    let cur_op_lbl = RULE_OPS
+        .iter()
+        .find(|(o, _)| *o == view.new_rule_op)
+        .map_or("=", |(_, l)| *l);
+    let op_opts: Vec<(SharedString, MockRuleOperator)> = RULE_OPS
+        .into_iter()
+        .map(|(o, l)| (SharedString::from(l), o))
+        .collect();
+    let ent_op = cx.entity().clone();
+    let op_picker = select_dropdown(
+        "mock-rop",
+        cur_op_lbl,
+        false,
+        150.0,
+        op_opts,
+        view.new_rule_op,
+        move |op, _, cx| {
+            ent_op.update(cx, |this, cx| {
+                this.new_rule_op = op;
+                cx.notify();
+            });
+        },
+        cx,
+    );
+
+    let builder_controls = h_row()
+        .gap(px(8.0))
+        .flex_wrap()
+        .child(target_picker)
+        .child(op_picker)
+        .child(
+            checkbox("mock-rinv", view.new_rule_invert)
+                .label("NOT")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.new_rule_invert = !this.new_rule_invert;
+                    cx.notify();
+                })),
+        );
+
+    box_el = box_el.child(builder_controls).child(
         h_row()
             .w_full()
             .gap(px(6.0))

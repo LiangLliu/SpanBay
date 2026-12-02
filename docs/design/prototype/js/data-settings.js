@@ -150,7 +150,7 @@ window.PD = window.PD || {};
       group: "智能体", title: "子智能体", changed: 0,
       html: () => [
         sec("并发与内置类型", [
-          row("单次运行最大子智能体数", "限制主智能体一次可派生的并发子任务数量（1–8个），所有角色共用。", num("3", "个")),
+          row("单次运行最大子智能体数", "限制主智能体一次可派生的并发子任务数量（1–8个），所有角色共用。", num("3", "个"), "仅这台电脑"),
           row("Explore（只读探索）", "只能读文件、搜索和列目录。设置了“快速”角色时，用它的模型。", `<span class="tag">跟随主模型</span>`, "内置"),
           row("General（通用执行）", "和主智能体用同样的工具（task 除外）。", `<span class="tag">跟随主模型或指定角色</span>`, "内置"),
         ].join("")),
@@ -220,7 +220,7 @@ window.PD = window.PD || {};
     "ai/skills": {
       group: "智能体", title: "技能", changed: 0,
       html: () => [
-        sec("技能目录与扫描", `
+        sec(`技能目录与扫描 <span class="set-meta-pill">仅这台电脑</span>`, `
           <table class="kv-table">
             <tbody>
               <tr><td class="mono">~/.claude/skills</td><td><span class="tag">没有技能</span></td><td style="text-align:right"><button class="btn btn-sm btn-ghost">打开文件夹</button><button class="btn btn-sm btn-ghost">移除</button></td></tr>

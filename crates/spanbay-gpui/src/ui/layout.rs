@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::icons::UiIcon;
-use super::primitives::{h_row, text_input, v_col};
+use super::primitives::{h_row, number_input_box, v_col};
 use super::theme::{is_compact, palette, to_hsla};
 use super::widgets::{StatusShape, status_indicator};
 use crate::ui::InputState;
@@ -360,7 +360,8 @@ pub fn setting_row_with_error(
         }))
 }
 
-/// Compact numeric input paired with an optional muted trailing unit label (e.g., `ms`, `s`, `%`).
+/// Compact numeric input with an optional muted trailing unit inside the same bordered `30px`
+/// `.input-box` frame (e.g., `30000 ms`, `10 MiB`, `2 空格`), matching the prototype `num()`.
 #[must_use]
 pub fn number_field(
     input: &Entity<InputState>,
@@ -368,17 +369,8 @@ pub fn number_field(
     width_px: f32,
     cx: &App,
 ) -> Div {
-    let p = palette(cx);
-    h_row()
-        .gap(px(6.0))
-        .child(div().w(px(width_px)).child(text_input(input)))
-        .children(unit.map(|u| {
-            div()
-                .text_xs()
-                .text_color(to_hsla(p.muted))
-                .flex_shrink_0()
-                .child(u)
-        }))
+    let min_w = if unit.is_some() { 116.0 } else { 104.0 };
+    number_input_box(input, unit, width_px.max(min_w), cx)
 }
 
 /// Standard surface toolbar strip matching [`pane_header`]'s top row height (`44px` / `40px`

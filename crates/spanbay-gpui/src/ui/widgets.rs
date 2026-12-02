@@ -18,13 +18,15 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, BoxShadow, Div, ElementId, Entity, Focusable as _,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    StyledImage as _, Window, div, px, relative, transparent_black,
+    Anchor, AnyElement, AnyView, App, AppContext as _, BoxShadow, Div, ElementId, Entity,
+    Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, px, relative,
+    transparent_black,
 };
 
 use super::icons::{UiIcon, icon_px, icon_sized, icon_xs};
-use super::primitives::{Tone, h_row, ime_escape_guarded, v_col};
+use super::menus::menu_option;
+use super::primitives::{Tone, h_row, ime_escape_guarded, kbd_chip, v_col};
 use super::theme::{mcp_focus_ring_color, mono_font_family, mono_font_size, palette, to_hsla};
 
 /// Wraps the top-level shell view in `gpui-component`'s [`Root`] so native popovers, tooltips,
@@ -247,8 +249,22 @@ pub fn slider(state: &Entity<SliderState>) -> Slider {
 /// subtle sunken fill, hairline border, crisp 1px accent focus edge, and built-in clear button.
 #[must_use]
 pub fn search_input(state: &Entity<InputState>, cx: &App) -> Div {
+    search_input_inner(state, None, cx)
+}
+
+/// Sunken search field with a trailing keyboard-shortcut hint chip (e.g. `⌘F`).
+#[must_use]
+pub fn search_input_with_kbd(
+    state: &Entity<InputState>,
+    kbd: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    search_input_inner(state, Some(kbd.into()), cx)
+}
+
+fn search_input_inner(state: &Entity<InputState>, kbd: Option<SharedString>, cx: &App) -> Div {
     let p = palette(cx);
-    let input = Input::new(state)
+    let mut input = Input::new(state)
         .small()
         .cleanable(true)
         .prefix(
@@ -265,6 +281,9 @@ pub fn search_input(state: &Entity<InputState>, cx: &App) -> Div {
         .rounded(px(8.0))
         .bg(to_hsla(p.sunken))
         .border_color(to_hsla(p.line_strong.composite_over(p.sunken)));
+    if let Some(hint) = kbd {
+        input = input.suffix(kbd_chip(hint, cx));
+    }
     ime_escape_guarded(state, input)
 }
 
@@ -309,26 +328,60 @@ pub fn pill_search_input(state: &Entity<InputState>, window: &Window, cx: &App) 
 
 /// Crisp two-or-more-option segmented toggle matching `.seg` (24px pills, bordered active thumb).
 #[must_use]
-pub fn segmented_toggle(
-    id_prefix: &'static str,
-    labels: &[&str],
+pub fn segmented_toggle<S: AsRef<str>>(
+    id_prefix: impl Into<SharedString>,
+    labels: &[S],
     active: usize,
     on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Div {
+    segmented_toggle_with_disabled(id_prefix, labels, active, &[], on_select, cx)
+}
+
+/// Segmented toggle matching `.seg` with optional per-index disabled tooltips (e.g. a Graph tab
+/// unavailable for simple single-turn runs).
+#[must_use]
+pub fn segmented_toggle_with_disabled<S: AsRef<str>>(
+    id_prefix: impl Into<SharedString>,
+    labels: &[S],
+    active: usize,
+    disabled_tips: &[(usize, SharedString)],
+    on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Div {
+    let id_prefix: SharedString = id_prefix.into();
     let p = palette(cx);
     let track_bg = to_hsla(p.hover.composite_over(p.pane));
     let active_bg = to_hsla(p.surface);
     let active_border = to_hsla(p.line_control.composite_over(p.surface));
     let active_fg = to_hsla(p.ink);
     let idle_fg = to_hsla(p.ink_2);
+    let disabled_fg = to_hsla(p.faint);
 
     let mut row = h_row()
         .p(px(2.0))
         .gap(px(2.0))
         .rounded(px(8.0))
         .bg(track_bg);
-    for (idx, &label) in labels.iter().enumerate() {
+    for (idx, label_ref) in labels.iter().enumerate() {
+        let label = label_ref.as_ref().to_owned();
+        if let Some((_, tip)) = disabled_tips.iter().find(|(i, _)| *i == idx) {
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("{id_prefix}-dis-{idx}")))
+                    .h(px(24.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.0))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(disabled_fg)
+                    .tooltip(text_tooltip(tip.clone()))
+                    .child(label),
+            );
+            continue;
+        }
         let is_active = idx == active;
         let cb = on_select.clone();
         let btn = if is_active {
@@ -353,7 +406,7 @@ pub fn segmented_toggle(
                         .text_size(px(12.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(active_fg)
-                        .child(label.to_owned()),
+                        .child(label),
                 )
         } else {
             let grp = SharedString::from(format!("{id_prefix}-grp-{idx}"));
@@ -377,7 +430,7 @@ pub fn segmented_toggle(
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(idle_fg)
                         .group_hover(grp_ref, move |s| s.text_color(active_fg))
-                        .child(label.to_owned()),
+                        .child(label),
                 )
         };
         row = row.child(btn.on_click(move |_, window, cx| cb(idx, window, cx)));
@@ -430,25 +483,134 @@ pub fn select_pill_with_dot(
             .border_color(border)
             .text_color(fg)
     } else {
-        Button::new(id).text_color(to_hsla(p.ink_2))
+        let bg = to_hsla(p.surface);
+        let hover_bg = to_hsla(p.hover.composite_over(p.surface));
+        let border = to_hsla(p.line_control.composite_over(p.surface));
+        let fg = to_hsla(p.ink);
+        Button::new(id)
+            .outline()
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(bg)
+                    .foreground(fg)
+                    .hover(hover_bg)
+                    .active(hover_bg),
+            )
+            .bg(bg)
+            .border_color(border)
+            .text_color(fg)
     };
-    btn.xsmall().h(px(28.0)).px(px(9.0)).rounded(px(7.0)).child(
-        h_row()
-            .gap(px(5.0))
-            .children(dot_color.map(|col| {
-                div()
-                    .size(px(7.0))
-                    .rounded(px(999.0))
-                    .flex_shrink_0()
-                    .bg(col)
-            }))
-            .child(div().text_xs().child(label.into()))
-            .child(
-                div()
-                    .text_color(chev_fg)
-                    .child(icon_xs(UiIcon::ChevronDown)),
-            ),
+    btn.xsmall()
+        .h(px(30.0))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .child(
+            h_row()
+                .gap(px(6.0))
+                .children(dot_color.map(|col| {
+                    div()
+                        .size(px(7.0))
+                        .rounded(px(999.0))
+                        .flex_shrink_0()
+                        .bg(col)
+                }))
+                .child(div().text_xs().child(label.into()))
+                .child(
+                    div()
+                        .text_color(chev_fg)
+                        .child(icon_xs(UiIcon::ChevronDown)),
+                ),
+        )
+}
+
+/// Unified single-select dropdown (`select_pill` trigger + `--overlay` popover with `menu_option`
+/// items and trailing check mark), matching prototype `.select-pill` + `.popover`.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn select_dropdown<T: Clone + PartialEq + 'static>(
+    id_prefix: impl Into<SharedString>,
+    current_label: impl Into<SharedString>,
+    active_highlight: bool,
+    menu_width_px: f32,
+    options: Vec<(SharedString, T)>,
+    current: T,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Popover {
+    select_dropdown_with_dot(
+        id_prefix,
+        None,
+        current_label,
+        active_highlight,
+        menu_width_px,
+        options.into_iter().map(|(l, v)| (None, l, v)).collect(),
+        current,
+        on_select,
+        cx,
     )
+}
+
+/// Unified single-select dropdown with optional semantic color dots on the trigger and rows
+/// (used for environment pickers, status pickers, etc.).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn select_dropdown_with_dot<T: Clone + PartialEq + 'static>(
+    id_prefix: impl Into<SharedString>,
+    trigger_dot: Option<Hsla>,
+    current_label: impl Into<SharedString>,
+    active_highlight: bool,
+    menu_width_px: f32,
+    options: Vec<(Option<Hsla>, SharedString, T)>,
+    current: T,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Popover {
+    let prefix: SharedString = id_prefix.into();
+    let trigger = select_pill_with_dot(
+        SharedString::from(format!("{prefix}-btn")),
+        trigger_dot,
+        current_label,
+        active_highlight,
+        cx,
+    );
+    popover(SharedString::from(format!("{prefix}-pop")))
+        .anchor(Anchor::TopRight)
+        .trigger(trigger)
+        .content(move |_, _, pop_cx| {
+            let pop_p = palette(pop_cx);
+            let mut col = v_col().w(px(menu_width_px)).gap(px(2.0));
+            for (idx, (dot, label, val)) in options.iter().enumerate() {
+                let sel = *val == current;
+                let cb = on_select.clone();
+                let picked = val.clone();
+                let ph = pop_cx.entity().clone();
+                let mut left = h_row().gap(px(6.0)).flex_1().min_w_0();
+                if let Some(d) = *dot {
+                    left = left.child(div().size(px(7.0)).rounded(px(999.0)).flex_shrink_0().bg(d));
+                }
+                left = left.child(div().text_xs().truncate().child(label.clone()));
+                col = col.child(
+                    menu_option(
+                        SharedString::from(format!("{prefix}-opt-{idx}")),
+                        sel,
+                        pop_cx,
+                        move |_, window, cx| {
+                            cb(picked.clone(), window, cx);
+                            ph.update(cx, |s, cx| s.dismiss(window, cx));
+                        },
+                    )
+                    .justify_between()
+                    .child(left)
+                    .children(sel.then(|| {
+                        div()
+                            .text_color(to_hsla(pop_p.accent_ink))
+                            .flex_shrink_0()
+                            .child(icon_xs(UiIcon::Check))
+                    })),
+                );
+            }
+            col
+        })
 }
 
 /// Bordered toggle filter chip with leading icon and crisp active state.

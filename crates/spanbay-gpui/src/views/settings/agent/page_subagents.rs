@@ -6,8 +6,8 @@ use spanbay_desktop::core::app::RoleWarning;
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{
-    Tone, UiIcon, alert_banner, badge, btn_ghost, btn_secondary, h_row, icon_xs, palette,
-    settings_sub_well, to_hsla, v_col,
+    Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row, icon_xs, inline_tag, is_compact,
+    palette, settings_sub_well, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
@@ -87,7 +87,7 @@ pub(super) fn render_subagents(
                         .sub_kind_explore_d()
                         .to_owned(),
                 )),
-                badge(
+                inline_tag(
                     fast_label.unwrap_or_else(|| {
                         crate::ui::tr(cx)
                             .settings()
@@ -110,7 +110,7 @@ pub(super) fn render_subagents(
                         .sub_kind_general_d()
                         .to_owned(),
                 )),
-                badge(
+                inline_tag(
                     crate::ui::tr(cx)
                         .settings()
                         .page_subagents_chat_model_or_role(),
@@ -198,16 +198,17 @@ pub(super) fn render_subagents(
             cx,
         );
 
+        let pad_y = if is_compact(cx) { 9.0 } else { 12.5 };
         let mut role_row = v_col()
             .w_full()
-            .py(px(14.0))
+            .py(px(pad_y))
             .gap(px(10.0))
             .border_b_1()
             .border_color(to_hsla(p.line.composite_over(p.surface)))
             .child(
                 h_row()
                     .justify_between()
-                    .gap(px(14.0))
+                    .gap(px(20.0))
                     .child(
                         v_col()
                             .flex_1()
@@ -226,7 +227,7 @@ pub(super) fn render_subagents(
                                     .children(status.and_then(|s| {
                                         if s.model.is_none() {
                                             s.suggestion_label.as_ref().map(|lbl| {
-                                                badge(
+                                                inline_tag(
                                                     crate::ui::tr(cx)
                                                         .settings()
                                                         .page_subagents_suggested(lbl),
@@ -262,7 +263,7 @@ pub(super) fn render_subagents(
                         RoleWarning::NoPrice => s_tr.agent_roles_warn_no_price(),
                         RoleWarning::NoTools => s_tr.agent_roles_warn_no_tools(),
                     };
-                    warn_row = warn_row.child(badge(w_lbl, Tone::Warning, cx));
+                    warn_row = warn_row.child(inline_tag(w_lbl, Tone::Warning, cx));
                 }
                 role_row = role_row.child(warn_row);
             }
