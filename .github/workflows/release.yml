@@ -104,15 +104,16 @@ jobs:
           VERSION: ${{ needs.verify-version.outputs.version }}
           TARGET: ${{ matrix.target }}
           LABEL: ${{ matrix.label }}
+          XZ_OPT: "-T0 -6"
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/release-assets"
           mkdir -p "$out"
           bundle_dir="target/${TARGET}/release/bundle"
           if [ "${RUNNER_OS}" = "macOS" ]; then
-            tar -C "${bundle_dir}" -czf "${out}/SpanBay-${VERSION}-${LABEL}.app.tar.gz" SpanBay.app
+            tar -C "${bundle_dir}" -cJf "${out}/SpanBay-${VERSION}-${LABEL}.app.tar.xz" SpanBay.app
           else
-            tar -C "${bundle_dir}" -czf "${out}/SpanBay-${VERSION}-${LABEL}.tar.gz" spanbay-linux
+            tar -C "${bundle_dir}" -cJf "${out}/SpanBay-${VERSION}-${LABEL}.tar.xz" spanbay-linux
           fi
           (
             cd "$out"

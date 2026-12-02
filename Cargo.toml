@@ -147,5 +147,10 @@ opt-level = 2
 [profile.dev.package.gpui-component]
 opt-level = 2
 
+# Thin LTO + single codegen unit cut cross-crate/CGU monomorphization bloat in the 19-crate
+# workspace. Keep `opt-level = 3` (default) for GPUI frame-time/parser speed and
+# `panic = "unwind"` (default) so background Tokio task panics stay contained.
 [profile.release]
+lto = "thin"
+codegen-units = 1
 strip = "symbols"
