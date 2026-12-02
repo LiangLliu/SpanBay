@@ -94,7 +94,7 @@ workspace 三件套是 `cargo fmt --all -- --check`、`cargo clippy --workspace 
 
 CI/CD 为 100% 纯 Rust 双管线（统一 CI + 独立 Release），共用 `.github/actions/` 下的复合动作。Rust 测试在 CI 里用 cargo-nextest（`.config/nextest.toml`），本机用 `cargo test`：
 
-- `ci.yml`（统一 CI 管线）：PR 按路径分流，并行跑 `xtask` 静态守卫、`cargo-deny`、双平台 `clippy`、`nextest` 与无头 GPUI 集成测试。推到 `main`/`master` 时补齐双平台全量 `nextest` 与发布版 `scripts/smoke.sh` 冒烟；每日定时追加忽略测试、10 MiB 发布压测与 `cargo audit`/`cargo machete`，最终由 `ci-gate` 汇总。
+- `ci.yml`（统一 CI 管线）：PR 按路径分流，并行跑 `xtask` 静态守卫、`cargo-deny`、双平台 `clippy`、`nextest` 与无头 GPUI 集成测试。推到 `main`/`master` 时补齐双平台全量 `nextest` 与发布版 `scripts/smoke.sh` 冒烟；手动触发并勾选 `run_nightly` 时追加忽略测试、10 MiB 发布压测与 `cargo audit`/`cargo machete`，最终由 `ci-gate` 汇总。
 - `release.yml`（独立发布管线，`v*.*.*` 标签与手动预演）：核对版本号后并行编译 macOS（arm64、x64）与 Linux（x64），经 `cargo xtask bundle` 打包并通过 `scripts/smoke.sh` 冒烟，生成校验和并创建草稿 Release。
 
 ## 3. 测试、性能与压测
@@ -108,7 +108,7 @@ CI/CD 为 100% 纯 Rust 双管线（统一 CI + 独立 Release），共用 `.git
 
 ### 3.2 大正文格式化与 GPUI 原生部件压测
 
-10 MiB 响应原生格式化由 `spanbay-response` 的忽略测试单独计时，nightly 在发布构建下断言 1.5 s 预算：
+10 MiB 响应原生格式化由 `spanbay-response` 的忽略测试单独计时，`run_nightly` 手动运行时在发布构建下断言 1.5 s 预算：
 
 ```bash
 cargo test -p spanbay-response --release --locked -- --ignored ten_mib --nocapture

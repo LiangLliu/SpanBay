@@ -5,15 +5,13 @@ name: CI
 #   and dual-OS headless GPUI UI tests.
 # - Push to main/master: full dual-OS clippy, full dual-OS nextest, dual-OS headless GPUI UI tests,
 #   and dual-OS release binary smoke tests.
-# - Nightly schedule (or manual `run_nightly`): additionally runs ignored tests, release 10 MiB
+# - Manual `workflow_dispatch` with `run_nightly`: additionally runs ignored tests, release 10 MiB
 #   budgets/benchmarks, cargo-audit, and cargo-machete.
 # - Release packaging & GitHub Releases live separately in `.github/workflows/release.yml`.
 on:
   push:
     branches: [main, master]
   pull_request:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       run_nightly:
@@ -22,7 +20,7 @@ on:
         default: false
 
 concurrency:
-  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -100,7 +98,7 @@ jobs:
           else
             echo "smoke=false" >> "$GITHUB_OUTPUT"
           fi
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.run_nightly }}" = "true" ]; then
+          if [ "${{ inputs.run_nightly }}" = "true" ]; then
             echo "nightly=true" >> "$GITHUB_OUTPUT"
           else
             echo "nightly=false" >> "$GITHUB_OUTPUT"
