@@ -382,7 +382,6 @@ window.PD = window.PD || {};
         </div>
         ${sec("运行环境", [
           row("系统", "", `<span class="mono fs-xs">macOS · GPUI (Metal) + Rust 2024</span>`),
-          row("诊断信息", "版本、系统、网关状态与服务商数，用于反馈。不含密钥、服务商名称或主机名，也不会自动发送。", `<button class="btn btn-sm" data-toast="已复制诊断信息">复制</button>`),
         ].join(""), false)}`,
     },
   };

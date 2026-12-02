@@ -1,13 +1,10 @@
 //! Settings › About page (`SettingsSection::About`, D-244).
 //!
-//! Displays three focused areas with live core data loaded off the UI thread:
+//! Displays two focused areas with live core data loaded off the UI thread:
 //! 1. Build identity (version, build date, dev badge, licence, and optional repository links);
 //! 2. Runtime environment (core & schema versions, OS/arch/renderer, secret store probe,
-//!    and read-only gateway/provider/log summary);
-//! 3. Redacted diagnostic report (one-click copy with confirmed clipboard feedback plus an
-//!    inline selectable preview).
+//!    and read-only gateway/provider/log summary).
 
-mod diagnostics;
 mod environment;
 
 use std::time::Duration;
@@ -17,8 +14,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    AppInfoDto, ShellInfo, app_diagnostics_impl, app_info_impl, llm_provider_list_impl,
-    system_open_external_impl,
+    AppInfoDto, ShellInfo, app_info_impl, llm_provider_list_impl, system_open_external_impl,
 };
 use spanbay_desktop::core::llm::gateway::GatewayState;
 use spanbay_desktop::core::logging::recent_problems;
@@ -63,15 +59,8 @@ pub struct AboutSettingsView {
     pub(super) loading: bool,
     pub(super) snapshot: Option<AboutSnapshot>,
     pub(super) load_error: Option<String>,
-    pub(super) diag_open: bool,
-    pub(super) diag_loading: bool,
-    pub(super) diag_copying: bool,
-    pub(super) diag_text: Option<String>,
-    pub(super) diag_error: Option<String>,
-    pub(super) diag_copied: bool,
     version_copied: bool,
     link_error: Option<String>,
-    copy_reset_task: Option<Task<()>>,
     version_reset_task: Option<Task<()>>,
     _tasks: Vec<Task<()>>,
 }
@@ -82,15 +71,8 @@ impl AboutSettingsView {
             loading: true,
             snapshot: None,
             load_error: None,
-            diag_open: false,
-            diag_loading: false,
-            diag_copying: false,
-            diag_text: None,
-            diag_error: None,
-            diag_copied: false,
             version_copied: false,
             link_error: None,
-            copy_reset_task: None,
             version_reset_task: None,
             _tasks: Vec::new(),
         };
@@ -138,9 +120,6 @@ impl AboutSettingsView {
             },
         );
         self._tasks.push(task);
-        if self.diag_open {
-            self.load_diagnostics_preview(cx);
-        }
     }
 
     fn copy_version(&mut self, cx: &mut Context<Self>) {
@@ -165,79 +144,6 @@ impl AboutSettingsView {
                     }));
                     cx.notify();
                 }
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
-        if self.diag_copying {
-            return;
-        }
-        self.diag_copying = true;
-        self.diag_error = None;
-        cx.notify();
-
-        let shell = current_shell_info();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| {
-                let report = app_diagnostics_impl(state, &shell)?;
-                clipboard::set_text(&report)?;
-                Ok::<String, spanbay_desktop::core::error::AppError>(report)
-            },
-            |this, res, cx| {
-                this.diag_copying = false;
-                match res {
-                    Ok(report) => {
-                        this.diag_text = Some(report);
-                        this.diag_error = None;
-                        this.diag_copied = true;
-                        this.copy_reset_task = Some(cx.spawn(async move |weak, cx| {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(2600))
-                                .await;
-                            let _ = weak.update(cx, |v, cx| {
-                                v.diag_copied = false;
-                                cx.notify();
-                            });
-                        }));
-                    }
-                    Err(err) => {
-                        this.diag_copied = false;
-                        this.diag_error = Some(err.message().to_owned());
-                    }
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn toggle_diag_preview(&mut self, cx: &mut Context<Self>) {
-        self.diag_open = !self.diag_open;
-        if self.diag_open {
-            self.load_diagnostics_preview(cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    pub(super) fn load_diagnostics_preview(&mut self, cx: &mut Context<Self>) {
-        self.diag_loading = true;
-        self.diag_error = None;
-        cx.notify();
-        let shell = current_shell_info();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| app_diagnostics_impl(state, &shell),
-            |this, res, cx| {
-                this.diag_loading = false;
-                match res {
-                    Ok(report) => this.diag_text = Some(report),
-                    Err(err) => this.diag_error = Some(err.message().to_owned()),
-                }
-                cx.notify();
             },
         );
         self._tasks.push(task);
@@ -456,6 +362,5 @@ impl Render for AboutSettingsView {
             .pb(px(24.0))
             .child(self.render_identity_card(lang, cx))
             .child(environment::render_environment_section(self, lang, cx))
-            .child(diagnostics::render_diagnostics_section(self, lang, cx))
     }
 }
