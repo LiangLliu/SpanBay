@@ -1,5 +1,5 @@
 //! Structured tool-call spine rows and `ExploreGroup` trees for [`AssistantTurnView`]
-//! (`docs/design.md`, `.overhaul/chat-redesign-spec.md` §3.2, §4, §5.2).
+//! (`docs/design.md`).
 //!
 //! - Single status glyph on the left of every step row, chevron (`›` / `⌄`) at the right end.
 //! - Consecutive read-only calls render as one expandable `ExploreGroup` (`▸ 已探索 N个文件 · M次搜索`)

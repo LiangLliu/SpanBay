@@ -1,5 +1,5 @@
 //! Chat metrics formatting, cost/speed calculation, inline `<think>` extraction, and the
-//! hover-only per-turn metrics pill + 7-item breakdown popover (`.overhaul/chat-redesign-spec.md` §6.3).
+//! hover-only per-turn metrics pill + 7-item breakdown popover (`docs/design.md`).
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::agent::model::{AgentStopReason, ReasoningEffort};

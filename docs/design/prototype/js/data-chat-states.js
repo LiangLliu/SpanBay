@@ -1,6 +1,6 @@
-/* SpanBay Prototype — Agent Chat Redesign State Data & Templates (.overhaul/chat-redesign-spec.md).
+/* SpanBay Prototype — Agent Chat Redesign State Data & Templates.
    Bilingual UI chrome via `t()`, lowercase `token`, status words per docs/design.md §6,
-   and exact one-line tool labels per .overhaul/chat-redesign-research.md. */
+   and exact one-line tool labels. */
 window.PD = window.PD || {};
 
 (() => {
@@ -1216,7 +1216,7 @@ window.PD = window.PD || {};
         }).join("")}
         </tbody></table>
 
-        <div class="row-between" style="margin-top:12px"><b>2. 各工具单行精确文案规范（参照 Codex / Claude Code / ZCode）</b><span class="fs-2xs text-muted">详见 .overhaul/chat-redesign-spec.md §4.2</span></div>
+        <div class="row-between" style="margin-top:12px"><b>2. 各工具单行精确文案规范（参照 Codex / Claude Code / ZCode）</b><span class="fs-2xs text-muted">详见 docs/design.md</span></div>
         <table class="cs-legend"><thead><tr><th>类别</th><th>zh-CN 单行文案</th><th>en 单行文案</th><th>折叠与展开规则</th></tr></thead><tbody>
           <tr><td>整轮折叠头</td><td><code>▸ 已工作 11.4 秒 · 编辑 2 个文件，已探索 3 个文件，2 次搜索</code></td><td><code>▸ Worked for 11.4s · Edited 2 files, explored 3 files, 2 searches</code></td><td class="text-muted">历史已完成轮次（或紧凑模式）自动收拢</td></tr>
           <tr><td>只读探索组</td><td><code>▸ 已探索 3 个文件 · 2 次搜索</code></td><td><code>▸ Explored 3 files, 2 searches</code></td><td class="text-muted">连续 ≥2 次只读自动合并；展开用 <code>└</code> 树枝且按文件名去重；绝不默认内联代码预览</td></tr>
@@ -1225,7 +1225,7 @@ window.PD = window.PD || {};
           <tr><td>待办更新</td><td>仅在输入框上方：<code>▸ 任务 3/7 · 当前：运行 router 单测</code></td><td>Composer strip only: <code>▸ Tasks 3/7 · Now: Run router unit tests</code></td><td class="text-muted">流内完全隐藏 <code>todo_write</code>，彻底消除「已工作 0ms · 1步」噪音</td></tr>
         </tbody></table>
 
-        <div class="row-between" style="margin-top:12px"><b>3. 输入框触发补全（/ 与 @）与行内原子芯片状态索引</b><span class="fs-2xs text-muted">详见 .overhaul/composer-triggers-plan.md · docs/design.md §3.4</span></div>
+        <div class="row-between" style="margin-top:12px"><b>3. 输入框触发补全（/ 与 @）与行内原子芯片状态索引</b><span class="fs-2xs text-muted">详见 docs/design.md §3.4</span></div>
         <table class="cs-legend"><thead><tr><th>状态 ID</th><th>触发与场景</th><th>核心规则说明</th><th>快捷预览</th></tr></thead><tbody>
           <tr><td><code>slash</code></td><td><code>/</code> 空查询</td><td class="text-muted">固定分组顺序：「动作」（6 项即时执行并清空输入）→「技能」（插行内 <code>/skill</code> 芯片）；至多 8 行 + 滚动，覆盖停靠区</td><td><button class="btn btn-sm" data-cs-go="slash">打开</button></td></tr>
           <tr><td><code>slash-filter</code></td><td><code>/rev</code> 过滤 / 弱匹配</td><td class="text-muted">按最佳命中把最相关分组置顶并高亮字符；弱匹配（变体 <code>weak</code>）取消预高亮，<code>↵</code> 按原文发送</td><td><button class="btn btn-sm" data-cs-go="slash-filter">打开</button></td></tr>

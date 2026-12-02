@@ -707,7 +707,7 @@ fn unmask_mcp_transport(
             args.iter_mut().for_each(|arg| *arg = unmask(arg));
             env.values_mut().for_each(|value| *value = unmask(value));
         }
-        McpTransportConfig::Http { url, headers } => {
+        McpTransportConfig::Http { url, headers } | McpTransportConfig::Sse { url, headers } => {
             *url = unmask(url);
             headers
                 .values_mut()

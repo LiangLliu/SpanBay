@@ -1,4 +1,4 @@
-//! Tool approval card docked above the composer (`.overhaul/chat-redesign-spec.md` §7.1):
+//! Tool approval card docked above the composer (`docs/design.md`):
 //! - Full preview (command with bold operators + cwd; full scrollable unified diff with Review Panel link),
 //! - Compact single-line permission-layer metadata,
 //! - Allow Once (`↵ Enter`), Allow Scope (`允许范围 ▾`), and Deny with Feedback (`Tab` or click

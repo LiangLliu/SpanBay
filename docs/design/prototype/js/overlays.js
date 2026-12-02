@@ -311,6 +311,8 @@ window.SpanBayOverlays = (() => {
 
     if (t.dataset.popover) { e.stopPropagation(); openPopover(t.dataset.popover, t); return; }
     if (t.dataset.modal) {
+      if (t.dataset.modal === "add-mcp" && window.PD.McpUi) { window.PD.McpUi.openNew("form"); return; }
+      if (t.dataset.modal === "mcp-json" && window.PD.McpUi) { window.PD.McpUi.openNew("json"); return; }
       if (t.dataset.modal === "add-provider") {
         wizardState.sniffStep = 1;
         wizardState.sniffKeyVisible = false;

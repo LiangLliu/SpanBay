@@ -12,7 +12,11 @@ pub use approvals::RuleContext;
 pub use context::repair_orphan_tool_calls;
 pub use failure::{AgentFailure, AgentFailureKind, AgentFailureTarget};
 pub use ledger::{LedgerEntry, LedgerKind};
-pub use mcp::McpTransportConfig;
+pub use mcp::{
+    MCP_CALL_TIMEOUT_DEFAULT_S, MCP_CALL_TIMEOUT_MAX_S, MCP_CALL_TIMEOUT_MIN_S, McpJsonImport,
+    McpTransportConfig, ParsedMcpServer, export_mcp_servers_json, mask_secret_last4, mcp_name_key,
+    parse_mcp_servers_json, validate_mcp_call_timeout_s,
+};
 pub use permissions::{ApprovalCard, PermissionAction, PermissionRule, RiskLevel, RiskTag};
 pub use tools::{
     OutputStream, ToolApprovalPreview, ToolClass, ToolErrorCode, ToolSource, coded_error_text,

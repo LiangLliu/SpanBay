@@ -19,8 +19,7 @@ use spanbay_base::error::AppError;
 use spanbay_llm::llm::sse::{OVERFLOW_EVENT, SseParser};
 
 /// Longest server error body quoted in an error message.
-const MAX_ERROR_BODY: usize = 512;
-/// Largest non-SSE response body accepted (16 MiB).
+pub(super) const MAX_ERROR_BODY: usize = 512;
 pub(super) const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// How long the best-effort session `DELETE` may take.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -38,7 +37,11 @@ pub(crate) fn is_auth_rejection(error: &AppError) -> bool {
 }
 
 /// The error for a non-success `status`, naming the challenge when the answer had one.
-fn status_error(status: StatusCode, headers: &HeaderMap, body: Option<&str>) -> AppError {
+pub(super) fn status_error(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: Option<&str>,
+) -> AppError {
     let mark = if headers.contains_key(reqwest::header::WWW_AUTHENTICATE) {
         CHALLENGE_MARK
     } else {
@@ -48,6 +51,89 @@ fn status_error(status: StatusCode, headers: &HeaderMap, body: Option<&str>) -> 
         Some(body) => AppError::network(format!("MCP server returned HTTP {status}{mark}: {body}")),
         None => AppError::network(format!("MCP server returned HTTP {status}{mark}")),
     }
+}
+
+/// Reads up to [`MAX_ERROR_BODY`] bytes from a failed HTTP response body.
+pub(super) async fn read_error_body(response: &mut reqwest::Response) -> String {
+    let mut body = Vec::new();
+    while body.len() < MAX_ERROR_BODY
+        && let Ok(Some(chunk)) = response.chunk().await
+    {
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8_lossy(&body)
+        .chars()
+        .take(MAX_ERROR_BODY)
+        .collect()
+}
+
+/// Safe diagnostic representation of `url`: `<origin><redacted path>`, stripping userinfo and query.
+pub(super) fn safe_url_summary(url: &url::Url) -> String {
+    format!(
+        "{}{}",
+        url.origin().ascii_serialization(),
+        spanbay_base::secrets::redact_url_path(url.path())
+    )
+}
+
+/// Validates `url` (http/https with host) and `headers`, and builds a `reqwest::Client` with no
+/// redirects, effective outbound proxy/`no_proxy`, extra CA roots, and strict TLS verification.
+pub(super) fn build_http_client(
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    network: Option<&spanbay_model::settings::NetworkSettings>,
+) -> Result<(reqwest::Client, url::Url, HeaderMap), AppError> {
+    let url = url::Url::parse(url.trim())
+        .map_err(|error| AppError::validation(format!("Invalid MCP server URL: {error}")))?;
+    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+        return Err(AppError::validation(
+            "MCP server URL must start with http:// or https://",
+        ));
+    }
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        let name = HeaderName::from_bytes(name.trim().as_bytes())
+            .map_err(|_| AppError::validation(format!("Invalid MCP header name `{name}`")))?;
+        let value = HeaderValue::from_str(value)
+            .map_err(|_| AppError::validation(format!("Invalid value for MCP header `{name}`")))?;
+        map.insert(name, value);
+    }
+    // No redirects: the default policy re-sends custom credential headers and the JSON-RPC
+    // body (tool arguments) to whatever host a compromised server points at.
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none());
+    let host = url.host_str().unwrap_or_default();
+    if let Some(net) = network {
+        for root in spanbay_llm::llm::ca_bundle::load_ca_roots(net.ca_bundle_path.trim())? {
+            builder = builder.add_root_certificate(root);
+        }
+        match spanbay_base::proxy_url::route("", &net.proxy_url, &net.no_proxy, host) {
+            spanbay_base::proxy_url::ProxyRoute::Direct => {
+                builder = builder.no_proxy();
+            }
+            spanbay_base::proxy_url::ProxyRoute::System => {}
+            spanbay_base::proxy_url::ProxyRoute::Proxy(proxy) => {
+                let proxy = reqwest::Proxy::all(&proxy)
+                    .map_err(|_| AppError::validation("Invalid network proxy URL"))?;
+                builder = builder.proxy(proxy);
+            }
+        }
+    } else {
+        let local = match url.host() {
+            Some(url::Host::Domain(name)) => name == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+        if local {
+            builder = builder.no_proxy();
+        }
+    }
+    let client = builder
+        .build()
+        .map_err(|error| AppError::internal(format!("Failed to build HTTP client: {error}")))?;
+    Ok((client, url, map))
 }
 
 /// A streamable-HTTP MCP endpoint.
@@ -75,61 +161,11 @@ impl HttpTransport {
         network: Option<&spanbay_model::settings::NetworkSettings>,
         signals: Arc<Signals>,
     ) -> Result<Self, AppError> {
-        let url = url::Url::parse(url.trim())
-            .map_err(|error| AppError::validation(format!("Invalid MCP server URL: {error}")))?;
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(AppError::validation(
-                "MCP server URL must start with http:// or https://",
-            ));
-        }
-        let mut map = HeaderMap::new();
-        for (name, value) in headers {
-            let name = HeaderName::from_bytes(name.trim().as_bytes())
-                .map_err(|_| AppError::validation(format!("Invalid MCP header name `{name}`")))?;
-            let value = HeaderValue::from_str(value).map_err(|_| {
-                AppError::validation(format!("Invalid value for MCP header `{name}`"))
-            })?;
-            map.insert(name, value);
-        }
-        // No redirects: the default policy re-sends custom credential headers and the JSON-RPC
-        // body (tool arguments) to whatever host a compromised server points at.
-        let mut builder = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none());
-        let host = url.host_str().unwrap_or_default();
-        if let Some(net) = network {
-            for root in spanbay_llm::llm::ca_bundle::load_ca_roots(net.ca_bundle_path.trim())? {
-                builder = builder.add_root_certificate(root);
-            }
-            match spanbay_base::proxy_url::route("", &net.proxy_url, &net.no_proxy, host) {
-                spanbay_base::proxy_url::ProxyRoute::Direct => {
-                    builder = builder.no_proxy();
-                }
-                spanbay_base::proxy_url::ProxyRoute::System => {}
-                spanbay_base::proxy_url::ProxyRoute::Proxy(proxy) => {
-                    let proxy = reqwest::Proxy::all(&proxy)
-                        .map_err(|_| AppError::validation("Invalid network proxy URL"))?;
-                    builder = builder.proxy(proxy);
-                }
-            }
-        } else {
-            let local = match url.host() {
-                Some(url::Host::Domain(name)) => name == "localhost",
-                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-                None => false,
-            };
-            if local {
-                builder = builder.no_proxy();
-            }
-        }
-        let client = builder
-            .build()
-            .map_err(|error| AppError::internal(format!("Failed to build HTTP client: {error}")))?;
+        let (client, url, headers) = build_http_client(url, headers, network)?;
         Ok(Self {
             client,
             url,
-            headers: map,
+            headers,
             session_id: Mutex::new(None),
             protocol_version: Mutex::new(None),
             initialize_params: Mutex::new(None),
@@ -272,16 +308,7 @@ impl HttpTransport {
     ) -> Result<Value, AppError> {
         let status = response.status();
         if !status.is_success() {
-            let mut body = Vec::new();
-            while body.len() < MAX_ERROR_BODY
-                && let Ok(Some(chunk)) = response.chunk().await
-            {
-                body.extend_from_slice(&chunk);
-            }
-            let body: String = String::from_utf8_lossy(&body)
-                .chars()
-                .take(MAX_ERROR_BODY)
-                .collect();
+            let body = read_error_body(&mut response).await;
             return Err(status_error(status, response.headers(), Some(&body)));
         }
         let is_sse = response

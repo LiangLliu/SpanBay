@@ -1,22 +1,19 @@
 //! Shared layout primitives and model picker popover matching the SpanBay Settings prototype
 //! (`docs/design/prototype/js/data-settings.js` & `styles/modules.css`).
 
+use crate::ui::{
+    Anchor, InputState, Popover, ScrollableElement as _, Tone, UiIcon, alert_banner, btn_danger,
+    btn_ghost, btn_icon, btn_primary, btn_secondary, dismissible_banner, h_row, icon_xs,
+    menu_option, number_field, palette, popover, search_input, select_pill, setting_row,
+    setting_row_with_error, settings_section, settings_section_flush, settings_section_padded,
+    settings_sub_well, spinner_xs, to_hsla, v_col,
+};
 use gpui_kit::{
     App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, Window, div, px,
 };
-use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus};
 use spanbay_desktop::core::app::ProviderView;
 use spanbay_desktop::core::llm::store::ProviderModel;
-use spanbay_desktop::core::model::settings::Language;
-
-use crate::ui::{
-    Anchor, InputState, Popover, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner,
-    btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, dismissible_banner, h_row,
-    icon_xs, menu_option, number_field, palette, popover, search_input, select_pill, setting_row,
-    setting_row_with_error, settings_section, settings_section_flush, settings_section_padded,
-    settings_sub_well, spinner_xs, to_hsla, v_col,
-};
 
 use super::AgentSettingsView;
 
@@ -415,52 +412,6 @@ pub fn render_fallback_chain(
     }
 
     row
-}
-
-pub(super) fn format_mcp_status(
-    sv: &AgentMcpServerView,
-    lang: Language,
-    p: &spanbay_desktop::theme::ResolvedPalette,
-) -> (StatusShape, String, gpui_kit::Hsla) {
-    let s = crate::ui::Tr(lang).settings();
-    match &sv.status {
-        McpServerStatus::Running => {
-            let txt = match sv.tool_count {
-                Some(n) => s.agent_mcp_connected_tools(n),
-                None => s.tools_mcp_state_running().to_owned(),
-            };
-            (StatusShape::Ok, txt, to_hsla(p.ink_2))
-        }
-        McpServerStatus::Starting => (
-            StatusShape::Run,
-            s.tools_mcp_state_starting().to_owned(),
-            to_hsla(p.muted),
-        ),
-        McpServerStatus::NeedsAuth => (
-            StatusShape::Warn,
-            s.widgets_needs_auth_token().to_owned(),
-            to_hsla(p.warn),
-        ),
-        McpServerStatus::NeedsReview => (
-            StatusShape::Warn,
-            s.widgets_config_changed_review().to_owned(),
-            to_hsla(p.warn),
-        ),
-        McpServerStatus::Error { message } => (
-            StatusShape::Bad,
-            if message.is_empty() {
-                s.tools_mcp_state_error().to_owned()
-            } else {
-                message.clone()
-            },
-            to_hsla(p.bad),
-        ),
-        McpServerStatus::Disabled => (
-            StatusShape::Idle,
-            s.tools_mcp_state_disabled().to_owned(),
-            to_hsla(p.muted),
-        ),
-    }
 }
 
 /// Inline warning/danger row confirmation strip shared across MCP, Skills, and Rules tables.

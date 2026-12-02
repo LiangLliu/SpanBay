@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -427,6 +427,90 @@ fn spawn_error(command: &str, vars: &[(OsString, OsString)], error: &std::io::Er
         "Failed to start MCP server: `{command}` was not found in PATH `{searched}`. Set `env.PATH` \
          in the server settings or use an absolute path to the command."
     ))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Resolves `command` against `search_path` (or directly when `command` contains a path separator).
+pub(super) fn find_executable(
+    command: &str,
+    search_path: Option<&OsStr>,
+) -> Result<PathBuf, AppError> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Err(AppError::validation("an MCP stdio server needs a command"));
+    }
+    if command.contains(std::path::MAIN_SEPARATOR) || command.contains('/') {
+        let path = PathBuf::from(command);
+        if is_executable_file(&path) {
+            return Ok(path);
+        }
+        return Err(AppError::io(format!(
+            "Executable `{command}` was not found or is not executable"
+        )));
+    }
+    if let Some(paths) = search_path {
+        for dir in std::env::split_paths(paths) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            let candidate = dir.join(command);
+            if is_executable_file(&candidate) {
+                return Ok(candidate);
+            }
+        }
+    }
+    let searched = search_path
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Err(AppError::io(format!(
+        "Executable `{command}` was not found in PATH `{searched}`. Set `env.PATH` in the server \
+         settings or use an absolute path to the command."
+    )))
+}
+
+/// Checks whether a stdio MCP `command` resolves to an executable file using `env["PATH"]` (when
+/// set) or the user's login-shell `PATH` (in non-test builds; process `PATH` in tests).
+///
+/// Blocking I/O: call off async executor threads.
+///
+/// # Errors
+/// [`AppError::Validation`] if `command` is empty; [`AppError::Io`] if not found or not executable.
+pub fn check_stdio_executable(
+    command: &str,
+    env: &BTreeMap<String, String>,
+) -> Result<PathBuf, AppError> {
+    let explicit_path = env
+        .iter()
+        .find(|(k, v)| k.eq_ignore_ascii_case("PATH") && !v.trim().is_empty())
+        .map(|(_, v)| OsString::from(v));
+    let search_path = explicit_path.or_else(|| {
+        #[cfg(not(test))]
+        {
+            Some(spanbay_base::platform::login_path())
+        }
+        #[cfg(test)]
+        {
+            std::env::var_os("PATH")
+        }
+    });
+    find_executable(command, search_path.as_deref())
 }
 
 /// The environment a stdio server starts with: the [`BASE_ENV`] variables of `parent` with `PATH`

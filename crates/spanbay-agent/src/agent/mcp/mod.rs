@@ -1,8 +1,8 @@
-//! A hand-rolled MCP (Model Context Protocol, spec 2025-06-18) client.
+//! A hand-rolled MCP (Model Context Protocol, spec 2025-06-18 + legacy 2024-11-05 HTTP+SSE) client.
 //!
-//! Single responsibility: connect to one MCP server over stdio or streamable HTTP, list its
-//! tools, call tools, list and read its resources, and map the results to model content parts.
-//! A server's `notifications/tools/list_changed` marks its cached tool list stale and its
+//! Single responsibility: connect to one MCP server over stdio, streamable HTTP, or legacy
+//! HTTP+SSE, list its tools, call tools, list and read its resources, and map the results to model
+//! content parts.
 //! `notifications/progress` keeps a long tool call alive ([`signals`]). Which servers exist is
 //! decided by `app::agent_service`; [`McpManager`] caches the live [`McpConnection`]s, the
 //! `tools/list` answers and the connection status, [`McpToolAdapter`] exposes one server tool to
@@ -16,19 +16,25 @@ mod manager;
 mod resources;
 mod result;
 mod signals;
+mod sse;
 mod stdio;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub use spanbay_model::agent::mcp::McpTransportConfig;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use spanbay_base::secrets::SecretHint;
+pub use spanbay_model::agent::mcp::{
+    MCP_CALL_TIMEOUT_DEFAULT_S, MCP_CALL_TIMEOUT_MAX_S, MCP_CALL_TIMEOUT_MIN_S, McpJsonImport,
+    McpTransportConfig, ParsedMcpServer, export_mcp_servers_json, mask_secret_last4,
+    parse_mcp_servers_json, validate_mcp_call_timeout_s,
+};
 
 use crate::agent::untrusted::sanitize_untrusted;
 use http::HttpTransport;
@@ -37,11 +43,12 @@ use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;
 use spanbay_llm::llm::hub::HubPart;
+use sse::SseTransport;
 use stdio::StdioTransport;
 
 pub use credentials::config_fingerprint;
 pub(crate) use http::is_auth_rejection;
-pub use stdio::{BASE_ENV, LogSink};
+pub use stdio::{BASE_ENV, LogSink, check_stdio_executable};
 
 #[cfg(test)]
 pub use adapter::mcp_server_prefix;
@@ -50,18 +57,19 @@ pub use adapter::{McpToolAdapter, effective_hints, mcp_name_key, mcp_policy_key,
 pub use credentials::resolve_transport;
 pub use credentials::{
     delete_server_secrets, externalize_transport, mcp_transport_global_refs, prune_server_secrets,
-    resolve_transport_with_globals,
+    resolve_transport_with_globals, transport_secret_hints,
 };
 pub use manager::{Clock, McpManager};
 pub use resources::{McpResource, McpResourceTool};
 
 use super::model::AgentMcpServer;
 
-/// The protocol revision this client speaks.
+/// The protocol revision this client speaks by default (stdio and Streamable HTTP).
 const PROTOCOL_VERSION: &str = "2025-06-18";
+/// The protocol revision proposed for legacy HTTP+SSE servers.
+const LEGACY_SSE_PROTOCOL_VERSION: &str = "2024-11-05";
 /// Revisions a server may answer `initialize` with, newest first.
 const SUPPORTED_VERSIONS: [&str; 4] = ["2025-11-25", PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
-/// JSON-RPC "invalid params": an `initialize` answer naming the revisions the server speaks in
 /// `data.supported`.
 const INVALID_PARAMS: i64 = -32602;
 /// Pages followed by `tools/list`.
@@ -86,7 +94,7 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Time one MCP tool call may take without a word from the server (each
 /// `notifications/progress` of the call restarts it). `ai.agent.mcp_call_timeout_s` sets it per
 /// server.
-pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(MCP_CALL_TIMEOUT_DEFAULT_S as u64);
 /// Longest a tool call may run however often it reports progress.
 pub const MAX_CALL_DURATION: Duration = Duration::from_secs(30 * 60);
 
@@ -142,9 +150,10 @@ pub struct McpServerInfo {
 pub enum McpServerStatus {
     /// Connected.
     Running,
-    /// Not connected yet: a connect is under way or nobody has needed the server so far.
+    /// Enabled and reviewed, not connected yet and no connect is currently in flight.
+    Idle,
+    /// A connect / handshake is currently in flight.
     Starting,
-    /// A required token is missing (a `{{secret:…}}` placeholder without a stored value) or the
     /// server answered `401`/`403`.
     NeedsAuth,
     /// The last connect failed.
@@ -214,6 +223,10 @@ pub struct AgentMcpServerView {
     /// pick up the new value.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_restart: bool,
+    /// Masked display hints for stored `env` / `headers` secrets, keyed by entry name. Never
+    /// contains raw secret values.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secret_hints: BTreeMap<String, SecretHint>,
 }
 
 /// How far the user trusts a server (computed by the core, shown by the UI).
@@ -253,7 +266,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn secret_values(config: &McpTransportConfig) -> Vec<String> {
     let values = match config {
         McpTransportConfig::Stdio { env, .. } => env,
-        McpTransportConfig::Http { headers, .. } => headers,
+        McpTransportConfig::Http { headers, .. } | McpTransportConfig::Sse { headers, .. } => {
+            headers
+        }
     };
     let mut out = Vec::new();
     for value in values.values().filter(|value| !value.is_empty()) {
@@ -308,6 +323,7 @@ impl From<Failure> for AppError {
 enum Transport {
     Stdio(StdioTransport),
     Http(Box<HttpTransport>),
+    Sse(Box<SseTransport>),
 }
 
 impl Transport {
@@ -315,6 +331,7 @@ impl Transport {
         match self {
             Self::Stdio(transport) => transport.send_request(id, message).await,
             Self::Http(transport) => transport.send_request(id, message).await,
+            Self::Sse(transport) => transport.send_request(id, message).await,
         }
     }
 
@@ -322,6 +339,7 @@ impl Transport {
         match self {
             Self::Stdio(transport) => transport.send_notification(message).await,
             Self::Http(transport) => transport.send_notification(message).await,
+            Self::Sse(transport) => transport.send_notification(message).await,
         }
     }
 }
@@ -419,6 +437,11 @@ impl McpConnection {
             McpTransportConfig::Http { url, headers } => {
                 HttpTransport::new(url, headers, network, Arc::clone(&signals))
                     .map(|http| Transport::Http(Box::new(http)))
+            }
+            McpTransportConfig::Sse { url, headers } => {
+                SseTransport::connect(url, headers, network, timeout, Arc::clone(&signals), log)
+                    .await
+                    .map(|sse| Transport::Sse(Box::new(sse)))
             }
         }
         .map_err(|error| scrub(error, &needles))?;
@@ -518,21 +541,24 @@ impl McpConnection {
         Ok(result::parse_resource_contents(&result))
     }
 
-    /// Stdio: the child runs and its output is still read. Http: always true.
+    /// Stdio: child runs and stdout is open. Http: always true. Sse: GET stream is still open.
     #[must_use]
     pub fn is_alive(&self) -> bool {
         match &self.transport {
             Transport::Stdio(transport) => transport.is_alive(),
             Transport::Http(_) => true,
+            Transport::Sse(transport) => transport.is_alive(),
         }
     }
 
     /// Closes the connection right away even while other handles exist: kills a stdio child's
-    /// process group, ends an http session (best effort, in the background).
+    /// process group, ends an http session (best effort, in the background), or aborts an SSE
+    /// reader stream.
     pub fn shutdown(&self) {
         match &self.transport {
             Transport::Stdio(transport) => transport.shutdown(),
             Transport::Http(transport) => transport.shutdown(),
+            Transport::Sse(transport) => transport.shutdown(),
         }
     }
 
@@ -544,7 +570,11 @@ impl McpConnection {
                 "clientInfo": {"name": "spanbay", "version": env!("CARGO_PKG_VERSION")},
             })
         };
-        let mut params = initialize(PROTOCOL_VERSION);
+        let initial_version = match &self.transport {
+            Transport::Sse(_) => LEGACY_SSE_PROTOCOL_VERSION,
+            Transport::Stdio(_) | Transport::Http(_) => PROTOCOL_VERSION,
+        };
+        let mut params = initialize(initial_version);
         let result = match self
             .request("initialize", Some(params.clone()), timeout, None)
             .await

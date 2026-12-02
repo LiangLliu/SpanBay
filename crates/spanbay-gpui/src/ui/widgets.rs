@@ -18,14 +18,14 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Div, ElementId, Entity, Hsla, IntoElement,
-    ParentElement as _, SharedString, Styled as _, StyledImage as _, Window, div, px,
-    transparent_black,
+    AnyElement, AnyView, App, AppContext as _, BoxShadow, Div, ElementId, Entity, Focusable as _,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    StyledImage as _, Window, div, px, relative, transparent_black,
 };
 
-use super::icons::{UiIcon, icon_sized, icon_xs};
+use super::icons::{UiIcon, icon_px, icon_sized, icon_xs};
 use super::primitives::{Tone, h_row, ime_escape_guarded, v_col};
-use super::theme::{mono_font_family, mono_font_size, palette, to_hsla};
+use super::theme::{mcp_focus_ring_color, mono_font_family, mono_font_size, palette, to_hsla};
 
 /// Wraps the top-level shell view in `gpui-component`'s [`Root`] so native popovers, tooltips,
 /// sheets, dialogs, notifications, and cross-element text selection work window-wide.
@@ -266,6 +266,123 @@ pub fn search_input(state: &Entity<InputState>, cx: &App) -> Div {
         .bg(to_hsla(p.sunken))
         .border_color(to_hsla(p.line_strong.composite_over(p.sunken)));
     ime_escape_guarded(state, input)
+}
+
+/// Pill-shaped (full radius, 32px height) surface search field matching `.mcp-search` (`13px`
+/// search icon, `7px` gap, `0 12px` padding, `12px` text, `3px --focus-ring` halo on focus).
+#[must_use]
+pub fn pill_search_input(state: &Entity<InputState>, window: &Window, cx: &App) -> Div {
+    let p = palette(cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let border_col = if focused {
+        to_hsla(p.accent_mark)
+    } else {
+        to_hsla(p.line_control.composite_over(p.surface))
+    };
+    let mut input = Input::new(state)
+        .cleanable(true)
+        .prefix(
+            div()
+                .text_color(to_hsla(p.muted))
+                .flex()
+                .items_center()
+                .child(icon_px(UiIcon::Search, 13.0)),
+        )
+        .h(px(32.0))
+        .px(px(12.0))
+        .gap(px(7.0))
+        .text_size(px(12.0))
+        .line_height(relative(1.45))
+        .rounded(px(999.0))
+        .bg(to_hsla(p.surface))
+        .border_color(border_col);
+    if focused {
+        let ring = mcp_focus_ring_color(cx);
+        input = input.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), ring)
+                .blur_radius(px(0.0))
+                .spread_radius(px(3.0)),
+        ]);
+    }
+    ime_escape_guarded(state, input)
+}
+
+/// Crisp two-or-more-option segmented toggle matching `.seg` (24px pills, bordered active thumb).
+#[must_use]
+pub fn segmented_toggle(
+    id_prefix: &'static str,
+    labels: &[&str],
+    active: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Div {
+    let p = palette(cx);
+    let track_bg = to_hsla(p.hover.composite_over(p.pane));
+    let active_bg = to_hsla(p.surface);
+    let active_border = to_hsla(p.line_control.composite_over(p.surface));
+    let active_fg = to_hsla(p.ink);
+    let idle_fg = to_hsla(p.ink_2);
+
+    let mut row = h_row()
+        .p(px(2.0))
+        .gap(px(2.0))
+        .rounded(px(8.0))
+        .bg(track_bg);
+    for (idx, &label) in labels.iter().enumerate() {
+        let is_active = idx == active;
+        let cb = on_select.clone();
+        let btn = if is_active {
+            Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
+                .outline()
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(active_bg)
+                        .foreground(active_fg)
+                        .hover(active_bg)
+                        .active(active_bg),
+                )
+                .h(px(24.0))
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .bg(active_bg)
+                .border_1()
+                .border_color(active_border)
+                .shadow_xs()
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(active_fg)
+                        .child(label.to_owned()),
+                )
+        } else {
+            let grp = SharedString::from(format!("{id_prefix}-grp-{idx}"));
+            let grp_ref = grp.clone();
+            Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
+                .ghost()
+                .group(grp)
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(transparent_black())
+                        .foreground(idle_fg)
+                        .hover(transparent_black())
+                        .active(transparent_black()),
+                )
+                .h(px(24.0))
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(idle_fg)
+                        .group_hover(grp_ref, move |s| s.text_color(active_fg))
+                        .child(label.to_owned()),
+                )
+        };
+        row = row.child(btn.on_click(move |_, window, cx| cb(idx, window, cx)));
+    }
+    row
 }
 
 /// Bordered dropdown trigger pill (`label ▾`) with trailing chevron and active highlight,

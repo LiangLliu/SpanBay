@@ -25,25 +25,11 @@ const MAX_TOOL_NAME: usize = 64;
 /// Characters of a too long name kept before its `_<8 hex>` hash suffix.
 const HASHED_NAME_KEEP: usize = MAX_TOOL_NAME - 9;
 
+pub use spanbay_model::agent::mcp::mcp_name_key;
+
 fn clean_name_part(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    mcp_name_key(text)
 }
-
-/// What a server name becomes inside a tool function name. Two names with the same key (`my.srv`,
-/// `my_srv`) would share one tool-name prefix, so a saved server must have a key of its own.
-#[must_use]
-pub fn mcp_name_key(server_name: &str) -> String {
-    clean_name_part(server_name)
-}
-
 /// 32-bit FNV-1a; stable across runs and platforms, unlike `DefaultHasher`.
 fn fnv1a(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811c_9dc5, |hash, &byte| {

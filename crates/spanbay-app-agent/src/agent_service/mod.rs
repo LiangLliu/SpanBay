@@ -63,9 +63,10 @@ pub use changes::{
     agent_changes_list_impl,
 };
 pub use config::{
-    agent_mcp_last_seq, agent_mcp_server_delete_impl, agent_mcp_server_list_impl,
-    agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_from_sync_impl,
-    agent_mcp_server_save_impl, agent_mcp_server_test_impl, agent_mcp_tool_review_impl,
+    agent_mcp_check_executable_impl, agent_mcp_last_seq, agent_mcp_server_delete_impl,
+    agent_mcp_server_list_impl, agent_mcp_server_log_impl, agent_mcp_server_restart_impl,
+    agent_mcp_server_save_from_sync_impl, agent_mcp_server_save_impl, agent_mcp_server_test_impl,
+    agent_mcp_subscribe_impl, agent_mcp_tool_review_impl, agent_mcp_unsubscribe_impl,
     agent_skill_import_impl, agent_skill_list_impl, agent_skill_remove_impl,
     agent_skill_set_enabled_impl, agent_tool_list_impl,
 };

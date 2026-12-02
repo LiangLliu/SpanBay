@@ -2,7 +2,7 @@
 //!
 //! Renders plaintext reasoning (`HubPart::Reasoning.text` and inline `<think>` blocks) as a single
 //! borderless spine row (`● 思考了 Ns ›` / `◜ 思考中… ›`) with a trailing chevron and left-bordered
-//! expandable Markdown body (`docs/design.md`, `.overhaul/chat-redesign-spec.md` §3.2 & §4).
+//! expandable Markdown body (`docs/design.md`).
 
 use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString,

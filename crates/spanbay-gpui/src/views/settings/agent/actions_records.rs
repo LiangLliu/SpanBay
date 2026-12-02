@@ -1,21 +1,16 @@
 //! Record-level actions for `AgentSettingsView`: trusted folders, tool policies,
-//! permission rules, safety rules, shell env passthrough, MCP servers, and skills.
+//! permission rules, safety rules, shell env passthrough, and skills.
 
-use gpui_kit::{
-    AppContext as _, Context, ParentElement as _, PathPromptOptions, SharedString, Window, px,
-};
-use spanbay_desktop::core::agent::model::AgentMcpServer;
+use gpui_kit::{Context, PathPromptOptions, SharedString, Window};
 use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::{
-    agent_folder_trust_revoke_impl, agent_folder_trust_set_impl, agent_mcp_server_delete_impl,
-    agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_impl,
-    agent_mcp_tool_review_impl, agent_permission_rule_delete_impl, agent_tool_policy_set_impl,
+    agent_folder_trust_revoke_impl, agent_folder_trust_set_impl, agent_permission_rule_delete_impl,
+    agent_tool_policy_set_impl,
 };
 
-use crate::ui::{Tone, WindowExt as _};
+use crate::ui::Tone;
 
-use super::mcp_sheet::McpSheet;
-use super::{AgentSettingsView, McpRowConfirm};
+use super::AgentSettingsView;
 impl AgentSettingsView {
     // ── Trusted Folders (Memory) ─────────────────────────────────────────────
 
@@ -281,182 +276,6 @@ impl AgentSettingsView {
             },
             |_, _, _| {},
             cx,
-        );
-    }
-
-    // ── MCP Servers ──────────────────────────────────────────────────────────
-
-    pub(super) fn open_mcp_add_sheet(window: &mut Window, cx: &mut Context<Self>) {
-        let parent = cx.entity().clone();
-        let sheet_ent = cx.new(|cx| McpSheet::for_new(parent, window, cx));
-        Self::present_mcp_sheet(sheet_ent, window, cx);
-    }
-
-    pub(super) fn open_mcp_edit_sheet(
-        &mut self,
-        server: AgentMcpServer,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let parent = cx.entity().clone();
-        let timeout_s = self
-            .settings
-            .ai
-            .agent
-            .mcp_call_timeout_s
-            .get(&server.id)
-            .copied();
-        let sheet_ent = cx.new(|cx| McpSheet::for_edit(parent, server, timeout_s, window, cx));
-        Self::present_mcp_sheet(sheet_ent, window, cx);
-    }
-
-    pub(super) fn open_mcp_json_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let parent = cx.entity().clone();
-        let existing: Vec<AgentMcpServer> = self
-            .config
-            .as_ref()
-            .map(|c| c.mcp_servers.iter().map(|v| v.server.clone()).collect())
-            .unwrap_or_default();
-        let sheet_ent = cx.new(|cx| McpSheet::for_json(parent, existing, window, cx));
-        Self::present_mcp_sheet(sheet_ent, window, cx);
-    }
-
-    fn present_mcp_sheet(
-        drawer: gpui_kit::Entity<McpSheet>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.open_sheet(cx, move |sheet, w, cx| {
-            let title = drawer.read(cx).sheet_title(cx);
-            let sheet_w =
-                crate::ui::responsive_sheet_width(560.0, f32::from(w.viewport_size().width));
-            sheet
-                .size(px(sheet_w))
-                .resizable(true)
-                .title(title)
-                .child(drawer.clone())
-        });
-    }
-
-    pub(super) fn toggle_mcp_enabled(
-        &mut self,
-        mut server: AgentMcpServer,
-        enabled: bool,
-        confirmed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        server.enabled = enabled;
-        let sid = server.id.clone();
-        self.run_blocking(
-            cx,
-            move |state| agent_mcp_server_save_impl(state, server, confirmed),
-            move |this, res, cx| match res {
-                Ok(_) => {
-                    this.mcp_row_confirm = None;
-                    this.reload_all(cx);
-                }
-                Err(spanbay_desktop::core::error::AppError::ConfirmationRequired { .. }) => {
-                    this.mcp_row_confirm = Some(McpRowConfirm::Start(sid));
-                    cx.notify();
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub(super) fn review_mcp_server(&mut self, server_id: String, cx: &mut Context<Self>) {
-        self.run_blocking(
-            cx,
-            move |state| agent_mcp_tool_review_impl(state, &server_id, &[]),
-            move |this, res, cx| match res {
-                Ok(v) => {
-                    this.mcp_row_confirm = None;
-                    this.flash = Some((
-                        Tone::Success,
-                        crate::ui::tr(cx)
-                            .settings()
-                            .actions_records_updated_trust_for(v.server.name),
-                    ));
-                    this.reload_all(cx);
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub(super) fn restart_mcp_server(&mut self, server_id: String, cx: &mut Context<Self>) {
-        self.mcp_restarting_id = Some(server_id.clone());
-        cx.notify();
-        self.run_async(
-            cx,
-            move |state| async move { agent_mcp_server_restart_impl(&state, &server_id).await },
-            |this, res, cx| {
-                this.mcp_restarting_id = None;
-                if let Err(err) = res {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                }
-                this.reload_all(cx);
-            },
-        );
-    }
-
-    pub(super) fn delete_mcp_server(&mut self, server_id: String, cx: &mut Context<Self>) {
-        self.run_blocking(
-            cx,
-            move |state| agent_mcp_server_delete_impl(state, &server_id),
-            move |this, res, cx| {
-                this.mcp_row_confirm = None;
-                match res {
-                    Ok(_) => {
-                        this.flash = Some((
-                            Tone::Warning,
-                            crate::ui::tr(cx)
-                                .settings()
-                                .actions_records_mcp_server_deleted()
-                                .to_owned(),
-                        ));
-                        this.reload_all(cx);
-                    }
-                    Err(err) => {
-                        this.flash = Some((Tone::Danger, err.message().to_owned()));
-                        cx.notify();
-                    }
-                }
-            },
-        );
-    }
-
-    pub(super) fn toggle_mcp_log(&mut self, server_id: String, cx: &mut Context<Self>) {
-        if self.mcp_log_open_id.as_deref() == Some(server_id.as_str()) {
-            self.mcp_log_open_id = None;
-            cx.notify();
-            return;
-        }
-        self.mcp_log_open_id = Some(server_id.clone());
-        self.refresh_mcp_log(server_id, cx);
-    }
-
-    pub(super) fn refresh_mcp_log(&mut self, server_id: String, cx: &mut Context<Self>) {
-        let sid = server_id.clone();
-        self.run_blocking(
-            cx,
-            move |state| agent_mcp_server_log_impl(state, &server_id),
-            move |this, res, cx| match res {
-                Ok(lines) => {
-                    this.mcp_logs.insert(sid, lines);
-                    cx.notify();
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
         );
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Each sub-agent row explicitly surfaces its sub-model and role (`deepseek-v4-flash · 只读探索`),
 //! current tool or elapsed/cost, and `[打开子对话]` / `[停止]`. Expanding a row shows its tool
-//! steps (`└` tree style) without repeating empty todo lists (`.overhaul/chat-redesign-spec.md` §4 & §12).
+//! steps (`└` tree style) without repeating empty todo lists (`docs/design.md`).
 
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,

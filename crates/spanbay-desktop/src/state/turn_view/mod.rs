@@ -1,4 +1,4 @@
-//! Turn-level view-model aggregation for AI Chat (`docs/design.md`, `.overhaul/chat-redesign-spec.md` §3–§6, §10, §13.1).
+//! Turn-level view-model aggregation for AI Chat (`docs/design.md`).
 //!
 //! Split into focused submodules:
 //! - `grouping`: Turn boundary slicing and `AssistantTurnView` construction,

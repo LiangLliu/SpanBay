@@ -1,4 +1,4 @@
-/* SpanBay Prototype — Agent Chat Redesign Controller & Interactions (.overhaul/chat-redesign-spec.md).
+/* SpanBay Prototype — Agent Chat Redesign Controller & Interactions.
    Drives all 16 review states, right review panel (diff, per-hunk revert, line comments),
    editable queue bar, transcript view mode (Compact/Normal/Verbose), and keyboard shortcuts. */
 (() => {

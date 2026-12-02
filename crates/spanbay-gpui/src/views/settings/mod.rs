@@ -101,8 +101,17 @@ impl SettingsView {
     /// Refreshes the mounted Agent / MCP settings view after a global context or profile change.
     pub fn refresh_agent_mcp(&mut self, cx: &mut Context<Self>) {
         if let Some(av) = &self.agent_view {
-            av.update(cx, |a, cx| a.reload_all(cx));
+            av.update(cx, |a, cx| {
+                a.reload_all(cx);
+                a.mcp_view.update(cx, |m, cx| m.reload(cx));
+            });
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn agent_view_entity(&self) -> Option<Entity<agent::AgentSettingsView>> {
+        self.agent_view.clone()
     }
 
     pub fn new(
@@ -315,6 +324,11 @@ impl SettingsView {
             cx.notify();
             return true;
         }
+        if let Some(agent) = self.agent_view.clone()
+            && agent.update(cx, |v, cx| v.dismiss_mcp_modal_if_open(cx))
+        {
+            return true;
+        }
         false
     }
 
@@ -408,6 +422,19 @@ impl Render for SettingsView {
         let page_lbl = self.active.label(lang);
         let show_group_crumb = group_lbl != page_lbl;
         let page_sub = dispatch::page_subtitle(self.active, lang);
+        let page_body = dispatch::render_page_body(self, window, cx);
+        let mcp_sub_crumb = if self.active == SettingsSection::Mcp {
+            self.agent_view
+                .as_ref()
+                .and_then(|ag| ag.read(cx).mcp_sub_breadcrumb(cx))
+        } else {
+            None
+        };
+
+        let page_crumb_text = match mcp_sub_crumb {
+            Some(sub) => format!("{page_lbl} › {sub}"),
+            None => page_lbl.to_owned(),
+        };
 
         let breadcrumb_row = h_row()
             .gap(px(6.0))
@@ -424,10 +451,8 @@ impl Render for SettingsView {
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(to_hsla(p.ink))
-                    .child(page_lbl),
+                    .child(page_crumb_text),
             );
-
-        let page_body = dispatch::render_page_body(self, window, cx);
         let (agent_err, agent_unsaved) = if self.active.group() == SettingsGroup::Agent
             && let Some(ag) = &self.agent_view
         {
@@ -502,26 +527,27 @@ impl Render for SettingsView {
                 }))
         });
 
-        let page_hero = (self.active != SettingsSection::About).then(|| {
-            v_col()
-                .w_full()
-                .gap(px(3.0))
-                .px(px(2.0))
-                .pb(px(16.0))
-                .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_weight(gpui_kit::FontWeight::BOLD)
-                        .text_color(to_hsla(p.ink))
-                        .child(page_lbl),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(to_hsla(p.muted))
-                        .child(page_sub),
-                )
-        });
+        let page_hero = (!matches!(self.active, SettingsSection::About | SettingsSection::Mcp))
+            .then(|| {
+                v_col()
+                    .w_full()
+                    .gap(px(3.0))
+                    .px(px(2.0))
+                    .pb(px(16.0))
+                    .child(
+                        div()
+                            .text_size(px(18.0))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(to_hsla(p.ink))
+                            .child(page_lbl),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(to_hsla(p.muted))
+                            .child(page_sub),
+                    )
+            });
 
         let right = v_col()
             .flex_1()

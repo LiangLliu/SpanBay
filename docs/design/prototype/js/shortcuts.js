@@ -20,7 +20,7 @@ window.PD = window.PD || {};
     { id: "chat_context", zh: "对话上下文与关卡交互", en: "Chat Context & Gates", ctx: "ChatContext", readonlyGroup: true },
   ];
 
-  // Canonical single source of truth — matches .overhaul/shortcuts-redesign-spec.md §3.3
+  // Canonical single source of truth
   const SPECS = [
     // ── Global & Window ──
     { id: "app.palette", group: "global", scope: "global", mac: "secondary-k", linux: "secondary-k", rebindable: true, zh: "搜索与快速跳转", en: "Quick Jump & Palette", zhDesc: "搜索请求、对话、流程、服务商、设置页与命令（键入 > 仅搜命令）。", enDesc: "Search requests, chats, flows, providers, settings, and commands (type > for commands)." },

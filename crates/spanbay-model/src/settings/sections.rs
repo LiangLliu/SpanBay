@@ -1109,8 +1109,8 @@ impl AiAgentSettings {
             within(
                 &format!("ai.agent.mcp_call_timeout_s.{server}"),
                 *seconds,
-                5,
-                3_600,
+                crate::agent::mcp::MCP_CALL_TIMEOUT_MIN_S,
+                crate::agent::mcp::MCP_CALL_TIMEOUT_MAX_S,
             )?;
         }
         within("ai.agent.max_image_mb", self.max_image_mb, 1, 20)?;

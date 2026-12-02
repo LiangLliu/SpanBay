@@ -37,6 +37,20 @@ pub fn to_hsla(color: RgbaColor) -> Hsla {
     hsla(h, s, l, a)
 }
 
+/// Returns the prototype `--focus-ring` color (`accent_mark` at `0.35` alpha in light mode,
+/// `0.42` alpha in dark mode) for MCP-scoped 3px focus halos.
+#[must_use]
+pub fn mcp_focus_ring_color(cx: &App) -> Hsla {
+    let p = palette(cx);
+    let alpha = if p.is_dark { 0.42 } else { 0.35 };
+    to_hsla(RgbaColor::rgba(
+        p.accent_mark.r,
+        p.accent_mark.g,
+        p.accent_mark.b,
+        alpha,
+    ))
+}
+
 /// Softens a base semantic hue toward the active surface (light) or ink (dark) for `*_light`
 /// `ThemeColor` slots without introducing extra JSON keys.
 #[must_use]
@@ -334,7 +348,7 @@ pub fn apply_theme(
         c.link_active = to_hsla(resolved.accent_hover);
 
         c.switch = to_hsla(resolved.line_control.composite_over(resolved.surface));
-        c.switch_thumb = to_hsla(resolved.on_accent);
+        c.switch_thumb = to_hsla(resolved.surface);
         c.slider_bar = to_hsla(ui_mark);
         c.slider_thumb = to_hsla(resolved.surface);
         c.progress_bar = to_hsla(ui_mark);

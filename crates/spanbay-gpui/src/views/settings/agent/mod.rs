@@ -6,10 +6,8 @@ mod actions;
 mod actions_records;
 mod actions_search;
 mod actions_skills;
-mod mcp_sheet;
-mod mcp_sheet_render;
+pub mod mcp;
 mod page_defaults;
-mod page_mcp;
 mod page_memory;
 mod page_permissions;
 mod page_permissions_rules;
@@ -38,7 +36,7 @@ use spanbay_desktop::state::SettingsSection;
 use crate::bridge::runtime;
 use crate::ui::{InputEvent, InputState, TextareaState, Tone, alert_banner, btn_secondary, v_col};
 
-pub use mcp_sheet::McpSheet;
+pub use mcp::McpSettingsView;
 use widgets::{ModelChoice, flash_banner};
 /// Enriched trusted-folder row combining DB trust record with live disk inspection.
 #[derive(Debug, Clone)]
@@ -47,18 +45,12 @@ pub struct TrustedFolderRow {
     pub info: Option<WorkspaceInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum McpRowConfirm {
-    Start(String),
-    Review(String),
-    Delete(String),
-}
-
 /// Shared stateful view covering all 8 pages of `SettingsGroup::Agent`.
 pub struct AgentSettingsView {
     pub active: SettingsSection,
     pub settings: Settings,
     pub config: Option<AiConfigDto>,
+    pub mcp_view: Entity<McpSettingsView>,
     pub model_choices: Vec<ModelChoice>,
     pub roles: Vec<AgentRoleStatus>,
     pub tools: Vec<AgentToolEntry>,
@@ -79,12 +71,8 @@ pub struct AgentSettingsView {
     pub(super) block_error: Option<String>,
     pub search_testing: bool,
     pub search_test_result: Option<SearchTestResultDto>,
-    pub(super) mcp_row_confirm: Option<McpRowConfirm>,
     pub(super) skill_confirm_delete_name: Option<String>,
     pub(super) perm_rule_confirm_delete_id: Option<String>,
-    pub mcp_restarting_id: Option<String>,
-    pub mcp_log_open_id: Option<String>,
-    pub mcp_logs: BTreeMap<String, Vec<String>>,
 
     // Stateful inputs synced with core settings
     pub model_search_input: Entity<InputState>,
@@ -271,10 +259,14 @@ impl AgentSettingsView {
             },
         ));
 
+        let parent_ent = cx.entity().clone();
+        let mcp_view = cx.new(|cx| McpSettingsView::new(parent_ent, window, cx));
+
         let mut view = Self {
             active: initial,
             settings,
             config: None,
+            mcp_view,
             model_choices: Vec::new(),
             roles: Vec::new(),
             tools: Vec::new(),
@@ -293,12 +285,8 @@ impl AgentSettingsView {
             block_error: None,
             search_testing: false,
             search_test_result: None,
-            mcp_row_confirm: None,
             skill_confirm_delete_name: None,
             perm_rule_confirm_delete_id: None,
-            mcp_restarting_id: None,
-            mcp_log_open_id: None,
-            mcp_logs: BTreeMap::new(),
             model_search_input,
             compact_pct_input,
             keep_turns_input,
@@ -351,6 +339,7 @@ impl AgentSettingsView {
     pub fn has_error(&self, cx: &gpui_kit::App) -> bool {
         !self.field_errors.is_empty()
             || matches!(self.flash, Some((Tone::Danger, _)))
+            || (self.active == SettingsSection::Mcp && self.mcp_view.read(cx).has_active_error())
             || (self.active == SettingsSection::Personalization
                 && self
                     .instructions_input
@@ -379,7 +368,8 @@ impl AgentSettingsView {
         if changed {
             let reverted = self.has_uncommitted_drafts(cx);
             self.field_errors.clear();
-            self.mcp_row_confirm = None;
+            self.mcp_view
+                .update(cx, |m, cx| m.reset_on_section_leave(cx));
             self.skill_confirm_delete_name = None;
             self.perm_rule_confirm_delete_id = None;
             self.rules_page = 0;
@@ -397,7 +387,22 @@ impl AgentSettingsView {
                 self.flash = None;
             }
         }
+        if section == SettingsSection::Mcp {
+            self.mcp_view.update(cx, |m, cx| m.reload(cx));
+        }
         self.reload_all(cx);
+    }
+
+    /// Dismisses an active MCP confirmation modal on Escape.
+    pub fn dismiss_mcp_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
+        self.mcp_view
+            .update(cx, |m, cx| m.dismiss_modal_if_open(cx))
+    }
+
+    /// Returns the trailing breadcrumb segment for in-place MCP sub-pages (`New` / `Detail`).
+    #[must_use]
+    pub fn mcp_sub_breadcrumb(&self, cx: &gpui_kit::App) -> Option<String> {
+        self.mcp_view.read(cx).sub_breadcrumb(cx)
     }
 
     /// Counts enabled MCP servers requiring attention (auth, review, drifted tools, or error).
@@ -495,7 +500,7 @@ impl Render for AgentSettingsView {
             SettingsSection::Permissions => {
                 page_permissions::render_permissions(self, lang, cx).into_any_element()
             }
-            SettingsSection::Mcp => page_mcp::render_mcp(self, lang, cx).into_any_element(),
+            SettingsSection::Mcp => self.mcp_view.clone().into_any_element(),
             SettingsSection::Skills => {
                 page_skills::render_skills(self, lang, cx).into_any_element()
             }

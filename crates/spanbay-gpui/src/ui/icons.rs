@@ -74,6 +74,7 @@ pub enum UiIcon {
     CircleAlert,
     Diamond,
     Triangle,
+    Plug,
 }
 
 impl UiIcon {
@@ -145,6 +146,7 @@ impl UiIcon {
             Self::CircleAlert => IconName::CircleAlert,
             Self::Diamond => IconName::Diamond,
             Self::Triangle => IconName::Triangle,
+            Self::Plug => IconName::Plug,
         }
     }
 }
@@ -165,6 +167,12 @@ pub fn icon_xs(glyph: UiIcon) -> Icon {
 #[must_use]
 pub(super) fn icon_sized(glyph: UiIcon, size: Size) -> Icon {
     Icon::from(glyph.to_asset()).with_size(size)
+}
+
+/// Renders a semantic icon at an explicit pixel size.
+#[must_use]
+pub fn icon_px(glyph: UiIcon, size_px: f32) -> Icon {
+    Icon::from(glyph.to_asset()).with_size(Size::Size(px(size_px)))
 }
 
 /// Renders the official full-color SpanBay application icon (`assets/icons/128x128@2x.png`).

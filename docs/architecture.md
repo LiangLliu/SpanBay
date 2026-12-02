@@ -431,7 +431,9 @@ MCP 客户端是自研的（`agent::mcp`），实现 `tools/list` 与 `tools/cal
 
 声明了 `resources` 能力的服务器多一个只读工具 `mcp__<服务器>__resources`，不带 `uri` 时列出资源，带上就读取，结果按外部数据处理，未受信任的服务器每次询问。
 
-客户端不实现四项协议能力。prompts 按协议由用户选用，SpanBay 没有选用界面。roots 不声明，服务器的 `roots/list` 得到“方法不存在”。HTTP 传输只读 POST 响应流里的通知，不开 GET 推送流。OAuth 不做，需要令牌的 HTTP 服务器用请求头里的凭据。
+传输支持 `stdio`、Streamable HTTP 与传统 HTTP+SSE（2024-11-05，[决策 §142](decisions.md#142-mcp-客户端支持旧版-httpsse-传输并强制端点同源)）。SSE 建流收到 `endpoint` 事件后按配置 URL 相对解析，仅放行同源地址并拒绝重定向与凭据篡改，复用 HTTP 的代理、CA 与严格 TLS 校验；切换任一传输均重置信任并清 pins。
+
+客户端不实现 prompts、roots 与 OAuth。prompts 缺少选用界面，roots 收到 `roots/list` 时返回“方法不存在”，需要令牌的 HTTP 或 SSE 服务器使用请求头凭据。
 
 ### 11.3 文件副作用恢复
 

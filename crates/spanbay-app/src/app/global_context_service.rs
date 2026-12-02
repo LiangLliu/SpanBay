@@ -361,6 +361,7 @@ fn stale_mcp_servers_for_change(
                 && matches!(
                     server.transport,
                     crate::agent::mcp::McpTransportConfig::Http { .. }
+                        | crate::agent::mcp::McpTransportConfig::Sse { .. }
                 );
             key_hit || net_hit
         })

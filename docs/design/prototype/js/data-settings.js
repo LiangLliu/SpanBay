@@ -214,33 +214,8 @@ window.PD = window.PD || {};
     },
     "ai/mcp": {
       group: "智能体", title: "MCP 服务器", changed: 0,
-      html: () => [
-        sec("外部工具服务器", `
-          <table class="kv-table">
-            <thead><tr><th>服务器</th><th>传输</th><th>状态</th><th style="width:220px;text-align:right">启用 / 操作</th></tr></thead>
-            <tbody>
-              <tr>
-                <td><div class="row-center" style="gap:6px"><b>github</b><span class="tag tag-ok">受信任</span><span class="tag tag-warn" title="运行期间其引用的全局变量或全局网络配置已更新，重启该 MCP 服务器后生效。">需重启生效</span></div><div class="fs-2xs text-faint mono">https://api.githubcopilot.com/mcp/</div></td>
-                <td class="mono">HTTP</td>
-                <td><span class="tag tag-ok">● 已连接 · 14个工具</span></td>
-                <td><div class="row-center" style="justify-content:flex-end;gap:4px"><button class="btn btn-sm btn-ghost" data-toast="已重启 github MCP 服务器">↻</button><button class="btn btn-sm btn-ghost" data-modal="add-mcp">✎</button><button class="btn btn-sm btn-ghost" data-toast="确认删除 github？">🗑</button>${sw(true)}</div></td>
-              </tr>
-              <tr>
-                <td><div class="row-center" style="gap:6px"><b>filesystem</b><span class="tag">未受信任</span></div><div class="fs-2xs text-faint mono">npx -y @modelcontextprotocol/server-filesystem</div></td>
-                <td class="mono">stdio</td>
-                <td><span class="tag tag-ok">● 已连接 · 8个工具</span></td>
-                <td><div class="row-center" style="justify-content:flex-end;gap:4px"><button class="btn btn-sm btn-ghost" data-toast="已信任 filesystem">信任</button><button class="btn btn-sm btn-ghost" data-toast="已重启 filesystem">↻</button><button class="btn btn-sm btn-ghost" data-toast="查看日志">⌘</button><button class="btn btn-sm btn-ghost" data-modal="add-mcp">✎</button><button class="btn btn-sm btn-ghost" data-toast="确认删除 filesystem？">🗑</button>${sw(true)}</div></td>
-              </tr>
-              <tr>
-                <td><div class="row-center" style="gap:6px"><b>linear</b><span class="tag">未受信任</span></div><div class="fs-2xs text-faint mono">https://mcp.linear.app/mcp</div></td>
-                <td class="mono">HTTP</td>
-                <td><span class="tag">已停用</span></td>
-                <td><div class="row-center" style="justify-content:flex-end;gap:4px"><button class="btn btn-sm btn-ghost" data-toast="已信任 linear">信任</button><button class="btn btn-sm btn-ghost" data-modal="add-mcp">✎</button><button class="btn btn-sm btn-ghost" data-toast="确认删除 linear？">🗑</button>${sw(false)}</div></td>
-              </tr>
-            </tbody>
-          </table>`, false, true, `<div class="row-center" style="gap:8px"><button class="btn btn-sm btn-primary" data-modal="add-mcp">+ 添加 MCP 服务器</button><button class="btn btn-sm" data-modal="mcp-json">编辑 JSON…</button><button class="btn btn-sm btn-ghost" data-toast="已刷新 MCP 状态">刷新</button></div>`),
-        `<p class="set-row-desc" style="padding:0 4px">通过 stdio 或 HTTP 接入的外部工具。受信任的服务器可以不询问运行它标记为只读的工具，其余工具按各自设置。</p>`,
-      ].join(""),
+      sub: "配置外部工具服务器、实时状态、工具策略与变更复核。",
+      html: () => window.PD.McpUi?.renderPageHtml?.() || "",
     },
     "ai/skills": {
       group: "智能体", title: "技能", changed: 0,

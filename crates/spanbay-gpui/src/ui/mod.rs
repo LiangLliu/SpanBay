@@ -58,18 +58,21 @@ pub use data::{
     choice_chip, currency_symbol, data_row, format_bytes, format_tokens, kpi_card, kv_line,
     table_header,
 };
-pub use dialog::{modal_dialog, responsive_modal_bounds, responsive_sheet_width, viewport_modal};
+pub use dialog::{
+    mcp_modal_dialog, modal_dialog, responsive_modal_bounds, responsive_sheet_width,
+    toned_modal_dialog, viewport_modal,
+};
 pub use feedback::{
     alert_banner, dismissible_banner, empty_inline, empty_state, empty_state_with_actions,
 };
 pub use i18n::{Tr, active_language, apply_language, tr};
-pub use icons::{UiIcon, app_icon, icon, icon_xs};
+pub use icons::{UiIcon, app_icon, icon, icon_px, icon_xs};
 pub use layout::{
     doc_tab, master_pane, meta_pill, number_field, pane_footer, pane_header, section_header,
     setting_row, setting_row_with_error, settings_section, settings_section_flush,
     settings_section_padded, settings_sub_well, subtab_strip, toolbar_strip,
 };
-pub use menus::{menu_divider, menu_item, menu_option, method_pill, popover_header};
+pub use menus::{menu_divider, menu_item, menu_option, method_pill, pop_opt, popover_header};
 pub use pagination::{
     CursorPaginationBar, DEFAULT_PAGE_SIZES, PaginationBar, cursor_pagination_bar, page_slice,
     pagination_bar,
@@ -79,10 +82,13 @@ pub use payload_viewer::{
     payload_format_picker,
 };
 pub use primitives::{
-    Tone, app_title_bar, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
-    code_editor, field_row, h_row, kbd_chip, list_row, markdown_view, method_badge,
+    Tone, app_title_bar, badge, btn_danger, btn_danger_link, btn_ghost, btn_icon, btn_primary,
+    btn_secondary, btn_warning, card, code_editor, field_row, form_input, form_input_readonly,
+    form_select_trigger, form_textarea_mono, h_row, inline_tag, kbd_chip, list_row, markdown_view,
+    mcp_back_btn, mcp_btn_danger, mcp_btn_ghost, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
+    mcp_btn_primary_sm, mcp_btn_surface_sm, mcp_btn_warning_sm, mcp_disclosure_btn, method_badge,
     multiline_input, secret_input, section_heading, streaming_markdown_view, table_column,
-    text_input, title_bar_options, toggle_switch, v_col, virtual_table,
+    text_input, title_bar_options, toggle_switch, toggle_switch_md, v_col, virtual_table,
 };
 pub use process_chrome::{
     lane_draw_spec, process_edge_label_pill, process_lane_header, process_segmented_waterfall_bar,
@@ -95,16 +101,17 @@ pub use status::{
 #[cfg(any(test, feature = "test-support"))]
 pub use theme::apply_palette;
 pub use theme::{
-    apply_theme, is_compact, mono_font_family, mono_font_size, palette, resolve_is_dark,
-    sync_window_scale, syntax_palette, theme_prefs, to_hsla,
+    apply_theme, is_compact, mcp_focus_ring_color, mono_font_family, mono_font_size, palette,
+    resolve_is_dark, sync_window_scale, syntax_palette, theme_prefs, to_hsla,
 };
 pub use widgets::{
     StatusShape, checkbox, code_lines_preview, collapsible_box, diff_lines_preview,
     disclosure_row_btn, exit_code_badge, filter_chip, image_actual, image_fit, image_thumb,
-    kv_chip, labeled_divider, pill_btn, popover, popover_full_trigger, popover_trigger_btn,
-    progress_bar, round_icon_btn, search_input, select_pill, select_pill_with_dot, slider,
-    spinner_xs, status_indicator, tab_bar_segmented, tab_bar_underline, tab_item, text_tooltip,
-    titlebar_icon_btn, titlebar_pill_btn, top_accent_card, warn_pill_btn, wrap_root,
+    kv_chip, labeled_divider, pill_btn, pill_search_input, popover, popover_full_trigger,
+    popover_trigger_btn, progress_bar, round_icon_btn, search_input, segmented_toggle, select_pill,
+    select_pill_with_dot, slider, spinner_xs, status_indicator, tab_bar_segmented,
+    tab_bar_underline, tab_item, text_tooltip, titlebar_icon_btn, titlebar_pill_btn,
+    top_accent_card, warn_pill_btn, wrap_root,
 };
 
 /// Per-`App` prepainted bounds table populated by [`track_test_bounds`] under `test-support`.

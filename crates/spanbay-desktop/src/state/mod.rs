@@ -6,6 +6,7 @@ pub mod composer_triggers;
 pub mod composer_triggers_at;
 pub mod composer_triggers_data;
 pub mod flow_graph;
+pub mod mcp_settings;
 pub mod palette;
 pub mod process_graph;
 pub mod run_graph;
@@ -44,6 +45,15 @@ pub use flow_graph::{
     FLOW_CARD_ALERT_H, FLOW_CARD_H, FLOW_CARD_W, FLOW_COND_W, FLOW_JOIN_H, FLOW_JOIN_W,
     FlowGraphLayout, FlowGraphNode, FlowOverlaySource, FlowStepRunOverlay, FlowViewMode,
     build_flow_graph_layout, effective_flow_layout_policy,
+};
+pub use mcp_settings::{
+    DEFAULT_MCP_TIMEOUT_S, McpEditMode, McpJsonSecretMask, McpModal, McpPageRoute,
+    McpSecretSlotKind, McpStdioConfirmInfo, McpTransportKind, McpValidationError,
+    apply_mcp_status_event, export_detail_editor_json, export_redacted_mcp_json,
+    filter_mcp_servers, format_command_display, is_secret_placeholder, is_valid_optional_cwd,
+    is_valid_remote_url, join_args_display, parse_mcp_detail_json, parse_mcp_editor_json,
+    parse_timeout_seconds, split_command_line, stdio_confirm_info, transport_summary,
+    try_auto_split_command,
 };
 pub use palette::{
     PaletteAction, PaletteCategory, PaletteDynamicItems, PaletteEngine, PaletteItem,

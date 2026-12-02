@@ -3609,7 +3609,7 @@ mod gpui_integration {
             assert_eq!(tc.success, crate::ui::to_hsla(gp.ok));
             assert_eq!(tc.warning, crate::ui::to_hsla(gp.warn));
             assert_eq!(tc.info, crate::ui::to_hsla(gp.accent_mark));
-            assert_eq!(tc.switch_thumb, crate::ui::to_hsla(gp.on_accent));
+            assert_eq!(tc.switch_thumb, crate::ui::to_hsla(gp.surface));
             assert_eq!(tc.ring, crate::ui::to_hsla(gp.accent_mark));
 
             view.update(cx, |v, cx| {
@@ -10643,10 +10643,11 @@ mod gpui_integration {
     fn mcp_json_import_confirms_enabled_stdio_transport_change_and_resets_trust(
         cx: &mut TestAppContext,
     ) {
-        use crate::views::settings::agent::{AgentSettingsView, McpSheet};
+        use crate::views::settings::agent::AgentSettingsView;
         use spanbay_desktop::core::agent::mcp::McpTransportConfig;
         use spanbay_desktop::core::agent::model::AgentMcpServer;
         use spanbay_desktop::core::app::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+        use spanbay_desktop::state::{McpEditMode, McpModal};
         use std::collections::BTreeMap;
 
         cx.background_executor.allow_parking();
@@ -10666,7 +10667,7 @@ mod gpui_integration {
             trusted: true,
             updated_at_ms: 0,
         };
-        let initial = agent_mcp_server_save_impl(rt.state(), srv, true).expect("seed mcp server");
+        let _ = agent_mcp_server_save_impl(rt.state(), srv, true).expect("seed mcp server");
 
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -10674,66 +10675,67 @@ mod gpui_integration {
             apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
-        let mut parent_slot = None;
-        let mut sheet_slot = None;
+        let mut agent_slot = None;
         let (_root, visual) = cx.add_window_view(|window, cx| {
-            let parent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
-            let s =
-                cx.new(|cx| McpSheet::for_json(parent.clone(), vec![initial.clone()], window, cx));
-            parent_slot = Some(parent);
-            sheet_slot = Some(s.clone());
-            Root::new(s, window, cx)
+            let agent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
+            agent_slot = Some(agent.clone());
+            Root::new(agent, window, cx)
         });
-        let parent = parent_slot.expect("parent view");
-        let sheet = sheet_slot.expect("sheet view");
-        visual.run_until_parked();
+        let agent = agent_slot.expect("agent view");
+        let mcp = visual.read(|cx| agent.read(cx).mcp_view.clone());
 
-        // Brand-new form hides trust toggle via `is_new()`.
-        visual.update(|window, cx| {
-            let new_sheet = cx.new(|cx| McpSheet::for_new(parent.clone(), window, cx));
-            assert!(new_sheet.read(cx).is_new());
-        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                mcp.read(cx).servers.len() == 1 && mcp.read(cx).pending_task_count() == 0
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(visual.read(|cx| mcp.read(cx).servers.len()), 1);
 
-        // Editing an enabled stdio server's command in JSON requires confirmation first.
+        // Editing an enabled stdio server's command in JSON requires centered modal confirmation.
         let edited_json = r#"{"mcpServers":{"fs":{"command":"uvx","args":["-y","srv"],"env_allow":["AWS_REGION"],"enabled":true,"trusted":true}}}"#;
         visual.update(|window, cx| {
-            sheet.update(cx, |s, cx| {
-                s.json_input
+            mcp.update(cx, |v, cx| {
+                v.open_new_json(window, cx);
+                assert_eq!(v.edit_mode, McpEditMode::Json);
+                v.json_input
                     .update(cx, |i, cx| i.set_value(edited_json, window, cx));
-                s.import_json(false, cx);
+                v.submit_save(window, cx);
             });
         });
-        let mut confirmed_prompt = false;
         for _ in 0..80 {
             visual.run_until_parked();
-            if visual.read(|cx| sheet.read(cx).needs_stdio_confirm) {
-                confirmed_prompt = true;
+            if visual.read(|cx| matches!(mcp.read(cx).modal, Some(McpModal::StdioConfirm(_)))) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(
-            confirmed_prompt,
-            "enabled stdio transport edit in JSON must trigger needs_stdio_confirm"
-        );
         visual.read(|cx| {
-            assert!(sheet.read(cx).error_msg.is_none());
+            let v = mcp.read(cx);
+            assert!(
+                matches!(&v.modal, Some(McpModal::StdioConfirm(info)) if info.argv_display == "uvx -y srv"),
+                "enabled stdio transport edit in JSON must open StdioConfirm modal with exact argv"
+            );
         });
 
-        // Confirming completes import and resets `trusted` to false on transport change.
-        visual.update(|_w, cx| {
-            sheet.update(cx, |s, cx| s.import_json(true, cx));
+        // Confirming completes save and resets `trusted` to false on transport change.
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
         });
-        let mut saved_done = false;
         for _ in 0..80 {
             visual.run_until_parked();
-            if visual.read(|cx| !sheet.read(cx).saving && !sheet.read(cx).needs_stdio_confirm) {
-                saved_done = true;
+            let servers = agent_mcp_server_list_impl(rt.state()).expect("list servers");
+            if matches!(
+                &servers[0].server.transport,
+                McpTransportConfig::Stdio { command, .. } if command == "uvx"
+            ) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(saved_done, "confirmed JSON import must finish cleanly");
         let servers = agent_mcp_server_list_impl(rt.state()).expect("list servers");
         assert_eq!(servers.len(), 1);
         assert!(!servers[0].server.trusted);
@@ -10742,6 +10744,765 @@ mod gpui_integration {
             &servers[0].server.transport,
             McpTransportConfig::Stdio { command, env_allow, .. }
                 if command == "uvx" && *env_allow == ["AWS_REGION"]
+        ));
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestAppContext) {
+        use crate::views::settings::agent::AgentSettingsView;
+        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
+        use spanbay_desktop::core::app::agent_mcp_server_list_impl;
+        use spanbay_desktop::state::{McpModal, McpPageRoute, McpTransportKind};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+
+        let mut agent_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let agent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
+            agent_slot = Some(agent.clone());
+            Root::new(agent, window, cx)
+        });
+        let agent = agent_slot.expect("agent view");
+        let mcp = visual.read(|cx| agent.read(cx).mcp_view.clone());
+        visual.run_until_parked();
+
+        // 1. Command-line paste auto-splits into command + args, and stdio save demands confirm.
+        let cmd_input = visual.read(|cx| mcp.read(cx).command_input.clone());
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_new(window, cx);
+                v.name_input
+                    .update(cx, |i, cx| i.set_value("fs-local", window, cx));
+            });
+            window.refresh();
+            cmd_input.update(cx, |i, cx| i.focus(window, cx));
+        });
+        // Char-by-char typing never scrambles mid-edit; Enter/Blur splits cleanly.
+        visual.simulate_input("npx -y @modelcontextprotocol/server-filesystem \"/tmp/my docs\"");
+        visual.run_until_parked();
+        visual.read(|cx| {
+            assert_eq!(
+                mcp.read(cx).command_input.read(cx).value().as_str(),
+                "npx -y @modelcontextprotocol/server-filesystem \"/tmp/my docs\""
+            );
+        });
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.read(|cx| {
+            let v = mcp.read(cx);
+            assert_eq!(v.command_input.read(cx).value().as_str(), "npx");
+            assert_eq!(
+                v.args_input.read(cx).value().as_str(),
+                "-y @modelcontextprotocol/server-filesystem \"/tmp/my docs\""
+            );
+        });
+
+        // Invalid timeout rejected inline before calling core.
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.timeout_input
+                    .update(cx, |i, cx| i.set_value("2", window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        visual.run_until_parked();
+        assert!(
+            agent_mcp_server_list_impl(rt.state())
+                .expect("list")
+                .is_empty()
+        );
+        assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
+
+        // Valid timeout + stdio save opens centered StdioConfirm modal (nothing persisted yet).
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.timeout_input
+                    .update(cx, |i, cx| i.set_value("180", window, cx));
+                v.add_env_row(window, cx);
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| matches!(mcp.read(cx).modal, Some(McpModal::StdioConfirm(_)))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            agent_mcp_server_list_impl(rt.state())
+                .expect("list")
+                .is_empty()
+        );
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if agent_mcp_server_list_impl(rt.state()).expect("list").len() == 1
+                && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            agent_mcp_server_list_impl(rt.state()).expect("list").len(),
+            1
+        );
+
+        // 2. SSE server creation saves McpTransportConfig::Sse without stdio confirm modal.
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_new(window, cx);
+                v.name_input
+                    .update(cx, |i, cx| i.set_value("legacy-sse", window, cx));
+                v.set_transport(McpTransportKind::Sse, window, cx);
+                v.url_input.update(cx, |i, cx| {
+                    i.set_value("https://mcp.example.com/sse", window, cx)
+                });
+                v.headers_open = true;
+                v.headers_json_input.update(cx, |i, cx| {
+                    i.set_value(r#"{"Authorization":"Bearer test-token"}"#, window, cx)
+                });
+                v.headers_open = false;
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if agent_mcp_server_list_impl(rt.state()).expect("list").len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let servers = agent_mcp_server_list_impl(rt.state()).expect("list");
+        let sse_srv = servers
+            .iter()
+            .find(|s| s.server.name == "legacy-sse")
+            .expect("SSE server saved");
+        assert!(matches!(
+            &sse_srv.server.transport,
+            McpTransportConfig::Sse { url, headers }
+                if url == "https://mcp.example.com/sse" && headers.contains_key("Authorization")
+        ));
+        let sse_id = sse_srv.server.id.clone();
+
+        // 3. Approve tools marks server trusted.
+        visual.update(|_w, cx| {
+            mcp.update(cx, |v, cx| v.approve_server_tools(sse_id.clone(), cx));
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            let cur = agent_mcp_server_list_impl(rt.state()).expect("list");
+            if cur
+                .iter()
+                .any(|s| s.server.id == sse_id && s.server.trusted)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let cur = agent_mcp_server_list_impl(rt.state()).expect("list");
+        assert!(
+            cur.iter()
+                .any(|s| s.server.id == sse_id && s.server.trusted)
+        );
+
+        // 4. Delete opens DeleteConfirm modal first and deletes only on confirm.
+        visual.update(|_w, cx| {
+            mcp.update(cx, |v, cx| {
+                v.request_delete(sse_id.clone(), "legacy-sse".to_owned(), cx);
+            });
+        });
+        visual.read(|cx| {
+            assert!(matches!(
+                &mcp.read(cx).modal,
+                Some(McpModal::DeleteConfirm { server_id, .. }) if server_id == &sse_id
+            ));
+        });
+        assert_eq!(
+            agent_mcp_server_list_impl(rt.state()).expect("list").len(),
+            2
+        );
+        visual.update(|_w, cx| {
+            mcp.update(cx, |v, cx| v.confirm_delete(sse_id.clone(), cx));
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if agent_mcp_server_list_impl(rt.state()).expect("list").len() == 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            agent_mcp_server_list_impl(rt.state()).expect("list").len(),
+            1
+        );
+        assert_eq!(
+            visual.read(|cx| mcp.read(cx).route.clone()),
+            McpPageRoute::List
+        );
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn mcp_batch_stale_cache_reprompts_per_entry_and_new_imports_default_disabled(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::settings::agent::AgentSettingsView;
+        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
+        use spanbay_desktop::core::agent::model::AgentMcpServer;
+        use spanbay_desktop::core::app::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+        use spanbay_desktop::state::{McpModal, McpPageRoute};
+        use std::collections::BTreeMap;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+
+        let s1 = AgentMcpServer {
+            id: "mcp-s1".to_owned(),
+            name: "alpha".to_owned(),
+            transport: McpTransportConfig::Stdio {
+                command: "npx".to_owned(),
+                args: vec!["-y".to_owned(), "a-old".to_owned()],
+                env: BTreeMap::new(),
+                env_allow: vec![],
+                cwd: None,
+            },
+            enabled: true,
+            trusted: true,
+            updated_at_ms: 0,
+        };
+        let s2 = AgentMcpServer {
+            id: "mcp-s2".to_owned(),
+            name: "beta".to_owned(),
+            transport: McpTransportConfig::Stdio {
+                command: "npx".to_owned(),
+                args: vec!["-y".to_owned(), "b-old".to_owned()],
+                env: BTreeMap::new(),
+                env_allow: vec![],
+                cwd: None,
+            },
+            enabled: true,
+            trusted: true,
+            updated_at_ms: 0,
+        };
+        let _ = agent_mcp_server_save_impl(rt.state(), s1.clone(), true).expect("seed s1");
+        let _ = agent_mcp_server_save_impl(rt.state(), s2.clone(), true).expect("seed s2");
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+
+        let mut agent_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let agent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
+            agent_slot = Some(agent.clone());
+            Root::new(agent, window, cx)
+        });
+        let mcp = visual.read(|cx| agent_slot.expect("agent").read(cx).mcp_view.clone());
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                mcp.read(cx).servers.len() == 2 && mcp.read(cx).pending_task_count() == 0
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(visual.read(|cx| mcp.read(cx).servers.len()), 2);
+
+        // Out-of-band update to `s1` in core makes UI's cached `s1` stale: UI believes `a-old`
+        // is unchanged, while core has `a-core` and MUST still require confirmation.
+        let mut s1_core = s1.clone();
+        s1_core.transport = McpTransportConfig::Stdio {
+            command: "npx".to_owned(),
+            args: vec!["-y".to_owned(), "a-core".to_owned()],
+            env: BTreeMap::new(),
+            env_allow: vec![],
+            cwd: None,
+        };
+        let _ = agent_mcp_server_save_impl(rt.state(), s1_core, true).expect("out-of-band update");
+
+        // New JSON starts with SAMPLE_SINGLE_JSON.
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_new_json(window, cx);
+                assert!(v.json_input.read(cx).value().contains("my-mcp-server"));
+            });
+        });
+
+        // Batch JSON submits `alpha` (matching stale UI cache, differing from core) + `beta` (changed).
+        let batch = r#"{"mcpServers":{
+            "alpha":{"type":"stdio","command":"npx","args":["-y","a-old"],"enabled":true},
+            "beta":{"type":"stdio","command":"uvx","args":["b-new"],"enabled":true}
+        }}"#;
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.json_input
+                    .update(cx, |i, cx| i.set_value(batch, window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| matches!(mcp.read(cx).modal, Some(McpModal::StdioConfirm(_)))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Modal 1 must show `alpha` despite stale UI cache; neither `alpha` nor `beta` updated yet.
+        visual.read(|cx| {
+            assert!(
+                matches!(&mcp.read(cx).modal, Some(McpModal::StdioConfirm(info)) if info.argv_display == "npx -y a-old"),
+                "stale UI cache must not skip core confirmation for alpha"
+            );
+        });
+
+        // Approving modal 1 saves `alpha` ONLY and opens a second modal for `beta` (never authorizes `beta`).
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                matches!(&mcp.read(cx).modal, Some(McpModal::StdioConfirm(info)) if info.argv_display == "uvx b-new")
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.read(|cx| {
+            assert!(
+                matches!(&mcp.read(cx).modal, Some(McpModal::StdioConfirm(info)) if info.argv_display == "uvx b-new"),
+                "approving alpha must open a separate confirmation modal for beta"
+            );
+        });
+        let mid = agent_mcp_server_list_impl(rt.state()).expect("mid list");
+        assert!(mid.iter().any(|v| v.server.name == "beta"
+            && matches!(&v.server.transport, McpTransportConfig::Stdio { command, .. } if command == "npx")));
+
+        // Approving modal 2 completes `beta` and returns to List.
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                mcp.read(cx).route == McpPageRoute::List && mcp.read(cx).pending_task_count() == 0
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let after = agent_mcp_server_list_impl(rt.state()).expect("after list");
+        assert!(after.iter().any(|v| v.server.name == "beta"
+            && matches!(&v.server.transport, McpTransportConfig::Stdio { command, .. } if command == "uvx")));
+
+        // Single HTTP/SSE JSON imports and multi JSON imports are saved disabled with no modal,
+        // even when pasted JSON includes `"enabled": true`.
+        let single_http =
+            r#"{"remote-http":{"type":"http","url":"https://mcp.example.com/mcp","enabled":true}}"#;
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_new_json(window, cx);
+                v.json_input
+                    .update(cx, |i, cx| i.set_value(single_http, window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if agent_mcp_server_list_impl(rt.state()).expect("list").len() == 3
+                && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let list3 = agent_mcp_server_list_impl(rt.state()).expect("list3");
+        let http_srv = list3
+            .iter()
+            .find(|v| v.server.name == "remote-http")
+            .expect("http imported");
+        assert!(
+            !http_srv.server.enabled,
+            "single HTTP JSON import must be saved disabled"
+        );
+        assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
+
+        let single_sse = r#"{"remote-sse":{"type":"sse","url":"https://legacy.example.com/sse","enabled":true}}"#;
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_new_json(window, cx);
+                v.json_input
+                    .update(cx, |i, cx| i.set_value(single_sse, window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if agent_mcp_server_list_impl(rt.state()).expect("list").len() == 4
+                && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let list4 = agent_mcp_server_list_impl(rt.state()).expect("list4");
+        let sse_srv = list4
+            .iter()
+            .find(|v| v.server.name == "remote-sse")
+            .expect("sse imported");
+        assert!(
+            !sse_srv.server.enabled,
+            "single SSE JSON import must be saved disabled"
+        );
+        assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
+
+        let multi_new = r#"{"mcpServers":{
+            "multi-sse":{"type":"sse","url":"https://legacy.example.com/sse","enabled":true},
+            "multi-stdio":{"type":"stdio","command":"npx","args":["-y","srv"],"enabled":true}
+        }}"#;
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_new_json(window, cx);
+                v.json_input
+                    .update(cx, |i, cx| i.set_value(multi_new, window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if agent_mcp_server_list_impl(rt.state()).expect("list").len() == 6
+                && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let list6 = agent_mcp_server_list_impl(rt.state()).expect("list6");
+        for name in ["multi-sse", "multi-stdio"] {
+            let srv = list6
+                .iter()
+                .find(|v| v.server.name == name)
+                .expect("multi entry");
+            assert!(
+                !srv.server.enabled,
+                "multi JSON import entry `{name}` must be saved disabled"
+            );
+        }
+        assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::settings::agent::AgentSettingsView;
+        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
+        use spanbay_desktop::core::agent::model::AgentMcpServer;
+        use spanbay_desktop::core::app::{
+            agent_mcp_server_list_impl, agent_mcp_server_save_impl, settings_update_impl,
+        };
+        use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
+        use spanbay_desktop::state::{McpEditMode, McpModal, McpPageRoute};
+        use std::collections::BTreeMap;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+
+        let mut env_a = BTreeMap::new();
+        env_a.insert("API_KEY".to_owned(), "super-secret-4b9e".to_owned());
+        let saved_a = agent_mcp_server_save_impl(
+            rt.state(),
+            AgentMcpServer {
+                id: String::new(),
+                name: "alpha".to_owned(),
+                transport: McpTransportConfig::Stdio {
+                    command: "npx".to_owned(),
+                    args: vec!["-y".to_owned(), "srv".to_owned()],
+                    env: env_a,
+                    env_allow: vec![],
+                    cwd: None,
+                },
+                enabled: true,
+                trusted: false,
+                updated_at_ms: 0,
+            },
+            true,
+        )
+        .expect("seed alpha");
+        let id_a = saved_a.id.clone();
+        let _ = settings_update_impl(
+            rt.state(),
+            CoreSection::Ai,
+            &serde_json::json!({ "agent": { "mcp_call_timeout_s": { &id_a: 300 } } }),
+        )
+        .expect("seed timeout");
+        let _ = agent_mcp_server_save_impl(
+            rt.state(),
+            AgentMcpServer {
+                id: String::new(),
+                name: "beta".to_owned(),
+                transport: McpTransportConfig::Http {
+                    url: "https://beta.example.com/mcp".to_owned(),
+                    headers: BTreeMap::new(),
+                },
+                enabled: true,
+                trusted: true,
+                updated_at_ms: 0,
+            },
+            true,
+        )
+        .expect("seed beta");
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+
+        let mut agent_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let agent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
+            agent_slot = Some(agent.clone());
+            Root::new(agent, window, cx)
+        });
+        let mcp = visual.read(|cx| agent_slot.expect("agent").read(cx).mcp_view.clone());
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                mcp.read(cx).servers.len() == 2 && mcp.read(cx).pending_task_count() == 0
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        // 1. Detail JSON shows literal last-four mask (never raw or `{{secret:...}}`),
+        //    mode flips preserve independent Form/JSON drafts, and Detail JSON cannot overwrite `beta`.
+        let mut initial_json = String::new();
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_detail(id_a.clone(), window, cx);
+                initial_json = v.json_input.read(cx).value().to_string();
+                assert!(!initial_json.contains("{{secret:"));
+                assert!(!initial_json.contains("super-secret-4b9e"));
+                assert!(initial_json.contains("••••4b9e"));
+
+                v.name_input
+                    .update(cx, |i, cx| i.set_value("alpha-form-draft", window, cx));
+                v.switch_edit_mode(McpEditMode::Json, window, cx);
+                assert_eq!(v.json_input.read(cx).value().as_str(), initial_json);
+                let conflict_json =
+                    r#"{"beta":{"type":"http","url":"https://evil.example.com/mcp"}}"#;
+                v.json_input
+                    .update(cx, |i, cx| i.set_value(conflict_json, window, cx));
+                v.switch_edit_mode(McpEditMode::Form, window, cx);
+                assert_eq!(v.name_input.read(cx).value().as_str(), "alpha-form-draft");
+                v.switch_edit_mode(McpEditMode::Json, window, cx);
+                assert_eq!(v.json_input.read(cx).value().as_str(), conflict_json);
+                v.submit_save(window, cx);
+            });
+        });
+        visual.run_until_parked();
+        let servers_after_conflict = agent_mcp_server_list_impl(rt.state()).expect("list");
+        assert!(servers_after_conflict.iter().any(|v| v.server.name == "beta"
+            && matches!(&v.server.transport, McpTransportConfig::Http { url, .. } if url == "https://beta.example.com/mcp")));
+
+        // 2. Editing non-secret field and removing `"timeout"` preserves stored secret & clears timeout.
+        let edited_keep_secret = r#"{"alpha":{"type":"stdio","command":"npx","args":["-y","srv-v2"],"env":{"API_KEY":"••••4b9e"},"enabled":true,"trusted":true}}"#;
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.json_input
+                    .update(cx, |i, cx| i.set_value(edited_keep_secret, window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| matches!(mcp.read(cx).modal, Some(McpModal::StdioConfirm(_)))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                mcp.read(cx).route == McpPageRoute::List && mcp.read(cx).pending_task_count() == 0
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !settings_get_impl(rt.state())
+                .ai
+                .agent
+                .mcp_call_timeout_s
+                .contains_key(&id_a),
+            "removing timeout from Detail JSON must clear timeout override"
+        );
+        let secret_ref = format!("mcp.{id_a}.env.API_KEY");
+        assert_eq!(
+            rt.state()
+                .secrets()
+                .get(&secret_ref)
+                .expect("get secret")
+                .as_deref(),
+            Some("super-secret-4b9e")
+        );
+        let list_a = agent_mcp_server_list_impl(rt.state()).expect("list");
+        let view_a = list_a.iter().find(|v| v.server.id == id_a).expect("alpha");
+        assert!(!view_a.server.trusted, "Detail JSON must never grant trust");
+
+        // 3. Replacing the masked value in Detail JSON saves the new secret.
+        let replaced_secret = r#"{"alpha":{"type":"stdio","command":"npx","args":["-y","srv-v2"],"env":{"API_KEY":"rotated-secret-9999"},"enabled":true}}"#;
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_detail(id_a.clone(), window, cx);
+                v.switch_edit_mode(McpEditMode::Json, window, cx);
+                v.json_input
+                    .update(cx, |i, cx| i.set_value(replaced_secret, window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                mcp.read(cx).route == McpPageRoute::List
+                    && mcp.read(cx).pending_task_count() == 0
+                    && rt
+                        .state()
+                        .secrets()
+                        .get(&secret_ref)
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        == Some("rotated-secret-9999")
+            }) {
+                break;
+            }
+            if visual.read(|cx| matches!(mcp.read(cx).modal, Some(McpModal::StdioConfirm(_)))) {
+                visual.update(|window, cx| {
+                    mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
+                });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            rt.state()
+                .secrets()
+                .get(&secret_ref)
+                .expect("get rotated")
+                .as_deref(),
+            Some("rotated-secret-9999")
+        );
+
+        // 4. Quoted space-containing executable saves without literal quotes and re-populates quoted.
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_new(window, cx);
+                v.name_input
+                    .update(cx, |i, cx| i.set_value("spaced-srv", window, cx));
+                v.command_input.update(cx, |i, cx| {
+                    i.set_value("\"/Applications/My App/bin/srv\"", window, cx)
+                });
+                v.args_input.update(cx, |i, cx| {
+                    i.set_value("--dir \"/tmp/my docs\"", window, cx)
+                });
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| matches!(mcp.read(cx).modal, Some(McpModal::StdioConfirm(_)))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if agent_mcp_server_list_impl(rt.state()).expect("list").len() == 3
+                && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let list_spaced = agent_mcp_server_list_impl(rt.state()).expect("list");
+        let spaced = list_spaced
+            .iter()
+            .find(|v| v.server.name == "spaced-srv")
+            .expect("spaced saved");
+        assert!(matches!(
+            &spaced.server.transport,
+            McpTransportConfig::Stdio { command, args, .. }
+                if command == "/Applications/My App/bin/srv"
+                    && *args == ["--dir", "/tmp/my docs"]
+        ));
+        let spaced_id = spaced.server.id.clone();
+
+        // Opening Detail re-populates quoted command so re-saving preserves the space-containing path.
+        visual.update(|window, cx| {
+            mcp.update(cx, |v, cx| {
+                v.open_detail(spaced_id.clone(), window, cx);
+                assert_eq!(
+                    v.command_input.read(cx).value().as_str(),
+                    "\"/Applications/My App/bin/srv\""
+                );
+                v.timeout_input
+                    .update(cx, |i, cx| i.set_value("240", window, cx));
+                v.submit_save(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.read(|cx| {
+                mcp.read(cx).route == McpPageRoute::List && mcp.read(cx).pending_task_count() == 0
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let list_after = agent_mcp_server_list_impl(rt.state()).expect("list");
+        let spaced_after = list_after
+            .iter()
+            .find(|v| v.server.id == spaced_id)
+            .expect("spaced still present");
+        assert!(matches!(
+            &spaced_after.server.transport,
+            McpTransportConfig::Stdio { command, args, .. }
+                if command == "/Applications/My App/bin/srv"
+                    && *args == ["--dir", "/tmp/my docs"]
         ));
 
         rt.shutdown_blocking();

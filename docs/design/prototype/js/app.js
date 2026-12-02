@@ -338,6 +338,7 @@
     document.querySelectorAll(".nav-item[data-nav-to]").forEach((btn) => btn.classList.toggle("active", btn.dataset.navTo === id));
     if (wirePop) wirePop.hidden = true;
     ov()?.closeAllPopovers();
+    window.PD.McpUi?.onSettingsNavigate?.();
   }
   function leaveSettings() {
     if (state.module === "settings") setModule(state.prevModule || "requests");
@@ -376,6 +377,7 @@
     const mapped = SET_PAGE_ALIASES[pageId] || pageId;
     const def = SETTINGS_PAGES[mapped] ? mapped : "appearance";
     state.setPage = def;
+    window.PD.activeSettingsPage = def;
     const info = SETTINGS_PAGES[def];
     const appEl = byId("set-page-appearance");
     const dynEl = byId("set-page-dynamic");
@@ -393,11 +395,12 @@
       dynEl.hidden = def === "appearance";
       if (def !== "appearance") {
         const sub = info.sub || "更改即时自动保存；仅标注「仅这台电脑」的项目不会随同步文件夹导出。";
-        const hero = def === "about" ? "" : `<div class="set-page-hero"><h2 class="set-page-title">${info.title}</h2><p class="set-page-sub">${sub}</p></div>`;
+        const hero = (def === "about" || def === "ai/mcp") ? "" : `<div class="set-page-hero"><h2 class="set-page-title">${info.title}</h2><p class="set-page-sub">${sub}</p></div>`;
         dynEl.innerHTML = `${hero}${info.html()}`;
         if (def === "shortcuts") window.PD?.Shortcuts?.renderSettingsInto?.(byId("sc-settings-root"));
       }
     }
+    window.PD.McpUi?.onSettingsNavigate?.();
   }
 
   function setReqMode(mode) {
@@ -1430,6 +1433,7 @@
         state.frameless = !state.frameless;
         stage.classList.toggle("frameless", state.frameless);
         protoBar.hidden = state.frameless;
+        window.PD.McpUi?.onSettingsNavigate?.();
         break;
       case "toggle-switch":
         t.classList.toggle("on");
@@ -1554,7 +1558,7 @@
       if (!cmdModal.hidden) { toggleCmd(false); return; }
       if (wirePop && !wirePop.hidden) { wirePop.hidden = true; return; }
       if (state.module === "settings" && !hasModalOverlay()) { leaveSettings(); return; }
-      if (state.frameless) { state.frameless = false; stage.classList.remove("frameless"); protoBar.hidden = false; }
+      if (state.frameless) { state.frameless = false; stage.classList.remove("frameless"); protoBar.hidden = false; window.PD.McpUi?.onSettingsNavigate?.(); }
       return;
     }
 
@@ -1709,6 +1713,7 @@
   setEnvTab(state.envTab);
   setUsageView(state.usageView);
   setSettingsPage(state.setPage);
+  window.PD.McpUi?.applyDeepLink?.(q.get("mcp"), q.get("lang"));
   renderFlowsWorkbench();
   window.PD?.Shortcuts?.syncAllHints?.();
 

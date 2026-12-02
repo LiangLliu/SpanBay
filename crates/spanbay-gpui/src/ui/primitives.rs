@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{
     Sizable as _, TitleBar,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     input::{
         Editor, EditorState, Escape as InputEscape, Input, InputState, Textarea, TextareaState,
     },
@@ -17,14 +17,14 @@ use gpui_kit::component::{
     text::TextView,
 };
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, Entity, EntityInputHandler, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, div, px,
+    App, BoxShadow, ClickEvent, Div, ElementId, Entity, EntityInputHandler, Focusable as _, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, div, px, relative,
+    transparent_black,
 };
 
-use super::icons::{UiIcon, icon};
-use super::theme::{palette, to_hsla};
-
+use super::icons::{UiIcon, icon, icon_px, icon_xs};
+use super::theme::{mcp_focus_ring_color, mono_font_family, palette, to_hsla};
 /// Semantic status tone for badges, pills, and banners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -103,6 +103,159 @@ pub fn text_input(state: &Entity<InputState>) -> Div {
 #[must_use]
 pub fn secret_input(state: &Entity<InputState>) -> Div {
     ime_escape_guarded(state, Input::new(state).small().mask_toggle())
+}
+
+/// Form-height (30px, matching `--control-h` / `.input-box`) single-line input (`12px` font size,
+/// hover `--accent-line` border, and `3px --focus-ring` halo when focused).
+#[must_use]
+pub fn form_input(state: &Entity<InputState>, mono: bool, window: &Window, cx: &App) -> Div {
+    form_input_inner(state, mono, false, window, cx)
+}
+
+/// Read-only form-height (30px) single-line input (keeps focus/selection/copy, rejects edits).
+#[must_use]
+pub fn form_input_readonly(
+    state: &Entity<InputState>,
+    mono: bool,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    form_input_inner(state, mono, true, window, cx)
+}
+
+fn form_input_inner(
+    state: &Entity<InputState>,
+    mono: bool,
+    readonly: bool,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let p = palette(cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let border_col = if focused {
+        to_hsla(p.accent_mark)
+    } else {
+        to_hsla(p.line_control.composite_over(p.surface))
+    };
+    let hover_border = to_hsla(p.accent_line.composite_over(p.surface));
+    let mut input = Input::new(state)
+        .bordered(false)
+        .h(px(28.0))
+        .px(px(10.0))
+        .rounded(px(5.0))
+        .bg(to_hsla(p.surface))
+        .text_size(px(12.0))
+        .line_height(relative(1.45))
+        .readonly(readonly);
+    if mono {
+        input = input.font_family(mono_font_family(cx));
+    }
+    let mut frame = ime_escape_guarded(state, input)
+        .h(px(30.0))
+        .rounded(px(6.0))
+        .bg(to_hsla(p.surface))
+        .border_1()
+        .border_color(border_col);
+    if focused {
+        let ring = mcp_focus_ring_color(cx);
+        frame = frame.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), ring)
+                .blur_radius(px(0.0))
+                .spread_radius(px(3.0)),
+        ]);
+    } else {
+        frame = frame.hover(move |s| s.border_color(hover_border));
+    }
+    frame
+}
+
+/// Sunken monospace multi-line textarea matching `.mcp-json-ta` (`11px 13px` total padding,
+/// `12px` mono, `line-height: 1.6`, `3px --focus-ring` halo when focused).
+#[must_use]
+pub fn form_textarea_mono(
+    state: &Entity<TextareaState>,
+    height_px: f32,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let p = palette(cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let border_col = if focused {
+        to_hsla(p.accent_mark)
+    } else {
+        to_hsla(p.line_control.composite_over(p.sunken))
+    };
+    // `Size::Medium` internal editor padding is `top/bottom: 8px, left/right: 10px`;
+    // adding `py(3px) px(3px)` on the outer frame yields exact `11px 13px` total padding.
+    let mut ta = Textarea::new(state)
+        .h(px(height_px))
+        .px(px(3.0))
+        .py(px(3.0))
+        .rounded(px(6.0))
+        .bg(to_hsla(p.sunken))
+        .border_color(border_col)
+        .font_family(mono_font_family(cx))
+        .text_size(px(12.0))
+        .font_weight(gpui_kit::FontWeight::NORMAL)
+        .line_height(relative(1.6));
+    if focused {
+        let ring = mcp_focus_ring_color(cx);
+        ta = ta.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), ring)
+                .blur_radius(px(0.0))
+                .spread_radius(px(3.0)),
+        ]);
+    }
+    ime_escape_guarded(state, ta)
+}
+
+/// Form-height (30px) surface-filled dropdown trigger matching `.mcp-select` (`12px` font size,
+/// no hover background fill, `0 10px` padding).
+#[must_use]
+pub fn form_select_trigger(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let p = palette(cx);
+    let bg = to_hsla(p.surface);
+    let border = to_hsla(p.line_control.composite_over(p.surface));
+    let fg = to_hsla(p.ink);
+    Button::new(id)
+        .outline()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(bg)
+                .foreground(fg)
+                .hover(bg)
+                .active(bg),
+        )
+        .w_full()
+        .h(px(30.0))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .child(
+            h_row()
+                .w_full()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(gpui_kit::FontWeight::NORMAL)
+                        .text_color(fg)
+                        .truncate()
+                        .child(label.into()),
+                )
+                .child(
+                    div()
+                        .text_color(to_hsla(p.muted))
+                        .child(icon_xs(UiIcon::ChevronDown)),
+                ),
+        )
 }
 
 /// IME-Escape-guarded wrapper around `gpui-component`'s [`Textarea`] supporting explicit or
@@ -268,6 +421,342 @@ pub fn btn_danger(id: impl Into<ElementId>, label: impl Into<SharedString>) -> B
     Button::new(id).danger().small().label(label)
 }
 
+/// Solid amber warning action button (`--warn-fill` + `--on-status`).
+#[must_use]
+pub fn btn_warning(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id).warning().small().label(label)
+}
+
+/// Red text link button for bottom-of-page destructive actions (`.mcp-danger-link`).
+/// Red text link button for bottom-of-page destructive actions (`.mcp-danger-link`: `padding: 6px 10px`,
+/// `6px` radius, `12px`, `fw: 500`, `--bad`).
+#[must_use]
+pub fn btn_danger_link(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let p = palette(cx);
+    let fg = to_hsla(p.bad);
+    let hover_bg = to_hsla(p.bad_soft);
+    Button::new(id)
+        .ghost()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(hover_bg),
+        )
+        .h_auto()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(fg)
+                .child(label.into()),
+        )
+}
+
+/// MCP 30px primary CTA button matching `.btn.btn-primary` (`30px` height, `padding: 0 11px`,
+/// `6px` radius, `12px`, `fw: 600`).
+#[must_use]
+pub fn mcp_btn_primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .primary()
+        .h(px(30.0))
+        .px(px(11.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(label.into()),
+        )
+}
+
+/// MCP 26px compact primary button matching `.btn.btn-primary.btn-sm` (`26px` height,
+/// `padding: 0 9px`, `6px` radius, `12px`, `fw: 600`).
+#[must_use]
+pub fn mcp_btn_primary_sm(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .primary()
+        .h(px(26.0))
+        .px(px(9.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(label.into()),
+        )
+}
+
+/// MCP 26px compact warning button matching `.btn.btn-warning.btn-sm` (`26px` height,
+/// `padding: 0 9px`, `6px` radius, `12px`, `fw: 500`).
+#[must_use]
+pub fn mcp_btn_warning_sm(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .warning()
+        .h(px(26.0))
+        .px(px(9.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .child(label.into()),
+        )
+}
+
+/// MCP 30px danger button matching `.btn.btn-danger` (`30px` height, `padding: 0 11px`,
+/// `6px` radius, `12px`, `fw: 500`).
+#[must_use]
+pub fn mcp_btn_danger(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .danger()
+        .h(px(30.0))
+        .px(px(11.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .child(label.into()),
+        )
+}
+
+/// MCP 30px ghost button matching `.btn.btn-ghost` (`30px` height, `padding: 0 11px`, `6px`
+/// radius, `12px`, `fw: 500`, `--ink-2` -> `--ink-1` + `--bg-hover`).
+#[must_use]
+pub fn mcp_btn_ghost(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let p = palette(cx);
+    let fg = to_hsla(p.ink_2);
+    let hover_fg = to_hsla(p.ink);
+    let hover_bg = to_hsla(p.hover.composite_over(p.surface));
+    let active_bg = to_hsla(p.press.composite_over(p.surface));
+    let id_el: ElementId = id.into();
+    let grp = SharedString::from(format!("{id_el:?}-grp"));
+    let grp_ref = grp.clone();
+    Button::new(id_el)
+        .ghost()
+        .group(grp)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(active_bg),
+        )
+        .h(px(30.0))
+        .px(px(11.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(fg)
+                .group_hover(grp_ref, move |s| s.text_color(hover_fg))
+                .child(label.into()),
+        )
+}
+
+/// MCP 26px surface secondary button matching `.btn.btn-sm` (`26px` height, `padding: 0 9px`,
+/// `--bg-surface`, `1px solid --border-default`, `12px`, `fw: 500`).
+#[must_use]
+pub fn mcp_btn_surface_sm(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let p = palette(cx);
+    let bg = to_hsla(p.surface);
+    let hover_bg = to_hsla(p.hover.composite_over(p.surface));
+    let active_bg = to_hsla(p.press.composite_over(p.surface));
+    let border = to_hsla(p.line_strong.composite_over(p.surface));
+    let fg = to_hsla(p.ink);
+    Button::new(id)
+        .outline()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(bg)
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(active_bg),
+        )
+        .h(px(26.0))
+        .px(px(9.0))
+        .rounded(px(6.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(fg)
+                .child(label.into()),
+        )
+}
+
+/// MCP 26x26px icon-only ghost button matching `.btn-icon` (`--ink-3` -> `--ink-1` + `--bg-hover`,
+/// `13px` `.icon-sm` SVG).
+#[must_use]
+pub fn mcp_btn_icon(id: impl Into<ElementId>, glyph: UiIcon, cx: &App) -> Button {
+    let p = palette(cx);
+    let fg = to_hsla(p.muted);
+    let hover_fg = to_hsla(p.ink);
+    let hover_bg = to_hsla(p.hover.composite_over(p.surface));
+    let active_bg = to_hsla(p.press.composite_over(p.surface));
+    let id_el: ElementId = id.into();
+    let grp = SharedString::from(format!("{id_el:?}-grp"));
+    let grp_ref = grp.clone();
+    Button::new(id_el)
+        .ghost()
+        .group(grp)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(active_bg),
+        )
+        .size(px(26.0))
+        .px(px(0.0))
+        .py(px(0.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(fg)
+                .group_hover(grp_ref, move |s| s.text_color(hover_fg))
+                .child(icon_px(glyph, 13.0)),
+        )
+}
+
+/// MCP 26x26px text-glyph icon button matching `.btn-icon` (`"⋯"` or `"×"`, `--ink-3` -> `--ink-1`).
+#[must_use]
+pub fn mcp_btn_icon_text(id: impl Into<ElementId>, text_glyph: &'static str, cx: &App) -> Button {
+    let p = palette(cx);
+    let fg = to_hsla(p.muted);
+    let hover_fg = to_hsla(p.ink);
+    let hover_bg = to_hsla(p.hover.composite_over(p.surface));
+    let active_bg = to_hsla(p.press.composite_over(p.surface));
+    let id_el: ElementId = id.into();
+    let grp = SharedString::from(format!("{id_el:?}-grp"));
+    let grp_ref = grp.clone();
+    Button::new(id_el)
+        .ghost()
+        .group(grp)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(active_bg),
+        )
+        .size(px(26.0))
+        .px(px(0.0))
+        .py(px(0.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(14.0))
+                .line_height(px(14.0))
+                .text_color(fg)
+                .group_hover(grp_ref, move |s| s.text_color(hover_fg))
+                .child(text_glyph),
+        )
+}
+
+/// MCP back-to-list text link button matching `.mcp-back-btn` (`12px`, `--ink-3` -> `--ink-1`,
+/// `padding: 2px 6px 2px 2px`, `6px` radius).
+#[must_use]
+pub fn mcp_back_btn(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let p = palette(cx);
+    let fg = to_hsla(p.muted);
+    let hover_fg = to_hsla(p.ink);
+    let hover_bg = to_hsla(p.hover.composite_over(p.pane));
+    let active_bg = to_hsla(p.press.composite_over(p.pane));
+    let id_el: ElementId = id.into();
+    let grp = SharedString::from(format!("{id_el:?}-grp"));
+    let grp_ref = grp.clone();
+    Button::new(id_el)
+        .ghost()
+        .group(grp)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(active_bg),
+        )
+        .h_auto()
+        .pl(px(2.0))
+        .pr(px(6.0))
+        .py(px(2.0))
+        .mb(px(4.0))
+        .rounded(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .line_height(relative(1.45))
+                .text_color(fg)
+                .group_hover(grp_ref, move |s| s.text_color(hover_fg))
+                .child(label.into()),
+        )
+}
+
+/// MCP optional section disclosure trigger matching `.mcp-disclosure-btn` (`12.5px`, `fw: 500`,
+/// `--ink-2` -> `--ink-1` on hover, inline `›`/`▾` with `6px` gap, `padding: 3px 6px 3px 2px`).
+#[must_use]
+pub fn mcp_disclosure_btn(id: &'static str, open: bool, label: &'static str, cx: &App) -> Button {
+    let p = palette(cx);
+    let fg = to_hsla(p.ink_2);
+    let hover_fg = to_hsla(p.ink);
+    let hover_bg = to_hsla(p.hover.composite_over(p.surface));
+    let active_bg = to_hsla(p.press.composite_over(p.surface));
+    let grp = SharedString::from(format!("{id}-grp"));
+    let grp_ref = grp.clone();
+    Button::new(id)
+        .ghost()
+        .group(grp)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(fg)
+                .hover(hover_bg)
+                .active(active_bg),
+        )
+        .aria_expanded(open)
+        .w_auto()
+        .h_auto()
+        .pl(px(2.0))
+        .pr(px(6.0))
+        .py(px(3.0))
+        .rounded(px(6.0))
+        .child(
+            h_row()
+                .gap(px(6.0))
+                .text_size(px(12.5))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(fg)
+                .group_hover(grp_ref, move |s| s.text_color(hover_fg))
+                .child(if open { "▾" } else { "›" })
+                .child(label),
+        )
+}
+
 /// Compact icon-only ghost button.
 #[must_use]
 pub fn btn_icon(id: impl Into<ElementId>, glyph: UiIcon) -> Button {
@@ -278,6 +767,12 @@ pub fn btn_icon(id: impl Into<ElementId>, glyph: UiIcon) -> Button {
 #[must_use]
 pub fn toggle_switch(id: impl Into<ElementId>, checked: bool) -> Switch {
     Switch::new(id).checked(checked).small()
+}
+
+/// Medium boolean switch control (36x20px, matching `.switch-ui`).
+#[must_use]
+pub fn toggle_switch_md(id: impl Into<ElementId>, checked: bool) -> Switch {
+    Switch::new(id).checked(checked)
 }
 
 /// Horizontal flex container with centered items.
@@ -315,11 +810,9 @@ pub fn section_heading(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Semantic pill badge with OKLCH-paired soft background, border, and foreground.
-#[must_use]
-pub fn badge(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
+fn tone_colors(tone: Tone, cx: &App) -> (Hsla, Hsla, Hsla) {
     let p = palette(cx);
-    let (bg, fg, border) = match tone {
+    match tone {
         Tone::Neutral => (
             to_hsla(p.sunken),
             to_hsla(p.ink_2),
@@ -345,15 +838,36 @@ pub fn badge(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
             to_hsla(p.bad),
             to_hsla(p.bad_line.composite_over(p.bad_soft)),
         ),
-    };
+    }
+}
+/// Semantic pill badge with OKLCH-paired soft background, border, and foreground.
+#[must_use]
+pub fn badge(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
+    let (bg, fg, border) = tone_colors(tone, cx);
     div()
         .px(px(7.0))
-        .py(px(2.0))
         .rounded(px(999.0))
         .bg(bg)
         .border_1()
         .border_color(border)
         .text_xs()
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(fg)
+        .child(text.into())
+}
+
+/// Compact rectangular semantic tag (`4px` radius, `21px` height) matching `.tag` / `.tag-*`.
+#[must_use]
+pub fn inline_tag(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
+    let (bg, fg, border) = tone_colors(tone, cx);
+    h_row()
+        .h(px(21.0))
+        .px(px(7.0))
+        .rounded(px(4.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_size(px(11.0))
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(fg)
         .child(text.into())

@@ -72,15 +72,53 @@ pub struct McpManager {
     tools: Mutex<HashMap<String, CachedTools>>,
     /// The status last published per server id.
     statuses: Mutex<HashMap<String, McpServerStatus>>,
+    /// Active in-flight connect attempts per server id (drives `Starting` vs `Idle`).
+    connecting: Mutex<HashMap<String, usize>>,
+    /// Background connect tasks queued on save, aborted on disconnect/re-save/shutdown.
+    connect_tasks: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     /// Servers the user trusts: their own read-only hints count (see [`Self::tool_counts`]).
     trusted: Mutex<HashSet<String>>,
     /// Running servers whose referenced `{{global.KEY}}` values changed since connect.
     stale_globals: Mutex<HashSet<String>>,
-    /// Effective outbound network config for HTTP MCP servers (Global Profile + Settings).
+    /// Effective outbound network config for HTTP/SSE MCP servers (Global Profile + Settings).
     network: std::sync::RwLock<Option<spanbay_model::settings::NetworkSettings>>,
     hub: EventHub<McpStreamEvent>,
     /// The newest log lines per server id.
     logs: Arc<Mutex<HashMap<String, VecDeque<String>>>>,
+}
+
+/// Decrements `McpManager::connecting` when an in-flight connect finishes or is cancelled.
+struct ConnectGuard<'a> {
+    manager: &'a McpManager,
+    server_id: String,
+    settled: bool,
+}
+
+impl Drop for ConnectGuard<'_> {
+    fn drop(&mut self) {
+        let now_empty = {
+            let mut connecting = lock(&self.manager.connecting);
+            match connecting.get_mut(&self.server_id) {
+                Some(count) if *count > 1 => {
+                    *count -= 1;
+                    false
+                }
+                Some(_) => {
+                    connecting.remove(&self.server_id);
+                    true
+                }
+                None => true,
+            }
+        };
+        if now_empty && !self.settled {
+            let still_starting = lock(&self.manager.statuses).get(&self.server_id)
+                == Some(&McpServerStatus::Starting);
+            if still_starting {
+                let status = self.manager.status(&self.server_id);
+                self.manager.publish(&self.server_id, status);
+            }
+        }
+    }
 }
 
 impl Default for McpManager {
@@ -123,6 +161,8 @@ impl McpManager {
             failures: Mutex::default(),
             tools: Mutex::default(),
             statuses: Mutex::default(),
+            connecting: Mutex::default(),
+            connect_tasks: Mutex::default(),
             trusted: Mutex::default(),
             stale_globals: Mutex::default(),
             network: std::sync::RwLock::new(None),
@@ -223,7 +263,7 @@ impl McpManager {
                 Some(PathBuf::from(dir))
             }
             McpTransportConfig::Stdio { .. } => temp_dir.clone(),
-            McpTransportConfig::Http { .. } => None,
+            McpTransportConfig::Http { .. } | McpTransportConfig::Sse { .. } => None,
         };
         let key = Key {
             server_id: server_id.to_owned(),
@@ -235,7 +275,19 @@ impl McpManager {
         if let Some(error) = self.recent_failure(server_id, config) {
             return Err(error);
         }
+        {
+            let mut connecting = lock(&self.connecting);
+            *connecting.entry(server_id.to_owned()).or_insert(0) += 1;
+        }
+        let mut connect_guard = ConnectGuard {
+            manager: self,
+            server_id: server_id.to_owned(),
+            settled: false,
+        };
         self.publish(server_id, McpServerStatus::Starting);
+        if !matches!(config, McpTransportConfig::Stdio { .. }) {
+            self.note_redacted(server_id, config, &connect_log_line(config));
+        }
         let log = self.log_sink(server_id, config);
         let network = self
             .network
@@ -260,7 +312,13 @@ impl McpManager {
         {
             Ok(connection) => Arc::new(connection),
             Err(error) => {
+                self.note_redacted(
+                    server_id,
+                    config,
+                    &format!("[spanbay] connect failed: {}", error.message()),
+                );
                 self.record_failure(server_id, config, error.clone());
+                connect_guard.settled = true;
                 return Err(error);
             }
         };
@@ -284,7 +342,19 @@ impl McpManager {
         if let Some(displaced) = displaced {
             displaced.shutdown();
         }
+        if !matches!(config, McpTransportConfig::Stdio { .. }) {
+            let info = kept.server_info();
+            self.note_redacted(
+                server_id,
+                config,
+                &format!(
+                    "[spanbay] connected: {} {} (protocol {})",
+                    info.name, info.version, info.protocol_version
+                ),
+            );
+        }
         self.publish(server_id, McpServerStatus::Running);
+        connect_guard.settled = true;
         Ok(kept)
     }
 
@@ -430,6 +500,12 @@ impl McpManager {
         };
         match outcome {
             Ok(tools) => {
+                if !matches!(config, McpTransportConfig::Stdio { .. }) {
+                    self.note(
+                        server_id,
+                        &format!("[spanbay] listed {} tool(s)", tools.len()),
+                    );
+                }
                 lock(&self.tools).insert(
                     server_id.to_owned(),
                     CachedTools {
@@ -438,9 +514,15 @@ impl McpManager {
                         tools: tools.clone(),
                     },
                 );
+                self.publish_counts(server_id);
                 Ok(tools)
             }
             Err(error) => {
+                self.note_redacted(
+                    server_id,
+                    config,
+                    &format!("[spanbay] tools/list failed: {}", error.message()),
+                );
                 lock(&self.tools).remove(server_id);
                 Err(error)
             }
@@ -448,8 +530,9 @@ impl McpManager {
     }
 
     /// What the settings UI shows for an enabled server: [`McpServerStatus::Running`] while a
-    /// connection lives, the last connect failure otherwise (`NeedsAuth` for `401`/`403`), and
-    /// `Starting` while there is neither (a connect under way or nobody needed the server yet).
+    /// connection lives, the last connect failure (`NeedsAuth` for `401`/`403`, else `Error`),
+    /// [`McpServerStatus::Starting`] while a connect is actively in flight, and
+    /// [`McpServerStatus::Idle`] otherwise.
     #[must_use]
     pub fn status(&self, server_id: &str) -> McpServerStatus {
         let running = lock(&self.connections)
@@ -458,10 +541,13 @@ impl McpManager {
         if running {
             return McpServerStatus::Running;
         }
-        match lock(&self.failures).get(server_id) {
-            Some(failed) => failure_status(&failed.error),
-            None => McpServerStatus::Starting,
+        if let Some(failed) = lock(&self.failures).get(server_id) {
+            return failure_status(&failed.error);
         }
+        if lock(&self.connecting).contains_key(server_id) {
+            return McpServerStatus::Starting;
+        }
+        McpServerStatus::Idle
     }
 
     /// The status of every server the manager has seen, by server id. Re-checks each one first,
@@ -539,6 +625,30 @@ impl McpManager {
         self.publish(server_id, McpServerStatus::Starting);
     }
 
+    /// Stops `server_id` and forgets its failure and cached tools; publishes `Idle`.
+    pub fn mark_idle(&self, server_id: &str) {
+        self.disconnect(server_id);
+        self.publish(server_id, McpServerStatus::Idle);
+    }
+
+    /// Publishes `NeedsAuth` for `server_id` without aborting an active caller task.
+    pub fn mark_needs_auth(&self, server_id: &str) {
+        self.publish(server_id, McpServerStatus::NeedsAuth);
+    }
+
+    /// Publishes an `Error` status for `server_id` without aborting an active caller task.
+    pub fn mark_error(&self, server_id: &str, message: String) {
+        self.publish(server_id, McpServerStatus::Error { message });
+    }
+
+    /// Registers a background connect task for `server_id`, aborting any previous background
+    /// connect for that server.
+    pub fn register_connect_task(&self, server_id: &str, handle: tokio::task::AbortHandle) {
+        if let Some(previous) = lock(&self.connect_tasks).insert(server_id.to_owned(), handle) {
+            previous.abort();
+        }
+    }
+
     /// Forgets everything about a deleted server: connection, state and log.
     pub fn forget(&self, server_id: &str) {
         self.disconnect(server_id);
@@ -568,8 +678,21 @@ impl McpManager {
         ring.push_back(line.to_owned());
     }
 
-    /// Closes the connections of `server_id` and forgets its failure and cached tools.
+    /// Appends one redacted diagnostic line for `server_id`.
+    fn note_redacted(&self, server_id: &str, config: &McpTransportConfig, line: &str) {
+        if server_id.starts_with(TEST_ID_PREFIX) {
+            return;
+        }
+        let clean = redact_secrets(line, &secret_values(config));
+        self.note(server_id, &clean);
+    }
+
+    /// Closes the connections of `server_id`, aborts any queued background connect, and forgets
+    /// its failure and cached tools.
     pub fn disconnect(&self, server_id: &str) {
+        if let Some(task) = lock(&self.connect_tasks).remove(server_id) {
+            task.abort();
+        }
         lock(&self.failures).remove(server_id);
         lock(&self.tools).remove(server_id);
         lock(&self.stale_globals).remove(server_id);
@@ -589,8 +712,12 @@ impl McpManager {
         }
     }
 
-    /// Closes every connection and forgets every failure and cached tool list.
+    /// Closes every connection, aborts all queued background connects, and forgets every failure
+    /// and cached tool list.
     pub fn disconnect_all(&self) {
+        for (_, task) in lock(&self.connect_tasks).drain() {
+            task.abort();
+        }
         lock(&self.failures).clear();
         lock(&self.tools).clear();
         let removed: Vec<_> = lock(&self.connections).drain().collect();
@@ -621,6 +748,25 @@ impl McpManager {
         }));
     }
 
+    /// Re-emits a `Running` status event after `tools/list` caches fresh counts so subscribers see
+    /// updated `tool_count` / `read_only_count`.
+    fn publish_counts(&self, server_id: &str) {
+        if server_id.starts_with(TEST_ID_PREFIX) {
+            return;
+        }
+        let is_running = lock(&self.statuses).get(server_id) == Some(&McpServerStatus::Running);
+        if !is_running {
+            return;
+        }
+        let (tool_count, read_only_count) = self.counts_of(server_id);
+        self.hub.emit(McpStreamEvent::Status(McpStatusEvent {
+            server_id: server_id.to_owned(),
+            status: McpServerStatus::Running,
+            tool_count,
+            read_only_count,
+        }));
+    }
+
     /// A sink that appends redacted stderr lines of `server_id` to its ring; `None` for test
     /// connections.
     fn log_sink(&self, server_id: &str, config: &McpTransportConfig) -> Option<LogSink> {
@@ -642,7 +788,7 @@ impl McpManager {
     }
 
     fn record_failure(&self, server_id: &str, config: &McpTransportConfig, error: AppError) {
-        self.publish(server_id, failure_status(&error));
+        let status = failure_status(&error);
         lock(&self.failures).insert(
             server_id.to_owned(),
             Failed {
@@ -651,6 +797,7 @@ impl McpManager {
                 error,
             },
         );
+        self.publish(server_id, status);
     }
 
     /// The error of a failed connect with this exact `config` less than 60 s ago.
@@ -670,5 +817,27 @@ impl McpManager {
         let connections = lock(&self.connections);
         let (cached, live) = connections.get(key)?;
         (cached == config && live.is_alive()).then(|| Arc::clone(live))
+    }
+}
+
+fn connect_log_line(config: &McpTransportConfig) -> String {
+    match config {
+        McpTransportConfig::Stdio { command, .. } => {
+            format!("[spanbay] connecting via stdio: {command}")
+        }
+        McpTransportConfig::Http { url, .. } => format!(
+            "[spanbay] connecting via http: {}",
+            url::Url::parse(url.trim()).map_or_else(
+                |_| "<invalid url>".to_owned(),
+                |parsed| super::http::safe_url_summary(&parsed),
+            )
+        ),
+        McpTransportConfig::Sse { url, .. } => format!(
+            "[spanbay] connecting via sse: {}",
+            url::Url::parse(url.trim()).map_or_else(
+                |_| "<invalid url>".to_owned(),
+                |parsed| super::http::safe_url_summary(&parsed),
+            )
+        ),
     }
 }

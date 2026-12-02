@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -419,8 +420,7 @@ async fn the_tool_list_marks_exactly_the_workspace_scoped_builtins() {
 fn sync_mcp_save_atomically_marks_needs_review_and_does_not_restart() {
     let state = state();
     let saved = agent_mcp_server_save_impl(&state, stdio_server("docs"), true).expect("saves");
-    assert_eq!(status_of(&state, &saved.id), McpServerStatus::Starting);
-
+    assert_eq!(status_of(&state, &saved.id), McpServerStatus::Idle);
     // Unchanged transport from sync keeps its reviewed baseline.
     let same = crate::agent_service::agent_mcp_server_save_from_sync_impl(&state, saved.clone())
         .expect("sync unchanged");
@@ -697,4 +697,238 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
             .is_empty(),
         "swapping a stdio command must clear tool pins"
     );
+}
+
+#[test]
+fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
+    let state = state();
+    let sse = AgentMcpServer {
+        transport: McpTransportConfig::Sse {
+            url: "https://mcp.example.com/sse".to_owned(),
+            headers: BTreeMap::from([(
+                "Authorization".to_owned(),
+                "Bearer sse-secret-token-9f2a".to_owned(),
+            )]),
+        },
+        ..stdio_server("legacy")
+    };
+    let saved = agent_mcp_server_save_impl(&state, sse, false).expect("saves sse");
+    let view = views(&state)
+        .into_iter()
+        .find(|v| v.server.id == saved.id)
+        .expect("listed");
+    let hint = view
+        .secret_hints
+        .get("Authorization")
+        .expect("secret hint present");
+    assert!(hint.has_secret);
+    assert_eq!(crate::agent::mcp::mask_secret_last4(&hint.hint), "••••9f2a");
+    assert!(
+        !serde_json::to_string(&view)
+            .unwrap()
+            .contains("sse-secret-token-9f2a")
+    );
+
+    // Trust SSE server and pin a tool.
+    let mut trusted_sse = saved.clone();
+    trusted_sse.trusted = true;
+    let trusted_sse = agent_mcp_server_save_impl(&state, trusted_sse, false).expect("trusts sse");
+    assert!(trusted_sse.trusted);
+    state
+        .store()
+        .pin_mcp_tools(&trusted_sse.id, &[("search".to_owned(), "fp1".to_owned())])
+        .expect("pins");
+
+    // Switching SSE -> HTTP (keeping stored header placeholder) drops trust & pins while keeping
+    // the unchanged vault header secret intact.
+    let McpTransportConfig::Sse { url, headers } = trusted_sse.transport.clone() else {
+        panic!("expected sse");
+    };
+    let to_http = AgentMcpServer {
+        transport: McpTransportConfig::Http { url, headers },
+        ..trusted_sse.clone()
+    };
+    let switched_http =
+        agent_mcp_server_save_impl(&state, to_http, false).expect("switches to http");
+    assert!(!switched_http.trusted, "SSE -> HTTP must drop trust");
+    assert!(
+        state
+            .store()
+            .mcp_tool_pins(&switched_http.id)
+            .unwrap()
+            .is_empty(),
+        "SSE -> HTTP must clear pins"
+    );
+    let secret_key = format!("mcp.{}.header.Authorization", switched_http.id);
+    assert_eq!(
+        state.secrets().get(&secret_key).unwrap().as_deref(),
+        Some("Bearer sse-secret-token-9f2a"),
+        "unchanged header secret survives SSE -> HTTP"
+    );
+
+    // Switching HTTP -> SSE also drops trust & pins.
+    let mut trusted_http = switched_http.clone();
+    trusted_http.trusted = true;
+    let trusted_http =
+        agent_mcp_server_save_impl(&state, trusted_http, false).expect("trusts http");
+    state
+        .store()
+        .pin_mcp_tools(&trusted_http.id, &[("search".to_owned(), "fp2".to_owned())])
+        .expect("pins");
+    let McpTransportConfig::Http { url, headers } = trusted_http.transport.clone() else {
+        panic!("expected http");
+    };
+    let back_to_sse = AgentMcpServer {
+        transport: McpTransportConfig::Sse { url, headers },
+        ..trusted_http
+    };
+    let switched_sse =
+        agent_mcp_server_save_impl(&state, back_to_sse, false).expect("switches to sse");
+    assert!(!switched_sse.trusted, "HTTP -> SSE must drop trust");
+    assert!(
+        state
+            .store()
+            .mcp_tool_pins(&switched_sse.id)
+            .unwrap()
+            .is_empty(),
+        "HTTP -> SSE must clear pins"
+    );
+
+    // Switching SSE -> Stdio prunes the old header secret and drops trust.
+    let mut to_stdio = switched_sse.clone();
+    to_stdio.transport = stdio_server("legacy").transport;
+    let switched_stdio =
+        agent_mcp_server_save_impl(&state, to_stdio, true).expect("switches to stdio");
+    assert!(!switched_stdio.trusted);
+    assert_eq!(state.secrets().get(&secret_key).unwrap(), None);
+}
+
+#[tokio::test]
+async fn mcp_subscribe_delivers_live_status_on_save_and_test_works_for_sse() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("addr");
+    let sse_url = format!("http://{addr}/sse");
+    let tx_slot: Arc<std::sync::Mutex<Option<std::sync::mpsc::Sender<String>>>> = Arc::default();
+    let tx_bg = Arc::clone(&tx_slot);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let tx_bg = Arc::clone(&tx_bg);
+            std::thread::spawn(move || {
+                let Ok(clone) = stream.try_clone() else {
+                    return;
+                };
+                let mut reader = BufReader::new(clone);
+                let mut req = String::new();
+                if reader.read_line(&mut req).unwrap_or(0) == 0 {
+                    return;
+                }
+                let mut length = 0usize;
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.trim().eq_ignore_ascii_case("content-length")
+                    {
+                        length = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; length];
+                if length > 0 && reader.read_exact(&mut body).is_err() {
+                    return;
+                }
+                if req.starts_with("GET /sse ") {
+                    let (tx, rx) = std::sync::mpsc::channel::<String>();
+                    *tx_bg.lock().unwrap() = Some(tx);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: endpoint\ndata: /msg\n\n"
+                    );
+                    let _ = stream.flush();
+                    while let Ok(frame) = rx.recv() {
+                        if stream.write_all(frame.as_bytes()).is_err() {
+                            break;
+                        }
+                        let _ = stream.flush();
+                    }
+                } else if req.starts_with("POST /msg ") {
+                    let msg: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    let id = msg["id"].clone();
+                    let reply = match msg["method"].as_str().unwrap_or_default() {
+                        "initialize" => Some(
+                            json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"live-sse","version":"1"}}}),
+                        ),
+                        "tools/list" => Some(
+                            json!({"jsonrpc":"2.0","id":id,"result":{"tools":[{"name":"hello","inputSchema":{"type":"object"}}]}}),
+                        ),
+                        _ => None,
+                    };
+                    if let Some(reply) = reply
+                        && let Some(tx) = tx_bg.lock().unwrap().as_ref()
+                    {
+                        let _ = tx.send(format!("event: message\ndata: {reply}\n\n"));
+                    }
+                }
+            });
+        }
+    });
+
+    let state = state();
+    let events: Arc<std::sync::Mutex<Vec<crate::agent::mcp::McpStreamEvent>>> = Arc::default();
+    let sub_id = crate::agent_service::agent_mcp_subscribe_impl(
+        &state,
+        Some(crate::agent_service::agent_mcp_last_seq(&state)),
+        Arc::new({
+            let events = Arc::clone(&events);
+            move |ev: crate::events::Sequenced<crate::agent::mcp::McpStreamEvent>| {
+                events.lock().unwrap().push(ev.event);
+                true
+            }
+        }),
+    )
+    .expect("subscribes");
+
+    let sse = AgentMcpServer {
+        transport: McpTransportConfig::Sse {
+            url: sse_url,
+            headers: BTreeMap::new(),
+        },
+        ..stdio_server("live-sse")
+    };
+    let saved = agent_mcp_server_save_impl(&state, sse.clone(), false).expect("saves");
+
+    // Wait for background connect-on-save to report Running with tool_count = Some(1).
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let seen = events.lock().unwrap().clone();
+        let ready = seen.iter().any(|ev| {
+            matches!(
+                ev,
+                crate::agent::mcp::McpStreamEvent::Status(s)
+                    if s.server_id == saved.id
+                        && s.status == McpServerStatus::Running
+                        && s.tool_count == Some(1)
+            )
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "did not observe Running with tool_count=Some(1); saw {seen:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(crate::agent_service::agent_mcp_unsubscribe_impl(
+        &state, sub_id
+    ));
+
+    let probe = agent_mcp_server_test_impl(&state, sse)
+        .await
+        .expect("tests sse");
+    assert!(probe.ok && probe.tool_names == ["hello"], "{probe:?}");
 }

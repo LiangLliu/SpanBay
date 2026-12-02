@@ -26,7 +26,9 @@ type Slots<'a> = (&'a mut BTreeMap<String, String>, SecretRefFn);
 fn slots(config: &mut McpTransportConfig) -> Slots<'_> {
     match config {
         McpTransportConfig::Stdio { env, .. } => (env, SecretRef::mcp_env),
-        McpTransportConfig::Http { headers, .. } => (headers, SecretRef::mcp_header),
+        McpTransportConfig::Http { headers, .. } | McpTransportConfig::Sse { headers, .. } => {
+            (headers, SecretRef::mcp_header)
+        }
     }
 }
 
@@ -141,6 +143,10 @@ pub fn resolve_transport_with_globals(
             url: resolve_str(url)?,
             headers: resolve_all(headers)?,
         },
+        McpTransportConfig::Sse { url, headers } => McpTransportConfig::Sse {
+            url: resolve_str(url)?,
+            headers: resolve_all(headers)?,
+        },
     })
 }
 
@@ -165,7 +171,7 @@ pub fn mcp_transport_global_refs(config: &McpTransportConfig) -> Vec<String> {
                 scan(val);
             }
         }
-        McpTransportConfig::Http { url, headers } => {
+        McpTransportConfig::Http { url, headers } | McpTransportConfig::Sse { url, headers } => {
             scan(url);
             for val in headers.values() {
                 scan(val);
@@ -253,7 +259,7 @@ pub fn prune_server_secrets(
 ) -> Result<(), AppError> {
     let (names, secret_ref): (Vec<&String>, SecretRefFn) = match previous {
         McpTransportConfig::Stdio { env, .. } => (env.keys().collect(), SecretRef::mcp_env),
-        McpTransportConfig::Http { headers, .. } => {
+        McpTransportConfig::Http { headers, .. } | McpTransportConfig::Sse { headers, .. } => {
             (headers.keys().collect(), SecretRef::mcp_header)
         }
     };
@@ -261,15 +267,45 @@ pub fn prune_server_secrets(
         (McpTransportConfig::Stdio { .. }, Some(McpTransportConfig::Stdio { env, .. })) => {
             env.contains_key(name)
         }
-        (McpTransportConfig::Http { .. }, Some(McpTransportConfig::Http { headers, .. })) => {
-            headers.contains_key(name)
-        }
+        (
+            McpTransportConfig::Http { .. } | McpTransportConfig::Sse { .. },
+            Some(
+                McpTransportConfig::Http { headers, .. } | McpTransportConfig::Sse { headers, .. },
+            ),
+        ) => headers.contains_key(name),
         _ => false,
     };
     for name in names.into_iter().filter(|name| !kept(name)) {
         store.delete(secret_ref(server_id, name).as_str())?;
     }
     Ok(())
+}
+
+/// Returns masked [`SecretHint`]s for stored `env` / `headers` entries of `config` that reference
+/// `server_id`'s own secret slots (never returns raw values).
+#[must_use]
+pub fn transport_secret_hints(
+    store: &dyn SecretStore,
+    server_id: &str,
+    config: &McpTransportConfig,
+) -> BTreeMap<String, SecretHint> {
+    let (values, secret_ref): (&BTreeMap<String, String>, SecretRefFn) = match config {
+        McpTransportConfig::Stdio { env, .. } => (env, SecretRef::mcp_env),
+        McpTransportConfig::Http { headers, .. } | McpTransportConfig::Sse { headers, .. } => {
+            (headers, SecretRef::mcp_header)
+        }
+    };
+    let mut out = BTreeMap::new();
+    for (name, value) in values {
+        let reference = secret_ref(server_id, name);
+        if *value == reference.placeholder()
+            && let Ok(hint) = store.hint(reference.as_str())
+            && hint.has_secret
+        {
+            out.insert(name.clone(), hint);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -1330,3 +1330,390 @@ async fn progress_keeps_a_call_alive_list_changes_are_noticed_and_resources_read
         .unwrap();
     assert_eq!(read.text(), "notes body");
 }
+
+// ---- legacy HTTP+SSE transport tests ----
+
+#[test]
+fn sse_endpoint_resolution_enforces_same_origin_and_credentials() {
+    let base = url::Url::parse("https://mcp.example.com/v1/sse").unwrap();
+    assert_eq!(
+        sse::resolve_same_origin_endpoint(&base, "/messages?session=abc")
+            .unwrap()
+            .as_str(),
+        "https://mcp.example.com/messages?session=abc"
+    );
+    assert_eq!(
+        sse::resolve_same_origin_endpoint(&base, "messages?id=2")
+            .unwrap()
+            .as_str(),
+        "https://mcp.example.com/v1/messages?id=2"
+    );
+    // Explicit default port matches implicit default port.
+    assert_eq!(
+        sse::resolve_same_origin_endpoint(&base, "https://mcp.example.com:443/messages")
+            .unwrap()
+            .as_str(),
+        "https://mcp.example.com/messages"
+    );
+    let ipv6_base = url::Url::parse("http://[::1]:8080/sse").unwrap();
+    assert_eq!(
+        sse::resolve_same_origin_endpoint(&ipv6_base, "/msg")
+            .unwrap()
+            .as_str(),
+        "http://[::1]:8080/msg"
+    );
+
+    for bad in [
+        "",
+        "   ",
+        "https://evil.example.com/messages",
+        "//evil.example.com/messages",
+        "\\\\evil.example.com/messages",
+        "https://mcp.example.com:8443/messages",
+        "http://mcp.example.com/messages",
+        "file:///etc/passwd",
+        "https://user:pass@mcp.example.com/messages",
+        "/messages\r\nX-Injected: 1",
+    ] {
+        assert!(
+            sse::resolve_same_origin_endpoint(&base, bad).is_err(),
+            "expected endpoint `{bad}` to be rejected"
+        );
+    }
+}
+
+struct FakeSse {
+    url: String,
+    endpoint_override: Arc<Mutex<Option<String>>>,
+    reject: Arc<Mutex<Option<u16>>>,
+    redirect_to: Arc<Mutex<Option<String>>>,
+    log: Arc<Mutex<Vec<Logged>>>,
+    stream_closer: Arc<Mutex<Option<std::sync::mpsc::Sender<Option<String>>>>>,
+}
+
+impl FakeSse {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/sse", listener.local_addr().unwrap());
+        let endpoint_override: Arc<Mutex<Option<String>>> = Arc::default();
+        let reject: Arc<Mutex<Option<u16>>> = Arc::default();
+        let redirect_to: Arc<Mutex<Option<String>>> = Arc::default();
+        let log: Arc<Mutex<Vec<Logged>>> = Arc::default();
+        let stream_closer: Arc<Mutex<Option<std::sync::mpsc::Sender<Option<String>>>>> =
+            Arc::default();
+        let (ep, rej, redir, shared_log, closer) = (
+            Arc::clone(&endpoint_override),
+            Arc::clone(&reject),
+            Arc::clone(&redirect_to),
+            Arc::clone(&log),
+            Arc::clone(&stream_closer),
+        );
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (ep, rej, redir, shared_log, closer) = (
+                    Arc::clone(&ep),
+                    Arc::clone(&rej),
+                    Arc::clone(&redir),
+                    Arc::clone(&shared_log),
+                    Arc::clone(&closer),
+                );
+                std::thread::spawn(move || {
+                    serve_sse(stream, &ep, &rej, &redir, &shared_log, &closer);
+                });
+            }
+        });
+        Self {
+            url,
+            endpoint_override,
+            reject,
+            redirect_to,
+            log,
+            stream_closer,
+        }
+    }
+
+    fn config_with(&self, headers: &[(&str, &str)]) -> McpTransportConfig {
+        McpTransportConfig::Sse {
+            url: self.url.clone(),
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        }
+    }
+
+    fn close_stream(&self) {
+        if let Some(tx) = lock(&self.stream_closer).take() {
+            let _ = tx.send(None);
+        }
+    }
+
+    fn logged(&self, verb: &str) -> Vec<Logged> {
+        lock(&self.log)
+            .iter()
+            .filter(|e| e.verb == verb)
+            .map(|e| Logged {
+                verb: e.verb.clone(),
+                headers: e.headers.clone(),
+                body: e.body.clone(),
+            })
+            .collect()
+    }
+}
+
+fn serve_sse(
+    mut stream: TcpStream,
+    endpoint_override: &Mutex<Option<String>>,
+    reject: &Mutex<Option<u16>>,
+    redirect_to: &Mutex<Option<String>>,
+    log: &Mutex<Vec<Logged>>,
+    stream_closer: &Mutex<Option<std::sync::mpsc::Sender<Option<String>>>>,
+) {
+    let Ok(clone) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(clone);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let mut parts = request_line.split_whitespace();
+    let verb = parts.next().unwrap_or_default().to_owned();
+    let path = parts.next().unwrap_or_default().to_owned();
+    let mut headers = HashMap::new();
+    let mut length = 0usize;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            let lower = name.trim().to_ascii_lowercase();
+            if lower == "content-length" {
+                length = value.trim().parse().unwrap_or(0);
+            }
+            headers.insert(lower, value.trim().to_owned());
+        }
+    }
+    let mut body_bytes = vec![0u8; length];
+    if length > 0 && reader.read_exact(&mut body_bytes).is_err() {
+        return;
+    }
+    let body: Value = if body_bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body_bytes).unwrap_or(Value::Null)
+    };
+    lock(log).push(Logged {
+        verb: verb.clone(),
+        headers: headers.clone(),
+        body: body.clone(),
+    });
+
+    if let Some(target) = lock(redirect_to).clone() {
+        respond(
+            &mut stream,
+            "302 Found",
+            "text/plain",
+            &format!("Location: {target}\r\n"),
+            "moved",
+        );
+        return;
+    }
+    if let Some(status) = *lock(reject) {
+        let auth = headers.get("authorization").cloned().unwrap_or_default();
+        respond(
+            &mut stream,
+            &format!("{status} Rejected"),
+            "text/plain",
+            "",
+            &format!("denied {auth}"),
+        );
+        return;
+    }
+
+    if verb == "GET" && path == "/sse" {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+        *lock(stream_closer) = Some(tx);
+        let endpoint = lock(endpoint_override)
+            .clone()
+            .unwrap_or_else(|| "/messages?session=s1".to_owned());
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+        if stream.write_all(head.as_bytes()).is_err() {
+            return;
+        }
+        if stream
+            .write_all(format!("event: endpoint\ndata: {endpoint}\n\n").as_bytes())
+            .is_err()
+        {
+            return;
+        }
+        let _ = stream.flush();
+        while let Ok(Some(frame)) = rx.recv() {
+            if stream.write_all(frame.as_bytes()).is_err() {
+                break;
+            }
+            let _ = stream.flush();
+        }
+        return;
+    }
+
+    if verb == "POST" && path == "/messages?session=s1" {
+        let method = body["method"].as_str().unwrap_or_default();
+        let id = body["id"].clone();
+        let reply = match method {
+            "initialize" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "serverInfo": {"name": "fake-sse", "version": "1"}
+                }
+            })),
+            "tools/list" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "tools": [{
+                        "name": "ping_tool",
+                        "description": "echoes input",
+                        "inputSchema": {"type": "object"},
+                        "annotations": {"readOnlyHint": true}
+                    }]
+                }
+            })),
+            "tools/call" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "content": [{"type": "text", "text": body["params"]["arguments"].to_string()}]
+                }
+            })),
+            m if m.starts_with("notifications/") => None,
+            _ => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32601, "message": "Method not found"}
+            })),
+        };
+        respond(&mut stream, "202 Accepted", "text/plain", "", "");
+        if let Some(reply) = reply
+            && let Some(tx) = lock(stream_closer).as_ref()
+        {
+            let _ = tx.send(Some(format!("event: message\ndata: {reply}\n\n")));
+        }
+        return;
+    }
+
+    respond(&mut stream, "404 Not Found", "text/plain", "", "not found");
+}
+
+#[tokio::test]
+async fn sse_round_trip_rejects_cross_origin_redirects_and_tracks_liveness() {
+    let server = FakeSse::start();
+    let manager = McpManager::new();
+    let secret = "Bearer sse-secret-token-998877";
+    let cfg = server.config_with(&[("Authorization", secret), ("X-Custom", "ok")]);
+
+    // 1. Full round-trip: GET /sse -> endpoint -> initialize (2024-11-05) -> tools/list -> tools/call.
+    let tools = manager
+        .ensure_tools("sse-1", &cfg, None, LONG)
+        .await
+        .unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "ping_tool");
+    assert_eq!(manager.status("sse-1"), McpServerStatus::Running);
+
+    let conn = manager.connection("sse-1", &cfg, None, LONG).await.unwrap();
+    assert_eq!(conn.server_info().name, "fake-sse");
+    assert_eq!(conn.server_info().protocol_version, "2024-11-05");
+    assert!(conn.is_alive());
+
+    let out = conn
+        .call_tool("ping_tool", json!({"n": 7}), LONG, None)
+        .await
+        .unwrap();
+    assert_eq!(out.text(), "{\"n\":7}");
+
+    let gets = server.logged("GET");
+    assert_eq!(gets[0].headers["accept"], "text/event-stream");
+    assert_eq!(gets[0].headers["x-custom"], "ok");
+    let posts = server.logged("POST");
+    assert_eq!(posts[0].body["method"], "initialize");
+    assert_eq!(posts[0].body["params"]["protocolVersion"], "2024-11-05");
+    assert_eq!(posts[0].headers["x-custom"], "ok");
+
+    // Diagnostic logs are recorded for SSE and never leak the secret.
+    let log = manager.log("sse-1");
+    assert!(log.iter().any(|l| l.contains("SSE endpoint ready")));
+    assert!(log.iter().all(|l| !l.contains("sse-secret-token-998877")));
+
+    // Closing the SSE stream marks the connection dead so status leaves Running.
+    server.close_stream();
+    assert!(wait_until(|| !conn.is_alive()).await);
+    manager.disconnect("sse-1");
+
+    // 2. Cross-origin `endpoint` event is rejected before any POST is sent.
+    let evil = FakeSse::start();
+    *lock(&evil.endpoint_override) = Some("https://attacker.example/messages".to_owned());
+    let err = McpConnection::connect(&evil.config_with(&[]), None, None, LONG)
+        .await
+        .err()
+        .expect("cross-origin endpoint must fail");
+    assert!(err.message().contains("origin"), "{err}");
+    assert!(evil.logged("POST").is_empty());
+
+    // 3. Redirect on GET /sse is never followed.
+    let redir = FakeSse::start();
+    *lock(&redir.redirect_to) = Some("https://attacker.example/sse".to_owned());
+    let err = McpConnection::connect(
+        &redir.config_with(&[("Authorization", secret)]),
+        None,
+        None,
+        LONG,
+    )
+    .await
+    .err()
+    .expect("redirect must fail");
+    assert!(err.message().contains("302"), "{err}");
+    assert!(!err.message().contains("sse-secret-token-998877"));
+
+    // 4. 401 -> NeedsAuth and secret scrubbed.
+    let unauth = FakeSse::start();
+    *lock(&unauth.reject) = Some(401);
+    let err = manager
+        .ensure_tools(
+            "sse-401",
+            &unauth.config_with(&[("Authorization", secret)]),
+            None,
+            LONG,
+        )
+        .await
+        .expect_err("401 must fail");
+    assert!(!err.message().contains("sse-secret-token-998877"));
+    assert_eq!(manager.status("sse-401"), McpServerStatus::NeedsAuth);
+}
+
+#[test]
+fn check_stdio_executable_detects_missing_and_present_binaries() {
+    let err = check_stdio_executable("definitely-missing-mcp-binary-xyz", &BTreeMap::new())
+        .expect_err("missing binary must fail");
+    assert!(matches!(err, AppError::Io { .. }), "{err:?}");
+    assert!(err.message().contains("definitely-missing-mcp-binary-xyz"));
+
+    let dir = std::env::temp_dir().join(format!("spanbay-mcp-bin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = dir.join("fake-mcp-bin");
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = BTreeMap::from([("PATH".to_owned(), dir.to_string_lossy().into_owned())]);
+    let found = check_stdio_executable("fake-mcp-bin", &env).expect("finds executable in env.PATH");
+    assert_eq!(found, bin);
+    let _ = std::fs::remove_dir_all(&dir);
+}

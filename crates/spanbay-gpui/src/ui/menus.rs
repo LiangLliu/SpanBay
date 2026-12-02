@@ -169,6 +169,35 @@ pub fn menu_option(
     row
 }
 
+/// Text-only popover menu option matching prototype `.pop-opt` (`padding: 7px 9px`, `6px` radius,
+/// `12px`, `--ink-2` -> `--ink-1` + `--bg-hover` on hover, no leading icon).
+pub fn pop_opt(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let p = palette(cx);
+    let hover_bg = to_hsla(p.hover.composite_over(p.overlay));
+    let hover_fg = to_hsla(p.ink);
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(9.0))
+        .py(px(7.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .text_xs()
+        .text_color(to_hsla(p.ink_2))
+        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+        .on_click(on_click)
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+}
+
 /// Standard clickable popover menu item with leading icon and optional danger red tint.
 ///
 /// Builds its own `Stateful<Div>` with a single `.hover(...)` style (never layering on top of

@@ -5,24 +5,26 @@
 //! connecting resolves them. The secret store is never called while `state.store()` is held. The
 //! status, restart, log and subscribe use-cases expose what `agent::mcp::McpManager` knows.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use super::tools::{builtin_available, builtin_specs, list_mcp_tools};
 use crate::agent::mcp::{
-    AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpTool,
-    McpTransportConfig, McpTrustState, TEST_ID_PREFIX, config_fingerprint, delete_server_secrets,
-    effective_hints, externalize_transport, mcp_name_key, mcp_policy_key, mcp_tool_name,
-    prune_server_secrets, resolve_transport_with_globals, tool_fingerprint,
+    AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpStreamEvent,
+    McpTool, McpTransportConfig, McpTrustState, TEST_ID_PREFIX, check_stdio_executable,
+    config_fingerprint, delete_server_secrets, effective_hints, externalize_transport,
+    mcp_name_key, mcp_policy_key, mcp_tool_name, prune_server_secrets,
+    resolve_transport_with_globals, tool_fingerprint, transport_secret_hints,
 };
 use crate::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
 use crate::agent::skills::{MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill};
-use crate::error::AppError;
-use crate::settings::Settings;
-
-use super::tools::{builtin_available, builtin_specs, list_mcp_tools};
 use crate::app::factory_service::new_entity_id;
 use crate::app::{AppState, command_error, current_time_ms};
+use crate::error::AppError;
+use crate::events::{EventSink, Sequenced};
+use crate::settings::Settings;
 
 fn validate_transport(transport: &McpTransportConfig) -> Result<(), AppError> {
     match transport {
@@ -36,7 +38,7 @@ fn validate_transport(transport: &McpTransportConfig) -> Result<(), AppError> {
                 "an MCP stdio server's working directory must be an absolute path",
             ))
         }
-        McpTransportConfig::Http { url, .. } => {
+        McpTransportConfig::Http { url, .. } | McpTransportConfig::Sse { url, .. } => {
             if spanbay_model::variables::contains_global_ref(url) {
                 Ok(())
             } else {
@@ -47,7 +49,7 @@ fn validate_transport(transport: &McpTransportConfig) -> Result<(), AppError> {
                         Ok(())
                     }
                     _ => Err(AppError::validation(
-                        "an MCP http server needs an http:// or https:// URL",
+                        "an MCP http/sse server needs an http:// or https:// URL",
                     )),
                 }
             }
@@ -187,6 +189,8 @@ fn view_of(state: &AppState, server: AgentMcpServer) -> AgentMcpServerView {
     let counts = state.agent.mcp.tool_counts(&server);
     let (trust, drifted) = trust_of(state, &server);
     let needs_restart = state.agent.mcp.needs_restart(&server.id);
+    let secret_hints =
+        transport_secret_hints(state.secrets().as_ref(), &server.id, &server.transport);
     AgentMcpServerView {
         status: server_status(state, &server),
         tool_count: counts.0,
@@ -194,6 +198,7 @@ fn view_of(state: &AppState, server: AgentMcpServer) -> AgentMcpServerView {
         trust_state: Some(trust),
         drifted_tools: (!drifted.is_empty()).then_some(drifted),
         needs_restart,
+        secret_hints,
         server,
     }
 }
@@ -369,12 +374,51 @@ pub fn agent_mcp_server_save_impl(
         }
     }
     if server.enabled {
-        state.agent.mcp.restart(&server.id);
+        queue_mcp_connect(state, &server);
     } else {
         state.agent.mcp.mark_disabled(&server.id);
     }
     state.sync.notify_changed();
     Ok(server)
+}
+
+/// Connects an enabled, reviewed MCP server and caches its tools on the ambient Tokio runtime
+/// when one is running, so saving immediately transitions `Starting -> Running` (or `Error` /
+/// `NeedsAuth`). Without a runtime, marks the server `Idle`.
+fn queue_mcp_connect(state: &AppState, server: &AgentMcpServer) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        state.agent.mcp.mark_idle(&server.id);
+        return;
+    };
+    state.agent.mcp.restart(&server.id);
+    let state_bg = state.clone();
+    let server_bg = server.clone();
+    let handle = runtime
+        .spawn(async move {
+            let proxy = app_proxy(&state_bg);
+            match resolve_blocking(&state_bg, server_bg.id.clone(), server_bg.transport.clone())
+                .await
+            {
+                Ok(transport) => {
+                    let _ = state_bg
+                        .agent
+                        .mcp
+                        .ensure_tools(&server_bg.id, &transport, proxy.as_deref(), CONNECT_TIMEOUT)
+                        .await;
+                }
+                Err(AppError::Validation { .. }) => {
+                    state_bg.agent.mcp.mark_needs_auth(&server_bg.id);
+                }
+                Err(error) => {
+                    state_bg
+                        .agent
+                        .mcp
+                        .mark_error(&server_bg.id, error.message().to_owned());
+                }
+            }
+        })
+        .abort_handle();
+    state.agent.mcp.register_connect_task(&server.id, handle);
 }
 
 /// Saves an MCP server arriving from sync/import without counting it as reviewed by the user:
@@ -538,7 +582,8 @@ pub async fn agent_mcp_server_restart_impl(
     })
 }
 
-/// The last 200 stderr lines of a stdio server (secrets redacted), oldest first.
+/// The last 200 redacted log lines of an MCP server (stdio stderr plus `[spanbay]` connection and
+/// diagnostic lines for stdio, HTTP, and SSE), oldest first.
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id.
@@ -564,6 +609,39 @@ pub fn agent_mcp_server_log_impl(
 #[must_use]
 pub fn agent_mcp_last_seq(state: &AppState) -> u64 {
     state.agent.mcp.last_seq()
+}
+
+/// Subscribes `sink` to live MCP server status changes (`McpStreamEvent`), replaying events after
+/// `from_seq` (or all remembered events when `None`) and emitting `Gap` on eviction.
+///
+/// # Errors
+/// [`AppError::Conflict`] when the hub has too many subscribers (or `from_seq` is `None` and the
+/// replay ring has evicted sequence 1).
+pub fn agent_mcp_subscribe_impl(
+    state: &AppState,
+    from_seq: Option<u64>,
+    sink: Arc<dyn EventSink<Sequenced<McpStreamEvent>>>,
+) -> Result<u64, AppError> {
+    state.agent.mcp.subscribe(from_seq, sink)
+}
+
+/// Ends an [`agent_mcp_subscribe_impl`] subscription; returns whether it existed.
+pub fn agent_mcp_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
+    state.agent.mcp.unsubscribe(subscription_id)
+}
+
+/// Checks whether a stdio MCP `command` exists as an executable file on `env["PATH"]` or the
+/// user's login-shell `PATH`, returning the resolved path string.
+///
+/// Blocking I/O: call off UI and async executor threads.
+///
+/// # Errors
+/// [`AppError::Validation`] if `command` is empty; [`AppError::Io`] if not found or not executable.
+pub fn agent_mcp_check_executable_impl(
+    command: &str,
+    env: &BTreeMap<String, String>,
+) -> Result<String, AppError> {
+    check_stdio_executable(command, env).map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Resolves `transport`'s `{{secret:mcp.*}}` and `{{global.KEY}}` placeholders on a blocking
