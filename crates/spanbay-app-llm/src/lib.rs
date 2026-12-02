@@ -157,7 +157,6 @@ use spanbay_store::DbConnection as Connection;
 
 use app::{AppState, current_time_ms};
 use error::AppError;
-use llm::catalog;
 use llm::runtime::DbHandle;
 use llm::safe_http::client::ReqwestSafeHttp;
 use llm::store::Provider;
@@ -227,10 +226,6 @@ fn next_provider_position(taken: &[Provider]) -> i64 {
         .map(|provider| provider.position)
         .max()
         .map_or(0, |last| last.saturating_add(1))
-}
-
-pub(crate) fn ensure_catalog(connection: &Connection) -> Result<(), AppError> {
-    catalog::seed_bundled_if_empty(connection).map(|_| ())
 }
 
 pub(crate) async fn with_db_blocking<T: Send + 'static>(

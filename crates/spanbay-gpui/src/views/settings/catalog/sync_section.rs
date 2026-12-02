@@ -2,7 +2,7 @@
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::app::current_time_ms;
-use spanbay_desktop::core::model::model_catalog::{CatalogOrigin, SYNC_INTERVAL_DAYS};
+use spanbay_desktop::core::model::model_catalog::SYNC_INTERVAL_DAYS;
 
 use crate::ui::{
     Anchor, StatusShape, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, dismissible_banner,
@@ -11,7 +11,7 @@ use crate::ui::{
 };
 
 use super::CatalogSettingsView;
-use super::format::{format_ago, format_next_due, format_sync_error, format_ymd};
+use super::format::{format_ago, format_next_due, format_sync_error};
 
 pub fn render_flash_banner(
     tone: Tone,
@@ -40,15 +40,12 @@ pub fn render_sync_section(
     let now_ms = current_time_ms();
 
     let (headline, subline, interval_days, next_line, err_line) = if let Some(st) = &view.status {
-        let head = match (st.origin, st.last_success_ms) {
-            (CatalogOrigin::ModelsDev, Some(ts)) => {
+        let head = match st.last_success_ms {
+            Some(ts) => {
                 let ago = format_ago(ts, now_ms, lang);
                 s_tr.sync_section_models_dev_synced(ago)
             }
-            _ => {
-                let date = format_ymd(st.snapshot_at_ms);
-                s_tr.sync_section_models_dev_built_in_snapshot(date)
-            }
+            None => s_tr.sync_section_models_dev_not_synced().to_owned(),
         };
         let sub = if let Some(pg) = &view.page {
             s_tr.sync_section_models_catalog_offers_custom_local(
@@ -85,8 +82,14 @@ pub fn render_sync_section(
         StatusShape::Run
     } else if err_line.is_some() {
         StatusShape::Warn
-    } else {
+    } else if view
+        .status
+        .as_ref()
+        .is_some_and(|st| st.last_success_ms.is_some())
+    {
         StatusShape::Ok
+    } else {
+        StatusShape::Idle
     };
 
     let interval_label = match interval_days {

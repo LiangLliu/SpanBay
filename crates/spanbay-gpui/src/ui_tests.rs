@@ -2535,6 +2535,37 @@ mod gpui_integration {
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
         let settings = settings_get_impl(rt.state());
 
+        // Fresh databases start with an empty model catalog (no bundled snapshot); simulate a
+        // completed models.dev sync so catalog matching and provider pricing basis can be tested.
+        {
+            use spanbay_desktop::core::app::llm_model_catalog_status_impl;
+            use spanbay_desktop::core::llm::catalog;
+            use spanbay_desktop::core::model::model_catalog::ModelRecord;
+
+            let initial = llm_model_catalog_status_impl(rt.state()).expect("initial status");
+            assert_eq!(
+                (initial.entry_count, initial.last_success_ms),
+                (0, None),
+                "fresh catalog must start empty without a bundled snapshot"
+            );
+            let synced_rows = vec![ModelRecord {
+                family: "openai".to_owned(),
+                family_name: "OpenAI".to_owned(),
+                model_id: "gpt-4o".to_owned(),
+                name: "GPT-4o".to_owned(),
+                currency: "USD".to_owned(),
+                context_tokens: Some(128_000),
+                max_output_tokens: Some(16_384),
+                input_per_mtok: Some(2.5),
+                output_per_mtok: Some(10.0),
+                synced_at_ms: 1_700_000_000_000,
+                ..ModelRecord::default()
+            }];
+            let store = rt.state().store();
+            catalog::apply_sync(store.connection(), &synced_rows, 1_700_000_000_000, 12)
+                .expect("seed synced catalog rows");
+        }
+
         let cloud = llm_provider_save_impl(
             rt.state(),
             Provider {

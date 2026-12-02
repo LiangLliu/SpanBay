@@ -34,19 +34,6 @@ impl StoredRow {
     }
 }
 
-/// Whether any row still lacks its key (a database whose rows were written before keys existed) or
-/// any pricing row its model.
-///
-/// # Errors
-/// Any `SQLite` failure.
-pub(super) fn needs_regroup(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.prepare_cached(
-        "SELECT EXISTS (SELECT 1 FROM model_catalog WHERE model_key = '')
-             OR EXISTS (SELECT 1 FROM model_pricing WHERE model_key = '')",
-    )?
-    .query_row([], |row| row.get(0))
-}
-
 /// Recomputes `model_key`, `publisher` and `publisher_name` of every row and writes the ones
 /// that changed, then the model of every pricing row. Run inside the transaction of every catalog
 /// write.

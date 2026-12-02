@@ -1,4 +1,4 @@
-//! The sync schedule and provenance of the catalog (`model_catalog_sync`): the stored state, the
+//! The sync schedule and status of the catalog (`model_catalog_sync`): the stored state, the
 //! outcome of the last attempt, the automatic interval, and the status views built from them.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use spanbay_base::error::AppError;
 use spanbay_model::model_catalog::{
-    CatalogOrigin, DEFAULT_SYNC_INTERVAL_DAYS, MODELS_DEV_URL, ModelCatalogStatus,
-    ModelCatalogSyncReport, SYNC_INTERVAL_DAYS,
+    DEFAULT_SYNC_INTERVAL_DAYS, MODELS_DEV_URL, ModelCatalogStatus, ModelCatalogSyncReport,
+    SYNC_INTERVAL_DAYS,
 };
 
 use super::{db_error, models_dev};
@@ -23,9 +23,9 @@ const MAX_ERROR_CHARS: usize = 500;
 /// picture is [`ModelCatalogStatus`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogStatus {
-    /// `bundled` until a sync succeeded, then `models.dev`.
+    /// `models.dev` once a sync succeeded, otherwise `user`.
     pub source: String,
-    /// When the rows were last fetched (the snapshot date while bundled), Unix milliseconds.
+    /// When the rows were last synced (`0` when only user rows exist), Unix milliseconds.
     pub fetched_at_ms: i64,
     pub entry_count: u64,
 }
@@ -33,10 +33,6 @@ pub struct CatalogStatus {
 /// The stored sync state (`model_catalog_sync`), or its defaults when no row exists yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncState {
-    /// Bundled snapshot until a sync succeeded.
-    pub origin: CatalogOrigin,
-    /// Date of the bundled snapshot, Unix ms.
-    pub snapshot_at_ms: i64,
     pub last_success_ms: Option<i64>,
     /// The last attempt, successful or not.
     pub last_attempt_ms: Option<i64>,
@@ -50,8 +46,6 @@ pub struct SyncState {
 impl Default for SyncState {
     fn default() -> Self {
         Self {
-            origin: CatalogOrigin::Builtin,
-            snapshot_at_ms: 0,
             last_success_ms: None,
             last_attempt_ms: None,
             last_error: None,
@@ -62,12 +56,14 @@ impl Default for SyncState {
 }
 
 impl SyncState {
-    /// When the next automatic sync is due: one interval after the last success (or after the
-    /// snapshot date before the first), and not before the backoff of a failed attempt ended.
+    /// When the next automatic sync is due: immediately (`0`) before the first sync, one interval
+    /// after the last success, and never before the backoff of a failed attempt ends.
     #[must_use]
     pub fn next_due_ms(&self) -> i64 {
-        let base = self.last_success_ms.unwrap_or(self.snapshot_at_ms);
-        let interval = base.saturating_add(i64::from(self.auto_interval_days) * DAY_MS);
+        let interval = match self.last_success_ms {
+            Some(at) => at.saturating_add(i64::from(self.auto_interval_days) * DAY_MS),
+            None => 0,
+        };
         let backoff = match (&self.last_error, self.last_attempt_ms) {
             (Some(_), Some(at)) => at.saturating_add(FAILED_ATTEMPT_BACKOFF_MS),
             _ => 0,
@@ -78,25 +74,23 @@ impl SyncState {
 
 /// Maps the `model_catalog_sync` row selected by [`sync_state`].
 fn read_sync_state(row: &Row<'_>) -> rusqlite::Result<SyncState> {
-    let last_success_ms: Option<i64> = row.get(2)?;
+    let last_success_ms: Option<i64> = row.get(0)?;
     Ok(SyncState {
-        origin: CatalogOrigin::parse(&row.get::<_, String>(0)?).unwrap_or(CatalogOrigin::Builtin),
-        snapshot_at_ms: row.get(1)?,
         last_success_ms,
-        last_attempt_ms: row.get(3)?,
-        last_error: row.get(4)?,
+        last_attempt_ms: row.get(1)?,
+        last_error: row.get(2)?,
         last_report: match last_success_ms {
             Some(finished_at_ms) => Some(ModelCatalogSyncReport {
-                added: to_u32(row.get(5)?),
-                updated: to_u32(row.get(6)?),
-                unchanged: to_u32(row.get(7)?),
-                total_remote: to_u32(row.get(8)?),
+                added: to_u32(row.get(3)?),
+                updated: to_u32(row.get(4)?),
+                unchanged: to_u32(row.get(5)?),
+                total_remote: to_u32(row.get(6)?),
                 finished_at_ms,
-                duration_ms: to_u64(row.get(9)?),
+                duration_ms: to_u64(row.get(7)?),
             }),
             None => None,
         },
-        auto_interval_days: u16::try_from(row.get::<_, i64>(10)?)
+        auto_interval_days: u16::try_from(row.get::<_, i64>(8)?)
             .ok()
             .filter(|days| SYNC_INTERVAL_DAYS.contains(days))
             .unwrap_or(DEFAULT_SYNC_INTERVAL_DAYS),
@@ -110,7 +104,7 @@ fn read_sync_state(row: &Row<'_>) -> rusqlite::Result<SyncState> {
 pub(super) fn sync_state(conn: &Connection) -> Result<SyncState, AppError> {
     let read = || -> rusqlite::Result<Option<SyncState>> {
         conn.prepare_cached(
-            "SELECT origin, snapshot_at_ms, last_success_ms, last_attempt_ms, last_error,
+            "SELECT last_success_ms, last_attempt_ms, last_error,
                     last_added, last_updated, last_unchanged, last_total_remote,
                     last_duration_ms, auto_interval_days
              FROM model_catalog_sync WHERE id = 1",
@@ -127,11 +121,11 @@ pub(super) fn record_success(
     report: &ModelCatalogSyncReport,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO model_catalog_sync (id, origin, last_success_ms, last_attempt_ms,
+        "INSERT INTO model_catalog_sync (id, last_success_ms, last_attempt_ms,
              last_error, last_added, last_updated, last_unchanged, last_total_remote,
              last_duration_ms)
-         VALUES (1, 'models.dev', ?1, ?1, NULL, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (id) DO UPDATE SET origin = 'models.dev',
+         VALUES (1, ?1, ?1, NULL, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET
              last_success_ms = excluded.last_success_ms,
              last_attempt_ms = excluded.last_attempt_ms, last_error = NULL,
              last_added = excluded.last_added, last_updated = excluded.last_updated,
@@ -209,9 +203,7 @@ pub fn sync_status(conn: &Connection, auto_sync: bool) -> Result<ModelCatalogSta
         .map_err(db_error)?;
     let error = state.last_error.as_deref().map(models_dev::error_kind);
     Ok(ModelCatalogStatus {
-        origin: state.origin,
         source_url: MODELS_DEV_URL.to_owned(),
-        snapshot_at_ms: state.snapshot_at_ms,
         entry_count: to_u32(models_dev + user),
         models_dev_count: to_u32(models_dev),
         user_count: to_u32(user),
@@ -241,12 +233,13 @@ pub fn status(conn: &Connection) -> Result<Option<CatalogStatus>, AppError> {
     }
     let state = sync_state(conn)?;
     Ok(Some(CatalogStatus {
-        source: match state.origin {
-            CatalogOrigin::Builtin => "bundled",
-            CatalogOrigin::ModelsDev => "models.dev",
+        source: if state.last_success_ms.is_some() {
+            "models.dev"
+        } else {
+            "user"
         }
         .to_owned(),
-        fetched_at_ms: state.last_success_ms.unwrap_or(state.snapshot_at_ms),
+        fetched_at_ms: state.last_success_ms.unwrap_or(0),
         entry_count: to_u64(entries),
     }))
 }

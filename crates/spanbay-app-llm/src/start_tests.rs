@@ -49,7 +49,7 @@ async fn the_routine_prepares_the_ai_layer_and_reports_it() {
     let fx = Fx::new();
     let report = llm_start_routine_impl(&fx.state, OFFLINE).await;
     assert_eq!(report.gateway, GatewayStart::Off);
-    assert!(report.catalog_ready);
+    assert!(!report.catalog_ready);
     assert!(report.balance_scheduler_started);
     assert_eq!(report.tz_offset_minutes, fx.state.llm().tz_offset_minutes());
     assert_eq!(report.recovered_probe_runs, 0);
@@ -115,7 +115,7 @@ async fn the_five_second_delay_hook_does_not_delay_the_call() {
     assert_eq!(report.gateway, GatewayStart::Scheduled { delay_ms: 5_000 });
     assert!(!llm_gateway_status_impl(&fx.state).running, "not yet");
     assert!(
-        report.catalog_ready && report.balance_scheduler_started,
+        !report.catalog_ready && report.balance_scheduler_started,
         "everything else ran"
     );
     stop_balance_scheduler(&fx.state);
@@ -195,7 +195,7 @@ async fn an_in_memory_state_runs_the_routine_and_reports_the_gateway_it_cannot_s
     let state = AppState::open_in_memory().unwrap();
     let off = llm_start_routine_impl(&state, OFFLINE).await;
     assert_eq!(off.gateway, GatewayStart::Off);
-    assert!(off.catalog_ready);
+    assert!(!off.catalog_ready);
     settings_update_impl(
         &state,
         SettingsSection::Ai,

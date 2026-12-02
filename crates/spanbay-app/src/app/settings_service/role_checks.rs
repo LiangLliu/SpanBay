@@ -4,7 +4,7 @@
 
 use crate::agent::model::SubagentRole;
 use crate::llm::capabilities::Capability;
-use crate::llm::catalog::{self, CatalogIndex};
+use crate::llm::catalog::CatalogIndex;
 use crate::llm::router::{CallKind, RoutingSnapshot};
 use crate::llm::runtime::build_snapshot;
 use crate::llm::store::ModelRef;
@@ -27,7 +27,6 @@ pub fn role_kind_of(
 pub fn load_routing_facts(state: &AppState) -> Result<(RoutingSnapshot, CatalogIndex), AppError> {
     let store = state.store();
     let connection = store.connection();
-    catalog::seed_bundled_if_empty(connection)?;
     Ok((build_snapshot(connection)?, CatalogIndex::load(connection)?))
 }
 

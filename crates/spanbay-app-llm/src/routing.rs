@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::providers::ProviderModelView;
-use super::{ensure_catalog, with_connection};
+use super::with_connection;
 use crate::app::AppState;
 use crate::app::settings_service::role_kind_of as kind_of;
 use crate::error::AppError;
@@ -90,7 +90,6 @@ pub fn llm_model_fallbacks_set_impl(
         model: model_id.to_owned(),
     };
     let (view, warnings) = with_connection(state, |connection| {
-        ensure_catalog(connection)?;
         // From the connection, not the runtime cache: this also works on the in-memory store.
         let snapshot = build_snapshot(connection)?;
         let Some(stored) = store::get_model(connection, provider_id, model_id)? else {
@@ -178,7 +177,6 @@ pub fn llm_model_fallback_candidates_impl(
         model: model_id.to_owned(),
     };
     let (snapshot, catalog) = with_connection(state, |connection| {
-        ensure_catalog(connection)?;
         Ok((build_snapshot(connection)?, CatalogIndex::load(connection)?))
     })?;
     let primary_kind = kind_of(&snapshot, &catalog, &primary)

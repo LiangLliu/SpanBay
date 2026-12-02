@@ -19,7 +19,6 @@ fn by<'a>(parsed: &'a ParsedCatalog, wanted: &str) -> &'a ModelRecord {
 #[test]
 fn the_sample_parses_to_its_chat_and_embedding_models_in_key_order() {
     let parsed = sample();
-    assert_eq!(parsed.snapshot_at_ms, None);
     let keys: Vec<String> = parsed.records.iter().map(key).collect();
     assert_eq!(
         keys,
@@ -193,35 +192,6 @@ fn a_remote_body_needs_at_least_50_models() {
             1
         )
         .is_err()
-    );
-}
-
-#[test]
-fn the_bundled_snapshot_is_small_sorted_and_covers_the_major_labs() {
-    assert!(SNAPSHOT_JSON.len() < 400_000);
-    let snap = bundled_snapshot().unwrap();
-    let at = snap.snapshot_at_ms.unwrap();
-    assert!(at > 1_700_000_000_000 && snap.records.len() > 500);
-    let mut families: Vec<&str> = snap.records.iter().map(|r| r.family.as_str()).collect();
-    families.dedup();
-    for f in [
-        "openai",
-        "anthropic",
-        "google",
-        "deepseek",
-        "alibaba",
-        "zhipuai",
-        "moonshotai",
-        "xai",
-        "mistral",
-        "minimax",
-    ] {
-        assert!(families.contains(&f), "{f}");
-    }
-    assert!(
-        snap.records
-            .windows(2)
-            .all(|w| (&w[0].family, &w[0].model_id) < (&w[1].family, &w[1].model_id))
     );
 }
 

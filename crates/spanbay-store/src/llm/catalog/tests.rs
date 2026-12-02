@@ -1,4 +1,4 @@
-//! Tests of the model catalog persistence (seeding, sync, list, lookup); one module per area.
+//! Tests of the model catalog persistence (sync, list, lookup); one module per area.
 //! The models.dev parsing itself is tested in `spanbay_llm_domain::llm::models_dev`.
 
 use std::collections::HashMap;
@@ -10,13 +10,12 @@ use rusqlite::types::Value;
 use super::sync_state::{SyncState, sync_state};
 use super::*;
 use spanbay_model::model_catalog::{
-    CatalogOrigin, CatalogSyncErrorKind as K, DefaultBasis, ModelCatalogPage, ModelCatalogQuery,
-    PricingFilter, PricingMode, UserModelInput,
+    CatalogSyncErrorKind as K, DefaultBasis, ModelCatalogPage, ModelCatalogQuery, PricingFilter,
+    PricingMode, UserModelInput,
 };
 
 mod list;
 mod lookup;
-mod seed;
 mod sync;
 
 const SAMPLE: &str = include_str!("../../../../../fixtures/models-dev-sample.json");

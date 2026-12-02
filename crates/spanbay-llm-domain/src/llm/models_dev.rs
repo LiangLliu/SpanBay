@@ -1,11 +1,7 @@
-//! models.dev `api.json`: parse it into [`ModelRecord`]s, ship the bundled snapshot, download a
-//! live copy.
+//! models.dev `api.json`: parse it into [`ModelRecord`]s and download a live copy.
 //!
 //! Single responsibility: turn the models.dev JSON (`{ "<provider id>": { name, models: { "<model
-//! id>": { … } } } }`, prices in USD per million tokens) into catalog rows. The bundled snapshot
-//! is the same shape trimmed to the fields read here (`cargo xtask models-snapshot` makes it),
-//! plus one extra top-level entry `_snapshot: { generated_at: "YYYY-MM-DD" }` that is not a
-//! provider and dates it.
+//! id>": { … } } } }`, prices in USD per million tokens) into catalog rows.
 //!
 //! What is imported: models of type chat (or no type) and embedding; every other type (image,
 //! video, speech, transcription, reranking, realtime) is skipped, deprecated models stay. Only
@@ -27,18 +23,12 @@ use spanbay_model::model_catalog::{
     MAX_TOKEN_LIMIT, ModelRecord,
 };
 
-use crate::llm::usage::local_midnight_ms;
-
 /// Longest download accepted.
 const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
 /// Whole-request budget of [`download`].
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// A download that parses to fewer models than this is a truncated or odd body, not a catalog.
 const MIN_REMOTE_MODELS: usize = 50;
-/// The bundled trimmed snapshot (models.dev shape).
-const SNAPSHOT_JSON: &str = include_str!("../../../../fixtures/models-dev-snapshot.json");
-/// The top-level key that dates the bundled snapshot.
-const SNAPSHOT_KEY: &str = "_snapshot";
 
 // The English sync failures start with these prefixes. They are frozen: a failure is stored in
 // `model_catalog_sync.last_error` and `error_kind` reads its kind back from the stored text.
@@ -90,8 +80,6 @@ fn transport_error(error: reqwest::Error) -> AppError {
 pub struct ParsedCatalog {
     /// The importable models, ordered by family then model id.
     pub records: Vec<ModelRecord>,
-    /// The bundled snapshot's date (Unix ms of UTC midnight); `None` for a live download.
-    pub snapshot_at_ms: Option<i64>,
 }
 
 /// A value of the wrong shape becomes `Skipped` instead of failing its parent.
@@ -115,8 +103,6 @@ impl<T> Lenient<T> {
 struct Provider {
     #[serde(default)]
     name: Option<String>,
-    #[serde(default)]
-    generated_at: Option<String>,
     #[serde(default)]
     models: BTreeMap<String, Lenient<Model>>,
 }
@@ -291,18 +277,10 @@ pub fn parse(json: &str, synced_at_ms: i64) -> Result<ParsedCatalog, AppError> {
     let providers: BTreeMap<String, Lenient<Provider>> = serde_json::from_str(json)
         .map_err(|error| AppError::validation(format!("{INVALID_PREFIX}{error}")))?;
     let mut records = Vec::new();
-    let mut snapshot_at_ms = None;
     for (family, provider) in &providers {
         let Some(provider) = provider.value() else {
             continue;
         };
-        if family == SNAPSHOT_KEY {
-            snapshot_at_ms = provider
-                .generated_at
-                .as_deref()
-                .and_then(|day| local_midnight_ms(day, 0));
-            continue;
-        }
         let family_name = non_blank_or(provider.name.as_deref(), family);
         for (id, model) in &provider.models {
             if let Some(record) = model
@@ -313,10 +291,7 @@ pub fn parse(json: &str, synced_at_ms: i64) -> Result<ParsedCatalog, AppError> {
             }
         }
     }
-    Ok(ParsedCatalog {
-        records,
-        snapshot_at_ms,
-    })
+    Ok(ParsedCatalog { records })
 }
 
 /// [`parse`] of a live download, rejected when it holds fewer than the minimum model count.
@@ -330,24 +305,6 @@ pub fn parse_remote(json: &str, synced_at_ms: i64) -> Result<ParsedCatalog, AppE
             "{TOO_FEW_PREFIX}{} models; expected at least {MIN_REMOTE_MODELS}",
             parsed.records.len()
         )));
-    }
-    Ok(parsed)
-}
-
-/// The rows shipped inside the binary, stamped with the snapshot's date.
-///
-/// # Errors
-/// [`AppError::internal`] when the bundled fixture is corrupt or undated.
-pub fn bundled_snapshot() -> Result<ParsedCatalog, AppError> {
-    let corrupt =
-        |why: String| AppError::internal(format!("Bundled model catalog is corrupt: {why}"));
-    let mut parsed =
-        parse(SNAPSHOT_JSON, 0).map_err(|error| corrupt(error.message().to_owned()))?;
-    let at = parsed
-        .snapshot_at_ms
-        .ok_or_else(|| corrupt(format!("no {SNAPSHOT_KEY}.generated_at")))?;
-    for record in &mut parsed.records {
-        record.synced_at_ms = at;
     }
     Ok(parsed)
 }

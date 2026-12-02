@@ -3,6 +3,36 @@
 use super::*;
 
 #[test]
+fn fresh_database_starts_with_empty_catalog_tables() {
+    let c = conn();
+    let tables: Vec<String> = c
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'model_%' OR name LIKE 'llm_catalog%' OR name = 'llm_price_overrides') ORDER BY name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        tables,
+        [
+            "model_alias",
+            "model_catalog",
+            "model_catalog_sync",
+            "model_pricing"
+        ]
+    );
+    assert_eq!(status(&c).unwrap(), None);
+    assert_eq!(sync_state(&c).unwrap(), SyncState::default());
+    let st = sync_status(&c, false).unwrap();
+    assert_eq!(
+        (st.entry_count, st.models_dev_count, st.user_count),
+        (0, 0, 0)
+    );
+    assert_eq!(st.last_success_ms, None);
+    assert_eq!(st.next_due_ms, None);
+}
+
+#[test]
 fn a_sync_counts_added_updated_and_unchanged_rows() {
     let c = conn();
     let records = sample_records();
@@ -114,12 +144,9 @@ fn the_status_classifies_the_last_failure() {
 }
 
 #[test]
-fn the_next_sync_is_due_one_interval_after_success_and_after_a_failure_backoff() {
-    let mut s = SyncState {
-        snapshot_at_ms: 10 * DAY,
-        ..SyncState::default()
-    };
-    assert_eq!(s.next_due_ms(), 17 * DAY);
+fn the_next_sync_is_due_immediately_before_first_sync_then_after_interval_and_backoff() {
+    let mut s = SyncState::default();
+    assert_eq!(s.next_due_ms(), 0);
     s.last_success_ms = Some(20 * DAY);
     s.last_attempt_ms = Some(20 * DAY);
     assert_eq!(s.next_due_ms(), 27 * DAY);

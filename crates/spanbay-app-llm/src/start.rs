@@ -61,7 +61,7 @@ pub enum GatewayStart {
 pub struct StartReport {
     /// The gateway autostart.
     pub gateway: GatewayStart,
-    /// The bundled model catalog is in place (seeded now or earlier).
+    /// Whether the local model catalog holds at least one row (synced or user-defined).
     pub catalog_ready: bool,
     /// The delayed automatic catalog sync task was scheduled. It only downloads while the setting
     /// `ai.providers.catalog_auto_refresh` is on and the next sync is due; it reads both live.
@@ -136,7 +136,6 @@ pub async fn llm_start_routine_impl(state: &AppState, options: StartOptions) -> 
     }
 
     match with_db_blocking(state, |connection| {
-        catalog::seed_bundled_if_empty(connection)?;
         Ok(catalog::status(connection)?.is_some())
     })
     .await

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use spanbay_store::DbConnection as Connection;
 
-use super::{AppState, ensure_catalog, safe_http_for, with_db_blocking};
+use super::{AppState, safe_http_for, with_db_blocking};
 pub(super) use crate::app::sniff_runner::{SniffScanParams, run_sniff_scan, sniff_error};
 use crate::error::AppError;
 use crate::events::EventSink;
@@ -195,7 +195,6 @@ pub(crate) async fn llm_provider_sniff_in(
     let provider_id = input.provider_id.clone();
     let is_resniff = provider_id.is_some();
     let (input, index) = with_db_blocking(state, move |connection| {
-        ensure_catalog(connection)?;
         if let Some(id) = provider_id {
             resolve_stored(connection, &mut input, &id)?;
         }

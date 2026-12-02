@@ -61,7 +61,7 @@ impl CatalogKind {
 /// Who owns a catalog row.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CatalogSource {
-    /// Written by the bundled snapshot or a sync; a sync may rewrite it.
+    /// Written by a models.dev sync; a later sync may rewrite it.
     #[default]
     #[serde(rename = "models.dev")]
     ModelsDev,
@@ -86,38 +86,6 @@ impl CatalogSource {
         match text {
             "models.dev" => Some(Self::ModelsDev),
             "user" => Some(Self::User),
-            _ => None,
-        }
-    }
-}
-
-/// Where the models.dev rows came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CatalogOrigin {
-    /// The snapshot bundled in the binary; no sync has succeeded yet.
-    #[serde(rename = "builtin")]
-    Builtin,
-    /// A successful online sync.
-    #[serde(rename = "models.dev")]
-    ModelsDev,
-}
-
-impl CatalogOrigin {
-    /// The identifier stored in `model_catalog_sync.origin`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Builtin => "builtin",
-            Self::ModelsDev => "models.dev",
-        }
-    }
-
-    /// Parses [`CatalogOrigin::as_str`] output.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "builtin" => Some(Self::Builtin),
-            "models.dev" => Some(Self::ModelsDev),
             _ => None,
         }
     }
@@ -224,8 +192,8 @@ pub struct ModelRecord {
     pub currency: String,
     /// Who owns the row.
     pub source: CatalogSource,
-    /// When the row was written: the snapshot date for bundled rows, the sync time for synced
-    /// rows, the save time for user rows (Unix ms).
+    /// When the row was written: the sync time for synced rows, the save time for user rows
+    /// (Unix ms).
     pub synced_at_ms: i64,
 }
 
@@ -901,15 +869,11 @@ pub struct ModelCatalogSyncReport {
     pub duration_ms: u64,
 }
 
-/// Where the catalog stands: its origin, size, last sync and the automatic-sync schedule.
+/// Where the catalog stands: size, last sync and the automatic-sync schedule.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelCatalogStatus {
-    /// Bundled snapshot until a sync succeeded.
-    pub origin: CatalogOrigin,
     /// Where syncs download from.
     pub source_url: String,
-    /// Date of the bundled snapshot, Unix ms.
-    pub snapshot_at_ms: i64,
     /// All rows.
     pub entry_count: u32,
     /// Rows owned by models.dev.

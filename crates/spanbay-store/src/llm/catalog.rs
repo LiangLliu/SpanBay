@@ -1,10 +1,10 @@
 //! The model catalog: facts and prices of models, sourced from models.dev.
 //!
-//! Persists and queries the `model_catalog` rows. `records` seeds the bundled snapshot and
-//! applies a sync, `sync_state` keeps the sync schedule and status, `user_models` edits the
-//! user's own rows, `list` pages through the rows, `grouping` says which model each row is an
-//! offer of and who released it, `offers` reads a model's offers and its default catalog price,
-//! `index` answers lookups from memory and `resolve` maps a provider's model id to a model.
+//! Persists and queries the `model_catalog` rows. `records` applies a models.dev sync,
+//! `sync_state` keeps the sync schedule and status, `user_models` edits the user's own rows,
+//! `list` pages through the rows, `grouping` says which model each row is an offer of and who
+//! released it, `offers` reads a model's offers and its default catalog price, `index` answers
+//! lookups from memory and `resolve` maps a provider's model id to a model.
 //!
 //! This file answers "which row describes this model id?" ([`lookup`], [`lookup_record`],
 //! [`search`]) and shares the row mapping. Normalisation is limited to the lookup fallbacks (case,
@@ -41,7 +41,7 @@ pub(crate) use list::{PRICING_COLUMNS, model_row, pricing_from_row};
 pub use models_dev::{download, parse_remote};
 pub use offers::ModelOffers;
 pub(crate) use offers::{all_offers, offers_of};
-pub use records::{apply_sync, seed_bundled_if_empty};
+pub use records::apply_sync;
 pub(crate) use resolve::rekey_pricing;
 pub use resolve::resolve;
 pub use sync_state::{

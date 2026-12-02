@@ -820,8 +820,6 @@ CREATE INDEX idx_model_catalog_model_lower ON model_catalog (lower(model_id));
 
 CREATE TABLE model_catalog_sync (
     id                 INTEGER PRIMARY KEY CHECK (id = 1),
-    origin             TEXT NOT NULL DEFAULT 'builtin' CHECK (origin IN ('builtin', 'models.dev')),
-    snapshot_at_ms     INTEGER NOT NULL DEFAULT 0,
     last_success_ms    INTEGER,
     last_attempt_ms    INTEGER,
     last_error         TEXT,

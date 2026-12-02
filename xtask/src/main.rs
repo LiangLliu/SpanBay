@@ -10,7 +10,6 @@ mod docs;
 mod docs_lint;
 mod i18n;
 mod markdown;
-mod models_snapshot;
 mod run_limits;
 mod schema;
 mod tokens;
@@ -52,8 +51,7 @@ fn usage() -> &'static str {
        check-version [--tag vX.Y.Z]          verify Cargo.toml workspace version and optional release tag\n  \
        bundle [--binary <p>] [--out <dir>]   package native macOS .app / Linux release bundle\n  \
        schema-fingerprint [storage-dir]      print the spanbay-store SQLite schema user_version\n  \
-       free-port                             print an available 127.0.0.1 TCP port\n  \
-       models-snapshot <in> [out] [--date]   trim models.dev api.json into fixtures/models-dev-snapshot.json"
+       free-port                             print an available 127.0.0.1 TCP port"
 }
 
 fn main() -> ExitCode {
@@ -85,7 +83,6 @@ fn main() -> ExitCode {
         "bundle" => bundle::run(&root, rest),
         "schema-fingerprint" => schema::run_fingerprint(&root, rest),
         "free-port" => schema::run_free_port(rest),
-        "models-snapshot" => models_snapshot::run(&root, rest),
         "-h" | "--help" | "help" => {
             out_line(usage());
             ExitCode::SUCCESS

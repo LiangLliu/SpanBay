@@ -923,7 +923,7 @@
   "set.sync_kind.workspace": "Workspaces",
   "set.sync_section.catalog_offers_custom_local_cache": "{models_dev_count} catalog offers, {user_count} custom (local cache works offline).",
   "set.sync_section.models_catalog_offers_custom_local": "{total} models, {models_dev_count} catalog offers, {user_count} custom (local cache works offline).",
-  "set.sync_section.models_dev_built_in_snapshot": "models.dev · built-in snapshot ({date})",
+  "set.sync_section.models_dev_not_synced": "models.dev · not synced yet",
   "set.sync_section.models_dev_synced": "models.dev · synced {ago}",
   "set.sync_section.reading_model_catalog": "Reading model catalog…",
   "set.sync_section.synced_added_updated_unchanged": "Synced: {added} added · {updated} updated · {unchanged} unchanged",

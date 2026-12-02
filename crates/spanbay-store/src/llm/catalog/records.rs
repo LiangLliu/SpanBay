@@ -1,7 +1,7 @@
-//! Writes of the models.dev rows: seeding the bundled snapshot (and backfilling what older rows
-//! lack) and applying a sync. A sync writes `models.dev` rows only: a `user` row is never touched,
-//! and a `model_pricing` row keeps its price (regrouping only recomputes which model it prices).
-//! Pricing rows are only read here; `llm::store::pricing` owns their writes.
+//! Writes of the models.dev rows when applying a sync. A sync writes `models.dev` rows only: a
+//! `user` row is never touched, and a `model_pricing` row keeps its price (regrouping only
+//! recomputes which model it prices). Pricing rows are only read here; `llm::store::pricing` owns
+//! their writes.
 
 use std::collections::HashMap;
 
@@ -10,16 +10,14 @@ use rusqlite::{Connection, Statement, params};
 use spanbay_base::error::AppError;
 use spanbay_model::model_catalog::{CatalogSource, ModelCatalogSyncReport, ModelRecord};
 
-use super::grouping::{needs_regroup, regroup};
+use super::grouping::regroup;
 use super::sync_state::record_success;
-use super::{COLUMNS, db_error, models_dev, row_record};
+use super::{COLUMNS, db_error, row_record};
 use crate::sqlite::atomic;
 
 /// What an insert does when the `(family, model_id)` row exists.
 #[derive(Clone, Copy)]
 pub(super) enum Conflict {
-    /// Keep the stored row (seeding).
-    Keep,
     /// Overwrite it unless the user owns it (a sync).
     Replace,
     /// Overwrite it (saving a user model, after the owner check).
@@ -45,7 +43,6 @@ pub(super) fn insert_sql(conflict: Conflict) -> String {
           synced_at_ms = excluded.synced_at_ms, release_date = excluded.release_date,
           input_modalities = excluded.input_modalities";
     match conflict {
-        Conflict::Keep => format!("{columns} DO NOTHING"),
         Conflict::Replace => format!("{columns} {update} WHERE model_catalog.source <> 'user'"),
         Conflict::ReplaceAny => format!("{columns} {update}"),
     }
@@ -80,97 +77,8 @@ pub(super) fn insert(
         record.source.as_str(),
         record.synced_at_ms,
         record.release_date,
-        // `''` for none: `NULL` means "never filled" (see `seed_bundled_if_empty`).
         record.input_modalities.join(","),
     ])
-}
-
-/// Stores the bundled snapshot when the catalog holds no `models.dev` row yet (a fresh install);
-/// `true` when it did. Otherwise it only backfills missing model keys and input modalities. Rows
-/// already there (a user's own) are kept, and so is an existing sync state.
-///
-/// # Errors
-/// [`AppError::internal`] when the bundled snapshot is corrupt; [`AppError::database`] on any
-/// `SQLite` failure.
-pub fn seed_bundled_if_empty(conn: &Connection) -> Result<bool, AppError> {
-    let seeded: bool = conn
-        .prepare_cached("SELECT EXISTS (SELECT 1 FROM model_catalog WHERE source = 'models.dev')")
-        .and_then(|mut statement| statement.query_row([], |row| row.get(0)))
-        .map_err(db_error)?;
-    if seeded {
-        backfill_model_keys(conn)?;
-        backfill_modalities(conn)?;
-        return Ok(false);
-    }
-    seed_snapshot(conn)?;
-    Ok(true)
-}
-
-/// Gives rows without a model key (and pricing rows without a model) theirs.
-fn backfill_model_keys(conn: &Connection) -> Result<(), AppError> {
-    if needs_regroup(conn).map_err(db_error)? {
-        atomic(conn, regroup).map_err(db_error)?;
-    }
-    Ok(())
-}
-
-/// Fills `NULL` input modalities from the bundled snapshot; rows the snapshot lacks get `''`.
-fn backfill_modalities(conn: &Connection) -> Result<(), AppError> {
-    if !needs_modalities(conn).map_err(db_error)? {
-        return Ok(());
-    }
-    let snapshot = models_dev::bundled_snapshot()?;
-    atomic(conn, |tx| -> rusqlite::Result<()> {
-        {
-            let mut statement = tx.prepare_cached(
-                "UPDATE model_catalog SET input_modalities = ?3
-                 WHERE family = ?1 AND model_id = ?2 AND input_modalities IS NULL",
-            )?;
-            for record in &snapshot.records {
-                statement.execute(params![
-                    record.family,
-                    record.model_id,
-                    record.input_modalities.join(",")
-                ])?;
-            }
-        }
-        // Rows the snapshot lacks stay unknown until a sync, without asking again.
-        tx.execute(
-            "UPDATE model_catalog SET input_modalities = ''
-             WHERE source = 'models.dev' AND input_modalities IS NULL",
-            [],
-        )?;
-        Ok(())
-    })
-    .map_err(db_error)
-}
-
-/// Inserts every snapshot row (keeping rows already there) and the builtin sync state.
-fn seed_snapshot(conn: &Connection) -> Result<(), AppError> {
-    let snapshot = models_dev::bundled_snapshot()?;
-    atomic(conn, |tx| -> rusqlite::Result<()> {
-        {
-            let mut statement = tx.prepare_cached(&insert_sql(Conflict::Keep))?;
-            for record in &snapshot.records {
-                insert(&mut statement, record)?;
-            }
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO model_catalog_sync (id, origin, snapshot_at_ms)
-             VALUES (1, 'builtin', ?1)",
-            params![snapshot.snapshot_at_ms.unwrap_or_default()],
-        )?;
-        regroup(tx)
-    })
-    .map_err(db_error)
-}
-
-fn needs_modalities(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.prepare_cached(
-        "SELECT EXISTS (SELECT 1 FROM model_catalog
-         WHERE source = 'models.dev' AND input_modalities IS NULL)",
-    )?
-    .query_row([], |row| row.get(0))
 }
 
 /// Equal ignoring the sync stamp (`synced_at_ms`).

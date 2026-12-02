@@ -10,9 +10,7 @@ use super::models::llm_models_refresh_impl;
 use super::price_book::{EffectivePriceState, PriceBook};
 use super::provider_draft::{self, DraftInput, Mounts, ProviderDraft};
 use super::sniff_create::in_transaction;
-use super::{
-    check_id, ensure_catalog, next_provider_position, unique_provider_id, with_connection,
-};
+use super::{check_id, next_provider_position, unique_provider_id, with_connection};
 use crate::app::factory_service::new_entity_id;
 use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
@@ -898,7 +896,6 @@ pub fn llm_model_list_view_impl(
     provider_id: Option<&str>,
 ) -> Result<Vec<ProviderModelView>, AppError> {
     with_connection(state, |connection| {
-        ensure_catalog(connection)?;
         let models = store::list_models(connection, provider_id)?;
         if models.is_empty() {
             return Ok(Vec::new());

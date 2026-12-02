@@ -1,6 +1,6 @@
 //! Tests of the models & pricing use-cases against temp states and a local HTTP server standing
-//! in for models.dev: seeding, the manual sync and its failure modes, the automatic sync's
-//! schedule, and that a sync never touches the user's own rows or pricing.
+//! in for models.dev: empty fresh state, the manual sync and its failure modes, the automatic
+//! sync's schedule, and that a sync never touches the user's own rows or pricing.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -15,7 +15,7 @@ use super::*;
 use crate::app::settings_update_impl;
 use crate::settings::SettingsSection;
 use spanbay_model::model_catalog::{
-    CatalogKind, CatalogOrigin, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
+    CatalogKind, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
 };
 
 const DAY: i64 = 86_400_000;
@@ -107,18 +107,15 @@ fn user_model(family: &str, id: &str) -> UserModelInput {
 }
 
 #[tokio::test]
-async fn catalog_seeds_syncs_and_preserves_user_models_and_pricing_on_failure_or_success() {
+async fn catalog_starts_empty_syncs_and_preserves_user_models_and_pricing_on_failure_or_success() {
     let fx = Fx::new();
     let first = status(&fx);
-    assert_eq!(first.origin, CatalogOrigin::Builtin);
-    assert!(first.models_dev_count > 500);
+    assert_eq!(first.last_success_ms, None);
+    assert_eq!((first.entry_count, first.models_dev_count), (0, 0));
 
     set_auto_sync(&fx, true);
     let saved = llm_model_catalog_config_save_impl(&fx.state, 30).unwrap();
-    assert_eq!(
-        (saved.auto_interval_days, saved.next_due_ms),
-        (30, Some(first.snapshot_at_ms + 30 * DAY))
-    );
+    assert_eq!((saved.auto_interval_days, saved.next_due_ms), (30, Some(0)));
     assert!(llm_model_catalog_config_save_impl(&fx.state, 2).is_err());
 
     llm_model_catalog_user_save_impl(&fx.state, user_model("relayco", "relay-m1")).unwrap();
@@ -143,8 +140,10 @@ async fn catalog_seeds_syncs_and_preserves_user_models_and_pricing_on_failure_or
     let ok_url = server(Some(http("200 OK", &body(60)))).await;
     let report = sync(&fx, &ok_url, None).await.unwrap();
     assert_eq!((report.added, report.unchanged), (59, 1));
-    assert_eq!(status(&fx).origin, CatalogOrigin::ModelsDev);
-    assert_eq!(status(&fx).last_error, None);
+    let after = status(&fx);
+    assert_eq!(after.last_success_ms, Some(report.finished_at_ms));
+    assert_eq!(after.last_error, None);
+    assert_eq!(after.next_due_ms, Some(report.finished_at_ms + 30 * DAY));
 
     let page = llm_model_catalog_list_impl(
         &fx.state,
@@ -166,11 +165,6 @@ async fn automatic_tick_and_start_routine_respect_schedule_and_backoff() {
     let url = server(Some(http("200 OK", &body(55)))).await;
     status(&fx);
     set_auto_sync(&fx, true);
-    fx.state
-        .store()
-        .connection()
-        .execute("UPDATE model_catalog_sync SET snapshot_at_ms = 0", [])
-        .unwrap();
     let cancel = CancelToken::new();
     assert!(auto_sync_tick(&fx.state, &url, &cancel).await);
     assert!(!auto_sync_tick(&fx.state, &url, &cancel).await);

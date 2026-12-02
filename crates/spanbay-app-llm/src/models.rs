@@ -9,8 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use super::{
-    AppState, SAVED_PROVIDER_ALLOW_PRIVATE, ensure_catalog, safe_http_for, with_connection,
-    with_db_blocking,
+    AppState, SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for, with_connection, with_db_blocking,
 };
 use crate::app::current_time_ms;
 use crate::cancel::CancelToken;
@@ -415,7 +414,6 @@ pub(crate) async fn llm_models_refresh_in(
     let (provider_id_owned, key_id_owned) = (provider_id.to_owned(), key_id.map(str::to_owned));
     let (provider, endpoint, keys, extra_headers, index) =
         with_db_blocking(state, move |connection| {
-            ensure_catalog(connection)?;
             let provider_id = provider_id_owned.as_str();
             let key_id = key_id_owned.as_deref();
             let raw_provider = store::get_provider(connection, provider_id)?

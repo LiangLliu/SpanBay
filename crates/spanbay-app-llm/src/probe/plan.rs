@@ -21,7 +21,7 @@ use crate::llm::probe::run::RunItem;
 use crate::llm::probe::{ProbeOptions, ProbeTest};
 use crate::llm::router::RoutingSnapshot;
 use crate::llm::store;
-use crate::{ensure_catalog, with_db_blocking};
+use crate::with_db_blocking;
 
 /// A run ready to be estimated or started.
 pub(super) struct Planned {
@@ -122,7 +122,6 @@ pub(super) async fn model_facts(
         })
         .collect();
     let models: Vec<String> = pairs.iter().map(|(_, model)| model.clone()).collect();
-    let _ = with_db_blocking(state, ensure_catalog).await;
     let entries = with_db_blocking(state, move |connection| {
         // One load for the whole plan: a per-model `catalog::lookup` is up to six table scans.
         let catalog = CatalogIndex::load(connection)?;

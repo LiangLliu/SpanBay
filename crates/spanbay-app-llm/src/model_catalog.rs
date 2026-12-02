@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use super::balance::{background_token, begin_flight};
 use super::price_book::{ModelPriceDetail, PriceBook, ProviderPricingView, UnlistedModel};
-use super::{ensure_catalog, with_connection, with_db_blocking};
+use super::{with_connection, with_db_blocking};
 use crate::app::{AppState, current_time_ms};
 use crate::cancel::{CancelToken, until_cancelled};
 use crate::error::AppError;
@@ -43,8 +43,8 @@ fn auto_sync_enabled(state: &AppState) -> bool {
     state.settings().ai.providers.catalog_auto_refresh
 }
 
-/// One page of the catalog (seeds the bundled snapshot on first use): lab models, the user's own
-/// and the models the user's providers serve, each at its default catalog price.
+/// One page of the catalog: lab models, the user's own and the models the user's providers serve,
+/// each at its default catalog price.
 ///
 /// # Errors
 /// [`AppError::Database`] on failure.
@@ -53,7 +53,6 @@ pub async fn llm_model_catalog_list_impl(
     query: ModelCatalogQuery,
 ) -> Result<ModelCatalogPage, AppError> {
     with_db_blocking(state, move |connection| {
-        catalog::seed_bundled_if_empty(connection)?;
         let in_use = PriceBook::load(connection)?.in_use();
         catalog::list_page(connection, &query, &in_use)
     })
@@ -70,7 +69,6 @@ pub async fn llm_model_price_detail_impl(
     model_key: String,
 ) -> Result<ModelPriceDetail, AppError> {
     with_db_blocking(state, move |connection| {
-        catalog::seed_bundled_if_empty(connection)?;
         PriceBook::load(connection)?.detail(connection, model_key.trim())
     })
     .await
@@ -82,7 +80,6 @@ pub async fn llm_model_price_detail_impl(
 /// [`AppError::Database`] on failure.
 pub async fn llm_model_unlisted_impl(state: &AppState) -> Result<Vec<UnlistedModel>, AppError> {
     with_db_blocking(state, move |connection| {
-        catalog::seed_bundled_if_empty(connection)?;
         Ok(PriceBook::load(connection)?.unlisted())
     })
     .await
@@ -119,7 +116,6 @@ pub async fn llm_provider_pricing_list_impl(
     state: &AppState,
 ) -> Result<Vec<ProviderPricingView>, AppError> {
     with_db_blocking(state, move |connection| {
-        catalog::seed_bundled_if_empty(connection)?;
         Ok(PriceBook::load(connection)?.provider_views())
     })
     .await
@@ -156,14 +152,13 @@ pub async fn llm_provider_pricing_save_impl(
     Ok(views)
 }
 
-/// Where the catalog stands: origin, size, last sync and the automatic-sync schedule.
+/// Where the catalog stands: size, last sync and the automatic-sync schedule.
 ///
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_model_catalog_status_impl(state: &AppState) -> Result<ModelCatalogStatus, AppError> {
     let auto_sync = auto_sync_enabled(state);
     with_connection(state, |connection| {
-        ensure_catalog(connection)?;
         catalog::sync_status(connection, auto_sync)
     })
 }
@@ -180,7 +175,6 @@ async fn sync_from(
     let applied = async {
         let body = catalog::download(client, url, cancel).await?;
         with_db_blocking(state, move |connection| {
-            catalog::seed_bundled_if_empty(connection)?;
             let now = current_time_ms();
             let parsed = catalog::parse_remote(&body, now)?;
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -245,7 +239,6 @@ pub(super) async fn auto_sync_tick(state: &AppState, url: &str, cancel: &CancelT
         return false;
     }
     let due = with_db_blocking(state, |connection| {
-        catalog::seed_bundled_if_empty(connection)?;
         catalog::auto_sync_due(connection, current_time_ms())
     })
     .await;
@@ -338,7 +331,6 @@ pub fn llm_model_catalog_config_save_impl(
     auto_interval_days: u16,
 ) -> Result<ModelCatalogStatus, AppError> {
     with_connection(state, |connection| {
-        ensure_catalog(connection)?;
         catalog::save_config(connection, auto_interval_days)
     })?;
     // The automatic sync re-reads when it is due.
@@ -356,7 +348,6 @@ pub fn llm_model_catalog_user_save_impl(
     model: UserModelInput,
 ) -> Result<ModelCatalogRow, AppError> {
     let row = with_connection(state, |connection| {
-        ensure_catalog(connection)?;
         catalog::save_user_model(connection, model, current_time_ms())
     })?;
     state.llm.touch();

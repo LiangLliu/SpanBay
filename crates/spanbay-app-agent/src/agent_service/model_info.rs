@@ -58,8 +58,6 @@ pub(super) async fn model_facts(state: &AppState, provider_id: String, model: St
     tokio::task::spawn_blocking(move || {
         let store = state.store();
         let connection = store.connection();
-        // A fresh database has no catalog yet; seeding is a no-op once it has one.
-        let _ = catalog::seed_bundled_if_empty(connection);
         let stored = store::get_model(connection, &provider_id, &model)
             .ok()
             .flatten();

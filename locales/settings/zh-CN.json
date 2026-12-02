@@ -923,7 +923,7 @@
   "set.sync_kind.workspace": "工作区",
   "set.sync_section.catalog_offers_custom_local_cache": "{models_dev_count}条目录报价，自建 {user_count}个（离线时继续使用本地缓存）。",
   "set.sync_section.models_catalog_offers_custom_local": "{total}个模型、{models_dev_count}条目录报价，自建 {user_count}个（离线时继续使用本地缓存）。",
-  "set.sync_section.models_dev_built_in_snapshot": "models.dev · 内置快照（{date}）",
+  "set.sync_section.models_dev_not_synced": "models.dev · 尚未同步",
   "set.sync_section.models_dev_synced": "models.dev · 上次同步 {ago}",
   "set.sync_section.reading_model_catalog": "正在读取模型目录…",
   "set.sync_section.synced_added_updated_unchanged": "同步完成：新增 {added} · 更新 {updated} · 无变化 {unchanged}",
