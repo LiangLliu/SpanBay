@@ -34,10 +34,10 @@ use spanbay_desktop::services::clipboard;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    EditorState, InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_danger, btn_icon,
-    btn_primary, btn_secondary, dismissible_banner, empty_state_with_actions, h_resizable, h_row,
-    icon_xs, meta_pill, palette, resizable_panel, status_indicator, subtab_strip,
-    tab_bar_underline, tab_item, to_hsla, toolbar_strip, v_col,
+    InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_danger, btn_icon, btn_primary,
+    btn_secondary, dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs,
+    meta_pill, palette, resizable_panel, status_indicator, subtab_strip, tab_bar_underline,
+    tab_item, to_hsla, toolbar_strip, v_col,
 };
 
 pub use state::{MockHandoff, MockView};
@@ -47,7 +47,6 @@ impl MockView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
         let lang = settings.general.language;
-        let tab_sz = crate::ui::editor_tab_size(settings.editor.tab_size);
         let m_tr = crate::ui::tr(cx).mock();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(m_tr.ph_filter_servers()));
@@ -66,13 +65,10 @@ impl MockView {
         let resp_label_input = cx.new(|cx| InputState::new(window, cx).placeholder("200 OK"));
         let resp_status_input = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
         let resp_latency_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let resp_body_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz)
-                .placeholder("{\n  \"ok\": true\n}");
-            ed.set_highlighter("json", cx);
-            ed
+        let resp_body_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
+        resp_body_editor.update(cx, |ed, cx| {
+            ed.set_placeholder("{\n  \"ok\": true\n}", window, cx);
         });
         let resp_file_input = cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/file"));
         let stream_interval_input = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
@@ -91,36 +87,23 @@ impl MockView {
         let bucket_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("items"));
         let bucket_doc_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Bucket notes…"));
-        let bucket_json_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz)
-                .placeholder("[]");
-            ed.set_highlighter("json", cx);
-            ed
-        });
+        let bucket_json_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
+        bucket_json_editor.update(cx, |ed, cx| ed.set_placeholder("[]", window, cx));
         let cb_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Webhook"));
         let cb_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/hook"));
         let cb_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let cb_body_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz);
-            ed.set_highlighter("json", cx);
-            ed
-        });
+        let cb_body_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
         let proxy_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com"));
         let traffic_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(m_tr.ph_filter_traffic()));
-        let import_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz)
-                .placeholder("Paste SpanBay / Mockoon / OpenAPI document…");
-            ed.set_highlighter("json", cx);
-            ed
+        let import_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
+        import_editor.update(cx, |ed, cx| {
+            ed.set_placeholder("Paste SpanBay / Mockoon / OpenAPI document…", window, cx);
         });
 
         let mut subs = Vec::new();

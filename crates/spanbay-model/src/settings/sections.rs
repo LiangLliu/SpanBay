@@ -242,22 +242,99 @@ impl GeneralSettings {
     }
 }
 
-/// Code editor and response viewer behaviour.
+/// Indentation character style for code editors and formatters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndentStyle {
+    /// Insert spaces.
+    #[default]
+    Spaces,
+    /// Insert hard Tab characters (`\t`).
+    Tabs,
+}
+
+/// Code display, response viewer, and editor behaviour across requests, responses,
+/// scripts, mocks, flows, environments, diffs, logs, and chat code blocks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorSettings {
-    /// Spaces inserted by Tab.
+    /// Monospace font family name; empty uses the verified platform default.
+    pub font_family: String,
+    /// Code line height as a percentage of font size (`120..=200`, default `150` = `1.50×`).
+    pub line_height_percent: u8,
+    /// Columns per indentation level (`1..=8`, default `2`).
     pub tab_size: u8,
+    /// Indentation character style (`spaces` | `tabs`, default `spaces`).
+    pub indent_style: IndentStyle,
+    /// Soft-wrap long lines by default across editors and viewers.
+    pub soft_wrap: bool,
+    /// Show the line-number gutter in code editors and viewers.
+    pub line_numbers: bool,
+    /// Draw vertical indentation guide rails.
+    pub indent_guides: bool,
+    /// Allow folding nested blocks in code editors and viewers.
+    pub code_folding: bool,
+    /// Highlight the active cursor line.
+    pub highlight_active_line: bool,
+    /// Render spaces and tabs visibly (`·` / `→`).
+    pub show_whitespace: bool,
+    /// Automatically insert matching brackets and quotes while typing.
+    pub auto_close_brackets: bool,
+    /// Automatically maintain indentation on Enter.
+    pub smart_indent: bool,
+    /// Allow scrolling past the last line in code editors.
+    pub scroll_beyond_last_line: bool,
 }
 
 impl Default for EditorSettings {
     fn default() -> Self {
-        Self { tab_size: 2 }
+        Self {
+            font_family: String::new(),
+            line_height_percent: 150,
+            tab_size: 2,
+            indent_style: IndentStyle::Spaces,
+            soft_wrap: true,
+            line_numbers: true,
+            indent_guides: true,
+            code_folding: true,
+            highlight_active_line: true,
+            show_whitespace: false,
+            auto_close_brackets: true,
+            smart_indent: true,
+            scroll_beyond_last_line: true,
+        }
     }
 }
 
 impl EditorSettings {
+    /// One level of indentation matching `indent_style` and `tab_size` (used by JSON/XML/HTML
+    /// formatters and live preview specimens).
+    #[must_use]
+    pub fn indent_unit(&self) -> String {
+        match self.indent_style {
+            IndentStyle::Spaces => " ".repeat(usize::from(self.tab_size.clamp(1, 8))),
+            IndentStyle::Tabs => "\t".to_owned(),
+        }
+    }
+
+    /// Relative line-height multiplier derived from [`Self::line_height_percent`] (`1.20..=2.00`).
+    #[must_use]
+    pub fn line_height_ratio(&self) -> f32 {
+        f32::from(self.line_height_percent.clamp(120, 200)) / 100.0
+    }
+
     fn validate(&self) -> Result<(), AppError> {
+        if self.font_family.len() > 128 || self.font_family.chars().any(char::is_control) {
+            return Err(AppError::validation(
+                "editor.font_family must be at most 128 bytes without control characters",
+            ));
+        }
+        within(
+            "editor.line_height_percent",
+            self.line_height_percent,
+            120,
+            200,
+        )?;
         within("editor.tab_size", self.tab_size, 1, 8)
     }
 }

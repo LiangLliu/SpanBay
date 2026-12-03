@@ -28,9 +28,9 @@ use sections::Validate;
 pub use sections::{
     AdvancedSettings, AgentFallbacks, AiAgentSettings, AiGatewaySettings, AiProvidersSettings,
     AiSearchSettings, AiSettings, AppearanceSettings, DataSettings, Density, EditorSettings,
-    GeneralSettings, Language, MockSettings, NetworkSettings, NotifyWhenAway, PromptCacheMode,
-    ReasoningEffortOrAuto, RoleModels, SearchBackend, ShortcutsSettings, SidebarMode, SyncSettings,
-    Theme, ToolApproval,
+    GeneralSettings, IndentStyle, Language, MockSettings, NetworkSettings, NotifyWhenAway,
+    PromptCacheMode, ReasoningEffortOrAuto, RoleModels, SearchBackend, ShortcutsSettings,
+    SidebarMode, SyncSettings, Theme, ToolApproval,
 };
 
 /// Schema version written with every settings row.

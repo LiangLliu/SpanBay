@@ -10,8 +10,8 @@
 use std::cell::Cell;
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
     CollectionDto, EnvironmentDto, ImportConflict, ImportPreviewDto, UndoToken,
@@ -21,8 +21,9 @@ use spanbay_desktop::core::model::Request;
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
-    ScrollableElement as _, TextareaState, Tone, badge, btn_primary, btn_secondary, h_row,
-    modal_dialog, palette, tab_bar_segmented, tab_item, to_hsla, tr, v_col,
+    CodeLanguage, EditorState, ScrollableElement as _, Tone, badge, btn_primary, btn_secondary,
+    h_row, modal_dialog, new_code_editor_state, palette, tab_bar_segmented, tab_item, to_hsla, tr,
+    v_col,
 };
 
 use super::import_export_tabs::{render_export_tab, render_import_tab};
@@ -88,7 +89,7 @@ pub struct ImportExportModal {
     pub(super) workspace_name: String,
     pub(super) dismissed: Cell<bool>,
     pub(super) pending_outcome: Cell<Option<ImportExportOutcome>>,
-    pub payload_input: Entity<TextareaState>,
+    pub payload_input: Entity<EditorState>,
     pub io_tab: IoTab,
     pub io_format: String,
     pub io_conflict: ImportConflict,
@@ -105,7 +106,8 @@ pub struct ImportExportModal {
 impl ImportExportModal {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let io_ph = tr(cx).utility().io_input_placeholder();
-        let payload_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(io_ph).rows(7));
+        let payload_input = new_code_editor_state(CodeLanguage::Bash, window, cx);
+        payload_input.update(cx, |ed, cx| ed.set_placeholder(io_ph, window, cx));
 
         Self {
             workspace_id: None,

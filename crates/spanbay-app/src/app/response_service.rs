@@ -13,7 +13,7 @@ use crate::{
     executor::decode_body_text,
     response_viewer::{
         FormattedBodyDto, JsonPathFilterOutcomeDto, ResponseBodyFormat, filter_response_jsonpath,
-        format_response_body, format_response_bytes,
+        format_response_body_with_indent, format_response_bytes_with_indent,
     },
 };
 
@@ -40,20 +40,25 @@ pub fn response_format_body_impl(
     source: BodySource,
     format: ResponseBodyFormat,
 ) -> Result<FormattedBodyDto, AppError> {
-    let cap = state.settings().data.response_body_cap();
+    let settings = state.settings();
+    let cap = settings.data.response_body_cap();
+    let indent = settings.editor.indent_unit();
     Ok(match source {
-        BodySource::Text(text) => format_response_body(&text, format, cap),
-        BodySource::Base64(encoded) => format_response_bytes(&decode(&encoded)?, format, cap),
+        BodySource::Text(text) => format_response_body_with_indent(&text, format, cap, &indent),
+        BodySource::Base64(encoded) => {
+            format_response_bytes_with_indent(&decode(&encoded)?, format, cap, &indent)
+        }
         BodySource::Handle(handle) => {
             let (bytes, content_type) = state.bodies.get_with_content_type(&handle)?;
             match format {
                 ResponseBodyFormat::Hex | ResponseBodyFormat::Base64 => {
-                    format_response_bytes(&bytes, format, cap)
+                    format_response_bytes_with_indent(&bytes, format, cap, &indent)
                 }
-                _ => format_response_body(
+                _ => format_response_body_with_indent(
                     &decode_body_text(&bytes, content_type.as_deref()),
                     format,
                     cap,
+                    &indent,
                 ),
             }
         }
@@ -231,5 +236,37 @@ mod tests {
             response_filter_jsonpath_impl(&state, small, "$[0].id").unwrap(),
             JsonPathFilterOutcomeDto::Error { .. }
         ));
+    }
+
+    #[test]
+    fn response_formatting_follows_editor_tab_size_and_indent_style() {
+        use serde_json::json;
+
+        use crate::app::settings_update_impl;
+        use crate::settings::SettingsSection::Editor;
+
+        let state = AppState::open_in_memory().unwrap();
+        settings_update_impl(
+            &state,
+            Editor,
+            &json!({"tab_size": 4, "indent_style": "spaces"}),
+        )
+        .unwrap();
+        let json_out = response_format_body_impl(
+            &state,
+            BodySource::Text(r#"{"a":{"b":1}}"#.into()),
+            ResponseBodyFormat::Json,
+        )
+        .unwrap();
+        assert!(json_out.text.contains("\n    \"a\": {\n        \"b\": 1"));
+
+        settings_update_impl(&state, Editor, &json!({"indent_style": "tabs"})).unwrap();
+        let xml_out = response_format_body_impl(
+            &state,
+            BodySource::Text("<root><child>ok</child></root>".into()),
+            ResponseBodyFormat::Xml,
+        )
+        .unwrap();
+        assert!(xml_out.text.contains("\n\t<child>\n\t\tok\n\t</child>"));
     }
 }

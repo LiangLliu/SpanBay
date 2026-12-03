@@ -95,12 +95,11 @@ pub(super) fn render_resp_body(
                 ),
         )
         .child(
-            v_col()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .p(px(8.0))
-                .child(code_editor(&view.response_editor).readonly(true)),
+            v_col().flex_1().min_h_0().w_full().p(px(8.0)).child(
+                code_editor(&view.response_editor)
+                    .readonly(true)
+                    .soft_wrap_override(Some(tab.http_soft_wrap)),
+            ),
         )
 }
 

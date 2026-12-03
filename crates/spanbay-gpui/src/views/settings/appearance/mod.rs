@@ -1,16 +1,16 @@
-//! Modular `Settings › Appearance` studio organized into four non-stacked domain bands:
+//! Modular `Settings › Appearance` studio organized into three non-stacked domain bands:
 //! 1. **Theme & Accent Studio** (`theme_studio`): visual light/dark/system mode cards,
 //!    customizable theme accent color (follow palette, 8 OKLCH swatches, or `#RRGGBB` hex),
 //!    and 4 miniature OKLCH eye-care surface palettes.
-//! 2. **Code Syntax Studio** (`syntax_studio`): side-by-side 6 curated light/dark code themes
-//!    paired with a live Tree-sitter highlighted JSON / XML / Diff preview.
-//! 3. **Typography** (`typography_layout`): side-by-side UI & code font scale sliders with a
-//!    live API workbench specimen.
-//! 4. **Workspace Layout & Motion** (`typography_layout`): 3-column visual domain cards for
-//!    density, sidebar layout, and reduced motion.
+//! 2. **Interface Typography** (`typography_layout`): UI font scale slider paired with a live
+//!    workbench specimen.
+//! 3. **Workspace Layout** (`typography_layout`): 2-column visual domain cards for density and
+//!    sidebar layout.
+//!
+//! Global code & editor preferences (syntax theme, monospace typography, indentation,
+//! display, and editing behavior) live in `Settings › Code & Editor` ([`super::page_editor`]).
 
 mod palette_grid;
-mod syntax_studio;
 mod theme_studio;
 mod typography_layout;
 
@@ -21,15 +21,6 @@ use crate::ui::{palette, v_col};
 
 use super::SettingsView;
 
-/// Active sample language shown in the Code Syntax Studio live preview.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SyntaxPreviewSample {
-    #[default]
-    Json,
-    Xml,
-    Diff,
-}
-
 /// Renders the refactored `Settings › Appearance` page.
 pub fn render_appearance(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_kit::Div {
     let is_dark = palette(cx).is_dark;
@@ -37,7 +28,6 @@ pub fn render_appearance(view: &SettingsView, cx: &mut Context<SettingsView>) ->
         .w_full()
         .gap(px(20.0))
         .child(theme_studio::render_theme_studio(view, is_dark, cx))
-        .child(syntax_studio::render_syntax_studio(view, is_dark, cx))
         .child(typography_layout::render_typography_section(view, cx))
         .child(typography_layout::render_layout_motion_section(view, cx))
 }

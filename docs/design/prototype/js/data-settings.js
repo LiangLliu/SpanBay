@@ -1,4 +1,4 @@
-/* SpanBay Prototype — Settings Registry (5 Groups / 20 Real Pages) */
+/* SpanBay Prototype — Settings Registry (5 Groups / 21 Real Pages) */
 window.PD = window.PD || {};
 
 (() => {
@@ -25,6 +25,7 @@ window.PD = window.PD || {};
       ].join(""),
     },
     appearance: { group: "通用", title: "外观", changed: 1 },
+    editor: { group: "通用", title: "代码与编辑器", changed: 0 },
     shortcuts: {
       group: "通用", title: "快捷键", changed: 0,
       sub: "点击任意键帽直接按下组合键录制；自动检测同作用域冲突与系统保留键，保存后立即同步菜单、命令面板、悬停提示与速查浮层。",
@@ -41,9 +42,6 @@ window.PD = window.PD || {};
           row("最大重定向跳数", "单次请求允许的最大重定向次数（0–50，默认 10）。", num("10", "次")),
           row("校验 TLS 证书", "建议始终保持开启；如需信任内网自签名证书，请在「网络」页配置自定义 CA 证书包。", sw(true), "仅这台电脑"),
           row("单次响应读取上限", "单次响应最多读取入内存的字节数，超出部分截断（1–64 MiB，默认 10 MiB）。", num("10", "MiB")),
-        ].join("")),
-        sec("编辑器", [
-          row("Tab 缩进宽度", "请求正文、JSON 与脚本编辑器按下 Tab 插入的空格数（1–8，默认 2）。", num("2", "空格")),
         ].join("")),
       ].join(""),
     },

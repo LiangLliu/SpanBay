@@ -521,16 +521,15 @@ impl Render for CallDetailSheet {
                         None,
                         cx,
                     ))
-                    .child(
-                        div()
-                            .w_full()
-                            .p(px(8.0))
-                            .rounded(px(6.0))
-                            .bg(to_hsla(p.sunken))
-                            .text_xs()
-                            .text_color(to_hsla(p.ink_2))
-                            .child(self.replay_output.clone()),
-                    ),
+                    .child(crate::ui::payload_block(
+                        "usage-replay-out",
+                        &self.replay_output,
+                        crate::ui::PayloadBlockOptions {
+                            max_height_px: Some(240.0),
+                            ..Default::default()
+                        },
+                        cx,
+                    )),
             );
         }
 

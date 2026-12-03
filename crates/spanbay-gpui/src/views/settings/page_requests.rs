@@ -1,5 +1,5 @@
-//! Settings › Request Defaults page: HTTP transport defaults, response body cap, and editor
-//! indentation — all live-validated and resettable per section.
+//! Settings › Request Defaults page: HTTP transport defaults and response body cap —
+//! all live-validated and resettable.
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, px};
 use spanbay_desktop::core::model::models::HttpVersionPreference;
@@ -197,36 +197,5 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
         ));
     }
 
-    let editor_sec = settings_section(
-        s.page_requests_editor_syntax_highlighting(),
-        Some(
-            btn_ghost("req-reset-editor", s.page_defaults_reset())
-                .icon(icon_xs(UiIcon::RotateCcw))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.reset_section(CoreSection::Editor, cx);
-                }))
-                .into_any_element(),
-        ),
-        v_col().w_full().child(setting_row(
-            s.page_requests_tab_size(),
-            None,
-            Some(SharedString::from(
-                s.page_requests_number_of_spaces_inserted_by(),
-            )),
-            number_field(
-                &view.inputs.ed_tab_size,
-                Some(s.page_requests_spaces()),
-                128.0,
-                cx,
-            ),
-            cx,
-        )),
-        cx,
-    );
-
-    v_col()
-        .w_full()
-        .gap(px(22.0))
-        .child(transport)
-        .child(editor_sec)
+    transport
 }

@@ -20,24 +20,28 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StyleRefinement, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div, px, relative,
 };
 use spanbay_desktop::core::app::{
     BodySource, response_filter_jsonpath_impl, response_format_body_impl,
 };
 use spanbay_desktop::core::response_viewer::{
     ALL_RESPONSE_FORMATS, JsonPathFilterOutcomeDto, ResponseBodyFormat, detect_response_format,
-    format_label, format_response_body,
+    format_label, format_response_body_with_indent,
 };
 use spanbay_desktop::services::clipboard;
 
 use crate::bridge::runtime;
 
+use super::code_editor::{
+    CodeEditorSurface, CodeLanguage, code_editor_config, new_code_editor_state,
+};
+
 use super::data::choice_chip;
 use super::icons::{UiIcon, icon_xs};
 use super::menus::menu_option;
 use super::primitives::{
-    Tone, badge, btn_ghost, btn_icon, btn_secondary, code_editor, h_row, text_input, v_col,
+    Tone, badge, btn_ghost, btn_icon, btn_secondary, h_row, text_input, v_col,
 };
 use super::theme::{palette, to_hsla};
 use super::widgets::{popover, select_pill, tab_bar_segmented, tab_item};
@@ -49,17 +53,9 @@ const DEFAULT_COMPACT_PREVIEW_CHARS: usize = 24_000;
 const COMPACT_FORMAT_CAP: usize = 256 * 1024;
 
 /// Maps a [`ResponseBodyFormat`] to a compiled Tree-sitter language identifier in `gpui-kit`.
-///
-/// XML maps to `"html"` because `tree-sitter-html` is compiled in and highlights XML tags,
-/// attributes, and string values cleanly.
 #[must_use]
-pub const fn highlighter_for_format(format: ResponseBodyFormat) -> &'static str {
-    match format {
-        ResponseBodyFormat::Json => "json",
-        ResponseBodyFormat::Xml | ResponseBodyFormat::Html => "html",
-        ResponseBodyFormat::Yaml => "yaml",
-        ResponseBodyFormat::Text | ResponseBodyFormat::Hex | ResponseBodyFormat::Base64 => "plain",
-    }
+pub fn highlighter_for_format(format: ResponseBodyFormat) -> &'static str {
+    CodeLanguage::from_response_format(format).highlighter_name()
 }
 
 /// Configuration for the embedded [`payload_block`] card.
@@ -70,6 +66,9 @@ pub struct PayloadBlockOptions<'a> {
     pub content_type: Option<&'a str>,
     /// Explicit format override bypassing auto-detection when `Some`.
     pub format_override: Option<ResponseBodyFormat>,
+    /// Explicit code language override (takes precedence over `format_override` for syntax
+    /// highlighting, enabling Rust/JS/TS/SQL/Bash/GraphQL/TOML/Diff blocks).
+    pub language_override: Option<CodeLanguage>,
     /// Whether to auto-format structured formats (JSON/XML/HTML/YAML). Defaults to `true`.
     pub pretty: bool,
     /// Optional vertical scroll cap in logical pixels (e.g. `Some(280.0)` inside cards).
@@ -90,6 +89,7 @@ impl Default for PayloadBlockOptions<'_> {
             title: None,
             content_type: None,
             format_override: None,
+            language_override: None,
             pretty: true,
             max_height_px: Some(300.0),
             max_preview_chars: DEFAULT_COMPACT_PREVIEW_CHARS,
@@ -112,19 +112,27 @@ pub fn payload_block(
 ) -> AnyElement {
     let id_str = id.into();
     let p = palette(cx);
+    let cfg = code_editor_config(cx);
     let ex = super::i18n::tr(cx).exchange();
 
     let fmt = opts
         .format_override
         .unwrap_or_else(|| detect_response_format(opts.content_type, raw));
-    let is_diff = fmt == ResponseBodyFormat::Text && looks_like_diff(raw);
+    let is_diff = opts.language_override == Some(CodeLanguage::Diff)
+        || (opts.language_override.is_none()
+            && fmt == ResponseBodyFormat::Text
+            && looks_like_diff(raw));
 
-    let formatted =
-        if opts.pretty && fmt != ResponseBodyFormat::Text && raw.len() <= COMPACT_FORMAT_CAP {
-            format_response_body(raw, fmt, COMPACT_FORMAT_CAP).text
-        } else {
-            raw.to_owned()
-        };
+    let indent_unit = cfg.indent_unit();
+    let formatted = if opts.language_override.is_none()
+        && opts.pretty
+        && fmt != ResponseBodyFormat::Text
+        && raw.len() <= COMPACT_FORMAT_CAP
+    {
+        format_response_body_with_indent(raw, fmt, COMPACT_FORMAT_CAP, &indent_unit).text
+    } else {
+        raw.to_owned()
+    };
 
     let total_chars = formatted.chars().count();
     let truncated = total_chars > opts.max_preview_chars;
@@ -139,31 +147,34 @@ pub fn payload_block(
         .count()
         .max(usize::from(!display_text.is_empty()));
     let meta_str = ex.payload_lines_size(line_count, super::data::format_bytes(raw.len() as u64));
-    let fmt_badge_label = if is_diff { "Diff" } else { format_label(fmt) };
-    let fmt_tone = if is_diff || fmt != ResponseBodyFormat::Text {
-        Tone::Accent
+    let (fmt_badge_label, fmt_tone, fence_lang) = if let Some(lang) = opts.language_override {
+        let tone = if lang == CodeLanguage::Plain {
+            Tone::Neutral
+        } else {
+            Tone::Accent
+        };
+        (lang.label(), tone, lang.highlighter_name())
+    } else if is_diff {
+        ("Diff", Tone::Accent, CodeLanguage::Diff.highlighter_name())
     } else {
-        Tone::Neutral
-    };
-
-    let fence_lang = if is_diff {
-        "diff"
-    } else {
-        match fmt {
-            ResponseBodyFormat::Json => "json",
-            ResponseBodyFormat::Xml | ResponseBodyFormat::Html => "html",
-            ResponseBodyFormat::Yaml => "yaml",
-            ResponseBodyFormat::Text | ResponseBodyFormat::Hex | ResponseBodyFormat::Base64 => {
-                "text"
-            }
-        }
+        let tone = if fmt != ResponseBodyFormat::Text {
+            Tone::Accent
+        } else {
+            Tone::Neutral
+        };
+        (
+            format_label(fmt),
+            tone,
+            CodeLanguage::from_response_format(fmt).highlighter_name(),
+        )
     };
     let fenced = fence_code(display_text.trim_end_matches('\n'), fence_lang);
 
-    let code_style = StyleRefinement {
+    let mut code_style = StyleRefinement {
         background: Some(to_hsla(p.sunken).into()),
         ..Default::default()
     };
+    code_style.text.line_height = Some(relative(cfg.line_height_ratio()));
     let mut tv_style = TextViewStyle::default().code_block(code_style);
     tv_style.highlight_theme = Theme::global(cx).highlight_theme.clone();
     tv_style.is_dark = p.is_dark;
@@ -366,7 +377,7 @@ pub struct PayloadViewer {
     raw_fallback: String,
     format: ResponseBodyFormat,
     pretty: bool,
-    soft_wrap: bool,
+    soft_wrap_override: Option<bool>,
     formatted_cache: Option<String>,
     filter_result: Option<(bool, String)>,
     copied_flash: bool,
@@ -383,21 +394,7 @@ impl PayloadViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let tab_spaces = cx
-            .try_global::<crate::bridge::CoreBridge>()
-            .map_or(2, |rt| {
-                spanbay_desktop::core::app::settings_get_impl(rt.runtime().state())
-                    .editor
-                    .tab_size
-            });
-        let tab_sz = super::primitives::editor_tab_size(tab_spaces);
-        let editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz);
-            ed.set_highlighter("plain", cx);
-            ed
-        });
+        let editor = new_code_editor_state(CodeLanguage::Plain, window, cx);
         let ph = super::i18n::tr(cx).exchange().payload_filter_placeholder();
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         let sub = cx.subscribe_in(
@@ -418,7 +415,7 @@ impl PayloadViewer {
             raw_fallback: String::new(),
             format: ResponseBodyFormat::Text,
             pretty: true,
-            soft_wrap: true,
+            soft_wrap_override: None,
             formatted_cache: None,
             filter_result: None,
             copied_flash: false,
@@ -427,9 +424,11 @@ impl PayloadViewer {
         }
     }
 
-    /// Live-updates the viewer editor's Tab indentation width.
+    /// Live-updates the viewer editor's Tab indentation width (superseded automatically on render
+    /// by [`CodeEditorSurface`], retained for immediate synchronous test assertions).
     pub fn set_tab_size(&mut self, spaces: u8, cx: &mut Context<Self>) {
-        let tab = super::primitives::editor_tab_size(spaces);
+        let mut tab = code_editor_config(cx).tab_config();
+        tab.tab_size = usize::from(spaces.clamp(1, 8));
         self.editor.update(cx, |e, cx| e.set_tab_size(tab, cx));
     }
 
@@ -475,10 +474,10 @@ impl PayloadViewer {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    /// Whether Soft Wrap is currently enabled.
+    /// Whether Soft Wrap is currently enabled (respecting local override or global default).
     #[must_use]
-    pub const fn is_soft_wrap(&self) -> bool {
-        self.soft_wrap
+    pub fn is_soft_wrap(&self) -> bool {
+        self.soft_wrap_override.unwrap_or(true)
     }
 
     pub fn set_format(
@@ -496,10 +495,13 @@ impl PayloadViewer {
     }
 
     pub fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.soft_wrap = !self.soft_wrap;
-        let wrap = self.soft_wrap;
+        let cur = self
+            .soft_wrap_override
+            .unwrap_or_else(|| code_editor_config(cx).soft_wrap);
+        let next = !cur;
+        self.soft_wrap_override = Some(next);
         self.editor
-            .update(cx, |e, cx| e.set_soft_wrap(wrap, window, cx));
+            .update(cx, |e, cx| e.set_soft_wrap(next, window, cx));
         cx.notify();
     }
 
@@ -600,12 +602,15 @@ impl Render for PayloadViewer {
             .border_b_1()
             .border_color(to_hsla(p.line.composite_over(p.pane)));
 
+        let effective_wrap = self
+            .soft_wrap_override
+            .unwrap_or_else(|| code_editor_config(cx).soft_wrap);
         let mut left = h_row().gap(px(6.0)).flex_wrap();
         left = left.child(payload_format_picker(
             self.id_prefix,
             self.format,
             self.pretty,
-            self.soft_wrap,
+            effective_wrap,
             move |pretty, window, cx| {
                 ent_pr.update(cx, |this, cx| this.set_format(cur_fmt, pretty, window, cx));
             },
@@ -695,13 +700,20 @@ impl Render for PayloadViewer {
                     .w_full()
                     .bg(to_hsla(p.surface))
                     .p(px(6.0))
-                    .child(code_editor(&self.editor).readonly(true)),
+                    .child(
+                        CodeEditorSurface::new(&self.editor)
+                            .readonly(true)
+                            .soft_wrap_override(self.soft_wrap_override),
+                    ),
             )
     }
 }
 
 fn looks_like_diff(text: &str) -> bool {
     text.starts_with("diff --git ")
+        || text.starts_with("@@ ")
+        || ((text.starts_with("--- ") || text.contains("\n--- "))
+            && (text.contains("\n+++ ") || text.contains("\n@@ ")))
         || (text.contains("\n@@ ") && (text.contains("--- ") || text.contains("+++ ")))
 }
 

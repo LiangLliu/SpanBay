@@ -57,24 +57,27 @@ pub fn render_try_it_card(
                     )),
                 ),
         )
-        .child(
+        .child(if body.is_empty() {
             div()
                 .w_full()
-                .max_h(px(120.0))
                 .p(px(8.0))
                 .rounded(px(6.0))
                 .bg(to_hsla(p.sunken))
                 .text_xs()
-                .text_color(to_hsla(p.ink_2))
-                .child(if body.is_empty() {
-                    crate::ui::Tr(view.lang)
-                        .mock()
-                        .tab_route_strip_empty_body()
-                        .to_owned()
-                } else {
-                    body.to_owned()
-                }),
-        )
+                .text_color(to_hsla(p.muted))
+                .child(crate::ui::Tr(view.lang).mock().tab_route_strip_empty_body())
+                .into_any_element()
+        } else {
+            crate::ui::payload_block(
+                "mock-try-it-body",
+                body,
+                crate::ui::PayloadBlockOptions {
+                    max_height_px: Some(150.0),
+                    ..Default::default()
+                },
+                cx,
+            )
+        })
         .into_any_element()
 }
 

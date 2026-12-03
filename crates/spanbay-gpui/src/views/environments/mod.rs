@@ -36,10 +36,10 @@ use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
 
 use crate::bridge::runtime;
 use crate::ui::{
-    EditorState, InputEvent, InputState, Tone, UiIcon, alert_banner, btn_icon, btn_primary,
-    btn_secondary, dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs,
-    palette, resizable_panel, subtab_strip, tab_bar_underline, tab_item, text_input, to_hsla,
-    toolbar_strip, v_col,
+    InputEvent, InputState, Tone, UiIcon, alert_banner, btn_icon, btn_primary, btn_secondary,
+    dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs, palette,
+    resizable_panel, subtab_strip, tab_bar_underline, tab_item, text_input, to_hsla, toolbar_strip,
+    v_col,
 };
 
 pub use state::EnvironmentsView;
@@ -47,11 +47,7 @@ use state::{EnvDetailTab, EnvModal, EnvResourceTab, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
-        let (lang, tab_sz) = (
-            settings.general.language,
-            crate::ui::editor_tab_size(settings.editor.tab_size),
-        );
+        let lang = settings_get_impl(runtime(cx).state()).general.language;
         let e_tr = crate::ui::tr(cx).environments();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph))
@@ -77,20 +73,16 @@ impl EnvironmentsView {
         let inline_val_input = mk_in("Value", window, cx);
         let inline_local_input = mk_in(e_tr.vars_local_override_ph(), window, cx);
         let inline_note_input = mk_in("Note", window, cx);
-        let dotenv_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz)
-                .placeholder("KEY=VALUE\nAPI_BASE=https://api.example.com")
+        let dotenv_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Bash, window, cx);
+        dotenv_editor.update(cx, |ed, cx| {
+            ed.set_placeholder("KEY=VALUE\nAPI_BASE=https://api.example.com", window, cx);
         });
         let host_input = mk_in("api.example.com or localhost:8080", window, cx);
-        let import_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz)
-                .placeholder("Paste Postman environment JSON…");
-            ed.set_highlighter("json", cx);
-            ed
+        let import_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
+        import_editor.update(cx, |ed, cx| {
+            ed.set_placeholder("Paste Postman environment JSON…", window, cx);
         });
         let cookie_search_input = mk_in(e_tr.ph_filter_cookies(), window, cx);
         let cookie_edit_val = mk_in("Cookie value", window, cx);

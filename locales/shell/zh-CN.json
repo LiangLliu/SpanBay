@@ -137,6 +137,7 @@
   "shell.settings_section.appearance": "外观",
   "shell.settings_section.catalog": "模型与价格",
   "shell.settings_section.data": "数据与同步",
+  "shell.settings_section.editor": "代码与编辑器",
   "shell.settings_section.general": "通用",
   "shell.settings_section.mcp": "MCP 服务器",
   "shell.settings_section.memory": "项目指令与信任",

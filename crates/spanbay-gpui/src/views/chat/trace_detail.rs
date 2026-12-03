@@ -3,8 +3,7 @@
 
 use crate::ui::{
     Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary, code_lines_preview,
-    diff_lines_preview, h_row, icon_xs, kv_chip, mono_font_family, mono_font_size, palette,
-    to_hsla, v_col,
+    diff_lines_preview, h_row, icon_xs, kv_chip, mono_font_family, palette, to_hsla, v_col,
 };
 use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
@@ -87,8 +86,9 @@ pub(super) fn render_trace_detail(
 ) -> gpui_kit::Div {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
-    let mono = mono_font_family(cx);
-    let code_px = (f32::from(mono_font_size(cx)) - 1.5).clamp(10.5, 13.0);
+    let cfg = crate::ui::code_editor_config(cx);
+    let mono = cfg.font_family;
+    let code_px = f32::from(cfg.font_size_px);
     let is_err = tone == Tone::Danger;
 
     let (card_bg, card_border) = match tone {

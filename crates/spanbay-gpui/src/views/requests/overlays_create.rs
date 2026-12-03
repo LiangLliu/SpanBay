@@ -301,7 +301,11 @@ pub(super) fn render_code_snippets(
                 .child(lang_picker)
                 .child(div().flex_shrink_0().child(mode_seg)),
         )
-        .child(div().h(px(300.0)).child(code_editor(&view.snippet_editor)))
+        .child(
+            div()
+                .h(px(300.0))
+                .child(code_editor(&view.snippet_editor).readonly(true)),
+        )
         .child(
             div()
                 .text_size(px(11.0))

@@ -27,7 +27,7 @@ use gpui_kit::{
 use super::icons::{UiIcon, icon_px, icon_sized, icon_xs};
 use super::menus::menu_option;
 use super::primitives::{Tone, h_row, ime_escape_guarded, kbd_chip, v_col};
-use super::theme::{mcp_focus_ring_color, mono_font_family, mono_font_size, palette, to_hsla};
+use super::theme::{mcp_focus_ring_color, palette, to_hsla};
 
 /// Wraps the top-level shell view in `gpui-component`'s [`Root`] so native popovers, tooltips,
 /// sheets, dialogs, notifications, and cross-element text selection work window-wide.
@@ -935,12 +935,15 @@ pub fn kv_chip(label: impl Into<SharedString>, value: impl Into<SharedString>, c
         )
 }
 
-/// Renders a compact, syntax-tinted unified diff preview (for tool call traces and file changes).
+/// Renders a compact, syntax-tinted unified diff preview (for tool call traces and file changes),
+/// honoring global `Settings › Code & Editor` typography, line-height, and tab-width preferences.
 #[must_use]
 pub fn diff_lines_preview(text: &str, max_lines: usize, cx: &App) -> Div {
     let p = palette(cx);
-    let mono = mono_font_family(cx);
-    let code_px = (f32::from(mono_font_size(cx)) - 1.5).clamp(10.5, 13.0);
+    let cfg = super::code_editor::code_editor_config(cx);
+    let code_px = f32::from(cfg.font_size_px);
+    let tab_spaces = " ".repeat(usize::from(cfg.tab_size));
+    let line_height = cfg.line_height_ratio();
     let mut box_el = v_col()
         .w_full()
         .rounded(px(6.0))
@@ -949,12 +952,18 @@ pub fn diff_lines_preview(text: &str, max_lines: usize, cx: &App) -> Div {
         .border_1()
         .border_color(to_hsla(p.line.composite_over(p.sunken)))
         .py(px(4.0))
-        .font_family(mono);
+        .font_family(cfg.font_family)
+        .line_height(gpui_kit::relative(line_height));
 
     let mut count = 0usize;
     let total = text.lines().count();
     for line in text.lines().take(max_lines) {
         count += 1;
+        let expanded = if line.contains('\t') {
+            line.replace('\t', &tab_spaces)
+        } else {
+            line.to_owned()
+        };
         let (row_bg, stripe, fg) = if line.starts_with('+') && !line.starts_with("+++") {
             (
                 Some(to_hsla(p.diff_add_bg.composite_over(p.sunken))),
@@ -979,10 +988,10 @@ pub fn diff_lines_preview(text: &str, max_lines: usize, cx: &App) -> Div {
         let mut row = div()
             .w_full()
             .px(px(10.0))
-            .py(px(2.0))
+            .py(px(1.5))
             .text_size(px(code_px))
             .text_color(fg)
-            .child(SharedString::from(line.to_owned()));
+            .child(SharedString::from(expanded));
         if let Some(bg) = row_bg {
             row = row.bg(bg);
         }
@@ -1005,7 +1014,8 @@ pub fn diff_lines_preview(text: &str, max_lines: usize, cx: &App) -> Div {
 }
 
 /// Renders a clean, line-bounded monospace code or log snippet with an optional source line-number
-/// gutter and subtle top/bottom omission banners (used by expanded agent tool call traces).
+/// gutter and subtle top/bottom omission banners (used by expanded agent tool call traces),
+/// honoring global `Settings › Code & Editor` typography, line numbers, line height, and tab width.
 #[must_use]
 pub fn code_lines_preview(
     lines: &[spanbay_desktop::state::CodePreviewLine],
@@ -1015,8 +1025,9 @@ pub fn code_lines_preview(
     cx: &App,
 ) -> Div {
     let p = palette(cx);
-    let mono = mono_font_family(cx);
-    let code_px = (f32::from(mono_font_size(cx)) - 1.5).clamp(10.5, 13.0);
+    let cfg = super::code_editor::code_editor_config(cx);
+    let code_px = f32::from(cfg.font_size_px);
+    let tab_spaces = " ".repeat(usize::from(cfg.tab_size));
     let border = if is_error {
         to_hsla(p.bad_line.composite_over(p.pane))
     } else {
@@ -1027,7 +1038,7 @@ pub fn code_lines_preview(
     } else {
         to_hsla(p.ink_2)
     };
-    let has_gutter = lines.iter().any(|l| l.line_no.is_some());
+    let has_gutter = cfg.line_numbers && lines.iter().any(|l| l.line_no.is_some());
 
     let mut box_el = v_col().w_full();
 
@@ -1045,8 +1056,18 @@ pub fn code_lines_preview(
         );
     }
 
-    let mut body = v_col().w_full().py(px(5.0)).font_family(mono);
+    let line_height = cfg.line_height_ratio();
+    let mut body = v_col()
+        .w_full()
+        .py(px(5.0))
+        .font_family(cfg.font_family)
+        .line_height(gpui_kit::relative(line_height));
     for line in lines {
+        let expanded = if line.text.contains('\t') {
+            line.text.replace('\t', &tab_spaces)
+        } else {
+            line.text.clone()
+        };
         if has_gutter {
             let gutter_text = line.line_no.map_or_else(String::new, |n| n.to_string());
             body = body.child(
@@ -1063,7 +1084,7 @@ pub fn code_lines_preview(
                             .border_r_1()
                             .border_color(border)
                             .text_right()
-                            .text_size(px(code_px - 0.5))
+                            .text_size(px((code_px - 1.0).max(9.0)))
                             .text_color(to_hsla(p.faint))
                             .child(SharedString::from(gutter_text)),
                     )
@@ -1074,8 +1095,7 @@ pub fn code_lines_preview(
                             .px(px(10.0))
                             .text_size(px(code_px))
                             .text_color(text_fg)
-                            .overflow_hidden()
-                            .child(SharedString::from(line.text.clone())),
+                            .child(SharedString::from(expanded)),
                     ),
             );
         } else {
@@ -1086,8 +1106,7 @@ pub fn code_lines_preview(
                     .py(px(1.5))
                     .text_size(px(code_px))
                     .text_color(text_fg)
-                    .overflow_hidden()
-                    .child(SharedString::from(line.text.clone())),
+                    .child(SharedString::from(expanded)),
             );
         }
     }

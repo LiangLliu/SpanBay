@@ -362,6 +362,7 @@ impl AppShell {
             self.state.theme_prefs(),
             is_dark,
             &self.state.settings.appearance,
+            &self.state.settings.editor,
             cx,
         );
     }

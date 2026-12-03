@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{App, Global, Hsla, SharedString, Window, hsla, px};
-use spanbay_desktop::core::model::settings::{AppearanceSettings, Density, Theme as SettingsTheme};
+use spanbay_desktop::core::model::settings::{
+    AppearanceSettings, Density, EditorSettings, Theme as SettingsTheme,
+};
 #[cfg(any(test, feature = "test-support"))]
 use spanbay_desktop::theme::PaletteId;
 use spanbay_desktop::theme::{
@@ -14,6 +16,7 @@ use spanbay_desktop::theme::{
     resolve_palette_with_accent, resolve_syntax_palette,
 };
 
+use super::code_editor::update_code_prefs;
 use super::syntax_theme::build_highlight_theme;
 
 /// GPUI global storing the resolved SpanBay OKLCH semantic palette, syntax highlighting palette,
@@ -120,13 +123,19 @@ pub fn resolve_is_dark(setting: SettingsTheme, system_is_dark: bool) -> bool {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-/// Applies one of the 8 SpanBay eye-care palettes using the default accent and code syntax theme.
+/// Applies one of the 8 SpanBay eye-care palettes using the default accent and code syntax theme
+/// (reading live [`EditorSettings`] from [`crate::bridge::CoreBridge`] when mounted).
 pub fn apply_palette(
     palette_id: PaletteId,
     is_dark: bool,
     appearance: &AppearanceSettings,
     cx: &mut App,
 ) {
+    let editor = cx
+        .try_global::<crate::bridge::CoreBridge>()
+        .map_or_else(EditorSettings::default, |rt| {
+            spanbay_desktop::core::app::settings_get_impl(rt.runtime().state()).editor
+        });
     apply_theme(
         ThemePreferences {
             palette: palette_id,
@@ -134,23 +143,27 @@ pub fn apply_palette(
         },
         is_dark,
         appearance,
+        &editor,
         cx,
     );
 }
 
-/// Applies the full SpanBay visual theme (`palette` × `accent` × `syntax_theme` × light/dark) to
-/// both [`SpanBayPalette`] and `gpui-component`'s global [`Theme`] (including [`HighlightTheme`])
-/// atomically so every surface, slider, button, code editor, and Markdown/payload block updates in
+/// Applies the full SpanBay visual theme (`palette` × `accent` × `syntax_theme` × light/dark) and
+/// global [`EditorSettings`] to [`SpanBayPalette`], `SpanBayCodePrefs`, and `gpui-component`'s
+/// global [`Theme`] (including [`HighlightTheme`], `mono_font_family`, and `mono_font_size`)
+/// atomically so every surface, code editor, viewer, diff, and Markdown code block updates in
 /// a single frame.
 pub fn apply_theme(
     prefs: ThemePreferences,
     is_dark: bool,
     appearance: &AppearanceSettings,
+    editor: &EditorSettings,
     cx: &mut App,
 ) {
     let resolved = resolve_palette_with_accent(prefs.palette, prefs.accent, is_dark);
     let syntax = resolve_syntax_palette(prefs.syntax_theme, &resolved);
-    let highlight = build_highlight_theme(&resolved, &syntax);
+    let highlight = build_highlight_theme(&resolved, &syntax, editor.highlight_active_line);
+    let code_cfg = update_code_prefs(editor, appearance, cx);
     cx.set_global(SpanBayPalette {
         colors: Arc::new(resolved.clone()),
         syntax,
@@ -167,7 +180,8 @@ pub fn apply_theme(
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
         theme.font_size = px(f32::from(appearance.ui_font_size));
-        theme.mono_font_size = px(f32::from(appearance.mono_font_size));
+        theme.mono_font_size = px(f32::from(code_cfg.font_size_px));
+        theme.mono_font_family = code_cfg.font_family.clone();
         theme.radius = px(6.0);
         theme.radius_lg = px(10.0);
         // Disable the 3px outer focus ring (which paints a thick unblurred halo and clips inside

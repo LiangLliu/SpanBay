@@ -1,4 +1,4 @@
-//! Settings module (`NavModule::Settings`) hosting all 20 pages across 5 categories with
+//! Settings module (`NavModule::Settings`) hosting all 21 pages across 5 categories with
 //! bilingual keyword search, live `SettingsEvent` sync, instant OKLCH palette preview,
 //! full validation & undoable reset, and direct `spanbay-core` services.
 
@@ -10,6 +10,7 @@ pub mod agent;
 pub mod appearance;
 pub mod catalog;
 mod dispatch;
+pub mod editor;
 mod input_subs;
 pub mod modals;
 mod nav;
@@ -50,8 +51,8 @@ use spanbay_desktop::theme::{
 
 use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::{
-    InputEvent, InputState, ScrollableElement as _, SliderEvent, Tone, UiIcon, btn_secondary,
-    dismissible_banner, h_row, icon_xs, palette, to_hsla, v_col,
+    CodeLanguage, EditorState, InputEvent, InputState, SliderEvent, Tone, UiIcon, btn_secondary,
+    dismissible_banner, h_row, icon_xs, new_code_editor_state, palette, sample_for, to_hsla, v_col,
 };
 
 use state_inputs::{ProxyModeChoice, SettingsInputs, SettingsModal};
@@ -60,7 +61,11 @@ pub struct SettingsView {
     pub active: SettingsSection,
     pub settings: Settings,
     pub theme_prefs: ThemePreferences,
-    pub syntax_preview: appearance::SyntaxPreviewSample,
+    pub editor_preview: Entity<EditorState>,
+    pub editor_preview_lang: CodeLanguage,
+    pub editor_preview_readonly: bool,
+    pub editor_preview_user_edited: bool,
+    pub(super) editor_preview_last_indent: String,
     pub mcp_servers: Vec<AgentMcpServerView>,
     pub flash: Option<(Tone, String)>,
     pub last_save_error: bool,
@@ -140,6 +145,17 @@ impl SettingsView {
             .update(cx, |i, cx| i.set_value(cur_accent_hex, window, cx));
         let proxy_mode = ProxyModeChoice::from_proxy_url(&settings.network.proxy_url);
 
+        let initial_indent = settings.editor.indent_unit();
+        let editor_preview = new_code_editor_state(CodeLanguage::Json, window, cx);
+        let initial_sample = sample_for(CodeLanguage::Json, &initial_indent);
+        editor_preview.update(cx, |ed, cx| ed.set_value(initial_sample, window, cx));
+        let preview_sub = cx.subscribe(&editor_preview, |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                this.editor_preview_user_edited = true;
+                cx.notify();
+            }
+        });
+
         let search_sub = cx.subscribe(&search_input, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
@@ -186,6 +202,44 @@ impl SettingsView {
                 }
             });
 
+        let line_height_slider_sub = cx.subscribe(
+            &inputs.line_height_slider,
+            |this, _, ev: &SliderEvent, cx| {
+                let val = match ev {
+                    SliderEvent::Release(v) | SliderEvent::Change(v) => {
+                        (v.end().round() as u8).clamp(120, 200)
+                    }
+                };
+                if matches!(ev, SliderEvent::Change(_)) {
+                    cx.notify();
+                } else if val != this.settings.editor.line_height_percent {
+                    this.patch_section(
+                        CoreSection::Editor,
+                        serde_json::json!({ "line_height_percent": val }),
+                        cx,
+                    );
+                }
+            },
+        );
+
+        let tab_slider_sub =
+            cx.subscribe(&inputs.tab_size_slider, |this, _, ev: &SliderEvent, cx| {
+                let val = match ev {
+                    SliderEvent::Release(v) | SliderEvent::Change(v) => {
+                        (v.end().round() as u8).clamp(1, 8)
+                    }
+                };
+                if matches!(ev, SliderEvent::Change(_)) {
+                    cx.notify();
+                } else if val != this.settings.editor.tab_size {
+                    this.patch_section(
+                        CoreSection::Editor,
+                        serde_json::json!({ "tab_size": val }),
+                        cx,
+                    );
+                }
+            });
+
         // Subscribe to core SettingsEvent stream so edits from Agent, Catalog, Command Palette,
         // or Sync Import keep every page and input synchronized.
         let (set_sink, set_rx) = channel_sink::<SettingsEvent>();
@@ -199,11 +253,14 @@ impl SettingsView {
         });
 
         let mut subscriptions = vec![
+            preview_sub,
             search_sub,
             accent_hex_sub,
             sc_filter_sub,
             ui_slider_sub,
             mono_slider_sub,
+            line_height_slider_sub,
+            tab_slider_sub,
         ];
         subscriptions.extend(input_subs::subscribe_core_inputs(&inputs, window, cx));
 
@@ -211,7 +268,11 @@ impl SettingsView {
             active: initial_section,
             settings,
             theme_prefs,
-            syntax_preview: appearance::SyntaxPreviewSample::Json,
+            editor_preview,
+            editor_preview_lang: CodeLanguage::Json,
+            editor_preview_readonly: false,
+            editor_preview_user_edited: false,
+            editor_preview_last_indent: initial_indent,
             mcp_servers: Vec::new(),
             flash: None,
             last_save_error: false,
@@ -470,29 +531,15 @@ impl Render for SettingsView {
                     )
             });
 
-        let right = v_col()
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .bg(to_hsla(p.pane))
-            .child(header_bar)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .px(px(24.0))
-                    .pt(px(18.0))
-                    .pb(px(36.0))
-                    .overflow_y_scrollbar()
-                    .child(
-                        v_col()
-                            .w_full()
-                            .children(flash_banner)
-                            .children(page_hero)
-                            .child(div().w_full().child(page_body)),
-                    ),
-            );
+        let right = dispatch::render_right_pane(
+            self,
+            header_bar,
+            flash_banner,
+            page_hero,
+            page_body,
+            window,
+            cx,
+        );
 
         h_row()
             .size_full()

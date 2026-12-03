@@ -10,8 +10,7 @@ use spanbay_desktop::services::clipboard;
 use crate::ui::{
     Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge,
     btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, empty_inline, h_row,
-    mono_font_family, mono_font_size, palette, segmented_toggle, status_indicator, text_input,
-    to_hsla, v_col,
+    mono_font_family, palette, segmented_toggle, status_indicator, text_input, to_hsla, v_col,
 };
 use crate::views::runs::status::file_change_status_label;
 
@@ -336,8 +335,11 @@ fn render_diff_body(
 ) -> AnyElement {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
-    let mono = mono_font_family(cx);
-    let code_px = (f32::from(mono_font_size(cx)) - 1.5).clamp(10.5, 13.0);
+    let cfg = crate::ui::code_editor_config(cx);
+    let mono = cfg.font_family;
+    let code_px = f32::from(cfg.font_size_px);
+    let show_ln = cfg.line_numbers;
+    let tab_spaces = " ".repeat(usize::from(cfg.tab_size));
     let active_change_id = selected
         .active_ids
         .first()
@@ -460,23 +462,26 @@ fn render_diff_body(
                             .update(cx, |inp, cx| inp.set_value("", window, cx));
                         cx.notify();
                     }))
-                    .child(
+                    .children(show_ln.then(|| {
                         div()
                             .w(px(38.0))
                             .flex_shrink_0()
                             .text_right()
-                            .text_size(px(code_px - 0.5))
+                            .text_size(px((code_px - 1.0).max(9.0)))
                             .text_color(to_hsla(p.faint))
-                            .child(format!("+ {ln}")),
-                    )
+                            .child(format!("+ {ln}"))
+                    }))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .text_size(px(code_px))
                             .text_color(fg)
-                            .truncate()
-                            .child(SharedString::from(line.text.clone())),
+                            .child(SharedString::from(if line.text.contains('\t') {
+                                line.text.replace('\t', &tab_spaces)
+                            } else {
+                                line.text.clone()
+                            })),
                     ),
             );
             if is_commenting {

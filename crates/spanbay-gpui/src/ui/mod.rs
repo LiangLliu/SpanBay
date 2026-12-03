@@ -4,6 +4,7 @@
 //! `cargo xtask check-arch`). Upgrading or replacing `gpui-component` touches only this module.
 
 pub mod assets;
+pub mod code_editor;
 pub mod composer_triggers;
 pub mod dag_canvas;
 pub mod data;
@@ -44,6 +45,11 @@ pub use gpui_kit::component::{
 };
 
 pub use assets::{APP_ICON_PNG_BYTES, SpanBayAssets};
+pub use code_editor::{
+    CodeEditorConfig, CodeEditorSurface, CodeLanguage, CodeSurfaceHeader, available_mono_fonts,
+    code_editor_config, ensure_custom_grammars_registered, new_code_editor_state,
+    resolve_mono_font, sample_for, system_mono_font, update_code_prefs,
+};
 pub use composer_triggers::{
     ChipVisualKind, TriggerRowProps, borderless_multiline_with_tokens, chip_tooltip_overlay,
     inline_chip_element, measure_element_bounds, textarea_has_selection, textarea_is_composing,
@@ -84,13 +90,12 @@ pub use payload_viewer::{
 pub use primitives::{
     Tone, app_title_bar, badge, btn_danger, btn_danger_link, btn_ghost, btn_icon, btn_primary,
     btn_secondary, btn_warning, card, code_editor, editor_tab_size, field_row, form_input,
-    form_input_readonly, form_select_trigger, form_textarea_mono, h_row, inline_tag,
-    inline_tag_mono, kbd_chip, kbd_chip_accent, list_row, markdown_view, mcp_back_btn,
-    mcp_btn_danger, mcp_btn_ghost, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
-    mcp_btn_primary_sm, mcp_btn_surface_sm, mcp_btn_warning_sm, mcp_disclosure_btn, method_badge,
-    multiline_input, secret_input, section_heading, streaming_markdown_view, sync_editors_tab_size,
-    table_column, text_input, text_input_mono, title_bar_options, toggle_switch, toggle_switch_md,
-    v_col, virtual_table,
+    form_input_readonly, form_select_trigger, h_row, inline_tag, inline_tag_mono, kbd_chip,
+    kbd_chip_accent, list_row, markdown_view, mcp_back_btn, mcp_btn_danger, mcp_btn_ghost,
+    mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary, mcp_btn_primary_sm, mcp_btn_surface_sm,
+    mcp_btn_warning_sm, mcp_disclosure_btn, method_badge, multiline_input, secret_input,
+    section_heading, streaming_markdown_view, sync_editors_tab_size, table_column, text_input,
+    text_input_mono, title_bar_options, toggle_switch, toggle_switch_md, v_col, virtual_table,
 };
 pub use process_chrome::{
     lane_draw_spec, process_edge_label_pill, process_lane_header, process_segmented_waterfall_bar,

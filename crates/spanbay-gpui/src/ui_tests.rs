@@ -492,6 +492,8 @@ mod gpui_integration {
 
         // 1. Bilingual keyword search finds expected sections.
         assert!(section_matches_query(SettingsSection::Network, "代理"));
+        assert!(section_matches_query(SettingsSection::Editor, "缩进"));
+        assert!(section_matches_query(SettingsSection::Editor, "syntax"));
         assert!(section_matches_query(SettingsSection::Routing, "circuit"));
         assert!(section_matches_query(SettingsSection::Data, "backup"));
         assert!(section_matches_query(SettingsSection::Shortcuts, "快捷键"));
@@ -707,20 +709,34 @@ mod gpui_integration {
             "undo_last_reset must restore prior custom settings"
         );
 
-        // 7b. Numeric input auto-save on Blur (`ed_tab_size`) & per-page Restore Defaults modal.
+        // 7b. Numeric input auto-save on Blur (`req_retry_count`), Code & Editor sliders
+        //     (`tab_size_slider`, `line_height_slider`), and per-page Restore Defaults isolation.
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
                 v.set_section(SettingsSection::Requests, cx);
-                v.inputs.ed_tab_size.update(cx, |i, cx| {
-                    i.set_value("8", window, cx);
+                v.inputs.req_retry_count.update(cx, |i, cx| {
+                    i.set_value("5", window, cx);
                     cx.emit(crate::ui::InputEvent::Blur);
+                });
+                v.inputs.tab_size_slider.update(cx, |s, cx| {
+                    s.set_value(8.0, window, cx);
+                    cx.emit(crate::ui::SliderEvent::Release(s.value()));
+                });
+                v.inputs.line_height_slider.update(cx, |s, cx| {
+                    s.set_value(175.0, window, cx);
+                    cx.emit(crate::ui::SliderEvent::Release(s.value()));
                 });
             });
             window.refresh();
         });
         assert!(
-            wait_for(visual, |cx| view.read(cx).settings.editor.tab_size == 8),
-            "ed_tab_size must auto-save on Blur without an Apply button"
+            wait_for(visual, |cx| {
+                let s = &view.read(cx).settings;
+                s.network.retry_count == 5
+                    && s.editor.tab_size == 8
+                    && s.editor.line_height_percent == 175
+            }),
+            "req_retry_count must auto-save on Blur and editor sliders on Release"
         );
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
@@ -737,10 +753,33 @@ mod gpui_integration {
             wait_for(visual, |cx| {
                 let s = &view.read(cx).settings;
                 s.network.timeout_ms == 30_000
-                    && s.editor.tab_size == 2
+                    && s.network.retry_count == 0
+                    && s.editor.tab_size == 8
                     && s.mock.default_latency_ms == 125
             }),
-            "reset_page_defaults(Requests) must restore only Requests defaults"
+            "reset_page_defaults(Requests) must restore only Requests defaults (keeping Editor tab_size)"
+        );
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.reset_page_defaults(SettingsSection::Appearance, window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, |cx| view.read(cx).settings.editor.tab_size == 8),
+            "reset_page_defaults(Appearance) must not touch Editor tab_size"
+        );
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.set_section(SettingsSection::Editor, cx);
+                v.reset_page_defaults(SettingsSection::Editor, window, cx);
+            });
+        });
+        assert!(
+            wait_for(visual, |cx| {
+                let s = &view.read(cx).settings;
+                s.editor.tab_size == 2 && s.appearance.mono_font_size == 12
+            }),
+            "reset_page_defaults(Editor) must restore global editor.tab_size and mono_font_size"
         );
 
         // 8. Switch language to English and render key pages cleanly.
@@ -762,6 +801,7 @@ mod gpui_integration {
         for section in [
             SettingsSection::General,
             SettingsSection::Appearance,
+            SettingsSection::Editor,
             SettingsSection::Shortcuts,
             SettingsSection::Requests,
             SettingsSection::Network,
@@ -3001,7 +3041,12 @@ mod gpui_integration {
                     v.set_text("<?xml version=\"1.0\"?><root><a/></root>", None, window, cx)
                 });
                 assert_eq!(viewer.read(cx).format(), ResponseBodyFormat::Xml);
-                assert_eq!(highlighter_for_format(ResponseBodyFormat::Xml), "html");
+                assert_eq!(highlighter_for_format(ResponseBodyFormat::Xml), "xml");
+                assert!(
+                    gpui_kit::component::highlighter::LanguageRegistry::singleton()
+                        .language("xml")
+                        .is_some()
+                );
 
                 // Compact `payload_block` handles JSON, Diff, and plain text cleanly.
                 let _ = payload_block("pb-json", r#"{"a":1}"#, PayloadBlockOptions::default(), cx);
@@ -3571,8 +3616,9 @@ mod gpui_integration {
         };
 
         use crate::bridge::CoreBridge;
+        use crate::ui::CodeLanguage;
         use crate::ui::{apply_theme, palette, syntax_palette};
-        use crate::views::settings::{SettingsView, appearance::SyntaxPreviewSample};
+        use crate::views::settings::SettingsView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -3587,7 +3633,13 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_theme(custom_prefs, false, &settings.appearance, cx);
+            apply_theme(
+                custom_prefs,
+                false,
+                &settings.appearance,
+                &settings.editor,
+                cx,
+            );
 
             let base_amber = spanbay_desktop::theme::resolve_palette(PaletteId::Amber, false);
             let active = palette(cx);
@@ -3605,12 +3657,18 @@ mod gpui_integration {
                         accent: AccentChoice::Preset(AccentPreset::Emerald),
                         syntax_theme: st,
                     };
-                    apply_theme(prefs, dark, &settings.appearance, cx);
+                    apply_theme(prefs, dark, &settings.appearance, &settings.editor, cx);
                     assert_eq!(syntax_palette(cx).id, st);
                     assert_eq!(syntax_palette(cx).is_dark, dark);
                 }
             }
-            apply_theme(custom_prefs, false, &settings.appearance, cx);
+            apply_theme(
+                custom_prefs,
+                false,
+                &settings.appearance,
+                &settings.editor,
+                cx,
+            );
         });
 
         let (view, visual) = cx.add_window_view(|window, cx| {
@@ -3640,9 +3698,32 @@ mod gpui_integration {
                 assert_eq!(after_reset.palette, PaletteId::Slate);
                 assert_eq!(after_reset.accent, AccentChoice::FollowPalette);
                 assert_eq!(after_reset.syntax_theme, SyntaxThemeId::TokyoNight);
-                v.syntax_preview = SyntaxPreviewSample::Xml;
-                cx.notify();
+                v.set_section(SettingsSection::Editor, cx);
+                v.set_editor_preview_language(CodeLanguage::Xml, window, cx);
             });
+            window.refresh();
+            window.draw(cx).clear(cx);
+
+            // Verify all 14 live preview formats render cleanly through the encapsulated
+            // `CodeEditorSurface` and custom GraphQL + XML grammars have active highlight queries.
+            let reg = gpui_kit::component::highlighter::LanguageRegistry::singleton();
+            assert!(
+                !reg.language("graphql")
+                    .expect("graphql registered")
+                    .highlights
+                    .is_empty(),
+                "GraphQL must have a registered highlight query"
+            );
+            assert!(
+                reg.language("xml").is_some(),
+                "XML alias must be registered in LanguageRegistry"
+            );
+            for &lang in &CodeLanguage::PREVIEW_ALL {
+                view.update(cx, |v, cx| {
+                    v.set_editor_preview_language(lang, window, cx);
+                    assert!(!v.editor_preview.read(cx).value().is_empty());
+                });
+            }
             window.refresh();
             window.draw(cx).clear(cx);
 
@@ -3654,6 +3735,7 @@ mod gpui_integration {
                 },
                 true,
                 &settings.appearance,
+                &settings.editor,
                 cx,
             );
             let gp = palette(cx);
@@ -3680,7 +3762,8 @@ mod gpui_integration {
             assert_eq!(tc.ring, crate::ui::to_hsla(gp.accent_mark));
 
             view.update(cx, |v, cx| {
-                v.syntax_preview = SyntaxPreviewSample::Diff;
+                v.set_editor_preview_language(CodeLanguage::Diff, window, cx);
+                v.editor_preview_readonly = true;
                 cx.notify();
             });
             window.refresh();

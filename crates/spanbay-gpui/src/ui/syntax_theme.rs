@@ -36,8 +36,13 @@ fn tok_semibold(c: RgbaColor) -> Value {
 pub fn build_highlight_theme(
     palette: &ResolvedPalette,
     syntax: &ResolvedSyntaxPalette,
+    highlight_active_line: bool,
 ) -> Arc<HighlightTheme> {
-    let active_line = palette.hover.composite_over(palette.surface);
+    let active_line = if highlight_active_line {
+        palette.hover.composite_over(palette.surface)
+    } else {
+        palette.surface
+    };
     let invisible = RgbaColor::rgba(palette.faint.r, palette.faint.g, palette.faint.b, 0.45);
     let appearance = if palette.is_dark { "dark" } else { "light" };
     let name = format!(

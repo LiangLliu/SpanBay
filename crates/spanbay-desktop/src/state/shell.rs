@@ -1,4 +1,4 @@
-//! Shell navigation, settings taxonomy (all 20 pages), shell-level utility overlays
+//! Shell navigation, settings taxonomy (all 21 pages), shell-level utility overlays
 //! (Import/Export modal & Diagnostics slide-over), toast notifications, and shell-level ViewModel.
 
 use std::collections::BTreeMap;
@@ -239,13 +239,14 @@ impl SettingsGroup {
     }
 }
 
-/// All 20 Settings pages in SpanBay.
+/// All 21 Settings pages in SpanBay.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSection {
     #[default]
     General,
     Appearance,
+    Editor,
     Shortcuts,
     Requests,
     Network,
@@ -267,9 +268,10 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::General,
         Self::Appearance,
+        Self::Editor,
         Self::Shortcuts,
         Self::Requests,
         Self::Network,
@@ -293,7 +295,9 @@ impl SettingsSection {
     #[must_use]
     pub const fn group(self) -> SettingsGroup {
         match self {
-            Self::General | Self::Appearance | Self::Shortcuts => SettingsGroup::General,
+            Self::General | Self::Appearance | Self::Editor | Self::Shortcuts => {
+                SettingsGroup::General
+            }
             Self::Requests | Self::Network | Self::Mock | Self::Data => {
                 SettingsGroup::RequestsAndData
             }
@@ -316,6 +320,7 @@ impl SettingsSection {
         match self {
             Self::General => sh.settings_section_general(),
             Self::Appearance => sh.settings_section_appearance(),
+            Self::Editor => sh.settings_section_editor(),
             Self::Shortcuts => sh.settings_section_shortcuts(),
             Self::Requests => sh.settings_section_requests(),
             Self::Network => sh.settings_section_network(),

@@ -7,8 +7,8 @@ use gpui_kit::{
 use spanbay_desktop::state::{McpEditMode, McpTransportKind};
 
 use crate::ui::{
-    Anchor, Disableable as _, UiIcon, form_input, form_input_readonly, form_select_trigger,
-    form_textarea_mono, h_row, icon_xs, mcp_back_btn, mcp_btn_ghost, mcp_btn_icon_text,
+    Anchor, CodeEditorSurface, Disableable as _, UiIcon, form_input, form_input_readonly,
+    form_select_trigger, h_row, icon_xs, mcp_back_btn, mcp_btn_ghost, mcp_btn_icon_text,
     mcp_btn_primary, mcp_btn_surface_sm, mcp_disclosure_btn, menu_option, mono_font_family,
     palette, popover_full_trigger, segmented_toggle, to_hsla, v_col,
 };
@@ -216,7 +216,7 @@ fn render_form_body(
 
 fn render_json_body(
     view: &McpSettingsView,
-    window: &Window,
+    _window: &Window,
     cx: &mut Context<McpSettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
@@ -231,7 +231,11 @@ fn render_json_body(
                 .text_color(to_hsla(p.ink))
                 .child(s.mcp_fld_full_json()),
         )
-        .child(form_textarea_mono(&view.json_input, 260.0, window, cx))
+        .child(
+            CodeEditorSurface::new(&view.json_input)
+                .framed(true)
+                .h_px(260.0),
+        )
         .child(
             div()
                 .text_size(px(11.5))
@@ -447,7 +451,10 @@ fn render_headers_disclosure(
         }
         stack.into_any_element()
     } else {
-        form_textarea_mono(&view.headers_json_input, 112.0, window, cx).into_any_element()
+        CodeEditorSurface::new(&view.headers_json_input)
+            .framed(true)
+            .h_px(120.0)
+            .into_any_element()
     };
 
     sec = sec.child(

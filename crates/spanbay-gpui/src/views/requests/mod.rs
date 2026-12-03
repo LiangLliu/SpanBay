@@ -216,11 +216,17 @@ impl RequestsView {
         }
     }
 
-    /// Live-syncs global settings (network defaults & editor Tab size) into this mounted view.
+    /// Live-syncs global settings (network defaults & code/editor prefs) into this mounted view.
     pub fn sync_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
         let net_changed = self.settings.network != settings.network;
-        let tab_changed = self.settings.editor.tab_size != settings.editor.tab_size;
+        let editor_changed = self.settings.editor != settings.editor
+            || self.settings.appearance != settings.appearance;
+        let tab_changed = self.settings.editor.tab_size != settings.editor.tab_size
+            || self.settings.editor.indent_style != settings.editor.indent_style;
         self.settings = settings;
+        if editor_changed {
+            crate::ui::update_code_prefs(&self.settings.editor, &self.settings.appearance, cx);
+        }
         if tab_changed {
             let spaces = self.settings.editor.tab_size;
             crate::ui::sync_editors_tab_size(

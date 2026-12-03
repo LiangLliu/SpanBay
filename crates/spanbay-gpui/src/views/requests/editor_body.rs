@@ -5,10 +5,15 @@ use spanbay_desktop::core::model::{
     KeyValue, RawLanguage, RequestBody, RequestBodyFileValidationStatus,
 };
 
+use spanbay_desktop::core::response_viewer::{
+    ResponseBodyFormat, format_response_body_with_indent,
+};
+
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_secondary,
-    checkbox, code_editor, data_row, empty_inline, h_row, palette, section_heading,
-    select_dropdown, tab_bar_segmented, tab_item, table_header, text_input, to_hsla, v_col,
+    checkbox, code_editor, code_editor_config, data_row, empty_inline, h_row, palette,
+    section_heading, select_dropdown, tab_bar_segmented, tab_item, table_header, text_input,
+    to_hsla, v_col,
 };
 
 use super::RequestsView;
@@ -80,11 +85,16 @@ pub(super) fn render_body_tab(
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 let raw = this.body_editor.read(cx).value().to_string();
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
-                    && let Ok(pretty) = serde_json::to_string_pretty(&val)
-                {
+                let indent = code_editor_config(cx).indent_unit();
+                let formatted = format_response_body_with_indent(
+                    &raw,
+                    ResponseBodyFormat::Json,
+                    raw.len().max(1),
+                    &indent,
+                );
+                if formatted.is_valid_json {
                     this.body_editor
-                        .update(cx, |e, cx| e.set_value(pretty, window, cx));
+                        .update(cx, |e, cx| e.set_value(formatted.text, window, cx));
                     this.mark_active_dirty(cx);
                 }
             })),

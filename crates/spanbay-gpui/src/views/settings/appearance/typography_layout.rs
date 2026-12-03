@@ -1,7 +1,7 @@
-//! Bands 3 & 4 of `Settings › Appearance`:
-//! - Band 3 (**Typography**): Side-by-side UI & Code font scale sliders paired with a live API
-//!   workbench specimen reflecting font sizes, density, palette, accent, and syntax tokens.
-//! - Band 4 (**Workspace Layout**): 2-column horizontal visual domain cards for Density and
+//! Bands 2 & 3 of `Settings › Appearance`:
+//! - Band 2 (**Interface Typography**): UI font scale slider paired with a live workbench
+//!   specimen reflecting font size, density, palette, and accent.
+//! - Band 3 (**Workspace Layout**): 2-column horizontal visual domain cards for Density and
 //!   Sidebar Layout.
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
@@ -12,7 +12,7 @@ use spanbay_desktop::core::model::settings::{
 use crate::app::actions::{current_shortcut_os, shortcut_label};
 use crate::ui::{
     Tone, h_row, inline_tag_mono, mono_font_family, palette, segmented_toggle,
-    settings_section_padded, settings_sub_well, slider, syntax_palette, to_hsla, v_col,
+    settings_section_padded, settings_sub_well, slider, to_hsla, v_col,
 };
 
 use super::super::SettingsView;
@@ -25,62 +25,43 @@ pub(super) fn render_typography_section(
     let tr_set = crate::ui::tr(cx).settings();
     let app = &view.settings.appearance;
     let ui_font_val = view.inputs.ui_font_slider.read(cx).value().end().round() as u8;
-    let mono_font_val = view.inputs.mono_font_slider.read(cx).value().end().round() as u8;
 
-    let slider_block =
-        |label: &'static str, desc: &'static str, val: u8, control: gpui_kit::Div| {
-            v_col()
-                .w_full()
-                .gap(px(6.0))
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .bg(to_hsla(p.pane))
-                .border_1()
-                .border_color(to_hsla(p.line.composite_over(p.pane)))
-                .child(
-                    h_row()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(to_hsla(p.ink))
-                                .child(label),
-                        )
-                        .child(inline_tag_mono(
-                            SharedString::from(format!("{val} px")),
-                            Tone::Accent,
-                            cx,
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(to_hsla(p.muted))
-                        .child(desc),
-                )
-                .child(control)
-        };
+    let left_controls = v_col().flex_1().min_w(px(260.0)).gap(px(10.0)).child(
+        v_col()
+            .w_full()
+            .gap(px(6.0))
+            .p(px(10.0))
+            .rounded(px(8.0))
+            .bg(to_hsla(p.pane))
+            .border_1()
+            .border_color(to_hsla(p.line.composite_over(p.pane)))
+            .child(
+                h_row()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(to_hsla(p.ink))
+                            .child(tr_set.appearance_ui_font_size()),
+                    )
+                    .child(inline_tag_mono(
+                        SharedString::from(format!("{ui_font_val} px")),
+                        Tone::Accent,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(to_hsla(p.muted))
+                    .child(tr_set.appearance_proportionally_scales_global_interface_typ()),
+            )
+            .child(div().w_full().child(slider(&view.inputs.ui_font_slider))),
+    );
 
-    let left_controls = v_col()
-        .flex_1()
-        .min_w(px(260.0))
-        .gap(px(10.0))
-        .child(slider_block(
-            tr_set.appearance_ui_font_size(),
-            tr_set.appearance_proportionally_scales_global_interface_typ(),
-            ui_font_val,
-            div().w_full().child(slider(&view.inputs.ui_font_slider)),
-        ))
-        .child(slider_block(
-            tr_set.appearance_monospace_font_size(),
-            tr_set.appearance_used_for_request_editors_response(),
-            mono_font_val,
-            div().w_full().child(slider(&view.inputs.mono_font_slider)),
-        ));
-
-    let right_specimen = render_live_specimen(ui_font_val, mono_font_val, app.density, cx);
+    let right_specimen = render_live_specimen(ui_font_val, app.density, cx);
 
     settings_section_padded(
         tr_set.appearance_sec_typography(),
@@ -95,25 +76,11 @@ pub(super) fn render_typography_section(
     )
 }
 
-fn render_live_specimen(
-    ui_px: u8,
-    mono_px: u8,
-    density: Density,
-    cx: &gpui_kit::App,
-) -> gpui_kit::Div {
+fn render_live_specimen(ui_px: u8, density: Density, cx: &gpui_kit::App) -> gpui_kit::Div {
     let p = palette(cx);
-    let syn = syntax_palette(cx);
     let tr_set = crate::ui::tr(cx).settings();
     let compact = density == Density::Compact;
-
     let mono_font = mono_font_family(cx);
-    let tok_span = |text: &'static str, color: spanbay_desktop::theme::RgbaColor| {
-        div()
-            .font_family(mono_font.clone())
-            .text_size(px(f32::from(mono_px)))
-            .text_color(to_hsla(color))
-            .child(text)
-    };
 
     settings_sub_well(cx)
         .flex_1()
@@ -156,7 +123,7 @@ fn render_live_specimen(
                         .child(inline_tag_mono("GET", Tone::Success, cx))
                         .child(
                             div()
-                                .font_family(mono_font.clone())
+                                .font_family(mono_font)
                                 .text_size(px(f32::from(ui_px)))
                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(to_hsla(p.ink))
@@ -178,34 +145,6 @@ fn render_live_specimen(
                 .child(div().w(px(34.0)).h_full().bg(to_hsla(p.ph_tls)))
                 .child(div().flex_1().h_full().bg(to_hsla(p.ph_wait)))
                 .child(div().w(px(46.0)).h_full().bg(to_hsla(p.ph_recv))),
-        )
-        .child(
-            v_col()
-                .w_full()
-                .gap(px(2.0))
-                .px(px(10.0))
-                .py(px(if compact { 6.0 } else { 9.0 }))
-                .rounded(px(6.0))
-                .bg(to_hsla(p.surface))
-                .border_1()
-                .border_color(to_hsla(p.line.composite_over(p.surface)))
-                .child(
-                    h_row()
-                        .flex_wrap()
-                        .child(tok_span("{ ", syn.punctuation))
-                        .child(tok_span("\"id\"", syn.key))
-                        .child(tok_span(": ", syn.punctuation))
-                        .child(tok_span("\"inv_9f2a\"", syn.string))
-                        .child(tok_span(", ", syn.punctuation))
-                        .child(tok_span("\"paid\"", syn.key))
-                        .child(tok_span(": ", syn.punctuation))
-                        .child(tok_span("true", syn.boolean))
-                        .child(tok_span(", ", syn.punctuation))
-                        .child(tok_span("\"total\"", syn.key))
-                        .child(tok_span(": ", syn.punctuation))
-                        .child(tok_span("4200", syn.number))
-                        .child(tok_span(" }", syn.punctuation)),
-                ),
         )
 }
 

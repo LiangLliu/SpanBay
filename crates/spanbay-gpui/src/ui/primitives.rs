@@ -10,8 +10,7 @@ use gpui_kit::component::{
     Sizable as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     input::{
-        Editor, EditorState, Escape as InputEscape, Input, InputState, TabSize, Textarea,
-        TextareaState,
+        EditorState, Escape as InputEscape, Input, InputState, TabSize, Textarea, TextareaState,
     },
     switch::Switch,
     table::{Column, DataTable, TableDelegate, TableState},
@@ -24,6 +23,7 @@ use gpui_kit::{
     transparent_black,
 };
 
+use super::code_editor::{CodeEditorSurface, code_editor_config};
 use super::icons::{UiIcon, icon, icon_px, icon_xs};
 use super::theme::{mcp_focus_ring_color, mono_font_family, palette, to_hsla};
 /// Semantic status tone for badges, pills, and banners.
@@ -233,46 +233,6 @@ fn form_input_inner(
     frame
 }
 
-/// Sunken monospace multi-line textarea matching `.mcp-json-ta` (`11px 13px` total padding,
-/// `12px` mono, `line-height: 1.6`, `3px --focus-ring` halo when focused).
-#[must_use]
-pub fn form_textarea_mono(
-    state: &Entity<TextareaState>,
-    height_px: f32,
-    window: &Window,
-    cx: &App,
-) -> Div {
-    let p = palette(cx);
-    let focused = state.read(cx).focus_handle(cx).is_focused(window);
-    let border_col = if focused {
-        to_hsla(p.accent_mark)
-    } else {
-        to_hsla(p.line_control.composite_over(p.sunken))
-    };
-    // `Size::Medium` internal editor padding is `top/bottom: 8px, left/right: 10px`;
-    // adding `py(3px) px(3px)` on the outer frame yields exact `11px 13px` total padding.
-    let mut ta = Textarea::new(state)
-        .h(px(height_px))
-        .px(px(3.0))
-        .py(px(3.0))
-        .rounded(px(6.0))
-        .bg(to_hsla(p.sunken))
-        .border_color(border_col)
-        .font_family(mono_font_family(cx))
-        .text_size(px(12.0))
-        .font_weight(gpui_kit::FontWeight::NORMAL)
-        .line_height(relative(1.6));
-    if focused {
-        let ring = mcp_focus_ring_color(cx);
-        ta = ta.shadow(vec![
-            BoxShadow::new(px(0.0), px(0.0), ring)
-                .blur_radius(px(0.0))
-                .spread_radius(px(3.0)),
-        ]);
-    }
-    ime_escape_guarded(state, ta)
-}
-
 /// Form-height (30px) surface-filled dropdown trigger matching `.mcp-select` (`12px` font size,
 /// no hover background fill, `0 10px` padding).
 #[must_use]
@@ -378,41 +338,18 @@ pub fn multiline_input(state: &Entity<TextareaState>) -> GuardedTextarea {
     }
 }
 
-/// IME-Escape-guarded wrapper around `gpui-component`'s [`Editor`] preserving `.readonly(bool)`.
-#[derive(IntoElement)]
-pub struct GuardedEditor {
-    state: Entity<EditorState>,
-    editor: Editor,
-}
-
-impl GuardedEditor {
-    /// Sets whether the editor rejects text edits while keeping selection and copy enabled.
-    #[must_use]
-    pub fn readonly(mut self, readonly: bool) -> Self {
-        self.editor = self.editor.readonly(readonly);
-        self
-    }
-}
-
-impl RenderOnce for GuardedEditor {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        ime_escape_guarded(&self.state, self.editor).h_full()
-    }
-}
-
-/// Tree-sitter syntax-highlighted source code editor widget (JSON, JS, YAML, SQL, etc.).
+/// Tree-sitter syntax-highlighted source code editor / viewer component ([`CodeEditorSurface`]).
 ///
-/// Fills 100% of its bounded parent container height (`h(relative(1.0))`) instead of collapsing
-/// to `gpui-component`'s 2-line `h_auto()` default.
+/// Auto-syncs with all global `Settings › Code & Editor` preferences (font family, font size,
+/// line height, Tab size, Spaces vs Tabs, soft wrap, line numbers, indent guides, code folding,
+/// whitespace markers, auto-close brackets, smart indent, scroll beyond last line) and fills
+/// 100% of its bounded parent container height by default.
 #[must_use]
-pub fn code_editor(state: &Entity<EditorState>) -> GuardedEditor {
-    GuardedEditor {
-        state: state.clone(),
-        editor: Editor::new(state).small().h(gpui_kit::relative(1.0)),
-    }
+pub fn code_editor(state: &Entity<EditorState>) -> CodeEditorSurface {
+    CodeEditorSurface::new(state)
 }
 
-/// Builds a soft-tab [`TabSize`] clamped to the valid `editor.tab_size` range (`1..=8`).
+/// Builds a [`TabSize`] from `spaces` (`1..=8`) and `hard_tabs`.
 #[must_use]
 pub fn editor_tab_size(spaces: u8) -> TabSize {
     TabSize {
@@ -423,7 +360,10 @@ pub fn editor_tab_size(spaces: u8) -> TabSize {
 
 /// Live-updates the Tab indentation width on a slice of mounted code editors.
 pub fn sync_editors_tab_size(editors: &[&Entity<EditorState>], spaces: u8, cx: &mut App) {
-    let tab = editor_tab_size(spaces);
+    let tab = TabSize {
+        tab_size: usize::from(spaces.clamp(1, 8)),
+        hard_tabs: code_editor_config(cx).tab_config().hard_tabs,
+    };
     for ed in editors {
         ed.update(cx, |e, cx| e.set_tab_size(tab, cx));
     }
@@ -448,10 +388,38 @@ pub fn validate_markdown_link_url(url: &str) -> Option<String> {
 }
 
 fn configure_markdown_security(view: TextView) -> TextView {
+    super::code_editor::ensure_custom_grammars_registered();
     view.selectable(true)
         // Never load local `file:`, relative paths, `data:`, or remote images from Markdown.
         .image_source(|_| gpui_kit::ImageSource::Custom(std::sync::Arc::new(|_, _| None)))
         .link(|link, _| validate_markdown_link_url(&link.url).map(|url| link.clone().url(url)))
+        .code_block_actions(|block, _window, cx| {
+            let p = palette(cx);
+            let copy_lbl = super::i18n::tr(cx).exchange().payload_copy();
+            let raw = block.code().to_string();
+            let lang = block
+                .lang()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| SharedString::from(l.to_string()));
+            h_row()
+                .gap(px(6.0))
+                .px(px(6.0))
+                .py(px(2.0))
+                .children(lang.map(|lbl| {
+                    div()
+                        .text_size(px(10.5))
+                        .font_family(mono_font_family(cx))
+                        .text_color(to_hsla(p.muted))
+                        .child(lbl)
+                }))
+                .child(
+                    btn_ghost("md-cb-copy", copy_lbl)
+                        .icon(icon_xs(UiIcon::Copy))
+                        .on_click(move |_, _, _| {
+                            let _ = spanbay_desktop::services::clipboard::set_text(&raw);
+                        }),
+                )
+        })
         .on_link_click(|url, _, _, cx| {
             let Some(valid) = validate_markdown_link_url(url.as_ref()) else {
                 return;

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use super::{INDENT, MAX_JSON_DEPTH};
+use super::MAX_JSON_DEPTH;
 
 /// A parsed JSON value that borrows its lexemes from the source text.
 #[derive(Debug)]
@@ -289,14 +289,15 @@ pub(super) fn decode_string(lexeme: &str) -> Cow<'_, str> {
  * Writers: lexical pretty-printer and JSON-to-YAML.
  * ------------------------------------------------------------------ */
 
-fn push_indent(out: &mut String, levels: usize) {
-    out.extend(std::iter::repeat_n(INDENT, levels));
+fn push_indent(out: &mut String, indent: &str, levels: usize) {
+    out.extend(std::iter::repeat_n(indent, levels));
 }
 
-/// Writes `items` as a 2-space block between `delimiters`; empty stays compact.
+/// Writes `items` as an indented block between `delimiters`; empty stays compact.
 pub(super) fn write_block<T>(
     out: &mut String,
     depth: usize,
+    indent: &str,
     delimiters: (char, char),
     items: &[T],
     mut write_item: impl FnMut(&T, &mut String),
@@ -308,29 +309,31 @@ pub(super) fn write_block<T>(
     }
     for (index, item) in items.iter().enumerate() {
         out.push_str(if index == 0 { "\n" } else { ",\n" });
-        push_indent(out, depth + 1);
+        push_indent(out, indent, depth + 1);
         write_item(item, out);
     }
     out.push('\n');
-    push_indent(out, depth);
+    push_indent(out, indent, depth);
     out.push(delimiters.1);
 }
 
-/// Pretty-prints `value` with lexemes verbatim (same layout as `serde_json::to_string_pretty`).
-pub(super) fn write_pretty(value: &Json<'_>, depth: usize, out: &mut String) {
+/// Pretty-prints `value` with lexemes verbatim using `indent` per nesting level.
+pub(super) fn write_pretty(value: &Json<'_>, depth: usize, indent: &str, out: &mut String) {
     match value {
         Json::Null => out.push_str("null"),
         Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
         Json::Number(lexeme) | Json::String(lexeme) => out.push_str(lexeme),
-        Json::Array(items) => write_block(out, depth, ('[', ']'), items, |item, out| {
-            write_pretty(item, depth + 1, out);
+        Json::Array(items) => write_block(out, depth, indent, ('[', ']'), items, |item, out| {
+            write_pretty(item, depth + 1, indent, out);
         }),
-        Json::Object(members) => write_block(out, depth, ('{', '}'), members, |member, out| {
-            let (key, child) = member;
-            out.push_str(key);
-            out.push_str(": ");
-            write_pretty(child, depth + 1, out);
-        }),
+        Json::Object(members) => {
+            write_block(out, depth, indent, ('{', '}'), members, |member, out| {
+                let (key, child) = member;
+                out.push_str(key);
+                out.push_str(": ");
+                write_pretty(child, depth + 1, indent, out);
+            });
+        }
     }
 }
 

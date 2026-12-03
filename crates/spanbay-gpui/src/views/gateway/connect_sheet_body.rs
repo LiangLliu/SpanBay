@@ -423,15 +423,18 @@ pub fn render_connect_details(
                                             }),
                                         )),
                                 )
-                                .child(
-                                    div()
-                                        .p(px(8.0))
-                                        .rounded(px(6.0))
-                                        .bg(to_hsla(p.sunken))
-                                        .text_xs()
-                                        .text_color(to_hsla(p.ink))
-                                        .child(SharedString::from(content)),
-                                ),
+                                .child(crate::ui::payload_block(
+                                    SharedString::from(format!("gw-connect-snip-{i}")),
+                                    &content,
+                                    crate::ui::PayloadBlockOptions {
+                                        pretty: false,
+                                        show_header: false,
+                                        show_copy: false,
+                                        max_height_px: Some(220.0),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )),
                         ),
                     );
                 }

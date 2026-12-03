@@ -41,7 +41,7 @@ pub(super) fn subscribe_core_inputs(
         };
     }
 
-    // Request Defaults › HTTP Transport & Editor
+    // Request Defaults › HTTP Transport
     sub_u64!(
         inputs.req_timeout_ms,
         |s: &SettingsView| s.settings.network.timeout_ms,
@@ -65,14 +65,6 @@ pub(super) fn subscribe_core_inputs(
         50,
         CoreSection::Network,
         |n| serde_json::json!({ "max_redirects": n })
-    );
-    sub_u64!(
-        inputs.ed_tab_size,
-        |s: &SettingsView| u64::from(s.settings.editor.tab_size),
-        1,
-        8,
-        CoreSection::Editor,
-        |n| serde_json::json!({ "tab_size": n })
     );
 
     // Request Defaults › Response Body Cap
@@ -373,10 +365,20 @@ impl SettingsView {
             SettingsSection::Appearance => {
                 self.theme_prefs.palette = PaletteId::Slate;
                 self.theme_prefs.accent = AccentChoice::FollowPalette;
-                self.theme_prefs.syntax_theme = SyntaxThemeId::default();
                 self.sync_accent_hex_input(window, cx);
                 self.pending_theme_prefs.set(Some(self.theme_prefs));
-                self.reset_section(CoreSection::Appearance, cx);
+                self.reset_keys(
+                    CoreSection::Appearance,
+                    keys(&["theme", "ui_font_size", "density", "sidebar"]),
+                    cx,
+                );
+            }
+            SettingsSection::Editor => {
+                self.theme_prefs.syntax_theme = SyntaxThemeId::default();
+                self.pending_theme_prefs.set(Some(self.theme_prefs));
+                self.editor_preview_user_edited = false;
+                self.reset_keys(CoreSection::Appearance, keys(&["mono_font_size"]), cx);
+                self.reset_section(CoreSection::Editor, cx);
             }
             SettingsSection::Shortcuts => self.reset_all_shortcuts(cx),
             SettingsSection::Requests => {
@@ -392,7 +394,6 @@ impl SettingsView {
                     ]),
                     cx,
                 );
-                self.reset_section(CoreSection::Editor, cx);
                 self.reset_keys(CoreSection::Data, keys(&["response_body_cap_bytes"]), cx);
             }
             SettingsSection::Network => {

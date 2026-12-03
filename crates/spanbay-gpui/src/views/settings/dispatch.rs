@@ -1,12 +1,17 @@
 //! Active settings section page dispatcher for [`SettingsView`].
 
-use gpui_kit::{AnyElement, AppContext as _, Context, IntoElement as _, Window};
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _, Styled as _,
+    Window, div, px,
+};
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::state::SettingsSection;
 
+use crate::ui::{ScrollableElement as _, palette, to_hsla, v_col};
+
 use super::{
-    SettingsView, about, agent, appearance, catalog, page_advanced, page_data, page_general,
-    page_mock, page_network, page_requests, page_routing, page_shortcuts, page_usage,
+    SettingsView, about, agent, appearance, catalog, editor, page_advanced, page_data,
+    page_general, page_mock, page_network, page_requests, page_routing, page_shortcuts, page_usage,
 };
 
 pub(super) fn page_subtitle(section: SettingsSection, lang: Language) -> &'static str {
@@ -17,6 +22,9 @@ pub(super) fn page_subtitle(section: SettingsSection, lang: Language) -> &'stati
         SettingsSection::Appearance => crate::ui::Tr(lang)
             .settings()
             .dispatch_configure_light_dark_mode_8(),
+        SettingsSection::Editor => crate::ui::Tr(lang)
+            .settings()
+            .dispatch_configure_global_code_editor(),
         SettingsSection::Shortcuts => crate::ui::Tr(lang)
             .settings()
             .dispatch_search_and_rebind_desktop_keyboard(),
@@ -123,6 +131,7 @@ pub(super) fn render_page_body(
             .into_any_element(),
         SettingsSection::General => page_general::render_general(view, cx).into_any_element(),
         SettingsSection::Appearance => appearance::render_appearance(view, cx).into_any_element(),
+        SettingsSection::Editor => editor::render_editor_bands(view, cx).into_any_element(),
         SettingsSection::Shortcuts => page_shortcuts::render_shortcuts(view, cx).into_any_element(),
         SettingsSection::Requests => page_requests::render_requests(view, cx).into_any_element(),
         SettingsSection::Network => page_network::render_network(view, cx).into_any_element(),
@@ -131,5 +140,76 @@ pub(super) fn render_page_body(
         SettingsSection::Routing => page_routing::render_routing(view, cx).into_any_element(),
         SettingsSection::Usage => page_usage::render_usage(view, cx).into_any_element(),
         SettingsSection::Advanced => page_advanced::render_advanced(view, cx).into_any_element(),
+    }
+}
+
+/// Composes the right pane for the active settings page, pinning the unified live code preview
+/// above the scrollable bands on `Settings › Code & Editor`.
+pub(super) fn render_right_pane(
+    view: &mut SettingsView,
+    header_bar: gpui_kit::Div,
+    flash_banner: Option<gpui_kit::Div>,
+    page_hero: Option<gpui_kit::Div>,
+    page_body: AnyElement,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> gpui_kit::Div {
+    let p = palette(cx);
+    if view.active == SettingsSection::Editor {
+        let preview_dock = editor::render_preview_dock(view, window, cx);
+        v_col()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .bg(to_hsla(p.pane))
+            .child(header_bar)
+            .child(
+                v_col()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px(px(24.0))
+                    .pt(px(16.0))
+                    .pb(px(12.0))
+                    .border_b_1()
+                    .border_color(to_hsla(p.line.composite_over(p.pane)))
+                    .children(flash_banner)
+                    .children(page_hero)
+                    .child(preview_dock),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(24.0))
+                    .pt(px(16.0))
+                    .pb(px(36.0))
+                    .overflow_y_scrollbar()
+                    .child(div().w_full().child(page_body)),
+            )
+    } else {
+        v_col()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .bg(to_hsla(p.pane))
+            .child(header_bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(24.0))
+                    .pt(px(18.0))
+                    .pb(px(36.0))
+                    .overflow_y_scrollbar()
+                    .child(
+                        v_col()
+                            .w_full()
+                            .children(flash_banner)
+                            .children(page_hero)
+                            .child(div().w_full().child(page_body)),
+                    ),
+            )
     }
 }

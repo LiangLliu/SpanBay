@@ -36,7 +36,10 @@ use spanbay_desktop::state::{
 use spanbay_desktop::streams::channel_sink;
 
 use crate::bridge::{runtime, subscribe_stream_into};
-use crate::ui::{InputEvent, InputState, TextareaState, Tone, alert_banner, btn_secondary, v_col};
+use crate::ui::{
+    CodeLanguage, EditorState, InputEvent, InputState, Tone, alert_banner, btn_secondary,
+    new_code_editor_state, v_col,
+};
 
 use super::AgentSettingsView;
 use super::widgets::flash_banner;
@@ -94,8 +97,8 @@ pub struct McpSettingsView {
     pub command_input: Entity<InputState>,
     pub args_input: Entity<InputState>,
     pub url_input: Entity<InputState>,
-    pub headers_json_input: Entity<TextareaState>,
-    pub json_input: Entity<TextareaState>,
+    pub headers_json_input: Entity<EditorState>,
+    pub json_input: Entity<EditorState>,
     pub env_open: bool,
     pub headers_open: bool,
     pub(super) preserved_cwd: Option<String>,
@@ -157,13 +160,15 @@ impl McpSettingsView {
         });
         let url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://mcp.example.com/mcp"));
-        let headers_json_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(form_state::DEFAULT_HEADERS_JSON)
-                .default_value(form_state::DEFAULT_HEADERS_JSON)
+        let headers_json_input = new_code_editor_state(CodeLanguage::Json, window, cx);
+        headers_json_input.update(cx, |ed, cx| {
+            ed.set_placeholder(form_state::DEFAULT_HEADERS_JSON, window, cx);
+            ed.set_value(form_state::DEFAULT_HEADERS_JSON, window, cx);
         });
-        let json_input =
-            cx.new(|cx| TextareaState::new(window, cx).placeholder(form_state::SAMPLE_SINGLE_JSON));
+        let json_input = new_code_editor_state(CodeLanguage::Json, window, cx);
+        json_input.update(cx, |ed, cx| {
+            ed.set_placeholder(form_state::SAMPLE_SINGLE_JSON, window, cx);
+        });
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe(&search_input, |_, _, ev: &InputEvent, cx| {

@@ -320,15 +320,15 @@ pub(super) fn render_docs_tab(
                             .child(SharedString::from(hdrs)),
                     );
                 }
-                ex_col = ex_col.child(
-                    div()
-                        .p(px(8.0))
-                        .rounded(px(6.0))
-                        .bg(to_hsla(p.sunken))
-                        .text_xs()
-                        .text_color(to_hsla(p.ink_2))
-                        .child(SharedString::from(preview_body)),
-                );
+                ex_col = ex_col.child(crate::ui::payload_block(
+                    SharedString::from(format!("req-ex-body-{i}")),
+                    &preview_body,
+                    crate::ui::PayloadBlockOptions {
+                        max_height_px: Some(220.0),
+                        ..Default::default()
+                    },
+                    cx,
+                ));
             } else {
                 ex_col = ex_col.child(
                     div()

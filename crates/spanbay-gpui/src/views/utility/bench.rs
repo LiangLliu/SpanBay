@@ -138,27 +138,23 @@ impl NativeBenchState {
                 .placeholder(u.bench_ime_textarea_ph())
                 .rows(4)
         });
-        let tab_spaces = cx
-            .try_global::<crate::bridge::CoreBridge>()
-            .map_or(2, |rt| {
-                spanbay_desktop::core::app::settings_get_impl(rt.runtime().state())
-                    .editor
-                    .tab_size
-            });
-        let tab_sz = crate::ui::editor_tab_size(tab_spaces);
-        let ime_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx).tab_size(tab_sz).default_value(
+        let ime_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
+        ime_editor.update(cx, |ed, cx| {
+            ed.set_value(
                 "{\n  \"greeting\": \"Hello SpanBay GPUI\",\n  \"engine\": \"gpui-kit 0.11\"\n}",
+                window,
+                cx,
             );
-            ed.set_highlighter("json", cx);
-            ed
         });
-        let large_json_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .tab_size(tab_sz)
-                .default_value("{\"hint\": \"Click 'Load 10 MiB JSON' to benchmark Tree-sitter + Rope memory & frame time\"}");
-            ed.set_highlighter("json", cx);
-            ed
+        let large_json_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
+        large_json_editor.update(cx, |ed, cx| {
+            ed.set_value(
+                "{\"hint\": \"Click 'Load 10 MiB JSON' to benchmark Tree-sitter + Rope memory & frame time\"}",
+                window,
+                cx,
+            );
         });
         let table_state = cx.new(|cx| TableState::new(BenchTableDelegate::new(10_000), window, cx));
 

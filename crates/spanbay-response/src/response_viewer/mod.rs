@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use json_ast::{Json, parse_document, write_block, write_pretty, write_yaml};
 use json_path::{parse_json_path, select_json_path};
-use markup::pretty_markup;
+use markup::pretty_markup_with_indent;
 
 /// Deepest container nesting the JSON parser accepts.
 pub(super) const MAX_JSON_DEPTH: usize = 128;
@@ -207,29 +207,56 @@ pub fn is_valid_json(text: &str) -> bool {
     parse_document(text).is_some()
 }
 
-/// Formats raw body bytes for `format`. The text views decode the bytes as lossy UTF-8 and come
-/// back unchanged above `max_bytes`; Hex and Base64 show the bytes themselves.
+/// Formats raw body bytes for `format` using the default 2-space indentation.
 #[must_use]
 pub fn format_response_bytes(
     body: &[u8],
     format: ResponseBodyFormat,
     max_bytes: usize,
 ) -> FormattedBodyDto {
+    format_response_bytes_with_indent(body, format, max_bytes, INDENT)
+}
+
+/// Formats raw body bytes for `format` using a custom `indent` unit (e.g. `"    "` or `"\t"`).
+#[must_use]
+pub fn format_response_bytes_with_indent(
+    body: &[u8],
+    format: ResponseBodyFormat,
+    max_bytes: usize,
+    indent: &str,
+) -> FormattedBodyDto {
     match format {
         ResponseBodyFormat::Hex => bytes_view::hex_view(body),
         ResponseBodyFormat::Base64 => bytes_view::base64_view(body),
-        _ => format_response_body(&String::from_utf8_lossy(body), format, max_bytes),
+        _ => format_response_body_with_indent(
+            &String::from_utf8_lossy(body),
+            format,
+            max_bytes,
+            indent,
+        ),
     }
 }
 
-/// Formats `body_text` for `format`; text views of bodies over `max_bytes` (the response body
-/// cap) come back unchanged. Hex and Base64 show the UTF-8 bytes of the text.
+/// Formats `body_text` for `format` using the default 2-space indentation; text views of bodies
+/// over `max_bytes` come back unchanged.
 #[must_use]
 pub fn format_response_body(
     body_text: &str,
     format: ResponseBodyFormat,
     max_bytes: usize,
 ) -> FormattedBodyDto {
+    format_response_body_with_indent(body_text, format, max_bytes, INDENT)
+}
+
+/// Formats `body_text` for `format` using a custom `indent` unit per nesting level.
+#[must_use]
+pub fn format_response_body_with_indent(
+    body_text: &str,
+    format: ResponseBodyFormat,
+    max_bytes: usize,
+    indent: &str,
+) -> FormattedBodyDto {
+    let unit = if indent.is_empty() { INDENT } else { indent };
     match format {
         ResponseBodyFormat::Hex => return bytes_view::hex_view(body_text.as_bytes()),
         ResponseBodyFormat::Base64 => return bytes_view::base64_view(body_text.as_bytes()),
@@ -239,9 +266,9 @@ pub fn format_response_body(
         return too_large_body(body_text);
     }
     match format {
-        ResponseBodyFormat::Json => format_json(body_text),
-        ResponseBodyFormat::Xml => format_markup(body_text, false),
-        ResponseBodyFormat::Html => format_markup(body_text, true),
+        ResponseBodyFormat::Json => format_json(body_text, unit),
+        ResponseBodyFormat::Xml => format_markup(body_text, false, unit),
+        ResponseBodyFormat::Html => format_markup(body_text, true, unit),
         ResponseBodyFormat::Yaml => format_yaml(body_text),
         ResponseBodyFormat::Text => exact_body(body_text, "Plain text"),
         ResponseBodyFormat::Hex | ResponseBodyFormat::Base64 => exact_body(body_text, "Exact body"),
@@ -321,9 +348,9 @@ pub fn json_path_value<'a>(
 fn json_path_result_text(matches: &[&Json<'_>]) -> String {
     let mut out = String::new();
     match matches {
-        [single] => write_pretty(single, 0, &mut out),
-        _ => write_block(&mut out, 0, ('[', ']'), matches, |item, out| {
-            write_pretty(item, 1, out);
+        [single] => write_pretty(single, 0, INDENT, &mut out),
+        _ => write_block(&mut out, 0, INDENT, ('[', ']'), matches, |item, out| {
+            write_pretty(item, 1, INDENT, out);
         }),
     }
     out
@@ -347,12 +374,12 @@ fn too_large_body(body_text: &str) -> FormattedBodyDto {
     }
 }
 
-fn format_json(body_text: &str) -> FormattedBodyDto {
+fn format_json(body_text: &str, indent: &str) -> FormattedBodyDto {
     let Some(value) = parse_document(body_text) else {
         return exact_body(body_text, "Exact body");
     };
     let mut text = String::with_capacity(body_text.len() * 2);
-    write_pretty(&value, 0, &mut text);
+    write_pretty(&value, 0, indent, &mut text);
     FormattedBodyDto {
         text,
         mode: "Pretty printed".to_owned(),
@@ -362,8 +389,8 @@ fn format_json(body_text: &str) -> FormattedBodyDto {
     }
 }
 
-fn format_markup(body_text: &str, html: bool) -> FormattedBodyDto {
-    let formatted = pretty_markup(body_text, html);
+fn format_markup(body_text: &str, html: bool, indent: &str) -> FormattedBodyDto {
+    let formatted = pretty_markup_with_indent(body_text, html, indent);
     let mode = if formatted == body_text {
         "Exact body"
     } else {

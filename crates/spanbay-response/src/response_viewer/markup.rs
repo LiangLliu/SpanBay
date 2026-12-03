@@ -282,8 +282,16 @@ fn is_one_of(name: &str, names: &[&str]) -> bool {
 /// Indents markup: one token per line, two spaces per nesting level (the indentation stops
 /// growing at [`MAX_INDENT_LEVELS`]). `html` additionally treats void elements as leaves and
 /// keeps raw-text elements verbatim. Input with nothing but whitespace comes back unchanged.
+#[cfg(test)]
 #[must_use]
 pub(super) fn pretty_markup(text: &str, html: bool) -> String {
+    pretty_markup_with_indent(text, html, INDENT)
+}
+
+/// Indents markup with a custom `indent` unit per nesting level.
+#[must_use]
+pub(super) fn pretty_markup_with_indent(text: &str, html: bool, indent: &str) -> String {
+    let unit = if indent.is_empty() { INDENT } else { indent };
     let mut out = String::with_capacity(text.len() * 2);
     let mut depth: usize = 0;
     let mut first = true;
@@ -296,7 +304,7 @@ pub(super) fn pretty_markup(text: &str, html: bool) -> String {
         }
         first = false;
         for _ in 0..depth.min(MAX_INDENT_LEVELS) {
-            out.push_str(INDENT);
+            out.push_str(unit);
         }
         out.push_str(token.text);
         if token.kind == Kind::Open {

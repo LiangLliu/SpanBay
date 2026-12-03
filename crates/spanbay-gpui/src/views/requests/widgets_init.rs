@@ -9,27 +9,23 @@ use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
 use spanbay_desktop::core::model::NetworkField;
 
 use crate::bridge::runtime;
-use crate::ui::{EditorState, InputEvent, InputState, TextareaState, editor_tab_size};
+use crate::ui::{CodeLanguage, InputEvent, InputState, TextareaState, new_code_editor_state};
 
 use super::RequestsView;
 
 impl RequestsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
-        let tab_sz = editor_tab_size(settings.editor.tab_size);
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph))
         };
         let mk_ed =
-            |lang: &'static str, init: &'static str, w: &mut Window, cx: &mut Context<Self>| {
-                cx.new(|cx| {
-                    let mut ed = EditorState::new(w, cx)
-                        .searchable(true)
-                        .tab_size(tab_sz)
-                        .default_value(init);
-                    ed.set_highlighter(lang, cx);
-                    ed
-                })
+            |lang: CodeLanguage, init: &'static str, w: &mut Window, cx: &mut Context<Self>| {
+                let ed = new_code_editor_state(lang, w, cx);
+                if !init.is_empty() {
+                    ed.update(cx, |e, cx| e.set_value(init, w, cx));
+                }
+                ed
             };
 
         let r = crate::ui::tr(cx).requests();
@@ -56,17 +52,17 @@ impl RequestsView {
         let auth_f5 = mk_in("Scope / Session Token", window, cx);
         let auth_f6 = mk_in("Authorization URL (PKCE)", window, cx);
 
-        let body_editor = mk_ed("json", "", window, cx);
-        let gql_vars_editor = mk_ed("json", "{}", window, cx);
+        let body_editor = mk_ed(CodeLanguage::Json, "", window, cx);
+        let gql_vars_editor = mk_ed(CodeLanguage::Json, "{}", window, cx);
         let binary_path_input = mk_in("/path/to/payload.bin", window, cx);
         let pre_script_editor = mk_ed(
-            "javascript",
+            CodeLanguage::JavaScript,
             "// Pre-request script (Boa sandbox)\n",
             window,
             cx,
         );
         let post_script_editor = mk_ed(
-            "javascript",
+            CodeLanguage::JavaScript,
             "// Post-response test script (pm.test / pm.expect)\n",
             window,
             cx,
@@ -92,18 +88,10 @@ impl RequestsView {
         let ai_temp_input = mk_in("0.2", window, cx);
         let ai_max_tok_input = mk_in("1024", window, cx);
         let ai_top_p_input = mk_in("1.0", window, cx);
-        let ai_tools_editor = mk_ed("json", "", window, cx);
-        let ai_raw_editor = mk_ed("json", "", window, cx);
+        let ai_tools_editor = mk_ed(CodeLanguage::Json, "", window, cx);
+        let ai_raw_editor = mk_ed(CodeLanguage::Json, "", window, cx);
 
-        let response_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .searchable(true)
-                .soft_wrap(true)
-                .tab_size(tab_sz)
-                .default_value(r.ph_resp_init());
-            ed.set_highlighter("json", cx);
-            ed
-        });
+        let response_editor = mk_ed(CodeLanguage::Json, r.ph_resp_init(), window, cx);
         let resp_filter_input = mk_in(r.ph_resp_filter(), window, cx);
 
         let runner_iter_input = cx.new(|cx| {
@@ -121,10 +109,10 @@ impl RequestsView {
             cx.new(|cx| TextareaState::new(window, cx).placeholder(r.ph_container_desc()));
         let container_var_key = mk_in(r.ph_var_key(), window, cx);
         let container_var_val = mk_in(r.ph_var_val(), window, cx);
-        let container_pre_editor = mk_ed("javascript", "", window, cx);
-        let container_post_editor = mk_ed("javascript", "", window, cx);
+        let container_pre_editor = mk_ed(CodeLanguage::JavaScript, "", window, cx);
+        let container_post_editor = mk_ed(CodeLanguage::JavaScript, "", window, cx);
 
-        let snippet_editor = mk_ed("bash", "", window, cx);
+        let snippet_editor = mk_ed(CodeLanguage::Bash, "", window, cx);
         let modal_name_input = mk_in(r.ph_modal_name(), window, cx);
         let var_pop_search = mk_in(r.vars_search_ph(), window, cx);
         let var_pop_edit_val = mk_in(r.ph_var_val(), window, cx);

@@ -378,8 +378,27 @@ impl FlowsView {
             self.step_url_input.update(cx, |s, cx| {
                 s.set_value(st.url_override.unwrap_or_default(), window, cx)
             });
+            let body_lang = match st.body_override_kind {
+                Some(spanbay_desktop::core::model::items::FlowBodyKind::Xml) => {
+                    crate::ui::CodeLanguage::Xml
+                }
+                Some(spanbay_desktop::core::model::items::FlowBodyKind::Html) => {
+                    crate::ui::CodeLanguage::Html
+                }
+                Some(spanbay_desktop::core::model::items::FlowBodyKind::Javascript) => {
+                    crate::ui::CodeLanguage::JavaScript
+                }
+                Some(
+                    spanbay_desktop::core::model::items::FlowBodyKind::Text
+                    | spanbay_desktop::core::model::items::FlowBodyKind::FormUrlencoded,
+                ) => crate::ui::CodeLanguage::Plain,
+                Some(spanbay_desktop::core::model::items::FlowBodyKind::Json) | None => {
+                    crate::ui::CodeLanguage::Json
+                }
+            };
             self.step_body_editor.update(cx, |s, cx| {
-                s.set_value(st.body_override.unwrap_or_default(), window, cx)
+                s.set_highlighter(body_lang.highlighter_name(), cx);
+                s.set_value(st.body_override.unwrap_or_default(), window, cx);
             });
             self.step_delay_input
                 .update(cx, |s, cx| s.set_value(st.delay_ms.to_string(), window, cx));

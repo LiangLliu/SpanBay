@@ -65,6 +65,8 @@ pub enum SettingsModal {
 pub struct SettingsInputs {
     pub ui_font_slider: Entity<SliderState>,
     pub mono_font_slider: Entity<SliderState>,
+    pub line_height_slider: Entity<SliderState>,
+    pub tab_size_slider: Entity<SliderState>,
     pub accent_hex: Entity<InputState>,
 
     pub shortcut_filter: Entity<InputState>,
@@ -72,7 +74,6 @@ pub struct SettingsInputs {
     pub req_timeout_ms: Entity<InputState>,
     pub req_retry_count: Entity<InputState>,
     pub req_max_redirects: Entity<InputState>,
-    pub ed_tab_size: Entity<InputState>,
     pub resp_body_cap_mib: Entity<InputState>,
 
     pub proxy_url: Entity<InputState>,
@@ -142,6 +143,22 @@ impl SettingsInputs {
                 .step(1.0)
                 .default_value(f32::from(settings.appearance.mono_font_size.clamp(10, 24)))
         });
+        let line_height_slider = cx.new(|_| {
+            SliderState::new()
+                .min(120.0)
+                .max(200.0)
+                .step(5.0)
+                .default_value(f32::from(
+                    settings.editor.line_height_percent.clamp(120, 200),
+                ))
+        });
+        let tab_size_slider = cx.new(|_| {
+            SliderState::new()
+                .min(1.0)
+                .max(8.0)
+                .step(1.0)
+                .default_value(f32::from(settings.editor.tab_size.clamp(1, 8)))
+        });
 
         let net = &settings.network;
         let data = &settings.data;
@@ -153,6 +170,8 @@ impl SettingsInputs {
         Self {
             ui_font_slider,
             mono_font_slider,
+            line_height_slider,
+            tab_size_slider,
             accent_hex: new_input(String::new(), "#3B82F6", window, cx),
             shortcut_filter: new_input(
                 String::new(),
@@ -163,7 +182,6 @@ impl SettingsInputs {
             req_timeout_ms: new_input(net.timeout_ms.to_string(), "30000", window, cx),
             req_retry_count: new_input(net.retry_count.to_string(), "0", window, cx),
             req_max_redirects: new_input(net.max_redirects.to_string(), "10", window, cx),
-            ed_tab_size: new_input(settings.editor.tab_size.to_string(), "2", window, cx),
             resp_body_cap_mib: new_input(
                 (data.response_body_cap_bytes / MIB).max(1).to_string(),
                 "10",
@@ -253,6 +271,12 @@ impl SettingsInputs {
         let mono_val = f32::from(settings.appearance.mono_font_size.clamp(10, 24));
         self.mono_font_slider
             .update(cx, |s, cx| s.set_value(mono_val, window, cx));
+        let lh_val = f32::from(settings.editor.line_height_percent.clamp(120, 200));
+        self.line_height_slider
+            .update(cx, |s, cx| s.set_value(lh_val, window, cx));
+        let tab_val = f32::from(settings.editor.tab_size.clamp(1, 8));
+        self.tab_size_slider
+            .update(cx, |s, cx| s.set_value(tab_val, window, cx));
 
         let set = |ent: &Entity<InputState>,
                    v: String,
@@ -280,12 +304,6 @@ impl SettingsInputs {
         set(
             &self.req_max_redirects,
             net.max_redirects.to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.ed_tab_size,
-            settings.editor.tab_size.to_string(),
             window,
             cx,
         );
@@ -421,7 +439,7 @@ impl SettingsInputs {
     }
 }
 
-/// Bilingual keyword search covering all 20 Settings sections so users can type setting topics
+/// Bilingual keyword search covering all 21 Settings sections so users can type setting topics
 /// (e.g. "proxy", "代理", "CA", "backup", "熔断", "shortcut") directly in the left nav search.
 #[must_use]
 pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
@@ -437,6 +455,7 @@ pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
     let keywords: &'static str = match section {
         SettingsSection::General => s.kw_general(),
         SettingsSection::Appearance => s.kw_appearance(),
+        SettingsSection::Editor => s.kw_editor(),
         SettingsSection::Shortcuts => s.kw_shortcuts(),
         SettingsSection::Requests => s.kw_requests(),
         SettingsSection::Network => s.kw_network(),

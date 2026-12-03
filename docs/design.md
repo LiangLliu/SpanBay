@@ -34,7 +34,9 @@
 
 表面按窗口底、窗格、内容面、次级面、凹陷面、浮层分层；组件只用语义变量，不写颜色、间距或圆角字面量。文字分正文、次级正文、元信息与停用四档，停用色仅用于停用态与装饰。细线分隔结构，输入与勾选控件边界须达对比度；选中用前缘竖条、选中底面与加粗，表格行用浅底加竖条，深链到达用单次淡出底色。
 
-4 套低眩光浅/深色板（`slate`/`sage`/`amber`/`graphite`）定义在 `tokens/tokens.json`，经合并后延迟解析计算 OKLCH 语义色与状态填充色，强调色可设跟随色板、8 套预设或 `#RRGGBB`；原型 `tokens.css` 由 `cargo xtask gen-tokens-css` 同步。6 套浅/深代码高亮经 `crates/spanbay-gpui/src/ui/syntax_theme.rs` 注入，在「设置 › 外观」与标题栏浮层即时切换。
+4 套低眩光浅/深色板（`slate`/`sage`/`amber`/`graphite`）定义在 `tokens/tokens.json`，经合并后延迟解析计算 OKLCH 语义色与状态填充色，强调色可设跟随色板、8 套预设或 `#RRGGBB`；原型 `tokens.css` 由 `cargo xtask gen-tokens-css` 同步。
+
+6 套浅/深代码高亮经 `crates/spanbay-gpui/src/ui/syntax_theme.rs` 注入，与统一封装的代码组件（`crates/spanbay-gpui/src/ui/code_editor/surface.rs`）共同在「设置 › 代码与编辑器」与标题栏浮层即时生效。
 
 外壳、按钮与标签默认不可选文字；响应与聊天正文、日志与表格单元、代码与差异、错误提示、路径、版本、ID 和地址可选。macOS 窗口标题栏经 `crates/spanbay-gpui/src/views/shell/chrome.rs` 的 GPUI `TitleBar` 集成拖拽区与红绿灯。
 

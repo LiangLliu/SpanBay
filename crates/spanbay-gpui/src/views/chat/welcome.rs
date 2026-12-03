@@ -9,8 +9,7 @@ use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
     Disableable as _, ScrollableElement as _, Tone, UiIcon, app_icon, btn_danger, btn_ghost,
-    btn_icon, btn_primary, btn_secondary, h_row, icon_xs, mono_font_family, mono_font_size,
-    palette, to_hsla, v_col,
+    btn_icon, btn_primary, btn_secondary, h_row, icon_xs, palette, to_hsla, v_col,
 };
 
 use super::ChatView;
@@ -269,8 +268,9 @@ pub(super) fn render_tool_output_panel(
 ) -> AnyElement {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
-    let mono = mono_font_family(cx);
-    let code_px = (f32::from(mono_font_size(cx)) - 1.0).clamp(11.0, 14.0);
+    let cfg = crate::ui::code_editor_config(cx);
+    let mono = cfg.font_family;
+    let code_px = f32::from(cfg.font_size_px);
     let content_cp = out.content.clone();
     let cid_more = out.call_id.clone();
     let next_off = out.next_offset;

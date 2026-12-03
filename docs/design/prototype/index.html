@@ -1634,7 +1634,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
           </section>
 
           <!-- ================================================================ -->
-          <!-- MODULE 9: SETTINGS (Complete 5 Groups / 20 Real Pages)           -->
+          <!-- MODULE 9: SETTINGS (Complete 5 Groups / 21 Real Pages)           -->
           <!-- ================================================================ -->
           <section class="module-view" data-module="settings">
             <div class="pane">
@@ -1652,6 +1652,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <div class="list-group-head" data-set-group="general"><span>通用</span></div>
                 <button class="list-row" data-set-page="general"><span class="list-row-title">通用</span></button>
                 <button class="list-row selected" data-set-page="appearance"><span class="list-row-title">外观</span><span class="tag ml-auto" style="height:18px">已更改 1</span></button>
+                <button class="list-row" data-set-page="editor"><span class="list-row-title">代码与编辑器</span></button>
                 <button class="list-row" data-set-page="shortcuts"><span class="list-row-title">快捷键</span></button>
 
                 <div class="list-group-head" data-set-group="workspace"><span>请求与数据</span></div>
@@ -1697,7 +1698,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <div id="set-page-appearance" class="set-col">
                   <div class="set-page-hero">
                     <h2 class="set-page-title">外观</h2>
-                    <p class="set-page-sub">配置明暗模式、护眼色板、主题强调色、代码高亮配色、字号排版与工作区布局。</p>
+                    <p class="set-page-sub">配置明暗模式、护眼色板、主题强调色、界面字号与工作区布局。</p>
                   </div>
 
                   <!-- Band 1: Theme & Accent Studio -->
@@ -1810,68 +1811,10 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                     </div>
                   </div>
 
-                  <!-- Band 2: Code Syntax Studio (Side-by-Side) -->
+                  <!-- Band 2: Interface Typography (UI Font Slider + Live Specimen) -->
                   <div class="set-section">
                     <div class="set-section-head">
-                      <span class="set-section-title">代码高亮配色</span>
-                      <span class="set-meta-pill">仅这台电脑</span>
-                    </div>
-                    <div class="set-card set-card-studio">
-                      <div class="app-studio-split">
-                        <div class="app-syntax-grid">
-                          <button class="app-syntax-card active" data-set-syntax="catppuccin">
-                            <div class="row-between"><span class="fw-600 fs-sm">Catppuccin</span><span class="fs-xs text-muted">Latte / Mocha</span></div>
-                            <div class="app-syntax-dots"><i style="background:#1E66F5"></i><i style="background:#2B7A2C"></i><i style="background:#BD4D0C"></i><i style="background:#7C3AED"></i><i style="background:#0F766E"></i></div>
-                            <span class="fs-xs text-muted">柔和低眩光 · 默认推荐</span>
-                          </button>
-                          <button class="app-syntax-card" data-set-syntax="rose_pine">
-                            <div class="row-between"><span class="fw-600 fs-sm">Rosé Pine</span><span class="fs-xs text-muted">Dawn / Moon</span></div>
-                            <div class="app-syntax-dots"><i style="background:#286983"></i><i style="background:#A35D12"></i><i style="background:#B44C6B"></i><i style="background:#6D5494"></i><i style="background:#3B7380"></i></div>
-                            <span class="fs-xs text-muted">温润纸感 · 适配暖砂</span>
-                          </button>
-                          <button class="app-syntax-card" data-set-syntax="tokyo_night">
-                            <div class="row-between"><span class="fw-600 fs-sm">Tokyo Night</span><span class="fs-xs text-muted">Day / Storm</span></div>
-                            <div class="app-syntax-dots"><i style="background:#2E5EC9"></i><i style="background:#38701D"></i><i style="background:#A85700"></i><i style="background:#7847BD"></i><i style="background:#B83B3B"></i></div>
-                            <span class="fs-xs text-muted">现代 IDE · 高速扫读</span>
-                          </button>
-                          <button class="app-syntax-card" data-set-syntax="github">
-                            <div class="row-between"><span class="fw-600 fs-sm">GitHub Clean</span><span class="fs-xs text-muted">Light / Dim</span></div>
-                            <div class="app-syntax-dots"><i style="background:#0550AE"></i><i style="background:#0A3069"></i><i style="background:#0550AE"></i><i style="background:#CF222E"></i><i style="background:#116329"></i></div>
-                            <span class="fs-xs text-muted">极简中性 · 工程清晰</span>
-                          </button>
-                          <button class="app-syntax-card" data-set-syntax="one_pro">
-                            <div class="row-between"><span class="fw-600 fs-sm">One Pro</span><span class="fs-xs text-muted">Light / Dark</span></div>
-                            <div class="app-syntax-dots"><i style="background:#BC382E"></i><i style="background:#367A37"></i><i style="background:#8F6100"></i><i style="background:#97279B"></i><i style="background:#3264D6"></i></div>
-                            <span class="fs-xs text-muted">经典均衡 · 层次分明</span>
-                          </button>
-                          <button class="app-syntax-card" data-set-syntax="follow_palette">
-                            <div class="row-between"><span class="fw-600 fs-sm">跟随应用色板</span><span class="fs-xs text-muted">OKLCH</span></div>
-                            <div class="app-syntax-dots"><i style="background:var(--tk-key)"></i><i style="background:var(--tk-str)"></i><i style="background:var(--tk-num)"></i><i style="background:var(--tk-kw)"></i><i style="background:var(--tk-fn)"></i></div>
-                            <span class="fs-xs text-muted">OKLCH 同源自适应</span>
-                          </button>
-                        </div>
-
-                        <div class="app-sub-well" style="justify-content:flex-start">
-                          <div class="row-between">
-                            <span class="fw-600 fs-sm">实时语法预览</span>
-                            <span id="syntax-active-badge" class="tag tag-accent">Catppuccin · Latte</span>
-                          </div>
-                          <div id="syntax-preview-box" class="code-box flex-1" style="background:var(--bg-surface);margin:0;white-space:pre">{
-  <span class="tk-key">"service"</span>: <span class="tk-str">"spanbay-gateway"</span>,
-  <span class="tk-key">"status"</span>: <span class="tk-str">"healthy"</span>,
-  <span class="tk-key">"latency_ms"</span>: <span class="tk-num">42</span>,
-  <span class="tk-key">"stream"</span>: <span class="tk-kw">true</span>,
-  <span class="tk-key">"model"</span>: { <span class="tk-key">"id"</span>: <span class="tk-str">"gpt-4.1-mini"</span>, <span class="tk-key">"cached"</span>: <span class="tk-kw">false</span> }
-}</div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Band 3: Typography (Side-by-Side Sliders + Live Specimen) -->
-                  <div class="set-section">
-                    <div class="set-section-head">
-                      <span class="set-section-title">字体与排版</span>
+                      <span class="set-section-title">界面字体</span>
                     </div>
                     <div class="set-card set-card-studio">
                       <div class="app-studio-split">
@@ -1880,11 +1823,6 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                             <div class="row-between"><span class="fw-600 fs-sm">界面字号</span><span id="val-ui-fs" class="tag tag-accent">13 px</span></div>
                             <span class="set-row-desc">实时按比例缩放全局界面字体（10–26 px）。</span>
                             <input id="slider-ui-fs" type="range" min="10" max="26" value="13" />
-                          </div>
-                          <div class="app-slider-card">
-                            <div class="row-between"><span class="fw-600 fs-sm">等宽代码字号</span><span id="val-mono-fs" class="tag tag-accent">12 px</span></div>
-                            <span class="set-row-desc">用于请求编辑器、响应体、脚本与日志（10–24 px）。</span>
-                            <input id="slider-mono-fs" type="range" min="10" max="24" value="12" />
                           </div>
                         </div>
 
@@ -1902,7 +1840,6 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                             <i style="width:55%;background:var(--ph-wait)"></i>
                             <i style="width:19%;background:var(--ph-recv)"></i>
                           </div>
-                          <div id="sample-code-box" class="code-box" style="background:var(--bg-surface);margin:0">{ <span class="tk-key">"id"</span>: <span class="tk-str">"inv_9f2a"</span>, <span class="tk-key">"paid"</span>: <span class="tk-kw">true</span>, <span class="tk-key">"total"</span>: <span class="tk-num">4200</span> }</div>
                         </div>
                       </div>
                     </div>
@@ -1936,6 +1873,228 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                             <button data-action="seg-pick">窄轨</button>
                           </div>
                         </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Code & Editor Page (Unified Live Component Preview + 5 Extensible Setting Bands) -->
+                <div id="set-page-editor" class="set-col" hidden>
+                  <div class="set-page-hero">
+                    <h2 class="set-page-title">代码与编辑器</h2>
+                    <p class="set-page-sub">统一配置代码高亮配色、等宽字体、缩进与阅读交互，作用于请求正文、响应体、脚本、Mock、流程、环境、Diff 与对话代码块。</p>
+                  </div>
+
+                  <!-- Sticky Unified Live Preview (Real Encapsulated CodeEditorSurface Contract) -->
+                  <div id="editor-preview-dock" class="editor-preview-dock">
+                    <div class="code-surface">
+                      <div class="code-surface-head">
+                        <div class="code-surface-meta">
+                          <span class="fw-600 fs-sm">实时预览</span>
+                          <span id="syntax-active-badge" class="tag tag-accent">Catppuccin · Latte</span>
+                          <span id="editor-meta-badge" class="text-muted fs-xs mono">系统默认 · 12 px · 1.50× · 2 空格</span>
+                        </div>
+                        <div class="code-surface-tools">
+                          <div class="seg" id="editor-fmt-quick">
+                            <button type="button" class="active" data-ed-fmt="json">JSON</button>
+                            <button type="button" data-ed-fmt="xml">XML</button>
+                            <button type="button" data-ed-fmt="javascript">JS</button>
+                            <button type="button" data-ed-fmt="rust">Rust</button>
+                            <button type="button" data-ed-fmt="sql">SQL</button>
+                            <button type="button" data-ed-fmt="diff">Diff</button>
+                          </div>
+                          <select id="editor-fmt-select" class="code-surface-select" title="切换全部 14 种内置语法格式">
+                            <option value="json" selected>JSON</option>
+                            <option value="xml">XML</option>
+                            <option value="html">HTML</option>
+                            <option value="yaml">YAML</option>
+                            <option value="toml">TOML</option>
+                            <option value="javascript">JavaScript</option>
+                            <option value="typescript">TypeScript</option>
+                            <option value="rust">Rust</option>
+                            <option value="python">Python</option>
+                            <option value="sql">SQL</option>
+                            <option value="bash">Shell / Bash</option>
+                            <option value="graphql">GraphQL</option>
+                            <option value="css">CSS</option>
+                            <option value="diff">Diff</option>
+                          </select>
+                          <div class="seg" id="editor-mode-seg">
+                            <button type="button" class="active" data-ed-mode="edit">编辑</button>
+                            <button type="button" data-ed-mode="readonly">只读</button>
+                          </div>
+                          <button type="button" id="editor-reset-sample" class="btn btn-sm btn-ghost">重置示例</button>
+                        </div>
+                      </div>
+                      <div id="editor-unified-preview" class="code-surface-body wrap"></div>
+                      <div id="editor-status-bar" class="code-surface-foot">
+                        <span id="editor-st-cursor">Ln 3, Col 5 · 可编辑测试</span>
+                        <span id="editor-st-right">JSON · 空格: 2 · 自动换行: 开 · 14 种语法</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Band 1: Code Syntax Highlighting -->
+                  <div class="set-section">
+                    <div class="set-section-head">
+                      <span class="set-section-title">代码高亮配色</span>
+                      <span class="set-meta-pill">仅这台电脑</span>
+                    </div>
+                    <div class="set-card set-card-studio">
+                      <span class="set-row-desc">6 套浅/深色自适应语法主题，自动协调当前护眼画布底色，同步应用于所有编辑器、响应体、Diff 与对话代码块。</span>
+                      <div class="app-syntax-grid-3">
+                        <button class="app-syntax-card active" data-set-syntax="catppuccin">
+                          <div class="row-between"><span class="fw-600 fs-sm">Catppuccin</span><span class="fs-xs text-muted">Latte / Mocha</span></div>
+                          <div class="app-syntax-dots"><i style="background:#1E66F5"></i><i style="background:#2B7A2C"></i><i style="background:#BD4D0C"></i><i style="background:#7C3AED"></i><i style="background:#0F766E"></i></div>
+                          <span class="fs-xs text-muted">柔和低眩光 · 默认推荐</span>
+                        </button>
+                        <button class="app-syntax-card" data-set-syntax="rose_pine">
+                          <div class="row-between"><span class="fw-600 fs-sm">Rosé Pine</span><span class="fs-xs text-muted">Dawn / Moon</span></div>
+                          <div class="app-syntax-dots"><i style="background:#286983"></i><i style="background:#A35D12"></i><i style="background:#B44C6B"></i><i style="background:#6D5494"></i><i style="background:#3B7380"></i></div>
+                          <span class="fs-xs text-muted">温润纸感 · 适配暖砂</span>
+                        </button>
+                        <button class="app-syntax-card" data-set-syntax="tokyo_night">
+                          <div class="row-between"><span class="fw-600 fs-sm">Tokyo Night</span><span class="fs-xs text-muted">Day / Storm</span></div>
+                          <div class="app-syntax-dots"><i style="background:#2E5EC9"></i><i style="background:#38701D"></i><i style="background:#A85700"></i><i style="background:#7847BD"></i><i style="background:#B83B3B"></i></div>
+                          <span class="fs-xs text-muted">现代 IDE · 高速扫读</span>
+                        </button>
+                        <button class="app-syntax-card" data-set-syntax="github">
+                          <div class="row-between"><span class="fw-600 fs-sm">GitHub Clean</span><span class="fs-xs text-muted">Light / Dim</span></div>
+                          <div class="app-syntax-dots"><i style="background:#0550AE"></i><i style="background:#0A3069"></i><i style="background:#0550AE"></i><i style="background:#CF222E"></i><i style="background:#116329"></i></div>
+                          <span class="fs-xs text-muted">极简中性 · 工程清晰</span>
+                        </button>
+                        <button class="app-syntax-card" data-set-syntax="one_pro">
+                          <div class="row-between"><span class="fw-600 fs-sm">One Pro</span><span class="fs-xs text-muted">Light / Dark</span></div>
+                          <div class="app-syntax-dots"><i style="background:#BC382E"></i><i style="background:#367A37"></i><i style="background:#8F6100"></i><i style="background:#97279B"></i><i style="background:#3264D6"></i></div>
+                          <span class="fs-xs text-muted">经典均衡 · 层次分明</span>
+                        </button>
+                        <button class="app-syntax-card" data-set-syntax="follow_palette">
+                          <div class="row-between"><span class="fw-600 fs-sm">跟随应用色板</span><span class="fs-xs text-muted">OKLCH</span></div>
+                          <div class="app-syntax-dots"><i style="background:var(--tk-key)"></i><i style="background:var(--tk-str)"></i><i style="background:var(--tk-num)"></i><i style="background:var(--tk-kw)"></i><i style="background:var(--tk-fn)"></i></div>
+                          <span class="fs-xs text-muted">OKLCH 同源自适应</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Band 2: Typography -->
+                  <div class="set-section">
+                    <div class="set-section-head">
+                      <span class="set-section-title">字体与排版</span>
+                    </div>
+                    <div class="set-card">
+                      <div class="set-row">
+                        <div class="set-row-info">
+                          <span class="set-row-label">等宽字体</span>
+                          <span class="set-row-desc">自动探测本机已安装的等宽编程字体；未安装时安全回退到系统默认等宽字体。</span>
+                        </div>
+                        <div>
+                          <select id="select-mono-font" class="code-surface-select" style="height:30px;padding:0 10px;font-size:12px">
+                            <option value="" selected>系统默认 (Menlo)</option>
+                            <option value="JetBrains Mono">JetBrains Mono</option>
+                            <option value="SF Mono">SF Mono</option>
+                            <option value="Fira Code">Fira Code</option>
+                            <option value="Cascadia Mono">Cascadia Mono</option>
+                            <option value="IBM Plex Mono">IBM Plex Mono</option>
+                            <option value="Monaco">Monaco</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="set-card-studio" style="border-top:1px solid var(--border-subtle)">
+                        <div class="app-slider-grid-2">
+                          <div class="app-slider-card">
+                            <div class="row-between"><span class="fw-600 fs-sm">等宽代码字号</span><span id="val-mono-fs" class="tag tag-accent">12 px</span></div>
+                            <span class="set-row-desc">用于所有代码编辑器、响应体、脚本、Diff 与日志（10–24 px）。</span>
+                            <input id="slider-mono-fs" type="range" min="10" max="24" value="12" />
+                          </div>
+                          <div class="app-slider-card">
+                            <div class="row-between"><span class="fw-600 fs-sm">代码行高</span><span id="val-line-height" class="tag tag-accent">1.50×</span></div>
+                            <span class="set-row-desc">调整多行代码与响应体文本的行距（1.20×–2.00×，默认 1.50×）。</span>
+                            <input id="slider-line-height" type="range" min="120" max="200" step="5" value="150" />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Band 3: Indentation & Formatting -->
+                  <div class="set-section">
+                    <div class="set-section-head">
+                      <span class="set-section-title">缩进与格式化</span>
+                    </div>
+                    <div class="set-card">
+                      <div class="set-row">
+                        <div class="set-row-info">
+                          <span class="set-row-label">缩进字符</span>
+                          <span class="set-row-desc">控制按下 Tab 与 JSON/XML/HTML 格式化时插入空格还是制表符（Tab）。</span>
+                        </div>
+                        <div class="seg">
+                          <button type="button" class="active" data-ed-indent="spaces">空格</button>
+                          <button type="button" data-ed-indent="tabs">制表符 Tab</button>
+                        </div>
+                      </div>
+                      <div class="set-card-studio" style="border-top:1px solid var(--border-subtle)">
+                        <div class="app-slider-card">
+                          <div class="row-between"><span class="fw-600 fs-sm">Tab 缩进宽度</span><span id="val-tab-size" class="tag tag-accent">2 空格</span></div>
+                          <span class="set-row-desc">每个缩进层级占用的列宽（1–8，默认 2），同步作用于编辑器缩进与响应体美化输出。</span>
+                          <input id="slider-tab-size" type="range" min="1" max="8" value="2" />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Band 4: Display & Reading -->
+                  <div class="set-section">
+                    <div class="set-section-head">
+                      <span class="set-section-title">显示与阅读</span>
+                      <span class="set-meta-pill">响应体 · 预览 · Diff · 编辑器</span>
+                    </div>
+                    <div class="set-card">
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">自动换行</span><span class="set-row-desc">长行超出视口时自动折行，单条响应查看器仍可临时切换。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="softWrap" aria-pressed="true"></button>
+                      </div>
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">显示行号</span><span class="set-row-desc">在代码编辑器、响应体与日志左侧显示行号槽。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="lineNumbers" aria-pressed="true"></button>
+                      </div>
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">显示缩进参考线</span><span class="set-row-desc">绘制纵向对齐引导线，便于阅读深层嵌套 JSON、XML 与脚本结构。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="indentGuides" aria-pressed="true"></button>
+                      </div>
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">代码折叠</span><span class="set-row-desc">允许折叠与展开嵌套对象、数组与代码块。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="codeFolding" aria-pressed="true"></button>
+                      </div>
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">高亮当前行</span><span class="set-row-desc">以柔和底色标记光标所在的当前代码行。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="highlightActiveLine" aria-pressed="true"></button>
+                      </div>
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">显示空白字符</span><span class="set-row-desc">以浅色符号直观显示空格（·）与制表符（→），便于排查缩进混用与尾部空白。</span></div>
+                        <button type="button" class="switch-ui" data-ed-opt="showWhitespace" aria-pressed="false"></button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Band 5: Editing Behavior -->
+                  <div class="set-section">
+                    <div class="set-section-head">
+                      <span class="set-section-title">编辑交互</span>
+                      <span class="set-meta-pill">请求正文 · 脚本 · Mock · 流程 · 环境 · MCP</span>
+                    </div>
+                    <div class="set-card">
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">自动闭合括号与引号</span><span class="set-row-desc">输入 {、[、(、"、' 时自动补全成对符号（字符串与注释内智能跳过）。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="autoClose" aria-pressed="true"></button>
+                      </div>
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">回车智能缩进</span><span class="set-row-desc">按下回车时根据括号与语言结构自动维护下一行缩进层级。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="smartIndent" aria-pressed="true"></button>
+                      </div>
+                      <div class="set-row">
+                        <div class="set-row-info"><span class="set-row-label">允许滚动超过末行</span><span class="set-row-desc">文档底部保留半屏缓冲空间，方便在视口中央编辑文件末尾内容。</span></div>
+                        <button type="button" class="switch-ui on" data-ed-opt="scrollBeyond" aria-pressed="true"></button>
                       </div>
                     </div>
                   </div>

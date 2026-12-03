@@ -34,7 +34,7 @@ use spanbay_desktop::state::{FlowViewMode, build_flow_graph_layout};
 
 use crate::bridge::runtime;
 use crate::ui::{
-    Anchor, EditorState, InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_primary,
+    Anchor, InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_primary,
     dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs, menu_divider,
     menu_option, meta_pill, palette, popover, popover_header, progress_bar, resizable_panel,
     select_pill_with_dot, status_indicator, text_input, to_hsla, toolbar_strip, v_col,
@@ -48,7 +48,6 @@ impl FlowsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
         let lang = settings.general.language;
-        let tab_sz = crate::ui::editor_tab_size(settings.editor.tab_size);
         let f_tr = crate::ui::tr(cx).flows();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_filter_flows()));
@@ -57,13 +56,10 @@ impl FlowsView {
         let step_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Step name"));
         let step_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com/..."));
-        let step_body_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx)
-                .soft_wrap(true)
-                .tab_size(tab_sz)
-                .placeholder("Optional body override (JSON / text)…");
-            ed.set_highlighter("json", cx);
-            ed
+        let step_body_editor =
+            crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
+        step_body_editor.update(cx, |ed, cx| {
+            ed.set_placeholder("Optional body override (JSON / text)…", window, cx);
         });
         let step_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let step_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("inherit"));

@@ -235,6 +235,18 @@ fn render_request_tab(
                     if let Some(st) = this.selected_step_mut() {
                         st.body_override_kind = bk;
                         this.dirty = true;
+                        let body_lang = match bk {
+                            Some(FlowBodyKind::Xml) => crate::ui::CodeLanguage::Xml,
+                            Some(FlowBodyKind::Html) => crate::ui::CodeLanguage::Html,
+                            Some(FlowBodyKind::Javascript) => crate::ui::CodeLanguage::JavaScript,
+                            Some(FlowBodyKind::Text | FlowBodyKind::FormUrlencoded) => {
+                                crate::ui::CodeLanguage::Plain
+                            }
+                            Some(FlowBodyKind::Json) | None => crate::ui::CodeLanguage::Json,
+                        };
+                        this.step_body_editor.update(cx, |ed, cx| {
+                            ed.set_highlighter(body_lang.highlighter_name(), cx);
+                        });
                         cx.notify();
                     }
                 });

@@ -6,9 +6,10 @@ use gpui_kit::{
 use spanbay_desktop::core::app::ImportConflict;
 
 use crate::ui::{
-    Anchor, Disableable as _, Tone, UiIcon, alert_banner, badge, btn_danger, btn_primary,
-    btn_secondary, card, checkbox, h_row, icon_xs, multiline_input, palette, section_heading,
-    segmented_toggle, select_dropdown, select_dropdown_with_dot, to_hsla, tr, v_col,
+    Anchor, CodeEditorSurface, CodeLanguage, Disableable as _, Tone, UiIcon, alert_banner, badge,
+    btn_danger, btn_primary, btn_secondary, card, checkbox, h_row, icon_xs, palette,
+    section_heading, segmented_toggle, select_dropdown, select_dropdown_with_dot, to_hsla, tr,
+    v_col,
 };
 use crate::views::global_ref_picker::env_color_hsla;
 
@@ -38,9 +39,17 @@ pub(super) fn render_import_tab(
             fmt_opts,
             modal.io_format.clone(),
             move |id_s, _, cx| {
+                let lang = match id_s.as_str() {
+                    "curl" => CodeLanguage::Bash,
+                    "openapi" => CodeLanguage::Yaml,
+                    _ => CodeLanguage::Json,
+                };
                 ent_fmt.update(cx, |this, cx| {
                     this.io_format = id_s;
                     this.io_preview = None;
+                    this.payload_input.update(cx, |ed, cx| {
+                        ed.set_highlighter(lang.highlighter_name(), cx);
+                    });
                     cx.notify();
                 });
             },
@@ -109,7 +118,11 @@ pub(super) fn render_import_tab(
                         })),
                 ),
         )
-        .child(multiline_input(&modal.payload_input))
+        .child(
+            CodeEditorSurface::new(&modal.payload_input)
+                .framed(true)
+                .h_px(180.0),
+        )
         .child(conflict_row);
 
     if let Some(prev) = &modal.io_preview {

@@ -446,13 +446,17 @@ impl DiagnosticsSheet {
                 .map(|s| s.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
+            let cfg = crate::ui::code_editor_config(cx);
+            let line_height = cfg.line_height_ratio();
             log_card = log_card.child(
                 div()
                     .w_full()
                     .p(px(10.0))
                     .rounded(px(6.0))
                     .bg(to_hsla(p.sunken))
-                    .text_size(px(11.0))
+                    .font_family(cfg.font_family)
+                    .text_size(px(f32::from(cfg.font_size_px)))
+                    .line_height(gpui_kit::relative(line_height))
                     .text_color(to_hsla(p.ink_2))
                     .child(SharedString::from(joined)),
             );

@@ -137,6 +137,7 @@
   "shell.settings_section.appearance": "Appearance",
   "shell.settings_section.catalog": "Models & Pricing",
   "shell.settings_section.data": "Data & Sync",
+  "shell.settings_section.editor": "Code & Editor",
   "shell.settings_section.general": "General",
   "shell.settings_section.mcp": "MCP Servers",
   "shell.settings_section.memory": "Project Instructions & Trust",
