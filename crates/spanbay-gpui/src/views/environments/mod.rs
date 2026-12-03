@@ -47,70 +47,60 @@ use state::{EnvDetailTab, EnvModal, EnvResourceTab, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = settings_get_impl(runtime(cx).state()).general.language;
+        let settings = settings_get_impl(runtime(cx).state());
+        let (lang, tab_sz) = (
+            settings.general.language,
+            crate::ui::editor_tab_size(settings.editor.tab_size),
+        );
         let e_tr = crate::ui::tr(cx).environments();
-        let env_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.ph_filter_env()));
-        let new_env_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. staging / prod"));
-        let env_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Environment name"));
-        let env_proxy_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:7890 or direct"));
-        let new_profile_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Office / Direct / Debug"));
-        let profile_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Profile name"));
-        let profile_proxy_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:7890"));
-        let profile_no_proxy_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("localhost, 127.0.0.1, *.local"));
-        let profile_ca_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/corp-ca.pem"));
-        let var_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.ph_filter_vars()));
-        let new_var_key =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Key (e.g. baseUrl)"));
-        let new_var_val = cx.new(|cx| InputState::new(window, cx).placeholder("Value / Secret"));
-        let new_var_note = cx.new(|cx| InputState::new(window, cx).placeholder("Note (optional)"));
-        let edit_var_key = cx.new(|cx| InputState::new(window, cx).placeholder("Key"));
-        let edit_var_val = cx.new(|cx| InputState::new(window, cx).placeholder("Value"));
-        let edit_var_local =
-            cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.vars_local_override_ph()));
-        let edit_var_note = cx.new(|cx| InputState::new(window, cx).placeholder("Note"));
-        let inline_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Key"));
-        let inline_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Value"));
-        let inline_local_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.vars_local_override_ph()));
-        let inline_note_input = cx.new(|cx| InputState::new(window, cx).placeholder("Note"));
+        let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(w, cx).placeholder(ph))
+        };
+        let env_search_input = mk_in(e_tr.ph_filter_env(), window, cx);
+        let new_env_name_input = mk_in("e.g. staging / prod", window, cx);
+        let env_name_input = mk_in("Environment name", window, cx);
+        let env_proxy_input = mk_in("http://127.0.0.1:7890 or direct", window, cx);
+        let new_profile_name_input = mk_in("e.g. Office / Direct / Debug", window, cx);
+        let profile_name_input = mk_in("Profile name", window, cx);
+        let profile_proxy_input = mk_in("http://127.0.0.1:7890", window, cx);
+        let profile_no_proxy_input = mk_in("localhost, 127.0.0.1, *.local", window, cx);
+        let profile_ca_input = mk_in("/path/to/corp-ca.pem", window, cx);
+        let var_filter_input = mk_in(e_tr.ph_filter_vars(), window, cx);
+        let new_var_key = mk_in("Key (e.g. baseUrl)", window, cx);
+        let new_var_val = mk_in("Value / Secret", window, cx);
+        let new_var_note = mk_in("Note (optional)", window, cx);
+        let edit_var_key = mk_in("Key", window, cx);
+        let edit_var_val = mk_in("Value", window, cx);
+        let edit_var_local = mk_in(e_tr.vars_local_override_ph(), window, cx);
+        let edit_var_note = mk_in("Note", window, cx);
+        let inline_key_input = mk_in("Key", window, cx);
+        let inline_val_input = mk_in("Value", window, cx);
+        let inline_local_input = mk_in(e_tr.vars_local_override_ph(), window, cx);
+        let inline_note_input = mk_in("Note", window, cx);
         let dotenv_editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .soft_wrap(true)
+                .tab_size(tab_sz)
                 .placeholder("KEY=VALUE\nAPI_BASE=https://api.example.com")
         });
-        let host_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("api.example.com or localhost:8080"));
+        let host_input = mk_in("api.example.com or localhost:8080", window, cx);
         let import_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
                 .soft_wrap(true)
+                .tab_size(tab_sz)
                 .placeholder("Paste Postman environment JSON…");
             ed.set_highlighter("json", cx);
             ed
         });
-        let cookie_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(e_tr.ph_filter_cookies()));
-        let cookie_edit_val = cx.new(|cx| InputState::new(window, cx).placeholder("Cookie value"));
-        let ck_domain_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("api.example.com"));
-        let ck_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("session_id"));
-        let ck_value_input = cx.new(|cx| InputState::new(window, cx).placeholder("value"));
-        let ck_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/"));
-        let cert_host_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("api.example.com or *"));
-        let cert_path_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/cert.pem"));
-        let cert_key_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/key.pem"));
+        let cookie_search_input = mk_in(e_tr.ph_filter_cookies(), window, cx);
+        let cookie_edit_val = mk_in("Cookie value", window, cx);
+        let ck_domain_input = mk_in("api.example.com", window, cx);
+        let ck_name_input = mk_in("session_id", window, cx);
+        let ck_value_input = mk_in("value", window, cx);
+        let ck_path_input = mk_in("/", window, cx);
+        let cert_host_input = mk_in("api.example.com or *", window, cx);
+        let cert_path_input = mk_in("/path/to/cert.pem", window, cx);
+        let cert_key_input = mk_in("/path/to/key.pem", window, cx);
         let cert_pass_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Passphrase")

@@ -138,8 +138,16 @@ impl NativeBenchState {
                 .placeholder(u.bench_ime_textarea_ph())
                 .rows(4)
         });
+        let tab_spaces = cx
+            .try_global::<crate::bridge::CoreBridge>()
+            .map_or(2, |rt| {
+                spanbay_desktop::core::app::settings_get_impl(rt.runtime().state())
+                    .editor
+                    .tab_size
+            });
+        let tab_sz = crate::ui::editor_tab_size(tab_spaces);
         let ime_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx).default_value(
+            let mut ed = EditorState::new(window, cx).tab_size(tab_sz).default_value(
                 "{\n  \"greeting\": \"Hello SpanBay GPUI\",\n  \"engine\": \"gpui-kit 0.11\"\n}",
             );
             ed.set_highlighter("json", cx);
@@ -147,6 +155,7 @@ impl NativeBenchState {
         });
         let large_json_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
+                .tab_size(tab_sz)
                 .default_value("{\"hint\": \"Click 'Load 10 MiB JSON' to benchmark Tree-sitter + Rope memory & frame time\"}");
             ed.set_highlighter("json", cx);
             ed

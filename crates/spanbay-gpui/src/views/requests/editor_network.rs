@@ -4,6 +4,7 @@
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::NetworkField;
 use spanbay_desktop::core::model::models::HttpVersionPreference;
+use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
@@ -13,6 +14,19 @@ use crate::ui::{
 
 use super::RequestsView;
 use super::model::RequestsHandoff;
+
+fn clear_inherit(inherit: &mut Vec<NetworkField>, field: NetworkField) {
+    inherit.retain(|f| *f != field);
+}
+
+fn http_version_label(ver: HttpVersionPreference, auto_lbl: &'static str) -> &'static str {
+    match ver {
+        HttpVersionPreference::Auto => auto_lbl,
+        HttpVersionPreference::Http10 => "HTTP/1.0",
+        HttpVersionPreference::Http11 => "HTTP/1.1",
+        HttpVersionPreference::Http2 => "HTTP/2",
+    }
+}
 
 pub fn render_network_tab(
     view: &RequestsView,
@@ -24,6 +38,7 @@ pub fn render_network_tab(
     };
     let net = &tab.draft.network_options;
     let global = &view.settings.network;
+    let auto_lbl = crate::ui::tr(cx).settings().opt_network_http_version_auto();
 
     let inherit_pill = |field: NetworkField, id: &'static str, cx: &mut Context<RequestsView>| {
         let inherited = net.inherit.contains(&field);
@@ -37,32 +52,72 @@ pub fn render_network_tab(
             !inherited,
             cx,
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let g = this.settings.network.clone();
             if let Some(t) = this.active_req_mut() {
-                if let Some(pos) = t
-                    .draft
-                    .network_options
-                    .inherit
-                    .iter()
-                    .position(|f| *f == field)
-                {
-                    t.draft.network_options.inherit.remove(pos);
+                let opts = &mut t.draft.network_options;
+                if let Some(pos) = opts.inherit.iter().position(|f| *f == field) {
+                    // Switching from Follow Global → Override: seed from the current global value
+                    // (except custom proxy URLs which may hold a masked password placeholder).
+                    match field {
+                        NetworkField::TimeoutMs => opts.timeout_ms = g.timeout_ms,
+                        NetworkField::RetryCount => opts.retry_count = g.retry_count,
+                        NetworkField::HttpVersion => opts.http_version = g.http_version,
+                        NetworkField::FollowRedirects => opts.follow_redirects = g.follow_redirects,
+                        NetworkField::MaxRedirects => opts.max_redirects = g.max_redirects,
+                        NetworkField::VerifyTls => opts.verify_tls = g.verify_tls,
+                        NetworkField::ProxyUrl => {
+                            let trimmed = g.proxy_url.trim();
+                            if trimmed.eq_ignore_ascii_case(proxy_url::DIRECT) {
+                                opts.proxy_url = Some(proxy_url::DIRECT.to_owned());
+                            } else if trimmed.is_empty() {
+                                opts.proxy_url = None;
+                            }
+                        }
+                        NetworkField::Unknown => {}
+                    }
+                    opts.inherit.remove(pos);
                 } else {
-                    t.draft.network_options.inherit.push(field);
+                    opts.inherit.push(field);
                 }
                 t.recompute_dirty();
             }
+            this.hydrate_network_inputs(window, cx);
             cx.notify();
         }))
     };
 
-    let hv_idx = match net.http_version {
+    let eff_hv = if net.inherit.contains(&NetworkField::HttpVersion) {
+        global.http_version
+    } else {
+        net.http_version
+    };
+    let eff_follow = if net.inherit.contains(&NetworkField::FollowRedirects) {
+        global.follow_redirects
+    } else {
+        net.follow_redirects
+    };
+    let eff_tls = if net.inherit.contains(&NetworkField::VerifyTls) {
+        global.verify_tls
+    } else {
+        net.verify_tls
+    };
+
+    let hv_idx = match eff_hv {
         HttpVersionPreference::Auto => 0,
         HttpVersionPreference::Http10 => 1,
         HttpVersionPreference::Http11 => 2,
         HttpVersionPreference::Http2 => 3,
     };
     let ent_hv = cx.entity().clone();
+    let global_proxy_display = if global.proxy_url.trim().is_empty() {
+        crate::ui::tr(cx)
+            .requests()
+            .editor_network_system()
+            .to_owned()
+    } else {
+        proxy_url::mask(global.proxy_url.trim())
+    };
 
     v_col()
         .size_full()
@@ -82,7 +137,7 @@ pub fn render_network_tab(
                         .editor_network_network_settings(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.emit_handoff(RequestsHandoff::OpenSettings(SettingsSection::Network), cx);
+                    this.emit_handoff(RequestsHandoff::OpenSettings(SettingsSection::Requests), cx);
                 }))
                 .into_any_element(),
             ),
@@ -132,9 +187,9 @@ pub fn render_network_tab(
         .child(setting_row(
             crate::ui::tr(cx).requests().editor_network_http_version(),
             Some(SharedString::from(format!(
-                "{}: {:?}",
+                "{}: {}",
                 crate::ui::tr(cx).requests().editor_network_global(),
-                global.http_version
+                http_version_label(global.http_version, auto_lbl)
             ))),
             None,
             h_row()
@@ -143,7 +198,7 @@ pub fn render_network_tab(
                 .child(
                     tab_bar_segmented("net-hv-seg")
                         .selected_index(hv_idx)
-                        .child(tab_item("Auto"))
+                        .child(tab_item(auto_lbl))
                         .child(tab_item("1.0"))
                         .child(tab_item("1.1"))
                         .child(tab_item("2"))
@@ -156,6 +211,10 @@ pub fn render_network_tab(
                                         3 => HttpVersionPreference::Http2,
                                         _ => HttpVersionPreference::Auto,
                                     };
+                                    clear_inherit(
+                                        &mut t.draft.network_options.inherit,
+                                        NetworkField::HttpVersion,
+                                    );
                                     t.recompute_dirty();
                                 }
                                 cx.notify();
@@ -182,10 +241,14 @@ pub fn render_network_tab(
                 .gap(px(6.0))
                 .child(inherit_pill(NetworkField::FollowRedirects, "inh-red", cx))
                 .child(
-                    toggle_switch("net-follow-red", net.follow_redirects).on_change(cx.listener(
+                    toggle_switch("net-follow-red", eff_follow).on_change(cx.listener(
                         |this, c: &bool, _, cx| {
                             if let Some(t) = this.active_req_mut() {
                                 t.draft.network_options.follow_redirects = *c;
+                                clear_inherit(
+                                    &mut t.draft.network_options.inherit,
+                                    NetworkField::FollowRedirects,
+                                );
                                 t.recompute_dirty();
                             }
                             cx.notify();
@@ -226,10 +289,14 @@ pub fn render_network_tab(
                 .gap(px(6.0))
                 .child(inherit_pill(NetworkField::VerifyTls, "inh-tls", cx))
                 .child(
-                    toggle_switch("net-verify-tls", net.verify_tls).on_change(cx.listener(
+                    toggle_switch("net-verify-tls", eff_tls).on_change(cx.listener(
                         |this, c: &bool, _, cx| {
                             if let Some(t) = this.active_req_mut() {
                                 t.draft.network_options.verify_tls = *c;
+                                clear_inherit(
+                                    &mut t.draft.network_options.inherit,
+                                    NetworkField::VerifyTls,
+                                );
                                 t.recompute_dirty();
                             }
                             cx.notify();
@@ -243,11 +310,7 @@ pub fn render_network_tab(
             Some(SharedString::from(format!(
                 "{}: {}",
                 crate::ui::tr(cx).requests().editor_network_global(),
-                if global.proxy_url.trim().is_empty() {
-                    crate::ui::tr(cx).requests().editor_network_system()
-                } else {
-                    global.proxy_url.as_str()
-                }
+                global_proxy_display
             ))),
             Some(SharedString::from(
                 crate::ui::tr(cx)

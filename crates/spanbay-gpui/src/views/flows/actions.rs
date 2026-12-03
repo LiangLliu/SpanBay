@@ -22,6 +22,16 @@ use crate::ui::Tone;
 use super::state::{FlowModal, FlowStepTab, FlowsView};
 
 impl FlowsView {
+    pub fn sync_settings(
+        &mut self,
+        settings: &spanbay_desktop::core::model::settings::Settings,
+        cx: &mut Context<Self>,
+    ) {
+        self.lang = settings.general.language;
+        crate::ui::sync_editors_tab_size(&[&self.step_body_editor], settings.editor.tab_size, cx);
+        cx.notify();
+    }
+
     pub fn reload(&mut self, ws_id: String, cx: &mut Context<Self>) {
         self.lang = settings_get_impl(runtime(cx).state()).general.language;
         let task = spawn_blocking_into(

@@ -386,12 +386,8 @@ impl NetworkSettings {
 pub struct DataSettings {
     /// History entries kept per workspace.
     pub history_retention: u32,
-    /// Largest response body (bytes) read; the rest is cut.
+    /// Largest response body (bytes) read; the rest is cut (1 KiB–64 MiB).
     pub response_body_cap_bytes: u64,
-    /// Bodies up to this size travel inline; larger ones are fetched by handle.
-    pub inline_threshold_bytes: u64,
-    /// Preview size (bytes) returned for a body above the inline threshold.
-    pub preview_bytes: u64,
     /// Chats not used for this many days are deleted at launch and daily (pinned chats and chats
     /// with a running or waiting run are kept); `0` is Off.
     pub chat_retention_days: u16,
@@ -402,8 +398,6 @@ impl Default for DataSettings {
         Self {
             history_retention: 2000,
             response_body_cap_bytes: 10 * MIB,
-            inline_threshold_bytes: MIB,
-            preview_bytes: 64 * KIB,
             chat_retention_days: 0,
         }
     }
@@ -431,23 +425,11 @@ impl DataSettings {
             "data.response_body_cap_bytes",
             self.response_body_cap_bytes,
             KIB,
-            512 * MIB,
-        )?;
-        within(
-            "data.inline_threshold_bytes",
-            self.inline_threshold_bytes,
-            KIB,
             64 * MIB,
         )?;
-        within("data.preview_bytes", self.preview_bytes, KIB, 64 * MIB)?;
         if ![0, 30, 90, 180, 365].contains(&self.chat_retention_days) {
             return Err(AppError::validation(
                 "data.chat_retention_days must be 0 (off), 30, 90, 180 or 365",
-            ));
-        }
-        if self.preview_bytes > self.inline_threshold_bytes {
-            return Err(AppError::validation(
-                "data.preview_bytes must not exceed data.inline_threshold_bytes",
             ));
         }
         Ok(())

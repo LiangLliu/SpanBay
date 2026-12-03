@@ -257,6 +257,7 @@ impl AppShell {
                     .update(cx, |v, cx| v.sync_overrides(overrides, cx));
                 cx.refresh_windows();
             }
+            this.sync_mounted_views_settings(cx);
             this.reapply_theme(cx);
             cx.notify();
         }));

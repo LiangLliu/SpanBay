@@ -45,7 +45,9 @@ use state::{MockModal, MockSubTab, TrafficFilter};
 
 impl MockView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = settings_get_impl(runtime(cx).state()).general.language;
+        let settings = settings_get_impl(runtime(cx).state());
+        let lang = settings.general.language;
+        let tab_sz = crate::ui::editor_tab_size(settings.editor.tab_size);
         let m_tr = crate::ui::tr(cx).mock();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(m_tr.ph_filter_servers()));
@@ -67,6 +69,7 @@ impl MockView {
         let resp_body_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
                 .soft_wrap(true)
+                .tab_size(tab_sz)
                 .placeholder("{\n  \"ok\": true\n}");
             ed.set_highlighter("json", cx);
             ed
@@ -91,6 +94,7 @@ impl MockView {
         let bucket_json_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
                 .soft_wrap(true)
+                .tab_size(tab_sz)
                 .placeholder("[]");
             ed.set_highlighter("json", cx);
             ed
@@ -100,7 +104,9 @@ impl MockView {
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/hook"));
         let cb_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let cb_body_editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx).soft_wrap(true);
+            let mut ed = EditorState::new(window, cx)
+                .soft_wrap(true)
+                .tab_size(tab_sz);
             ed.set_highlighter("json", cx);
             ed
         });
@@ -111,6 +117,7 @@ impl MockView {
         let import_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
                 .soft_wrap(true)
+                .tab_size(tab_sz)
                 .placeholder("Paste SpanBay / Mockoon / OpenAPI document…");
             ed.set_highlighter("json", cx);
             ed

@@ -281,7 +281,7 @@ impl From<&DataSettings> for ExecutorLimits {
     fn from(data: &DataSettings) -> Self {
         Self {
             max_body_bytes: data.response_body_cap(),
-            inline_body_bytes: usize::try_from(data.inline_threshold_bytes).unwrap_or(usize::MAX),
+            inline_body_bytes: INLINE_BODY_LIMIT_BYTES,
         }
     }
 }

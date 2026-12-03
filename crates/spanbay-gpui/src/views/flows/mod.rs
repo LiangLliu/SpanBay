@@ -46,7 +46,9 @@ pub use state::{FlowsHandoff, FlowsView};
 
 impl FlowsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = settings_get_impl(runtime(cx).state()).general.language;
+        let settings = settings_get_impl(runtime(cx).state());
+        let lang = settings.general.language;
+        let tab_sz = crate::ui::editor_tab_size(settings.editor.tab_size);
         let f_tr = crate::ui::tr(cx).flows();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_filter_flows()));
@@ -58,6 +60,7 @@ impl FlowsView {
         let step_body_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
                 .soft_wrap(true)
+                .tab_size(tab_sz)
                 .placeholder("Optional body override (JSON / text)…");
             ed.set_highlighter("json", cx);
             ed

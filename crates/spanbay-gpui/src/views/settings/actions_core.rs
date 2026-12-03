@@ -175,6 +175,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let Ok(val) = raw.trim().parse::<u64>() else {
+            self.pending_sync_inputs = true;
             self.set_flash(
                 Tone::Danger,
                 crate::ui::tr(cx)
@@ -185,6 +186,7 @@ impl SettingsView {
             return;
         };
         if val < min || val > max {
+            self.pending_sync_inputs = true;
             self.set_flash(
                 Tone::Danger,
                 crate::ui::tr(cx)

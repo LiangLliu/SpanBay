@@ -272,10 +272,7 @@ const TABLE: &[Row] = &[
     ),
     int("network.retry_count", 0, 10),
     int("data.history_retention", 10, 100_000),
-    bytes("data.response_body_cap_bytes", KIB, 512 * MIB),
-    bytes("data.inline_threshold_bytes", KIB, 64 * MIB),
-    bytes("data.preview_bytes", KIB, 64 * MIB)
-        .cross(&[("data.inline_threshold_bytes", CrossRuleKind::Le)]),
+    bytes("data.response_body_cap_bytes", KIB, 64 * MIB),
     Row::new("data.chat_retention_days", RegistryKind::Int)
         .range(0, 365)
         .values(&[0, 30, 90, 180, 365]),

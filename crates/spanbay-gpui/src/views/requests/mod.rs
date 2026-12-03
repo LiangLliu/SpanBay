@@ -177,6 +177,7 @@ pub struct RequestsView {
     pub status_msg: Option<(Tone, String)>,
     pub(crate) pending_handoff: Cell<Option<RequestsHandoff>>,
     pub(super) pending_hydrate: bool,
+    pub(super) pending_net_hydrate: bool,
     pub(super) hydrating: bool,
     _subscriptions: Vec<Subscription>,
     pub(super) _tasks: Vec<Task<()>>,
@@ -207,11 +208,42 @@ impl RequestsView {
 
     /// Refreshes environments, settings, and AI provider/model catalogs when entering Requests.
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.settings = settings_get_impl(runtime(cx).state());
+        let next = settings_get_impl(runtime(cx).state());
+        self.sync_settings(next, cx);
         self.reload_ai_catalog(cx);
         if let Some(ws) = self.workspace_id.clone() {
             self.reload_workspace_no_window(ws, cx);
         }
+    }
+
+    /// Live-syncs global settings (network defaults & editor Tab size) into this mounted view.
+    pub fn sync_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        let net_changed = self.settings.network != settings.network;
+        let tab_changed = self.settings.editor.tab_size != settings.editor.tab_size;
+        self.settings = settings;
+        if tab_changed {
+            let spaces = self.settings.editor.tab_size;
+            crate::ui::sync_editors_tab_size(
+                &[
+                    &self.body_editor,
+                    &self.gql_vars_editor,
+                    &self.pre_script_editor,
+                    &self.post_script_editor,
+                    &self.ai_tools_editor,
+                    &self.ai_raw_editor,
+                    &self.response_editor,
+                    &self.container_pre_editor,
+                    &self.container_post_editor,
+                    &self.snippet_editor,
+                ],
+                spaces,
+                cx,
+            );
+        }
+        if net_changed {
+            self.pending_net_hydrate = true;
+        }
+        cx.notify();
     }
 
     pub fn take_pending_handoff(&self) -> Option<RequestsHandoff> {
@@ -314,7 +346,11 @@ impl Render for RequestsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.pending_hydrate {
             self.pending_hydrate = false;
+            self.pending_net_hydrate = false;
             self.hydrate_active_tab(window, cx);
+        } else if self.pending_net_hydrate {
+            self.pending_net_hydrate = false;
+            self.hydrate_network_inputs(window, cx);
         }
         let p = palette(cx);
 

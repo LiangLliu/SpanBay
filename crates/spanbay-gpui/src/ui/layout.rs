@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::icons::UiIcon;
-use super::primitives::{h_row, number_input_box, v_col};
+use super::primitives::{h_row, number_input_box, number_input_box_disabled, v_col};
 use super::theme::{is_compact, palette, to_hsla};
 use super::widgets::{StatusShape, status_indicator};
 use crate::ui::InputState;
@@ -371,6 +371,19 @@ pub fn number_field(
 ) -> Div {
     let min_w = if unit.is_some() { 116.0 } else { 104.0 };
     number_input_box(input, unit, width_px.max(min_w), cx)
+}
+
+/// Compact numeric input matching [`number_field`] with an optional disabled state.
+#[must_use]
+pub fn number_field_disabled(
+    input: &Entity<InputState>,
+    unit: Option<&'static str>,
+    width_px: f32,
+    disabled: bool,
+    cx: &App,
+) -> Div {
+    let min_w = if unit.is_some() { 116.0 } else { 104.0 };
+    number_input_box_disabled(input, unit, width_px.max(min_w), disabled, cx)
 }
 
 /// Standard surface toolbar strip matching [`pane_header`]'s top row height (`44px` / `40px`

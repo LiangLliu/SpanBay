@@ -6,7 +6,8 @@ use spanbay_desktop::core::app::tab_session_service::{
 };
 use spanbay_desktop::core::app::unresolved_scan::request_tokens;
 use spanbay_desktop::core::model::{
-    ApiKeyLocation, AuthConfig, KeyValue, OAuth2ClientAuth, OAuth2GrantType, RequestBody,
+    ApiKeyLocation, AuthConfig, KeyValue, NetworkField, OAuth2ClientAuth, OAuth2GrantType,
+    RequestBody,
 };
 
 use crate::bridge::spawn_blocking_into;
@@ -169,19 +170,28 @@ impl RequestsView {
                     _ => {}
                 }
 
-                // Snapshot Network fields
-                if let Ok(ms) = net_to.parse::<u64>() {
-                    tab.draft.network_options.timeout_ms = ms.clamp(100, 600_000);
+                // Snapshot Network fields (preserve inherited fields untouched so global values
+                // are never copied into per-request overrides on tab switch).
+                let net = &mut tab.draft.network_options;
+                if !net.inherit.contains(&NetworkField::TimeoutMs)
+                    && let Ok(ms) = net_to.parse::<u64>()
+                {
+                    net.timeout_ms = ms.clamp(1, 3_600_000);
                 }
-                tab.draft.network_options.total_timeout_ms =
-                    net_tot.parse::<u64>().ok().filter(|v| *v > 0);
-                if let Ok(r) = net_ret.parse::<u8>() {
-                    tab.draft.network_options.retry_count = r.min(10);
+                net.total_timeout_ms = net_tot.parse::<u64>().ok().filter(|v| *v > 0);
+                if !net.inherit.contains(&NetworkField::RetryCount)
+                    && let Ok(r) = net_ret.parse::<u8>()
+                {
+                    net.retry_count = r.min(10);
                 }
-                if let Ok(m) = net_red.parse::<u32>() {
-                    tab.draft.network_options.max_redirects = m.min(50);
+                if !net.inherit.contains(&NetworkField::MaxRedirects)
+                    && let Ok(m) = net_red.parse::<u32>()
+                {
+                    net.max_redirects = m.min(50);
                 }
-                tab.draft.network_options.proxy_url = (!net_prx.is_empty()).then_some(net_prx);
+                if !net.inherit.contains(&NetworkField::ProxyUrl) {
+                    net.proxy_url = (!net_prx.is_empty()).then_some(net_prx);
+                }
                 tab.recompute_dirty();
             }
             Some(OpenTab::Runner(run)) => {

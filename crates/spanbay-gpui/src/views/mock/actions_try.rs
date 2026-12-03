@@ -3,14 +3,14 @@
 use gpui_kit::Context;
 use spanbay_desktop::core::app::factory_service::{mock_route_test_request, new_entity_id};
 use spanbay_desktop::core::app::{
-    ExecuteDraftRequestInput, SaveRequestInput, request_execute_draft_impl,
+    ExecuteDraftRequestInput, SaveRequestInput, request_execute_draft_impl, settings_get_impl,
 };
 use spanbay_desktop::core::model::ai_request::RequestMode;
 use spanbay_desktop::core::model::{
     AuthConfig, HttpMethod, KeyValue, NetworkOptions, ProtocolKind, RequestBody,
 };
 
-use crate::bridge::spawn_async_into;
+use crate::bridge::{runtime, spawn_async_into};
 use crate::ui::Tone;
 
 use super::state::{MockHandoff, MockView};
@@ -57,6 +57,7 @@ impl MockView {
         self.try_it_busy = true;
         self.try_it_result = None;
         cx.notify();
+        let network_options = NetworkOptions::from(&settings_get_impl(runtime(cx).state()).network);
         let input = ExecuteDraftRequestInput {
             request: quick_draft_input(
                 ws_id,
@@ -65,6 +66,7 @@ impl MockView {
                 req.url,
                 Vec::new(),
                 RequestBody::None,
+                network_options,
             ),
             environment_id: srv.environment_id.clone(),
             confirmed: Some(true),
@@ -116,6 +118,7 @@ impl MockView {
                 content: cb.body.clone(),
             }
         };
+        let network_options = NetworkOptions::from(&settings_get_impl(runtime(cx).state()).network);
         let input = ExecuteDraftRequestInput {
             request: quick_draft_input(
                 ws_id,
@@ -124,6 +127,7 @@ impl MockView {
                 cb.url.clone(),
                 cb.headers.clone(),
                 body,
+                network_options,
             ),
             environment_id: self.draft.as_ref().and_then(|s| s.environment_id.clone()),
             confirmed: Some(true),
@@ -179,6 +183,7 @@ fn quick_draft_input(
     url: String,
     headers: Vec<KeyValue>,
     body: RequestBody,
+    network_options: NetworkOptions,
 ) -> SaveRequestInput {
     SaveRequestInput {
         id: new_entity_id("req"),
@@ -194,7 +199,7 @@ fn quick_draft_input(
         headers,
         auth: AuthConfig::None,
         body,
-        network_options: NetworkOptions::default(),
+        network_options,
         assertions: Vec::new(),
         description: String::new(),
         pre_request_script: String::new(),

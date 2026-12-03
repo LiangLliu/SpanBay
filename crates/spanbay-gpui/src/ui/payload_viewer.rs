@@ -383,8 +383,18 @@ impl PayloadViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let tab_spaces = cx
+            .try_global::<crate::bridge::CoreBridge>()
+            .map_or(2, |rt| {
+                spanbay_desktop::core::app::settings_get_impl(rt.runtime().state())
+                    .editor
+                    .tab_size
+            });
+        let tab_sz = super::primitives::editor_tab_size(tab_spaces);
         let editor = cx.new(|cx| {
-            let mut ed = EditorState::new(window, cx).soft_wrap(true);
+            let mut ed = EditorState::new(window, cx)
+                .soft_wrap(true)
+                .tab_size(tab_sz);
             ed.set_highlighter("plain", cx);
             ed
         });
@@ -415,6 +425,12 @@ impl PayloadViewer {
             show_filter,
             _subs: vec![sub],
         }
+    }
+
+    /// Live-updates the viewer editor's Tab indentation width.
+    pub fn set_tab_size(&mut self, spaces: u8, cx: &mut Context<Self>) {
+        let tab = super::primitives::editor_tab_size(spaces);
+        self.editor.update(cx, |e, cx| e.set_tab_size(tab, cx));
     }
 
     /// Loads plain or structured text with automatic format detection and highlighting.

@@ -155,7 +155,7 @@
   "req.editor_network.leave_blank_for_no_total": "留空表示不限制总耗时",
   "req.editor_network.leave_blank_when_overriding_for": "覆盖状态下留空表示直连",
   "req.editor_network.max_redirects_2": "最大重定向次数",
-  "req.editor_network.network_settings": "打开网络设置 ↗",
+  "req.editor_network.network_settings": "打开请求默认值 ↗",
   "req.editor_network.off": "关",
   "req.editor_network.on": "开",
   "req.editor_network.override": "本请求覆盖",

@@ -28,7 +28,7 @@ use crate::agent_service::request_changes::{RequestChangeKey, journal_request_wr
 use crate::app::{AppState, command_error, current_time_ms};
 use crate::error::AppError;
 use crate::secrets::redact_secrets;
-use crate::workspace::models::{Collection, Folder, Request};
+use crate::workspace::models::{Collection, Folder, NetworkOptions, Request};
 use crate::workspace::validation::{validate_name, validate_url};
 use crate::workspace::variables::uuid_v4;
 use crate::workspace::{FolderId, KeyValue, RequestBody, RequestId};
@@ -418,13 +418,15 @@ fn plan(state: &AppState, session_id: &str, args: &CreateArgs) -> Result<Plan, A
                 .url
                 .as_deref()
                 .ok_or_else(|| AppError::validation("Missing required argument \"url\"."))?;
-            Request::new(
+            let mut req = Request::new(
                 format!("req_{}", uuid_v4()),
                 workspace_id.as_str(),
                 name,
                 url,
             )
-            .map_err(command_error)?
+            .map_err(command_error)?;
+            req.network_options = NetworkOptions::from(&state.settings().network);
+            req
         }
     };
     if let Some(name) = &args.name {

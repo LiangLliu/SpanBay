@@ -1,10 +1,9 @@
-//! Bounded in-memory store for response bodies too large to ship inline over IPC.
+//! Bounded in-memory LRU store for large response bodies.
 //!
-//! Single responsibility: keep the full bytes of big responses so a shell can fetch them by an
-//! opaque handle (as raw bytes, no JSON/base64 detour) while the use-case result carries only a
-//! preview. The store is an LRU bounded by total size only (no entry count), so a run of
-//! moderately large bodies stays retrievable until the byte budget is spent; an evicted handle
-//! yields a clear `NotFound`.
+//! Single responsibility: keep the full bytes of big responses keyed by an opaque handle while the
+//! execution result carries a compact text preview and size metadata. The store is an LRU bounded
+//! by total size only (no entry count), so a run of moderately large bodies stays retrievable until
+//! the byte budget is spent; an evicted handle yields a clear `NotFound`.
 
 use std::{
     collections::VecDeque,
@@ -17,6 +16,8 @@ use spanbay_base::error::AppError;
 
 /// Bodies at or below this size travel inline in the use-case result.
 pub const INLINE_BODY_LIMIT_BYTES: usize = 1024 * 1024;
+/// Text preview size retained inline when a larger body is externalized to [`BodyStore`].
+pub const LARGE_BODY_PREVIEW_BYTES: usize = 64 * 1024;
 /// Most bytes kept at once across all stored bodies.
 pub const MAX_STORED_BYTES: usize = 64 * 1024 * 1024;
 

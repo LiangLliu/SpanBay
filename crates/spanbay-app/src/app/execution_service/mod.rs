@@ -442,15 +442,14 @@ async fn clear_agent_marker(state: &AppState, workspace_id: String, request_id: 
     }
 }
 
-/// Keeps a response body above the inline threshold (`data.inline_threshold_bytes`, 1 MiB by
-/// default) out of the result a shell serializes: the full bytes go to the body store and the
-/// result keeps a text preview (`data.preview_bytes`, 64 KiB by default), the body size
-/// and a `body_handle` for [`response_body_fetch_impl`]. Smaller bodies stay inline. Scripts,
-/// assertions and history have already seen the full body by the time this runs.
+/// Keeps a response body above [`crate::bodies::INLINE_BODY_LIMIT_BYTES`] (1 MiB) out of the
+/// in-memory result struct: the full bytes go to the body store and the result keeps a 64 KiB text
+/// preview, the total byte size and a `body_handle` for [`response_body_fetch_impl`]. Smaller
+/// bodies stay inline. Scripts, assertions and history have already seen the full body by the time
+/// this runs.
 pub(crate) fn externalize_body(state: &AppState, result: &mut ExecutionResult) {
     let raw = result.raw_body.take();
-    let data = &state.settings().data;
-    if result.body_size_bytes as u64 <= data.inline_threshold_bytes {
+    if result.body_size_bytes <= crate::bodies::INLINE_BODY_LIMIT_BYTES {
         return;
     }
     let raw = raw.unwrap_or_else(|| match result.body_base64.as_deref() {
@@ -459,11 +458,8 @@ pub(crate) fn externalize_body(state: &AppState, result: &mut ExecutionResult) {
             .map_or_else(|_| result.body_text.clone().into_bytes().into(), Into::into),
         None => result.body_text.clone().into_bytes().into(),
     });
-    result.body_text = bounded_body_preview(
-        &result.body_text,
-        usize::try_from(data.preview_bytes).unwrap_or(usize::MAX),
-    )
-    .0;
+    result.body_text =
+        bounded_body_preview(&result.body_text, crate::bodies::LARGE_BODY_PREVIEW_BYTES).0;
     result.body_base64 = None;
     let content_type = result
         .headers

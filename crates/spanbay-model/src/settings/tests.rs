@@ -88,8 +88,11 @@ fn validation_names_the_field() {
         rejected(SettingsSection::Ai, json!({"gateway": {"port": 80}})).contains("ai.gateway.port")
     );
     assert!(
-        rejected(SettingsSection::Data, json!({"preview_bytes": 2_000_000}))
-            .contains("data.preview_bytes")
+        rejected(
+            SettingsSection::Data,
+            json!({"response_body_cap_bytes": 65 * 1024 * 1024})
+        )
+        .contains("data.response_body_cap_bytes")
     );
     assert!(
         rejected(SettingsSection::Sync, json!({"directory": "relative"}))

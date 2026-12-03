@@ -11,7 +11,7 @@ use spanbay_desktop::core::app::{
     folder_save_impl, request_delete_impl, request_move_impl, request_save_impl,
     restore_deleted_impl, tree_copy_impl,
 };
-use spanbay_desktop::core::model::{AuthConfig, Request};
+use spanbay_desktop::core::model::{AuthConfig, NetworkOptions, Request};
 
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{Tone, tr};
@@ -136,7 +136,8 @@ impl RequestsView {
                 r
             }),
         };
-        if let Some(r) = req {
+        if let Some(mut r) = req {
+            r.network_options = NetworkOptions::from(&self.settings.network);
             self.open_external_draft_request(r, window, cx);
         }
     }

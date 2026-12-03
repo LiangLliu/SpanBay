@@ -11574,4 +11574,294 @@ mod gpui_integration {
 
         rt.shutdown_blocking();
     }
+
+    /// Verifies that every setting on Settings › Request Defaults is genuinely wired end-to-end:
+    /// - Out-of-range numeric edits (> 64 MiB) fail validation and revert dirty inputs.
+    /// - New requests inherit all 6 HTTP transport defaults with `NetworkField::ALL`.
+    /// - `editor.tab_size` applies at construction and live-updates mounted editors (`IndentInline`).
+    /// - Editing a per-request Network input switches that field from Follow Global → Override.
+    /// - Raw response view renders the full body from `body_handle` rather than a 64 KiB preview.
+    #[gpui_kit::test]
+    fn request_defaults_inherit_tab_size_raw_body_and_validation_work_end_to_end(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::ui::IndentInline;
+        use crate::views::requests::RequestsView;
+        use crate::views::requests::model::{HttpEdTab, NewItemKind};
+        use crate::views::settings::SettingsView;
+        use spanbay_desktop::core::app::settings_update_impl;
+        use spanbay_desktop::core::executor::{CookieReport, ExecutionResult, SuggestedView};
+        use spanbay_desktop::core::model::NetworkField;
+        use spanbay_desktop::core::model::models::{
+            CallChainTrace, HttpVersionPreference, PhaseTiming,
+        };
+        use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
+        use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
+        use spanbay_desktop::state::SettingsSection;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let _ = spanbay_desktop::core::app::workspace_create_impl(
+            rt.state(),
+            "ws-req-defaults".into(),
+            "Request Defaults Workspace".into(),
+        );
+
+        // Configure custom global Request Defaults in Layer 1 before mounting RequestsView.
+        settings_update_impl(
+            rt.state(),
+            CoreSection::Network,
+            &serde_json::json!({
+                "timeout_ms": 12_345,
+                "retry_count": 3,
+                "http_version": "Http2",
+                "follow_redirects": false,
+                "max_redirects": 7,
+                "verify_tls": false
+            }),
+        )
+        .expect("update network defaults");
+        settings_update_impl(
+            rt.state(),
+            CoreSection::Data,
+            &serde_json::json!({ "response_body_cap_bytes": 64 * 1024 * 1024 }),
+        )
+        .expect("accept 64 MiB cap");
+        assert!(
+            settings_update_impl(
+                rt.state(),
+                CoreSection::Data,
+                &serde_json::json!({ "response_body_cap_bytes": 65 * 1024 * 1024 }),
+            )
+            .is_err(),
+            "65 MiB cap must be rejected (matches BodyStore 64 MiB hard cap)"
+        );
+        settings_update_impl(
+            rt.state(),
+            CoreSection::Editor,
+            &serde_json::json!({ "tab_size": 4 }),
+        )
+        .expect("update tab_size");
+
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+
+        // 1. SettingsView › Request Defaults: invalid numeric value (> 64 MiB) flashes error and reverts input.
+        let (set_view, set_vis) = cx.add_window_view(|window, cx| {
+            SettingsView::new(
+                SettingsSection::Requests,
+                spanbay_desktop::theme::ThemePreferences::default(),
+                window,
+                cx,
+            )
+        });
+        set_vis.run_until_parked();
+        set_vis.update(|window, cx| {
+            set_view.update(cx, |v, cx| {
+                v.inputs
+                    .resp_body_cap_mib
+                    .update(cx, |i, cx| i.set_value("999", window, cx));
+                v.commit_mib(
+                    "999",
+                    1,
+                    64,
+                    CoreSection::Data,
+                    "response_body_cap_bytes",
+                    cx,
+                );
+                assert!(v.last_save_error);
+                assert!(v.pending_sync_inputs);
+            });
+            window.refresh();
+        });
+        set_vis.run_until_parked();
+        set_vis.update(|_window, cx| {
+            assert_eq!(
+                set_view
+                    .read(cx)
+                    .inputs
+                    .resp_body_cap_mib
+                    .read(cx)
+                    .value()
+                    .as_str(),
+                "64",
+                "invalid out-of-range input must revert to persisted value on refresh"
+            );
+        });
+
+        // 2. RequestsView inherits all 6 HTTP defaults and applies editor.tab_size = 4.
+        let (req_view, req_vis) = cx.add_window_view(|window, cx| {
+            RequestsView::new(Some("ws-req-defaults".into()), window, cx)
+        });
+        req_vis.run_until_parked();
+        req_vis.update(|window, cx| {
+            req_view.update(cx, |v, cx| {
+                v.open_new_request_tab(NewItemKind::HttpPost, None, None, window, cx);
+                if let Some(t) = v.active_req_mut() {
+                    t.http_ed_tab = HttpEdTab::Body;
+                }
+                cx.notify();
+            });
+            let body_ed = {
+                let v = req_view.read(cx);
+                let tab = v.active_req().expect("new tab active");
+                let net = &tab.draft.network_options;
+                assert_eq!(net.inherit, NetworkField::ALL);
+                assert_eq!(net.timeout_ms, 12_345);
+                assert_eq!(net.retry_count, 3);
+                assert_eq!(net.http_version, HttpVersionPreference::Http2);
+                assert!(!net.follow_redirects);
+                assert_eq!(net.max_redirects, 7);
+                assert!(!net.verify_tls);
+                assert_eq!(v.net_timeout_input.read(cx).value().as_str(), "12345");
+                assert_eq!(v.net_retry_input.read(cx).value().as_str(), "3");
+                assert_eq!(v.net_max_redir_input.read(cx).value().as_str(), "7");
+                v.body_editor.clone()
+            };
+
+            // Focus body_editor so GPUI mounts it in the Body tab before dispatching IndentInline.
+            body_ed.update(cx, |e, cx| {
+                e.set_value("", window, cx);
+                e.focus(window, cx);
+            });
+            window.refresh();
+        });
+        req_vis.run_until_parked();
+        req_vis.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.dispatch_action(Box::new(IndentInline), cx);
+        });
+        req_vis.run_until_parked();
+        req_vis.update(|_window, cx| {
+            assert_eq!(
+                req_view.read(cx).body_editor.read(cx).value().as_str(),
+                "    "
+            );
+        });
+
+        // 3. Live sync_settings updates editor.tab_size → 6 and network timeout → 54321 without clobbering body.
+        settings_update_impl(
+            rt.state(),
+            CoreSection::Editor,
+            &serde_json::json!({ "tab_size": 6 }),
+        )
+        .expect("update tab_size to 6");
+        settings_update_impl(
+            rt.state(),
+            CoreSection::Network,
+            &serde_json::json!({ "timeout_ms": 54_321 }),
+        )
+        .expect("update timeout_ms");
+        let updated = settings_get_impl(rt.state());
+        req_vis.update(|window, cx| {
+            req_view.update(cx, |v, cx| v.sync_settings(updated, cx));
+            window.refresh();
+        });
+        req_vis.run_until_parked();
+        req_vis.update(|window, cx| {
+            let body_ed = {
+                let v = req_view.read(cx);
+                assert_eq!(v.net_timeout_input.read(cx).value().as_str(), "54321");
+                // Existing body text was preserved and next Tab inserts 6 spaces.
+                assert_eq!(v.body_editor.read(cx).value().as_str(), "    ");
+                v.body_editor.clone()
+            };
+            body_ed.update(cx, |e, cx| e.focus(window, cx));
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.dispatch_action(Box::new(IndentInline), cx);
+        });
+        req_vis.run_until_parked();
+        req_vis.update(|_window, cx| {
+            assert_eq!(
+                req_view.read(cx).body_editor.read(cx).value().as_str(),
+                "          "
+            );
+        });
+
+        // 4. Editing net_timeout_input automatically switches TimeoutMs from Follow Global → Override.
+        req_vis.update(|window, cx| {
+            let to_input = req_view.read(cx).net_timeout_input.clone();
+            to_input.update(cx, |i, cx| i.replace_all("4321", window, cx));
+        });
+        req_vis.run_until_parked();
+        req_vis.update(|_window, cx| {
+            let tab = req_view.read(cx).active_req().expect("active tab");
+            assert!(
+                !tab.draft
+                    .network_options
+                    .inherit
+                    .contains(&NetworkField::TimeoutMs),
+                "editing timeout input must clear TimeoutMs from inherit"
+            );
+            assert!(
+                tab.draft
+                    .network_options
+                    .inherit
+                    .contains(&NetworkField::RetryCount),
+                "other fields must remain inherited"
+            );
+            assert_eq!(tab.draft.network_options.timeout_ms, 4321);
+        });
+
+        // 5. Externalized > 1 MiB response in Raw mode displays full body from body_handle (not 64 KiB preview).
+        let full_raw = "x".repeat(1_200_000);
+        let handle = rt
+            .state()
+            .bodies
+            .put_with_content_type(full_raw.clone().into(), Some("text/plain".into()));
+        let exec = ExecutionResult {
+            status_code: 200,
+            status_text: "OK".into(),
+            url: "https://example.test/large".into(),
+            elapsed_ms: 12,
+            attempt_count: 1,
+            headers: Vec::new(),
+            cookies: Vec::new(),
+            body_text: "x".repeat(65_536),
+            body_size_bytes: full_raw.len(),
+            raw_body: None,
+            body_handle: Some(handle),
+            suggested_view: SuggestedView::default(),
+            body_truncated: false,
+            body_total_bytes: None,
+            body_incomplete: None,
+            saved_body_path: None,
+            body_base64: None,
+            raw_body_available: true,
+            sent_request: None,
+            assertion_results: Vec::new(),
+            script_tests: Vec::new(),
+            console: Vec::new(),
+            script_error: None,
+            next_request: None,
+            stop_run: false,
+            timing: PhaseTiming::default(),
+            call_chain: CallChainTrace::default(),
+            history_id: None,
+            history_saved: false,
+            ai: None,
+            cookie_report: CookieReport::default(),
+        };
+        req_vis.update(|window, cx| {
+            req_view.update(cx, |v, cx| {
+                if let Some(t) = v.active_req_mut() {
+                    t.last_http = Some(exec);
+                }
+                v.set_http_response_format(ResponseBodyFormat::Text, false, window, cx);
+            });
+            assert_eq!(
+                req_view.read(cx).response_editor.read(cx).value().len(),
+                1_200_000,
+                "Raw response view must load full text from body_handle instead of 64 KiB preview"
+            );
+        });
+
+        rt.shutdown_blocking();
+    }
 }

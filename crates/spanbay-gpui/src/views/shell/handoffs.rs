@@ -412,6 +412,10 @@ impl AppShell {
                 url,
             )
         {
+            req.network_options = spanbay_desktop::core::model::NetworkOptions::from(
+                &spanbay_desktop::core::app::settings_get_impl(crate::bridge::runtime(cx).state())
+                    .network,
+            );
             req.method = match method.as_str() {
                 "POST" => spanbay_desktop::core::model::HttpMethod::Post,
                 "PUT" => spanbay_desktop::core::model::HttpMethod::Put,

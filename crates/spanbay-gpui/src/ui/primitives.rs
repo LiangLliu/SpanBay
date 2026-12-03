@@ -10,7 +10,8 @@ use gpui_kit::component::{
     Sizable as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     input::{
-        Editor, EditorState, Escape as InputEscape, Input, InputState, Textarea, TextareaState,
+        Editor, EditorState, Escape as InputEscape, Input, InputState, TabSize, Textarea,
+        TextareaState,
     },
     switch::Switch,
     table::{Column, DataTable, TableDelegate, TableState},
@@ -124,9 +125,22 @@ pub fn number_input_box(
     width_px: f32,
     cx: &App,
 ) -> Div {
+    number_input_box_disabled(state, unit, width_px, false, cx)
+}
+
+/// Compact numeric input with an optional disabled state (blocks focus/editing and dims cleanly).
+#[must_use]
+pub fn number_input_box_disabled(
+    state: &Entity<InputState>,
+    unit: Option<&'static str>,
+    width_px: f32,
+    disabled: bool,
+    cx: &App,
+) -> Div {
     let p = palette(cx);
     let mut input = Input::new(state)
         .small()
+        .disabled(disabled)
         .h(px(30.0))
         .rounded(px(6.0))
         .bg(to_hsla(p.surface))
@@ -142,7 +156,11 @@ pub fn number_input_box(
                 .child(u),
         );
     }
-    ime_escape_guarded(state, input).w(px(width_px))
+    let mut wrap = ime_escape_guarded(state, input).w(px(width_px));
+    if disabled {
+        wrap = wrap.opacity(0.55);
+    }
+    wrap
 }
 
 /// Single-line masked secret input widget with a built-in eye show/hide toggle.
@@ -391,6 +409,23 @@ pub fn code_editor(state: &Entity<EditorState>) -> GuardedEditor {
     GuardedEditor {
         state: state.clone(),
         editor: Editor::new(state).small().h(gpui_kit::relative(1.0)),
+    }
+}
+
+/// Builds a soft-tab [`TabSize`] clamped to the valid `editor.tab_size` range (`1..=8`).
+#[must_use]
+pub fn editor_tab_size(spaces: u8) -> TabSize {
+    TabSize {
+        tab_size: usize::from(spaces.clamp(1, 8)),
+        hard_tabs: false,
+    }
+}
+
+/// Live-updates the Tab indentation width on a slice of mounted code editors.
+pub fn sync_editors_tab_size(editors: &[&Entity<EditorState>], spaces: u8, cx: &mut App) {
+    let tab = editor_tab_size(spaces);
+    for ed in editors {
+        ed.update(cx, |e, cx| e.set_tab_size(tab, cx));
     }
 }
 /// Virtualized high-performance data table (10,000+ rows at 120fps).

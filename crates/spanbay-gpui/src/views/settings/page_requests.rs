@@ -1,13 +1,13 @@
-//! Settings › Request Defaults page: HTTP transport defaults, editor/viewer preferences,
-//! and response size / preview thresholds — all live-validated and resettable per section.
+//! Settings › Request Defaults page: HTTP transport defaults, response body cap, and editor
+//! indentation — all live-validated and resettable per section.
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, px};
 use spanbay_desktop::core::model::models::HttpVersionPreference;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
-    Tone, UiIcon, alert_banner, btn_ghost, icon_xs, number_field, select_dropdown, setting_row,
-    settings_section, toggle_switch, v_col,
+    Tone, UiIcon, alert_banner, btn_ghost, icon_xs, number_field, number_field_disabled,
+    select_dropdown, setting_row, settings_section, toggle_switch, v_col,
 };
 
 use super::SettingsView;
@@ -112,21 +112,23 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
         ))
         .child(setting_row(
             s.page_requests_max_redirect_hops(),
-            None,
+            (!net.follow_redirects)
+                .then(|| SharedString::from(s.page_general_muted_by_setting_above())),
             Some(SharedString::from(
                 s.page_requests_maximum_redirect_hops_allowed_per(),
             )),
-            number_field(
+            number_field_disabled(
                 &view.inputs.req_max_redirects,
                 Some(s.page_advanced_x()),
                 128.0,
+                !net.follow_redirects,
                 cx,
             ),
             cx,
         ))
         .child(setting_row(
             s.page_requests_verify_tls_certificates(),
-            None,
+            Some(SharedString::from(s.page_defaults_local_only())),
             Some(SharedString::from(
                 s.page_requests_keep_enabled_whenever_possible_for(),
             )),
@@ -139,6 +141,15 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                     );
                 },
             )),
+            cx,
+        ))
+        .child(setting_row(
+            s.page_requests_response_body_cap(),
+            None,
+            Some(SharedString::from(
+                s.page_requests_maximum_bytes_buffered_for_a(),
+            )),
+            number_field(&view.inputs.resp_body_cap_mib, Some("MiB"), 128.0, cx),
             cx,
         ));
 
@@ -163,6 +174,11 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                             .map(str::to_owned)
                             .collect(),
                         ),
+                        cx,
+                    );
+                    this.reset_keys(
+                        CoreSection::Data,
+                        Some(vec!["response_body_cap_bytes".to_owned()]),
                         cx,
                     );
                 }))
@@ -208,65 +224,9 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
         cx,
     );
 
-    let response_sec = settings_section(
-        s.page_requests_response_large_body_thresholds(),
-        Some(
-            btn_ghost("req-reset-resp", s.page_defaults_reset())
-                .icon(icon_xs(UiIcon::RotateCcw))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.reset_keys(
-                        CoreSection::Data,
-                        Some(
-                            [
-                                "response_body_cap_bytes",
-                                "inline_threshold_bytes",
-                                "preview_bytes",
-                            ]
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect(),
-                        ),
-                        cx,
-                    );
-                }))
-                .into_any_element(),
-        ),
-        v_col()
-            .w_full()
-            .child(setting_row(
-                s.page_requests_response_body_cap(),
-                None,
-                Some(SharedString::from(
-                    s.page_requests_maximum_bytes_buffered_for_a(),
-                )),
-                number_field(&view.inputs.resp_body_cap_mib, Some("MiB"), 128.0, cx),
-                cx,
-            ))
-            .child(setting_row(
-                s.page_requests_inline_body_threshold(),
-                None,
-                Some(SharedString::from(
-                    s.page_requests_responses_up_to_this_size(),
-                )),
-                number_field(&view.inputs.resp_inline_kib, Some("KiB"), 128.0, cx),
-                cx,
-            ))
-            .child(setting_row(
-                s.page_requests_large_body_preview_size(),
-                None,
-                Some(SharedString::from(
-                    s.page_requests_initial_preview_chunk_shown_for(),
-                )),
-                number_field(&view.inputs.resp_preview_kib, Some("KiB"), 128.0, cx),
-                cx,
-            )),
-        cx,
-    );
-
     v_col()
         .w_full()
         .gap(px(22.0))
         .child(transport)
         .child(editor_sec)
-        .child(response_sec)
 }

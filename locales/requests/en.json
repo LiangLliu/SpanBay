@@ -155,7 +155,7 @@
   "req.editor_network.leave_blank_for_no_total": "Leave blank for no total timeout",
   "req.editor_network.leave_blank_when_overriding_for": "Leave blank when overriding for direct connection",
   "req.editor_network.max_redirects_2": "Max redirects",
-  "req.editor_network.network_settings": "Network settings ↗",
+  "req.editor_network.network_settings": "Request defaults ↗",
   "req.editor_network.off": "Off",
   "req.editor_network.on": "On",
   "req.editor_network.override": "Override",

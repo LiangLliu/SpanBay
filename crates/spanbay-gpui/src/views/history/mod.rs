@@ -81,6 +81,18 @@ impl HistoryView {
         view
     }
 
+    pub fn sync_settings(
+        &mut self,
+        settings: &spanbay_desktop::core::model::settings::Settings,
+        cx: &mut Context<Self>,
+    ) {
+        self.lang = settings.general.language;
+        let spaces = settings.editor.tab_size;
+        self.body_viewer
+            .update(cx, |v, cx| v.set_tab_size(spaces, cx));
+        cx.notify();
+    }
+
     pub fn set_workspace(&mut self, workspace_id: Option<String>, cx: &mut Context<Self>) {
         if self.workspace_id == workspace_id {
             return;

@@ -74,8 +74,6 @@ pub struct SettingsInputs {
     pub req_max_redirects: Entity<InputState>,
     pub ed_tab_size: Entity<InputState>,
     pub resp_body_cap_mib: Entity<InputState>,
-    pub resp_inline_kib: Entity<InputState>,
-    pub resp_preview_kib: Entity<InputState>,
 
     pub proxy_url: Entity<InputState>,
     pub no_proxy_add: Entity<InputState>,
@@ -172,13 +170,6 @@ impl SettingsInputs {
                 window,
                 cx,
             ),
-            resp_inline_kib: new_input(
-                (data.inline_threshold_bytes / KIB).to_string(),
-                "1024",
-                window,
-                cx,
-            ),
-            resp_preview_kib: new_input((data.preview_bytes / KIB).to_string(), "64", window, cx),
             proxy_url: new_input(
                 masked_custom_proxy(&net.proxy_url),
                 "http://127.0.0.1:7890 or socks5h://127.0.0.1:1080",
@@ -301,18 +292,6 @@ impl SettingsInputs {
         set(
             &self.resp_body_cap_mib,
             (data.response_body_cap_bytes / MIB).max(1).to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.resp_inline_kib,
-            (data.inline_threshold_bytes / KIB).to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.resp_preview_kib,
-            (data.preview_bytes / KIB).to_string(),
             window,
             cx,
         );

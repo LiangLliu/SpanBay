@@ -75,7 +75,7 @@ pub(super) fn subscribe_core_inputs(
         |n| serde_json::json!({ "tab_size": n })
     );
 
-    // Request Defaults › Response & Large Body Thresholds
+    // Request Defaults › Response Body Cap
     subs.push(cx.subscribe(
         &inputs.resp_body_cap_mib,
         |this, ent, ev: &InputEvent, cx| {
@@ -90,45 +90,11 @@ pub(super) fn subscribe_core_inputs(
             this.commit_mib(
                 &raw,
                 1,
-                512,
+                64,
                 CoreSection::Data,
                 "response_body_cap_bytes",
                 cx,
             );
-        },
-    ));
-    subs.push(
-        cx.subscribe(&inputs.resp_inline_kib, |this, ent, ev: &InputEvent, cx| {
-            if !matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                return;
-            }
-            let raw = ent.read(cx).value().to_string();
-            let cur = this.settings.data.inline_threshold_bytes / KIB;
-            if raw.trim().parse::<u64>().ok() == Some(cur) {
-                return;
-            }
-            this.commit_kib(
-                &raw,
-                1,
-                65_536,
-                CoreSection::Data,
-                "inline_threshold_bytes",
-                cx,
-            );
-        }),
-    );
-    subs.push(cx.subscribe(
-        &inputs.resp_preview_kib,
-        |this, ent, ev: &InputEvent, cx| {
-            if !matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                return;
-            }
-            let raw = ent.read(cx).value().to_string();
-            let cur = this.settings.data.preview_bytes / KIB;
-            if raw.trim().parse::<u64>().ok() == Some(cur) {
-                return;
-            }
-            this.commit_kib(&raw, 1, 65_536, CoreSection::Data, "preview_bytes", cx);
         },
     ));
 
@@ -427,15 +393,7 @@ impl SettingsView {
                     cx,
                 );
                 self.reset_section(CoreSection::Editor, cx);
-                self.reset_keys(
-                    CoreSection::Data,
-                    keys(&[
-                        "response_body_cap_bytes",
-                        "inline_threshold_bytes",
-                        "preview_bytes",
-                    ]),
-                    cx,
-                );
+                self.reset_keys(CoreSection::Data, keys(&["response_body_cap_bytes"]), cx);
             }
             SettingsSection::Network => {
                 self.proxy_test_result = None;

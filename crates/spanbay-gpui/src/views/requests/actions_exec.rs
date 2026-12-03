@@ -229,15 +229,16 @@ impl RequestsView {
             return;
         };
         let text = if !pretty {
-            tab.http_formatted_text = None;
-            resp.body_text
+            let raw = raw_response_text(runtime(cx).state(), &resp);
+            tab.http_formatted_text = resp.body_handle.is_some().then(|| raw.clone());
+            raw
         } else {
             match response_format_body_impl(runtime(cx).state(), body_source_of(&resp), format) {
                 Ok(fmt) => {
                     tab.http_formatted_text = Some(fmt.text.clone());
                     fmt.text
                 }
-                Err(_) => resp.body_text,
+                Err(_) => raw_response_text(runtime(cx).state(), &resp),
             }
         };
         self.response_editor.update(cx, |e, cx| {
@@ -272,7 +273,7 @@ impl RequestsView {
             let text = tab
                 .http_formatted_text
                 .clone()
-                .unwrap_or_else(|| resp.body_text.clone());
+                .unwrap_or_else(|| raw_response_text(runtime(cx).state(), &resp));
             self.response_editor
                 .update(cx, |e, cx| e.set_value(text, window, cx));
             cx.notify();
@@ -300,7 +301,7 @@ impl RequestsView {
             let source = tab
                 .http_formatted_text
                 .clone()
-                .unwrap_or_else(|| resp.body_text.clone());
+                .unwrap_or_else(|| raw_response_text(runtime(cx).state(), &resp));
             let q = expr.to_lowercase();
             let matched: Vec<&str> = source
                 .lines()
@@ -452,6 +453,19 @@ impl RequestsView {
 
 pub(super) fn this_status(view: &mut RequestsView, tone: Tone, msg: String) {
     view.status_msg = Some((tone, msg));
+}
+
+pub(super) fn raw_response_text(
+    state: &spanbay_desktop::core::app::AppState,
+    resp: &ExecutionResult,
+) -> String {
+    if resp.body_handle.is_some() {
+        response_format_body_impl(state, body_source_of(resp), ResponseBodyFormat::Text)
+            .map(|f| f.text)
+            .unwrap_or_else(|_| resp.body_text.clone())
+    } else {
+        resp.body_text.clone()
+    }
 }
 
 pub(super) fn body_source_of(resp: &ExecutionResult) -> BodySource {

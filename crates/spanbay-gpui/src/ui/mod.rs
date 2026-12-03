@@ -32,7 +32,7 @@ pub use gpui_kit::component::{
     chart::BarChart,
     input::{
         Backspace, Copy, Cut, EditorState, Enter, Escape, IndentInline, InlineToken, InputContent,
-        InputEvent, InputState, MoveDown, MoveUp, Paste, TextareaState,
+        InputEvent, InputState, MoveDown, MoveUp, Paste, TabSize, TextareaState,
     },
     popover::{Popover, PopoverState},
     progress::Progress,
@@ -68,8 +68,8 @@ pub use feedback::{
 pub use i18n::{Tr, active_language, apply_language, tr};
 pub use icons::{UiIcon, app_icon, icon, icon_px, icon_xs};
 pub use layout::{
-    doc_tab, master_pane, meta_pill, number_field, pane_footer, pane_header, section_header,
-    setting_row, setting_row_with_error, settings_section, settings_section_flush,
+    doc_tab, master_pane, meta_pill, number_field, number_field_disabled, pane_footer, pane_header,
+    section_header, setting_row, setting_row_with_error, settings_section, settings_section_flush,
     settings_section_padded, settings_sub_well, subtab_strip, toolbar_strip,
 };
 pub use menus::{menu_divider, menu_item, menu_option, method_pill, pop_opt, popover_header};
@@ -83,13 +83,14 @@ pub use payload_viewer::{
 };
 pub use primitives::{
     Tone, app_title_bar, badge, btn_danger, btn_danger_link, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, btn_warning, card, code_editor, field_row, form_input, form_input_readonly,
-    form_select_trigger, form_textarea_mono, h_row, inline_tag, inline_tag_mono, kbd_chip,
-    kbd_chip_accent, list_row, markdown_view, mcp_back_btn, mcp_btn_danger, mcp_btn_ghost,
-    mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary, mcp_btn_primary_sm, mcp_btn_surface_sm,
-    mcp_btn_warning_sm, mcp_disclosure_btn, method_badge, multiline_input, secret_input,
-    section_heading, streaming_markdown_view, table_column, text_input, text_input_mono,
-    title_bar_options, toggle_switch, toggle_switch_md, v_col, virtual_table,
+    btn_secondary, btn_warning, card, code_editor, editor_tab_size, field_row, form_input,
+    form_input_readonly, form_select_trigger, form_textarea_mono, h_row, inline_tag,
+    inline_tag_mono, kbd_chip, kbd_chip_accent, list_row, markdown_view, mcp_back_btn,
+    mcp_btn_danger, mcp_btn_ghost, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
+    mcp_btn_primary_sm, mcp_btn_surface_sm, mcp_btn_warning_sm, mcp_disclosure_btn, method_badge,
+    multiline_input, secret_input, section_heading, streaming_markdown_view, sync_editors_tab_size,
+    table_column, text_input, text_input_mono, title_bar_options, toggle_switch, toggle_switch_md,
+    v_col, virtual_table,
 };
 pub use process_chrome::{
     lane_draw_spec, process_edge_label_pill, process_lane_header, process_segmented_waterfall_bar,

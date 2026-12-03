@@ -8,8 +8,8 @@ use crate::app::AppState;
 use crate::app::settings_service::{SettingsSecret, settings_secret_set_impl};
 use spanbay_base::error::AppError;
 use spanbay_model::settings::policy::{UNREGISTERED_FIELDS, local_only_fields};
+use spanbay_model::settings::registry::split_id;
 use spanbay_model::settings::registry::*;
-use spanbay_model::settings::registry::{KIB, MIB, split_id};
 use spanbay_model::settings::{Settings, SettingsSection};
 
 /// The nested merge patch that sets dotted `rest` (relative to its section) to `value`.
@@ -25,23 +25,6 @@ fn nested(rest: &str, value: Value) -> Value {
 fn set(base: &Settings, id: &str, value: Value) -> Result<Settings, AppError> {
     let (section, rest) = split_id(id).expect("a known section");
     base.patched(section, &nested(rest, value))
-}
-
-/// Fields that must be moved first so a probe of `id` does not trip a cross-field rule.
-fn companions(id: &str, at_max: bool) -> Vec<(&'static str, Value)> {
-    match (id, at_max) {
-        ("data.preview_bytes", true) => vec![("data.inline_threshold_bytes", json!(64 * MIB))],
-        ("data.inline_threshold_bytes", false) => vec![("data.preview_bytes", json!(KIB))],
-        _ => Vec::new(),
-    }
-}
-
-fn base_for(id: &str, at_max: bool) -> Settings {
-    companions(id, at_max)
-        .into_iter()
-        .fold(Settings::default(), |settings, (other, value)| {
-            set(&settings, other, value).expect("a companion value is valid")
-        })
 }
 
 /// A list entry of exactly `len` bytes that passes the field's entry rules.
@@ -93,17 +76,18 @@ fn every_numeric_bound_is_the_edge_of_what_the_validator_accepts() {
     let mut probed = 0;
     for field in numeric {
         let (min, max) = (field.min.expect("min"), field.max.expect("max"));
-        accepts(&field.id, &base_for(&field.id, false), json!(min));
-        accepts(&field.id, &base_for(&field.id, true), json!(max));
-        rejects(&field.id, &base_for(&field.id, false), json!(min - 1));
-        rejects(&field.id, &base_for(&field.id, true), json!(max + 1));
+        let base = Settings::default();
+        accepts(&field.id, &base, json!(min));
+        accepts(&field.id, &base, json!(max));
+        rejects(&field.id, &base, json!(min - 1));
+        rejects(&field.id, &base, json!(max + 1));
         if let Some(off) = field.off {
-            accepts(&field.id, &Settings::default(), json!(off));
+            accepts(&field.id, &base, json!(off));
             assert!(off < min, "{}: `off` lies below `min`", field.id);
         }
         probed += 1;
     }
-    assert!(probed >= 40, "only {probed} numeric rows were probed");
+    assert!(probed >= 38, "only {probed} numeric rows were probed");
 }
 
 #[test]
@@ -233,7 +217,7 @@ fn cross_rules_are_enforced_by_the_settings() {
             }
         }
     }
-    assert_eq!(checked, 3, "ne in both directions, one le");
+    assert_eq!(checked, 2, "ne in both directions");
 }
 
 #[test]

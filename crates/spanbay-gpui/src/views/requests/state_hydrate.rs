@@ -1,7 +1,8 @@
 //! Hydrates shared GPUI editor widgets whenever the active tab changes.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::model::{AuthConfig, RequestBody};
+use spanbay_desktop::core::model::{AuthConfig, NetworkField, RequestBody};
+use spanbay_desktop::core::proxy_url;
 
 use super::RequestsView;
 use super::model::OpenTab;
@@ -70,28 +71,7 @@ impl RequestsView {
                 self.hydrate_auth_inputs(&tab.draft.auth, window, cx);
 
                 // Network
-                let net = &tab.draft.network_options;
-                self.net_timeout_input.update(cx, |i, cx| {
-                    i.set_value(net.timeout_ms.to_string(), window, cx)
-                });
-                self.net_total_timeout_input.update(cx, |i, cx| {
-                    i.set_value(
-                        net.total_timeout_ms
-                            .map(|v| v.to_string())
-                            .unwrap_or_default(),
-                        window,
-                        cx,
-                    )
-                });
-                self.net_retry_input.update(cx, |i, cx| {
-                    i.set_value(net.retry_count.to_string(), window, cx)
-                });
-                self.net_max_redir_input.update(cx, |i, cx| {
-                    i.set_value(net.max_redirects.to_string(), window, cx)
-                });
-                self.net_proxy_input.update(cx, |i, cx| {
-                    i.set_value(net.proxy_url.clone().unwrap_or_default(), window, cx)
-                });
+                self.hydrate_network_inputs_inner(&tab.draft.network_options, window, cx);
 
                 // AI fields
                 self.ai_custom_url_input
@@ -168,6 +148,69 @@ impl RequestsView {
             None => {}
         }
         self.hydrating = false;
+    }
+
+    /// Re-hydrates only the Network tab input boxes from the active request and current global
+    /// settings without triggering user-edit un-inheritance.
+    pub fn hydrate_network_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(net) = self.active_req().map(|t| t.draft.network_options.clone()) else {
+            return;
+        };
+        let prev = self.hydrating;
+        self.hydrating = true;
+        self.hydrate_network_inputs_inner(&net, window, cx);
+        self.hydrating = prev;
+    }
+
+    fn hydrate_network_inputs_inner(
+        &self,
+        net: &spanbay_desktop::core::model::NetworkOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let global = &self.settings.network;
+        let timeout = if net.inherit.contains(&NetworkField::TimeoutMs) {
+            global.timeout_ms
+        } else {
+            net.timeout_ms
+        };
+        let retries = if net.inherit.contains(&NetworkField::RetryCount) {
+            global.retry_count
+        } else {
+            net.retry_count
+        };
+        let max_redirs = if net.inherit.contains(&NetworkField::MaxRedirects) {
+            global.max_redirects
+        } else {
+            net.max_redirects
+        };
+        let proxy = if net.inherit.contains(&NetworkField::ProxyUrl) {
+            let trimmed = global.proxy_url.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                proxy_url::mask(trimmed)
+            }
+        } else {
+            net.proxy_url.clone().unwrap_or_default()
+        };
+        self.net_timeout_input
+            .update(cx, |i, cx| i.set_value(timeout.to_string(), window, cx));
+        self.net_total_timeout_input.update(cx, |i, cx| {
+            i.set_value(
+                net.total_timeout_ms
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+                window,
+                cx,
+            )
+        });
+        self.net_retry_input
+            .update(cx, |i, cx| i.set_value(retries.to_string(), window, cx));
+        self.net_max_redir_input
+            .update(cx, |i, cx| i.set_value(max_redirs.to_string(), window, cx));
+        self.net_proxy_input
+            .update(cx, |i, cx| i.set_value(proxy, window, cx));
     }
 
     pub fn hydrate_auth_inputs(

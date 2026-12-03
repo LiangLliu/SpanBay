@@ -14,7 +14,9 @@ use spanbay_desktop::core::app::{
     settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
-use spanbay_desktop::core::model::{ExecutionHistoryEntry, HistoryFilter, HistorySource, Request};
+use spanbay_desktop::core::model::{
+    ExecutionHistoryEntry, HistoryFilter, HistorySource, NetworkOptions, Request,
+};
 use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
 
 use crate::bridge::{runtime, spawn_blocking_into};
@@ -443,6 +445,8 @@ impl HistoryView {
             let Ok(mut r) = Request::new(new_entity_id("req"), ws_id, name, url) else {
                 return;
             };
+            r.network_options =
+                NetworkOptions::from(&settings_get_impl(runtime(cx).state()).network);
             r.method = entry.method;
             if let Some(sent) = &entry.sent_request {
                 r.headers = sent.headers.clone();

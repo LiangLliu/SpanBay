@@ -53,7 +53,7 @@ use crate::app::{AppState, command_error};
 use crate::error::AppError;
 use crate::executor::ExecutionResult;
 use crate::net_guard::{self, HostClass};
-use crate::workspace::models::Request;
+use crate::workspace::models::{NetworkOptions, Request};
 use crate::workspace::variables::resolve_template_lenient;
 use crate::workspace::{
     CookieJarEntry, Environment, HistoryOrigin, HistorySource, HttpMethod, RequestId,
@@ -235,7 +235,9 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
         scope.environment_id.as_deref(),
     )?;
     let request = if let Some(draft) = &args.draft {
-        draft_request(workspace_id.as_str(), draft)?
+        let mut req = draft_request(workspace_id.as_str(), draft)?;
+        req.network_options = NetworkOptions::from(&state.settings().network);
+        req
     } else if let Some(id) = &args.request_id {
         let id = RequestId::new(id.trim()).map_err(command_error)?;
         store

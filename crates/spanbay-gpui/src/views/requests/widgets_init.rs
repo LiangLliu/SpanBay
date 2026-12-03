@@ -6,22 +6,27 @@ use std::collections::HashSet;
 use gpui_kit::{AppContext as _, Context, Window};
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
+use spanbay_desktop::core::model::NetworkField;
 
 use crate::bridge::runtime;
-use crate::ui::{EditorState, InputEvent, InputState, TextareaState};
+use crate::ui::{EditorState, InputEvent, InputState, TextareaState, editor_tab_size};
 
 use super::RequestsView;
 
 impl RequestsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
+        let tab_sz = editor_tab_size(settings.editor.tab_size);
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph))
         };
         let mk_ed =
             |lang: &'static str, init: &'static str, w: &mut Window, cx: &mut Context<Self>| {
                 cx.new(|cx| {
-                    let mut ed = EditorState::new(w, cx).searchable(true).default_value(init);
+                    let mut ed = EditorState::new(w, cx)
+                        .searchable(true)
+                        .tab_size(tab_sz)
+                        .default_value(init);
                     ed.set_highlighter(lang, cx);
                     ed
                 })
@@ -94,6 +99,7 @@ impl RequestsView {
             let mut ed = EditorState::new(window, cx)
                 .searchable(true)
                 .soft_wrap(true)
+                .tab_size(tab_sz)
                 .default_value(r.ph_resp_init());
             ed.set_highlighter("json", cx);
             ed
@@ -204,6 +210,96 @@ impl RequestsView {
                 }
             }),
         );
+        // Editing any per-request Network input switches that field from Follow Global → Override.
+        subs.push(
+            cx.subscribe(&net_timeout_input, |this, ent, ev: &InputEvent, cx| {
+                if this.hydrating || !matches!(ev, InputEvent::Change) {
+                    return;
+                }
+                let raw = ent.read(cx).value().trim().to_owned();
+                if let Some(tab) = this.active_req_mut() {
+                    tab.draft
+                        .network_options
+                        .inherit
+                        .retain(|f| *f != NetworkField::TimeoutMs);
+                    if let Ok(ms) = raw.parse::<u64>() {
+                        tab.draft.network_options.timeout_ms = ms.clamp(1, 3_600_000);
+                    }
+                    tab.recompute_dirty();
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(cx.subscribe(
+            &net_total_timeout_input,
+            |this, ent, ev: &InputEvent, cx| {
+                if this.hydrating || !matches!(ev, InputEvent::Change) {
+                    return;
+                }
+                let raw = ent.read(cx).value().trim().to_owned();
+                if let Some(tab) = this.active_req_mut() {
+                    tab.draft.network_options.total_timeout_ms =
+                        raw.parse::<u64>().ok().filter(|v| *v > 0);
+                    tab.recompute_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+        subs.push(
+            cx.subscribe(&net_retry_input, |this, ent, ev: &InputEvent, cx| {
+                if this.hydrating || !matches!(ev, InputEvent::Change) {
+                    return;
+                }
+                let raw = ent.read(cx).value().trim().to_owned();
+                if let Some(tab) = this.active_req_mut() {
+                    tab.draft
+                        .network_options
+                        .inherit
+                        .retain(|f| *f != NetworkField::RetryCount);
+                    if let Ok(r) = raw.parse::<u8>() {
+                        tab.draft.network_options.retry_count = r.min(10);
+                    }
+                    tab.recompute_dirty();
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&net_max_redir_input, |this, ent, ev: &InputEvent, cx| {
+                if this.hydrating || !matches!(ev, InputEvent::Change) {
+                    return;
+                }
+                let raw = ent.read(cx).value().trim().to_owned();
+                if let Some(tab) = this.active_req_mut() {
+                    tab.draft
+                        .network_options
+                        .inherit
+                        .retain(|f| *f != NetworkField::MaxRedirects);
+                    if let Ok(m) = raw.parse::<u32>() {
+                        tab.draft.network_options.max_redirects = m.min(50);
+                    }
+                    tab.recompute_dirty();
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&net_proxy_input, |this, ent, ev: &InputEvent, cx| {
+                if this.hydrating || !matches!(ev, InputEvent::Change) {
+                    return;
+                }
+                let raw = ent.read(cx).value().trim().to_owned();
+                if let Some(tab) = this.active_req_mut() {
+                    tab.draft
+                        .network_options
+                        .inherit
+                        .retain(|f| *f != NetworkField::ProxyUrl);
+                    tab.draft.network_options.proxy_url = (!raw.is_empty()).then_some(raw);
+                    tab.recompute_dirty();
+                    cx.notify();
+                }
+            }),
+        );
 
         let mut view = Self {
             workspace_id: workspace_id.clone(),
@@ -283,6 +379,7 @@ impl RequestsView {
             status_msg: None,
             pending_handoff: Cell::new(None),
             pending_hydrate: false,
+            pending_net_hydrate: false,
             hydrating: false,
             _subscriptions: subs,
             _tasks: Vec::new(),

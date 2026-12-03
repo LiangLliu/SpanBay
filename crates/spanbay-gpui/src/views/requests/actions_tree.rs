@@ -11,7 +11,9 @@ use spanbay_desktop::core::app::{
     request_save_impl, settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
-use spanbay_desktop::core::model::{HttpMethod, ProtocolKind, Request, RequestBody};
+use spanbay_desktop::core::model::{
+    HttpMethod, NetworkOptions, ProtocolKind, Request, RequestBody,
+};
 
 use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
@@ -90,13 +92,14 @@ impl RequestsView {
                             ))));
                         this.active_tab_id = Some(tid);
                     } else if let Some(ws) = this.workspace_id.clone()
-                        && let Ok(blank) = Request::new(
+                        && let Ok(mut blank) = Request::new(
                             format!("req-{}", current_time_ms()),
                             &ws,
                             "Untitled Request",
                             "https://httpbin.org/get",
                         )
                     {
+                        blank.network_options = NetworkOptions::from(&this.settings.network);
                         let tid = format!("tab-draft-{}", current_time_ms());
                         this.tabs
                             .push(OpenTab::Request(Box::new(RequestTabState::from_request(
@@ -317,6 +320,7 @@ impl RequestsView {
         }) else {
             return;
         };
+        req.network_options = NetworkOptions::from(&self.settings.network);
         if let Some(cid) = collection_id {
             req.collection_id = spanbay_desktop::core::model::CollectionId::new(cid).ok();
         }

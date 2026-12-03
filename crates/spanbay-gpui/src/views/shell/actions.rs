@@ -352,4 +352,26 @@ impl AppShell {
         }
         cx.propagate();
     }
+
+    /// Broadcasts updated core settings (HTTP defaults, editor Tab width, language) to every
+    /// already-mounted module view so changes take effect live without reloading or restarting.
+    pub(super) fn sync_mounted_views_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.state.settings.clone();
+        if let Some(v) = &self.modules.requests {
+            let s = settings.clone();
+            v.update(cx, |r, cx| r.sync_settings(s, cx));
+        }
+        if let Some(v) = &self.modules.flows {
+            v.update(cx, |f, cx| f.sync_settings(&settings, cx));
+        }
+        if let Some(v) = &self.modules.mock {
+            v.update(cx, |m, cx| m.sync_settings(&settings, cx));
+        }
+        if let Some(v) = &self.modules.environments {
+            v.update(cx, |e, cx| e.sync_settings(&settings, cx));
+        }
+        if let Some(v) = &self.modules.history {
+            v.update(cx, |h, cx| h.sync_settings(&settings, cx));
+        }
+    }
 }
