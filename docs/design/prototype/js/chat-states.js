@@ -1143,7 +1143,14 @@
     const vb = e.target.closest("[data-cs-variant]");
     if (vb) { render(current.id, vb.dataset.csVariant); return; }
     const lb = e.target.closest("[data-cs-lang]");
-    if (lb) { CS.lang = lb.dataset.csLang; render(current.id, variant); window.PD?.Shortcuts?.syncAllHints?.(); return; }
+    if (lb) {
+      CS.lang = lb.dataset.csLang;
+      render(current.id, variant);
+      window.PD?.Shortcuts?.syncAllHints?.();
+      const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
+      if (openDlg?.dataset?.dialogId) ov()?.openDialog?.(openDlg.dataset.dialogId);
+      return;
+    }
     const nav = e.target.closest("[data-cs-step]");
     if (nav) { step(Number(nav.dataset.csStep)); return; }
     const goBtn = e.target.closest("[data-cs-go]");

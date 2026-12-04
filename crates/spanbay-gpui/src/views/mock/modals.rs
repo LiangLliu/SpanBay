@@ -6,9 +6,10 @@ use gpui_kit::{
 };
 
 use crate::ui::{
-    Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary, code_editor, h_row,
-    icon_xs, modal_dialog, number_field, palette, segmented_toggle, setting_row, text_input,
-    to_hsla, toggle_switch, toned_modal_dialog, v_col,
+    Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary,
+    code_editor, form_input, form_input_with_prefix, h_row, icon_xs, modal_dialog,
+    modal_dialog_with_subtitle, palette, segmented_toggle, setting_row, stacked_field, to_hsla,
+    toggle_switch, toned_modal_dialog, v_col,
 };
 
 use super::state::{MockImportFormat, MockModal, MockView};
@@ -29,27 +30,39 @@ pub fn render_modal(
 
     let el = match modal {
         MockModal::CreateServer => {
+            let m = crate::ui::Tr(view.lang).mock();
+            let name_ok = !view.new_srv_name_input.read(cx).value().trim().is_empty();
+            let port_ok = view
+                .new_srv_port_input
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<u16>()
+                .is_ok_and(|p| p > 0);
+            let can_create = name_ok && port_ok;
+            let port_err = (!port_ok).then(|| SharedString::from(m.modals_port_range_error()));
             let body = v_col()
                 .w_full()
-                .gap(px(10.0))
-                .child(setting_row(
-                    crate::ui::Tr(view.lang).mock().modals_server_name(),
+                .gap(px(14.0))
+                .child(stacked_field(
+                    m.modals_server_name(),
+                    form_input(&view.new_srv_name_input, false, window, cx),
                     None,
                     None,
-                    div()
-                        .w(px(260.0))
-                        .child(text_input(&view.new_srv_name_input)),
                     cx,
                 ))
-                .child(setting_row(
-                    crate::ui::Tr(view.lang).mock().modals_listen_port_127_0_0(),
+                .child(stacked_field(
+                    m.modals_listen_port(),
+                    form_input_with_prefix(
+                        &view.new_srv_port_input,
+                        "127.0.0.1 :",
+                        true,
+                        !port_ok,
+                        window,
+                        cx,
+                    ),
                     None,
-                    Some(SharedString::from(
-                        crate::ui::Tr(view.lang)
-                            .mock()
-                            .modals_starts_with_a_default_get(),
-                    )),
-                    number_field(&view.new_srv_port_input, None, 110.0, cx),
+                    port_err,
                     cx,
                 ))
                 .into_any_element();
@@ -66,17 +79,18 @@ pub fn render_modal(
                     })),
                 )
                 .child(
-                    btn_primary(
-                        "mock-new-confirm",
-                        crate::ui::Tr(view.lang).mock().modals_create_server(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.create_server_from_modal(cx))),
+                    btn_primary("mock-new-confirm", m.modals_create_server())
+                        .disabled(!can_create)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.create_server_from_modal(cx);
+                        })),
                 )
                 .into_any_element();
-            modal_dialog(
+            modal_dialog_with_subtitle(
                 "mock-create-modal",
-                crate::ui::Tr(view.lang).mock().mock_new_mock_server(),
-                460.0,
+                m.mock_new_mock_server(),
+                m.modals_starts_with_a_default_get(),
+                440.0,
                 body,
                 footer,
                 window,

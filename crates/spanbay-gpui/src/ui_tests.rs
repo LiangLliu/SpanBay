@@ -934,13 +934,36 @@ mod gpui_integration {
             false
         };
 
-        // 1. Create a mock server and verify it populates draft + default GET route.
-        visual.update(|_w, cx| {
-            view.update(cx, |v, cx| v.create_server(cx));
+        // 1. Open CreateServer modal, verify port validation guard, then submit valid name + port.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.open_create_server_modal(window, cx);
+                assert!(matches!(v.active_modal, Some(MockModal::CreateServer)));
+                assert_eq!(v.new_srv_port_input.read(cx).value().as_ref(), "3001");
+                v.new_srv_port_input
+                    .update(cx, |s, cx| s.set_value("70000", window, cx));
+                v.create_server_from_modal(cx);
+                assert!(
+                    matches!(v.active_modal, Some(MockModal::CreateServer)),
+                    "invalid port must keep CreateServer modal open without creating a server"
+                );
+                v.new_srv_name_input
+                    .update(cx, |s, cx| s.set_value("Billing Mock", window, cx));
+                v.new_srv_port_input
+                    .update(cx, |s, cx| s.set_value("3015", window, cx));
+                v.create_server_from_modal(cx);
+                assert!(v.active_modal.is_none());
+            });
+            window.refresh();
         });
         assert!(
-            wait_for(visual, &|cx| view.read(cx).draft.is_some()),
-            "created mock server should become active draft"
+            wait_for(visual, &|cx| {
+                view.read(cx)
+                    .draft
+                    .as_ref()
+                    .is_some_and(|d| d.name == "Billing Mock" && d.port == 3015)
+            }),
+            "created mock server should become active draft with modal name and port"
         );
 
         // 2. Add CRUD route, second response branch, matching rule, data bucket, callback, and save.

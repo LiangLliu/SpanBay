@@ -187,6 +187,84 @@ pub fn form_input_readonly(
     form_input_inner(state, mono, true, window, cx)
 }
 
+/// Form-height (`30px`) single-line input with a non-editable leading monospace prefix addon
+/// (e.g. `"127.0.0.1 :"`) and optional invalid border/focus state.
+#[must_use]
+pub fn form_input_with_prefix(
+    state: &Entity<InputState>,
+    prefix: impl Into<SharedString>,
+    mono: bool,
+    invalid: bool,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let p = palette(cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let border_col = if invalid {
+        to_hsla(p.bad)
+    } else if focused {
+        to_hsla(p.accent_mark)
+    } else {
+        to_hsla(p.line_control.composite_over(p.surface))
+    };
+    let hover_border = if invalid {
+        to_hsla(p.bad)
+    } else {
+        to_hsla(p.accent_line.composite_over(p.surface))
+    };
+    let mut input = Input::new(state)
+        .bordered(false)
+        .h(px(28.0))
+        .px(px(8.0))
+        .rounded(px(5.0))
+        .bg(to_hsla(p.surface))
+        .text_size(px(12.0))
+        .line_height(relative(1.45));
+    if mono {
+        input = input.font_family(mono_font_family(cx));
+    }
+    let prefix_el = h_row()
+        .h_full()
+        .pl(px(10.0))
+        .pr(px(8.0))
+        .border_r_1()
+        .border_color(to_hsla(p.line.composite_over(p.surface)))
+        .font_family(mono_font_family(cx))
+        .text_size(px(12.0))
+        .text_color(to_hsla(p.muted))
+        .flex_shrink_0()
+        .child(prefix.into());
+    let mut frame = h_row()
+        .w_full()
+        .h(px(30.0))
+        .rounded(px(6.0))
+        .bg(to_hsla(p.surface))
+        .border_1()
+        .border_color(border_col)
+        .child(prefix_el)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(ime_escape_guarded(state, input)),
+        );
+    if focused {
+        let ring = if invalid {
+            to_hsla(p.bad_soft)
+        } else {
+            mcp_focus_ring_color(cx)
+        };
+        frame = frame.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), ring)
+                .blur_radius(px(0.0))
+                .spread_radius(px(3.0)),
+        ]);
+    } else {
+        frame = frame.hover(move |s| s.border_color(hover_border));
+    }
+    frame
+}
+
 fn form_input_inner(
     state: &Entity<InputState>,
     mono: bool,

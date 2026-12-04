@@ -230,21 +230,22 @@ impl MockView {
 
     pub fn create_server_from_modal(&mut self, cx: &mut Context<Self>) {
         let name = self.new_srv_name_input.read(cx).value().trim().to_owned();
-        let port = self
+        let Some(port) = self
             .new_srv_port_input
             .read(cx)
             .value()
             .trim()
             .parse::<u16>()
             .ok()
-            .filter(|p| *p > 0);
+            .filter(|p| *p > 0)
+        else {
+            return;
+        };
+        if name.is_empty() {
+            return;
+        }
         self.active_modal = None;
-        self.create_server_with((!name.is_empty()).then_some(name), port, cx);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn create_server(&mut self, cx: &mut Context<Self>) {
-        self.create_server_with(None, None, cx);
+        self.create_server_with(Some(name), Some(port), cx);
     }
 
     fn create_server_with(

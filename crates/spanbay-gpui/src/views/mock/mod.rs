@@ -159,7 +159,11 @@ impl MockView {
         );
         for create_inp in [&new_srv_name_input, &new_srv_port_input] {
             subs.push(cx.subscribe(create_inp, |this, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. })
+                if matches!(ev, InputEvent::Change)
+                    && matches!(this.active_modal, Some(MockModal::CreateServer))
+                {
+                    cx.notify();
+                } else if matches!(ev, InputEvent::PressEnter { .. })
                     && matches!(this.active_modal, Some(MockModal::CreateServer))
                 {
                     this.create_server_from_modal(cx);

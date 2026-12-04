@@ -360,6 +360,49 @@ pub fn setting_row_with_error(
         }))
 }
 
+/// Vertically stacked form field (label above full-width control, optional muted hint or inline
+/// validation error underneath, no bottom row divider).
+#[must_use]
+pub fn stacked_field(
+    label: impl Into<SharedString>,
+    control: impl IntoElement,
+    hint: Option<SharedString>,
+    error: Option<SharedString>,
+    cx: &App,
+) -> Div {
+    let p = palette(cx);
+    let mut col = v_col()
+        .w_full()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(to_hsla(p.ink))
+                .child(label.into()),
+        )
+        .child(control);
+    if let Some(err) = error.filter(|e| !e.is_empty()) {
+        col = col.child(
+            h_row()
+                .w_full()
+                .gap(px(6.0))
+                .child(status_indicator(StatusShape::Bad, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(to_hsla(p.bad))
+                        .child(err),
+                ),
+        );
+    } else if let Some(h) = hint.filter(|h| !h.is_empty()) {
+        col = col.child(div().text_xs().text_color(to_hsla(p.muted)).child(h));
+    }
+    col
+}
+
 /// Compact numeric input with an optional muted trailing unit inside the same bordered `30px`
 /// `.input-box` frame (e.g., `30000 ms`, `10 MiB`, `2 空格`), matching the prototype `num()`.
 #[must_use]

@@ -4,7 +4,9 @@
 window.PD = window.PD || {};
 
 (() => {
-  const CS = (window.PD.CS = { lang: "zh" });
+  // `?lang=en` deep links load before this file, so resolve the interface language here.
+  const initialLang = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "zh";
+  const CS = (window.PD.CS = { lang: initialLang });
   const esc = (CS.esc = window.PD.esc);
   // ── Bilingual UI strings (zh-CN + en) ──────────────────────────────────────
   const L = {
@@ -1245,4 +1247,7 @@ window.PD = window.PD || {};
     userTurn, userWithAtts, asstTurn, spRow, thinkRow, exploreGroup, editRow, shellRow,
     changesSummaryCard, sourcesRow, markdownAnswer, fullSpine, chip, thumb, linkChip, tag, exitBadge,
   };
+  // Deep links opened their dialog before this file resolved `?lang=`, so re-render it.
+  const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
+  if (openDlg?.dataset?.dialogId) window.SpanBayOverlays?.openDialog?.(openDlg.dataset.dialogId);
 })();

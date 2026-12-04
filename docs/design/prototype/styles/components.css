@@ -36,6 +36,10 @@
 .input-box.sunken { background: var(--bg-sunken); border-color: var(--border-subtle); }
 .input-box.sunken:hover { border-color: var(--border-control); }
 .input-box.sm { height: 26px; padding: 0 8px; }
+.input-box.invalid { border-color: var(--bad); }
+.input-box.invalid:focus-within { border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
+.input-prefix { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-3); user-select: none; white-space: nowrap; flex: none; padding-right: 7px; border-right: 1px solid var(--border-subtle); }
+.field-err { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--bad); line-height: 1.4; }
 
 .select-pill {
   height: var(--control-h); padding: 0 9px;

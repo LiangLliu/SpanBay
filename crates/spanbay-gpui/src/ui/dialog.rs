@@ -63,6 +63,35 @@ pub fn modal_dialog(
     )
 }
 
+/// Renders a full-window modal dialog with a muted subtitle line below the title in the header.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn modal_dialog_with_subtitle(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    width_px: f32,
+    body: AnyElement,
+    footer: AnyElement,
+    window: &Window,
+    cx: &App,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
+    toned_modal_dialog_inner(
+        id.into(),
+        title.into(),
+        Some(subtitle.into()),
+        None,
+        true,
+        width_px,
+        body,
+        footer,
+        window,
+        cx,
+        on_close,
+    )
+}
+
 /// Renders the prototype modal title status indicator (`.dot-warn` = `8x7px` solid filled
 /// triangle; `.dot-bad` = `7x7px` solid filled 45°-rotated diamond; `.dot-ok` = `7x7px` circle).
 #[must_use]
@@ -149,12 +178,40 @@ pub fn toned_modal_dialog(
     cx: &App,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
+    toned_modal_dialog_inner(
+        id.into(),
+        title.into(),
+        None,
+        tone,
+        false,
+        width_px,
+        body,
+        footer,
+        window,
+        cx,
+        on_close,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toned_modal_dialog_inner(
+    id_s: SharedString,
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    tone: Option<Tone>,
+    fixed_width: bool,
+    width_px: f32,
+    body: AnyElement,
+    footer: AnyElement,
+    window: &Window,
+    cx: &App,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
     let p = palette(cx);
     let vp = window.viewport_size();
-    let id_s: SharedString = id.into();
     let (resp_w, max_card_h) =
         responsive_modal_bounds(width_px, f32::from(vp.width), f32::from(vp.height));
-    let card_w = if tone.is_some() {
+    let card_w = if tone.is_some() || fixed_width {
         width_px.min((f32::from(vp.width) - 64.0).max(320.0))
     } else {
         resp_w
@@ -178,8 +235,8 @@ pub fn toned_modal_dialog(
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(to_hsla(p.ink))
         .truncate()
-        .child(title.into());
-    let title_el = if toned {
+        .child(title);
+    let title_row: AnyElement = if toned {
         h_row()
             .min_w_0()
             .gap(px(8.0))
@@ -188,6 +245,17 @@ pub fn toned_modal_dialog(
             .into_any_element()
     } else {
         title_text.text_sm().into_any_element()
+    };
+    let title_el: AnyElement = if let Some(sub) = subtitle.filter(|s| !s.is_empty()) {
+        v_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.0))
+            .child(title_row)
+            .child(div().text_xs().text_color(to_hsla(p.muted)).child(sub))
+            .into_any_element()
+    } else {
+        title_row
     };
     let footer_surface = if toned { p.surface_2 } else { p.pane };
 
@@ -216,14 +284,14 @@ pub fn toned_modal_dialog(
             .into_any_element()
     };
 
+    let card_r = if toned { 14.0 } else { 12.0 };
+    let inner_r = card_r - 1.0;
     let mut inner_box = v_col()
         .w_full()
-        .max_h(px(max_card_h))
-        .rounded(px(if toned { 14.0 } else { 12.0 }))
+        .max_h(px(max_card_h - 2.0))
+        .rounded(px(inner_r))
         .overflow_hidden()
-        .bg(to_hsla(p.overlay))
-        .border_1()
-        .border_color(to_hsla(p.line_strong.composite_over(p.overlay)));
+        .bg(to_hsla(p.overlay));
     if toned {
         let top_highlight = if p.is_dark {
             hsla(0.0, 0.0, 1.0, 0.075)
@@ -241,12 +309,21 @@ pub fn toned_modal_dialog(
         .id(card_id)
         .w(px(card_w))
         .max_h(px(max_card_h))
-        .rounded(px(if toned { 14.0 } else { 12.0 }))
+        .p(px(1.0))
+        .rounded(px(card_r))
+        .bg(to_hsla(p.line_strong.composite_over(p.overlay)))
         .shadow_xl()
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             inner_box
-                .children(stripe_color.map(|col| div().w_full().h(px(3.0)).flex_shrink_0().bg(col)))
+                .children(stripe_color.map(|col| {
+                    div()
+                        .w_full()
+                        .h(px(3.0))
+                        .flex_shrink_0()
+                        .rounded_t(px(inner_r))
+                        .bg(col)
+                }))
                 .child(
                     h_row()
                         .w_full()
@@ -279,6 +356,7 @@ pub fn toned_modal_dialog(
                         .gap(px(8.0))
                         .px(px(18.0))
                         .py(px(12.0))
+                        .rounded_b(px(inner_r))
                         .bg(to_hsla(footer_surface))
                         .border_t_1()
                         .border_color(to_hsla(p.line.composite_over(footer_surface)))

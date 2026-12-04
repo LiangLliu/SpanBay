@@ -18,6 +18,8 @@ window.SpanBayOverlays = (() => {
     connectTool: "claude",
     snippetLang: "curl",
     importTab: "import",
+    mockName: undefined,
+    mockPort: "3001",
   };
   const rmState = {
     runIdx: 0,
@@ -219,6 +221,29 @@ window.SpanBayOverlays = (() => {
     }
   }
 
+  function syncNewMockDialogUi() {
+    const nameInp = byId("new-mock-name");
+    const portInp = byId("new-mock-port");
+    const portBox = byId("new-mock-port-box");
+    const portErr = byId("new-mock-port-err");
+    const submitBtn = byId("new-mock-submit");
+    if (!nameInp || !portInp || !submitBtn) return;
+    const isEn = window.PD?.CS?.lang === "en" || window.PD?.generalLang === "en";
+    const nameVal = nameInp.value.trim();
+    const portRaw = portInp.value.trim();
+    const portNum = /^\d+$/.test(portRaw) ? Number(portRaw) : 0;
+    const portOk = Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
+    const nameOk = nameVal.length > 0;
+    if (portBox) portBox.classList.toggle("invalid", !portOk);
+    if (portErr) portErr.hidden = portOk;
+    submitBtn.disabled = !(nameOk && portOk);
+    if (nameOk && portOk) {
+      submitBtn.dataset.dialogDone = isEn
+        ? `Created mock server "${nameVal}" (127.0.0.1:${portNum})`
+        : `已新建 Mock 服务「${nameVal}」(127.0.0.1:${portNum})`;
+    }
+  }
+
   function bindConfirmGate(checkboxId, buttonId) {
     const ack = byId(checkboxId);
     const btn = byId(buttonId);
@@ -238,12 +263,17 @@ window.SpanBayOverlays = (() => {
 
     const existing = root.querySelector(`.dialog-box[data-dialog-id="${id}"]`);
     const titleHtml = `${spec.tone === "danger" ? `<span class="dot dot-bad"></span>` : spec.tone === "warn" ? `<span class="dot dot-warn"></span>` : ""}${spec.title}`;
+    const headInner = spec.subtitle
+      ? `<div class="dialog-head-col"><span class="dialog-title">${titleHtml}</span><span class="dialog-sub">${spec.subtitle}</span></div>`
+      : `<span class="dialog-title">${titleHtml}</span>`;
     if (existing) {
       existing.className = `dialog-box ${spec.size || ""} ${spec.tone || ""}`;
-      const tEl = existing.querySelector(".dialog-title");
+      const hEl = existing.querySelector(".dialog-head");
       const bEl = existing.querySelector(".dialog-body");
       const fEl = existing.querySelector(".dialog-foot");
-      if (tEl) tEl.innerHTML = titleHtml;
+      if (hEl) {
+        hEl.innerHTML = `${headInner}<button class="btn-icon" data-action="close-dialog" title="关闭 (Esc)">×</button>`;
+      }
       if (bEl) bEl.innerHTML = spec.body;
       if (fEl) fEl.innerHTML = spec.foot;
     } else {
@@ -251,7 +281,7 @@ window.SpanBayOverlays = (() => {
         <div class="dialog-scrim" data-scrim="dialog">
           <div class="dialog-box ${spec.size || ""} ${spec.tone || ""}" role="dialog" aria-modal="true" data-dialog-id="${id}">
             <div class="dialog-head">
-              <span class="dialog-title">${titleHtml}</span>
+              ${headInner}
               <button class="btn-icon" data-action="close-dialog" title="关闭 (Esc)">×</button>
             </div>
             <div class="dialog-body">${spec.body}</div>
@@ -268,6 +298,11 @@ window.SpanBayOverlays = (() => {
       }
     }
     if (id === "run-monitor") renderRunMonitor();
+    if (id === "new-mock") {
+      syncNewMockDialogUi();
+      const nameInp = byId("new-mock-name");
+      if (nameInp) { nameInp.focus(); nameInp.select(); }
+    }
   }
 
   function openDrawer(id) {
@@ -318,6 +353,10 @@ window.SpanBayOverlays = (() => {
         wizardState.sniffAdvOpen = false;
       }
       if (t.dataset.modal === "import-export") wizardState.importTab = "import";
+      if (t.dataset.modal === "new-mock") {
+        wizardState.mockName = undefined;
+        wizardState.mockPort = "3001";
+      }
       if (t.dataset.modal === "run-monitor") {
         if (t.dataset.rmRunIdx !== undefined) rmState.runIdx = Number(t.dataset.rmRunIdx) || 0;
         rmState.view = t.dataset.rmInitialTab || "graph";
@@ -653,6 +692,12 @@ window.SpanBayOverlays = (() => {
       syncSniffDialogUi();
     } else if (id === "sniff-api-key") {
       wizardState.sniffKey = e.target.value;
+    } else if (id === "new-mock-name") {
+      wizardState.mockName = e.target.value;
+      syncNewMockDialogUi();
+    } else if (id === "new-mock-port") {
+      wizardState.mockPort = e.target.value;
+      syncNewMockDialogUi();
     }
   });
 
@@ -661,6 +706,13 @@ window.SpanBayOverlays = (() => {
       if (dialogRoot()?.innerHTML) { closeDialog(); e.stopImmediatePropagation(); return; }
       if (drawerRoot()?.innerHTML) { closeDrawer(); e.stopImmediatePropagation(); return; }
       if (popRoot()?.innerHTML) { closeAllPopovers(); e.stopImmediatePropagation(); return; }
+    }
+    if (e.key === "Enter" && !e.isComposing && (e.target?.id === "new-mock-name" || e.target?.id === "new-mock-port")) {
+      const submitBtn = byId("new-mock-submit");
+      if (submitBtn && !submitBtn.disabled) {
+        e.preventDefault();
+        submitBtn.click();
+      }
     }
   }, true);
 

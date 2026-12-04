@@ -443,7 +443,9 @@ pub fn render_settings_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEl
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang).mock().modals_listen_port_127_0_0(),
+                    crate::ui::Tr(view.lang)
+                        .mock()
+                        .tab_ops_listen_port_127_0_0(),
                     running.then(|| {
                         SharedString::from(
                             crate::ui::Tr(view.lang)

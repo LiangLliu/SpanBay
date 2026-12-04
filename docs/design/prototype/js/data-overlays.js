@@ -207,7 +207,17 @@ window.PD.renderDialogSpec = (id, state) => {
     connectTool,
     snippetLang,
     importTab,
+    mockName,
+    mockPort = "3001",
   } = state;
+  const isEn = window.PD?.CS?.lang === "en" || window.PD?.generalLang === "en";
+  const defaultMockName = isEn ? "Local Mock 1" : "本地 Mock 服务 1";
+  const curMockName = mockName === undefined ? defaultMockName : mockName;
+  const curMockPort = String(mockPort ?? "3001").trim();
+  const mockPortNum = /^\d+$/.test(curMockPort) ? Number(curMockPort) : 0;
+  const mockPortValid = Number.isInteger(mockPortNum) && mockPortNum >= 1 && mockPortNum <= 65535;
+  const mockNameValid = curMockName.trim().length > 0;
+  const mockCanCreate = mockNameValid && mockPortValid;
   const escAttr = (s) =>
     String(s ?? "")
       .replace(/&/g, "&amp;")
@@ -314,15 +324,25 @@ window.PD.renderDialogSpec = (id, state) => {
       foot: `<button class="btn" data-action="close-dialog">关闭</button><button class="btn btn-primary" data-dialog-done="已复制代码片段到剪贴板">复制代码</button>`,
     },
     "new-mock": {
-      title: "新建本地 Mock 服务",
+      size: "sm",
+      title: isEn ? "New Mock Server" : "新建 Mock 服务",
+      subtitle: isEn
+        ? "Starts with a default GET route ready to launch or hot-edit."
+        : "创建后默认包含一条 GET 路由，可立即启动或热编辑。",
       body: `
-        <div class="field-col"><span class="field-label">服务名称</span><div class="input-box"><input value="Payments stub" /></div></div>
-        <div class="field-grid">
-          <div class="field-col"><span class="field-label">监听端口（127.0.0.1）</span><div class="input-box"><input value="4013" /></div></div>
-          <div class="field-col"><span class="field-label">路径前缀</span><div class="input-box"><input value="/v1" /></div></div>
+        <div class="field-col" style="gap:6px">
+          <span class="field-label" style="font-size:12.5px;color:var(--ink-1)">${isEn ? "Server Name" : "服务名称"}</span>
+          <div class="input-box"><input id="new-mock-name" value="${escAttr(curMockName)}" placeholder="Payment Mock API" autofocus /></div>
         </div>
-        <div class="set-row" style="border:0;padding:4px 0"><div class="set-row-info"><span class="set-row-label">默认开启 CORS</span><span class="set-row-desc">新建后不会自动启动监听，保存与启动相互独立。</span></div><button type="button" class="switch-ui on" data-action="toggle-switch"></button></div>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已创建 Mock 服务「Payments stub (:4013)」">创建服务</button>`,
+        <div class="field-col" style="gap:6px">
+          <span class="field-label" style="font-size:12.5px;color:var(--ink-1)">${isEn ? "Listen Port" : "监听端口"}</span>
+          <div id="new-mock-port-box" class="input-box${mockPortValid ? "" : " invalid"}">
+            <span class="input-prefix">127.0.0.1 :</span>
+            <input id="new-mock-port" class="mono" value="${escAttr(mockPort)}" placeholder="3001" inputmode="numeric" />
+          </div>
+          <span id="new-mock-port-err" class="field-err"${mockPortValid ? " hidden" : ""}><span class="dot dot-bad"></span><span>${isEn ? "Enter a port between 1 and 65535" : "请输入 1–65535 之间的端口"}</span></span>
+        </div>`,
+      foot: `<button class="btn" data-action="close-dialog">${isEn ? "Cancel" : "取消"}</button><button id="new-mock-submit" class="btn btn-primary"${mockCanCreate ? "" : " disabled"} data-dialog-done="${escAttr(isEn ? `Created mock server "${curMockName.trim() || defaultMockName}" (127.0.0.1:${mockPortValid ? mockPortNum : 3001})` : `已新建 Mock 服务「${curMockName.trim() || defaultMockName}」(127.0.0.1:${mockPortValid ? mockPortNum : 3001})`)}">${isEn ? "Create Server" : "创建服务"}</button>`,
     },
     "new-flow": {
       title: "新建流程",
