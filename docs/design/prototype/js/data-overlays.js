@@ -152,6 +152,17 @@ window.PD.POPOVER_TEMPLATES = {
   "usage-range": () => ["今天", "本月", "上月", "1h", "24h", "7d", "30d", "90d", "全部"].map((r, i) =>
     `<button class="pop-opt${i === 5 ? " active" : ""}" data-pick-range="${r}"><span>${r}</span>${i === 5 ? `<span class="ml-auto">✓</span>` : ""}</button>`
   ).join(""),
+  "set-language": () => {
+    const cur = window.PD?.generalLang || "system";
+    const opts = [
+      ["system", "跟随系统"],
+      ["zh-CN", "中文"],
+      ["en", "English"],
+    ];
+    return opts.map(([id, label]) =>
+      `<button type="button" class="pop-opt${cur === id ? " active" : ""}" data-pick-lang="${id}" data-lang-label="${label}"><span>${label}</span>${cur === id ? `<span class="ml-auto">✓</span>` : ""}</button>`
+    ).join("");
+  },
   "prov-pricing-basis": () => `
     <div class="pop-head"><span>选择目录基准价</span><span class="tag">即时生效</span></div>
     <button class="pop-opt" data-pick-basis="" data-basis-label="跟随官方价"><span>跟随官方价</span></button>

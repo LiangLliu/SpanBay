@@ -8489,6 +8489,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spanbay-core",
+ "sys-locale",
  "tokio",
 ]
 

@@ -250,7 +250,7 @@ const fn list(id: &'static str, max_items: u32, max_len: u32) -> Row {
 
 /// Every settings field, section by section in the order of [`Settings`].
 const TABLE: &[Row] = &[
-    choice("general.language", &["zh-CN", "en"]),
+    choice("general.language", &["system", "zh-CN", "en"]),
     flag("general.restore_session"),
     flag("general.dock_bounce"),
     choice("appearance.theme", &["system", "light", "dark"]),

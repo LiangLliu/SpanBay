@@ -13,16 +13,20 @@ window.PD = window.PD || {};
   window.PD.SETTINGS_PAGES = {
     general: {
       group: "通用", title: "通用", changed: 0,
-      html: () => [
-        sec("语言与启动", [
-          row("界面语言", "立即切换界面文案语言；AI 模型的回复语言始终跟随你的输入语言。", seg(["简体中文", "English"], 0)),
-          row("启动时恢复上次会话", "重新打开上次退出前的工作区与请求标签页。", sw(true)),
-        ].join("")),
-        sec("后台提醒", [
-          row("失焦时发送系统通知", "仅在窗口不在前台时推送，通知正文绝不包含命令、路径或秘密内容。", seg(["关闭", "仅需要你时", "需要你与结束"], 1)),
-          row("程序坞图标跳动提醒", "窗口不在前台且有待审批门控或长运行（≥ 30秒）结束时跳动一次图标；角标数字始终显示待审批数。", sw(true)),
-        ].join("")),
-      ].join(""),
+      html: () => {
+        const langLabels = { system: "跟随系统", "zh-CN": "中文", en: "English" };
+        const curLang = window.PD.generalLang || "system";
+        return [
+          sec("语言与启动", [
+            row("界面语言", "立即切换界面文案语言；AI 模型的回复语言始终跟随你的输入语言。", `<button id="set-lang-btn" type="button" class="select-pill" data-popover="set-language">${langLabels[curLang] || langLabels.system} ▾</button>`),
+            row("启动时恢复上次会话", "重新打开上次退出前的工作区与请求标签页。", sw(true)),
+          ].join("")),
+          sec("后台提醒", [
+            row("失焦时发送系统通知", "仅在窗口不在前台时推送，通知正文绝不包含命令、路径或秘密内容。", seg(["关闭", "仅需要你时", "需要你与结束"], 1)),
+            row("程序坞图标跳动提醒", "窗口不在前台且有待审批门控或长运行（≥ 30秒）结束时跳动一次图标；角标数字始终显示待审批数。", sw(true)),
+          ].join("")),
+        ].join("");
+      },
     },
     appearance: { group: "通用", title: "外观", changed: 1 },
     editor: { group: "通用", title: "代码与编辑器", changed: 0 },

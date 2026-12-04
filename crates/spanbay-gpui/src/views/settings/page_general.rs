@@ -2,32 +2,66 @@
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::settings::{
-    Language, NotifyWhenAway, SettingsSection as CoreSection,
+    LanguagePreference, NotifyWhenAway, SettingsSection as CoreSection,
 };
 
 use crate::ui::{
-    Disableable as _, UiIcon, btn_ghost, icon_xs, segmented_toggle, setting_row, settings_section,
-    toggle_switch, v_col,
+    Disableable as _, UiIcon, btn_ghost, icon_xs, segmented_toggle, select_dropdown, setting_row,
+    settings_section, toggle_switch, v_col,
 };
 
 use super::SettingsView;
 
+const LANG_EN_LABEL: &str = "English";
+
+/// Returns the Settings › General language dropdown label for `pref` in the active UI language.
+///
+/// Only [`LanguagePreference::System`] is localized (`跟随系统` / `Follow system`); the Chinese
+/// and English options always render as their endonyms (`中文` / `English`).
+#[must_use]
+pub(crate) fn language_dropdown_label(
+    pref: LanguagePreference,
+    cx: &gpui_kit::App,
+) -> &'static str {
+    let s = crate::ui::tr(cx).settings();
+    match pref {
+        LanguagePreference::System => s.language_system(),
+        // Endonym stored identically in en/zh-CN locales so check-i18n stays clean while never translating.
+        LanguagePreference::ZhCn => s.language_zh_label(),
+        LanguagePreference::En => LANG_EN_LABEL,
+    }
+}
+
 pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_kit::Div {
     let general = &view.settings.general;
-    let lang_idx = usize::from(general.language == Language::En);
     let notif_idx = match general.notify_when_away {
         NotifyWhenAway::Off => 0,
         NotifyWhenAway::Gates => 1,
         NotifyWhenAway::GatesAndFinished => 2,
     };
 
+    let s = crate::ui::tr(cx).settings();
+    let lang_label = language_dropdown_label(general.language, cx);
+    let lang_options = vec![
+        (
+            SharedString::from(language_dropdown_label(LanguagePreference::System, cx)),
+            LanguagePreference::System,
+        ),
+        (
+            SharedString::from(language_dropdown_label(LanguagePreference::ZhCn, cx)),
+            LanguagePreference::ZhCn,
+        ),
+        (
+            SharedString::from(language_dropdown_label(LanguagePreference::En, cx)),
+            LanguagePreference::En,
+        ),
+    ];
     let ent_lang = cx.entity().clone();
     let ent_notif = cx.entity().clone();
-    let lang_labels = [crate::ui::tr(cx).settings().language_zh_label(), "English"];
     let notif_labels = [
-        crate::ui::tr(cx).settings().notify_off(),
-        crate::ui::tr(cx).settings().page_general_gates_only(),
-        crate::ui::tr(cx).settings().page_general_gates_finished(),
+        s.notify_off(),
+        s.page_general_gates_only(),
+        s.page_general_gates_finished(),
     ];
 
     v_col()
@@ -60,12 +94,19 @@ pub fn render_general(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                             .settings()
                             .page_general_switch_ui_copy_immediately_ai(),
                     )),
-                    segmented_toggle(
-                        "gen-lang-seg",
-                        &lang_labels,
-                        lang_idx,
-                        move |idx, _, cx| {
-                            let val = if idx == 1 { "en" } else { "zh-CN" };
+                    select_dropdown(
+                        "gen-lang",
+                        lang_label,
+                        false,
+                        160.0,
+                        lang_options,
+                        general.language,
+                        move |pref, _, cx| {
+                            let val = match pref {
+                                LanguagePreference::System => "system",
+                                LanguagePreference::ZhCn => "zh-CN",
+                                LanguagePreference::En => "en",
+                            };
                             ent_lang.update(cx, |this, cx| {
                                 this.patch_section(
                                     CoreSection::General,

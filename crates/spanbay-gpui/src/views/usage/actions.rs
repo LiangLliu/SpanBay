@@ -78,7 +78,7 @@ impl UsageView {
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
         let settings = settings_get_impl(runtime(cx).state());
-        self.lang = settings.general.language;
+        self.lang = crate::ui::resolve_language(settings.general.language);
         self.retention_days = settings.ai.providers.usage_retention_days;
         self.breakdown_page = 0;
         let _ = llm_usage_set_tz_offset_impl(runtime(cx).state(), local_tz_offset_minutes());

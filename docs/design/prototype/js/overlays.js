@@ -303,7 +303,7 @@ window.SpanBayOverlays = (() => {
       return;
     }
 
-    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-model], [data-pick-ai-proto], [data-pick-range], [data-pick-which], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-unlisted-prov], [data-pick-flow-run], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
+    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-model], [data-pick-ai-proto], [data-pick-range], [data-pick-which], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-unlisted-prov], [data-pick-flow-run], [data-pick-lang], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
     if (!t) {
       if (!e.target.closest(".pop-box")) closeAllPopovers();
       return;
@@ -592,6 +592,15 @@ window.SpanBayOverlays = (() => {
     }
     if (t.dataset.pickFlowRun !== undefined) {
       window.PD?.flowUi?.selectRun?.(Number(t.dataset.pickFlowRun));
+      closeAllPopovers();
+      return;
+    }
+    if (t.dataset.pickLang !== undefined) {
+      const lang = t.dataset.pickLang;
+      const lbl = t.dataset.langLabel || "跟随系统";
+      window.PD.generalLang = lang;
+      const btn = byId("set-lang-btn");
+      if (btn) btn.textContent = `${lbl} ▾`;
       closeAllPopovers();
       return;
     }

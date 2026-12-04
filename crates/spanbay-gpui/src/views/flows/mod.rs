@@ -47,7 +47,7 @@ pub use state::{FlowsHandoff, FlowsView};
 impl FlowsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
-        let lang = settings.general.language;
+        let lang = crate::ui::resolve_language(settings.general.language);
         let f_tr = crate::ui::tr(cx).flows();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_filter_flows()));
@@ -233,7 +233,8 @@ impl FlowsView {
     }
 
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.lang = settings_get_impl(runtime(cx).state()).general.language;
+        self.lang =
+            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         if let Some(ws) = self.workspace_id.clone() {
             self.reload(ws, cx);
         }

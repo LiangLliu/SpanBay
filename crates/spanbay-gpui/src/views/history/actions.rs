@@ -65,7 +65,8 @@ impl HistoryView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        self.lang = settings_get_impl(runtime(cx).state()).general.language;
+        self.lang =
+            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let query = self.search_input.read(cx).value().trim().to_owned();
         self.filter.query = query;
         let filter = self.filter.clone();

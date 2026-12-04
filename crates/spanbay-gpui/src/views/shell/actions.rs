@@ -15,7 +15,8 @@ use super::AppShell;
 use super::module_host::ModuleHost;
 use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{
-    InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette, tr,
+    InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette,
+    resolve_language, tr,
 };
 use crate::views::runs::WorkflowTab;
 
@@ -118,7 +119,7 @@ impl AppShell {
             move |state| settings_update_impl(state, CoreSettingsSection::General, &patch),
             |this, res, cx| match res {
                 Ok(settings) => {
-                    apply_language(settings.general.language, cx);
+                    apply_language(resolve_language(settings.general.language), cx);
                     this.state.settings = settings;
                     cx.refresh_windows();
                     cx.notify();

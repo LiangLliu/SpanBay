@@ -752,7 +752,7 @@ fn stored_rows_load_with_unknown_keys_ignored_and_appearance_independent() {
     assert_eq!(settings.ai.agent.max_subagents, 3);
     assert_eq!(settings.ai.search.backend, SearchBackend::Auto);
     assert_eq!(settings.ai.search.searxng_base_url, "https://s.test");
-    assert_eq!(settings.general.language, Language::En);
+    assert_eq!(settings.general.language, LanguagePreference::En);
     assert_eq!(settings.appearance.theme, Theme::Dark);
     assert_eq!(
         (
@@ -1211,8 +1211,32 @@ fn persisted_rows_ignore_removed_settings_keys() {
             value_json: r#"{"agent": {"max_subagents": 5, "image_max_edge_px": 1024, "sandbox_writes_to_workspace": false, "sandbox_auto_run": true}}"#.to_owned(),
         },
     ]);
-    assert_eq!(settings.general.language, Language::En);
+    assert_eq!(settings.general.language, LanguagePreference::En);
     assert_eq!(settings.appearance.density, Density::Compact);
     assert_eq!(settings.editor.tab_size, 4);
     assert_eq!(settings.ai.agent.max_subagents, 5);
+}
+
+#[test]
+fn general_language_defaults_to_system_and_loads_legacy_values() {
+    assert_eq!(
+        Settings::default().general.language,
+        LanguagePreference::System
+    );
+    let load = |raw: &str| {
+        Settings::from_rows(&[StoredSetting {
+            section: "general".to_owned(),
+            version: SETTINGS_VERSION,
+            value_json: raw.to_owned(),
+        }])
+        .general
+        .language
+    };
+    assert_eq!(load(r#"{}"#), LanguagePreference::System);
+    assert_eq!(
+        load(r#"{"language": "system"}"#),
+        LanguagePreference::System
+    );
+    assert_eq!(load(r#"{"language": "zh-CN"}"#), LanguagePreference::ZhCn);
+    assert_eq!(load(r#"{"language": "en"}"#), LanguagePreference::En);
 }

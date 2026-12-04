@@ -148,7 +148,8 @@ impl CallDetailSheet {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let lang = settings_get_impl(runtime(cx).state()).general.language;
+        let lang =
+            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         Self {
             host,
             lang,

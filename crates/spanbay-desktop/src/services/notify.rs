@@ -228,7 +228,7 @@ impl EventSink<Sequenced<AgentAttention>> for NotifySink {
 }
 
 fn deliver(state: &AppState, window: &Arc<dyn HostWindow>, alert: &Alert) {
-    let language = settings_get_impl(state).general.language;
+    let language = crate::i18n::resolve_language(settings_get_impl(state).general.language);
     let chat = agent_session_title_impl(state, &alert.session_id)
         .filter(|title| !title.trim().is_empty())
         .unwrap_or_else(|| "SpanBay".to_owned());

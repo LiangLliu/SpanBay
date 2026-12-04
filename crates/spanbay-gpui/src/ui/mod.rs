@@ -71,7 +71,7 @@ pub use dialog::{
 pub use feedback::{
     alert_banner, dismissible_banner, empty_inline, empty_state, empty_state_with_actions,
 };
-pub use i18n::{Tr, active_language, apply_language, tr};
+pub use i18n::{Tr, active_language, apply_language, resolve_language, tr};
 pub use icons::{UiIcon, app_icon, icon, icon_px, icon_xs};
 pub use layout::{
     doc_tab, master_pane, meta_pill, number_field, number_field_disabled, pane_footer, pane_header,

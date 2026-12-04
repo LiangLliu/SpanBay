@@ -112,11 +112,26 @@ pub enum Theme {
     Dark,
 }
 
-/// UI language.
+/// Resolved UI language (concrete bilingual catalogue).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
     /// Simplified Chinese.
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    /// English (fallback when OS locale is non-Chinese or unavailable).
     #[default]
+    #[serde(rename = "en")]
+    En,
+}
+
+/// Stored UI language preference (`general.language`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LanguagePreference {
+    /// Follow the operating system language (`zh*` -> `zh-CN`, otherwise `en`).
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    /// Simplified Chinese.
     #[serde(rename = "zh-CN")]
     ZhCn,
     /// English.
@@ -188,8 +203,8 @@ impl AppearanceSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralSettings {
-    /// Interface language.
-    pub language: Language,
+    /// Interface language preference.
+    pub language: LanguagePreference,
     /// Reopen the tabs and workspace of the last session on launch.
     pub restore_session: bool,
     /// Ask the OS for attention (dock bounce) on approval-needed and on a run over 30 s that ends
@@ -227,7 +242,7 @@ impl NotifyWhenAway {
 impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
-            language: Language::default(),
+            language: LanguagePreference::default(),
             restore_session: true,
             dock_bounce: true,
             notify_when_away: NotifyWhenAway::default(),

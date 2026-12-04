@@ -22,6 +22,7 @@ spanbay-core = { path = "../spanbay-core" }
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sys-locale.workspace = true
 tokio.workspace = true
 
 [build-dependencies]

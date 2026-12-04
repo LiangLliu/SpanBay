@@ -43,7 +43,7 @@ use crate::bridge::{runtime, subscribe_stream_into};
 use crate::platform::{GpuiHostWindow, HostCommand};
 use crate::ui::{
     InputState, apply_language, apply_theme, h_row, palette as active_palette, resolve_is_dark,
-    sync_window_scale, to_hsla, v_col,
+    resolve_language, sync_window_scale, to_hsla, v_col,
 };
 use crate::views::runs::WorkflowMonitorModal;
 use crate::views::utility::{DiagnosticsHandoff, DiagnosticsSheet, ImportExportModal};
@@ -96,7 +96,7 @@ impl AppShell {
         let settings = settings_get_impl(rt.state());
         let workspaces = workspace_list_impl(rt.state()).unwrap_or_default();
         let local_ui = rt.load_ui_state();
-        apply_language(settings.general.language, cx);
+        apply_language(resolve_language(settings.general.language), cx);
         let state = ShellState::new(&local_ui, settings, workspaces);
 
         let initial_custom_proxy = {
@@ -231,10 +231,11 @@ impl AppShell {
             let next = settings_get_impl(runtime(cx).state());
             let prev_sidebar = this.state.settings.appearance.sidebar;
             let prev_shortcuts = this.state.settings.shortcuts.overrides.clone();
-            let prev_lang = this.state.settings.general.language;
+            let prev_lang = resolve_language(this.state.settings.general.language);
             this.state.settings = next;
-            if this.state.settings.general.language != prev_lang {
-                apply_language(this.state.settings.general.language, cx);
+            let next_lang = resolve_language(this.state.settings.general.language);
+            if next_lang != prev_lang {
+                apply_language(next_lang, cx);
                 cx.refresh_windows();
             }
             if this.state.settings.appearance.sidebar != prev_sidebar {
@@ -348,7 +349,7 @@ impl AppShell {
     }
 
     pub fn language(&self) -> Language {
-        self.state.settings.general.language
+        resolve_language(self.state.settings.general.language)
     }
 
     pub(super) fn persist_local(&mut self, cx: &App) {

@@ -445,7 +445,9 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn settings_all_20_pages_and_mutations_lifecycle(cx: &mut TestAppContext) {
-        use spanbay_desktop::core::model::settings::{Language, SettingsSection as CoreSection};
+        use spanbay_desktop::core::model::settings::{
+            LanguagePreference, SettingsSection as CoreSection,
+        };
 
         use crate::views::settings::SettingsView;
         use crate::views::settings::state_inputs::{
@@ -794,7 +796,7 @@ mod gpui_integration {
         });
         assert!(
             wait_for(visual, |cx| {
-                view.read(cx).settings.general.language == Language::En
+                view.read(cx).settings.general.language == LanguagePreference::En
             }),
             "language switch to English must persist"
         );
@@ -11946,5 +11948,174 @@ mod gpui_integration {
         });
 
         rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn fresh_data_dir_defaults_language_to_system_and_renders_follow_system(
+        cx: &mut TestAppContext,
+    ) {
+        use spanbay_desktop::core::app::settings_registry_get_impl;
+        use spanbay_desktop::core::model::settings::{
+            Language, LanguagePreference, SettingsSection as CoreSection,
+        };
+
+        use crate::ui::apply_language;
+        use crate::views::settings::SettingsView;
+        use crate::views::settings::page_general::language_dropdown_label;
+
+        cx.background_executor.allow_parking();
+        let data_dir =
+            std::env::temp_dir().join(format!("spanbay-lang-default-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).expect("create isolated fresh data dir");
+        let db_path = data_dir.join("spanbay.sqlite3");
+        let rt = Arc::new(DesktopRuntime::open_at(&db_path).expect("fresh on-disk runtime"));
+
+        let initial = settings_get_impl(rt.state());
+        assert_eq!(initial.general.language, LanguagePreference::System);
+        assert_eq!(
+            serde_json::to_value(initial.general.language).expect("serializes"),
+            serde_json::json!("system")
+        );
+        let reg = settings_registry_get_impl();
+        let lang_field = reg
+            .fields
+            .iter()
+            .find(|f| f.id == "general.language")
+            .expect("general.language registry field");
+        assert_eq!(lang_field.default, serde_json::json!("system"));
+        assert_eq!(
+            lang_field.options.as_deref(),
+            Some(&["system".to_owned(), "zh-CN".to_owned(), "en".to_owned()][..])
+        );
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &initial.appearance, cx);
+            apply_language(Language::ZhCn, cx);
+        });
+
+        let (view, visual) = cx.add_window_view(|window, cx| {
+            SettingsView::new(
+                SettingsSection::General,
+                spanbay_desktop::theme::ThemePreferences::default(),
+                window,
+                cx,
+            )
+        });
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            let pref = view.read(cx).settings.general.language;
+            assert_eq!(pref, LanguagePreference::System);
+            assert_eq!(language_dropdown_label(pref, cx), "跟随系统");
+            assert_eq!(
+                language_dropdown_label(LanguagePreference::ZhCn, cx),
+                "中文"
+            );
+            assert_eq!(
+                language_dropdown_label(LanguagePreference::En, cx),
+                "English"
+            );
+            window.refresh();
+            window.draw(cx).clear(cx);
+
+            apply_language(Language::En, cx);
+            assert_eq!(language_dropdown_label(pref, cx), "Follow system");
+            assert_eq!(
+                language_dropdown_label(LanguagePreference::ZhCn, cx),
+                "中文"
+            );
+            assert_eq!(
+                language_dropdown_label(LanguagePreference::En, cx),
+                "English"
+            );
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+
+        // Patching an unrelated General setting on a fresh DB persists `"language": "system"`,
+        // and resetting after choosing `"zh-CN"` returns to `"system"`.
+        visual.update(|_window, cx| {
+            view.update(cx, |v, cx| {
+                v.patch_section(
+                    CoreSection::General,
+                    serde_json::json!({ "restore_session": false }),
+                    cx,
+                );
+            });
+        });
+        let mut persisted_unrelated = false;
+        for _ in 0..200 {
+            visual.run_until_parked();
+            if !visual.read(|cx| view.read(cx).settings.general.restore_session) {
+                persisted_unrelated = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(persisted_unrelated, "restore_session patch must commit");
+        assert_eq!(
+            visual.read(|cx| view.read(cx).settings.general.language),
+            LanguagePreference::System
+        );
+
+        visual.update(|_window, cx| {
+            view.update(cx, |v, cx| {
+                v.patch_section(
+                    CoreSection::General,
+                    serde_json::json!({ "language": "zh-CN" }),
+                    cx,
+                );
+            });
+        });
+        let mut switched_zh = false;
+        for _ in 0..200 {
+            visual.run_until_parked();
+            if visual.read(|cx| view.read(cx).settings.general.language) == LanguagePreference::ZhCn
+            {
+                switched_zh = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(switched_zh, "explicit zh-CN switch must commit");
+
+        visual.update(|_window, cx| {
+            view.update(cx, |v, cx| {
+                v.reset_keys(
+                    CoreSection::General,
+                    Some(vec!["language".into(), "restore_session".into()]),
+                    cx,
+                );
+            });
+        });
+        let mut reset_to_system = false;
+        for _ in 0..200 {
+            visual.run_until_parked();
+            if visual.read(|cx| view.read(cx).settings.general.language)
+                == LanguagePreference::System
+            {
+                reset_to_system = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            reset_to_system,
+            "reset_keys must restore language to system"
+        );
+
+        rt.shutdown_blocking();
+
+        // Reopening the persisted fresh SQLite DB must load `"language": "system"`.
+        let reopened = DesktopRuntime::open_at(&db_path).expect("reopen fresh on-disk runtime");
+        assert_eq!(
+            settings_get_impl(reopened.state()).general.language,
+            LanguagePreference::System
+        );
+        reopened.shutdown_blocking();
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

@@ -28,7 +28,7 @@ impl EnvironmentsView {
         settings: &spanbay_desktop::core::model::settings::Settings,
         cx: &mut Context<Self>,
     ) {
-        self.lang = settings.general.language;
+        self.lang = crate::ui::resolve_language(settings.general.language);
         crate::ui::sync_editors_tab_size(
             &[&self.dotenv_editor, &self.import_editor],
             settings.editor.tab_size,
@@ -38,7 +38,8 @@ impl EnvironmentsView {
     }
 
     pub fn reload_all(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        self.lang = settings_get_impl(runtime(cx).state()).general.language;
+        self.lang =
+            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         self.reload_environments(ws_id.clone(), cx);
         self.reload_globals(ws_id.clone(), cx);
         self.reload_cookies(ws_id.clone(), cx);

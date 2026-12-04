@@ -21,8 +21,8 @@ use spanbay_desktop::services::{
 use crate::bridge::CoreBridge;
 use crate::platform::{GpuiHostWindow, HostCommand, apply_app_icon, create_host_dock};
 use crate::ui::{
-    SpanBayAssets, apply_language, apply_theme, resolve_is_dark, sync_window_scale,
-    title_bar_options, wrap_root,
+    SpanBayAssets, apply_language, apply_theme, resolve_is_dark, resolve_language,
+    sync_window_scale, title_bar_options, wrap_root,
 };
 use crate::views::shell::AppShell;
 
@@ -79,7 +79,7 @@ pub fn run() {
 
         let initial_settings = settings_get_impl(app_runtime.state());
         let initial_ui = app_runtime.load_ui_state();
-        apply_language(initial_settings.general.language, cx);
+        apply_language(resolve_language(initial_settings.general.language), cx);
         let initial_dark = resolve_is_dark(initial_settings.appearance.theme, false);
         let initial_theme_prefs = initial_ui.theme_prefs();
         apply_theme(

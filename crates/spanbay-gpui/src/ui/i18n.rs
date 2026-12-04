@@ -5,7 +5,7 @@
 
 use gpui_kit::{App, Global};
 use spanbay_desktop::core::model::settings::Language;
-pub use spanbay_desktop::i18n::Tr;
+pub use spanbay_desktop::i18n::{Tr, resolve_language};
 
 /// GPUI global holding the active interface [`Language`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,11 +18,11 @@ pub fn apply_language(lang: Language, cx: &mut App) {
     cx.set_global(SpanBayLanguage(lang));
 }
 
-/// Returns the active interface [`Language`], defaulting to [`Language::ZhCn`] if unset.
+/// Returns the active interface [`Language`], defaulting to [`Language::En`] if unset.
 #[must_use]
 pub fn active_language(cx: &App) -> Language {
     cx.try_global::<SpanBayLanguage>()
-        .map_or(Language::ZhCn, |g| g.0)
+        .map_or(Language::En, |g| g.0)
 }
 
 /// Returns the compile-time typed i18n facade bound to the active GPUI interface language.

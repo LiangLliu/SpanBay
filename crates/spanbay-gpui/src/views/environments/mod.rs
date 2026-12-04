@@ -47,7 +47,8 @@ use state::{EnvDetailTab, EnvModal, EnvResourceTab, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = settings_get_impl(runtime(cx).state()).general.language;
+        let lang =
+            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let e_tr = crate::ui::tr(cx).environments();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph))

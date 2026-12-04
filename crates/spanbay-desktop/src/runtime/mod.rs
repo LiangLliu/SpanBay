@@ -121,6 +121,7 @@ impl DesktopRuntime {
         data_dirs: Option<DataDirs>,
         set_aside_notice: Option<String>,
     ) -> Result<Self, StartFailure> {
+        let _ = crate::i18n::detect_system_language();
         let tokio = Builder::new_multi_thread()
             .thread_name("spanbay-core")
             .enable_all()

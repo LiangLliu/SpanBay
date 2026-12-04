@@ -420,7 +420,8 @@ impl SettingsView {
             return;
         };
         if !spec.rebindable {
-            let s = spanbay_desktop::i18n::tr(self.settings.general.language).settings();
+            let lang = crate::ui::resolve_language(self.settings.general.language);
+            let s = spanbay_desktop::i18n::tr(lang).settings();
             self.set_flash(Tone::Warning, s.shortcut_err_locked(), cx);
             return;
         }
@@ -475,7 +476,7 @@ impl SettingsView {
         raw_canonical: String,
         cx: &mut Context<Self>,
     ) {
-        let lang = self.settings.general.language;
+        let lang = crate::ui::resolve_language(self.settings.general.language);
         let os = current_shortcut_os(cx);
         let s = spanbay_desktop::i18n::tr(lang).settings();
 

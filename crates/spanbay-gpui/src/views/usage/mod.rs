@@ -51,7 +51,7 @@ impl UsageView {
         });
 
         let mut view = Self {
-            lang: settings.general.language,
+            lang: crate::ui::resolve_language(settings.general.language),
             active_tab: UsageViewTab::Overview,
             range: RangePreset::Day7,
             scope_provider_id: None,

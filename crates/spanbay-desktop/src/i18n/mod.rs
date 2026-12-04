@@ -7,7 +7,9 @@
 //! - `cargo xtask check-i18n` enforces parity, placeholders, CJK spacing, and copy rules on the
 //!   exact same files.
 
-use spanbay_core::model::settings::Language;
+use std::sync::LazyLock;
+
+use spanbay_core::model::settings::{Language, LanguagePreference};
 
 #[allow(dead_code, clippy::too_many_arguments)]
 mod generated {
@@ -18,6 +20,50 @@ pub use generated::{
     Chat, Common, Environments, Exchange, Flows, History, Mock, Providers, Requests, Settings,
     Shared, Shell, Tr, Usage, Utility,
 };
+
+/// Process-wide OS language detected once at startup so rendering never flashes or repeats OS calls.
+static SYSTEM_LANGUAGE: LazyLock<Language> =
+    LazyLock::new(|| language_from_locale(sys_locale::get_locale().as_deref()));
+
+/// Maps an OS locale tag (BCP 47 or POSIX) to a concrete app [`Language`].
+///
+/// Any Chinese primary language subtag (`zh`, `zh-*`, `zh_*`) resolves to [`Language::ZhCn`];
+/// English, any other locale, and empty/missing values fall back to [`Language::En`].
+#[must_use]
+pub fn language_from_locale(locale: Option<&str>) -> Language {
+    let Some(raw) = locale.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Language::En;
+    };
+    let primary = raw.split(['-', '_', '.', '@']).next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("zh") {
+        Language::ZhCn
+    } else {
+        Language::En
+    }
+}
+
+/// Detects the operating system's preferred language once and caches it for the process lifetime.
+#[must_use]
+pub fn detect_system_language() -> Language {
+    *SYSTEM_LANGUAGE
+}
+
+/// Resolves a stored [`LanguagePreference`] against an explicit detected OS [`Language`].
+#[must_use]
+pub const fn resolve_language_with(pref: LanguagePreference, system_lang: Language) -> Language {
+    match pref {
+        LanguagePreference::System => system_lang,
+        LanguagePreference::ZhCn => Language::ZhCn,
+        LanguagePreference::En => Language::En,
+    }
+}
+
+/// Resolves a stored [`LanguagePreference`] to a concrete [`Language`], consulting the startup OS
+/// language when set to [`LanguagePreference::System`].
+#[must_use]
+pub fn resolve_language(pref: LanguagePreference) -> Language {
+    resolve_language_with(pref, detect_system_language())
+}
 
 /// Creates a typed zero-cost i18n facade for `lang`.
 #[must_use]
@@ -56,5 +102,43 @@ mod tests {
             "Unresolved {{var}} Scan"
         );
         assert!(lookup(Language::ZhCn, "set.f.tools.get_request.d").is_some());
+    }
+
+    #[test]
+    fn locale_mapping_and_resolution_fall_back_to_english() {
+        for zh in [
+            "zh",
+            "zh-CN",
+            "zh-Hans-CN",
+            "zh-Hant-TW",
+            "zh_CN.UTF-8",
+            "ZH-hk",
+        ] {
+            assert_eq!(language_from_locale(Some(zh)), Language::ZhCn, "{zh}");
+        }
+        for en in ["en", "en-US", "en_GB.UTF-8", "EN"] {
+            assert_eq!(language_from_locale(Some(en)), Language::En, "{en}");
+        }
+        for other in ["ja-JP", "fr-FR", "de_DE", "C", "POSIX", "zhu-CN", "", "   "] {
+            assert_eq!(language_from_locale(Some(other)), Language::En, "{other}");
+        }
+        assert_eq!(language_from_locale(None), Language::En);
+
+        assert_eq!(
+            resolve_language_with(LanguagePreference::System, Language::ZhCn),
+            Language::ZhCn
+        );
+        assert_eq!(
+            resolve_language_with(LanguagePreference::System, Language::En),
+            Language::En
+        );
+        assert_eq!(
+            resolve_language_with(LanguagePreference::ZhCn, Language::En),
+            Language::ZhCn
+        );
+        assert_eq!(
+            resolve_language_with(LanguagePreference::En, Language::ZhCn),
+            Language::En
+        );
     }
 }

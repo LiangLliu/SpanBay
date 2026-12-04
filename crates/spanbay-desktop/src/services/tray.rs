@@ -52,7 +52,7 @@ pub fn labels(language: Language) -> (&'static str, &'static str) {
 /// Reads the current tray status snapshot from `AppState`.
 #[must_use]
 pub fn snapshot(state: &AppState) -> TraySnapshot {
-    let language = settings_get_impl(state).general.language;
+    let language = crate::i18n::resolve_language(settings_get_impl(state).general.language);
     let work = app_running_work_impl(state);
     let port = work
         .gateway_running

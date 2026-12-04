@@ -34,7 +34,8 @@ pub use state::{HistoryHandoff, HistoryView};
 
 impl HistoryView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = settings_get_impl(runtime(cx).state()).general.language;
+        let lang =
+            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let ph = crate::ui::tr(cx).history().search_placeholder();
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         let sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| {
@@ -86,7 +87,7 @@ impl HistoryView {
         settings: &spanbay_desktop::core::model::settings::Settings,
         cx: &mut Context<Self>,
     ) {
-        self.lang = settings.general.language;
+        self.lang = crate::ui::resolve_language(settings.general.language);
         let spaces = settings.editor.tab_size;
         self.body_viewer
             .update(cx, |v, cx| v.set_tab_size(spaces, cx));
