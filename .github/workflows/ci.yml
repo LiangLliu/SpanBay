@@ -243,9 +243,6 @@ jobs:
       - name: Run release 10 MiB response formatting budget (nightly)
         if: needs.changes.outputs.nightly == 'true' && !cancelled()
         run: cargo test -p spanbay-response --release --locked -- --ignored ten_mib --nocapture
-      - name: Run release GPUI native 10 MiB Rope & 10k table bench (nightly)
-        if: needs.changes.outputs.nightly == 'true' && !cancelled()
-        run: cargo test -p spanbay-gpui --release --features test-support --locked -- --test-threads=2 --nocapture
 
   gpui-ui-tests:
     name: Headless GPUI UI tests (${{ matrix.os }})

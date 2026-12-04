@@ -1934,7 +1934,6 @@
 
     // ── Navigation & Shell ──
     if (mod && !e.shiftKey && !e.altKey && key === "b") { e.preventDefault(); toggleRail(); return; }
-    if (mod && e.shiftKey && !e.altKey && key === "j") { e.preventDefault(); ov()?.openDrawer("diagnostics"); return; }
     if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
       e.preventDefault();
       const target = MODULE_ORDER[Number(e.key) - 1];

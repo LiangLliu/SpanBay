@@ -62,7 +62,7 @@ SQLite 只在 `spanbay-store`。连接池借出独占连接，归还时回滚遗
 ### 2.2 桌面与无头 UI 测试基建
 
 - **Layer 2 无头逻辑测试**：`cargo test -p spanbay-desktop --locked` 在无窗口、零 GPU 环境下直接测试 OKLCH 编译、双语 i18n、原子 `0600` 持久化、命令面板模糊排序、流合帧与聊天线程 Reducer。
-- **Layer 3 无头 GPUI 测试**：运行 `cargo test -p spanbay-gpui --features test-support --locked`。它在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 11 个模块、8 套主题、21 页设置、2 个实用工具浮层及万行虚拟表 / 10 MiB JSON 压测。
+- **Layer 3 无头 GPUI 测试**：运行 `cargo test -p spanbay-gpui --features test-support --locked`。它在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 11 个模块、8 套主题、21 页设置及导入/导出实用工具浮层。
 
 ### 2.3 契约与夹具
 
@@ -107,18 +107,12 @@ CI/CD 为 100% 纯 Rust 双管线（统一 CI + 独立 Release），共用 `.git
 - 不提高全局测试超时，机器忙时缩小范围或减少并发。不 `pkill`、`killall` 自己没启动的进程。测试自己限住文件描述符：Mock 的高并发连接测试串行化，网关测试限制同时存活的 harness 数。报 “Too many open files” 时不叠跑套件或构建，也不靠提高全局 `ulimit` 掩盖。
 - `deny.toml` 打开 `unmaintained = "all"`，已审查的传递依赖条目逐条写明原因。
 
-### 3.2 大正文格式化与 GPUI 原生部件压测
+### 3.2 大正文格式化压测
 
 10 MiB 响应原生格式化由 `spanbay-response` 的忽略测试单独计时，`run_nightly` 手动运行时在发布构建下断言 1.5 s 预算：
 
 ```bash
 cargo test -p spanbay-response --release --locked -- --ignored ten_mib --nocapture
-```
-
-原生 GPUI 部件压测（中文 IME 控件、流式 Markdown 增量渲染、10,000 行虚拟 `DataTable` 与 10 MiB JSON Rope 载入）内置在「诊断与运行日志」（调试与测试构建）及无头集成测试中：
-
-```bash
-cargo test -p spanbay-gpui --release --features test-support --locked -- phase0_native_widget_bench --nocapture
 ```
 
 [PRD](product/PRD.md) §8 的暖启动首绘、可交互与请求标签切换目标需在发布构建上同会话实测，报告写明构建、平台、数据量与测法。

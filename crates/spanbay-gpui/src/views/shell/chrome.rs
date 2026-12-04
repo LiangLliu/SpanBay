@@ -8,9 +8,9 @@ use spanbay_desktop::state::{NavModule, ToastKind, UtilityDialog};
 
 use crate::app::actions::{contexts, current_shortcut_os};
 use crate::ui::{
-    Disableable as _, StatusShape, Tone, UiIcon, WindowExt as _, btn_icon, btn_primary,
-    btn_secondary, dismissible_banner, h_row, icon_xs, modal_dialog, palette, status_indicator,
-    text_input, to_hsla, tr, v_col,
+    Disableable as _, StatusShape, Tone, UiIcon, btn_icon, btn_primary, btn_secondary,
+    dismissible_banner, h_row, icon_xs, modal_dialog, palette, status_indicator, text_input,
+    to_hsla, tr, v_col,
 };
 use crate::views::utility::{ImportExportOutcome, IoTab};
 
@@ -100,27 +100,7 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Opens the native 620px right-hand Diagnostics & Logs slide-over sheet.
-    pub fn open_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.palette_open = false;
-        self.state.active_utility = None;
-        self.new_workspace_input = None;
-        self.new_workspace_sub = None;
-        self.diagnostics_view
-            .update(cx, |diag, cx| diag.reload_diagnostics(cx));
-        let diag_ent = self.diagnostics_view.clone();
-        window.open_sheet(cx, move |sheet, w, cx| {
-            let sheet_w =
-                crate::ui::responsive_sheet_width(620.0, f32::from(w.viewport_size().width));
-            sheet
-                .size(px(sheet_w))
-                .title(tr(cx).shell().util_console())
-                .child(diag_ent.clone())
-        });
-        cx.notify();
-    }
-
-    /// Dispatches a `UtilityDialog` target (Import/Export modal or Diagnostics slide-over sheet).
+    /// Dispatches a `UtilityDialog` target (Import/Export modal).
     pub fn open_utility(
         &mut self,
         dialog: UtilityDialog,
@@ -129,7 +109,6 @@ impl AppShell {
     ) {
         match dialog {
             UtilityDialog::ImportExport => self.open_import_export(IoTab::Import, None, window, cx),
-            UtilityDialog::Diagnostics => self.open_diagnostics(window, cx),
         }
     }
 

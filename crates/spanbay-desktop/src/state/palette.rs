@@ -269,9 +269,6 @@ impl PaletteEngine {
         for utility in UtilityDialog::ALL {
             let zh_label = utility.label(Language::ZhCn);
             let en_label = utility.label(Language::En);
-            let shortcut = (utility == UtilityDialog::Diagnostics)
-                .then(|| crate::shortcuts::shortcut_label("app.diagnostics", overrides, os))
-                .flatten();
             items.push(PaletteItem {
                 id: format!("util:{en_label}"),
                 category: PaletteCategory::Utility,
@@ -279,7 +276,7 @@ impl PaletteEngine {
                 subtitle: Some(sh.palette_utility_sub().into()),
                 badge_label: None,
                 keywords: format!("{zh_label} {en_label}"),
-                shortcut,
+                shortcut: None,
                 action: PaletteAction::OpenUtility(utility),
             });
         }
@@ -636,12 +633,6 @@ mod tests {
             .find(|i| i.id == "cmd:shortcuts-overlay")
             .expect("shortcuts-overlay command");
         assert_eq!(cheatsheet.shortcut.as_deref(), Some("Ctrl+/"));
-        let diag = engine
-            .search("> diagnostics", &empty, 10)
-            .into_iter()
-            .find(|i| i.action == PaletteAction::OpenUtility(UtilityDialog::Diagnostics))
-            .expect("diagnostics utility");
-        assert_eq!(diag.shortcut.as_deref(), Some("Ctrl+Shift+J"));
         let req_nav = engine
             .search("requests", &empty, 10)
             .into_iter()

@@ -14,11 +14,11 @@ use crate::app::actions::{
     FindInView, FocusComposer, FocusUrl, HideWindow, Nav1, Nav2, Nav3, Nav4, Nav5, Nav6, Nav7,
     Nav8, Nav9, NavBack, NavForward, NavUsage, NewItem, NewTab, NextTab, OpenCommandPalette,
     OpenSettings, PrevTab, QuitApp, RenameItem, RunPrimary, SaveActive, SaveAs, StopActive,
-    ToggleConsole, ToggleDiagnostics, TogglePalette, ToggleReviewPanel, ToggleShortcutsOverlay,
-    ToggleSidebar, ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, contexts, current_shortcut_os,
+    ToggleConsole, TogglePalette, ToggleReviewPanel, ToggleShortcutsOverlay, ToggleSidebar,
+    ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, contexts, current_shortcut_os,
 };
 use crate::bridge::spawn_blocking_into;
-use crate::ui::{WindowExt as _, sync_window_scale};
+use crate::ui::sync_window_scale;
 const UI_FONT_MIN: u8 = 10;
 const UI_FONT_MAX: u8 = 26;
 const MONO_FONT_MIN: u8 = 10;
@@ -47,9 +47,6 @@ impl AppShell {
             }))
             .on_action(cx.listener(|this, _: &ToggleShortcutsOverlay, window, cx| {
                 this.toggle_shortcuts_overlay(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleDiagnostics, window, cx| {
-                this.toggle_diagnostics(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.toggle_settings(cx);
@@ -285,15 +282,6 @@ impl AppShell {
             self.focus_handle.focus(window, cx);
         }
         cx.notify();
-    }
-    /// Toggles the global Diagnostics & Logs slide-over sheet (`⇧⌘J` / `Ctrl+Shift+J`).
-    pub fn toggle_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_sheet(cx) {
-            window.close_sheet(cx);
-            cx.notify();
-        } else {
-            self.open_diagnostics(window, cx);
-        }
     }
 
     /// Adjusts UI and monospace font sizes by `delta` within the `AppearanceSettings` bounds.

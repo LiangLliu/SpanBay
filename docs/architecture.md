@@ -105,7 +105,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 `crates/spanbay-desktop` 承载 UI 无关宿主（运行时、合帧、OS、4 色系 OKLCH 后合并主题、i18n、状态机与 `state/process_graph` 排版引擎）。`crates/spanbay-gpui/src/ui` 是全仓唯一引入 `gpui_kit::component` 的边界，映射全部 `ThemeColor` 字段并含共用画布 `dag_canvas` 与 `process_chrome`。
 
-`crates/spanbay-gpui/src/views/shell` 注册 11 个模块（10 主模块与设置）及 2 个实用工具浮层，按需实例化并保活；层间依赖与文件行数（≤ 600 行）由 `cargo xtask check-arch` 检查。
+`crates/spanbay-gpui/src/views/shell` 注册 11 个模块（10 主模块与设置）及实用工具浮层（导入/导出），按需实例化并保活；层间依赖与文件行数（≤ 600 行）由 `cargo xtask check-arch` 检查。
 
 ### 4.2 运行与视图分离
 
@@ -474,7 +474,7 @@ GPUI 启用 `QuitMode::LastWindowClosed`，主窗口关闭即退出；最小化�
 
 诊断出口只有一个：`spanbay-base` 的诊断日志。后台持久化失败（历史、Cookie、Flow 与集合运行摘要、AI 运行历史、审计行、Mock 监听）和启动提示都写进日志；生产代码禁用 `eprintln!`（clippy `print_stderr`），没有日志文件时或在调试构建里，同一行脱敏文本也写到 stderr。
 
-进程内的 panic 由 panic hook 以 `panic` 来源、Error 级别写进同一份日志（线程名、位置、消息，同样脱敏、截断长度）。最近 20 条警告与错误另存在内存里，“复制诊断”附上它们。
+进程内的 panic 由 panic hook 以 `panic` 来源、Error 级别写进同一份日志（线程名、位置、消息，同样脱敏、截断长度）。
 
 有序停止先停智能体运行、MCP 和进程组，再停 Mock、余额调度和网关，并冲刷 Mock 历史。这些清理有时间上限，强杀或断电时可能做不完。崩溃恢复只依赖持久记录，内存里的监听器、响应缓存和原任务都不恢复。
 

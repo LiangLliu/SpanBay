@@ -1,5 +1,5 @@
-//! Shell navigation, settings taxonomy (all 21 pages), shell-level utility overlays
-//! (Import/Export modal & Diagnostics slide-over), toast notifications, and shell-level ViewModel.
+//! Shell navigation, settings taxonomy (all 21 pages), shell-level utility overlay
+//! (Import/Export modal), toast notifications, and shell-level ViewModel.
 
 use std::collections::BTreeMap;
 
@@ -191,18 +191,16 @@ pub enum EnvironmentResourceTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UtilityDialog {
     ImportExport,
-    Diagnostics,
 }
 
 impl UtilityDialog {
-    pub const ALL: [Self; 2] = [Self::ImportExport, Self::Diagnostics];
+    pub const ALL: [Self; 1] = [Self::ImportExport];
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
         let sh = tr(lang).shell();
         match self {
             Self::ImportExport => sh.util_import_export(),
-            Self::Diagnostics => sh.util_console(),
         }
     }
 }

@@ -79,8 +79,7 @@ pub use ai_run_service::{
     ai_request_run_impl,
 };
 pub use app_info_service::{
-    AppInfoDto, SecretStoreState, ShellInfo, app_diagnostics_impl, app_info_impl,
-    settings_registry_get_impl,
+    AppInfoDto, SecretStoreState, ShellInfo, app_info_impl, settings_registry_get_impl,
 };
 pub use data_service::{
     ChatRetentionPreviewDto, ClearAttachmentsOptions, DataBackupDto, DataClearReportDto,

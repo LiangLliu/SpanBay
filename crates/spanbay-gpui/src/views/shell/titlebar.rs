@@ -2,8 +2,8 @@
 //!
 //! Balanced hit targets, crisp theme-aware hover states, and strict event-propagation guards so
 //! rapid multi-clicks on controls never bubble into the titlebar's double-click window zoom handler:
-//! - **macOS** (traffic lights on left): `[traffic lights] [◫] ... [● Global Profile] [>_] [☾/☀]`
-//! - **Windows / Linux**: `[◫] ... [● Global Profile] [>_] [☾/☀] | [─ □ ×]`
+//! - **macOS** (traffic lights on left): `[traffic lights] [◫] ... [● Global Profile] [☾/☀]`
+//! - **Windows / Linux**: `[◫] ... [● Global Profile] [☾/☀] | [─ □ ×]`
 
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -69,10 +69,6 @@ pub fn render_title_bar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl In
         Some(key) => sh.titlebar_collapse_sidebar(&key),
         None => sh.palette_cmd_toggle_sidebar().to_owned(),
     };
-    let diag_tip = match shortcut_label("app.diagnostics", overrides, os) {
-        Some(key) => format!("{} ({key})", sh.util_console()),
-        None => sh.util_console().to_owned(),
-    };
     let (theme_icon, theme_tip) = if p.is_dark {
         (UiIcon::Sun, sh.titlebar_toggle_to_light())
     } else {
@@ -114,14 +110,6 @@ pub fn render_title_bar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl In
         })
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(render_global_profile_popover(shell, cx))
-        .child(
-            titlebar_icon_btn("tb-console", UiIcon::Terminal, None, cx)
-                .tooltip(diag_tip)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.open_diagnostics(window, cx);
-                })),
-        )
         .child(track_test_bounds(
             titlebar_icon_btn("tb-theme", theme_icon, None, cx)
                 .tooltip(theme_tip)

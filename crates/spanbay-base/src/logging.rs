@@ -5,15 +5,13 @@
 //! goes through [`crate::secrets::redact_secrets`] before it touches the disk; there is no way to
 //! switch that off. Line format: `ts level target msg`, with `ts` an RFC 3339 UTC timestamp and
 //! newlines in `target` and `msg` escaped, so one record is always one line. The same line goes
-//! to stderr when no log file is open and in debug builds, and the newest warnings and errors
-//! stay in memory for the diagnostics ([`recent_problems`]).
+//! to stderr when no log file is open and in debug builds.
 //!
 //! Limit: only the pattern rules apply, not the stored secret values. `log_line` may be called
 //! while the store lock is held, and reading the stored values takes that lock, so a log call
 //! never asks the secret store; a secret that matches no pattern must not be put in a message.
 
 use std::{
-    collections::VecDeque,
     fs,
     io::{self, Write},
     panic,
@@ -173,38 +171,6 @@ pub fn log_line(level: LogLevel, target: &str, msg: &str) {
         // `eprint!` panics when stderr is closed (a GUI launch); a failed write is dropped.
         let _ = io::stderr().write_all(line.as_bytes());
     }
-    if matches!(level, LogLevel::Error | LogLevel::Warn) {
-        remember(
-            &mut RECENT.lock().unwrap_or_else(PoisonError::into_inner),
-            &line,
-        );
-    }
-}
-
-/// How many warning and error records [`recent_problems`] keeps.
-pub const RECENT_PROBLEMS: usize = 20;
-
-/// The newest warning and error records (redacted lines without the newline), oldest first.
-static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
-
-fn remember(recent: &mut VecDeque<String>, line: &str) {
-    if recent.len() == RECENT_PROBLEMS {
-        recent.pop_front();
-    }
-    recent.push_back(line.trim_end().to_owned());
-}
-
-/// The last [`RECENT_PROBLEMS`] warning and error records of this process, oldest first, in
-/// the log's line format (already redacted). Kept in memory whether or not a log file is open,
-/// so the diagnostics can name recent failures.
-#[must_use]
-pub fn recent_problems() -> Vec<String> {
-    RECENT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .cloned()
-        .collect()
 }
 
 fn append(logger: &mut Option<RotatingLog>, level: LogLevel, target: &str, msg: &str) {
@@ -365,26 +331,6 @@ mod tests {
         assert!(text.contains("\\n"), "{text}");
         let long = format_line(0, LogLevel::Info, "t", &"é".repeat(MAX_MESSAGE_CHARS * 2));
         assert!(long.contains("…[truncated]") && long.chars().count() < MAX_MESSAGE_CHARS + 80);
-    }
-
-    #[test]
-    fn warnings_and_errors_are_remembered_newest_last_and_bounded() {
-        log_line(
-            LogLevel::Warn,
-            "test.recent",
-            "warned-7f3a x-api-key: key-1234567",
-        );
-        log_line(LogLevel::Info, "test.recent", "informed-7f3a");
-        let recent = recent_problems();
-        let warned = recent.iter().find(|line| line.contains("warned-7f3a"));
-        assert!(warned.is_some_and(|line| !line.contains("key-1234567") && !line.ends_with('\n')));
-        assert!(!recent.iter().any(|line| line.contains("informed-7f3a")));
-        let mut ring = VecDeque::new();
-        for n in 0..RECENT_PROBLEMS + 3 {
-            remember(&mut ring, &format!("line {n}\n"));
-        }
-        assert_eq!(ring.len(), RECENT_PROBLEMS);
-        assert_eq!(ring.front().map(String::as_str), Some("line 3"));
     }
 
     #[test]

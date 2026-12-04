@@ -220,7 +220,7 @@ fn render_environment_rows(
         cx,
     ));
 
-    // 5. Runtime status summary (gateway, providers, recent warnings)
+    // 5. Runtime status summary (gateway, providers)
     let runtime_val = render_runtime_summary(snap, cx);
     rows.child(info_row(
         crate::ui::tr(cx).settings().environment_runtime_status(),
@@ -264,7 +264,7 @@ fn render_runtime_summary(snap: &AboutSnapshot, cx: &gpui_kit::App) -> gpui_kit:
             .environment_providers_enabled(snap.enabled_providers, snap.total_providers)
     };
 
-    let mut row = h_row()
+    h_row()
         .gap(px(8.0))
         .flex_wrap()
         .justify_end()
@@ -285,27 +285,7 @@ fn render_runtime_summary(snap: &AboutSnapshot, cx: &gpui_kit::App) -> gpui_kit:
                 .text_xs()
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(prov_text)),
-        );
-
-    if snap.recent_problem_count > 0 {
-        let warn_txt = crate::ui::tr(cx)
-            .settings()
-            .environment_recent_warning_s(snap.recent_problem_count);
-        row = row
-            .child(div().text_xs().text_color(to_hsla(p.faint)).child("·"))
-            .child(
-                h_row()
-                    .gap(px(4.0))
-                    .child(status_indicator(StatusShape::Warn, cx))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(to_hsla(p.warn))
-                            .child(SharedString::from(warn_txt)),
-                    ),
-            );
-    }
-    row
+        )
 }
 
 fn info_row(

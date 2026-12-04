@@ -1,4 +1,4 @@
-//! System use-cases through the shipped functions: app info, diagnostics, counts, the
+//! System use-cases through the shipped functions: app info, counts, the
 //! aggregated AI read and revealing saved exports.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -14,9 +14,9 @@ use spanbay_core::agent::model::AgentMcpServer;
 use spanbay_core::agent::tools::ToolClass;
 use spanbay_core::app::{
     AppState, ProviderFromPresetInput, SaveCollectionInput, SettingsSecret, ShellInfo,
-    agent_mcp_server_save_impl, ai_config_get_impl, app_diagnostics_impl, app_info_impl,
-    collection_save_impl, llm_gateway_client_create_impl, llm_provider_create_from_preset_impl,
-    reveal_path_validate, settings_secret_set_impl, settings_update_impl, workspace_create_impl,
+    agent_mcp_server_save_impl, ai_config_get_impl, app_info_impl, collection_save_impl,
+    llm_gateway_client_create_impl, llm_provider_create_from_preset_impl, reveal_path_validate,
+    settings_secret_set_impl, settings_update_impl, workspace_create_impl,
 };
 use spanbay_core::error::AppError;
 use spanbay_core::llm::store::ClientInput;
@@ -166,35 +166,6 @@ fn app_info_reports_versions_places_and_a_working_secret_store() {
         on_disk.data_dir,
         spanbay_core::platform::normalize_display_path(db.parent().unwrap())
     );
-}
-
-#[test]
-fn diagnostics_say_what_is_set_and_never_what_it_is() {
-    let state = AppState::open_in_memory().unwrap();
-    let private = private_profile(&state);
-    let text = app_diagnostics_impl(&state, &shell()).unwrap();
-    assert!(text.starts_with("SpanBay 1.2.3 (core "), "{text}");
-    for line in [
-        "Webview: WebKit 9",
-        "Secret store: sqlite (ok)",
-        "Enabled providers: 1",
-        "Gateway: stopped",
-        "\"timeout_ms\": 30000",
-        "\"proxy_url\": \"<set>\"",
-        "\"no_proxy\": \"<1 entries>\"",
-        "\"default_workspace\": \"<set>\"",
-        "\"theme\": \"system\"",
-    ] {
-        assert!(text.contains(line), "missing {line:?} in\n{text}");
-    }
-    let lower = text.to_lowercase();
-    for needle in &private {
-        assert!(
-            !lower.contains(&needle.to_lowercase()),
-            "{needle:?} leaked:\n{text}"
-        );
-    }
-    assert!(!text.contains("://") && !text.contains('@'), "{text}");
 }
 
 #[test]

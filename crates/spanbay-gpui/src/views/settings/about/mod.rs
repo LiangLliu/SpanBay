@@ -3,7 +3,7 @@
 //! Displays two focused areas with live core data loaded off the UI thread:
 //! 1. Build identity (version, build date, dev badge, licence, and optional repository links);
 //! 2. Runtime environment (core & schema versions, OS/arch/renderer, secret store probe,
-//!    and read-only gateway/provider/log summary).
+//!    and read-only gateway/provider summary).
 
 mod environment;
 
@@ -17,7 +17,6 @@ use spanbay_desktop::core::app::{
     AppInfoDto, ShellInfo, app_info_impl, llm_provider_list_impl, system_open_external_impl,
 };
 use spanbay_desktop::core::llm::gateway::GatewayState;
-use spanbay_desktop::core::logging::recent_problems;
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::services::clipboard;
 
@@ -52,7 +51,6 @@ pub(super) struct AboutSnapshot {
     pub gateway_lan: bool,
     pub enabled_providers: usize,
     pub total_providers: usize,
-    pub recent_problem_count: usize,
 }
 
 pub struct AboutSettingsView {
@@ -94,7 +92,6 @@ impl AboutSettingsView {
                 let providers = llm_provider_list_impl(state).unwrap_or_default();
                 let total_providers = providers.len();
                 let enabled_providers = providers.iter().filter(|p| p.enabled).count();
-                let recent_problem_count = recent_problems().len();
                 Ok::<AboutSnapshot, spanbay_desktop::core::error::AppError>(AboutSnapshot {
                     info,
                     gateway_running,
@@ -102,7 +99,6 @@ impl AboutSettingsView {
                     gateway_lan: gateway.lan,
                     enabled_providers,
                     total_providers,
-                    recent_problem_count,
                 })
             },
             |this, res, cx| {

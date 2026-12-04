@@ -13,7 +13,6 @@ use gpui_kit::component::{
         EditorState, Escape as InputEscape, Input, InputState, TabSize, Textarea, TextareaState,
     },
     switch::Switch,
-    table::{Column, DataTable, TableDelegate, TableState},
     text::TextView,
 };
 use gpui_kit::{
@@ -446,18 +445,6 @@ pub fn sync_editors_tab_size(editors: &[&Entity<EditorState>], spaces: u8, cx: &
         ed.update(cx, |e, cx| e.set_tab_size(tab, cx));
     }
 }
-/// Virtualized high-performance data table (10,000+ rows at 120fps).
-#[must_use]
-pub fn virtual_table<D: TableDelegate>(state: &Entity<TableState<D>>) -> DataTable<D> {
-    DataTable::new(state)
-}
-
-/// Builds a virtual table column specification.
-#[must_use]
-pub fn table_column(key: impl Into<SharedString>, name: impl Into<SharedString>) -> Column {
-    Column::new(key, name)
-}
-
 /// Validates a Markdown link URL against the core trust boundary (`http`, `https` with host, or
 /// `mailto` without `attach*` parameters); returns the normalized URL or `None`.
 #[must_use]

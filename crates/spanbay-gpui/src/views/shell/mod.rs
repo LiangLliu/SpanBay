@@ -45,7 +45,7 @@ use crate::ui::{
     resolve_language, sync_window_scale, to_hsla, v_col,
 };
 use crate::views::runs::WorkflowMonitorModal;
-use crate::views::utility::{DiagnosticsHandoff, DiagnosticsSheet, ImportExportModal};
+use crate::views::utility::ImportExportModal;
 
 use chrome::{
     render_palette_overlay, render_shortcuts_overlay, render_startup_banner, render_toast_stack,
@@ -66,7 +66,6 @@ pub struct AppShell {
     pub(crate) palette_view: Entity<CommandPaletteView>,
     pub(crate) shortcuts_overlay: Entity<ShortcutsOverlayView>,
     pub(crate) import_export_view: Entity<ImportExportModal>,
-    pub(crate) diagnostics_view: Entity<DiagnosticsSheet>,
     pub(crate) workflow_modal: Entity<WorkflowMonitorModal>,
     pub(crate) new_workspace_input: Option<Entity<InputState>>,
     pub(crate) new_workspace_sub: Option<Subscription>,
@@ -114,7 +113,6 @@ impl AppShell {
         let palette_view = cx.new(|cx| CommandPaletteView::new(window, cx));
         let shortcuts_overlay = cx.new(|cx| ShortcutsOverlayView::new(window, cx));
         let import_export_view = cx.new(|cx| ImportExportModal::new(window, cx));
-        let diagnostics_view = cx.new(|cx| DiagnosticsSheet::new(window, cx));
         let workflow_modal = cx.new(|cx| WorkflowMonitorModal::new(window, cx));
         let mut tasks = Vec::new();
 
@@ -299,11 +297,6 @@ impl AppShell {
                 cx.notify();
             }
         });
-        let diag_sub = cx.observe(&diagnostics_view, |_, view, cx| {
-            if view.read(cx).has_pending_handoff() {
-                cx.notify();
-            }
-        });
         let wf_sub = cx.observe(&workflow_modal, |_, view, cx| {
             if view.read(cx).has_pending_signal() {
                 cx.notify();
@@ -324,7 +317,6 @@ impl AppShell {
             palette_view,
             shortcuts_overlay,
             import_export_view,
-            diagnostics_view,
             workflow_modal,
             new_workspace_input: None,
             new_workspace_sub: None,
@@ -338,9 +330,7 @@ impl AppShell {
             window_handle: window.window_handle(),
             allow_close: Arc::new(AtomicBool::new(false)),
             quit_confirm: None,
-            _subscriptions: vec![
-                act_sub, app_sub, pal_sub, sc_ov_sub, io_sub, diag_sub, wf_sub,
-            ],
+            _subscriptions: vec![act_sub, app_sub, pal_sub, sc_ov_sub, io_sub, wf_sub],
             _tasks: tasks,
         };
         shell.refresh_running_work(cx);
@@ -464,11 +454,6 @@ impl Render for AppShell {
         }
         if let Some(outcome) = self.import_export_view.read(cx).take_pending_outcome() {
             self.handle_import_export_outcome(outcome, window, cx);
-        }
-        if let Some(DiagnosticsHandoff::Navigate(module)) =
-            self.diagnostics_view.read(cx).take_pending_handoff()
-        {
-            self.navigate(module, cx);
         }
         self.poll_all_handoffs(window, cx);
 

@@ -41,7 +41,6 @@ pub use gpui_kit::component::{
     scroll::ScrollableElement,
     slider::{Slider, SliderEvent, SliderState},
     tab::{Tab, TabBar},
-    table::{Column, TableDelegate, TableState},
 };
 
 pub use assets::{APP_ICON_PNG_BYTES, SpanBayAssets};
@@ -95,8 +94,7 @@ pub use primitives::{
     mcp_btn_danger, mcp_btn_ghost, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
     mcp_btn_primary_sm, mcp_btn_surface_sm, mcp_btn_warning_sm, mcp_disclosure_btn, method_badge,
     multiline_input, secret_input, section_heading, streaming_markdown_view, sync_editors_tab_size,
-    table_column, text_input, text_input_mono, title_bar_options, toggle_switch, toggle_switch_md,
-    v_col, virtual_table,
+    text_input, text_input_mono, title_bar_options, toggle_switch, toggle_switch_md, v_col,
 };
 pub use process_chrome::{
     lane_draw_spec, process_edge_label_pill, process_lane_header, process_segmented_waterfall_bar,

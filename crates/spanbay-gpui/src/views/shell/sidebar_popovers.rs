@@ -475,21 +475,6 @@ pub fn render_running_work_popover(
                         .child(sh.running_empty()),
                 );
             }
-
-            let s_con = shell_ent.clone();
-            let ph_con = pop_cx.entity().clone();
-            body.child(menu_divider(pop_cx)).child(menu_item(
-                "rw-open-console",
-                UiIcon::Terminal,
-                sh.running_open_console(),
-                false,
-                pop_cx,
-                move |_, window, cx| {
-                    s_con.update(cx, |s, cx| {
-                        s.open_diagnostics(window, cx);
-                    });
-                    ph_con.update(cx, |st, cx| st.dismiss(window, cx));
-                },
-            ))
+            body
         })
 }

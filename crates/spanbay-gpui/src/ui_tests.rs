@@ -2,10 +2,8 @@
 //!
 //! Verifies real GPUI window rendering, `CoreBridge` wiring to an in-memory `DesktopRuntime`,
 //! navigation across all 10 modules (including dedicated Local Gateway), 16 OKLCH eye-care
-//! palette hot-switches, all 20 Settings pages, unified Import/Export modal & Diagnostics
-//! slide-over sheet, `⌘K` Command Palette deep-links, and the 4 Phase 0 native widget workloads
-//! (IME editors, selectable streaming Markdown, 10,000-row virtual table, and 10 MiB JSON Rope
-//! load benchmark).
+//! palette hot-switches, all 21 Settings pages, unified Import/Export modal,
+//! and `⌘K` Command Palette deep-links.
 
 #[cfg(all(test, feature = "test-support"))]
 mod gpui_integration {
@@ -21,8 +19,6 @@ mod gpui_integration {
     use crate::platform::GpuiHostWindow;
     use crate::ui::{Root, apply_palette, palette};
     use crate::views::shell::AppShell;
-    use crate::views::utility::bench::BenchTab;
-    use crate::views::utility::diagnostics::ConsoleMode;
 
     fn test_bounds(
         visual: &mut gpui_kit::VisualTestContext,
@@ -91,14 +87,14 @@ mod gpui_integration {
             });
         }
 
-        // 4. Exercise both focused shell overlays (Import/Export modal & Diagnostics slide-over sheet).
-        for dialog in UtilityDialog::ALL {
-            visual.update(|window, cx| {
-                shell.update(cx, |s, cx| s.open_utility(dialog, window, cx));
-                window.refresh();
+        // 4. Exercise the focused shell overlay (Import/Export modal).
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.open_utility(UtilityDialog::ImportExport, window, cx);
             });
-            visual.run_until_parked();
-        }
+            window.refresh();
+        });
+        visual.run_until_parked();
 
         // 5. Open & close Command Palette (⌘K).
         visual.update(|window, cx| {
@@ -183,87 +179,6 @@ mod gpui_integration {
             "palette action should apply"
         );
         assert_eq!(settings_get_impl(rt.state()).appearance.theme, Theme::Light);
-        rt.shutdown_blocking();
-    }
-
-    #[gpui_kit::test]
-    fn phase0_native_widget_bench_10k_table_stream_md_and_10mib_json(cx: &mut TestAppContext) {
-        cx.background_executor.allow_parking();
-        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
-        let settings = settings_get_impl(rt.state());
-        let (host, rx) = GpuiHostWindow::pair();
-
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Sage, false, &settings.appearance, cx);
-        });
-
-        let mut shell_slot = None;
-        let (_root, visual) = cx.add_window_view(|window, cx| {
-            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
-            shell_slot = Some(s.clone());
-            Root::new(s, window, cx)
-        });
-        let shell = shell_slot.expect("mounted AppShell");
-
-        // Open Diagnostics slide-over sheet in GPU Bench mode and exercise all 4 native widget stress tabs.
-        visual.update(|window, cx| {
-            shell.update(cx, |s, cx| {
-                s.open_utility(UtilityDialog::Diagnostics, window, cx)
-            });
-            let diag = shell.read(cx).diagnostics_view.clone();
-
-            // 1. IME CJK input into single-line InputState & multiline TextareaState.
-            diag.update(cx, |panel, cx| {
-                panel.console_mode = ConsoleMode::GpuBench;
-                panel.bench.tab = BenchTab::Ime;
-                panel.bench.ime_input.update(cx, |i, cx| {
-                    i.set_value("你好 SpanBay 纯 Rust GPUI", window, cx)
-                });
-                panel.bench.ime_textarea.update(cx, |t, cx| {
-                    t.set_value("第一行中文输入\nSecond line English", window, cx)
-                });
-                assert_eq!(
-                    panel.bench.ime_input.read(cx).value().as_str(),
-                    "你好 SpanBay 纯 Rust GPUI"
-                );
-            });
-            window.refresh();
-
-            // 2. Streaming Markdown burst (+600 tokens).
-            diag.update(cx, |panel, cx| {
-                panel.bench.tab = BenchTab::StreamingMarkdown;
-                for _ in 0..3 {
-                    panel.bench.append_stream_burst();
-                }
-                assert_eq!(panel.bench.stream_tokens, 600);
-                cx.notify();
-            });
-            window.refresh();
-
-            // 3. 10,000-row virtualized DataTable render.
-            diag.update(cx, |panel, cx| {
-                panel.bench.tab = BenchTab::VirtualTable10k;
-                cx.notify();
-            });
-            window.refresh();
-
-            // 4. 10 MiB JSON Rope Editor load timing.
-            let load_ms = diag.update(cx, |panel, cx| {
-                panel.bench.tab = BenchTab::LargeJson10Mb;
-                let ms = panel.bench.load_10mib_json(window, cx);
-                cx.notify();
-                ms
-            });
-            window.refresh();
-            println!("[phase0-bench] 10 MiB JSON Rope load: {load_ms:.1} ms");
-            assert!(
-                load_ms >= 0.0,
-                "10 MiB JSON load produced valid elapsed time"
-            );
-        });
-
         rt.shutdown_blocking();
     }
 
@@ -2473,7 +2388,6 @@ mod gpui_integration {
         };
         use spanbay_desktop::state::{EnvironmentResourceTarget, PaletteAction, ToastKind};
 
-        use crate::views::utility::diagnostics::ConsoleMode;
         use crate::views::utility::import_export::IoTab;
 
         cx.background_executor.allow_parking();
@@ -2607,7 +2521,7 @@ mod gpui_integration {
                 window.refresh();
             }
 
-            // 3. Exercise unified Import/Export modal (3 tabs + cURL draft handoff) & Diagnostics slide-over sheet.
+            // 3. Exercise unified Import/Export modal (3 tabs + cURL draft handoff).
             shell.update(cx, |s, cx| {
                 s.navigate(NavModule::Gateway, cx);
                 s.open_utility(UtilityDialog::ImportExport, window, cx);
@@ -2638,18 +2552,6 @@ mod gpui_integration {
         visual.update(|window, cx| {
             assert_eq!(shell.read(cx).state.active_module, NavModule::Requests);
             assert!(shell.read(cx).state.active_utility.is_none());
-
-            shell.update(cx, |s, cx| {
-                s.open_utility(UtilityDialog::Diagnostics, window, cx);
-            });
-            let diag = shell.read(cx).diagnostics_view.clone();
-            for mode in [ConsoleMode::Diagnostics, ConsoleMode::GpuBench] {
-                diag.update(cx, |u, cx| {
-                    u.console_mode = mode;
-                    cx.notify();
-                });
-                window.refresh();
-            }
 
             // 4. Push auto-dismissing toast & verify sidebar collapse/expand rendering.
             let toasts_before = shell.read(cx).state.toasts.len();
@@ -6514,13 +6416,13 @@ mod gpui_integration {
         let chat = visual.update(|window, cx| {
             shell.update(cx, |s, cx| {
                 s.navigate(NavModule::Chat, cx);
-                s.open_utility(UtilityDialog::Diagnostics, window, cx);
             });
+            window.open_sheet(cx, |sheet, _, _| sheet.title("Test Sheet"));
             window.refresh();
             window.draw(cx).clear(cx);
             assert!(
                 window.has_active_sheet(cx),
-                "Diagnostics sheet overlay must be open"
+                "outer sheet overlay must be open"
             );
             let chat = shell
                 .read(cx)
@@ -6536,7 +6438,7 @@ mod gpui_integration {
             chat
         });
 
-        // Type `/` -> trigger popup opens while Diagnostics sheet is also open.
+        // Type `/` -> trigger popup opens while outer sheet is also open.
         visual.simulate_keystrokes("/");
         visual.update(|window, cx| {
             window.refresh();
@@ -6554,7 +6456,7 @@ mod gpui_integration {
             );
             assert!(
                 window.has_active_sheet(cx),
-                "first Esc must NOT close outer Diagnostics sheet"
+                "first Esc must NOT close outer sheet"
             );
         });
 
@@ -6564,7 +6466,7 @@ mod gpui_integration {
             window.refresh();
             assert!(
                 !window.has_active_sheet(cx),
-                "second Esc must close outer Diagnostics sheet"
+                "second Esc must close outer sheet"
             );
         });
 
@@ -7363,8 +7265,8 @@ mod gpui_integration {
         let chat = visual.update(|window, cx| {
             shell.update(cx, |s, cx| {
                 s.navigate(NavModule::Chat, cx);
-                s.open_utility(UtilityDialog::Diagnostics, window, cx);
             });
+            window.open_sheet(cx, |sheet, _, _| sheet.title("Test Sheet"));
             window.refresh();
             window.draw(cx).clear(cx);
             shell
