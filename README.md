@@ -10,7 +10,7 @@ SpanBay 是本地优先的桌面 API 工作台，也是 LLM 网关和编码智�
 
 - 当前版本 0.1.0，从源码构建并可通过 `cargo xtask bundle` 打包。
 - 面向 macOS 13.0 以上与 Linux（X11/Wayland + Vulkan）。Windows 不在 CI 构建或测试范围内。
-- 仅需 Rust 1.99.1（由 `rust-toolchain.toml` 固定，含 clippy 与 rustfmt）。Linux 另需 X11/Wayland/Vulkan/Fontconfig 开发包，见[开发指南](docs/development.md) §1。
+- 仅需 Rust 1.100.1（由 `rust-toolchain.toml` 固定，含 clippy 与 rustfmt）。Linux 另需 X11/Wayland/Vulkan/Fontconfig 开发包，见[开发指南](docs/development.md) §1。
 
 ## 快速开始
 

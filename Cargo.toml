@@ -59,7 +59,8 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 globset = "0.4"
-gpui-kit = { version = "0.11.0", default-features = false, features = [
+gpui-kit = { version = "0.12.0", default-features = false, features = [
+    "gpui-pre",
     "component",
     "assets",
     "x11",
@@ -90,7 +91,7 @@ ignore = "0.4"
 # Client config writers edit JSONC (comments, trailing commas) in place, keeping key order and comments.
 jsonc-parser = { version = "0.34", default-features = false, features = ["cst", "serde"] }
 # Offline only: the `resolve-http` and `resolve-file` defaults would let a `$ref` reach the network or disk.
-jsonschema = { version = "=0.61", default-features = false }
+jsonschema = { version = "=0.64", default-features = false }
 md-5 = "0.11.0"
 memchr = "2.8"
 nix = { version = "0.32.0", default-features = false, features = ["signal"] }
@@ -121,7 +122,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "macros", "
 tokio-util = { version = "0.7.20", default-features = false }
 toml_edit = "0.25"
 tower = { version = "0.5", default-features = false }
-tray-icon = { version = "0.27.0", default-features = false }
+tray-icon = { version = "0.28.0", default-features = false }
 url = "2.5.8"
 uuid = { version = "1.29", default-features = false }
 

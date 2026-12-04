@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 regex.workspace = true
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha1.workspace = true
 toml_edit.workspace = true

@@ -69,13 +69,9 @@ pub fn render_unlisted_tab(
                 UnlistedPriceFilter::Priced if item.effective.is_none() => return false,
                 _ => {}
             }
-            if !q.is_empty()
-                && !item.model_id.to_lowercase().contains(&q)
-                && !item.provider_name.to_lowercase().contains(&q)
-            {
-                return false;
-            }
-            true
+            q.is_empty()
+                || item.model_id.to_lowercase().contains(&q)
+                || item.provider_name.to_lowercase().contains(&q)
         })
         .collect();
 

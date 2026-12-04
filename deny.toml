@@ -11,7 +11,6 @@ ignore = [
     { id = "RUSTSEC-2024-0436", reason = "paste is a build-time proc-macro transitive dependency of gpui-pre/gpui-component; no runtime code." },
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile is a transitive dependency of gpui-pre-http-client; SpanBay's own HTTP stack uses reqwest." },
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser is a transitive font shaping dependency of cosmic-text/gpui-pre; no security vulnerability." },
-    { id = "RUSTSEC-2026-0206", reason = "rustybuzz is a transitive font shaping dependency of cosmic-text/gpui-pre; no security vulnerability." },
     { id = "RUSTSEC-2026-0370", reason = "zvariant is a Linux D-Bus transitive dependency of ashpd/accesskit_unix/gpui-pre-linux; no security vulnerability." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is a Linux D-Bus transitive dependency of zbus/ashpd/gpui-pre-linux; no security vulnerability." },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is a Linux build-time proc-macro transitive dependency of zvariant; no runtime code." },
