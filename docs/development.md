@@ -10,7 +10,7 @@ Linux 需安装 X11/Wayland/Vulkan/XKB/Fontconfig 开发包（详见 `.github/ac
 
 启动之前先定数据目录：
 
-- 调试构建（`cargo run -p spanbay-gpui`）写 `com.spanbay.desktop.dev`，发布构建写 `com.spanbay.desktop`，两者父目录相同。启动时诊断日志记录 `INFO startup data directory: <路径>`。
+- 调试构建（`cargo run -p spanbay-gpui`）写 `com.spanbay.desktop.dev`，发布构建写 `com.spanbay.desktop`，两者父目录相同。调试构建启动时向 stderr 输出 `INFO startup data directory: <路径>`。
 - `SPANBAY_DATA_DIR=<绝对路径>` 在两种构建里都覆盖默认目录，相对路径和空值被忽略。目录不存在时按 `0700` 新建。
 - 手工跑发布构建时，`HOME` 与 `CFFIXED_USER_HOME` 指向同一个 `mktemp -d`，写法见 §4。绝不碰真实的 `~/Library/Application Support/com.spanbay.desktop`。
 
@@ -50,7 +50,7 @@ Rust 工作区采用四层完全解耦结构（`crates/` + `xtask/` + `tokens/` 
 | `spanbay-app-sync` | 文件夹同步与秘密清理用例 |
 | `spanbay-core` | 桌面运行时装配（第二段启动与退出编排）、核心门面，跨 crate 集成测试也在这里 |
 | `spanbay-desktop` | Layer 2 桌面宿主：运行时、合帧、OS 服务、主题、i18n、持久化与状态机 |
-| `spanbay-gpui` | Layer 3 薄 GPUI 渲染壳：仅 `ui` 适配组件库，`views` 渲染 9 模块 |
+| `spanbay-gpui` | Layer 3 薄 GPUI 渲染壳：仅 `ui` 适配组件库，`views` 渲染 11 个模块 |
 | `xtask` | 纯 Rust 门禁与打包：`check-arch`、`check-i18n`、`check-tokens`、`docs`、`bundle` |
 
 四层依赖边界和视图代码约束由 `cargo xtask check-arch` 在真实源码树上强制执行。
@@ -62,7 +62,7 @@ SQLite 只在 `spanbay-store`。连接池借出独占连接，归还时回滚遗
 ### 2.2 桌面与无头 UI 测试基建
 
 - **Layer 2 无头逻辑测试**：`cargo test -p spanbay-desktop --locked` 在无窗口、零 GPU 环境下直接测试 OKLCH 编译、双语 i18n、原子 `0600` 持久化、命令面板模糊排序、流合帧与聊天线程 Reducer。
-- **Layer 3 无头 GPUI 测试**：运行 `cargo test -p spanbay-gpui --features test-support --locked`。它在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 9 模块、8 套主题、20 页设置、6 个工具及万行虚拟表 / 10 MiB JSON 压测。
+- **Layer 3 无头 GPUI 测试**：运行 `cargo test -p spanbay-gpui --features test-support --locked`。它在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 11 个模块、8 套主题、21 页设置、2 个实用工具浮层及万行虚拟表 / 10 MiB JSON 压测。
 
 ### 2.3 契约与夹具
 
@@ -82,11 +82,12 @@ SQLite 只在 `spanbay-store`。连接池借出独占连接，归还时回滚遗
 | 预设的余额适配器表 | `cargo test -p spanbay-llm-domain -p spanbay-llm-ops --locked` |
 | 响应正文视图与 JSONPath | `cargo test -p spanbay-response -p spanbay-executor --locked` |
 | 桌面宿主与 Reducer | `cargo test -p spanbay-desktop --locked`、`cargo xtask check-arch` |
-| GPUI 视图与主题组件 | `cargo test -p spanbay-gpui --features test-support`、`check-arch` |
+| GPUI 视图与主题组件 | `cargo test -p spanbay-gpui --features test-support --locked`、`check-arch` |
+| 离线交互原型 JS | `node --check docs/design/prototype/js/*.js`、`cargo xtask docs` |
 | i18n 文案或键（`locales/`） | `cargo xtask check-i18n`、`cargo test -p spanbay-desktop --locked` |
 | 颜色 token（`tokens/`） | `cargo xtask gen-tokens-css`、`check-tokens`、`cargo test -p spanbay-desktop` |
 | 启动、数据库、Mock、追踪、秘密、网关 | 发布构建后跑 §4 的冒烟，再走人工清单 |
-| 文档与 xtask | `cargo xtask docs`、`cargo test -p xtask`（改限额另测 `spanbay-agent`） |
+| 文档与 xtask | `cargo xtask docs`、`cargo test -p xtask --locked`（改限额另测 `spanbay-agent`） |
 
 workspace 三件套是 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 与 `cargo test --workspace --locked`。
 
@@ -114,7 +115,7 @@ CI/CD 为 100% 纯 Rust 双管线（统一 CI + 独立 Release），共用 `.git
 cargo test -p spanbay-response --release --locked -- --ignored ten_mib --nocapture
 ```
 
-原生 GPUI 部件压测（中文 IME 控件、流式 Markdown 增量渲染、10,000 行虚拟 `DataTable` 与 10 MiB JSON Rope 载入）内置在「控制台」实用工具与无头集成测试中：
+原生 GPUI 部件压测（中文 IME 控件、流式 Markdown 增量渲染、10,000 行虚拟 `DataTable` 与 10 MiB JSON Rope 载入）内置在「诊断与运行日志」（调试与测试构建）及无头集成测试中：
 
 ```bash
 cargo test -p spanbay-gpui --release --features test-support --locked -- phase0_native_widget_bench --nocapture

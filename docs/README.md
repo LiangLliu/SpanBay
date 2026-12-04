@@ -17,11 +17,11 @@
 | 系统由什么组成、信任边界、失败时保证到哪一步 | [`architecture.md`](architecture.md) |
 | 某个取舍为什么这样、什么时候重议 | [`decisions.md`](decisions.md) |
 | 视觉、状态归属、焦点、危险操作的界面原则 | [`design.md`](design.md) |
-| 九大模块的离线交互原型 | [`design/prototype/index.html`](design/prototype/index.html) |
+| 11 个模块的离线交互原型 | [`design/prototype/index.html`](design/prototype/index.html) |
 | 怎么启动、改完跑什么、怎么排错 | [`development.md`](development.md) |
 | 发布前人工走查 | [`product/smoke-checklist.md`](product/smoke-checklist.md) |
 | 一个词怎么叫、哪些叫法不用 | [`reference/glossary.md`](reference/glossary.md) |
-| Demo 与测试假数据用哪些名字 | [`design/content-bible.md`](design/content-bible.md) |
+| 离线原型与测试夹具用哪些虚构名字 | [`design/content-bible.md`](design/content-bible.md) |
 
 ## 每份文档的职责
 
@@ -30,17 +30,17 @@
 - `architecture.md`：机制与信任边界，从 crate 依赖到网关、智能体和退出顺序。
 - `decisions.md`：短 ADR，写约束、选择、理由、代价和重议条件。
 - `design.md`：UX 原则，写视觉语言、状态归属、键盘焦点和不可信内容的显示。
-- `design/prototype/index.html`：九大模块与色彩主题的离线交互原型，颜色来源统一为 `tokens/tokens.json`。
+- `design/prototype/index.html`：11 个模块与色彩主题的离线交互原型，颜色来源统一为 `tokens/tokens.json`。
 - `development.md`：启动、代码定位、改动触发矩阵、冒烟、构建与排障。
 - `product/smoke-checklist.md`：发布构建上的人工场景、动作与期望。
 - `reference/glossary.md`：中英文术语与不用的叫法，界面文案按它取词。
-- `design/content-bible.md`：Demo 与测试假实现共用的虚构数据。
+- `design/content-bible.md`：离线原型与测试夹具共用的虚构数据。
 
 ## 冲突时听谁
 
 - 代码、测试和真实运行输出定义现在是什么；PRD 定义应该做到什么。
 - 两者冲突时先分类：实现缺陷就改代码，文档过期就改文档，需求缺口就改 PRD 或记成待办。现有实现不自动降低验收要求。
-- 截图和设计稿只作视觉参考，验证要在 Demo 或桌面应用里做。
+- 截图与离线原型只作视觉和交互参考，行为验证在桌面应用与测试里做。
 
 ## 文档契约
 

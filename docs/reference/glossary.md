@@ -2,7 +2,7 @@
 
 本表是用词的唯一来源。界面文案（`locales/` 下的 zh-CN 与 en 两套词表）和文档只用这里的词。`cargo xtask check-i18n` 在 CI 中持续检查文案键对齐、占位符一致、中英文间距与禁词规则。
 
-每行一个概念。“出现在哪”写主要位置；“不用的叫法”写现状里出现过、要退役的写法，多个用“、”分隔，括号里写它在什么场合算错；“规则”写边界和用法。代码标识符（表名、设置键、IPC 名、DTO 字段、工具名、命令 id）一律不改，名实不符的在声明处加英文注释。
+每行一个概念。“出现在哪”写主要位置；“不用的叫法”写现状里出现过、要退役的写法，多个用“、”分隔，括号里写它在什么场合算错；“规则”写边界和用法。代码标识符（表名、设置键、用例函数名、DTO 字段、工具名、命令 id）一律不改，名实不符的在声明处加英文注释。
 
 ---
 
@@ -19,10 +19,10 @@
 | 工作区 | 工作区 | Workspace | 切换器、确认框、对话头部 | 工作空间、workspace（指对话的磁盘目录时） | 只指 SpanBay 里装集合、环境、Mock、流程、历史的容器；不是磁盘目录，也不是安全隔离 |
 | 搜索或跳转 | 搜索或跳转 | Search or jump | 侧栏顶部、⌘K（⇧⌘P 仅搜命令） | 命令面板（界面里）、全局搜索 | 唯一的全局搜索入口；文档里可称“命令面板（⌘K）” |
 | 正在运行 | 正在运行 | Running | 侧栏页脚弹层、退出确认 | 活动、后台任务、旁路任务、任务中心 | 列出全部在跑的工作；“活动”退役（原是服务商里调用列表的名字） |
-| 需要你 | 需要你 | Needs you | 侧栏页脚、对话列表、Dock 徽标 | 等待（单独用）、待处理 | 口径只来自一个 `attentionOf` |
+| 需要你 | 需要你 | Needs you | 侧栏页脚、对话列表、Dock 徽标 | 等待（单独用）、待处理 | 口径只来自 `AgentAttention` |
 | 返回 | 返回 {来源} | Back to {source} | 页头芯片、⌘[（Linux Alt+←） | 后退、回到 | 由返回栈提供 |
 | 设置 | 设置 | Settings | 页脚、⌘,（再按或 Esc 返回） | 偏好设置、选项、配置（指本模块时） | “配置”留给服务商的配置标签 |
-| 设置路径 | 「设置 › 组 › 页」 | Settings › Group › Page | 文案与文档里的指路 | 设置 > …、设置 → …、设置 › AI | `›` 两侧空格；文字由 `settingsRoute` 生成，不手写 |
+| 设置路径 | 「设置 › 组 › 页」 | Settings › Group › Page | 文案与文档里的指路 | 设置 > …、设置 → …、设置 › AI | `›` 两侧空格；由 `SettingsGroup::label` 与 `SettingsSection::label` 生成 |
 | 这台电脑 | 这台电脑 | this computer | 隐私、网关、环境、设置 | 这台 Mac、本机（作正文主语） | 平台中立；“本机”可作网络访问范围的标签（仅限本机） |
 
 ### 1.2 API 工作台
@@ -39,9 +39,9 @@
 | 全局变量 | 全局变量 | Globals | 环境窗格 | Globals（zh 里） | — |
 | 变量 | 变量 | Variable | 环境、请求变量弹层 | — | 解析顺序：环境 > 集合 > 全局；Local 与数据行标“运行时” |
 | 已解析视图 | 已解析 | Resolved | 环境工作区 | 合并视图、生效变量 | 列出全部变量层 |
-| 连接 | 连接 | Connections | 环境窗格分组 | Workspace connections、工作区连接 | 装 Cookie 与证书 |
-| Cookie | Cookie | Cookies | 环境 › 连接、响应 | Cookie 罐、Cookie jar（界面里） | 拉丁原样 |
-| 证书 | 证书 | Certificate | 环境 › 连接、设置 › 网络（CA 文件） | — | — |
+| 工作区共享 | 工作区共享 | Workspace Shared | 环境窗格分组 | Workspace connections、工作区连接 | 装全局变量、Cookies 与 TLS 证书 |
+| Cookie | Cookie | Cookies | 环境 › 工作区共享、响应 | Cookie 罐、Cookie jar（界面里） | 拉丁原样 |
+| 证书 | 证书 | Certificate | 环境 › 工作区共享、设置 › 网络（CA 文件） | — | — |
 | Mock 服务（模块） | Mock 服务 | Mock servers | 侧栏 ⌘2 | 模拟服务器、Mock 服务器、模拟 | — |
 | Mock 服务（对象） | Mock 服务 | Mock server（句中写 mock server） | Mock 窗格、历史 | 同上 | — |
 | 路由（Mock） | 路由 | Route | Mock 标签 | 端点、CRUD 端点 | “端点”只给服务商用；CRUD 类写“CRUD 路由” |
@@ -52,7 +52,7 @@
 | 流程 | 流程 | Flow / Flows（模块） | 侧栏 ⌘3 | Flow（zh 里） | 文档首次出现可写“流程（Flow）” |
 | 步骤 | 步骤 | Step | 流程 | 节点（界面里） | — |
 | 流程运行 | 流程运行 | Flow run | 流程、历史 | 运行（单独用于流程时）、执行 | 每个流程保留最近20次 |
-| 集合运行 | 集合运行 | Collection run | 请求的运行标签页、历史运行组、正在运行 | 运行器、Runner、批量运行、集合运行器 | 动作与结果同名；按钮「运行集合…」；目录 `features/utility/runner` 不改名 |
+| 集合运行 | 集合运行 | Collection run | 请求的运行标签页、历史运行组、正在运行 | 运行器、Runner、批量运行、集合运行器 | 动作与结果同名；按钮「运行集合…」 |
 | 断言 | 断言 | Assertion | 请求、流程、集合运行 | 检查（流程里）、校验 | `pm.test` 叫“脚本测试” |
 | 脚本测试 | 脚本测试 | Script test | 响应面板“测试”标签内 | — | 响应面板标签名“测试”可保留；“测试”不指模型验证 |
 | 历史（模块） | 历史 | History | 侧栏 ⌘4、页标题 | 历史记录（作模块或页标题）、执行记录 | — |
@@ -96,9 +96,9 @@
 | AI 运行 | AI 运行 | AI run | 请求（AI 类型） | 发送（指 AI 请求时）、模型测试 | 用户自己的提示词，从不改写模型事实 |
 | 对比运行 | 对比运行 | Compare run | 请求（AI 类型） | 在 N 个模型上运行（作名词）、多模型运行 | 按钮可写「在{count}个模型上运行」 |
 | 网关 | 本地网关 / 网关 | Local Gateway / Gateway | 侧栏 ⌘9、页脚 | 网关访问（作对象名或页名） | 本机的 LLM 代理服务 |
-| 访问（网关视图） | 访问 | Access | 服务商 › 网关 | 网关访问 | 监听地址、主机白名单、捕获策略 |
-| 客户端 | 客户端 | Client | 服务商 › 网关 › 客户端 | 应用、接入方 | 只指持有令牌的外部应用；OAuth 的“客户端 ID”保持原样 |
-| 网关备用规则 | 网关备用规则 | Gateway fallback rule | 服务商 › 网关 › 备用规则 | 路由规则、别名路由 | 网关侧“某模型失败时改用谁” |
+| 访问控制（网关标签） | 访问控制 | Access | 本地网关 › 访问控制 | 网关访问 | 监听地址、主机白名单、捕获策略 |
+| 客户端 | 客户端 | Client | 本地网关 › 客户端与令牌 | 应用、接入方 | 只指持有令牌的外部应用；OAuth 的“客户端 ID”保持原样 |
+| 网关备用规则 | 网关备用规则 | Gateway fallback rule | 本地网关 › 备用路由 | 路由规则、别名路由 | 网关侧“某模型失败时改用谁” |
 | 备用链 | 备用链 | Fallback chain | 设置 › 智能体 › 默认、子智能体 | 回退模型、兜底链、备用（单独作名词） | 配置；链里的一项叫“备用模型” |
 | 故障转移 | 故障转移 | Failover | 调用日志标签、抽屉、设置页名 | 失败转移、已切换、回退 | 事件；配置叫备用链 |
 | 捕获 | 捕获 | Capture | 网关访问、调用抽屉 | 抓取、抓包 | — |
@@ -142,13 +142,13 @@
 | 待发 | 待发 | Pending | 输入框上方的待发条 | 排队消息（作条名） | 装排队项与引导项 |
 | 引导 | 引导 | Steer | 运行中输入的第二档、待发条 | 插话 | 在智能体的下一步前送达，用来改变方向 |
 | 队列已暂停 | 队列已暂停 | Queue paused | 输入框上方的暂停条 | 队列暂停（作状态）、已暂停（单独用） | 停止后出现，写原因与待发数；主按钮“继续发送”，重启后清除 |
-| 停止并发送 | 停止并发送 | Stop and send | 运行中输入的第三档 | 打断并发送 | 命令 id `chatStopAndSend` |
+| 停止并发送 | 停止并发送 | Stop and send | 运行中输入的第三档 | 打断并发送 | 命令 id `chat.stop_and_send` |
 | 已取消 / 停止 | 已取消（状态）/ 停止（动作） | Canceled / Stop | 对话终态行、停止键 | 你已停止（作状态）、已中止 | 终态行写“已取消”并接已产生的效果；按钮才写“停止” |
-| 改动 | 改动 | Changes | 对话 › 详情 › 改动 | 变更、修改（指文件 diff 时） | — |
+| 改动 | 改动 | Changes | 对话「审查变更」（⇧⌘D）、工作流 › 变更 | 修改（指文件 diff 时） | — |
 | 附件 | 附件 | Attachment | 对话 | — | — |
 | 上下文行 | 上下文行 | Context row | 对话起始页输入框下方 | — | 工作区芯片加项目文件夹芯片，再加一句说明；两项就绪后说明隐藏 |
 | 项目文件夹 | 项目文件夹 | Project folder | 对话头部、设置 › 智能体 | 文件夹（指磁盘目录时）、工作目录、workspace | 设置键 `ai.agent.default_workspace` 不改 |
-| 信任的文件夹 | 信任的文件夹 | Trusted folder | 对话里授予、设置 › 智能体 › 记忆 | — | 撤回写“取消信任”，不写“撤销” |
+| 信任的文件夹 | 信任的文件夹 | Trusted folder | 对话里授予、设置 › 智能体 › 项目指令与信任 | — | 撤回写“取消信任”，不写“撤销” |
 | 我的说明 | 我的说明 | My instructions | 设置 › 智能体 › 个性化 | 全局指令、自定义指令（指这段全局说明时）、系统提示（指用户指令时） | 设置键 `ai.agent.global_instructions` 不改 |
 | 权限模式 | 每次询问 / 自动批准只读 / 完全权限 | Ask every time / Auto-approve reads / Full access | 对话、设置 › 智能体 | — | 已一致，保持 |
 | 权限规则 | 权限规则 | Permission rule | 设置 › 智能体 › 权限 | 规则（单独用于多处时） | — |
@@ -216,7 +216,7 @@
 
 | 概念 | zh-CN | en | 出现在哪 | 不用的叫法 | 规则 |
 | --- | --- | --- | --- | --- | --- |
-| 组 `general` | 通用 | General | 设置窗格 | — | 页：通用、外观、快捷键 |
+| 组 `general` | 通用 | General | 设置窗格 | — | 页：通用、外观、代码与编辑器、快捷键 |
 | 组 `workspace` | 请求与数据 | Requests and data | 设置窗格 | — | 页：请求默认值、网络、Mock 服务、数据与同步 |
 | 页 `requests` | 请求默认值 | Request defaults | 设置 | 请求（作设置页名） | 不与请求模块同名 |
 | 页 `data` | 数据与同步 | Data and sync | 设置 | 数据与存储 | 含“存储”分区的保留总览 |
@@ -226,8 +226,8 @@
 | 页 `ai/routing` | 重试与故障转移 | Retries and failover | 设置 › 模型 | 路由与重试 | — |
 | 页 `ai/catalog` | 模型与价格 | Models and pricing | 设置 › 模型 | 目录与价格 | — |
 | 组 `system` | 系统 | System | 设置窗格 | — | 页：高级、关于 |
-| 已搬走的页 | — | — | — | 网关访问 | 旧深链改写到「服务商 › 网关 › 访问」 |
-| 服务商第四个标签 | 配置 | Configuration | 服务商 | 设置（作该标签名） | 内部 id `config` |
+| 已搬走的页 | — | — | — | 网关访问 | 归属顶级模块「本地网关 › 访问控制」 |
+| 服务商配置标签 | 配置 | Config | 服务商 | 设置（作该标签名） | 服务商第三个标签，内部变体 `ProviderTab::Config` |
 | 同步文件夹 | 同步文件夹 | Sync folder | 设置 › 数据与同步、工作区菜单 | 备份（指同步时） | 在设备间同步配置，不含历史、对话、附件 |
 | 导入 / 导出 | 导入 / 导出 | Import / Export | 工作区菜单 | — | 分享对象，不是备份 |
 
@@ -252,16 +252,16 @@
    - 不在 zh 里夹可以翻译的英文名词（Flow、Runner、Globals、Trace、Agent），也不半翻译（Cookie 罐、次元、线路）。
 5. **保留拉丁写法的词：** token、TTFT、TTFB、API、URL、HTTP、GraphQL、JSON、SSE、TLS、Mock、MCP、Cookie、ID。协议名照原样：Chat Completions / Responses / Messages / Gemini / Embeddings。品牌与产品名也照原样：SpanBay、Claude Code、Codex、models.dev。
 6. **不用实现词称呼用户看得见的东西：** 嗅探、内核、核心（作主语）、适配器、注入、旁路任务、名额、别名、session、log（指 LLM 调用时）。要写主语时写 SpanBay。
-7. **设置路径**一律写「设置 › 组 › 页」，由 `settingsRoute` 生成，不手写。
+7. **设置路径**一律写「设置 › 组 › 页」，由 `SettingsGroup::label` 与 `SettingsSection::label` 拼接。
 8. **称呼用“你”**，不用“您”；不写“抱歉”“请稍后”和感叹号；“请”只用在给出下一步时。
 9. **平台中立**：写“这台电脑”，不写“这台 Mac”；快捷键以 `secondary-` 存储并按平台格式化（macOS `⌃⌥⇧⌘` / Linux `Ctrl+Alt+Shift+…`）。
-10. **代码标识符不为改名而改。** 模块 id、命令 id、设置键、IPC 名、DTO 字段、工具名、表名、枚举值原样保留，只改显示文字和 ⌘K 搜索同义词。文档里引用标识符时用反引号。
+10. **代码标识符不为改名而改。** 模块 id、命令 id、设置键、用例函数名、DTO 字段、工具名、表名、枚举值原样保留，只改显示文字和 ⌘K 搜索同义词。文档里引用标识符时用反引号。
 
 ### 2.2 en
 
 1. **句首大写（sentence case）**：只有第一个词和专有名词大写，例如 “Mock servers”“Usage and logs”“Call log”“Add to flow…”。导航、标签、按钮都按此写，不用 Title Case。
 2. **句中的产品名词写小写**：“Open the call log”“this mock server”；专有名词、协议名、品牌照原样（SpanBay、Chat Completions、Claude Code）。
-3. **模块名**：可数的对象写复数（Requests、Mock servers、Flows、Environments、Providers），其余写单数或集合名（History、Chat、Usage and logs、Settings）。
+3. **模块名**：可数的对象写复数（Requests、Mock servers、Flows、Environments、Providers）。其余写单数或集合名（History、Chat、Run Monitor、Local Gateway、Usage and logs、Settings）。
 4. **导航名与页名用 “and”，不用 “&”。**
 5. **美式拼写**：canceled、catalog、summarize、color；按钮写 Retry，不写 Try again；写 Sub-agent。
 6. **与 zh 一一对应**：一个概念在 en 里也只用一个词（Publisher，不用 Family 或 maker；Call log，不用 Request log）。

@@ -1,13 +1,12 @@
 # 演示数据契约（Content Bible）
 
-浏览器 Demo、`?scenario=` 变体、模块级演示适配器与测试假实现共用这一份虚构数据，让所有页面、截图和断言讲同一个故事。
+离线交互原型与测试夹具共用这一份虚构数据，让所有页面、截图和断言讲同一个故事。
 
-数据契约只定义虚构种子，不是产品规格，也不是真实测试记录。代码里的种子来源如下：
+数据契约只定义虚构种子，不是产品规格，也不是真实测试记录。仓库里的消费位置如下：
 
-- `src/api/demo/**`：Demo 适配器与会话/设置种子
-- `src/features/*/demo.ts`、`src/features/*/seed.ts`、`src/features/*/testing/seed/**`：各模块种子
-- `src/test/fixtures/**`：测试读取的精简视图
-- `src/features/chat/testing/gen/**`：对话的录制式脚本与故事数据
+- `docs/design/prototype/index.html` 与 `docs/design/prototype/js/*.js`：11 个模块的离线交互原型与对话状态评审视图
+- `fixtures/`（含 `fixtures/demo-conformance/*.json`）：格式化、JSONPath、嗅探与行为一致性夹具
+- `crates/spanbay-core/tests/demo_conformance/` 及各 crate 单元测试：复用相同虚构实体名的 Rust 测试
 
 若文档与代码冲突，以代码为准。叙事段落只解释这些数据在界面上组成什么场景，不能当作仓库测试结果或产品承诺。
 
@@ -15,19 +14,19 @@
 
 | 用途 | 说明 |
 | --- | --- |
-| 浏览器 Demo | `npm run dev:demo` / `build:demo`，内存适配器，刷新回到种子 |
-| 视觉场景 | `?scenario=<id>&theme=&lang=&w=&h=`，只解析 Demo 构建；桌面构建忽略查询串 |
-| 测试假实现 | 组件测试、模块测试、`src/test/fixtures/**` |
+| 离线交互原型 | `docs/design/prototype/index.html`，纯静态 HTML/CSS/JS，刷新回到种子 |
+| 原型视图参数 | `?module=`、`?set=`、`?chat=`、`?palette=`、`?mode=`、`?lang=`，只作用于离线原型 |
+| 测试夹具与用例 | `fixtures/` 与 `crates/` 里的纯 Rust 单元与一致性测试 |
 | 桌面真实数据 | 不使用这些种子；真实数据在用户数据目录 |
 
 虚构数据规则：
 
 - 业务域名、客户、订单、日志与附件全部虚构。`api.deepseek.com`、`api.anthropic.com` 等真实厂商 URL 只作为服务商预设的基础 URL 显示，种子不对其发请求；业务 API 用 `*.acme.dev` 示例域名，本地地址用 `127.0.0.1`。
-- 机密变量的值必须是空字符串；客户端令牌只显示 `pdk_c_••••` 加 4 位十六进制。测试会断言这两点。
+- 机密变量在样例里的值为空字符串；样例客户端令牌只显示 `pdk_c_••••` 加 4 位十六进制。
 - 附件、截图、日志都是演示内容。`gateway-log-1106.json` 只有 `{"requests":412,"failed":37}` 这类摘要，不是真实日志。
 - 种子可以被重置、删除、重新生成；不要把用户数据复制进种子。
 
-fixtures 与模块种子不是同一份全集：fixtures 是界面与测试读取的精简视图，只保留部分请求或精简字段，以各自代码路径为准。
+测试夹具（`fixtures/`）与离线原型按各自场景取用子集或精简字段，以对应文件为准。
 
 ## 2. 最小完整场景
 
@@ -68,7 +67,7 @@ flowchart LR
 
 目录 id 依次为 `f_invoices`、`f_customers`、`f_refunds`、`f_webhooks`；第四个示例标签页为 `tab_create_refund`。
 
-测试样例视图里的 `REQUESTS` 保留 6 行（GET/POST `/invoices`、GET `/invoices/{id}`、PATCH `/invoices/{id}/finalize`、POST `/refunds`、GET `/customers?email=`），它是界面样例行，不是 17 条种子的全集。
+精简请求视图保留 6 行（GET/POST `/invoices`、GET `/invoices/{id}`、PATCH `/invoices/{id}/finalize`、POST `/refunds`、GET `/customers?email=`），供列表样例复用。
 
 ### 3.2 环境
 
@@ -169,8 +168,6 @@ Staging 的 10 个变量（顺序与 fixtures 一致）：
 | Codex | `client_codex` | `Anthropic/claude-sonnet-5-5` | `pdk_c_••••41ab` | 311 | 14 分钟前 |
 | Zed | `client_zed` | `DeepSeek/deepseek-v4-flash` | `pdk_c_••••c07e` | 131 | 1 小时前 |
 
-fixtures 的客户端视图另用 `cli_claude_code` / `cli_codex` / `cli_zed` 作为 id；它们共享名称、默认模型、掩码与计数，不跨表引用 id。
-
 六条 UI 日志行样例：
 
 | 时间 | 客户端 | 请求模型 | 实际目标 | 协议 | 状态 | 备注 |
@@ -196,14 +193,10 @@ fixtures 的客户端视图另用 `cli_claude_code` / `cli_codex` / `cli_zed` �
 | 其他对话 | `ses_compare` 等 6 条（含置顶 `Gateway failover rules`） |
 | MCP | `github`（运行中，14 个工具）、`filesystem-docs`（运行中，4 个工具）、`linear`（缺令牌） |
 | 技能 | `rust-review`、`changelog-writer`、`api-test-author` |
-| 场景：未绑定 | `chat.unbound`：已完成一轮、没有工作区的对话 |
-| 场景：失败 | `chat.failUnbound`：`not_bound`、`shell` 退出码 2、通用失败各一行 |
-| 场景：计划 | `chat.planApproved`：计划批准后继续改两个文件 |
-| 场景：取消 | `chat.cancelled`：绑定 `Payments platform`，取消在改动之后 |
-| 场景：暂停 | `chat.queuePaused`：被中断，带一条待发 |
-| 场景：关卡 | `chat.running.approval`、`chat.plan.pending`、`chat.question` |
-| 场景：列表 | `chat.list.board`、`chat.list.scope` |
-| 场景：窄屏 | `chat.narrow.unbound`、`chat.narrow.approval`、`chat.narrow.unbound.fs26` |
+| 原型评审态（对话） | `welcome`、`running`、`turn`、`review`、`shell`、`approval`、`plan`、`question` |
+| 原型评审态（协作） | `subagents`、`todos`、`cost`、`error`、`history`、`hover`、`composer`、`legend` |
+| 原型触发态（`/`） | `slash`、`slash-filter`、`slash-nomatch`、`chips` |
+| 原型触发态（`@`） | `at`、`at-files`、`at-folder`、`at-loading`、`at-empty`、`at-nodir` |
 
 其他对话标题依次为：`Compare TTFT across relays`（`ses_compare`）、`Summarise today's request trace`、`Write assertions for /invoices`、新 relay 为什么没有余额接口、`Mock the refunds API`、`Gateway failover rules`（置顶）。
 
@@ -215,7 +208,7 @@ fixtures 的客户端视图另用 `cli_claude_code` / `cli_codex` / `cli_zed` �
 - 三模型对比：`deepseek-v4-flash` 233 ms、`kimi-k2.6` 520 ms、`qwen3-coder:30b`（本地）38 ms。
 - 测试台：`relay.acme.dev`，副标题 “Last run 36/38 ok”，38 个中展示 12 个。检查项覆盖 Connectivity、Auth、Chat、Stream TTFT、tok/s、Tools、JSON schema、Vision、Reasoning 与 Cache，其中 `gemini-3.2-pro` 403，`glm-5` 30 s 超时。
 
-这些也是演示数据。测试台可能对真实服务商产生请求与费用；Demo 不发起真实探测。
+这些也是演示数据。真实测试台会向服务商发起请求并可能产生费用；离线原型不发起网络探测。
 
 ## 4. 不变量与边界
 

@@ -79,7 +79,7 @@
 | 固化为 Flow | 顺序执行、“仅当…时运行”的条件、抽取、断言、重试和遇错停止可解释；步骤判定计入请求自带断言；抽取与局部变量只在本次运行内传递，机密提取值打码 |
 | Flow 失败或取消 | 显示已经完成、失败、跳过的步骤与尝试次数；不继续执行本应停止的后续步骤；已完成步骤不回滚 |
 | 固化为 Mock | 配置保存与监听启动分开；端口冲突可见。命中日志能用于复核路由，或转成请求草稿/新路由，转换不自动发送 |
-| Mock 选响应 | 与 Mockoon 一致：无规则的响应不算命中，规则都不中时返回默认响应；Demo 与桌面结果相同 |
+| Mock 选响应 | 与 Mockoon 一致：无规则的响应不算命中，规则都不中时返回默认响应 |
 | 重新导入集合 | 同名集合可选“更新”或“替换”：配对上的请求保留 ID，Flow 步骤与历史不断；“更新”保留用户补的断言与脚本；都能撤销 |
 | 超大或不完整响应 | 明确截断、缓存失效或格式化失败；预览和已捕获大小不冒充原文和真实大小。超上限可把完整正文存到文件；响应头后超时或停止保留已收部分。句柄失效时可重发 |
 
@@ -92,7 +92,7 @@
 - Postman 导出是有损的：单请求超时、重试和代理没有对应字段，导出时列为警告；复杂 JSONPath 断言与 AI 断言在 Postman 里写成跳过的测试，只在重新导入 SpanBay 时还原。重新导入按方法加 URL 路径和目录内名称配对，不记录上次导入的基线，所以“更新”是两方合并，不是三方合并：文件删掉的参数或请求头不会从已存请求里移除。
 - 当前取消不会为被中止的那次请求新增普通历史行；前面已完成的步骤、变量修改及远端副作用保留。HTTP 重试与 Flow 步骤重试是两层机制，Flow 的一条历史可能包含执行器内部的多次传输尝试。
 
-对应实现见 `crates/spanbay-app/src/app/flow_service.rs::flow_run_impl`、`execution_service.rs::Persistence`、`prod_guard.rs`，以及 `app/tests/items.rs` 的 Flow 重试历史和运行前确认测试。
+对应实现见 `crates/spanbay-app/src/app/flow_service.rs::flow_run_impl`、`crates/spanbay-app/src/app/execution_service/mod.rs::Persistence`、`crates/spanbay-app/src/app/prod_guard.rs`，以及 `crates/spanbay-app/src/app/tests/items.rs` 的 Flow 重试历史和运行前确认测试。
 
 ## 4. 闭环二：接入服务商、验证、路由、连接客户端
 
@@ -148,7 +148,7 @@
 | 未绑定对话 | 可以发送；不提供依赖绑定的工具，模型被告知没有工作区；头部给出绑定入口（没有工作区时给创建入口），绑定后下一条消息起生效 |
 | 工作区切换 | 运行沿用对话首次发送时绑定的 SpanBay 工作区与环境，不随壳层切换；空闲时可在对话头部改绑或补绑；工作区被删后对话保留，改绑前不能发送 |
 | 停止与排队 | 停止当前工作，不自动执行尚未开始的后续指令；失败、步数上限等结束时队列暂停供用户处理 |
-| 页面重载 | 同一应用进程内的运行继续，界面重新订阅并补齐；旧审批观察者失效，不能让无人查看的审批无限等待 |
+| 视图重连 | 同一应用进程内的运行继续，界面重新订阅并补齐；旧审批观察者失效，不能让无人查看的审批无限等待 |
 | 应用进程退出或崩溃 | 重启后显示中断，不声称恢复原进程的执行；旧进程与文件日志按可证明的信息修复，不盲杀复用的 PID |
 | 文件修改 | 能查看差异与逐文件撤销；读后文件发生变化时拒绝覆盖，撤销遇到外部改动也要求复核 |
 | 结果复核 | 工具失败与整个运行失败分开呈现；已完成回答不自动证明修改正确，删除对话/分支不删除或回滚磁盘文件 |
@@ -189,7 +189,7 @@ MCP 服务器支持 `stdio`、Streamable HTTP 与传统 HTTP+SSE（2024-11-05）
 
 A run that is waiting for an approval does not hold one of the concurrent slots.
 
-此表固定在本路径。`cargo xtask check-docs`（`npm run check:docs`）解析英文行键，比对值单元格与 `crates/spanbay-agent/src/agent/limits.rs` 的常量；`limits.rs` 的测试比对常量与设置默认值。修改值须同时改 `limits.rs`、`AiAgentSettings::default()`，并审阅资源行为。
+此表固定在本路径。`cargo xtask check-docs` 解析英文行键，比对值单元格与 `crates/spanbay-agent/src/agent/limits.rs` 的常量；`limits.rs` 的测试比对常量与设置默认值。修改值须同时改 `limits.rs`、`AiAgentSettings::default()`，并审阅资源行为。
 
 “前台”指对话有附着视图且主窗口有焦点：窗口失焦期间按无人值守计时，回到焦点即清零。审批、计划批准与费用暂停共用这条规则；审批超时回“未执行”，计划超时停在计划，费用暂停超时以费用上限结束运行并暂停队列。
 
@@ -250,6 +250,6 @@ macOS 使用 GPUI（Metal）；Linux 使用 GPUI（X11/Wayland + Vulkan）；Win
 - 同步预览、秘密和导入复核：`crates/spanbay-app-sync/src/sync/tests.rs`。
 - 人工发布走查：[smoke checklist](smoke-checklist.md)；命令与隔离数据要求见[开发指南](../development.md)。
 
-运行限制表由 `npm run check:docs` 对照代码常量检查；其余要求按上面的测试位置与走查收集证据。
+运行限制表由 `cargo xtask docs` 对照代码常量检查；其余要求按上面的测试位置与走查收集证据。
 
 当前已知差距包括 Cookie 以外的次要持久化失败的用户可见性，以及本机/外部副作用不能整体回滚。它们需要在变更审阅时明确接受或修复，不代表本文批准了未来排期。
