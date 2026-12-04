@@ -180,7 +180,6 @@ window.SpanBayOverlays = (() => {
     const box = document.createElement("div");
     box.className = "pop-box";
     if (id === "var-inspect" || id === "global-proxy") box.style.minWidth = "332px";
-    if (id === "theme-quick") box.style.minWidth = "316px";
     box.dataset.popId = id;
     box.innerHTML = render(ctx);
     root.appendChild(box);
@@ -665,11 +664,5 @@ window.SpanBayOverlays = (() => {
     }
   }, true);
 
-  function refreshPopover(id) {
-    const box = popRoot()?.querySelector(`.pop-box[data-pop-id="${id}"]`);
-    const render = window.PD?.POPOVER_TEMPLATES?.[id];
-    if (box && render) box.innerHTML = render({});
-  }
-
-  return { openPopover, refreshPopover, openDialog, openDrawer, closeAllPopovers, closeDialog, closeDrawer, toast };
+  return { openPopover, openDialog, openDrawer, closeAllPopovers, closeDialog, closeDrawer, toast };
 })();

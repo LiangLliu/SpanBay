@@ -121,13 +121,6 @@ ul, ol { list-style: none; }
 .tb-icon-btn .icon { width: 16px; height: 16px; }
 .tb-icon-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
 .tb-icon-btn:active { background: var(--bg-press, var(--bg-hover)); }
-.tb-status-dot {
-  position: absolute; right: 3.5px; bottom: 3.5px; width: 6px; height: 6px;
-  border-radius: 50%; box-shadow: 0 0 0 1.5px var(--bg-shell);
-}
-.tb-status-dot.dot-ok { background: var(--ok); }
-.tb-status-dot.dot-accent { background: var(--accent); }
-.tb-status-dot.dot-idle { background: var(--ink-4); }
 .tb-pill-btn {
   display: inline-flex; align-items: center; gap: 6px;
   height: 26px; padding: 0 8px; border-radius: 7px;

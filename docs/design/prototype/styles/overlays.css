@@ -141,39 +141,6 @@
   padding: 5px 8px; border-radius: var(--r-sm); background: var(--bg-pane);
 }
 
-/* Titlebar Quick Theme Popover (mirrors crates/spanbay-gpui/src/views/shell/theme_popover.rs) */
-.theme-pop-sec { display: flex; flex-direction: column; gap: 5px; padding: 4px 6px; }
-.theme-pop-lbl { font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
-.theme-pop-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; }
-.theme-pop-pals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.theme-pop-pal {
-  display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: var(--r-sm);
-  background: var(--bg-pane); border: 1px solid var(--border-default);
-  font-size: 11px; font-weight: 500; color: var(--ink-1); text-align: left;
-}
-.theme-pop-pal:hover { border-color: var(--accent-mark); }
-.theme-pop-pal.active { background: var(--accent-soft); border-color: var(--accent-mark); color: var(--accent-ink); font-weight: 600; }
-.theme-pop-split-dot {
-  width: 13px; height: 13px; border-radius: 999px; overflow: hidden; flex: none;
-  display: inline-flex; border: 1px solid var(--border-default);
-}
-.theme-pop-split-dot i { flex: 1; height: 100%; display: block; }
-.theme-pop-split-dot i:first-child { background: var(--bg-surface); }
-.theme-pop-split-dot i:last-child { background: var(--accent); }
-.theme-pop-accents { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.theme-pop-accents .app-accent-dot { width: 19px; height: 19px; font-size: 10px; border-color: var(--bg-popover); }
-.theme-pop-accents .app-accent-dot.active { border-color: var(--ink-1); }
-.theme-pop-syns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.theme-pop-syn {
-  display: flex; align-items: center; justify-content: space-between; gap: 5px;
-  padding: 5px 7px; border-radius: var(--r-sm); background: var(--bg-pane);
-  border: 1px solid var(--border-default); font-size: 11px; font-weight: 500; color: var(--ink-1);
-}
-.theme-pop-syn:hover { border-color: var(--accent-mark); }
-.theme-pop-syn.active { background: var(--accent-soft); border-color: var(--accent-mark); color: var(--accent-ink); font-weight: 600; }
-.theme-pop-syn-dots { display: inline-flex; gap: 2.5px; flex: none; }
-.theme-pop-syn-dots i { width: 6px; height: 6px; border-radius: 999px; display: block; }
-
 /* Bottom Console Drawer inside Requests */
 .console-drawer {
   height: 156px; flex: none; border-top: 1px solid var(--border-default);

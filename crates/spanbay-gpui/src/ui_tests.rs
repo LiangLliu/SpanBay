@@ -112,6 +112,81 @@ mod gpui_integration {
     }
 
     #[gpui_kit::test]
+    fn titlebar_theme_toggle_persists_opposite_effective_mode(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton};
+        use spanbay_desktop::core::app::settings_update_impl;
+        use spanbay_desktop::core::model::settings::{SettingsSection as CoreSection, Theme};
+        use spanbay_desktop::state::PaletteAction;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_update_impl(
+            rt.state(),
+            CoreSection::Appearance,
+            &serde_json::json!({ "theme": "system" }),
+        )
+        .expect("set system theme");
+        let (host, rx) = GpuiHostWindow::pair();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, true, &settings.appearance, cx);
+        });
+
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            apply_palette(PaletteId::Slate, true, &settings.appearance, cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let button = test_bounds(visual, "tb-theme")
+            .expect("theme button bounds")
+            .center();
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext, mode| {
+            for _ in 0..200 {
+                visual.run_until_parked();
+                if visual.read(|cx| shell.read(cx).state.settings.appearance.theme == mode) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+
+        for (expected, is_dark) in [(Theme::Light, false), (Theme::Dark, true)] {
+            visual.simulate_mouse_down(button, MouseButton::Left, Modifiers::none());
+            visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::none());
+            assert!(wait_for(visual, expected), "theme toggle should apply");
+            assert_eq!(settings_get_impl(rt.state()).appearance.theme, expected);
+            visual.read(|cx| assert_eq!(palette(cx).is_dark, is_dark));
+        }
+
+        visual.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.execute_palette_action(
+                    "cmd:theme".into(),
+                    PaletteAction::CycleThemeMode,
+                    window,
+                    cx,
+                );
+            });
+        });
+        assert!(
+            wait_for(visual, Theme::Light),
+            "palette action should apply"
+        );
+        assert_eq!(settings_get_impl(rt.state()).appearance.theme, Theme::Light);
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
     fn phase0_native_widget_bench_10k_table_stream_md_and_10mib_json(cx: &mut TestAppContext) {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));

@@ -13,7 +13,6 @@ pub mod shortcuts_dispatch;
 pub mod shortcuts_overlay;
 pub mod sidebar;
 pub mod sidebar_popovers;
-pub mod theme_popover;
 pub mod titlebar;
 
 use gpui_kit::{

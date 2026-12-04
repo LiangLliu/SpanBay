@@ -36,9 +36,9 @@
 
 4 套低眩光浅/深色板（`slate`/`sage`/`amber`/`graphite`）定义在 `tokens/tokens.json`，经合并后延迟解析计算 OKLCH 语义色与状态填充色，强调色可设跟随色板、8 套预设或 `#RRGGBB`；原型 `tokens.css` 由 `cargo xtask gen-tokens-css` 同步。
 
-6 套浅/深代码高亮经 `crates/spanbay-gpui/src/ui/syntax_theme.rs` 注入，与统一封装的代码组件（`crates/spanbay-gpui/src/ui/code_editor/surface.rs`）共同在「设置 › 代码与编辑器」与标题栏浮层即时生效。
+6 套浅/深代码高亮经 `crates/spanbay-gpui/src/ui/syntax_theme.rs` 注入，与统一封装的代码组件（`crates/spanbay-gpui/src/ui/code_editor/surface.rs`）共同在「设置 › 代码与编辑器」即时生效。
 
-外壳、按钮与标签默认不可选文字；响应与聊天正文、日志与表格单元、代码与差异、错误提示、路径、版本、ID 和地址可选。窗口标题栏经 `crates/spanbay-gpui/src/views/shell/titlebar.rs` 的 GPUI `TitleBar` 集成拖拽区与原生窗口控件。
+外壳、按钮与标签默认不可选文字；响应与聊天正文、日志与表格单元、代码与差异、错误提示、路径、版本、ID 和地址可选。窗口标题栏经 `crates/spanbay-gpui/src/views/shell/titlebar.rs` 的 GPUI `TitleBar` 集成拖拽区与原生窗口控件；主题图标直接切换浅色与深色，其他外观选项留在设置中。
 
 ### 2.2 强调与状态
 

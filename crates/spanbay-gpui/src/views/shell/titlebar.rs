@@ -13,9 +13,10 @@ use spanbay_desktop::core::proxy_url;
 
 use super::AppShell;
 use super::global_context::render_global_profile_popover;
-use super::theme_popover::render_theme_popover;
 use crate::app::actions::{current_shortcut_os, shortcut_label};
-use crate::ui::{UiIcon, app_title_bar, palette, titlebar_icon_btn, to_hsla, tr};
+use crate::ui::{
+    UiIcon, app_title_bar, palette, titlebar_icon_btn, to_hsla, tr, track_test_bounds,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GlobalProxyMode {
@@ -72,6 +73,11 @@ pub fn render_title_bar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl In
         Some(key) => format!("{} ({key})", sh.util_console()),
         None => sh.util_console().to_owned(),
     };
+    let (theme_icon, theme_tip) = if p.is_dark {
+        (UiIcon::Sun, sh.titlebar_toggle_to_light())
+    } else {
+        (UiIcon::Moon, sh.titlebar_toggle_to_dark())
+    };
 
     let toggle_btn = titlebar_icon_btn("tb-sidebar-toggle", UiIcon::PanelLeft, None, cx)
         .tooltip(sidebar_tip)
@@ -116,7 +122,16 @@ pub fn render_title_bar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl In
                     this.open_diagnostics(window, cx);
                 })),
         )
-        .child(render_theme_popover(shell, cx));
+        .child(track_test_bounds(
+            titlebar_icon_btn("tb-theme", theme_icon, None, cx)
+                .tooltip(theme_tip)
+                .accessibility_label(theme_tip)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_theme_mode(cx);
+                })),
+            || "tb-theme".to_owned(),
+        ));
 
     if !cfg!(target_os = "macos") {
         // Subtle divider separating app global actions from Windows/Linux window controls.

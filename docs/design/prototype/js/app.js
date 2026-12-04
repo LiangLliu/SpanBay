@@ -31,14 +31,14 @@
   };
   // Exact Rust parity with crates/spanbay-desktop/src/theme/accent.rs
   const ACCENT_PRESETS = [
-    { id: "indigo", name: "靛蓝", c: 0.195, h: 264.0 },
-    { id: "ocean", name: "深海青", c: 0.170, h: 236.0 },
-    { id: "teal", name: "青碧", c: 0.140, h: 192.0 },
-    { id: "emerald", name: "松石绿", c: 0.155, h: 156.0 },
-    { id: "amber", name: "暖琥珀", c: 0.155, h: 62.0 },
-    { id: "coral", name: "珊瑚橙", c: 0.175, h: 32.0 },
-    { id: "rose", name: "绯玫瑰", c: 0.185, h: 358.0 },
-    { id: "violet", name: "星云紫", c: 0.195, h: 294.0 },
+    { id: "indigo", c: 0.195, h: 264.0 },
+    { id: "ocean", c: 0.170, h: 236.0 },
+    { id: "teal", c: 0.140, h: 192.0 },
+    { id: "emerald", c: 0.155, h: 156.0 },
+    { id: "amber", c: 0.155, h: 62.0 },
+    { id: "coral", c: 0.175, h: 32.0 },
+    { id: "rose", c: 0.185, h: 358.0 },
+    { id: "violet", c: 0.195, h: 294.0 },
   ];
   const ACCENT_PRESET_MAP = Object.fromEntries(ACCENT_PRESETS.map((p) => [p.id, p]));
   const NATIVE_PALETTE_HEX = {
@@ -283,8 +283,11 @@
     if (activeHexLbl) activeHexLbl.textContent = activeAccentHex;
     const palLbl = byId("palette-active-label");
     if (palLbl) palLbl.textContent = PALETTE_NAMES[state.palette] || state.palette;
-    const tbDot = byId("tb-theme-dot");
-    if (tbDot) tbDot.hidden = state.accent === "follow";
+    const themeButton = byId("tb-theme-btn");
+    themeButton.title = isDark ? "切换到浅色" : "切换到深色";
+    themeButton.setAttribute("aria-label", themeButton.title);
+    byId("tb-theme-moon")?.toggleAttribute("hidden", isDark);
+    byId("tb-theme-sun")?.toggleAttribute("hidden", !isDark);
 
     const syn = SYNTAX_SCHEMES[state.syntaxTheme] || SYNTAX_SCHEMES.catppuccin;
     const badge = byId("syntax-active-badge");
@@ -303,23 +306,11 @@
       if (badge) badge.textContent = `${syn.name} · ${v.pair}`;
     }
 
-    window.PD.themeUi = {
-      mode: state.mode,
-      effective,
-      palette: state.palette,
-      accent: state.accent,
-      syntaxTheme: state.syntaxTheme,
-      accentSwatches: ACCENT_PRESETS.map((p) => ({ id: p.id, name: p.name, hex: presetSwatchHex(p, isDark) })),
-      syntaxes: Object.entries(SYNTAX_SCHEMES).map(([id, s]) => ({
-        id,
-        name: s.name,
-        dots: s.follow
-          ? ["var(--accent-ink)", "var(--ok)", "var(--warn)"]
-          : [(isDark ? s.dark : s.light).key, (isDark ? s.dark : s.light).str, (isDark ? s.dark : s.light).num],
-      })),
-    };
-    ov()?.refreshPopover?.("theme-quick");
   }
+
+  window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (state.mode === "system") applyTheme();
+  });
 
   function setModule(id, opts = {}) {
     if (!id) return;

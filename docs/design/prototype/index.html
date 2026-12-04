@@ -94,9 +94,9 @@
           <button class="tb-icon-btn" data-drawer="diagnostics" title="诊断与日志 (⇧⌘J)" data-kbd-title-id="app.diagnostics" data-kbd-title-zh="诊断与日志" data-kbd-title-en="Diagnostics & Logs">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
           </button>
-          <button id="tb-theme-btn" class="tb-icon-btn" data-popover="theme-quick" title="主题与代码配色">
-            <svg class="icon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-            <span id="tb-theme-dot" class="tb-status-dot dot-accent" hidden></span>
+          <button id="tb-theme-btn" class="tb-icon-btn" data-action="toggle-mode-quick" title="切换到深色" aria-label="切换到深色">
+            <svg id="tb-theme-moon" class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+            <svg id="tb-theme-sun" class="icon" viewBox="0 0 24 24" aria-hidden="true" hidden><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
           </button>
           <div class="tb-win-sep" aria-hidden="true"></div>
           <div class="tb-win-controls" aria-hidden="true">
