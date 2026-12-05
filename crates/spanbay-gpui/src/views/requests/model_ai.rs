@@ -1,6 +1,6 @@
 //! Default AI request factory, wire JSON <-> builder converters, and display formatters.
 
-use spanbay_desktop::core::app::current_time_ms;
+use spanbay_desktop::core::app::factory_service::new_entity_id;
 use spanbay_desktop::core::llm::usage::Cost;
 use spanbay_desktop::core::llm::wire::Protocol;
 use spanbay_desktop::core::model::ai_request::{AiRequestConfig, AiTarget, RequestMode};
@@ -16,7 +16,7 @@ pub fn default_ai_request(
     name: &str,
     first_model: Option<(&str, &str, &str, &str)>,
 ) -> Option<Request> {
-    let id = format!("req-{}", current_time_ms());
+    let id = new_entity_id("req");
     let mut req = Request::new(
         &id,
         workspace_id,

@@ -13,7 +13,7 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewItemKind, OpenTab, RequestsHandoff, method_str};
+use super::model::{ActiveModal, NewRequestKind, OpenTab, RequestsHandoff, method_str};
 pub use super::toolbar_url::render_http_url_strip;
 use super::toolbar_url::render_variables_popover;
 
@@ -83,7 +83,7 @@ pub fn render_doc_tabbar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                     cx,
                 ))
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_new_request_tab(NewItemKind::HttpGet, None, None, window, cx);
+                    this.open_new_request_tab(NewRequestKind::Http, None, None, window, cx);
                 })),
         ),
     );
@@ -170,6 +170,7 @@ pub fn render_identity_strip(view: &RequestsView, cx: &mut Context<RequestsView>
                 false,
                 pop_cx,
                 move |_, window, cx| {
+                    ph1.update(cx, |s, cx| s.dismiss(window, cx));
                     e1.update(cx, |this, cx| {
                         this.snapshot_active_tab(cx);
                         let cur_name = this
@@ -193,7 +194,6 @@ pub fn render_identity_strip(view: &RequestsView, cx: &mut Context<RequestsView>
                         });
                         cx.notify();
                     });
-                    ph1.update(cx, |s, cx| s.dismiss(window, cx));
                 },
             ));
 

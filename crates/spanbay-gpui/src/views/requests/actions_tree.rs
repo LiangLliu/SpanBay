@@ -1,6 +1,7 @@
 //! Workspace reload, tab open/switch/close, dirty checks, and request save/save-as.
 
 use gpui_kit::{Context, Window};
+use spanbay_desktop::core::app::factory_service::new_entity_id;
 use spanbay_desktop::core::app::request_model_service::{
     EffectiveAuthInput, request_effective_auth,
 };
@@ -19,7 +20,9 @@ use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewItemKind, OpenTab, RequestTabState, default_ai_request};
+use super::model::{
+    ActiveModal, HttpEdTab, NewRequestKind, OpenTab, RequestTabState, default_ai_request,
+};
 
 impl RequestsView {
     /// Reloads collections, nested folders, requests, environments, and optionally restores saved tabs.
@@ -268,7 +271,7 @@ impl RequestsView {
 
     pub fn open_new_request_tab(
         &mut self,
-        kind: NewItemKind,
+        kind: NewRequestKind,
         collection_id: Option<String>,
         folder_id: Option<String>,
         window: &mut Window,
@@ -279,27 +282,16 @@ impl RequestsView {
         };
         self.snapshot_active_tab(cx);
         let first_model = self.first_enabled_model_tuple();
-        let id = format!("req-{}", current_time_ms());
+        let id = new_entity_id("req");
         let Some(mut req) = (match kind {
-            NewItemKind::AiApi => default_ai_request(
+            NewRequestKind::AiApi => default_ai_request(
                 &ws,
                 "New AI Request",
                 first_model
                     .as_ref()
                     .map(|(a, b, c, d)| (a.as_str(), b.as_str(), c.as_str(), d.as_str())),
             ),
-            NewItemKind::HttpPost => {
-                Request::new(&id, &ws, "New POST Request", "https://httpbin.org/post")
-                    .ok()
-                    .map(|mut r| {
-                        r.method = HttpMethod::Post;
-                        r.body = RequestBody::Json {
-                            content: "{\n  \"key\": \"value\"\n}".into(),
-                        };
-                        r
-                    })
-            }
-            NewItemKind::Graphql => Request::new(
+            NewRequestKind::Graphql => Request::new(
                 &id,
                 &ws,
                 "New GraphQL Query",
@@ -316,7 +308,9 @@ impl RequestsView {
                 };
                 r
             }),
-            _ => Request::new(&id, &ws, "New Request", "https://httpbin.org/get").ok(),
+            NewRequestKind::Http => {
+                Request::new(&id, &ws, "New Request", "https://httpbin.org/get").ok()
+            }
         }) else {
             return;
         };
@@ -327,13 +321,12 @@ impl RequestsView {
         if let Some(fid) = folder_id {
             req.folder_id = spanbay_desktop::core::model::FolderId::new(fid).ok();
         }
-        let tid = format!("tab-new-{}", current_time_ms());
-        self.tabs
-            .push(OpenTab::Request(Box::new(RequestTabState::from_request(
-                tid.clone(),
-                req,
-                false,
-            ))));
+        let tid = new_entity_id("tab-new");
+        let mut tab_state = RequestTabState::from_request(tid.clone(), req, false);
+        if kind == NewRequestKind::Graphql {
+            tab_state.http_ed_tab = HttpEdTab::Body;
+        }
+        self.tabs.push(OpenTab::Request(Box::new(tab_state)));
         self.active_tab_id = Some(tid);
         self.hydrate_active_tab(window, cx);
         self.refresh_effective_auth(cx);

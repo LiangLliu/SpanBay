@@ -848,7 +848,7 @@
   "set.shortcut.edit.duplicate.title": "复制选中条目",
   "set.shortcut.edit.find.desc": "聚焦当前模块筛选框，或在代码编辑器内打开查找。",
   "set.shortcut.edit.find.title": "页内查找 / 聚焦筛选",
-  "set.shortcut.edit.new.desc": "按当前模块新建主要对象（请求弹窗、对话、流程、Mock 或环境）。",
+  "set.shortcut.edit.new.desc": "按当前模块新建主要对象（请求菜单、对话、流程、Mock 或环境）。",
   "set.shortcut.edit.new.title": "新建当前模块对象",
   "set.shortcut.edit.rename.desc": "就地重命名当前选中的条目或标题。",
   "set.shortcut.edit.rename.title": "重命名选中条目",

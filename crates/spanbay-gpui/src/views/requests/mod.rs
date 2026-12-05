@@ -56,8 +56,8 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task,
-    Window, div, px,
+    Context, Entity, FocusHandle, Focusable as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
 use spanbay_desktop::core::app::{
@@ -76,8 +76,8 @@ use crate::ui::{
     palette, resizable_panel, to_hsla, v_col, v_resizable,
 };
 
-pub use model::{ALL_METHODS, ActiveModal, OpenTab, RequestsHandoff};
-use model::{ConsoleRecord, NewItemKind, RequestTabState};
+pub use model::{ALL_METHODS, ActiveModal, NewMenuEntry, NewRequestKind, OpenTab, RequestsHandoff};
+use model::{ConsoleRecord, RequestTabState};
 use state_sync::default_auth_for_kind;
 
 pub struct RequestsView {
@@ -103,6 +103,9 @@ pub struct RequestsView {
     pub collapsed_nodes: HashSet<String>,
     pub agent_touched_only: bool,
     pub last_undo: Option<(UndoToken, String)>,
+    pub new_menu_open: bool,
+    pub new_menu_idx: usize,
+    pub new_menu_focus: FocusHandle,
 
     // Multi-tab state
     pub tabs: Vec<OpenTab>,
@@ -169,6 +172,8 @@ pub struct RequestsView {
     pub snippet_lang: SnippetLanguage,
     pub snippet_editor: Entity<EditorState>,
     pub modal_name_input: Entity<InputState>,
+    pub(super) modal_submitting: bool,
+    pub(super) modal_return_focus: Option<FocusHandle>,
 
     // Console & feedback
     pub console_open: bool,
@@ -199,7 +204,11 @@ impl RequestsView {
         self.active_tab_id = None;
         self.active_env_id = None;
         self.last_undo = None;
+        self.new_menu_open = false;
+        self.new_menu_idx = 0;
         self.active_modal = None;
+        self.modal_submitting = false;
+        self.modal_return_focus = None;
         if let Some(ws) = workspace_id {
             self.reload_workspace(ws, true, cx);
         }
@@ -322,7 +331,13 @@ impl RequestsView {
     }
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.new_menu_open {
+            self.new_menu_open = false;
+            cx.notify();
+            return true;
+        }
         if self.active_modal.take().is_some() {
+            self.modal_submitting = false;
             cx.notify();
             return true;
         }
@@ -357,6 +372,16 @@ impl Render for RequestsView {
         } else if self.pending_net_hydrate {
             self.pending_net_hydrate = false;
             self.hydrate_network_inputs(window, cx);
+        }
+        if self.active_modal.is_none()
+            && !self.new_menu_open
+            && let Some(prev) = self.modal_return_focus.take()
+        {
+            let cur = window.focused(cx);
+            let modal_inp_fh = self.modal_name_input.read(cx).focus_handle(cx);
+            if cur.is_none() || cur.as_ref() == Some(&modal_inp_fh) {
+                prev.focus(window, cx);
+            }
         }
         let p = palette(cx);
 
@@ -451,7 +476,7 @@ impl Render for RequestsView {
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     this.open_new_request_tab(
-                                        NewItemKind::HttpGet,
+                                        NewRequestKind::Http,
                                         None,
                                         None,
                                         window,
@@ -469,7 +494,7 @@ impl Render for RequestsView {
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     this.open_new_request_tab(
-                                        NewItemKind::AiApi,
+                                        NewRequestKind::AiApi,
                                         None,
                                         None,
                                         window,

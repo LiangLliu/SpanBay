@@ -2,14 +2,15 @@
 //! and URL <-> Query/Path sync.
 
 use gpui_kit::{Context, Window};
+use spanbay_desktop::core::app::factory_service::new_entity_id;
 use spanbay_desktop::core::app::request_model_service::{
     UrlSyncEdit, UrlSyncInput, sync_request_url, url_with_query_params,
 };
 use spanbay_desktop::core::app::{
     CopyItemInput, CopyItemKind, MoveRequestInput, SaveCollectionInput, SaveFolderInput,
-    collection_delete_impl, collection_save_impl, current_time_ms, folder_delete_impl,
-    folder_save_impl, request_delete_impl, request_move_impl, request_save_impl,
-    restore_deleted_impl, tree_copy_impl,
+    collection_delete_impl, collection_save_impl, folder_delete_impl, folder_save_impl,
+    request_delete_impl, request_move_impl, request_save_impl, restore_deleted_impl,
+    tree_copy_impl,
 };
 use spanbay_desktop::core::model::{AuthConfig, NetworkOptions, Request};
 
@@ -102,13 +103,7 @@ impl RequestsView {
                     )),
                 )
                 .or_else(|| {
-                    Request::new(
-                        format!("req-ai-{}", current_time_ms()),
-                        &ws_id,
-                        draft.title.clone(),
-                        "",
-                    )
-                    .ok()
+                    Request::new(new_entity_id("req-ai"), &ws_id, draft.title.clone(), "").ok()
                 });
                 if let Some(ref mut req) = r
                     && !draft.body.trim().is_empty()
@@ -119,22 +114,19 @@ impl RequestsView {
                 }
                 r
             }
-            spanbay_desktop::core::llm::capture::ApiClientTarget::Custom { url } => Request::new(
-                format!("req-ai-{}", current_time_ms()),
-                &ws_id,
-                draft.title,
-                url,
-            )
-            .ok()
-            .map(|mut r| {
-                r.method = spanbay_desktop::core::model::HttpMethod::Post;
-                if !draft.body.trim().is_empty() {
-                    r.body = spanbay_desktop::core::model::RequestBody::Json {
-                        content: draft.body,
-                    };
-                }
-                r
-            }),
+            spanbay_desktop::core::llm::capture::ApiClientTarget::Custom { url } => {
+                Request::new(new_entity_id("req-ai"), &ws_id, draft.title, url)
+                    .ok()
+                    .map(|mut r| {
+                        r.method = spanbay_desktop::core::model::HttpMethod::Post;
+                        if !draft.body.trim().is_empty() {
+                            r.body = spanbay_desktop::core::model::RequestBody::Json {
+                                content: draft.body,
+                            };
+                        }
+                        r
+                    })
+            }
         };
         if let Some(mut r) = req {
             r.network_options = NetworkOptions::from(&self.settings.network);
@@ -152,7 +144,7 @@ impl RequestsView {
         }
         let ws_reload = ws_id.clone();
         let input = SaveCollectionInput {
-            id: format!("col-{}", current_time_ms()),
+            id: new_entity_id("col"),
             workspace_id: ws_id,
             name: trimmed,
             description: String::new(),
@@ -166,6 +158,7 @@ impl RequestsView {
             cx,
             move |state| collection_save_impl(state, input),
             move |this, res, cx| {
+                this.modal_submitting = false;
                 match res {
                     Ok(col) => {
                         this.active_modal = None;
@@ -199,7 +192,7 @@ impl RequestsView {
             return;
         }
         let input = SaveFolderInput {
-            id: format!("fld-{}", current_time_ms()),
+            id: new_entity_id("fld"),
             collection_id,
             parent_folder_id,
             name: trimmed,
@@ -213,6 +206,7 @@ impl RequestsView {
             cx,
             move |state| folder_save_impl(state, input),
             move |this, res, cx| {
+                this.modal_submitting = false;
                 match res {
                     Ok(f) => {
                         this.active_modal = None;

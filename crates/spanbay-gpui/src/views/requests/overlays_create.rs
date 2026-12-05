@@ -5,12 +5,12 @@ use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
 use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, code_editor, h_row, icon_xs,
-    palette, section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
+    Disableable as _, Tone, UiIcon, btn_primary, code_editor, h_row, icon_xs, palette,
+    section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
 };
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewItemKind};
+use super::model::ActiveModal;
 use super::overlays::cancel_btn;
 
 fn collection_dropdown(
@@ -79,96 +79,76 @@ fn folder_dropdown(
     )
 }
 
-pub(super) fn render_new_item(
+pub(super) fn render_create_collection(
     view: &RequestsView,
-    kind: NewItemKind,
+    cx: &mut Context<RequestsView>,
+) -> (String, f32, gpui_kit::AnyElement, gpui_kit::Div) {
+    let p = palette(cx);
+    let r = crate::ui::tr(cx).requests();
+    let body = v_col()
+        .gap(px(10.0))
+        .child(
+            v_col()
+                .gap(px(6.0))
+                .child(section_heading(r.tree_name_label(), cx))
+                .child(text_input(&view.modal_name_input)),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(to_hsla(p.muted))
+                .child(r.overlays_hint_collection()),
+        );
+
+    let footer = h_row().gap(px(8.0)).child(cancel_btn(cx)).child(
+        btn_primary("new-col-create", r.tree_create())
+            .disabled(view.modal_submitting)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_create_collection(cx);
+            })),
+    );
+
+    (
+        r.overlays_create_new_collection().into(),
+        400.0,
+        body.into_any_element(),
+        footer,
+    )
+}
+
+pub(super) fn render_create_folder(
+    view: &RequestsView,
     target_col: Option<String>,
     target_fld: Option<String>,
     cx: &mut Context<RequestsView>,
 ) -> (String, f32, gpui_kit::AnyElement, gpui_kit::Div) {
     let p = palette(cx);
-    let ent = cx.entity().clone();
-    let kind_labels = [
-        "HTTP GET",
-        "HTTP POST",
-        "GraphQL",
-        "AI API",
-        crate::ui::tr(cx).requests().palette_collection(),
-        crate::ui::tr(cx).requests().overlays_create_folder(),
-    ];
-    let seg = segmented_toggle(
-        "new-item-kind-seg",
-        &kind_labels,
-        kind.index(),
-        move |idx, _, cx| {
-            let next = NewItemKind::from_index(idx);
-            ent.update(cx, |this, cx| {
-                if let Some(ActiveModal::NewItem { kind, .. }) = &mut this.active_modal {
-                    *kind = next;
-                }
-                cx.notify();
-            });
-        },
-        cx,
+    let r = crate::ui::tr(cx).requests();
+    let (resolved_col, resolved_fld) = view.resolve_folder_target(target_col, target_fld);
+    let no_cols = resolved_col.is_none();
+    let mut body = v_col().gap(px(10.0)).child(
+        v_col()
+            .gap(px(6.0))
+            .child(section_heading(r.tree_name_label(), cx))
+            .child(text_input(&view.modal_name_input)),
     );
 
-    let folder_needs_col = kind == NewItemKind::Folder && view.collections.is_empty();
-    let r = crate::ui::tr(cx).requests();
-    let hint: SharedString = match kind {
-        NewItemKind::Collection => r.overlays_hint_collection().into(),
-        NewItemKind::Folder => r.overlays_hint_folder().into(),
-        NewItemKind::AiApi => r.overlays_hint_ai().into(),
-        NewItemKind::Graphql => r.overlays_hint_graphql().into(),
-        _ => {
-            let save_k = crate::app::actions::live_shortcut_label("edit.save", cx)
-                .unwrap_or_else(|| crate::app::actions::format_live_key("secondary-s", cx));
-            r.overlays_hint_http(&save_k).into()
-        }
-    };
-
-    let mut body = v_col()
-        .gap(px(12.0))
-        .child(seg)
-        .child(div().text_xs().text_color(to_hsla(p.muted)).child(hint))
-        .child(
-            v_col()
-                .gap(px(6.0))
-                .child(section_heading(
-                    crate::ui::tr(cx).requests().tree_name_label(),
-                    cx,
-                ))
-                .child(text_input(&view.modal_name_input)),
-        );
-
-    if folder_needs_col {
-        body = body.child(alert_banner(
-            Tone::Warning,
-            crate::ui::tr(cx)
-                .requests()
-                .overlays_create_no_collections_exist_yet_switch(),
-            None,
-            cx,
-        ));
-    } else if kind != NewItemKind::Collection && !view.collections.is_empty() {
+    if !no_cols {
         let ent_col = cx.entity().clone();
         body = body.child(
             v_col()
                 .gap(px(6.0))
-                .child(section_heading(
-                    crate::ui::tr(cx).requests().overlays_create_collection(),
-                    cx,
-                ))
+                .child(section_heading(r.overlays_create_collection(), cx))
                 .child(collection_dropdown(
-                    "new-col-pick",
-                    kind != NewItemKind::Folder,
-                    &target_col,
+                    "new-fld-col-pick",
+                    false,
+                    &resolved_col,
                     view,
                     move |picked, _, cx| {
                         ent_col.update(cx, |this, cx| {
-                            if let Some(ActiveModal::NewItem {
+                            if let Some(ActiveModal::CreateFolder {
                                 target_collection_id,
                                 target_folder_id,
-                                ..
                             }) = &mut this.active_modal
                             {
                                 *target_collection_id = picked;
@@ -180,7 +160,7 @@ pub(super) fn render_new_item(
                     cx,
                 )),
         );
-        if let Some(cid_sel) = target_col.as_deref() {
+        if let Some(cid_sel) = resolved_col.as_deref() {
             let flds: Vec<_> = view
                 .folders
                 .iter()
@@ -191,21 +171,17 @@ pub(super) fn render_new_item(
                 body = body.child(
                     v_col()
                         .gap(px(6.0))
-                        .child(section_heading(
-                            crate::ui::tr(cx)
-                                .requests()
-                                .overlays_create_folder_optional(),
-                            cx,
-                        ))
+                        .child(section_heading(r.overlays_create_folder_optional(), cx))
                         .child(folder_dropdown(
-                            "new-fld-pick",
-                            crate::ui::tr(cx).requests().overlays_create_root(),
-                            &target_fld,
+                            "new-fld-parent-pick",
+                            r.overlays_create_root(),
+                            &resolved_fld,
                             &flds,
                             move |picked, _, cx| {
                                 ent_fld.update(cx, |this, cx| {
-                                    if let Some(ActiveModal::NewItem {
-                                        target_folder_id, ..
+                                    if let Some(ActiveModal::CreateFolder {
+                                        target_folder_id,
+                                        ..
                                     }) = &mut this.active_modal
                                     {
                                         *target_folder_id = picked;
@@ -220,25 +196,26 @@ pub(super) fn render_new_item(
         }
     }
 
-    let tc = target_col.clone();
-    let tf = target_fld.clone();
+    body = body.child(
+        div()
+            .text_xs()
+            .text_color(to_hsla(p.muted))
+            .child(r.overlays_hint_folder()),
+    );
+
+    let tc = resolved_col;
+    let tf = resolved_fld;
     let footer = h_row().gap(px(8.0)).child(cancel_btn(cx)).child(
-        btn_primary(
-            "new-item-create",
-            crate::ui::tr(cx).requests().tree_create(),
-        )
-        .disabled(folder_needs_col)
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.confirm_new_item_modal(kind, tc.clone(), tf.clone(), window, cx);
-        })),
+        btn_primary("new-fld-create", r.tree_create())
+            .disabled(no_cols || view.modal_submitting)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.confirm_create_folder(tc.clone(), tf.clone(), cx);
+            })),
     );
 
     (
-        crate::ui::tr(cx)
-            .requests()
-            .overlays_create_new_request_collection_or_folder()
-            .into(),
-        560.0,
+        r.overlays_create_new_folder().into(),
+        440.0,
         body.into_any_element(),
         footer,
     )

@@ -194,6 +194,24 @@ window.SpanBayOverlays = (() => {
     if (left < 12) left = 12;
     box.style.left = `${left}px`;
     box.style.top = `${top}px`;
+    if (id === "req-new") {
+      box.setAttribute("role", "menu");
+      box.style.minWidth = "224px";
+      const enabled = () => [...box.querySelectorAll(".pop-opt:not(:disabled)")];
+      const setActive = (idx) => {
+        const items = enabled();
+        if (!items.length) return;
+        const next = ((idx % items.length) + items.length) % items.length;
+        items.forEach((el, i) => el.classList.toggle("active", i === next));
+      };
+      setActive(0);
+      box.addEventListener("mousemove", (ev) => {
+        const opt = ev.target.closest(".pop-opt:not(:disabled)");
+        if (!opt) return;
+        const idx = enabled().indexOf(opt);
+        if (idx >= 0) setActive(idx);
+      });
+    }
   }
 
   function syncSniffDialogUi() {
@@ -303,6 +321,18 @@ window.SpanBayOverlays = (() => {
       const nameInp = byId("new-mock-name");
       if (nameInp) { nameInp.focus(); nameInp.select(); }
     }
+    if (id === "new-collection") {
+      const inp = byId("new-col-name");
+      if (inp) { inp.focus(); inp.select(); }
+    }
+    if (id === "new-folder") {
+      const inp = byId("new-fld-name");
+      if (inp) { inp.focus(); inp.select(); }
+    }
+    if (id === "save-as") {
+      const inp = byId("save-as-name");
+      if (inp) { inp.focus(); inp.select(); }
+    }
   }
 
   function openDrawer(id) {
@@ -337,13 +367,54 @@ window.SpanBayOverlays = (() => {
       return;
     }
 
-    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-model], [data-pick-ai-proto], [data-pick-range], [data-pick-which], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-unlisted-prov], [data-pick-flow-run], [data-pick-lang], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
+    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-new-req], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-model], [data-pick-ai-proto], [data-pick-range], [data-pick-which], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-unlisted-prov], [data-pick-flow-run], [data-pick-lang], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
     if (!t) {
       if (!e.target.closest(".pop-box")) closeAllPopovers();
       return;
     }
 
-    if (t.dataset.popover) { e.stopPropagation(); openPopover(t.dataset.popover, t); return; }
+    if (t.dataset.popover) {
+      e.stopPropagation();
+      if (
+        t.dataset.popover === "req-new" &&
+        popRoot()?.querySelector('.pop-box[data-pop-id="req-new"]')
+      ) {
+        closeAllPopovers();
+        return;
+      }
+      openPopover(t.dataset.popover, t);
+      return;
+    }
+    if (t.dataset.newReq) {
+      const kind = t.dataset.newReq;
+      closeAllPopovers();
+      const tabbar = document.querySelector(".doc-tabbar");
+      const plusBtn = tabbar?.querySelector('[data-action="new-req-tab"]');
+      if (tabbar && plusBtn) {
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.className = "doc-tab active";
+        if (kind === "ai") {
+          tab.dataset.reqMode = "ai";
+          tab.innerHTML = `<span class="tag tag-accent" style="height:17px;padding:0 5px">AI</span> 未命名 AI 请求 <span class="dirty-dot"></span><span class="doc-tab-x">×</span>`;
+          document.querySelector('[data-req-mode="ai"][data-req-primary="ai"]')?.click();
+        } else if (kind === "graphql") {
+          tab.dataset.reqMode = "http";
+          tab.innerHTML = `<span class="m-post">POST</span> 未命名 GraphQL <span class="dirty-dot"></span><span class="doc-tab-x">×</span>`;
+          document.querySelector('[data-req-mode="http"][data-req-primary="http"]')?.click();
+          document.querySelector('[data-tab-group="req-ed"] [data-tab="body"]')?.click();
+        } else {
+          tab.dataset.reqMode = "http";
+          tab.innerHTML = `<span class="m-get">GET</span> 未命名请求 <span class="dirty-dot"></span><span class="doc-tab-x">×</span>`;
+          document.querySelector('[data-req-mode="http"][data-req-primary="http"]')?.click();
+        }
+        tabbar.querySelectorAll(".doc-tab").forEach((el) => el.classList.remove("active"));
+        tabbar.insertBefore(tab, plusBtn);
+      }
+      const label = kind === "ai" ? "AI API 调试" : kind === "graphql" ? "GraphQL 请求" : "HTTP 请求";
+      toast(`已新建空白 ${label} 标签页`);
+      return;
+    }
     if (t.dataset.modal) {
       if (t.dataset.modal === "add-mcp" && window.PD.McpUi) { window.PD.McpUi.openNew("form"); return; }
       if (t.dataset.modal === "mcp-json" && window.PD.McpUi) { window.PD.McpUi.openNew("json"); return; }
@@ -702,13 +773,47 @@ window.SpanBayOverlays = (() => {
   });
 
   document.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const reqNewPop = popRoot()?.querySelector('.pop-box[data-pop-id="req-new"]');
+    if (reqNewPop && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const items = [...reqNewPop.querySelectorAll(".pop-opt:not(:disabled)")];
+      if (items.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const cur = Math.max(0, items.findIndex((el) => el.classList.contains("active")));
+        const delta = e.key === "ArrowDown" ? 1 : -1;
+        const next = ((cur + delta) % items.length + items.length) % items.length;
+        items.forEach((el, i) => el.classList.toggle("active", i === next));
+        return;
+      }
+      if (items.length && e.key === "Enter") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const active = items.find((el) => el.classList.contains("active"));
+        if (active) active.click();
+        return;
+      }
+    }
     if (e.key === "Escape") {
       if (dialogRoot()?.innerHTML) { closeDialog(); e.stopImmediatePropagation(); return; }
       if (drawerRoot()?.innerHTML) { closeDrawer(); e.stopImmediatePropagation(); return; }
-      if (popRoot()?.innerHTML) { closeAllPopovers(); e.stopImmediatePropagation(); return; }
+      if (popRoot()?.innerHTML) {
+        const anchor = window.PD?.envUi?.lastPopAnchor;
+        closeAllPopovers();
+        anchor?.focus?.();
+        e.stopImmediatePropagation();
+        return;
+      }
     }
-    if (e.key === "Enter" && !e.isComposing && (e.target?.id === "new-mock-name" || e.target?.id === "new-mock-port")) {
-      const submitBtn = byId("new-mock-submit");
+    if (e.key === "Enter" && !e.isComposing) {
+      const submitMap = {
+        "new-mock-name": "new-mock-submit",
+        "new-mock-port": "new-mock-submit",
+        "new-col-name": "new-col-submit",
+        "new-fld-name": "new-fld-submit",
+      };
+      const submitId = submitMap[e.target?.id];
+      const submitBtn = submitId ? byId(submitId) : null;
       if (submitBtn && !submitBtn.disabled) {
         e.preventDefault();
         submitBtn.click();

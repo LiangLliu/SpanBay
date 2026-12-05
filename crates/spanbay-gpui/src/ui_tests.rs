@@ -190,7 +190,7 @@ mod gpui_integration {
 
         use crate::views::requests::RequestsView;
         use crate::views::requests::model::{
-            AiEdTab, HttpEdTab, NewItemKind, OpenTab, RequestsHandoff,
+            AiEdTab, HttpEdTab, NewRequestKind, OpenTab, RequestsHandoff,
         };
 
         cx.background_executor.allow_parking();
@@ -242,15 +242,21 @@ mod gpui_integration {
             window.refresh();
         });
 
-        // 2. Open isolated HTTP GET, HTTP POST, GraphQL, and AI API tabs.
+        // 2. Open isolated HTTP, GraphQL (landing on Body tab), and AI API tabs.
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
-                v.open_new_request_tab(NewItemKind::HttpGet, None, None, window, cx);
-                v.open_new_request_tab(NewItemKind::HttpPost, None, None, window, cx);
-                v.open_new_request_tab(NewItemKind::Graphql, None, None, window, cx);
-                v.open_new_request_tab(NewItemKind::AiApi, None, None, window, cx);
+                v.open_new_request_tab(NewRequestKind::Http, None, None, window, cx);
+                v.open_new_request_tab(NewRequestKind::Graphql, None, None, window, cx);
             });
-            assert!(view.read(cx).tabs.len() >= 4);
+            assert_eq!(
+                view.read(cx).active_req().map(|t| t.http_ed_tab),
+                Some(HttpEdTab::Body),
+                "new GraphQL draft tab must land directly on Body tab"
+            );
+            view.update(cx, |v, cx| {
+                v.open_new_request_tab(NewRequestKind::AiApi, None, None, window, cx);
+            });
+            assert!(view.read(cx).tabs.len() >= 3);
             window.refresh();
         });
 
@@ -381,23 +387,34 @@ mod gpui_integration {
             window.refresh();
         });
 
-        // 9. Verify full-window `ui::modal_dialog` rendering + Enter submit for NewItem modal.
+        // 9. Verify full-window `ui::modal_dialog` rendering + Enter submit for CreateFolder modal.
         visual.update(|window, cx| {
-            let before = view.read(cx).tabs.len();
+            let col_id = view.read(cx).collections.first().map(|c| c.id.clone());
             view.update(cx, |v, cx| {
-                v.open_new_item_modal(NewItemKind::HttpPost, None, None, window, cx);
+                v.open_create_folder_modal(col_id, None, window, cx);
                 v.modal_name_input
-                    .update(cx, |i, cx| i.set_value("Create Order", window, cx));
+                    .update(cx, |i, cx| i.set_value("Orders", window, cx));
             });
             window.refresh();
             view.update(cx, |v, cx| {
                 v.submit_active_modal_on_enter(window, cx);
             });
+            window.refresh();
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            let found = visual
+                .update(|_window, cx| view.read(cx).folders.iter().any(|f| f.name == "Orders"));
+            if found {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.update(|window, cx| {
             assert!(view.read(cx).active_modal.is_none());
-            assert_eq!(view.read(cx).tabs.len(), before + 1);
-            assert_eq!(
-                view.read(cx).active_req().map(|t| t.draft.name.as_str()),
-                Some("Create Order")
+            assert!(
+                view.read(cx).folders.iter().any(|f| f.name == "Orders"),
+                "CreateFolder Enter submit must persist folder"
             );
             window.refresh();
         });
@@ -8827,6 +8844,8 @@ mod gpui_integration {
         draw(visual);
         visual.simulate_keystrokes(&sec("n"));
         draw(visual);
+        visual.run_until_parked();
+        draw(visual);
         let req_view = visual.update(|_, cx| {
             let rv = shell
                 .read(cx)
@@ -8835,10 +8854,26 @@ mod gpui_integration {
                 .clone()
                 .expect("mounted RequestsView");
             assert!(
-                rv.read(cx).active_modal.is_some(),
-                "⌘N must open Requests New Item modal"
+                rv.read(cx).new_menu_open,
+                "⌘N must open Requests anchored + New menu"
             );
             rv
+        });
+        for _ in 0..3 {
+            visual.simulate_keystrokes("down");
+            draw(visual);
+        }
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        visual.update(|_, cx| {
+            assert!(
+                !req_view.read(cx).new_menu_open,
+                "selecting Collection must close + New menu before opening modal"
+            );
+            assert!(
+                req_view.read(cx).active_modal.is_some(),
+                "Collection menu entry must open CreateCollection modal"
+            );
         });
         // IME Esc guard inside modal_name_input: composing Esc unmarks IME without closing modal.
         visual.update(|window, cx| {
@@ -11672,7 +11707,7 @@ mod gpui_integration {
     ) {
         use crate::ui::IndentInline;
         use crate::views::requests::RequestsView;
-        use crate::views::requests::model::{HttpEdTab, NewItemKind};
+        use crate::views::requests::model::{HttpEdTab, NewRequestKind};
         use crate::views::settings::SettingsView;
         use spanbay_desktop::core::app::settings_update_impl;
         use spanbay_desktop::core::executor::{CookieReport, ExecutionResult, SuggestedView};
@@ -11785,8 +11820,11 @@ mod gpui_integration {
         req_vis.run_until_parked();
         req_vis.update(|window, cx| {
             req_view.update(cx, |v, cx| {
-                v.open_new_request_tab(NewItemKind::HttpPost, None, None, window, cx);
+                v.open_new_request_tab(NewRequestKind::Http, None, None, window, cx);
                 if let Some(t) = v.active_req_mut() {
+                    t.draft.body = spanbay_desktop::core::model::RequestBody::Json {
+                        content: String::new(),
+                    };
                     t.http_ed_tab = HttpEdTab::Body;
                 }
                 cx.notify();
@@ -12117,5 +12155,429 @@ mod gpui_integration {
         );
         reopened.shutdown_blocking();
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[gpui_kit::test]
+    fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) {
+        use std::collections::BTreeMap;
+
+        use gpui_kit::Focusable as _;
+        use spanbay_desktop::core::model::ai_request::RequestMode;
+        use spanbay_desktop::core::model::{HttpMethod, ProtocolKind};
+
+        use crate::app::actions::bind_keys_and_menus;
+        use crate::ui::Root;
+        use crate::views::requests::model::{ActiveModal, HttpEdTab, NewMenuEntry};
+        use crate::views::shell::AppShell;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let _ = workspace_create_impl(
+            rt.state(),
+            "ws-new-menu".into(),
+            "New Menu Workspace".into(),
+        );
+        let settings = settings_get_impl(rt.state());
+        let (host, rx) = GpuiHostWindow::pair();
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys_and_menus(&BTreeMap::new(), cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+        visual.run_until_parked();
+
+        let draw = |visual: &mut gpui_kit::VisualTestContext| {
+            visual.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        };
+        let sec = |k: &str| {
+            if cfg!(target_os = "macos") {
+                format!("cmd-{k}")
+            } else {
+                format!("ctrl-{k}")
+            }
+        };
+        let req_entity = |visual: &mut gpui_kit::VisualTestContext| {
+            visual.update(|_, cx| {
+                shell
+                    .read(cx)
+                    .modules
+                    .requests
+                    .clone()
+                    .expect("mounted RequestsView")
+            })
+        };
+        let focus_shell = |visual: &mut gpui_kit::VisualTestContext| {
+            visual.update(|window, cx| {
+                let fh = shell.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+            });
+            draw(visual);
+        };
+
+        // Wait for RequestsView workspace to hydrate (zero collections initially).
+        for _ in 0..80 {
+            visual.run_until_parked();
+            let ready = visual.update(|_, cx| {
+                shell
+                    .read(cx)
+                    .modules
+                    .requests
+                    .as_ref()
+                    .is_some_and(|r| r.read(cx).workspace_id.is_some())
+            });
+            if ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let req = req_entity(visual);
+        focus_shell(visual);
+
+        // 1. Folder item is disabled when workspace has no collections.
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        visual.update(|_, cx| {
+            let r = req.read(cx);
+            assert!(r.collections.is_empty());
+            assert!(r.new_menu_open, "⌘N must open the anchored + New menu");
+            assert_eq!(r.new_menu_idx, NewMenuEntry::Http.index());
+            assert!(
+                !r.new_menu_enabled_entries().contains(&NewMenuEntry::Folder),
+                "Folder must be disabled when no collections exist"
+            );
+        });
+        // Four Downs wrap across the 4 enabled items (0->1->2->3->0) and never land on Folder (4).
+        for expected in [1usize, 2, 3, 0] {
+            visual.simulate_keystrokes("down");
+            draw(visual);
+            assert_eq!(
+                visual.update(|_, cx| req.read(cx).new_menu_idx),
+                expected,
+                "disabled Folder entry must be skipped by keyboard navigation"
+            );
+        }
+
+        // 2. Pressing Enter on HTTP (index 0) opens an untitled HTTP GET draft tab immediately.
+        let tabs_before_http = visual.update(|_, cx| req.read(cx).tabs.len());
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        visual.update(|_, cx| {
+            let r = req.read(cx);
+            assert!(!r.new_menu_open, "Enter must close the + New menu");
+            assert!(
+                r.active_modal.is_none(),
+                "HTTP request must not prompt for a name"
+            );
+            assert_eq!(r.tabs.len(), tabs_before_http + 1);
+            let tab = r.active_req().expect("active HTTP draft tab");
+            assert!(tab.saved_request_id.is_none());
+            assert_eq!(tab.draft.mode, RequestMode::Http);
+            assert_eq!(tab.draft.protocol, ProtocolKind::HttpRest);
+            assert_eq!(tab.draft.method, HttpMethod::Get);
+        });
+
+        // 3. Focus restored after selecting HTTP: ⌘N works immediately without refocusing shell;
+        //    ⌘N while open toggles menu closed and restores focus; ↓↓ + Enter opens AI API tab.
+        let tabs_before_ai = visual.update(|_, cx| req.read(cx).tabs.len());
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            visual.update(|_, cx| req.read(cx).new_menu_open),
+            "focus must return after selecting HTTP so ⌘N reopens menu directly"
+        );
+        // Stale highlight on disabled Folder (4) with 0 collections: Enter must NOT open a tab;
+        // Down must wrap to HTTP (0) and Up from 4 must land on Collection (3).
+        visual.update(|_, cx| {
+            req.update(cx, |v, cx| {
+                v.new_menu_idx = NewMenuEntry::Folder.index();
+                cx.notify();
+            });
+        });
+        draw(visual);
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        visual.update(|_, cx| {
+            let r = req.read(cx);
+            assert!(r.new_menu_open, "Enter on disabled Folder must not dismiss");
+            assert_eq!(
+                r.tabs.len(),
+                tabs_before_ai,
+                "Enter on disabled Folder must not fall back to opening HTTP"
+            );
+        });
+        visual.simulate_keystrokes("down");
+        draw(visual);
+        assert_eq!(
+            visual.update(|_, cx| req.read(cx).new_menu_idx),
+            NewMenuEntry::Http.index(),
+            "Down from disabled Folder must wrap to first enabled entry (Http)"
+        );
+        visual.update(|_, cx| {
+            req.update(cx, |v, cx| {
+                v.new_menu_idx = NewMenuEntry::Folder.index();
+                cx.notify();
+            });
+        });
+        draw(visual);
+        visual.simulate_keystrokes("up");
+        draw(visual);
+        assert_eq!(
+            visual.update(|_, cx| req.read(cx).new_menu_idx),
+            NewMenuEntry::Collection.index(),
+            "Up from disabled Folder must land on Collection"
+        );
+        // Pressing ⌘N again while menu is open toggles it closed and restores focus.
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            !visual.update(|_, cx| req.read(cx).new_menu_open),
+            "second ⌘N must toggle the anchored + New menu closed"
+        );
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        visual.simulate_keystrokes("down");
+        draw(visual);
+        visual.simulate_keystrokes("down");
+        draw(visual);
+        assert_eq!(
+            visual.update(|_, cx| req.read(cx).new_menu_idx),
+            NewMenuEntry::AiApi.index()
+        );
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        let first_ai_ids = visual.update(|_, cx| {
+            let r = req.read(cx);
+            assert!(!r.new_menu_open);
+            assert!(r.active_modal.is_none());
+            assert_eq!(r.tabs.len(), tabs_before_ai + 1);
+            let tab = r.active_req().expect("active AI draft tab");
+            assert!(tab.is_ai(), "↓↓ + Enter must open an AI API draft tab");
+            assert!(tab.saved_request_id.is_none());
+            (tab.tab_id.clone(), tab.draft.id.as_str().to_owned())
+        });
+        // Opening a second AI draft tab back-to-back must produce unique tab_id and draft.id.
+        visual.update(|window, cx| {
+            req.update(cx, |v, cx| {
+                v.open_new_request_tab(
+                    crate::views::requests::model::NewRequestKind::AiApi,
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
+            });
+        });
+        visual.update(|_, cx| {
+            let tab = req.read(cx).active_req().expect("second AI draft tab");
+            assert_ne!(tab.tab_id, first_ai_ids.0);
+            assert_ne!(tab.draft.id.as_str(), first_ai_ids.1);
+        });
+
+        // 4. Esc dismisses + New menu and restores focus so ⌘N works again without refocusing;
+        //    ⌘N -> Down -> Enter opens GraphQL draft landing directly on Body tab.
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(visual.update(|_, cx| req.read(cx).new_menu_open));
+        visual.simulate_keystrokes("escape");
+        draw(visual);
+        assert!(
+            !visual.update(|_, cx| req.read(cx).new_menu_open),
+            "Escape must dismiss the anchored + New menu"
+        );
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            visual.update(|_, cx| req.read(cx).new_menu_open),
+            "Esc must restore focus so ⌘N reopens menu without clicking"
+        );
+        visual.simulate_keystrokes("down");
+        draw(visual);
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        visual.update(|_, cx| {
+            let tab = req.read(cx).active_req().expect("active GraphQL draft tab");
+            assert_eq!(tab.draft.protocol, ProtocolKind::Graphql);
+            assert_eq!(tab.http_ed_tab, HttpEdTab::Body);
+        });
+
+        // 5. ⌘N -> Down x3 -> Enter closes popover, opens CreateCollection modal; ⌘N while modal
+        //    is open is blocked; rapid double Enter creates only ONE collection and restores focus.
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        for _ in 0..3 {
+            visual.simulate_keystrokes("down");
+            draw(visual);
+        }
+        assert_eq!(
+            visual.update(|_, cx| req.read(cx).new_menu_idx),
+            NewMenuEntry::Collection.index()
+        );
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        visual.update(|window, cx| {
+            let r = req.read(cx);
+            assert!(
+                !r.new_menu_open,
+                "popover must close before opening CreateCollection modal"
+            );
+            assert!(matches!(
+                r.active_modal,
+                Some(ActiveModal::CreateCollection)
+            ));
+            req.update(cx, |v, cx| {
+                assert!(v.handle_new_shortcut(window, cx));
+                assert!(
+                    !v.new_menu_open,
+                    "⌘N while CreateCollection modal is open must NOT open + New menu"
+                );
+                v.modal_name_input
+                    .update(cx, |i, cx| i.set_value("Payments API", window, cx));
+            });
+        });
+        draw(visual);
+        visual.simulate_keystrokes("enter");
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        for _ in 0..80 {
+            visual.run_until_parked();
+            let found = visual.update(|_, cx| {
+                req.read(cx)
+                    .collections
+                    .iter()
+                    .any(|c| c.name == "Payments API")
+            });
+            if found {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        draw(visual);
+        let col_id = visual.update(|_, cx| {
+            let r = req.read(cx);
+            assert!(r.active_modal.is_none());
+            let matching = r
+                .collections
+                .iter()
+                .filter(|c| c.name == "Payments API")
+                .count();
+            assert_eq!(
+                matching, 1,
+                "rapid double Enter must not create duplicate collections"
+            );
+            assert!(
+                r.new_menu_enabled_entries().contains(&NewMenuEntry::Folder),
+                "Folder must become enabled once a collection exists"
+            );
+            r.collections[0].id.clone()
+        });
+
+        // 6. Focus restored after CreateCollection submit: ⌘N -> Up wraps to enabled Folder (4) ->
+        //    Enter opens CreateFolder with cleared input (no leaked "Payments API") and default col.
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            visual.update(|_, cx| req.read(cx).new_menu_open),
+            "focus must restore after CreateCollection submit so ⌘N works immediately"
+        );
+        visual.simulate_keystrokes("up");
+        draw(visual);
+        assert_eq!(
+            visual.update(|_, cx| req.read(cx).new_menu_idx),
+            NewMenuEntry::Folder.index()
+        );
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        visual.update(|window, cx| {
+            let r = req.read(cx);
+            assert!(!r.new_menu_open);
+            assert_eq!(
+                r.modal_name_input.read(cx).value().as_str(),
+                "",
+                "CreateFolder must clear previous CreateCollection text from modal_name_input"
+            );
+            assert!(matches!(
+                &r.active_modal,
+                Some(ActiveModal::CreateFolder {
+                    target_collection_id: Some(cid),
+                    target_folder_id: None,
+                }) if cid == &col_id
+            ));
+            req.update(cx, |v, cx| {
+                v.modal_name_input
+                    .update(cx, |i, cx| i.set_value("Webhooks", window, cx));
+            });
+        });
+        draw(visual);
+        visual.simulate_keystrokes("enter");
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        for _ in 0..80 {
+            visual.run_until_parked();
+            let found =
+                visual.update(|_, cx| req.read(cx).folders.iter().any(|f| f.name == "Webhooks"));
+            if found {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        draw(visual);
+        visual.update(|window, cx| {
+            let r = req.read(cx);
+            assert!(r.active_modal.is_none());
+            assert_eq!(
+                r.folders.iter().filter(|f| f.name == "Webhooks").count(),
+                1,
+                "rapid double Enter must not create duplicate folders"
+            );
+            // Stale collection / foreign folder ids passed to open_create_folder_modal sanitize cleanly.
+            req.update(cx, |v, cx| {
+                v.open_create_folder_modal(
+                    Some("col-missing".into()),
+                    Some("fld-missing".into()),
+                    window,
+                    cx,
+                );
+                assert!(matches!(
+                    &v.active_modal,
+                    Some(ActiveModal::CreateFolder {
+                        target_collection_id: Some(cid),
+                        target_folder_id: None,
+                    }) if cid == &col_id
+                ));
+                v.dismiss_modal_if_open(cx);
+            });
+        });
+        draw(visual);
+
+        // 7. Switching modules away from Requests while + New menu is open closes the menu.
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(visual.update(|_, cx| req.read(cx).new_menu_open));
+        visual.simulate_keystrokes(&sec("2"));
+        draw(visual);
+        assert!(
+            !visual.update(|_, cx| req.read(cx).new_menu_open),
+            "navigating away from Requests must close the + New menu"
+        );
+
+        rt.shutdown_blocking();
     }
 }

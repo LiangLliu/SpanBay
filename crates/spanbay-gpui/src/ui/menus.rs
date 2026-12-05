@@ -9,9 +9,9 @@ use gpui_kit::{
 };
 
 use super::icons::{UiIcon, icon_xs};
-use super::primitives::h_row;
+use super::primitives::{h_row, v_col};
 use super::theme::{palette, to_hsla};
-
+use super::widgets::text_tooltip;
 /// Semantic OKLCH foreground color for an HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, ...).
 #[must_use]
 pub(super) fn method_color(method: &str, cx: &App) -> Hsla {
@@ -246,5 +246,58 @@ pub fn menu_item(
                 .text_xs()
                 .truncate()
                 .child(label.into()),
+        )
+}
+
+/// Compact muted group heading inside a floating popover menu.
+#[must_use]
+pub fn menu_group_label(label: impl Into<SharedString>, cx: &App) -> Div {
+    let p = palette(cx);
+    div()
+        .w_full()
+        .px(px(8.0))
+        .pt(px(4.0))
+        .pb(px(2.0))
+        .text_size(px(11.0))
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(to_hsla(p.muted))
+        .child(label.into())
+}
+
+/// Disabled popover menu row using the non-opacity disabled color recipe with explicit reason hint.
+#[must_use]
+pub fn menu_item_disabled(
+    id: impl Into<ElementId>,
+    glyph: UiIcon,
+    label: impl Into<SharedString>,
+    reason: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let p = palette(cx);
+    let compact = super::theme::is_compact(cx);
+    let py_px = if compact { 4.5 } else { 6.0 };
+    let reason_s: SharedString = reason.into();
+    let fg = to_hsla(p.faint);
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(8.0))
+        .py(px(py_px))
+        .rounded(px(7.0))
+        .cursor_default()
+        .text_color(fg)
+        .tooltip(text_tooltip(reason_s.clone()))
+        .child(div().flex_shrink_0().child(icon_xs(glyph)))
+        .child(
+            v_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(1.0))
+                .child(div().text_xs().truncate().child(label.into()))
+                .child(div().text_size(px(10.5)).truncate().child(reason_s)),
         )
 }

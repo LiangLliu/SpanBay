@@ -296,39 +296,45 @@ pub enum ScriptSubTab {
     Post,
 }
 
+/// Request protocol/mode template for immediately opening a new untitled draft tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum NewItemKind {
+pub enum NewRequestKind {
     #[default]
-    HttpGet,
-    HttpPost,
+    Http,
+    Graphql,
+    AiApi,
+}
+
+/// Ordered entries in the Requests sidebar `+ New` anchored menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewMenuEntry {
+    Http,
     Graphql,
     AiApi,
     Collection,
     Folder,
 }
 
-impl NewItemKind {
+impl NewMenuEntry {
+    pub const ALL: [Self; 5] = [
+        Self::Http,
+        Self::Graphql,
+        Self::AiApi,
+        Self::Collection,
+        Self::Folder,
+    ];
+
+    pub const WITHOUT_FOLDER: [Self; 4] =
+        [Self::Http, Self::Graphql, Self::AiApi, Self::Collection];
+
     #[must_use]
     pub const fn index(self) -> usize {
         match self {
-            Self::HttpGet => 0,
-            Self::HttpPost => 1,
-            Self::Graphql => 2,
-            Self::AiApi => 3,
-            Self::Collection => 4,
-            Self::Folder => 5,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::HttpPost,
-            2 => Self::Graphql,
-            3 => Self::AiApi,
-            4 => Self::Collection,
-            5 => Self::Folder,
-            _ => Self::HttpGet,
+            Self::Http => 0,
+            Self::Graphql => 1,
+            Self::AiApi => 2,
+            Self::Collection => 3,
+            Self::Folder => 4,
         }
     }
 }

@@ -128,6 +128,9 @@
 .pop-opt.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .pop-opt-col { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
 .pop-opt-sub { font-size: 11px; color: var(--ink-3); font-weight: 400; }
+.pop-opt.disabled, .pop-opt:disabled { color: var(--ink-4); cursor: not-allowed; }
+.pop-opt.disabled:hover, .pop-opt:disabled:hover { background: transparent; color: var(--ink-4); }
+.pop-ico { width: 14px; height: 14px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .pop-sub-well {
   margin-top: 4px; padding: 9px; border-radius: var(--r-md);
   background: var(--bg-sunken); border: 1px solid var(--border-subtle);

@@ -2,20 +2,21 @@
 //! undo banner, collections/unfiled/AI tree, polished empty states, and footer.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::model::ai_request::RequestMode;
 use spanbay_desktop::core::model::{Folder, Request};
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, empty_inline, filter_chip, h_row, icon_xs, master_pane, palette, pane_footer,
-    pane_header, search_input, section_heading, to_hsla, v_col,
+    Anchor, Popover, ScrollableElement as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon,
+    btn_primary, btn_secondary, empty_inline, filter_chip, h_row, icon_xs, kbd_chip, master_pane,
+    menu_divider, menu_group_label, menu_item_disabled, menu_option, palette, pane_footer,
+    pane_header, popover, search_input, section_heading, to_hsla, v_col,
 };
 
 use super::RequestsView;
-use super::model::{NewItemKind, RequestsHandoff, method_str};
+use super::model::{NewMenuEntry, RequestsHandoff, method_str};
 use super::sidebar_nodes::{render_collection_menu, render_folder_branch, render_request_row};
 
 pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> impl IntoElement {
@@ -286,13 +287,7 @@ pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> im
                         )
                         .icon(icon_xs(UiIcon::Folder))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_new_item_modal(
-                                NewItemKind::Collection,
-                                None,
-                                None,
-                                window,
-                                cx,
-                            );
+                            this.open_create_collection_modal(window, cx);
                         })),
                     )
                     .child(
@@ -364,17 +359,7 @@ pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> im
 
     let header = pane_header(
         crate::ui::tr(cx).requests().title(),
-        Some(
-            btn_primary(
-                "req-sidebar-new",
-                crate::ui::tr(cx).requests().sidebar_new(),
-            )
-            .icon(icon_xs(UiIcon::Plus))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.open_new_item_modal(NewItemKind::HttpGet, None, None, window, cx);
-            }))
-            .into_any_element(),
-        ),
+        Some(render_new_menu_popover(view, cx).into_any_element()),
         Some(filter_slot.into_any_element()),
         cx,
     );
@@ -406,4 +391,177 @@ pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> im
     );
 
     master_pane(header, list, Some(footer.into_any_element()), cx)
+}
+
+/// Anchored Postman-style `+ New` dropdown menu with grouped Request / Organize actions and
+/// `↑`/`↓`/`Enter`/`Esc` keyboard navigation.
+fn render_new_menu_popover(view: &RequestsView, cx: &mut Context<RequestsView>) -> Popover {
+    let ent_open = cx.entity().clone();
+    let ent_body = cx.entity().clone();
+    let trigger = btn_primary(
+        "req-sidebar-new",
+        crate::ui::tr(cx).requests().sidebar_new(),
+    )
+    .icon(icon_xs(UiIcon::Plus))
+    .dropdown_caret(true)
+    .tooltip(crate::app::actions::label_with_shortcut(
+        crate::ui::tr(cx).requests().sidebar_new(),
+        "edit.new",
+        cx,
+    ));
+
+    popover("req-sidebar-new-pop")
+        .anchor(Anchor::TopLeft)
+        .open(view.new_menu_open)
+        .track_focus(&view.new_menu_focus)
+        .on_open_change(move |open, _, cx| {
+            ent_open.update(cx, |this, cx| {
+                this.new_menu_open = *open;
+                if *open {
+                    this.new_menu_idx = 0;
+                }
+                cx.notify();
+            });
+        })
+        .trigger(trigger)
+        .content(move |_, _, pop_cx| {
+            let pop_h = pop_cx.entity().clone();
+            let (selected_idx, has_collections, menu_focus) = {
+                let v = ent_body.read(pop_cx);
+                (
+                    v.new_menu_idx,
+                    !v.collections.is_empty(),
+                    v.new_menu_focus.clone(),
+                )
+            };
+            let r = crate::ui::tr(pop_cx).requests();
+            let new_tab_kbd = crate::app::actions::live_shortcut_label("req.new_tab", pop_cx)
+                .unwrap_or_else(|| crate::app::actions::format_live_key("secondary-t", pop_cx));
+
+            let ent_key = ent_body.clone();
+            let pop_key = pop_h.clone();
+
+            let make_row = |id: &'static str,
+                            entry: NewMenuEntry,
+                            glyph: UiIcon,
+                            label: &'static str,
+                            trailing_kbd: Option<String>| {
+                let idx = entry.index();
+                let selected = selected_idx == idx;
+                let ent_click = ent_body.clone();
+                let ent_hover = ent_body.clone();
+                let ph_click = pop_h.clone();
+                let mut row = menu_option(id, selected, pop_cx, move |_, window, cx| {
+                    ph_click.update(cx, |s, cx| s.dismiss(window, cx));
+                    ent_click.update(cx, |this, cx| {
+                        this.activate_new_menu_entry(entry, window, cx);
+                    });
+                })
+                .on_hover(move |hovered, _, cx| {
+                    if *hovered {
+                        ent_hover.update(cx, |this, cx| {
+                            if this.new_menu_idx != idx {
+                                this.new_menu_idx = idx;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .child(div().flex_shrink_0().child(icon_xs(glyph)))
+                .child(div().flex_1().min_w_0().text_xs().truncate().child(label));
+                if let Some(kbd) = trailing_kbd {
+                    row = row.child(kbd_chip(kbd, pop_cx));
+                }
+                row
+            };
+
+            let mut m = div()
+                .id("req-new-menu")
+                .w(px(224.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .track_focus(&menu_focus)
+                .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                    if ev.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    match ev.keystroke.key.as_str() {
+                        "down" => {
+                            ent_key.update(cx, |this, cx| this.step_new_menu_selection(1, cx));
+                            cx.stop_propagation();
+                        }
+                        "up" => {
+                            ent_key.update(cx, |this, cx| this.step_new_menu_selection(-1, cx));
+                            cx.stop_propagation();
+                        }
+                        "enter" => {
+                            if let Some(entry) = ent_key.read(cx).selected_enabled_new_menu_entry()
+                            {
+                                pop_key.update(cx, |s, cx| s.dismiss(window, cx));
+                                ent_key.update(cx, |this, cx| {
+                                    this.activate_new_menu_entry(entry, window, cx);
+                                });
+                            }
+                            cx.stop_propagation();
+                        }
+                        "escape" => {
+                            pop_key.update(cx, |s, cx| s.dismiss(window, cx));
+                            ent_key.update(cx, |this, cx| this.close_new_menu(cx));
+                            cx.stop_propagation();
+                        }
+                        _ => {}
+                    }
+                })
+                .child(menu_group_label(r.new_menu_group_requests(), pop_cx))
+                .child(make_row(
+                    "req-new-http",
+                    NewMenuEntry::Http,
+                    UiIcon::Globe,
+                    r.new_menu_http(),
+                    Some(new_tab_kbd),
+                ))
+                .child(make_row(
+                    "req-new-graphql",
+                    NewMenuEntry::Graphql,
+                    UiIcon::Diamond,
+                    r.new_menu_graphql(),
+                    None,
+                ))
+                .child(make_row(
+                    "req-new-ai",
+                    NewMenuEntry::AiApi,
+                    UiIcon::Sparkles,
+                    r.new_menu_ai_api(),
+                    None,
+                ))
+                .child(menu_divider(pop_cx))
+                .child(menu_group_label(r.new_menu_group_organize(), pop_cx))
+                .child(make_row(
+                    "req-new-col",
+                    NewMenuEntry::Collection,
+                    UiIcon::Layers,
+                    r.new_menu_collection(),
+                    None,
+                ));
+
+            if has_collections {
+                m = m.child(make_row(
+                    "req-new-fld",
+                    NewMenuEntry::Folder,
+                    UiIcon::Folder,
+                    r.new_menu_folder(),
+                    None,
+                ));
+            } else {
+                m = m.child(menu_item_disabled(
+                    "req-new-fld-disabled",
+                    UiIcon::Folder,
+                    r.new_menu_folder(),
+                    r.overlays_create_collection_first(),
+                    pop_cx,
+                ));
+            }
+            m
+        })
 }

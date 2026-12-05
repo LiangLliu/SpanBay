@@ -77,7 +77,10 @@ pub use layout::{
     section_header, setting_row, setting_row_with_error, settings_section, settings_section_flush,
     settings_section_padded, settings_sub_well, stacked_field, subtab_strip, toolbar_strip,
 };
-pub use menus::{menu_divider, menu_item, menu_option, method_pill, pop_opt, popover_header};
+pub use menus::{
+    menu_divider, menu_group_label, menu_item, menu_item_disabled, menu_option, method_pill,
+    pop_opt, popover_header,
+};
 pub use pagination::{
     CursorPaginationBar, DEFAULT_PAGE_SIZES, PaginationBar, cursor_pagination_bar, page_slice,
     pagination_bar,

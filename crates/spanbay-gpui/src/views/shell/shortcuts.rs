@@ -18,7 +18,7 @@ use crate::app::actions::{
     ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, contexts, current_shortcut_os,
 };
 use crate::bridge::spawn_blocking_into;
-use crate::ui::sync_window_scale;
+use crate::ui::{WindowExt as _, sync_window_scale};
 const UI_FONT_MIN: u8 = 10;
 const UI_FONT_MAX: u8 = 26;
 const MONO_FONT_MIN: u8 = 10;
@@ -88,6 +88,16 @@ impl AppShell {
             .on_action(cx.listener(|this, _: &NavUsage, _, cx| this.navigate(NavModule::Usage, cx)))
             // Common edit & run verbs (propagate when the active module does not handle them)
             .on_action(cx.listener(|this, _: &NewItem, w, cx| {
+                if this.state.palette_open
+                    || this.state.shortcuts_overlay_open
+                    || this.quit_confirm.is_some()
+                    || this.workflow_modal.read(cx).is_open()
+                    || this.state.active_utility.is_some()
+                    || this.new_workspace_input.is_some()
+                    || w.has_active_sheet(cx)
+                {
+                    return;
+                }
                 if !this
                     .modules
                     .dispatch_new_item(this.state.active_module, w, cx)
@@ -259,6 +269,7 @@ impl AppShell {
     }
 
     fn after_module_change(&mut self, target: NavModule, cx: &mut Context<Self>) {
+        self.close_inactive_module_popovers(target, cx);
         self.modules.on_enter_module(target, cx);
         self.refresh_running_work(cx);
         self.new_workspace_input = None;

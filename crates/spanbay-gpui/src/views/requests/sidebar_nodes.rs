@@ -13,7 +13,9 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewItemKind, OpenTab, RequestsHandoff, TreeItemKind, method_str};
+use super::model::{
+    ActiveModal, NewRequestKind, OpenTab, RequestsHandoff, TreeItemKind, method_str,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_folder_branch(
@@ -236,21 +238,16 @@ pub(super) fn render_collection_menu(
                     danger,
                     pop_cx,
                     move |_, window, cx| {
+                        ph.update(cx, |s, cx| s.dismiss(window, cx));
                         ent_c.update(cx, |this, cx| match act {
                             0 => this.open_new_request_tab(
-                                NewItemKind::HttpGet,
+                                NewRequestKind::Http,
                                 Some(cid.clone()),
                                 None,
                                 window,
                                 cx,
                             ),
-                            1 => this.open_new_item_modal(
-                                NewItemKind::Folder,
-                                Some(cid.clone()),
-                                None,
-                                window,
-                                cx,
-                            ),
+                            1 => this.open_create_folder_modal(Some(cid.clone()), None, window, cx),
                             2 => this.open_collection_runner_tab(cid.clone(), None, window, cx),
                             3 => this.open_collection_settings_tab(cid.clone(), window, cx),
                             4 => {
@@ -278,7 +275,6 @@ pub(super) fn render_collection_menu(
                                 cx,
                             ),
                         });
-                        ph.update(cx, |s, cx| s.dismiss(window, cx));
                     },
                 ));
             }
@@ -328,16 +324,16 @@ fn render_folder_menu(
                     danger,
                     pop_cx,
                     move |_, window, cx| {
+                        ph.update(cx, |s, cx| s.dismiss(window, cx));
                         ent_c.update(cx, |this, cx| match act {
                             0 => this.open_new_request_tab(
-                                NewItemKind::HttpGet,
+                                NewRequestKind::Http,
                                 Some(cid.clone()),
                                 Some(fid.clone()),
                                 window,
                                 cx,
                             ),
-                            1 => this.open_new_item_modal(
-                                NewItemKind::Folder,
+                            1 => this.open_create_folder_modal(
                                 Some(cid.clone()),
                                 Some(fid.clone()),
                                 window,
@@ -366,7 +362,6 @@ fn render_folder_menu(
                                 cx,
                             ),
                         });
-                        ph.update(cx, |s, cx| s.dismiss(window, cx));
                     },
                 ));
             }
@@ -408,6 +403,7 @@ fn render_request_menu(req: Request, cx: &mut Context<RequestsView>) -> Popover 
                     danger,
                     pop_cx,
                     move |_, window, cx| {
+                        ph.update(cx, |s, cx| s.dismiss(window, cx));
                         let id = req_c.id.as_str().to_owned();
                         ent_c.update(cx, |this, cx| match act {
                             0 => this.copy_request_as_curl(&req_c, cx),
@@ -441,7 +437,6 @@ fn render_request_menu(req: Request, cx: &mut Context<RequestsView>) -> Popover 
                                 cx,
                             ),
                         });
-                        ph.update(cx, |s, cx| s.dismiss(window, cx));
                     },
                 ));
             }

@@ -1977,10 +1977,21 @@
     }
     if (mod && !e.shiftKey && !e.altKey && key === "n") {
       e.preventDefault();
-      const modalMap = { requests: "new-request", mock: "new-mock", flows: "new-flow", environments: "new-env", providers: "add-provider" };
-      if (modalMap[state.module]) ov()?.openDialog(modalMap[state.module]);
-      else if (state.module === "chat") ov()?.toast(`已新建对话 (${sc()?.displayKey("edit.new")})`);
-      else ov()?.toast(`新建对象 (${sc()?.displayKey("edit.new")})`);
+      if (state.module === "requests") {
+        const existing = document.querySelector('#popover-root .pop-box[data-pop-id="req-new"]');
+        if (existing) {
+          const anchor = window.PD?.envUi?.lastPopAnchor;
+          ov()?.closeAllPopovers();
+          anchor?.focus?.();
+        } else {
+          ov()?.openPopover("req-new", byId("req-new-btn"));
+        }
+      } else {
+        const modalMap = { mock: "new-mock", flows: "new-flow", environments: "new-env", providers: "add-provider" };
+        if (modalMap[state.module]) ov()?.openDialog(modalMap[state.module]);
+        else if (state.module === "chat") ov()?.toast(`已新建对话 (${sc()?.displayKey("edit.new")})`);
+        else ov()?.toast(`新建对象 (${sc()?.displayKey("edit.new")})`);
+      }
       return;
     }
     if (mod && !e.shiftKey && !e.altKey && key === ".") {
@@ -2024,7 +2035,7 @@
       if (mod && !e.shiftKey && !e.altKey && key === "l") { e.preventDefault(); byId("req-url-bar")?.focus(); ov()?.toast(`已聚焦 URL 地址栏 (${sc()?.displayKey("req.focus_url")})`); return; }
       if (mod && !e.shiftKey && !e.altKey && key === "j") { e.preventDefault(); togglePanel("console-drawer"); return; }
       if (mod && e.shiftKey && !e.altKey && key === "c") { e.preventDefault(); ov()?.toast(`已复制脱敏 cURL 到剪贴板 (${sc()?.displayKey("req.copy_curl")})`, { tone: "ok" }); return; }
-      if (mod && e.shiftKey && !e.altKey && key === "s") { e.preventDefault(); ov()?.openDialog("new-request"); return; }
+      if (mod && e.shiftKey && !e.altKey && key === "s") { e.preventDefault(); ov()?.openDialog("save-as"); return; }
     }
 
     // ── Chat-scoped Shortcuts (handled when Chat is active) ──

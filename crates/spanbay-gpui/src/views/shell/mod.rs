@@ -363,7 +363,20 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn close_inactive_module_popovers(
+        &mut self,
+        active: NavModule,
+        cx: &mut Context<Self>,
+    ) {
+        if active != NavModule::Requests
+            && let Some(req) = &self.modules.requests
+        {
+            req.update(cx, |r, cx| r.close_new_menu(cx));
+        }
+    }
+
     pub fn navigate(&mut self, module: NavModule, cx: &mut Context<Self>) {
+        self.close_inactive_module_popovers(module, cx);
         self.state.navigate(module);
         self.modules.on_enter_module(module, cx);
         self.refresh_running_work(cx);
@@ -374,6 +387,7 @@ impl AppShell {
     }
 
     pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.close_inactive_module_popovers(NavModule::Settings, cx);
         self.state.active_settings_section = section;
         self.modules.set_settings_section(section, cx);
         self.state.navigate(NavModule::Settings);

@@ -193,6 +193,41 @@ window.PD.POPOVER_TEMPLATES = {
           ${i === cur ? "<span>✓</span>" : ""}
         </button>`).join("")}`;
   },
+  "req-new": () => {
+    const kbdT = window.PD?.Shortcuts?.displayKey?.("req.new_tab") || "⌘T";
+    const hasCols = window.PD?.envUi?.hasCollections !== false
+      && !!document.querySelector("#req-tree-list [data-toggle-folder^='col-']");
+    return `
+      <div class="pop-head"><span>新建请求</span></div>
+      <button type="button" class="pop-opt active" data-new-req="http" role="menuitem">
+        <svg class="pop-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        <span class="flex-1">HTTP 请求</span>
+        <span class="kbd" data-kbd-id="req.new_tab">${kbdT}</span>
+      </button>
+      <button type="button" class="pop-opt" data-new-req="graphql" role="menuitem">
+        <svg class="pop-ico" viewBox="0 0 24 24"><path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41l-7.59-7.59a2.41 2.41 0 0 0-3.41 0Z"/></svg>
+        <span class="flex-1">GraphQL 请求</span>
+      </button>
+      <button type="button" class="pop-opt" data-new-req="ai" role="menuitem">
+        <svg class="pop-ico" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+        <span class="flex-1">AI API 调试</span>
+      </button>
+      <div class="pop-sep"></div>
+      <div class="pop-head"><span>组织容器</span></div>
+      <button type="button" class="pop-opt" data-modal="new-collection" role="menuitem">
+        <svg class="pop-ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+        <span class="flex-1">集合…</span>
+      </button>
+      ${hasCols
+        ? `<button type="button" class="pop-opt" data-modal="new-folder" role="menuitem">
+            <svg class="pop-ico" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <span class="flex-1">文件夹…</span>
+          </button>`
+        : `<button type="button" class="pop-opt disabled" disabled aria-disabled="true" title="请先创建一个集合" role="menuitem">
+            <svg class="pop-ico" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <div class="pop-opt-col"><span>文件夹…</span><span class="pop-opt-sub">请先创建一个集合</span></div>
+          </button>`}`;
+  },
 };
 
 window.PD.renderDialogSpec = (id, state) => {
@@ -245,13 +280,31 @@ window.PD.renderDialogSpec = (id, state) => {
     { name: "new-api 中转站", url: "https://relay.acme.dev" },
   ];
   const D = {
-    "new-request": {
-      title: "新建请求、集合或文件夹",
+    "new-collection": {
+      size: "sm",
+      title: "新建集合",
       body: `
-        <div class="field-col"><span class="field-label">类型</span><div class="seg"><button class="active" data-action="seg-pick">HTTP GET</button><button data-action="seg-pick">HTTP POST</button><button data-action="seg-pick">GraphQL</button><button data-action="seg-pick">AI API</button><button data-action="seg-pick">集合</button><button data-action="seg-pick">文件夹</button></div></div>
-        <div class="field-col"><span class="field-label">名称</span><div class="input-box"><input value="List customers" /></div></div>
-        <div class="field-col"><span class="field-label">保存到位置</span><div class="input-box sunken"><input value="Billing API / Customers" readonly /></div></div>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已创建请求「List customers」">创建并打开</button>`,
+        <div class="field-col"><span class="field-label">名称</span><div class="input-box"><input id="new-col-name" placeholder="输入名称…" /></div></div>
+        <p class="set-row-desc">集合用于组织接口、共享认证、集合变量和前置/后置脚本。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button id="new-col-submit" class="btn btn-primary" data-dialog-done="已创建新集合">创建</button>`,
+    },
+    "new-folder": {
+      size: "sm",
+      title: "新建文件夹",
+      body: `
+        <div class="field-col"><span class="field-label">名称</span><div class="input-box"><input id="new-fld-name" placeholder="输入名称…" /></div></div>
+        <div class="field-col"><span class="field-label">所属集合</span><div class="input-box sunken"><input value="Billing API" readonly /></div></div>
+        <div class="field-col"><span class="field-label">所属文件夹（可选）</span><div class="input-box sunken"><input value="集合根目录" readonly /></div></div>
+        <p class="set-row-desc">文件夹在所属集合下分组接口，支持多层嵌套与认证继承。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button id="new-fld-submit" class="btn btn-primary" data-dialog-done="已创建新文件夹">创建</button>`,
+    },
+    "save-as": {
+      size: "sm",
+      title: "保存请求到…",
+      body: `
+        <div class="field-col"><span class="field-label">请求名称</span><div class="input-box"><input id="save-as-name" value="List invoices" /></div></div>
+        <div class="field-col"><span class="field-label">保存位置</span><div class="input-box sunken"><input value="Billing API / Invoices" readonly /></div></div>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已另存请求到 Billing API / Invoices">保存</button>`,
     },
     "new-workspace": {
       title: "新建工作区",

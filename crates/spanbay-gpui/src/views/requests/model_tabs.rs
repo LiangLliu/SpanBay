@@ -19,8 +19,7 @@ use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
 use spanbay_desktop::state::SettingsSection;
 
 use super::model::{
-    AiEdTab, AiRespTab, HttpEdTab, HttpRespTab, NewItemKind, ScriptSubTab,
-    parse_ai_builder_from_request,
+    AiEdTab, AiRespTab, HttpEdTab, HttpRespTab, ScriptSubTab, parse_ai_builder_from_request,
 };
 
 /// Structured message card for the AI API request builder.
@@ -386,8 +385,8 @@ pub enum TreeItemKind {
 /// Active modal dialog owned by `RequestsView`.
 #[derive(Debug, Clone)]
 pub enum ActiveModal {
-    NewItem {
-        kind: NewItemKind,
+    CreateCollection,
+    CreateFolder {
         target_collection_id: Option<String>,
         target_folder_id: Option<String>,
     },

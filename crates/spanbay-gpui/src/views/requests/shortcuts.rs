@@ -7,7 +7,7 @@ use spanbay_desktop::core::model::RequestId;
 use spanbay_desktop::core::model::ai_request::AiTarget;
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewItemKind, OpenTab, TreeItemKind};
+use super::model::{ActiveModal, NewRequestKind, OpenTab, TreeItemKind};
 
 impl RequestsView {
     pub fn handle_save_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -69,13 +69,19 @@ impl RequestsView {
         }
     }
 
-    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.workspace_id.is_some() {
-            self.open_new_item_modal(NewItemKind::HttpGet, None, None, window, cx);
-            true
-        } else {
-            false
+    pub fn handle_new_shortcut(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workspace_id.is_none() {
+            return false;
         }
+        if self.active_modal.is_some() {
+            return true;
+        }
+        if self.new_menu_open {
+            self.close_new_menu(cx);
+        } else {
+            self.open_new_menu(cx);
+        }
+        true
     }
 
     pub fn handle_stop_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
@@ -150,7 +156,8 @@ impl RequestsView {
         if self.workspace_id.is_none() {
             return false;
         }
-        self.open_new_request_tab(NewItemKind::HttpGet, None, None, window, cx);
+        self.close_new_menu(cx);
+        self.open_new_request_tab(NewRequestKind::Http, None, None, window, cx);
         true
     }
 

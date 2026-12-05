@@ -389,8 +389,7 @@ impl RequestsView {
                     .map(|r| r.body_text.chars().take(200).collect())
             })
             .unwrap_or_default();
-        self.modal_name_input
-            .update(cx, |i, cx| i.set_value("extracted_var", window, cx));
+        self.focus_modal_name_input("extracted_var".into(), window, cx);
         self.active_modal = Some(ActiveModal::ExtractVariable {
             value: val,
             is_secret: false,

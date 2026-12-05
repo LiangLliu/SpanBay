@@ -12,33 +12,179 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewItemKind};
+use super::model::{ActiveModal, NewMenuEntry, NewRequestKind};
 use super::overlays_create::{
-    render_code_snippets, render_move_request, render_new_item, render_save_as,
+    render_code_snippets, render_create_collection, render_create_folder, render_move_request,
+    render_save_as,
 };
 use super::overlays_dialogs::{render_compare_modal, render_extract_var};
 
 impl RequestsView {
-    /// Opens the New Item modal, pre-selects defaults, and focuses the name input immediately.
-    pub fn open_new_item_modal(
+    /// Opens the anchored sidebar `+ New` menu, resetting highlight to the first entry.
+    pub fn open_new_menu(&mut self, cx: &mut Context<Self>) {
+        if self.workspace_id.is_none() || self.active_modal.is_some() {
+            return;
+        }
+        self.new_menu_idx = 0;
+        self.new_menu_open = true;
+        cx.notify();
+    }
+
+    /// Closes the anchored sidebar `+ New` menu if currently open.
+    pub fn close_new_menu(&mut self, cx: &mut Context<Self>) {
+        if self.new_menu_open {
+            self.new_menu_open = false;
+            cx.notify();
+        }
+    }
+
+    /// Enabled entries in the anchored `+ New` menu (Folder is disabled when no collections exist).
+    #[must_use]
+    pub fn new_menu_enabled_entries(&self) -> &'static [NewMenuEntry] {
+        if self.collections.is_empty() {
+            &NewMenuEntry::WITHOUT_FOLDER
+        } else {
+            &NewMenuEntry::ALL
+        }
+    }
+
+    /// Returns the highlighted entry only if it is currently enabled.
+    #[must_use]
+    pub fn selected_enabled_new_menu_entry(&self) -> Option<NewMenuEntry> {
+        self.new_menu_enabled_entries()
+            .iter()
+            .copied()
+            .find(|e| e.index() == self.new_menu_idx)
+    }
+
+    /// Moves the keyboard highlight in the anchored `+ New` menu across enabled entries only.
+    pub fn step_new_menu_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let enabled = self.new_menu_enabled_entries();
+        if enabled.is_empty() {
+            return;
+        }
+        let next = if let Some(cur_pos) =
+            enabled.iter().position(|e| e.index() == self.new_menu_idx)
+        {
+            let next_pos = (cur_pos as isize + delta).rem_euclid(enabled.len() as isize) as usize;
+            enabled.get(next_pos).copied()
+        } else if delta >= 0 {
+            enabled
+                .iter()
+                .copied()
+                .find(|e| e.index() > self.new_menu_idx)
+                .or_else(|| enabled.first().copied())
+        } else {
+            enabled
+                .iter()
+                .rev()
+                .copied()
+                .find(|e| e.index() < self.new_menu_idx)
+                .or_else(|| enabled.last().copied())
+        };
+        if let Some(entry) = next {
+            self.new_menu_idx = entry.index();
+            cx.notify();
+        }
+    }
+
+    /// Activates the highlighted entry in the anchored `+ New` menu (Enter key).
+    /// Returns `false` when the highlight does not point to an enabled entry.
+    pub fn confirm_new_menu_selection(
         &mut self,
-        kind: NewItemKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(entry) = self.selected_enabled_new_menu_entry() else {
+            return false;
+        };
+        self.activate_new_menu_entry(entry, window, cx);
+        true
+    }
+
+    /// Executes a chosen entry from the anchored `+ New` menu.
+    pub fn activate_new_menu_entry(
+        &mut self,
+        entry: NewMenuEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.new_menu_open = false;
+        match entry {
+            NewMenuEntry::Http => {
+                self.open_new_request_tab(NewRequestKind::Http, None, None, window, cx);
+            }
+            NewMenuEntry::Graphql => {
+                self.open_new_request_tab(NewRequestKind::Graphql, None, None, window, cx);
+            }
+            NewMenuEntry::AiApi => {
+                self.open_new_request_tab(NewRequestKind::AiApi, None, None, window, cx);
+            }
+            NewMenuEntry::Collection => {
+                self.open_create_collection_modal(window, cx);
+            }
+            NewMenuEntry::Folder => {
+                if !self.collections.is_empty() {
+                    self.open_create_folder_modal(None, None, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Resolves `(collection_id, folder_id)` against live workspace collections and folders,
+    /// falling back to the first collection and clearing any folder outside the resolved one.
+    #[must_use]
+    pub(super) fn resolve_folder_target(
+        &self,
+        target_collection_id: Option<String>,
+        target_folder_id: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        let col_id = target_collection_id
+            .filter(|cid| self.collections.iter().any(|c| c.id == *cid))
+            .or_else(|| self.collections.first().map(|c| c.id.clone()));
+        let fld_id = col_id.as_deref().and_then(|cid| {
+            target_folder_id.filter(|fid| {
+                self.folders
+                    .iter()
+                    .any(|f| f.id.as_str() == fid.as_str() && f.collection_id.as_str() == cid)
+            })
+        });
+        (col_id, fld_id)
+    }
+
+    /// Opens the compact Create Collection modal and focuses its name input immediately.
+    pub fn open_create_collection_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_modal_name_input(String::new(), window, cx);
+        self.active_modal = Some(ActiveModal::CreateCollection);
+        cx.notify();
+    }
+
+    /// Opens the compact Create Folder modal pre-selecting the target collection/folder.
+    pub fn open_create_folder_modal(
+        &mut self,
         target_collection_id: Option<String>,
         target_folder_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.modal_name_input
-            .update(cx, |i, cx| i.set_value("", window, cx));
-        self.modal_name_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
-        self.active_modal = Some(ActiveModal::NewItem {
-            kind,
-            target_collection_id: target_collection_id
-                .or_else(|| self.collections.first().map(|c| c.id.clone())),
-            target_folder_id,
+        self.new_menu_open = false;
+        let (resolved_col, resolved_fld) =
+            self.resolve_folder_target(target_collection_id, target_folder_id);
+        if resolved_col.is_none() {
+            self.status_msg = Some((
+                Tone::Warning,
+                crate::ui::tr(cx)
+                    .requests()
+                    .overlays_create_collection_first()
+                    .into(),
+            ));
+            cx.notify();
+            return;
+        }
+        self.focus_modal_name_input(String::new(), window, cx);
+        self.active_modal = Some(ActiveModal::CreateFolder {
+            target_collection_id: resolved_col,
+            target_folder_id: resolved_fld,
         });
         cx.notify();
     }
@@ -50,33 +196,37 @@ impl RequestsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.new_menu_open = false;
+        self.modal_submitting = false;
+        let modal_inp_fh = self.modal_name_input.read(cx).focus_handle(cx);
+        if self.active_modal.is_none() {
+            self.modal_return_focus = window
+                .focused(cx)
+                .filter(|fh| *fh != self.new_menu_focus && *fh != modal_inp_fh);
+        }
         self.modal_name_input
             .update(cx, |i, cx| i.set_value(value, window, cx));
-        self.modal_name_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        modal_inp_fh.focus(window, cx);
     }
 
     /// Submits the active modal when pressing Enter in `modal_name_input`.
     pub fn submit_active_modal_on_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_submitting {
+            return;
+        }
         let Some(modal) = self.active_modal.clone() else {
             return;
         };
         let name = self.modal_name_input.read(cx).value().trim().to_owned();
         match modal {
-            ActiveModal::NewItem {
-                kind,
+            ActiveModal::CreateCollection => {
+                self.confirm_create_collection(cx);
+            }
+            ActiveModal::CreateFolder {
                 target_collection_id,
                 target_folder_id,
             } => {
-                self.confirm_new_item_modal(
-                    kind,
-                    target_collection_id,
-                    target_folder_id,
-                    window,
-                    cx,
-                );
+                self.confirm_create_folder(target_collection_id, target_folder_id, cx);
             }
             ActiveModal::Rename { kind, id } if !name.is_empty() => {
                 self.rename_tree_item(kind, id, name, cx);
@@ -98,70 +248,59 @@ impl RequestsView {
         }
     }
 
-    /// Commits creation from the New Item modal (shared by click & Enter submit).
-    pub fn confirm_new_item_modal(
+    /// Commits collection creation from `ActiveModal::CreateCollection`.
+    pub fn confirm_create_collection(&mut self, cx: &mut Context<Self>) {
+        if self.modal_submitting || self.workspace_id.is_none() {
+            return;
+        }
+        self.modal_submitting = true;
+        let name = self.modal_name_input.read(cx).value().trim().to_owned();
+        self.create_collection(
+            if name.is_empty() {
+                "New Collection".into()
+            } else {
+                name
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Commits folder creation from `ActiveModal::CreateFolder`.
+    pub fn confirm_create_folder(
         &mut self,
-        kind: NewItemKind,
         target_collection_id: Option<String>,
         target_folder_id: Option<String>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.modal_submitting || self.workspace_id.is_none() {
+            return;
+        }
         let name = self.modal_name_input.read(cx).value().trim().to_owned();
-        match kind {
-            NewItemKind::Collection => {
-                self.create_collection(
-                    if name.is_empty() {
-                        "New Collection".into()
-                    } else {
-                        name
-                    },
-                    cx,
-                );
-            }
-            NewItemKind::Folder => {
-                if let Some(cid) =
-                    target_collection_id.or_else(|| self.collections.first().map(|c| c.id.clone()))
-                {
-                    self.create_folder(
-                        cid,
-                        target_folder_id,
-                        if name.is_empty() {
-                            "New Folder".into()
-                        } else {
-                            name
-                        },
-                        cx,
-                    );
+        let (resolved_col, resolved_fld) =
+            self.resolve_folder_target(target_collection_id, target_folder_id);
+        if let Some(cid) = resolved_col {
+            self.modal_submitting = true;
+            self.create_folder(
+                cid,
+                resolved_fld,
+                if name.is_empty() {
+                    "New Folder".into()
                 } else {
-                    self.status_msg = Some((
-                        Tone::Warning,
-                        crate::ui::tr(cx)
-                            .requests()
-                            .overlays_create_collection_first()
-                            .into(),
-                    ));
-                    cx.notify();
-                }
-            }
-            other => {
-                self.active_modal = None;
-                self.open_new_request_tab(
-                    other,
-                    target_collection_id,
-                    target_folder_id,
-                    window,
-                    cx,
-                );
-                if !name.is_empty()
-                    && let Some(t) = self.active_req_mut()
-                {
-                    t.draft.name = name.clone();
-                    self.name_input
-                        .update(cx, |i, cx| i.set_value(name, window, cx));
-                }
-                cx.notify();
-            }
+                    name
+                },
+                cx,
+            );
+            cx.notify();
+        } else {
+            self.status_msg = Some((
+                Tone::Warning,
+                crate::ui::tr(cx)
+                    .requests()
+                    .overlays_create_collection_first()
+                    .into(),
+            ));
+            cx.notify();
         }
     }
 }
@@ -175,11 +314,11 @@ pub fn render_active_modal(
     let p = palette(cx);
 
     let (title, width, body, footer): (String, f32, AnyElement, gpui_kit::Div) = match modal {
-        ActiveModal::NewItem {
-            kind,
+        ActiveModal::CreateCollection => render_create_collection(view, cx),
+        ActiveModal::CreateFolder {
             target_collection_id,
             target_folder_id,
-        } => render_new_item(view, kind, target_collection_id, target_folder_id, cx),
+        } => render_create_folder(view, target_collection_id, target_folder_id, cx),
         ActiveModal::CodeSnippets { values_mode } => render_code_snippets(view, values_mode, cx),
         ActiveModal::SaveAs {
             target_collection_id,
@@ -356,6 +495,7 @@ pub fn render_active_modal(
         move |_, _, cx| {
             ent.update(cx, |this, cx| {
                 this.active_modal = None;
+                this.modal_submitting = false;
                 cx.notify();
             });
         },
@@ -366,6 +506,7 @@ pub(super) fn cancel_btn(cx: &mut Context<RequestsView>) -> impl IntoElement {
     btn_secondary("req-modal-cancel", crate::ui::tr(cx).common().cancel()).on_click(cx.listener(
         |this, _, _, cx| {
             this.active_modal = None;
+            this.modal_submitting = false;
             cx.notify();
         },
     ))

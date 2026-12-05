@@ -848,7 +848,7 @@
   "set.shortcut.edit.duplicate.title": "Duplicate Selected Item",
   "set.shortcut.edit.find.desc": "Focus the active module filter bar, or open editor search.",
   "set.shortcut.edit.find.title": "Find in View",
-  "set.shortcut.edit.new.desc": "Create the primary item for the active module.",
+  "set.shortcut.edit.new.desc": "Create the primary item for the active module (requests new menu, chat, flow, mock, or environment).",
   "set.shortcut.edit.new.title": "New Item",
   "set.shortcut.edit.rename.desc": "Rename the selected item inline.",
   "set.shortcut.edit.rename.title": "Rename Selected Item",
