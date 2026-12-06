@@ -271,8 +271,10 @@ pub fn llm_diagnostics_bundle_impl(
             version: env!("CARGO_PKG_VERSION").to_owned(),
             os: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
-            language: serde_json::to_value(settings.general.language)
-                .ok()
+            language: input
+                .language
+                .and_then(|lang| serde_json::to_value(lang).ok())
+                .or_else(|| serde_json::to_value(settings.general.language).ok())
                 .and_then(|value| value.as_str().map(str::to_owned))
                 .unwrap_or_default(),
         },

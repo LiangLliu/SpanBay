@@ -287,6 +287,7 @@ pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> im
                         )
                         .icon(icon_xs(UiIcon::Folder))
                         .on_click(cx.listener(|this, _, window, cx| {
+                            this.focus_handle.focus(window, cx);
                             this.open_create_collection_modal(window, cx);
                         })),
                     )
@@ -412,7 +413,7 @@ fn render_new_menu_popover(view: &RequestsView, cx: &mut Context<RequestsView>) 
 
     popover("req-sidebar-new-pop")
         .anchor(Anchor::TopLeft)
-        .open(view.new_menu_open)
+        .open(view.new_menu_open && view.active_modal.is_none())
         .track_focus(&view.new_menu_focus)
         .on_open_change(move |open, _, cx| {
             ent_open.update(cx, |this, cx| {
@@ -435,8 +436,7 @@ fn render_new_menu_popover(view: &RequestsView, cx: &mut Context<RequestsView>) 
                 )
             };
             let r = crate::ui::tr(pop_cx).requests();
-            let new_tab_kbd = crate::app::actions::live_shortcut_label("req.new_tab", pop_cx)
-                .unwrap_or_else(|| crate::app::actions::format_live_key("secondary-t", pop_cx));
+            let new_tab_kbd = crate::app::actions::live_shortcut_label("req.new_tab", pop_cx);
 
             let ent_key = ent_body.clone();
             let pop_key = pop_h.clone();
@@ -495,7 +495,7 @@ fn render_new_menu_popover(view: &RequestsView, cx: &mut Context<RequestsView>) 
                             ent_key.update(cx, |this, cx| this.step_new_menu_selection(-1, cx));
                             cx.stop_propagation();
                         }
-                        "enter" => {
+                        "enter" | "space" => {
                             if let Some(entry) = ent_key.read(cx).selected_enabled_new_menu_entry()
                             {
                                 pop_key.update(cx, |s, cx| s.dismiss(window, cx));
@@ -519,7 +519,7 @@ fn render_new_menu_popover(view: &RequestsView, cx: &mut Context<RequestsView>) 
                     NewMenuEntry::Http,
                     UiIcon::Globe,
                     r.new_menu_http(),
-                    Some(new_tab_kbd),
+                    new_tab_kbd,
                 ))
                 .child(make_row(
                     "req-new-graphql",

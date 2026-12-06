@@ -1239,4 +1239,5 @@ fn general_language_defaults_to_system_and_loads_legacy_values() {
     );
     assert_eq!(load(r#"{"language": "zh-CN"}"#), LanguagePreference::ZhCn);
     assert_eq!(load(r#"{"language": "en"}"#), LanguagePreference::En);
+    assert_eq!(load(r#"{"language": "fr-FR"}"#), LanguagePreference::System);
 }

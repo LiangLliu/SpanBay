@@ -39,6 +39,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_module_popovers(cx);
         self.state.shortcuts_overlay_open = false;
         self.state.palette_open = true;
         let lang = self.language();
@@ -74,6 +75,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_module_popovers(cx);
         self.state.palette_open = false;
         self.new_workspace_input = None;
         self.new_workspace_sub = None;

@@ -284,8 +284,13 @@
     const palLbl = byId("palette-active-label");
     if (palLbl) palLbl.textContent = PALETTE_NAMES[state.palette] || state.palette;
     const themeButton = byId("tb-theme-btn");
-    themeButton.title = isDark ? "切换到浅色" : "切换到深色";
-    themeButton.setAttribute("aria-label", themeButton.title);
+    if (themeButton) {
+      const isEn = window.PD?.isEnglish?.() === true;
+      themeButton.title = isEn
+        ? (isDark ? "Switch to light" : "Switch to dark")
+        : (isDark ? "切换到浅色" : "切换到深色");
+      themeButton.setAttribute("aria-label", themeButton.title);
+    }
     byId("tb-theme-moon")?.toggleAttribute("hidden", isDark);
     byId("tb-theme-sun")?.toggleAttribute("hidden", !isDark);
 
@@ -397,12 +402,14 @@
     window.PD.McpUi?.onSettingsNavigate?.();
   }
 
-  function setReqMode(mode) {
+  function setReqMode(mode, clickedEl) {
     state.reqMode = mode;
     if (byId("req-http-view")) byId("req-http-view").hidden = mode !== "http";
     if (byId("req-ai-view")) byId("req-ai-view").hidden = mode !== "ai";
+    const clickedTab = clickedEl?.classList?.contains("doc-tab") ? clickedEl : null;
     document.querySelectorAll("[data-req-mode]").forEach((el) => {
-      const on = el.dataset.reqPrimary === mode;
+      const isTab = el.classList.contains("doc-tab");
+      const on = isTab && clickedTab ? el === clickedTab : el.dataset.reqPrimary === mode;
       el.classList.toggle("active", on);
       el.classList.toggle("selected", on);
     });
@@ -800,6 +807,7 @@
 
   function toggleCmd(open, prefix = "") {
     const show = open ?? cmdModal.hidden;
+    if (show) ov()?.closeAllPopovers();
     cmdModal.hidden = !show;
     if (show && cmdInput) {
       cmdInput.value = prefix;
@@ -1482,7 +1490,7 @@
     }
 
     if (t.dataset.setPage) { setSettingsPage(t.dataset.setPage); return; }
-    if (t.dataset.reqMode) { setReqMode(t.dataset.reqMode); return; }
+    if (t.dataset.reqMode) { setReqMode(t.dataset.reqMode, t); return; }
     if (t.dataset.provView) { setProvView(t.dataset.provView, t); return; }
     if (t.dataset.envPick) {
       const target = t.dataset.envPick;
@@ -2077,7 +2085,26 @@
       }
     } else state[k] = v;
   });
-  if (q.get("lang") === "en" && window.PD?.CS) window.PD.CS.lang = "en";
+  window.PD.isEnglish = () => window.PD.lang === "en";
+  window.PD.setLangPref = (pref, opts = {}) => {
+    const normalized = pref === "en" || pref === "zh-CN" ? pref : "system";
+    const eff = normalized === "en" ? "en" : "zh";
+    window.PD.generalLang = normalized;
+    window.PD.lang = eff;
+    if (window.PD.CS) window.PD.CS.lang = eff;
+    const btn = byId("set-lang-btn");
+    if (btn) {
+      const lbl = normalized === "en" ? "English" : normalized === "zh-CN" ? "中文" : (eff === "en" ? "Follow system" : "跟随系统");
+      btn.textContent = `${lbl} ▾`;
+    }
+    applyTheme();
+    if (!opts.skipSync) {
+      window.PD?.Shortcuts?.syncAllHints?.();
+      const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
+      if (openDlg?.dataset?.dialogId) ov()?.openDialog?.(openDlg.dataset.dialogId);
+    }
+  };
+  window.PD.setLangPref(q.get("lang") === "en" ? "en" : (window.PD.generalLang || "system"), { skipSync: true });
   if (q.get("rail") === "1") { state.rail = true; appWin.classList.add("rail"); }
   if (q.get("frameless") === "1") { state.frameless = true; stage.classList.add("frameless"); protoBar.hidden = true; }
 

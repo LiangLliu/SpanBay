@@ -1144,11 +1144,16 @@
     if (vb) { render(current.id, vb.dataset.csVariant); return; }
     const lb = e.target.closest("[data-cs-lang]");
     if (lb) {
-      CS.lang = lb.dataset.csLang;
+      const nextLang = lb.dataset.csLang === "en" ? "en" : "zh";
+      if (window.PD?.setLangPref) {
+        window.PD.setLangPref(nextLang === "en" ? "en" : "zh-CN");
+      } else {
+        CS.lang = nextLang;
+        window.PD?.Shortcuts?.syncAllHints?.();
+        const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
+        if (openDlg?.dataset?.dialogId) ov()?.openDialog?.(openDlg.dataset.dialogId);
+      }
       render(current.id, variant);
-      window.PD?.Shortcuts?.syncAllHints?.();
-      const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
-      if (openDlg?.dataset?.dialogId) ov()?.openDialog?.(openDlg.dataset.dialogId);
       return;
     }
     const nav = e.target.closest("[data-cs-step]");

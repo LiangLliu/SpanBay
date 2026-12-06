@@ -154,8 +154,9 @@ window.PD.POPOVER_TEMPLATES = {
   ).join(""),
   "set-language": () => {
     const cur = window.PD?.generalLang || "system";
+    const followLbl = window.PD?.isEnglish?.() ? "Follow system" : "跟随系统";
     const opts = [
-      ["system", "跟随系统"],
+      ["system", followLbl],
       ["zh-CN", "中文"],
       ["en", "English"],
     ];
@@ -245,7 +246,7 @@ window.PD.renderDialogSpec = (id, state) => {
     mockName,
     mockPort = "3001",
   } = state;
-  const isEn = window.PD?.CS?.lang === "en" || window.PD?.generalLang === "en";
+  const isEn = window.PD?.isEnglish?.() === true;
   const defaultMockName = isEn ? "Local Mock 1" : "本地 Mock 服务 1";
   const curMockName = mockName === undefined ? defaultMockName : mockName;
   const curMockPort = String(mockPort ?? "3001").trim();
@@ -286,7 +287,7 @@ window.PD.renderDialogSpec = (id, state) => {
       body: `
         <div class="field-col"><span class="field-label">名称</span><div class="input-box"><input id="new-col-name" placeholder="输入名称…" /></div></div>
         <p class="set-row-desc">集合用于组织接口、共享认证、集合变量和前置/后置脚本。</p>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button id="new-col-submit" class="btn btn-primary" data-dialog-done="已创建新集合">创建</button>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button id="new-col-submit" class="btn btn-primary" data-dialog-done="已创建新集合" disabled>创建</button>`,
     },
     "new-folder": {
       size: "sm",
@@ -296,7 +297,7 @@ window.PD.renderDialogSpec = (id, state) => {
         <div class="field-col"><span class="field-label">所属集合</span><div class="input-box sunken"><input value="Billing API" readonly /></div></div>
         <div class="field-col"><span class="field-label">所属文件夹（可选）</span><div class="input-box sunken"><input value="集合根目录" readonly /></div></div>
         <p class="set-row-desc">文件夹在所属集合下分组接口，支持多层嵌套与认证继承。</p>`,
-      foot: `<button class="btn" data-action="close-dialog">取消</button><button id="new-fld-submit" class="btn btn-primary" data-dialog-done="已创建新文件夹">创建</button>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button id="new-fld-submit" class="btn btn-primary" data-dialog-done="已创建新文件夹" disabled>创建</button>`,
     },
     "save-as": {
       size: "sm",
@@ -704,7 +705,7 @@ window.PD.renderDialogSpec = (id, state) => {
     },
     "reset-all": {
       size: "sm", tone: "danger",
-      title: "重置全部 20 页设置？",
+      title: "重置全部设置？",
       body: `<p>全部设置将恢复为出厂默认值（不删除工作区、集合、环境、服务商与历史）。</p><p class="text-muted fs-xs">重置后 60 秒内可在右下角通知条一键撤销。</p>`,
       foot: `<button class="btn btn-danger" data-dialog-undo="已将全部设置恢复出厂默认值">确认重置全部</button><button class="btn btn-primary" data-action="close-dialog">取消</button>`,
     },

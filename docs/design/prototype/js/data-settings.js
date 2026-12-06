@@ -14,7 +14,7 @@ window.PD = window.PD || {};
     general: {
       group: "通用", title: "通用", changed: 0,
       html: () => {
-        const langLabels = { system: "跟随系统", "zh-CN": "中文", en: "English" };
+        const langLabels = { system: window.PD.isEnglish?.() ? "Follow system" : "跟随系统", "zh-CN": "中文", en: "English" };
         const curLang = window.PD.generalLang || "system";
         return [
           sec("语言与启动", [

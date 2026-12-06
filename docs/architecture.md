@@ -109,7 +109,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 ### 4.2 运行与视图分离
 
-模块首次访问才挂载，之后隐藏保留实体与订阅，不停止后台任务。高频流事件经 `spanbay-desktop` 的 `CoalescingSink` 与 `subscribe_stream_into` 合帧提交；大响应与万行表格由原生 Rope 编辑器与虚拟 `DataTable` 渲染可见区，流式 Markdown 增量渲染且可划选复制。
+模块首次访问才挂载，之后隐藏保留实体与订阅，不停止后台任务。高频流事件经 `spanbay-desktop` 的 `CoalescingSink` 与 `subscribe_stream_into` 合帧提交；大响应由原生 Rope 编辑器渲染可见区，流式 Markdown 增量渲染且可划选复制。
 
 对话回合视图由 `TurnViewCache` 做两级缓存：全量键为 `(thread.version, turn_inputs_version, run_active, density)`，最后一条回合边界前的历史完成回合另按 `(session_id, ChatThreadState.messages_version, last_boundary_idx, turn_inputs_version, density)` 缓存前缀，流式增量不推进 `messages_version`，因此流式刷新只重建尾部当前回合。
 

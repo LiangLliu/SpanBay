@@ -134,6 +134,7 @@ impl AppShell {
 
     /// Opens the full-window New Workspace modal dialog and focuses its name field.
     pub fn open_new_workspace_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_module_popovers(cx);
         self.state.palette_open = false;
         self.state.active_utility = None;
         let placeholder = tr(cx).shell().workspace_new_placeholder();
@@ -281,6 +282,7 @@ impl AppShell {
         initial_tab: Option<WorkflowTab>,
         cx: &mut Context<Self>,
     ) {
+        self.close_module_popovers(cx);
         self.workflow_modal.update(cx, |m, cx| {
             m.open_for_session(session_id, run_id, initial_tab, cx);
         });

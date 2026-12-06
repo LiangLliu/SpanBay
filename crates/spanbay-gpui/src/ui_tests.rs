@@ -113,6 +113,7 @@ mod gpui_integration {
         use spanbay_desktop::core::app::settings_update_impl;
         use spanbay_desktop::core::model::settings::{SettingsSection as CoreSection, Theme};
         use spanbay_desktop::state::PaletteAction;
+        use spanbay_desktop::theme::{AccentChoice, AccentPreset, SyntaxThemeId, ThemePreferences};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -137,8 +138,14 @@ mod gpui_integration {
         });
         let shell = shell_slot.expect("mounted AppShell");
         visual.run_until_parked();
+        let custom_prefs = ThemePreferences {
+            palette: PaletteId::Amber,
+            accent: AccentChoice::Preset(AccentPreset::Teal),
+            syntax_theme: SyntaxThemeId::RosePine,
+        };
         visual.update(|window, cx| {
-            apply_palette(PaletteId::Slate, true, &settings.appearance, cx);
+            shell.update(cx, |s, cx| s.set_theme_prefs(custom_prefs, cx));
+            apply_palette(PaletteId::Amber, true, &settings.appearance, cx);
             window.refresh();
             window.draw(cx).clear(cx);
         });
@@ -161,13 +168,20 @@ mod gpui_integration {
             visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::none());
             assert!(wait_for(visual, expected), "theme toggle should apply");
             assert_eq!(settings_get_impl(rt.state()).appearance.theme, expected);
-            visual.read(|cx| assert_eq!(palette(cx).is_dark, is_dark));
+            visual.read(|cx| {
+                assert_eq!(palette(cx).is_dark, is_dark);
+                assert_eq!(
+                    shell.read(cx).state.theme_prefs(),
+                    custom_prefs,
+                    "theme toggle must preserve palette, accent, and syntax preferences"
+                );
+            });
         }
 
         visual.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.execute_palette_action(
-                    "cmd:theme".into(),
+                    "cmd:cycle-theme".into(),
                     PaletteAction::CycleThemeMode,
                     window,
                     cx,
@@ -179,6 +193,10 @@ mod gpui_integration {
             "palette action should apply"
         );
         assert_eq!(settings_get_impl(rt.state()).appearance.theme, Theme::Light);
+        visual.read(|cx| {
+            assert!(!palette(cx).is_dark);
+            assert_eq!(shell.read(cx).state.theme_prefs(), custom_prefs);
+        });
         rt.shutdown_blocking();
     }
 
@@ -453,9 +471,10 @@ mod gpui_integration {
     #[gpui_kit::test]
     fn settings_all_20_pages_and_mutations_lifecycle(cx: &mut TestAppContext) {
         use spanbay_desktop::core::model::settings::{
-            LanguagePreference, SettingsSection as CoreSection,
+            Language, LanguagePreference, SettingsSection as CoreSection,
         };
 
+        use crate::ui::apply_language;
         use crate::views::settings::SettingsView;
         use crate::views::settings::state_inputs::{
             ProxyModeChoice, SettingsModal, section_matches_query,
@@ -468,6 +487,7 @@ mod gpui_integration {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_language(Language::ZhCn, cx);
             apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
@@ -807,6 +827,7 @@ mod gpui_integration {
             }),
             "language switch to English must persist"
         );
+        visual.update(|_, cx| apply_language(Language::En, cx));
         for section in [
             SettingsSection::General,
             SettingsSection::Appearance,
@@ -866,23 +887,63 @@ mod gpui_integration {
             false
         };
 
-        // 1. Open CreateServer modal, verify port validation guard, then submit valid name + port.
+        // 1. Open CreateServer modal, verify first_port + strict port/name validation + draw +
+        //    PressEnter guard + double-submit idempotency, then submit valid name + port.
+        let _ = spanbay_desktop::core::app::settings_update_impl(
+            rt.state(),
+            spanbay_desktop::core::model::settings::SettingsSection::Mock,
+            &serde_json::json!({ "first_port": 4120 }),
+        )
+        .expect("set custom first_port");
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
                 v.open_create_server_modal(window, cx);
                 assert!(matches!(v.active_modal, Some(MockModal::CreateServer)));
-                assert_eq!(v.new_srv_port_input.read(cx).value().as_ref(), "3001");
+                assert_eq!(
+                    v.new_srv_port_input.read(cx).value().as_ref(),
+                    "4120",
+                    "empty mock list must honor Settings › Mock › first_port"
+                );
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        for bad_port in ["0", "70000", "abc", "+3001"] {
+            visual.update(|window, cx| {
+                view.update(cx, |v, cx| {
+                    v.new_srv_port_input
+                        .update(cx, |s, cx| s.set_value(bad_port, window, cx));
+                });
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            visual.simulate_keystrokes("enter");
+            visual.update(|window, cx| {
+                view.update(cx, |v, cx| {
+                    v.create_server_from_modal(cx);
+                    assert!(
+                        matches!(v.active_modal, Some(MockModal::CreateServer)),
+                        "invalid port {bad_port:?} must keep CreateServer modal open"
+                    );
+                });
+                window.refresh();
+            });
+        }
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.new_srv_name_input
+                    .update(cx, |s, cx| s.set_value("   ", window, cx));
                 v.new_srv_port_input
-                    .update(cx, |s, cx| s.set_value("70000", window, cx));
+                    .update(cx, |s, cx| s.set_value("3015", window, cx));
                 v.create_server_from_modal(cx);
                 assert!(
                     matches!(v.active_modal, Some(MockModal::CreateServer)),
-                    "invalid port must keep CreateServer modal open without creating a server"
+                    "whitespace-only server name must keep CreateServer modal open"
                 );
                 v.new_srv_name_input
                     .update(cx, |s, cx| s.set_value("Billing Mock", window, cx));
-                v.new_srv_port_input
-                    .update(cx, |s, cx| s.set_value("3015", window, cx));
+                // Double-submit back-to-back must create only a single server.
+                v.create_server_from_modal(cx);
                 v.create_server_from_modal(cx);
                 assert!(v.active_modal.is_none());
             });
@@ -897,6 +958,13 @@ mod gpui_integration {
             }),
             "created mock server should become active draft with modal name and port"
         );
+        visual.read(|cx| {
+            assert_eq!(
+                view.read(cx).servers.len(),
+                1,
+                "double-submit on CreateServer modal must persist only one server"
+            );
+        });
 
         // 2. Add CRUD route, second response branch, matching rule, data bucket, callback, and save.
         visual.update(|window, cx| {
@@ -10483,7 +10551,7 @@ mod gpui_integration {
         );
         visual.simulate_keystrokes("escape");
         draw(visual);
-        focus_shell(visual);
+        // Escape on Mock CreateServer must restore focus so ⌘D works without refocusing shell.
         let routes_before = visual.read(|cx| {
             let m = mock.read(cx);
             assert_eq!(m.active_tab, MockSubTab::Routes);
@@ -12567,7 +12635,166 @@ mod gpui_integration {
         });
         draw(visual);
 
-        // 7. Switching modules away from Requests while + New menu is open closes the menu.
+        // 7. Regression checks:
+        //    (a) Opening ⌘K while + New menu is open closes + New menu, and ⌘N is blocked while ⌘K is open.
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(visual.update(|_, cx| req.read(cx).new_menu_open));
+        visual.simulate_keystrokes(&sec("k"));
+        draw(visual);
+        visual.update(|_, cx| {
+            assert!(shell.read(cx).state.palette_open);
+            assert!(
+                !req.read(cx).new_menu_open,
+                "opening Command Palette must close the anchored + New menu"
+            );
+        });
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            !visual.update(|_, cx| req.read(cx).new_menu_open),
+            "⌘N while Command Palette is open must not open + New menu"
+        );
+        visual.simulate_keystrokes("escape");
+        draw(visual);
+
+        //    (b) Starting with focus in HTTP url_input, selecting AI API from + New switches mode
+        //        without stranding focus on the unmounted url_input.
+        visual.update(|window, cx| {
+            req.update(cx, |v, cx| {
+                v.open_new_request_tab(
+                    crate::views::requests::model::NewRequestKind::Http,
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
+                v.url_input.update(cx, |i, cx| i.focus(window, cx));
+            });
+        });
+        draw(visual);
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        visual.simulate_keystrokes("down");
+        draw(visual);
+        visual.simulate_keystrokes("down");
+        draw(visual);
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        assert!(visual.update(|_, cx| req.read(cx).active_req().is_some_and(|t| t.is_ai())));
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            visual.update(|_, cx| req.read(cx).new_menu_open),
+            "selecting AI API while url_input was focused must keep shortcuts live"
+        );
+
+        //    (c) Clicking Cancel or Create inside CreateCollection modal restores focus so ⌘N works
+        //        immediately without clicking back into the window.
+        for _ in 0..3 {
+            visual.simulate_keystrokes("down");
+            draw(visual);
+        }
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        let cancel_pt = test_bounds(visual, "req-modal-cancel")
+            .expect("req-modal-cancel bounds")
+            .center();
+        visual.simulate_mouse_down(
+            cancel_pt,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        visual.simulate_mouse_up(
+            cancel_pt,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        draw(visual);
+        assert!(visual.update(|_, cx| req.read(cx).active_modal.is_none()));
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            visual.update(|_, cx| req.read(cx).new_menu_open),
+            "clicking Cancel in CreateCollection must restore focus so ⌘N works immediately"
+        );
+        for _ in 0..3 {
+            visual.simulate_keystrokes("down");
+            draw(visual);
+        }
+        visual.simulate_keystrokes("enter");
+        draw(visual);
+        visual.update(|window, cx| {
+            req.update(cx, |v, cx| {
+                v.modal_name_input
+                    .update(cx, |i, cx| i.set_value("Billing API", window, cx));
+            });
+        });
+        draw(visual);
+        let create_pt = test_bounds(visual, "new-col-create")
+            .expect("new-col-create bounds")
+            .center();
+        visual.simulate_mouse_down(
+            create_pt,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        visual.simulate_mouse_up(
+            create_pt,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.update(|_, cx| {
+                req.read(cx)
+                    .collections
+                    .iter()
+                    .any(|c| c.name == "Billing API")
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        draw(visual);
+        visual.simulate_keystrokes(&sec("n"));
+        draw(visual);
+        assert!(
+            visual.update(|_, cx| req.read(cx).new_menu_open),
+            "clicking Create in CreateCollection must restore focus so ⌘N works immediately"
+        );
+        visual.simulate_keystrokes("escape");
+        draw(visual);
+        // Cross-collection folder ID sanitization: a valid folder from col 1 passed with col 2 clears folder.
+        visual.update(|window, cx| {
+            let (col2_id, fld1_id) = {
+                let r = req.read(cx);
+                let c2 = r
+                    .collections
+                    .iter()
+                    .find(|c| c.name == "Billing API")
+                    .expect("Billing API collection")
+                    .id
+                    .clone();
+                let f1 = r.folders[0].id.as_str().to_owned();
+                (c2, f1)
+            };
+            req.update(cx, |v, cx| {
+                v.open_create_folder_modal(Some(col2_id.clone()), Some(fld1_id), window, cx);
+                assert!(matches!(
+                    &v.active_modal,
+                    Some(ActiveModal::CreateFolder {
+                        target_collection_id: Some(cid),
+                        target_folder_id: None,
+                    }) if cid == &col2_id
+                ));
+                v.dismiss_modal_if_open(cx);
+            });
+        });
+        draw(visual);
+
+        //    (d) Switching modules away from Requests via ⌘2 while + New menu is open closes the
+        //        menu AND restores shell focus so ⌘1 immediately returns to Requests.
         visual.simulate_keystrokes(&sec("n"));
         draw(visual);
         assert!(visual.update(|_, cx| req.read(cx).new_menu_open));
@@ -12576,6 +12803,17 @@ mod gpui_integration {
         assert!(
             !visual.update(|_, cx| req.read(cx).new_menu_open),
             "navigating away from Requests must close the + New menu"
+        );
+        assert_eq!(
+            visual.read(|cx| shell.read(cx).state.active_module),
+            NavModule::Mock
+        );
+        visual.simulate_keystrokes(&sec("1"));
+        draw(visual);
+        assert_eq!(
+            visual.read(|cx| shell.read(cx).state.active_module),
+            NavModule::Requests,
+            "switching modules while + New menu was open must restore focus so ⌘1 works immediately"
         );
 
         rt.shutdown_blocking();

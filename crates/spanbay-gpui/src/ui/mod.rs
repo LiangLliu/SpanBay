@@ -64,8 +64,9 @@ pub use data::{
     table_header,
 };
 pub use dialog::{
-    mcp_modal_dialog, modal_dialog, modal_dialog_with_subtitle, responsive_modal_bounds,
-    responsive_sheet_width, toned_modal_dialog, viewport_modal,
+    mcp_modal_dialog, modal_dialog, modal_dialog_tracked, modal_dialog_with_subtitle,
+    modal_dialog_with_subtitle_tracked, responsive_modal_bounds, responsive_sheet_width,
+    toned_modal_dialog, viewport_modal,
 };
 pub use feedback::{
     alert_banner, dismissible_banner, empty_inline, empty_state, empty_state_with_actions,

@@ -25,8 +25,8 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use gpui_kit::{
-    AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Window, div, px,
+    AppContext as _, Context, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::model::items::{MockRuleOperator, MockRuleTarget};
@@ -158,12 +158,13 @@ impl MockView {
             }),
         );
         for create_inp in [&new_srv_name_input, &new_srv_port_input] {
-            subs.push(cx.subscribe(create_inp, |this, _, ev: &InputEvent, cx| {
+            subs.push(cx.subscribe(create_inp, |this, inp, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change)
                     && matches!(this.active_modal, Some(MockModal::CreateServer))
                 {
                     cx.notify();
                 } else if matches!(ev, InputEvent::PressEnter { .. })
+                    && !inp.read(cx).is_composing()
                     && matches!(this.active_modal, Some(MockModal::CreateServer))
                 {
                     this.create_server_from_modal(cx);
@@ -233,6 +234,9 @@ impl MockView {
             try_it_busy: false,
             try_it_result: None,
             active_modal: None,
+            focus_handle: cx.focus_handle(),
+            modal_focus: cx.focus_handle(),
+            modal_return_focus: None,
             status_msg: None,
             pending_sync: false,
             syncing: false,
@@ -264,6 +268,7 @@ impl MockView {
         self.try_it_busy = false;
         self.try_it_result = None;
         self.active_modal = None;
+        self.modal_return_focus = None;
         if let Some(ws) = workspace_id {
             self.reload(ws, cx);
         }
@@ -296,6 +301,19 @@ impl MockView {
 impl Render for MockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
+        if self.active_modal.is_none()
+            && let Some(prev) = self.modal_return_focus.take()
+        {
+            let cur = window.focused(cx);
+            let name_fh = self.new_srv_name_input.read(cx).focus_handle(cx);
+            let port_fh = self.new_srv_port_input.read(cx).focus_handle(cx);
+            let in_modal = self.modal_focus.contains_focused(window, cx)
+                || cur.as_ref() == Some(&name_fh)
+                || cur.as_ref() == Some(&port_fh);
+            if cur.is_none() || in_modal {
+                prev.focus(window, cx);
+            }
+        }
         if self.pending_sync {
             self.sync_inputs(window, cx);
         }
@@ -499,6 +517,7 @@ impl Render for MockView {
                             .icon(icon_xs(UiIcon::Plus))
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
+                                    this.focus_handle.focus(window, cx);
                                     this.open_create_server_modal(window, cx);
                                 },
                             )),
@@ -521,16 +540,21 @@ impl Render for MockView {
             ))
         };
 
-        let mut root = div().relative().size_full().bg(to_hsla(p.surface)).child(
-            h_resizable("mock-split")
-                .child(
-                    resizable_panel()
-                        .size(px(260.0))
-                        .size_range(px(210.0)..px(380.0))
-                        .child(left),
-                )
-                .child(resizable_panel().child(right)),
-        );
+        let mut root = div()
+            .relative()
+            .size_full()
+            .bg(to_hsla(p.surface))
+            .track_focus(&self.focus_handle)
+            .child(
+                h_resizable("mock-split")
+                    .child(
+                        resizable_panel()
+                            .size(px(260.0))
+                            .size_range(px(210.0)..px(380.0))
+                            .child(left),
+                    )
+                    .child(resizable_panel().child(right)),
+            );
         if let Some(modal) = modals::render_modal(self, window, cx) {
             root = root.child(modal);
         }

@@ -135,7 +135,7 @@ cargo test -p spanbay-core --release --locked --test gateway_latency -- --ignore
 
 ```bash
 SMOKE_HOME=$(mktemp -d)
-env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u GEMINI_CLI_HOME \
+env -u SPANBAY_DATA_DIR -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u GEMINI_CLI_HOME \
     HOME="$SMOKE_HOME" CFFIXED_USER_HOME="$SMOKE_HOME" XDG_DATA_HOME="$SMOKE_HOME/.local/share" \
     XDG_CONFIG_HOME="$SMOKE_HOME/.config" XDG_CACHE_HOME="$SMOKE_HOME/.cache" target/release/spanbay
 ```

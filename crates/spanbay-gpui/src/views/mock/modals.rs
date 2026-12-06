@@ -8,10 +8,11 @@ use gpui_kit::{
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary,
     code_editor, form_input, form_input_with_prefix, h_row, icon_xs, modal_dialog,
-    modal_dialog_with_subtitle, palette, segmented_toggle, setting_row, stacked_field, to_hsla,
-    toggle_switch, toned_modal_dialog, v_col,
+    modal_dialog_with_subtitle_tracked, palette, segmented_toggle, setting_row, stacked_field,
+    to_hsla, toggle_switch, toned_modal_dialog, v_col,
 };
 
+use super::actions::parse_mock_port;
 use super::state::{MockImportFormat, MockModal, MockView};
 
 pub fn render_modal(
@@ -32,13 +33,8 @@ pub fn render_modal(
         MockModal::CreateServer => {
             let m = crate::ui::Tr(view.lang).mock();
             let name_ok = !view.new_srv_name_input.read(cx).value().trim().is_empty();
-            let port_ok = view
-                .new_srv_port_input
-                .read(cx)
-                .value()
-                .trim()
-                .parse::<u16>()
-                .is_ok_and(|p| p > 0);
+            let port_ok =
+                parse_mock_port(view.new_srv_port_input.read(cx).value().as_ref()).is_some();
             let can_create = name_ok && port_ok;
             let port_err = (!port_ok).then(|| SharedString::from(m.modals_port_range_error()));
             let body = v_col()
@@ -86,13 +82,14 @@ pub fn render_modal(
                         })),
                 )
                 .into_any_element();
-            modal_dialog_with_subtitle(
+            modal_dialog_with_subtitle_tracked(
                 "mock-create-modal",
                 m.mock_new_mock_server(),
                 m.modals_starts_with_a_default_get(),
                 440.0,
                 body,
                 footer,
+                &view.modal_focus,
                 window,
                 cx,
                 on_close,

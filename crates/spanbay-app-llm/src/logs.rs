@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use spanbay_model::settings::Language;
 
 use super::client_writers::gateway_url;
 use super::{with_connection, with_db_blocking};
@@ -92,6 +93,10 @@ pub struct DiagnosticsBundleInput {
     /// redacted) capture is added; the bundle then lists that row and the 20 before it.
     #[serde(default)]
     pub include_bodies_of: Option<i64>,
+    /// Resolved concrete UI language supplied by the desktop host when `general.language` is
+    /// `LanguagePreference::System`.
+    #[serde(default)]
+    pub language: Option<Language>,
 }
 
 /// One page of rows, newest first: those older than `before_id`, at most `limit` (default 200,

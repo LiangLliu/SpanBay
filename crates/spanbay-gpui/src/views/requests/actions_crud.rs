@@ -143,6 +143,7 @@ impl RequestsView {
             return;
         }
         let ws_reload = ws_id.clone();
+        let submit_gen = self.modal_submit_gen;
         let input = SaveCollectionInput {
             id: new_entity_id("col"),
             workspace_id: ws_id,
@@ -158,18 +159,35 @@ impl RequestsView {
             cx,
             move |state| collection_save_impl(state, input),
             move |this, res, cx| {
-                this.modal_submitting = false;
+                let same_modal = this.modal_submit_gen == submit_gen;
+                if same_modal {
+                    this.modal_submitting = false;
+                }
+                let same_ws = this.workspace_id.as_deref() == Some(ws_reload.as_str());
                 match res {
                     Ok(col) => {
-                        this.active_modal = None;
-                        let msg = tr(cx).requests().act_created_collection(&col.name);
-                        this.status_msg = Some((Tone::Success, msg));
-                        if !this.collections.iter().any(|c| c.id == col.id) {
-                            this.collections.push(col);
+                        if same_modal {
+                            this.active_modal = None;
+                            this.modal_error = None;
                         }
-                        this.reload_workspace_no_window(ws_reload, cx);
+                        if same_ws {
+                            let msg = tr(cx).requests().act_created_collection(&col.name);
+                            this.status_msg = Some((Tone::Success, msg));
+                            if !this.collections.iter().any(|c| c.id == col.id) {
+                                this.collections.push(col);
+                            }
+                            this.reload_workspace_no_window(ws_reload, cx);
+                        }
                     }
-                    Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
+                    Err(err) => {
+                        let msg = err.message().to_owned();
+                        if same_modal {
+                            this.modal_error = Some(msg.clone());
+                        }
+                        if same_ws {
+                            this.status_msg = Some((Tone::Danger, msg));
+                        }
+                    }
                 }
                 cx.notify();
             },
@@ -191,6 +209,7 @@ impl RequestsView {
         if trimmed.is_empty() {
             return;
         }
+        let submit_gen = self.modal_submit_gen;
         let input = SaveFolderInput {
             id: new_entity_id("fld"),
             collection_id,
@@ -206,18 +225,35 @@ impl RequestsView {
             cx,
             move |state| folder_save_impl(state, input),
             move |this, res, cx| {
-                this.modal_submitting = false;
+                let same_modal = this.modal_submit_gen == submit_gen;
+                if same_modal {
+                    this.modal_submitting = false;
+                }
+                let same_ws = this.workspace_id.as_deref() == Some(ws_reload.as_str());
                 match res {
                     Ok(f) => {
-                        this.active_modal = None;
-                        let msg = tr(cx).requests().act_created_folder(&f.name);
-                        this.status_msg = Some((Tone::Success, msg));
-                        if !this.folders.iter().any(|x| x.id == f.id) {
-                            this.folders.push(f);
+                        if same_modal {
+                            this.active_modal = None;
+                            this.modal_error = None;
                         }
-                        this.reload_workspace_no_window(ws_reload, cx);
+                        if same_ws {
+                            let msg = tr(cx).requests().act_created_folder(&f.name);
+                            this.status_msg = Some((Tone::Success, msg));
+                            if !this.folders.iter().any(|x| x.id == f.id) {
+                                this.folders.push(f);
+                            }
+                            this.reload_workspace_no_window(ws_reload, cx);
+                        }
                     }
-                    Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
+                    Err(err) => {
+                        let msg = err.message().to_owned();
+                        if same_modal {
+                            this.modal_error = Some(msg.clone());
+                        }
+                        if same_ws {
+                            this.status_msg = Some((Tone::Danger, msg));
+                        }
+                    }
                 }
                 cx.notify();
             },

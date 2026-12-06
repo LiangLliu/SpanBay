@@ -191,13 +191,21 @@ impl RequestsView {
                 }
             }),
         );
-        subs.push(
-            cx.subscribe_in(&modal_name_input, window, |this, _, ev, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+        subs.push(cx.subscribe_in(
+            &modal_name_input,
+            window,
+            |this, inp, ev, window, cx| match ev {
+                InputEvent::Change => {
+                    if this.modal_error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } if !inp.read(cx).is_composing() => {
                     this.submit_active_modal_on_enter(window, cx);
                 }
-            }),
-        );
+                _ => {}
+            },
+        ));
         // Editing any per-request Network input switches that field from Follow Global → Override.
         subs.push(
             cx.subscribe(&net_timeout_input, |this, ent, ev: &InputEvent, cx| {
@@ -364,7 +372,11 @@ impl RequestsView {
             snippet_lang: SnippetLanguage::Curl,
             snippet_editor,
             modal_name_input,
+            focus_handle: cx.focus_handle(),
+            modal_focus: cx.focus_handle(),
             modal_submitting: false,
+            modal_submit_gen: 0,
+            modal_error: None,
             modal_return_focus: None,
             console_open: false,
             console_entries: Vec::new(),

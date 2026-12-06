@@ -11,6 +11,7 @@ use super::model::{ActiveModal, NewRequestKind, OpenTab, TreeItemKind};
 
 impl RequestsView {
     pub fn handle_save_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_new_menu(cx);
         self.snapshot_active_tab(cx);
         match self.active_tab() {
             Some(OpenTab::Request(_)) => {
@@ -26,6 +27,7 @@ impl RequestsView {
     }
 
     pub fn handle_save_as_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_new_menu(cx);
         self.snapshot_active_tab(cx);
         let Some(tab) = self.active_req() else {
             return false;
@@ -50,6 +52,7 @@ impl RequestsView {
     }
 
     pub fn handle_send_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_new_menu(cx);
         self.snapshot_active_tab(cx);
         match self.active_tab() {
             Some(OpenTab::Request(t)) if t.is_ai() => {
@@ -103,6 +106,7 @@ impl RequestsView {
         if self.workspace_id.is_none() {
             return false;
         }
+        self.close_new_menu(cx);
         self.search_input.update(cx, |i, cx| {
             i.focus(window, cx);
             i.select_all(window, cx);
@@ -116,6 +120,7 @@ impl RequestsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.close_new_menu(cx);
         match self.active_tab() {
             Some(OpenTab::Request(t)) if t.is_ai() => {
                 if matches!(
@@ -147,6 +152,7 @@ impl RequestsView {
         if self.workspace_id.is_none() {
             return false;
         }
+        self.close_new_menu(cx);
         self.console_open = !self.console_open;
         cx.notify();
         true
@@ -169,6 +175,7 @@ impl RequestsView {
         let Some(tid) = self.active_tab_id.clone() else {
             return false;
         };
+        self.close_new_menu(cx);
         self.request_close_tab(&tid, window, cx);
         true
     }
@@ -183,6 +190,7 @@ impl RequestsView {
         if len < 2 {
             return false;
         }
+        self.close_new_menu(cx);
         let cur_idx = self
             .active_tab_id
             .as_deref()
@@ -195,6 +203,7 @@ impl RequestsView {
     }
 
     pub fn handle_copy_curl_shortcut(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        self.close_new_menu(cx);
         self.snapshot_active_tab(cx);
         let req = self.active_req().map(|t| t.draft.clone())?;
         self.copy_request_as_curl(&req, cx);
@@ -206,6 +215,7 @@ impl RequestsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.close_new_menu(cx);
         self.snapshot_active_tab(cx);
         match self.active_tab() {
             Some(OpenTab::Request(t)) => {
@@ -236,6 +246,7 @@ impl RequestsView {
     }
 
     pub fn handle_rename_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_new_menu(cx);
         match self.active_tab() {
             Some(OpenTab::Request(t)) => {
                 if let Some(rid) = t.saved_request_id.clone() {

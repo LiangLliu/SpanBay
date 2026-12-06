@@ -1,13 +1,13 @@
 //! Workspace reload, tab open/switch/close, dirty checks, and request save/save-as.
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, Focusable as _, Window};
 use spanbay_desktop::core::app::factory_service::new_entity_id;
 use spanbay_desktop::core::app::request_model_service::{
     EffectiveAuthInput, request_effective_auth,
 };
 use spanbay_desktop::core::app::tab_session_service::tab_session_load;
 use spanbay_desktop::core::app::{
-    ai_config_get_impl, collection_list_impl, current_time_ms, environment_list_impl,
+    ai_config_get_impl, collection_list_impl, environment_list_impl,
     environment_resolved_list_impl, folder_list_impl, request_list_impl, request_save_checked_impl,
     request_save_impl, settings_get_impl,
 };
@@ -96,14 +96,14 @@ impl RequestsView {
                         this.active_tab_id = Some(tid);
                     } else if let Some(ws) = this.workspace_id.clone()
                         && let Ok(mut blank) = Request::new(
-                            format!("req-{}", current_time_ms()),
+                            new_entity_id("req"),
                             &ws,
                             "Untitled Request",
                             "https://httpbin.org/get",
                         )
                     {
                         blank.network_options = NetworkOptions::from(&this.settings.network);
-                        let tid = format!("tab-draft-{}", current_time_ms());
+                        let tid = new_entity_id("tab-draft");
                         this.tabs
                             .push(OpenTab::Request(Box::new(RequestTabState::from_request(
                                 tid.clone(),
@@ -253,7 +253,7 @@ impl RequestsView {
         }) {
             self.active_tab_id = Some(existing_id);
         } else {
-            let tid = format!("tab-{req_id}-{}", current_time_ms());
+            let tid = new_entity_id(&format!("tab-{req_id}"));
             self.tabs
                 .push(OpenTab::Request(Box::new(RequestTabState::from_request(
                     tid.clone(),
@@ -329,6 +329,23 @@ impl RequestsView {
         self.tabs.push(OpenTab::Request(Box::new(tab_state)));
         self.active_tab_id = Some(tid);
         self.hydrate_active_tab(window, cx);
+        match kind {
+            NewRequestKind::Http => {
+                self.url_input.update(cx, |i, cx| {
+                    i.focus(window, cx);
+                    i.select_all(window, cx);
+                });
+            }
+            NewRequestKind::Graphql => {
+                self.body_editor.read(cx).focus_handle(cx).focus(window, cx);
+            }
+            NewRequestKind::AiApi => {
+                self.name_input.update(cx, |i, cx| {
+                    i.focus(window, cx);
+                    i.select_all(window, cx);
+                });
+            }
+        }
         self.refresh_effective_auth(cx);
         self.persist_tab_session(cx);
         cx.notify();

@@ -5,8 +5,8 @@ use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
 use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, btn_primary, code_editor, h_row, icon_xs, palette,
-    section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
+    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, code_editor, h_row, icon_xs,
+    palette, section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
 };
 
 use super::RequestsView;
@@ -85,7 +85,7 @@ pub(super) fn render_create_collection(
 ) -> (String, f32, gpui_kit::AnyElement, gpui_kit::Div) {
     let p = palette(cx);
     let r = crate::ui::tr(cx).requests();
-    let body = v_col()
+    let mut body = v_col()
         .gap(px(10.0))
         .child(
             v_col()
@@ -99,14 +99,21 @@ pub(super) fn render_create_collection(
                 .text_color(to_hsla(p.muted))
                 .child(r.overlays_hint_collection()),
         );
+    if let Some(err) = &view.modal_error {
+        body = body.child(alert_banner(Tone::Danger, err.clone(), None, cx));
+    }
 
-    let footer = h_row().gap(px(8.0)).child(cancel_btn(cx)).child(
-        btn_primary("new-col-create", r.tree_create())
-            .disabled(view.modal_submitting)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.confirm_create_collection(cx);
-            })),
-    );
+    let footer = h_row()
+        .gap(px(8.0))
+        .child(cancel_btn(cx))
+        .child(crate::ui::track_test_bounds(
+            btn_primary("new-col-create", r.tree_create())
+                .disabled(view.modal_submitting)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_create_collection(cx);
+                })),
+            || "new-col-create".to_owned(),
+        ));
 
     (
         r.overlays_create_new_collection().into(),
@@ -196,6 +203,17 @@ pub(super) fn render_create_folder(
         }
     }
 
+    if no_cols {
+        body = body.child(alert_banner(
+            Tone::Warning,
+            r.overlays_create_collection_first(),
+            None,
+            cx,
+        ));
+    }
+    if let Some(err) = &view.modal_error {
+        body = body.child(alert_banner(Tone::Danger, err.clone(), None, cx));
+    }
     body = body.child(
         div()
             .text_xs()

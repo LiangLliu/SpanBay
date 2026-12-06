@@ -3,9 +3,9 @@
 //! layout seams, and works both inside `Root` and standalone headless tests.
 
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, canvas, deferred, div, hsla, point, px, transparent_black,
+    AnyElement, App, BoxShadow, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, anchored, canvas, deferred, div, hsla, point, px, transparent_black,
 };
 use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::theme::RgbaColor;
@@ -63,6 +63,37 @@ pub fn modal_dialog(
     )
 }
 
+/// Renders a full-window modal dialog tracking `focus` on its backdrop so callers can detect
+/// whether focus remained inside any modal control (input, close icon, or footer buttons).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn modal_dialog_tracked(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    width_px: f32,
+    body: AnyElement,
+    footer: AnyElement,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
+    toned_modal_dialog_inner(
+        id.into(),
+        title.into(),
+        None,
+        None,
+        false,
+        width_px,
+        body,
+        footer,
+        Some(focus),
+        window,
+        cx,
+        on_close,
+    )
+}
+
 /// Renders a full-window modal dialog with a muted subtitle line below the title in the header.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
@@ -86,6 +117,38 @@ pub fn modal_dialog_with_subtitle(
         width_px,
         body,
         footer,
+        None,
+        window,
+        cx,
+        on_close,
+    )
+}
+
+/// Renders a full-window modal dialog with a subtitle while tracking `focus` on its backdrop.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn modal_dialog_with_subtitle_tracked(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    width_px: f32,
+    body: AnyElement,
+    footer: AnyElement,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
+    toned_modal_dialog_inner(
+        id.into(),
+        title.into(),
+        Some(subtitle.into()),
+        None,
+        true,
+        width_px,
+        body,
+        footer,
+        Some(focus),
         window,
         cx,
         on_close,
@@ -187,6 +250,7 @@ pub fn toned_modal_dialog(
         width_px,
         body,
         footer,
+        None,
         window,
         cx,
         on_close,
@@ -203,6 +267,7 @@ fn toned_modal_dialog_inner(
     width_px: f32,
     body: AnyElement,
     footer: AnyElement,
+    focus: Option<&FocusHandle>,
     window: &Window,
     cx: &App,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
@@ -363,29 +428,29 @@ fn toned_modal_dialog_inner(
                         .child(footer),
                 ),
         );
-    deferred(
-        anchored().position(point(px(0.0), px(0.0))).child(
-            div()
-                .id(backdrop_id)
-                .key_context(contexts::APP_MODAL_OVERLAY)
-                .occlude()
-                .w(vp.width)
-                .h(vp.height)
-                .bg(if toned {
-                    to_hsla(RgbaColor::rgba(10, 14, 22, 0.48))
-                } else {
-                    to_hsla(p.scrim)
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(24.0))
-                .on_click(on_close)
-                .child(card_el),
-        ),
-    )
-    .with_priority(10)
-    .into_any_element()
+    let mut backdrop = div()
+        .id(backdrop_id)
+        .key_context(contexts::APP_MODAL_OVERLAY)
+        .occlude()
+        .w(vp.width)
+        .h(vp.height)
+        .bg(if toned {
+            to_hsla(RgbaColor::rgba(10, 14, 22, 0.48))
+        } else {
+            to_hsla(p.scrim)
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .on_click(on_close)
+        .child(card_el);
+    if let Some(fh) = focus {
+        backdrop = backdrop.track_focus(fh);
+    }
+    deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop))
+        .with_priority(10)
+        .into_any_element()
 }
 
 /// MCP confirmation card with borderless rounded fills and a clipped 3px accent stripe.

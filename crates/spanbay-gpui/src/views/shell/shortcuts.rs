@@ -282,6 +282,7 @@ impl AppShell {
     pub fn toggle_shortcuts_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.shortcuts_overlay_open = !self.state.shortcuts_overlay_open;
         if self.state.shortcuts_overlay_open {
+            self.close_module_popovers(cx);
             self.state.palette_open = false;
             let active_module = self.state.active_module;
             let overrides = self.state.settings.shortcuts.overrides.clone();

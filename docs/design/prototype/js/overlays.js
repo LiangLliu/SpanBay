@@ -152,7 +152,12 @@ window.SpanBayOverlays = (() => {
   }
 
   const closeAllPopovers = () => { const r = popRoot(); if (r) r.innerHTML = ""; };
-  const closeDialog = () => { const r = dialogRoot(); if (r) r.innerHTML = ""; };
+  const closeDialog = () => {
+    const r = dialogRoot();
+    if (r) r.innerHTML = "";
+    wizardState.mockName = undefined;
+    wizardState.mockPort = "3001";
+  };
   const closeDrawer = () => { const r = drawerRoot(); if (r) r.innerHTML = ""; };
 
   function openPopover(id, anchorEl, ctx = {}) {
@@ -246,7 +251,7 @@ window.SpanBayOverlays = (() => {
     const portErr = byId("new-mock-port-err");
     const submitBtn = byId("new-mock-submit");
     if (!nameInp || !portInp || !submitBtn) return;
-    const isEn = window.PD?.CS?.lang === "en" || window.PD?.generalLang === "en";
+    const isEn = window.PD?.isEnglish?.() === true;
     const nameVal = nameInp.value.trim();
     const portRaw = portInp.value.trim();
     const portNum = /^\d+$/.test(portRaw) ? Number(portRaw) : 0;
@@ -323,10 +328,14 @@ window.SpanBayOverlays = (() => {
     }
     if (id === "new-collection") {
       const inp = byId("new-col-name");
+      const btn = byId("new-col-submit");
+      if (btn && inp) btn.disabled = !inp.value.trim();
       if (inp) { inp.focus(); inp.select(); }
     }
     if (id === "new-folder") {
       const inp = byId("new-fld-name");
+      const btn = byId("new-fld-submit");
+      if (btn && inp) btn.disabled = !inp.value.trim();
       if (inp) { inp.focus(); inp.select(); }
     }
     if (id === "save-as") {
@@ -706,10 +715,14 @@ window.SpanBayOverlays = (() => {
     }
     if (t.dataset.pickLang !== undefined) {
       const lang = t.dataset.pickLang;
-      const lbl = t.dataset.langLabel || "跟随系统";
-      window.PD.generalLang = lang;
-      const btn = byId("set-lang-btn");
-      if (btn) btn.textContent = `${lbl} ▾`;
+      if (window.PD?.setLangPref) {
+        window.PD.setLangPref(lang);
+      } else {
+        const lbl = t.dataset.langLabel || "跟随系统";
+        window.PD.generalLang = lang;
+        const btn = byId("set-lang-btn");
+        if (btn) btn.textContent = `${lbl} ▾`;
+      }
       closeAllPopovers();
       return;
     }
@@ -769,12 +782,19 @@ window.SpanBayOverlays = (() => {
     } else if (id === "new-mock-port") {
       wizardState.mockPort = e.target.value;
       syncNewMockDialogUi();
+    } else if (id === "new-col-name") {
+      const btn = byId("new-col-submit");
+      if (btn) btn.disabled = !e.target.value.trim();
+    } else if (id === "new-fld-name") {
+      const btn = byId("new-fld-submit");
+      if (btn) btn.disabled = !e.target.value.trim();
     }
   });
 
   document.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    const reqNewPop = popRoot()?.querySelector('.pop-box[data-pop-id="req-new"]');
+    const topModalOpen = !byId("cmd-modal")?.hidden || !byId("shortcuts-modal")?.hidden;
+    const reqNewPop = topModalOpen ? null : popRoot()?.querySelector('.pop-box[data-pop-id="req-new"]');
     if (reqNewPop && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
       const items = [...reqNewPop.querySelectorAll(".pop-opt:not(:disabled)")];
       if (items.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -786,7 +806,7 @@ window.SpanBayOverlays = (() => {
         items.forEach((el, i) => el.classList.toggle("active", i === next));
         return;
       }
-      if (items.length && e.key === "Enter") {
+      if (items.length && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
         e.stopImmediatePropagation();
         const active = items.find((el) => el.classList.contains("active"));
@@ -794,7 +814,7 @@ window.SpanBayOverlays = (() => {
         return;
       }
     }
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !topModalOpen) {
       if (dialogRoot()?.innerHTML) { closeDialog(); e.stopImmediatePropagation(); return; }
       if (drawerRoot()?.innerHTML) { closeDrawer(); e.stopImmediatePropagation(); return; }
       if (popRoot()?.innerHTML) {

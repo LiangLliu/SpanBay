@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use gpui_kit::{Context, Entity, Subscription, Task, Window};
+use gpui_kit::{Context, Entity, FocusHandle, Subscription, Task, Window};
 use spanbay_desktop::core::app::{EnvironmentDto, MockLiveDataDto, MockServerStatusDto};
 use spanbay_desktop::core::model::items::{
     MockCallback, MockDataBucket, MockResponse, MockRoute, MockRuleOperator, MockRuleTarget,
@@ -187,6 +187,9 @@ pub struct MockView {
     pub try_it_busy: bool,
     pub try_it_result: Option<(u16, u64, String, String)>,
     pub active_modal: Option<MockModal>,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) modal_focus: FocusHandle,
+    pub(super) modal_return_focus: Option<FocusHandle>,
     pub status_msg: Option<(Tone, String)>,
     pub pending_sync: bool,
     pub syncing: bool,

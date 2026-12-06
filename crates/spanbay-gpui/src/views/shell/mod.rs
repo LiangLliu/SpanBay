@@ -62,6 +62,7 @@ pub struct AppShell {
     pub(crate) local_ui: UiLocalState,
     system_is_dark: bool,
     focus_handle: FocusHandle,
+    pub(super) pending_refocus_shell: bool,
     pub(crate) modules: ModuleHost,
     pub(crate) palette_view: Entity<CommandPaletteView>,
     pub(crate) shortcuts_overlay: Entity<ShortcutsOverlayView>,
@@ -313,6 +314,7 @@ impl AppShell {
             local_ui,
             system_is_dark,
             focus_handle,
+            pending_refocus_shell: false,
             modules,
             palette_view,
             shortcuts_overlay,
@@ -363,15 +365,24 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn close_module_popovers(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(req) = &self.modules.requests {
+            return req.update(cx, |r, cx| {
+                let was_open = r.new_menu_open;
+                r.close_new_menu(cx);
+                was_open
+            });
+        }
+        false
+    }
+
     pub(super) fn close_inactive_module_popovers(
         &mut self,
         active: NavModule,
         cx: &mut Context<Self>,
     ) {
-        if active != NavModule::Requests
-            && let Some(req) = &self.modules.requests
-        {
-            req.update(cx, |r, cx| r.close_new_menu(cx));
+        if active != NavModule::Requests && self.close_module_popovers(cx) {
+            self.pending_refocus_shell = true;
         }
     }
 
@@ -412,7 +423,6 @@ impl AppShell {
         self.state.palette = prefs.palette;
         self.state.accent = prefs.accent;
         self.state.syntax_theme = prefs.syntax_theme;
-        self.modules.sync_settings_theme_prefs(prefs, cx);
         self.persist_local(cx);
         self.reapply_theme(cx);
         cx.refresh_windows();
@@ -440,6 +450,17 @@ impl Focusable for AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_refocus_shell {
+            self.pending_refocus_shell = false;
+            let cur = window.focused(cx);
+            let on_req_menu = self.modules.requests.as_ref().is_some_and(|r| {
+                let menu_fh = r.read(cx).new_menu_focus.clone();
+                cur.as_ref() == Some(&menu_fh)
+            });
+            if cur.is_none() || on_req_menu {
+                self.focus_handle.focus(window, cx);
+            }
+        }
         let pending = self
             .palette_view
             .update(cx, |view, _| view.take_pending_action());

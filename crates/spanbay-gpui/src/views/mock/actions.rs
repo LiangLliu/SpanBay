@@ -1,6 +1,6 @@
 //! Server lifecycle, status polling, live log stream subscription, and recording toggle for `MockView`.
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, Focusable as _, Window};
 use spanbay_desktop::core::app::factory_service::{mock_server_add_route, mock_server_new};
 use spanbay_desktop::core::app::{
     environment_list_impl, mock_port_suggest_impl, mock_recording_set_impl,
@@ -18,6 +18,35 @@ use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::Tone;
 
 use super::state::{MockModal, MockView};
+
+/// Parses a strict ASCII-digit TCP port in `1..=65535` (rejects signs like `+3001`).
+#[must_use]
+pub(super) fn parse_mock_port(raw: &str) -> Option<u16> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<u16>().ok().filter(|p| *p > 0)
+}
+
+fn suggest_next_mock_port(existing_ports: &[u16], first_port: u16) -> u16 {
+    let base = first_port.max(1);
+    if existing_ports.is_empty() {
+        return base;
+    }
+    let start = existing_ports
+        .iter()
+        .copied()
+        .max()
+        .and_then(|p| p.checked_add(1))
+        .unwrap_or(base);
+    for candidate in (start..=u16::MAX).chain(base..start).chain(1..base) {
+        if !existing_ports.contains(&candidate) {
+            return candidate;
+        }
+    }
+    base
+}
 
 impl MockView {
     pub fn sync_settings(
@@ -210,13 +239,21 @@ impl MockView {
 
     pub fn open_create_server_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let idx = self.servers.len() + 1;
-        let next_port = self
-            .servers
-            .iter()
-            .map(|s| s.port)
-            .max()
-            .map_or(3001, |p| p.saturating_add(1));
+        let first_port = settings_get_impl(runtime(cx).state()).mock.first_port;
+        let used_ports: Vec<u16> = self.servers.iter().map(|s| s.port).collect();
+        let next_port = suggest_next_mock_port(&used_ports, first_port);
         let default_name = crate::ui::Tr(self.lang).mock().actions_local_mock(idx);
+        let name_fh = self.new_srv_name_input.read(cx).focus_handle(cx);
+        let port_fh = self.new_srv_port_input.read(cx).focus_handle(cx);
+        if self.active_modal.is_none() {
+            let in_modal = self.modal_focus.contains_focused(window, cx);
+            self.modal_return_focus = Some(
+                window
+                    .focused(cx)
+                    .filter(|fh| *fh != name_fh && *fh != port_fh && !in_modal)
+                    .unwrap_or_else(|| self.focus_handle.clone()),
+            );
+        }
         self.new_srv_name_input.update(cx, |s, cx| {
             s.set_value(default_name, window, cx);
             s.focus(window, cx);
@@ -229,22 +266,18 @@ impl MockView {
     }
 
     pub fn create_server_from_modal(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.active_modal, Some(MockModal::CreateServer)) {
+            return;
+        }
         let name = self.new_srv_name_input.read(cx).value().trim().to_owned();
-        let Some(port) = self
-            .new_srv_port_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<u16>()
-            .ok()
-            .filter(|p| *p > 0)
-        else {
+        let Some(port) = parse_mock_port(self.new_srv_port_input.read(cx).value().as_ref()) else {
             return;
         };
         if name.is_empty() {
             return;
         }
         self.active_modal = None;
+        cx.notify();
         self.create_server_with(Some(name), Some(port), cx);
     }
 

@@ -227,6 +227,7 @@ impl CallDetailSheet {
         let input = DiagnosticsBundleInput {
             include_provider_addresses: false,
             include_bodies_of: Some(self.detail.entry.id),
+            language: Some(self.lang),
         };
         match llm_diagnostics_bundle_impl(runtime(cx).state(), input) {
             Ok(bundle) => {

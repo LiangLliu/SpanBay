@@ -623,6 +623,7 @@ window.PD = window.PD || {};
     const modal = byId("shortcuts-modal");
     if (!modal) return;
     const show = open ?? modal.hidden;
+    if (show) window.SpanBayOverlays?.closeAllPopovers?.();
     modal.hidden = !show;
     if (show) {
       cheatsheetQuery = "";

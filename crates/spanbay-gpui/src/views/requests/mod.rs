@@ -56,9 +56,10 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use gpui_kit::{
-    Context, Entity, FocusHandle, Focusable as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Task, Window, div, px,
+    Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
 };
+use spanbay_desktop::core::app::factory_service::new_entity_id;
 use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
 use spanbay_desktop::core::app::{
     CollectionDto, EnvironmentDto, ProviderView, ResolvedVariable, UndoToken, current_time_ms,
@@ -172,7 +173,11 @@ pub struct RequestsView {
     pub snippet_lang: SnippetLanguage,
     pub snippet_editor: Entity<EditorState>,
     pub modal_name_input: Entity<InputState>,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) modal_focus: FocusHandle,
     pub(super) modal_submitting: bool,
+    pub(super) modal_submit_gen: u64,
+    pub(super) modal_error: Option<String>,
     pub(super) modal_return_focus: Option<FocusHandle>,
 
     // Console & feedback
@@ -208,6 +213,8 @@ impl RequestsView {
         self.new_menu_idx = 0;
         self.active_modal = None;
         self.modal_submitting = false;
+        self.modal_submit_gen = self.modal_submit_gen.wrapping_add(1);
+        self.modal_error = None;
         self.modal_return_focus = None;
         if let Some(ws) = workspace_id {
             self.reload_workspace(ws, true, cx);
@@ -338,6 +345,8 @@ impl RequestsView {
         }
         if self.active_modal.take().is_some() {
             self.modal_submitting = false;
+            self.modal_submit_gen = self.modal_submit_gen.wrapping_add(1);
+            self.modal_error = None;
             cx.notify();
             return true;
         }
@@ -353,7 +362,7 @@ impl RequestsView {
         cx: &mut Context<Self>,
     ) {
         self.snapshot_active_tab(cx);
-        let tab_id = format!("tab-ext-{}", current_time_ms());
+        let tab_id = new_entity_id("tab-ext");
         let tab = RequestTabState::from_request(tab_id.clone(), req, false);
         self.tabs.push(OpenTab::Request(Box::new(tab)));
         self.active_tab_id = Some(tab_id);
@@ -379,7 +388,9 @@ impl Render for RequestsView {
         {
             let cur = window.focused(cx);
             let modal_inp_fh = self.modal_name_input.read(cx).focus_handle(cx);
-            if cur.is_none() || cur.as_ref() == Some(&modal_inp_fh) {
+            let in_modal = self.modal_focus.contains_focused(window, cx)
+                || cur.as_ref() == Some(&modal_inp_fh);
+            if cur.is_none() || in_modal {
                 prev.focus(window, cx);
             }
         }
@@ -396,6 +407,7 @@ impl Render for RequestsView {
                     .requests_select_or_create_a_workspace(),
                 cx,
             )
+            .track_focus(&self.focus_handle)
             .into_any_element();
         }
 
@@ -551,16 +563,20 @@ impl Render for RequestsView {
         }
         right_work = right_work.child(console::render_footer_bar(self, cx));
 
-        let mut root = div().relative().size_full().child(
-            h_resizable("req-main-split")
-                .child(
-                    resizable_panel()
-                        .size(px(268.0))
-                        .size_range(px(200.0)..px(400.0))
-                        .child(sidebar::render_sidebar(self, cx)),
-                )
-                .child(resizable_panel().child(right_work)),
-        );
+        let mut root = div()
+            .relative()
+            .size_full()
+            .track_focus(&self.focus_handle)
+            .child(
+                h_resizable("req-main-split")
+                    .child(
+                        resizable_panel()
+                            .size(px(268.0))
+                            .size_range(px(200.0)..px(400.0))
+                            .child(sidebar::render_sidebar(self, cx)),
+                    )
+                    .child(resizable_panel().child(right_work)),
+            );
 
         if let Some(modal) = overlays::render_active_modal(self, window, cx) {
             root = root.child(modal);

@@ -224,6 +224,7 @@ impl AppShell {
         }
 
         // Dismiss transient chrome so the quit confirmation dialog sits cleanly above the window.
+        self.close_module_popovers(cx);
         self.state.palette_open = false;
         self.new_workspace_input = None;
         self.new_workspace_sub = None;

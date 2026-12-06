@@ -397,13 +397,6 @@ impl SettingsView {
         false
     }
 
-    pub fn sync_theme_prefs(&mut self, prefs: ThemePreferences, cx: &mut Context<Self>) {
-        if self.theme_prefs != prefs {
-            self.theme_prefs = prefs;
-            cx.notify();
-        }
-    }
-
     pub fn choose_palette(&mut self, pid: PaletteId, window: &mut Window, cx: &mut Context<Self>) {
         self.theme_prefs.palette = pid;
         self.sync_accent_hex_input(window, cx);

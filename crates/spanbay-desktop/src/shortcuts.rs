@@ -234,7 +234,7 @@ impl ShortcutSpec {
     }
 }
 
-/// Complete canonical keyboard shortcut registry (46 entries matching spec §3.3 A–E).
+/// Complete canonical keyboard shortcut registry (45 entries matching spec §3.3 A–E).
 pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
     // ── A. Global & Window ──
     ShortcutSpec {

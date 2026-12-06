@@ -261,3 +261,22 @@ async fn saved_exports_may_be_shown_and_other_files_may_not() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn diagnostics_bundle_prefers_resolved_language_over_system_preference() {
+    use spanbay_core::app::{DiagnosticsBundleInput, llm_diagnostics_bundle_impl};
+    use spanbay_core::model::settings::Language;
+
+    let state = AppState::open_in_memory().unwrap();
+    let json_text = llm_diagnostics_bundle_impl(
+        &state,
+        DiagnosticsBundleInput {
+            include_provider_addresses: false,
+            include_bodies_of: None,
+            language: Some(Language::ZhCn),
+        },
+    )
+    .unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(parsed["app"]["language"], "zh-CN");
+}

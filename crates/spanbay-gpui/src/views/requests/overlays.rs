@@ -7,8 +7,8 @@ use gpui_kit::{
 };
 
 use crate::ui::{
-    Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog, palette,
-    section_heading, text_input, to_hsla, v_col,
+    Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog_tracked,
+    palette, section_heading, text_input, to_hsla, v_col,
 };
 
 use super::RequestsView;
@@ -86,20 +86,6 @@ impl RequestsView {
             self.new_menu_idx = entry.index();
             cx.notify();
         }
-    }
-
-    /// Activates the highlighted entry in the anchored `+ New` menu (Enter key).
-    /// Returns `false` when the highlight does not point to an enabled entry.
-    pub fn confirm_new_menu_selection(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(entry) = self.selected_enabled_new_menu_entry() else {
-            return false;
-        };
-        self.activate_new_menu_entry(entry, window, cx);
-        true
     }
 
     /// Executes a chosen entry from the anchored `+ New` menu.
@@ -198,11 +184,17 @@ impl RequestsView {
     ) {
         self.new_menu_open = false;
         self.modal_submitting = false;
+        self.modal_submit_gen = self.modal_submit_gen.wrapping_add(1);
+        self.modal_error = None;
         let modal_inp_fh = self.modal_name_input.read(cx).focus_handle(cx);
         if self.active_modal.is_none() {
-            self.modal_return_focus = window
-                .focused(cx)
-                .filter(|fh| *fh != self.new_menu_focus && *fh != modal_inp_fh);
+            let in_modal = self.modal_focus.contains_focused(window, cx);
+            self.modal_return_focus = Some(
+                window
+                    .focused(cx)
+                    .filter(|fh| *fh != self.new_menu_focus && *fh != modal_inp_fh && !in_modal)
+                    .unwrap_or_else(|| self.focus_handle.clone()),
+            );
         }
         self.modal_name_input
             .update(cx, |i, cx| i.set_value(value, window, cx));
@@ -254,6 +246,8 @@ impl RequestsView {
             return;
         }
         self.modal_submitting = true;
+        self.modal_submit_gen = self.modal_submit_gen.wrapping_add(1);
+        self.modal_error = None;
         let name = self.modal_name_input.read(cx).value().trim().to_owned();
         self.create_collection(
             if name.is_empty() {
@@ -281,6 +275,8 @@ impl RequestsView {
             self.resolve_folder_target(target_collection_id, target_folder_id);
         if let Some(cid) = resolved_col {
             self.modal_submitting = true;
+            self.modal_submit_gen = self.modal_submit_gen.wrapping_add(1);
+            self.modal_error = None;
             self.create_folder(
                 cid,
                 resolved_fld,
@@ -293,13 +289,12 @@ impl RequestsView {
             );
             cx.notify();
         } else {
-            self.status_msg = Some((
-                Tone::Warning,
-                crate::ui::tr(cx)
-                    .requests()
-                    .overlays_create_collection_first()
-                    .into(),
-            ));
+            let msg = crate::ui::tr(cx)
+                .requests()
+                .overlays_create_collection_first()
+                .to_owned();
+            self.modal_error = Some(msg.clone());
+            self.status_msg = Some((Tone::Warning, msg));
             cx.notify();
         }
     }
@@ -484,18 +479,21 @@ pub fn render_active_modal(
     };
 
     let ent = cx.entity().clone();
-    Some(modal_dialog(
+    Some(modal_dialog_tracked(
         "req-modal",
         title,
         width,
         body,
         footer.into_any_element(),
+        &view.modal_focus,
         window,
         cx,
         move |_, _, cx| {
             ent.update(cx, |this, cx| {
                 this.active_modal = None;
                 this.modal_submitting = false;
+                this.modal_submit_gen = this.modal_submit_gen.wrapping_add(1);
+                this.modal_error = None;
                 cx.notify();
             });
         },
@@ -503,11 +501,16 @@ pub fn render_active_modal(
 }
 
 pub(super) fn cancel_btn(cx: &mut Context<RequestsView>) -> impl IntoElement {
-    btn_secondary("req-modal-cancel", crate::ui::tr(cx).common().cancel()).on_click(cx.listener(
-        |this, _, _, cx| {
-            this.active_modal = None;
-            this.modal_submitting = false;
-            cx.notify();
-        },
-    ))
+    crate::ui::track_test_bounds(
+        btn_secondary("req-modal-cancel", crate::ui::tr(cx).common().cancel()).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.active_modal = None;
+                this.modal_submitting = false;
+                this.modal_submit_gen = this.modal_submit_gen.wrapping_add(1);
+                this.modal_error = None;
+                cx.notify();
+            }),
+        ),
+        || "req-modal-cancel".to_owned(),
+    )
 }

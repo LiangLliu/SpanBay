@@ -498,18 +498,6 @@ impl ModuleHost {
         });
     }
 
-    /// Syncs external theme-preference updates (e.g. Titlebar Quick Theme Popover) into the
-    /// mounted Settings view so both surfaces stay identical.
-    pub fn sync_settings_theme_prefs<V: 'static>(
-        &self,
-        prefs: ThemePreferences,
-        cx: &mut Context<V>,
-    ) {
-        if let Some(v) = &self.settings {
-            v.update(cx, |s, cx| s.sync_theme_prefs(prefs, cx));
-        }
-    }
-
     /// Polls settings view for theme-preference, back-button, or cross-module jump signals.
     pub fn poll_settings_signals<V: 'static>(
         &self,
