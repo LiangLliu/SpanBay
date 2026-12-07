@@ -125,11 +125,10 @@ pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>
 
 pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) -> Popover {
     let view_ref_e = cx.entity().clone();
-    let envs = view.environments.clone();
     let active_env = view.active_env_id.clone();
     let active_dto = active_env
         .as_deref()
-        .and_then(|id| envs.iter().find(|e| e.id == id));
+        .and_then(|id| view.environments.iter().find(|e| e.id == id));
     let env_label = active_dto
         .map(|e| {
             if e.confirm_before_send {
@@ -199,7 +198,7 @@ pub fn render_env_picker(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                         .child(crate::ui::tr(pop_cx).requests().code_no_environment()),
                 ),
             );
-
+            let envs = view_ref_e.read(pop_cx).environments.clone();
             for env in &envs {
                 let eid = env.id.clone();
                 let sel = active_env.as_deref() == Some(env.id.as_str());

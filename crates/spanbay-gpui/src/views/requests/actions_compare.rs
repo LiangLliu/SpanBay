@@ -9,7 +9,7 @@ use spanbay_desktop::core::model::ai_request::CompareModel;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{runtime, spawn_async_into, subscribe_stream_into};
+use crate::bridge::{spawn_blocking_into, subscribe_stream_into};
 use crate::ui::Tone;
 
 use super::RequestsView;
@@ -99,26 +99,34 @@ impl RequestsView {
                 .collect(),
             concurrency,
         };
-        match ai_compare_estimate_impl(runtime(cx).state(), &input) {
-            Ok(est) => {
-                if let Some(ActiveModal::CompareModels {
-                    estimate, error, ..
-                }) = &mut self.active_modal
-                {
-                    *estimate = Some(est);
-                    *error = None;
+        let task = spawn_blocking_into(
+            cx,
+            move |state| ai_compare_estimate_impl(state, &input),
+            |this, res, cx| {
+                match res {
+                    Ok(est) => {
+                        if let Some(ActiveModal::CompareModels {
+                            estimate, error, ..
+                        }) = &mut this.active_modal
+                        {
+                            *estimate = Some(est);
+                            *error = None;
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(ActiveModal::CompareModels {
+                            estimate, error, ..
+                        }) = &mut this.active_modal
+                        {
+                            *estimate = None;
+                            *error = Some(err.message().to_owned());
+                        }
+                    }
                 }
-            }
-            Err(err) => {
-                if let Some(ActiveModal::CompareModels {
-                    estimate, error, ..
-                }) = &mut self.active_modal
-                {
-                    *estimate = None;
-                    *error = Some(err.message().to_owned());
-                }
-            }
-        }
+                cx.notify();
+            },
+        );
+        self.compare_est_task = Some(task);
     }
 
     pub fn start_ai_compare(&mut self, cx: &mut Context<Self>) {
@@ -185,10 +193,10 @@ impl RequestsView {
             }
             cx.notify();
         });
-        self._tasks.push(sub);
+        self.compare_stream_task = Some(sub);
 
         let tid_r = tab_id.clone();
-        let run_task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move {
                 ai_compare_run_impl(&state, input, Some(cancel_id), sink.as_ref()).await
@@ -216,7 +224,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(run_task);
         let _ = AiEdTab::Messages;
         cx.notify();
     }

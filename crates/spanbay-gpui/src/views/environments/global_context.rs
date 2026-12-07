@@ -17,7 +17,7 @@ use super::actions::row_to_input;
 pub use super::global_panels::{
     render_color_picker, render_global_profiles_panel, render_global_vault_panel,
 };
-use super::state::{EditableVarRow, EnvModal, EnvResourceTab, EnvironmentsView};
+use super::state::{EditableVarRow, EnvModal, EnvResourceTab, EnvironmentsView, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn reload_global_context(&mut self, cx: &mut Context<Self>) {
@@ -55,12 +55,13 @@ impl EnvironmentsView {
                         .iter()
                         .map(EditableVarRow::from)
                         .collect();
+                    this.refresh_dotenv_preview(VarEditTarget::AppGlobals, cx);
                 }
                 this.app_globals_dto = Some(snap.app_globals);
                 cx.notify();
             }
         });
-        self._tasks.push(task);
+        self.global_ctx_task = Some(task);
     }
 
     pub fn select_profile(&mut self, id: String, cx: &mut Context<Self>) {
@@ -116,7 +117,7 @@ impl EnvironmentsView {
             base_revision: None,
             confirm_host_change: false,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| global_profile_save_impl(state, input),
             |this, res, cx| {
@@ -138,7 +139,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_profile(&mut self, confirm_host_change: bool, cx: &mut Context<Self>) {
@@ -199,7 +199,7 @@ impl EnvironmentsView {
             base_revision: self.profile_draft_revision.clone(),
             confirm_host_change,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| global_profile_save_impl(state, input),
             |this, res, cx| {
@@ -225,12 +225,11 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn activate_profile(&mut self, profile_id: Option<String>, cx: &mut Context<Self>) {
         let activating = profile_id.is_some();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| global_profile_activate_impl(state, profile_id, false),
             move |this, res, cx| {
@@ -256,11 +255,10 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_profile(&mut self, id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| global_profile_delete_impl(state, id, false),
             |this, res, cx| {
@@ -283,7 +281,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_app_globals(&mut self, confirm_host_change: bool, cx: &mut Context<Self>) {
@@ -293,7 +290,7 @@ impl EnvironmentsView {
             base_revision,
             confirm_host_change,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| app_globals_save_impl(state, input),
             |this, res, cx| {
@@ -302,6 +299,7 @@ impl EnvironmentsView {
                         this.active_modal = None;
                         this.app_globals_draft =
                             dto.variables.iter().map(EditableVarRow::from).collect();
+                        this.refresh_dotenv_preview(VarEditTarget::AppGlobals, cx);
                         this.app_globals_dto = Some(dto);
                         this.app_globals_dirty = false;
                         this.status_msg = Some((
@@ -322,7 +320,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn copy_global_secret_variable(
@@ -331,7 +328,7 @@ impl EnvironmentsView {
         var_id: String,
         cx: &mut Context<Self>,
     ) {
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 app_global_secret_copy_impl(state, profile_id.as_deref(), &var_id, |secret| {
@@ -354,7 +351,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     /// Saves whichever draft is currently focused (called by `⌘S`).

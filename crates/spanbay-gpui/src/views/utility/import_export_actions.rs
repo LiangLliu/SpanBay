@@ -3,17 +3,18 @@
 use std::path::PathBuf;
 
 use gpui_kit::{Context, Window};
+use spanbay_desktop::core::app::import_export_service::postman_export_filename;
 use spanbay_desktop::core::app::{
     UndoToken, collection_import_text_impl, environment_export_impl, environment_import_text_impl,
-    import_preview_impl, postman_export_save_to_path_impl, postman_export_suggested_filename,
-    postman_import_text_impl, request_curl_import_impl,
+    import_preview_impl, postman_export_save_to_path_impl, postman_import_text_impl,
+    request_curl_import_impl,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::services::{
     FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
 };
 
-use crate::bridge::{runtime, spawn_blocking_into};
+use crate::bridge::spawn_blocking_into;
 use crate::ui::{Tone, tr};
 
 use super::import_export::{ImportExportModal, ImportExportOutcome};
@@ -37,12 +38,37 @@ impl ImportExportModal {
         }) else {
             return;
         };
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            self.io_format = guess_import_format(&path.to_string_lossy(), &text);
-            self.payload_input
-                .update(cx, |s, cx| s.set_value(text, window, cx));
-            self.run_io_preview(cx);
-        }
+        let win = window.window_handle();
+        let path_str = path.to_string_lossy().into_owned();
+        let task = spawn_blocking_into(
+            cx,
+            move |_| {
+                spanbay_desktop::core::app::import_export_service::read_capped(
+                    &path,
+                    spanbay_desktop::core::app::import_export_service::MAX_IMPORT_FILE_BYTES,
+                    "import file",
+                )
+                .map(|text| {
+                    let fmt = guess_import_format(&path_str, &text);
+                    (fmt, text)
+                })
+            },
+            move |this, res, cx| match res {
+                Ok((fmt, text)) => {
+                    this.io_format = fmt;
+                    let _ = win.update(cx, |_, window, cx| {
+                        this.payload_input
+                            .update(cx, |s, cx| s.set_value(text, window, cx));
+                    });
+                    this.run_io_preview(cx);
+                }
+                Err(e) => {
+                    this.status_note = Some((Tone::Danger, e.to_string()));
+                    cx.notify();
+                }
+            },
+        );
+        self.preview_task = Some(task);
     }
 
     pub fn run_io_preview(&mut self, cx: &mut Context<Self>) {
@@ -53,14 +79,22 @@ impl ImportExportModal {
         if payload.trim().is_empty() {
             return;
         }
-        match import_preview_impl(runtime(cx).state(), ws_id, self.io_format.clone(), payload) {
-            Ok(prev) => {
-                self.io_preview = Some(prev);
-                self.status_note = None;
-            }
-            Err(e) => self.status_note = Some((Tone::Danger, e.message().to_owned())),
-        }
-        cx.notify();
+        let fmt = self.io_format.clone();
+        let task = spawn_blocking_into(
+            cx,
+            move |state| import_preview_impl(state, ws_id, fmt, payload),
+            |this, res, cx| {
+                match res {
+                    Ok(prev) => {
+                        this.io_preview = Some(prev);
+                        this.status_note = None;
+                    }
+                    Err(e) => this.status_note = Some((Tone::Danger, e.message().to_owned())),
+                }
+                cx.notify();
+            },
+        );
+        self.preview_task = Some(task);
     }
 
     pub fn run_io_import(&mut self, cx: &mut Context<Self>) {
@@ -95,7 +129,7 @@ impl ImportExportModal {
             return;
         }
 
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| -> Result<(String, Option<UndoToken>), AppError> {
                 match fmt.as_str() {
@@ -135,7 +169,6 @@ impl ImportExportModal {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn export_collection(&mut self, include_secrets: bool, cx: &mut Context<Self>) {
@@ -144,8 +177,12 @@ impl ImportExportModal {
         else {
             return;
         };
-        let suggested = postman_export_suggested_filename(runtime(cx).state(), &ws_id, &col_id)
-            .unwrap_or_else(|_| "collection.postman_collection.json".to_owned());
+        let suggested = self
+            .collections
+            .iter()
+            .find(|collection| collection.id.as_str() == col_id)
+            .map(|collection| postman_export_filename(&collection.name))
+            .unwrap_or_else(|| "collection.postman_collection.json".to_owned());
         let Some(path): Option<PathBuf> = RfdDialog.save_file(&SaveFileSpec {
             title: None,
             file_name: Some(suggested),
@@ -158,7 +195,7 @@ impl ImportExportModal {
             return;
         };
         let env_id = self.active_env_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 postman_export_save_to_path_impl(
@@ -185,7 +222,6 @@ impl ImportExportModal {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn export_environment(&mut self, include_secrets: bool, cx: &mut Context<Self>) {
@@ -211,7 +247,7 @@ impl ImportExportModal {
         }) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 let json = environment_export_impl(state, ws_id, env_id, include_secrets)?;
@@ -232,7 +268,6 @@ impl ImportExportModal {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }
 

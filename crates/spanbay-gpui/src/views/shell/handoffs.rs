@@ -1,17 +1,10 @@
 //! Cross-module handoff orchestration, Command Palette dynamic indexing, and timed toasts for `AppShell`.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::{Context, WeakEntity, Window};
-use spanbay_desktop::core::app::{
-    app_running_work_impl, llm_provider_status_list_impl, mock_server_list_impl,
-    mock_server_status_list_impl, request_list_impl,
-};
-use spanbay_desktop::core::llm::status::ProviderStatus;
 use spanbay_desktop::state::{EnvironmentResourceTarget, NavModule, PaletteAction, ToastKind};
 
-use crate::bridge::{runtime, spawn_async_into};
 use crate::views::{
     chat::ChatHandoff,
     environments::state::EnvResourceTab,
@@ -190,66 +183,6 @@ impl ModuleHost {
 }
 
 impl AppShell {
-    /// Refreshes running work counts, gateway port, running mock servers, workspace item counts,
-    /// and asynchronous provider health attention badges.
-    pub(crate) fn refresh_running_work(&mut self, cx: &mut Context<Self>) {
-        let rt = runtime(cx);
-        let st = rt.state();
-        self.state.running_work = app_running_work_impl(st);
-        self.state.gateway_port = self
-            .state
-            .running_work
-            .gateway_running
-            .then(|| st.llm().gateway.status(st.llm()).port);
-
-        let prov_task = spawn_async_into(
-            cx,
-            |state| async move { llm_provider_status_list_impl(&state).await.ok() },
-            |this, statuses, cx| {
-                if let Some(list) = statuses {
-                    let next = list
-                        .iter()
-                        .filter(|s| {
-                            matches!(
-                                s.status,
-                                ProviderStatus::NeedsAttention | ProviderStatus::Unreachable
-                            )
-                        })
-                        .count();
-                    if this.provider_attention_count != next {
-                        this.provider_attention_count = next;
-                        cx.notify();
-                    }
-                }
-            },
-        );
-        self._tasks.push(prov_task);
-
-        let mut mocks_live = Vec::new();
-        let mut counts = HashMap::new();
-        for ws in &self.state.workspaces {
-            let wid = ws.id.as_str().to_owned();
-            let req_n = request_list_impl(st, wid.clone()).map_or(0, |v| v.len());
-            let servers = mock_server_list_impl(st, wid.clone()).unwrap_or_default();
-            let mock_n = servers.len();
-            counts.insert(wid.clone(), (req_n, mock_n));
-            if self.state.active_workspace_id.as_deref() == Some(wid.as_str())
-                && let Ok(sts) = mock_server_status_list_impl(st, wid)
-            {
-                for s in sts.into_iter().filter(|x| x.running) {
-                    if let Some(srv) = servers.iter().find(|m| m.id == s.server_id) {
-                        mocks_live.push((srv.id.clone(), srv.name.clone(), srv.port));
-                    }
-                }
-            }
-        }
-        self.running_mock_summary = mocks_live;
-        self.workspace_counts = counts;
-        if self.quit_confirm.is_some() {
-            self.sync_open_quit_confirm(cx);
-        }
-    }
-
     pub fn execute_palette_action(
         &mut self,
         item_id: String,
@@ -265,7 +198,6 @@ impl AppShell {
         entry.0 = entry.0.saturating_add(1);
         entry.1 = spanbay_desktop::core::app::current_time_ms();
         self.state.palette_open = false;
-
         let ws_id = self.state.active_workspace_id.clone();
         let active_env_id = self.state.active_environment_id.clone();
         match action {
@@ -336,14 +268,16 @@ impl AppShell {
             ToastKind::Error => None,
         };
         if let Some(wait) = delay {
+            let tid = self.pending_tasks.alloc_id();
             let task = cx.spawn(async move |this: WeakEntity<Self>, cx| {
                 cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |shell, cx| {
+                    shell.pending_tasks.complete(tid);
                     shell.state.dismiss_toast(id);
                     cx.notify();
                 });
             });
-            self._tasks.push(task);
+            self.pending_tasks.insert(tid, task);
         }
         cx.notify();
     }

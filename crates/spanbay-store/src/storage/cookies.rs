@@ -4,7 +4,9 @@ use std::time::SystemTime;
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 
-use spanbay_model::models::{CookieJarEntry, CookieJarEntryId, RequestId, WorkspaceId};
+use spanbay_model::models::{
+    CookieJarEntry, CookieJarEntryId, RequestId, WorkspaceId, cookie_is_expired_at,
+};
 use spanbay_model::validation::validate_id;
 
 use crate::sqlite::i64_from_usize;
@@ -98,7 +100,7 @@ impl WorkspaceStore {
         entries: &[CookieJarEntry],
     ) -> Result<Vec<CookieJarEntryId>, StorageError> {
         self.atomic(|transaction| {
-            let mut insert = transaction.prepare(RESTORE_SQL)?;
+            let mut insert = transaction.prepare_cached(RESTORE_SQL)?;
             let mut restored_ids = Vec::new();
             for entry in entries {
                 if insert.execute(cookie_params(entry))? > 0 {
@@ -134,18 +136,24 @@ impl WorkspaceStore {
             }) {
                 upsert_cookie(transaction, entry)?;
             }
-            transaction.execute(
-                "
-                DELETE FROM cookie_jar
-                WHERE workspace_id = ?1
-                  AND id NOT IN (
-                      SELECT id FROM cookie_jar WHERE workspace_id = ?1
-                      ORDER BY updated_at DESC, id DESC
-                      LIMIT ?2
-                  )
-                ",
-                params![workspace_id, i64_from_usize(COOKIE_JAR_MAX_ROWS)],
-            )?;
+            let count: i64 = transaction
+                .prepare_cached("SELECT COUNT(*) FROM cookie_jar WHERE workspace_id = ?1")?
+                .query_row(params![workspace_id], |row| row.get(0))?;
+            if count > i64_from_usize(COOKIE_JAR_MAX_ROWS) {
+                transaction
+                    .prepare_cached(
+                        "
+                        DELETE FROM cookie_jar
+                        WHERE workspace_id = ?1
+                          AND id NOT IN (
+                              SELECT id FROM cookie_jar WHERE workspace_id = ?1
+                              ORDER BY updated_at DESC, id DESC
+                              LIMIT ?2
+                          )
+                        ",
+                    )?
+                    .execute(params![workspace_id, i64_from_usize(COOKIE_JAR_MAX_ROWS)])?;
+            }
             Ok(())
         })?;
         // A response can also expire cookies (`Max-Age=0`); drop what is dead now.
@@ -160,7 +168,7 @@ impl WorkspaceStore {
         entries: &[CookieJarEntry],
     ) -> Result<Vec<CookieJarEntryId>, StorageError> {
         self.atomic(|transaction| {
-            let mut upsert = transaction.prepare(IMPORT_SQL)?;
+            let mut upsert = transaction.prepare_cached(IMPORT_SQL)?;
             let mut imported_ids = Vec::new();
             for entry in entries {
                 upsert.execute(cookie_params(entry))?;
@@ -316,7 +324,7 @@ impl WorkspaceStore {
         sql: &'static str,
         params: impl Params,
     ) -> Result<Option<CookieJarEntry>, StorageError> {
-        if self.connection.execute(sql, params)? == 0 {
+        if self.connection.prepare_cached(sql)?.execute(params)? == 0 {
             return Ok(None);
         }
         self.load_cookie_jar_entry_by_id(workspace_id, id)
@@ -328,7 +336,8 @@ impl WorkspaceStore {
         id: &CookieJarEntryId,
     ) -> Result<Option<CookieJarEntry>, StorageError> {
         self.connection
-            .query_row(LOAD_SQL, params![workspace_id, id.as_str()], cookie_row)
+            .prepare_cached(LOAD_SQL)?
+            .query_row(params![workspace_id, id.as_str()], cookie_row)
             .optional()?
             .map(StoredCookieJarEntry::into_domain)
             .transpose()
@@ -355,7 +364,7 @@ impl WorkspaceStore {
         ids: &[CookieJarEntryId],
     ) -> Result<Vec<CookieJarEntryId>, StorageError> {
         self.atomic(|transaction| {
-            let mut delete = transaction.prepare(DELETE_ONE_SQL)?;
+            let mut delete = transaction.prepare_cached(DELETE_ONE_SQL)?;
             let mut deleted_ids = Vec::new();
             for id in ids {
                 if delete.execute(params![workspace_id, id.as_str()])? > 0 {
@@ -374,15 +383,39 @@ impl WorkspaceStore {
         now: SystemTime,
     ) -> Result<Vec<CookieJarEntryId>, StorageError> {
         self.atomic(|transaction| {
-            let expired_ids = self
-                .list_cookie_jar(workspace_id)?
-                .into_iter()
-                .filter(|entry| entry.is_expired_at(now))
-                .map(|entry| entry.id)
-                .collect::<Vec<_>>();
-            let mut delete = transaction.prepare(DELETE_ONE_SQL)?;
-            for id in &expired_ids {
-                delete.execute(params![workspace_id, id.as_str()])?;
+            let expired_ids = {
+                let mut statement = transaction.prepare_cached(
+                    "SELECT id, expires, max_age, created_at FROM cookie_jar
+                     WHERE workspace_id = ?1 AND (expires IS NOT NULL OR max_age IS NOT NULL)
+                     ORDER BY domain ASC, path ASC, name ASC",
+                )?;
+                let rows = statement.query_map(params![workspace_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })?;
+                let mut expired = Vec::new();
+                for row in rows {
+                    let (id, expires, max_age, created_at) = row?;
+                    if cookie_is_expired_at(
+                        expires.as_deref(),
+                        max_age.as_deref(),
+                        &created_at,
+                        now,
+                    ) {
+                        expired.push(CookieJarEntryId::new(&id)?);
+                    }
+                }
+                expired
+            };
+            if !expired_ids.is_empty() {
+                let mut delete = transaction.prepare_cached(DELETE_ONE_SQL)?;
+                for id in &expired_ids {
+                    delete.execute(params![workspace_id, id.as_str()])?;
+                }
             }
             Ok(expired_ids)
         })

@@ -30,7 +30,7 @@ impl MockView {
         let (Some(ws_id), Some(srv)) = (self.workspace_id.clone(), self.draft.clone()) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 let res = mock_recording_routes_impl(state, ws_id, srv.clone())?;
@@ -67,7 +67,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn create_route_from_log(&mut self, log: MockTransactionLog, cx: &mut Context<Self>) {
@@ -98,7 +97,7 @@ impl MockView {
         let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_server_clear_logs_impl(state, ws_id, sid),
             |this, res, cx| {
@@ -112,31 +111,37 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn refresh_live_data(&mut self, cx: &mut Context<Self>) {
         let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
             return;
         };
-        let task = spawn_blocking_into(
+        let expected_ws = ws_id.clone();
+        let expected_sid = sid.clone();
+        self.live_data_task = Some(spawn_blocking_into(
             cx,
             move |state| mock_server_data_get_impl(state, ws_id, sid),
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.live_data_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str())
+                    || this.selected_id.as_deref() != Some(expected_sid.as_str())
+                {
+                    return;
+                }
                 if let Ok(data) = res {
                     this.live_data = Some(data);
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn reset_live_data(&mut self, bucket_id: Option<String>, cx: &mut Context<Self>) {
         let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_server_data_reset_impl(state, ws_id, sid, bucket_id),
             |this, res, cx| {
@@ -156,7 +161,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn export_selected(&mut self, include_credentials: bool, cx: &mut Context<Self>) {
@@ -173,7 +177,7 @@ impl MockView {
             }],
             starting_dir: None,
         });
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 mock_server_export_save_to_path_impl(
@@ -209,7 +213,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn run_import(&mut self, format: MockImportFormat, cx: &mut Context<Self>) {
@@ -229,7 +232,7 @@ impl MockView {
             return;
         }
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| match format {
                 MockImportFormat::SpanBayJson => {
@@ -275,7 +278,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn load_import_from_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {

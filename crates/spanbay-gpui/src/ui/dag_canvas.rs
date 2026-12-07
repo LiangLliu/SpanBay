@@ -178,26 +178,27 @@ pub fn process_stage_canvas(
                         pb.cubic_bezier_to(p1, point(p0.x, p0.y + ctrl), point(p1.x, p1.y - ctrl));
                     }
                 } else {
-                    let pts: Vec<Point<Pixels>> =
-                        edge.points.iter().map(|(x, y)| to_pt(*x, *y)).collect();
-                    pb.move_to(pts[0]);
-                    let first = pts[1];
+                    let n = edge.points.len();
+                    let pt_at = |i: usize| to_pt(edge.points[i].0, edge.points[i].1);
+                    let p0 = pt_at(0);
+                    let first = pt_at(1);
+                    pb.move_to(p0);
                     if edge.horizontal_ports {
-                        let c1 = point(first.x, pts[0].y);
-                        let c2 = point(pts[0].x + (first.x - pts[0].x) * 0.4, first.y);
+                        let c1 = point(first.x, p0.y);
+                        let c2 = point(p0.x + (first.x - p0.x) * 0.4, first.y);
                         pb.cubic_bezier_to(first, c1, c2);
                     } else {
-                        let c1 = point(pts[0].x, first.y);
-                        let c2 = point(first.x, pts[0].y + (first.y - pts[0].y) * 0.4);
+                        let c1 = point(p0.x, first.y);
+                        let c2 = point(first.x, p0.y + (first.y - p0.y) * 0.4);
                         pb.cubic_bezier_to(first, c1, c2);
                     }
 
-                    for seg in pts.windows(2).skip(1).take(pts.len().saturating_sub(3)) {
-                        pb.line_to(seg[1]);
+                    for i in 2..n.saturating_sub(1) {
+                        pb.line_to(pt_at(i));
                     }
 
-                    let prev = pts[pts.len() - 2];
-                    let last = pts[pts.len() - 1];
+                    let prev = pt_at(n - 2);
+                    let last = pt_at(n - 1);
                     if edge.horizontal_ports {
                         let c1 = point(last.x - (last.x - prev.x) * 0.4, prev.y);
                         let c2 = point(prev.x, last.y);

@@ -11,20 +11,38 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
+use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::SettingsView;
 use super::state_inputs::{SettingsModal, format_bytes};
 
 impl SettingsView {
+    pub(super) fn run_blocking<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        self.pending_tasks.spawn_blocking(cx, work, done);
+    }
+
+    pub(super) fn run_async<T: Send + 'static, Fut: Future<Output = T> + Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(spanbay_desktop::core::app::AppState) -> Fut + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        self.pending_tasks.spawn_async(cx, work, done);
+    }
+
     /// Refreshes storage usage, sync status/risk, and chat/usage retention previews.
     pub fn refresh_data_and_sync(&mut self, cx: &mut Context<Self>) {
         self.storage_loading = true;
         cx.notify();
         let retention_days = u32::from(self.settings.data.chat_retention_days);
         let usage_days = self.settings.ai.providers.usage_retention_days;
-        let task = spawn_blocking_into(
+        self.data_refresh_task = Some(spawn_blocking_into(
             cx,
             move |state| {
                 let usage = storage_usage_impl(state).ok();
@@ -50,6 +68,7 @@ impl SettingsView {
                 (usage, data_dir, sync, folder_info, preview, usage_prev)
             },
             |this, (usage, data_dir, sync, folder_info, preview, usage_prev), cx| {
+                this.data_refresh_task = None;
                 this.storage_loading = false;
                 this.storage_usage = usage;
                 this.data_dir_path = data_dir;
@@ -59,12 +78,11 @@ impl SettingsView {
                 this.usage_retention_preview = usage_prev;
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn refresh_usage_retention_preview(&mut self, days: u16, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.usage_preview_task = Some(spawn_blocking_into(
             cx,
             move |state| {
                 llm_usage_retention_preview_impl(state, days)
@@ -72,11 +90,11 @@ impl SettingsView {
                     .map(|p| (p.rows_to_delete, p.table_bytes))
             },
             |this, prev, cx| {
+                this.usage_preview_task = None;
                 this.usage_retention_preview = prev;
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn select_usage_retention_days(&mut self, days: u16, cx: &mut Context<Self>) {
@@ -94,7 +112,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(cx, llm_usage_prune_now_impl, |this, res, cx| {
+        self.run_blocking(cx, llm_usage_prune_now_impl, |this, res, cx| {
             this.data_busy = false;
             match res {
                 Ok(rows) => {
@@ -110,14 +128,13 @@ impl SettingsView {
                 Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
             }
         });
-        self._tasks.push(task);
     }
 
     pub fn reveal_data_dir(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.data_dir_path.clone() else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| reveal_path_impl(state, &path),
             |this, res, cx| {
@@ -126,7 +143,6 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn backup_database(&mut self, cx: &mut Context<Self>) {
@@ -152,7 +168,7 @@ impl SettingsView {
         };
         self.data_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| data_backup_impl(state, &dest),
             move |this, res, cx| {
@@ -180,7 +196,6 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn compact_database(&mut self, cx: &mut Context<Self>) {
@@ -189,7 +204,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(cx, data_compact_impl, move |this, res, cx| {
+        self.run_blocking(cx, data_compact_impl, move |this, res, cx| {
             this.data_busy = false;
             match res {
                 Ok(dto) => {
@@ -210,7 +225,6 @@ impl SettingsView {
                 Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
             }
         });
-        self._tasks.push(task);
     }
 
     pub fn preview_clear_attachments(
@@ -223,7 +237,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 clear_attachments_impl(
@@ -248,7 +262,6 @@ impl SettingsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn confirm_clear_attachments(
@@ -259,7 +272,7 @@ impl SettingsView {
         self.modal = None;
         self.data_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 clear_attachments_impl(
@@ -290,7 +303,6 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn request_clear_captured_bodies(&mut self, cx: &mut Context<Self>) {
@@ -306,7 +318,7 @@ impl SettingsView {
         self.modal = None;
         self.data_busy = true;
         cx.notify();
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             |state| async move { clear_captured_bodies_impl(&state).await },
             move |this, res, cx| {
@@ -329,7 +341,6 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn select_chat_retention_days(&mut self, days: u16, cx: &mut Context<Self>) {
@@ -339,22 +350,23 @@ impl SettingsView {
             cx,
         );
         if days == 0 {
+            self.chat_preview_task = None;
             self.chat_retention_preview = None;
             cx.notify();
             return;
         }
         let d = u32::from(days);
-        let task = spawn_blocking_into(
+        self.chat_preview_task = Some(spawn_blocking_into(
             cx,
             move |state| chat_retention_preview_impl(state, d),
             |this, res, cx| {
+                this.chat_preview_task = None;
                 if let Ok(dto) = res {
                     this.chat_retention_preview = Some(dto.chats);
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn apply_chat_retention_now(&mut self, cx: &mut Context<Self>) {
@@ -364,7 +376,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| chat_retention_apply_impl(state, days, current_time_ms()),
             move |this, res, cx| {
@@ -384,6 +396,5 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 }

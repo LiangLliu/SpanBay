@@ -10,6 +10,7 @@
 //! content would repeat it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -17,7 +18,7 @@ use futures_util::StreamExt;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::client::{ChatError, ChatErrorKind};
-use spanbay_llm::llm::hub::{HubAttempt, HubEvent, HubPart, HubRequest, collect_events};
+use spanbay_llm::llm::hub::{HubAttempt, HubEvent, HubEventCollector, HubPart, HubRequest};
 
 use super::super::limits::TRANSIENT_RETRIES;
 use super::super::model::AgentEvent;
@@ -39,28 +40,10 @@ enum Attempt {
     Stalled(TurnFailure),
 }
 
-/// The text and reasoning an event list has produced so far.
-fn partial_parts(events: &[HubEvent]) -> Vec<HubPart> {
-    let usable: Vec<HubEvent> = events
-        .iter()
-        .filter(|event| !matches!(event, HubEvent::Error { .. }))
-        .cloned()
-        .collect();
-    collect_events(&usable)
-        .map(|response| {
-            response
-                .content
-                .into_iter()
-                .filter(|part| matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn failure(error: AppError, events: &[HubEvent], content_started: bool) -> TurnFailure {
+fn failure(error: AppError, partial: Vec<HubPart>, content_started: bool) -> TurnFailure {
     TurnFailure {
         error,
-        partial: partial_parts(events),
+        partial,
         content_started,
         chat_kind: None,
         provider_failure: None,
@@ -73,7 +56,7 @@ fn failure(error: AppError, events: &[HubEvent], content_started: bool) -> TurnF
 }
 
 /// [`failure`] for an error the client typed.
-fn typed_failure(error: ChatError, events: &[HubEvent], content_started: bool) -> TurnFailure {
+fn typed_failure(error: ChatError, partial: Vec<HubPart>, content_started: bool) -> TurnFailure {
     let transient = error.all_transient();
     let ChatError {
         kind,
@@ -93,7 +76,7 @@ fn typed_failure(error: ChatError, events: &[HubEvent], content_started: bool) -
         retry_after_ms,
         retried,
         transient,
-        ..failure(error, events, content_started)
+        ..failure(error, partial, content_started)
     }
 }
 
@@ -166,6 +149,7 @@ pub(super) async fn stream_turn<B: ChatBackend, H: RunHost>(
     call_ids: &CallIds,
     cancel: &CancelToken,
 ) -> Result<TurnOutcome, TurnFailure> {
+    let request = Arc::new(request);
     let mut transient_retries: u32 = 0;
     let mut stall_retries: u32 = 0;
     loop {
@@ -211,7 +195,7 @@ pub(super) async fn stream_turn<B: ChatBackend, H: RunHost>(
                 tokio::select! {
                     () = host.clock().sleep(delay) => {}
                     () = cancel.cancelled() => {
-                        return Err(failure(AppError::cancelled(), &[], false));
+                        return Err(failure(AppError::cancelled(), Vec::new(), false));
                     }
                 }
             }
@@ -248,7 +232,7 @@ async fn attempt<B: ChatBackend, H: RunHost>(
     backend: &B,
     host: &H,
     input: &RunInput,
-    request: &HubRequest,
+    request: &Arc<HubRequest>,
     message_id: &str,
     call_ids: &CallIds,
     cancel: &CancelToken,
@@ -258,13 +242,12 @@ async fn attempt<B: ChatBackend, H: RunHost>(
     let mut stream = backend.stream(
         &meta,
         input.target.clone(),
-        request.clone(),
+        Arc::clone(request),
         Some(cancel.clone()),
     );
-    let mut events: Vec<HubEvent> = Vec::new();
+    let mut collector = HubEventCollector::default();
     let mut call_ids: HashMap<u32, String> = HashMap::new();
     let mut content_started = false;
-    // `started` is when the request went out, `first_content` when the first answer content came.
     let started = host.clock().now();
     let mut first_content: Option<Instant> = None;
     let mut served: Option<ServedModel> = None;
@@ -279,11 +262,11 @@ async fn attempt<B: ChatBackend, H: RunHost>(
         let item = tokio::select! {
             item = stream.next() => item,
             () = cancel.cancelled() => {
-                return Attempt::Failed(failure(AppError::cancelled(), &events, content_started));
+                return Attempt::Failed(failure(AppError::cancelled(), collector.partial_parts(), content_started));
             }
             () = host.clock().stall_wait(stall, WAKE_STALL_TIMEOUT) => {
                 let error = AppError::network("The model stopped responding (no data for 90 s)");
-                let mut stalled = failure(error, &events, content_started);
+                let mut stalled = failure(error, collector.partial_parts(), content_started);
                 stalled.chat_kind = Some(ChatErrorKind::IdleStall);
                 return Attempt::Stalled(stalled);
             }
@@ -293,10 +276,18 @@ async fn attempt<B: ChatBackend, H: RunHost>(
         let mut event = match item {
             Ok(event) => event,
             Err(error) if error.kind == ChatErrorKind::IdleStall => {
-                return Attempt::Stalled(typed_failure(error, &events, content_started));
+                return Attempt::Stalled(typed_failure(
+                    error,
+                    collector.partial_parts(),
+                    content_started,
+                ));
             }
             Err(error) => {
-                return Attempt::Failed(typed_failure(error, &events, content_started));
+                return Attempt::Failed(typed_failure(
+                    error,
+                    collector.partial_parts(),
+                    content_started,
+                ));
             }
         };
         // From here on the call is known by its chat-unique id, in events, parts and results.
@@ -351,8 +342,7 @@ async fn attempt<B: ChatBackend, H: RunHost>(
             }
             HubEvent::Error { message, .. } => {
                 let error = AppError::network(message.clone());
-                events.push(event);
-                return Attempt::Failed(failure(error, &events, content_started));
+                return Attempt::Failed(failure(error, collector.partial_parts(), content_started));
             }
             HubEvent::Served {
                 provider_id,
@@ -371,19 +361,18 @@ async fn attempt<B: ChatBackend, H: RunHost>(
             }
             _ => {}
         }
-        events.push(event);
+        collector.push(event);
         let now = host.clock().now();
-        if boundary || now.saturating_duration_since(last_save) >= PARTIAL_SAVE_INTERVAL {
+        if (boundary || now.saturating_duration_since(last_save) >= PARTIAL_SAVE_INTERVAL)
+            && let Some(parts) = collector.take_dirty_partial()
+        {
             last_save = now;
-            let parts = partial_parts(&events);
-            if !parts.is_empty() {
-                host.save_partial(message_id, parts).await;
-            }
+            host.save_partial(message_id, parts).await;
         }
     }
     drop(stream);
     let ended = host.clock().now();
-    match collect_events(&events) {
+    match collector.finish() {
         Ok(response) => Attempt::Done(TurnOutcome {
             content: response.content,
             usage: response.usage,
@@ -394,8 +383,118 @@ async fn attempt<B: ChatBackend, H: RunHost>(
         }),
         Err(message) => Attempt::Failed(failure(
             AppError::network(message),
-            &events,
+            Vec::new(),
             content_started,
         )),
+    }
+}
+
+#[cfg(test)]
+mod stream_collector_tests {
+    use super::*;
+    use spanbay_llm::llm::hub::{HubCitation, HubFinish, HubUsage, collect_events};
+    use spanbay_llm::llm::wire::Protocol;
+
+    fn reference_partial_parts(events: &[HubEvent]) -> Vec<HubPart> {
+        let usable: Vec<HubEvent> = events
+            .iter()
+            .filter(|event| !matches!(event, HubEvent::Error { .. }))
+            .cloned()
+            .collect();
+        collect_events(&usable)
+            .map(|response| {
+                response
+                    .content
+                    .into_iter()
+                    .filter(|part| matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn stream_collector_matches_collect_events_and_partial_parts_on_mixed_stream() {
+        let stream = vec![
+            HubEvent::Origin {
+                protocol: Protocol::AnthropicMessages,
+            },
+            HubEvent::Start {
+                id: "resp_1".into(),
+                model: "claude".into(),
+            },
+            HubEvent::ReasoningDelta {
+                text: "step 1 ".into(),
+            },
+            HubEvent::ReasoningDelta {
+                text: "step 2".into(),
+            },
+            HubEvent::ReasoningSignature {
+                signature: "sig-r".into(),
+            },
+            HubEvent::RedactedReasoning {
+                data: "enc-1".into(),
+            },
+            HubEvent::ReasoningItem {
+                id: Some("ri-1".into()),
+                encrypted: Some("enc-2".into()),
+            },
+            HubEvent::TextDelta {
+                text: "hello ".into(),
+            },
+            HubEvent::TextDelta {
+                text: "world".into(),
+            },
+            HubEvent::Citation {
+                citation: HubCitation {
+                    url: "https://example.com".into(),
+                    title: "Ex".into(),
+                    snippet: None,
+                    start_index: None,
+                    end_index: None,
+                },
+            },
+            HubEvent::TextSignature {
+                signature: "sig-t".into(),
+            },
+            HubEvent::TextDelta {
+                text: "after-sig".into(),
+            },
+            HubEvent::ToolCallStart {
+                index: 0,
+                id: "c1".into(),
+                name: "read_file".into(),
+                signature: Some("sig-c".into()),
+            },
+            HubEvent::ToolCallDelta {
+                index: 0,
+                arguments: "{\"path\":".into(),
+            },
+            HubEvent::ToolCallDelta {
+                index: 0,
+                arguments: "\"a.rs\"}".into(),
+            },
+            HubEvent::Usage {
+                usage: HubUsage {
+                    input_tokens: Some(10),
+                    output_tokens: Some(20),
+                    ..HubUsage::default()
+                },
+            },
+            HubEvent::Finish {
+                reason: HubFinish::ToolCalls,
+            },
+        ];
+        let mut collector = HubEventCollector::default();
+        let mut prefix = Vec::new();
+        for event in &stream {
+            prefix.push(event.clone());
+            collector.push(event.clone());
+            assert_eq!(
+                collector.partial_parts(),
+                reference_partial_parts(&prefix),
+                "partial_parts mismatch after {event:?}"
+            );
+        }
+        assert_eq!(collector.finish(), collect_events(&stream));
     }
 }

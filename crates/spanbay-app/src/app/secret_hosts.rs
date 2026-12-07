@@ -24,7 +24,7 @@ use crate::workspace::{
     AuthConfig, Environment, EnvironmentId, Request, RequestBody, VariableScopes, WorkspaceId,
 };
 
-use super::unresolved_scan::request_tokens;
+use super::unresolved_scan::request_tokens_with_auth;
 use super::{AppState, command_error};
 
 /// Where a declared host comes from.
@@ -172,7 +172,7 @@ fn host_of_value(value: &str) -> Option<String> {
 /// `gateway_port` the local gateway's.
 fn collect_declared_hosts(
     environment: Option<&Environment>,
-    requests: &[Request],
+    request_urls: &[(String, String)],
     untrusted_request_ids: &HashSet<String>,
     foreign_hosts: &[String],
     mock_ports: &[u16],
@@ -195,13 +195,12 @@ fn collect_declared_hosts(
             }
         }
     }
-    for request in requests
+    for (req_id, req_url) in request_urls
         .iter()
-        .filter(|request| !untrusted_request_ids.contains(request.id.as_str()))
+        .filter(|(req_id, _)| !untrusted_request_ids.contains(req_id.as_str()))
     {
-        if let Some(host) =
-            host_of_url(&request.url).filter(|host| !host_listed(foreign_hosts, host))
-        {
+        let _ = req_id;
+        if let Some(host) = host_of_url(req_url).filter(|host| !host_listed(foreign_hosts, host)) {
             add(host, HostSource::SavedRequest);
         }
     }
@@ -238,11 +237,11 @@ pub fn declared_hosts(
     environment: Option<&Environment>,
     untrusted_request_ids: &HashSet<String>,
 ) -> Result<Vec<DeclaredHostDto>, AppError> {
-    let (requests, servers, environments) = {
+    let (request_urls, servers, environments) = {
         let store = state.store();
         (
             store
-                .list_requests(workspace_id.as_str())
+                .list_request_urls(workspace_id.as_str())
                 .map_err(command_error)?,
             store
                 .list_mock_servers(workspace_id.as_str())
@@ -279,7 +278,7 @@ pub fn declared_hosts(
     }
     Ok(collect_declared_hosts(
         environment,
-        &requests,
+        &request_urls,
         untrusted_request_ids,
         &foreign_hosts,
         &mock_ports,
@@ -328,9 +327,9 @@ fn is_declared(declared: &HashSet<&str>, target: &str) -> bool {
 /// What `request` carries besides `{{secret}}` tokens that must not leave for an undeclared host:
 /// the stored or fetched OAuth 2.0 token its auth attaches, a non-empty credential field of its
 /// auth, or a local file its body uploads. `None` when it carries none.
-fn carried_credential(request: &Request) -> Option<&'static str> {
+fn carried_credential(request: &Request, auth: &AuthConfig) -> Option<&'static str> {
     let filled = |fields: &[&str]| fields.iter().any(|field| !field.trim().is_empty());
-    let auth = match &request.auth {
+    let auth = match auth {
         AuthConfig::OAuth2 { .. } => Some("The stored OAuth 2.0 token"),
         AuthConfig::Bearer { token_ref } => filled(&[token_ref]).then_some("The bearer token"),
         AuthConfig::Basic {
@@ -376,11 +375,19 @@ fn carried_credential(request: &Request) -> Option<&'static str> {
 /// references (`Secret {{name}}`) or, failing that, a stored credential or local file (see
 /// [`carried_credential`]). `None` when it carries none.
 pub fn carried_secret(request: &Request, scopes: &VariableScopes) -> Option<String> {
-    request_tokens(request)
+    carried_secret_with_auth(request, &request.auth, scopes)
+}
+
+pub(crate) fn carried_secret_with_auth(
+    request: &Request,
+    auth: &AuthConfig,
+    scopes: &VariableScopes,
+) -> Option<String> {
+    request_tokens_with_auth(request, auth)
         .into_iter()
         .find(|name| scopes.resolve_trace(name).2)
         .map(|secret| format!("Secret {{{{{secret}}}}}"))
-        .or_else(|| carried_credential(request).map(str::to_owned))
+        .or_else(|| carried_credential(request, auth).map(str::to_owned))
 }
 
 /// The credential values `request` carries once its `{{variables}}` resolve against `scopes`:
@@ -581,7 +588,10 @@ mod tests {
     fn a_request_carries_a_credential_when_its_auth_has_a_filled_field_or_its_body_uploads_a_file()
     {
         let none = RequestBody::None;
-        let carried = |auth, body| carried_credential(&request_with(auth, body));
+        let carried = |auth, body| {
+            let request = request_with(auth, body);
+            carried_credential(&request, &request.auth)
+        };
 
         assert_eq!(carried(AuthConfig::None, RequestBody::None), None);
         assert_eq!(carried(AuthConfig::Inherit, RequestBody::None), None);
@@ -691,5 +701,31 @@ mod tests {
             ),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod inherited_auth_tests {
+    use super::*;
+    use crate::workspace::EnvironmentVariable;
+
+    #[test]
+    fn inherited_auth_is_scanned_without_changing_the_request() {
+        let mut request = Request::new("r", "ws", "R", "https://unknown.test").unwrap();
+        request.auth = AuthConfig::Inherit;
+        request.body = RequestBody::Json {
+            content: "{}".into(),
+        };
+        let auth = AuthConfig::Bearer {
+            token_ref: "{{TOKEN}}".into(),
+        };
+        let scopes = VariableScopes::new().with_environment_vars(vec![
+            EnvironmentVariable::masked("TOKEN", "secret").unwrap(),
+        ]);
+        assert_eq!(
+            carried_secret_with_auth(&request, &auth, &scopes).as_deref(),
+            Some("Secret {{TOKEN}}")
+        );
+        assert!(matches!(request.auth, AuthConfig::Inherit));
     }
 }

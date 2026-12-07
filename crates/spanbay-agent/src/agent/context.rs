@@ -60,11 +60,23 @@ pub fn estimate_context_tokens(
     messages: &[HubMessage],
     tools: &[ToolSpec],
 ) -> u64 {
+    estimate_context_tokens_iter(system, messages.iter(), tools)
+}
+
+/// Same as [`estimate_context_tokens`], borrowing messages from any iterator without cloning.
+#[must_use]
+pub fn estimate_context_tokens_iter<'a>(
+    system: Option<&str>,
+    messages: impl IntoIterator<Item = &'a HubMessage>,
+    tools: &[ToolSpec],
+) -> u64 {
     let mut tally = Tally::default();
     if let Some(system) = system {
         tally.text(system);
     }
-    tally.messages(messages);
+    for message in messages {
+        tally.messages(std::slice::from_ref(message));
+    }
     for tool in tools {
         tally.text(&tool.name);
         tally.text(&tool.description);
@@ -229,7 +241,7 @@ pub struct ContextState {
 
 /// The calls of `history` the watermark may never prune: exempt tools, and the latest
 /// `read_file` of each path (the read-before-write guard relies on it).
-fn exempt_calls(history: &[HubMessage]) -> HashSet<&str> {
+fn exempt_calls<'a>(history: &[&'a HubMessage]) -> HashSet<&'a str> {
     let mut exempt = HashSet::new();
     let mut latest_read: HashMap<String, &str> = HashMap::new();
     for part in history.iter().flat_map(|message| &message.content) {
@@ -287,8 +299,28 @@ pub fn advance_watermark(
     if u128::from(used_tokens) * 100 < u128::from(window) * u128::from(PRUNE_AT_PCT) {
         return None;
     }
-    let kept = messages_in_last_turns(history, PRUNE_KEEP_TURNS)
-        .min(messages_in_last_steps(history, PRUNE_KEEP_STEPS));
+    let refs: Vec<&HubMessage> = history.iter().collect();
+    advance_watermark_by_ref(&refs, current, pruned, used_tokens, window)
+}
+
+/// Borrowed-slice variant of [`advance_watermark`] avoiding cloning `Vec<HubMessage>`.
+#[must_use]
+pub fn advance_watermark_by_ref(
+    history: &[&HubMessage],
+    current: Option<usize>,
+    pruned: &HashSet<String>,
+    used_tokens: u64,
+    window: u64,
+) -> Option<(usize, Vec<String>)> {
+    if u128::from(used_tokens) * 100 < u128::from(window) * u128::from(PRUNE_AT_PCT) {
+        return None;
+    }
+    let roles: Vec<HubRole> = history.iter().map(|message| message.role).collect();
+    let kept = tail_from_nth(&roles, PRUNE_KEEP_TURNS, HubRole::User).min(tail_from_nth(
+        &roles,
+        PRUNE_KEEP_STEPS,
+        HubRole::Assistant,
+    ));
     let through = history.len().checked_sub(kept)?.checked_sub(1)?;
     if current.is_some_and(|current| current >= through) {
         return None;
@@ -379,6 +411,13 @@ pub fn prune_calls(messages: &mut [HubMessage], state: &ContextState) {
 /// pruned; `None` when it is small or was already kept when it was first cut.
 #[must_use]
 pub fn full_result_text(history: &[HubMessage], call_id: &str) -> Option<String> {
+    let refs: Vec<&HubMessage> = history.iter().collect();
+    full_result_text_by_ref(&refs, call_id)
+}
+
+/// Borrowed-slice variant of [`full_result_text`] avoiding cloning `Vec<HubMessage>`.
+#[must_use]
+pub fn full_result_text_by_ref(history: &[&HubMessage], call_id: &str) -> Option<String> {
     history
         .iter()
         .flat_map(|message| &message.content)

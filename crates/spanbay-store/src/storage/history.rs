@@ -70,8 +70,8 @@ const EVICTED_RUNS_SQL: &str = "
     SELECT run_key, n FROM ranked WHERE rank > 1 AND kept > ?3
 ";
 
-/// Registers the SQL functions the history search uses on `connection`: `pd_casefold(text)`, the
-/// Unicode lowercase of a text (SQLite's `lower()` only folds ASCII); `NULL` stays `NULL`.
+/// Registers Unicode folding for history metadata that is not already handled by SQLite LIKE.
+/// ASCII and `NULL` return `NULL`, avoiding a temporary lowercase allocation for common rows.
 ///
 /// # Errors
 /// [`StorageError::Sqlite`] when SQLite refuses the registration.
@@ -79,12 +79,17 @@ pub(super) fn register_search_functions(connection: &Connection) -> Result<(), S
     use rusqlite::functions::FunctionFlags;
     use rusqlite::types::ValueRef;
     connection.create_scalar_function(
-        "pd_casefold",
+        "pd_unicode_casefold",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |context| {
             Ok(match context.get_raw(0) {
-                ValueRef::Text(text) => Some(String::from_utf8_lossy(text).to_lowercase()),
+                ValueRef::Text(text) if !text.is_ascii() => {
+                    Some(std::str::from_utf8(text).map_or_else(
+                        |_| String::from_utf8_lossy(text).to_lowercase(),
+                        str::to_lowercase,
+                    ))
+                }
                 _ => None,
             })
         },
@@ -207,8 +212,9 @@ impl WorkspaceStore {
         ids: &[HistoryEntryId],
     ) -> Result<Vec<HistoryEntryId>, StorageError> {
         self.atomic(|transaction| {
-            let mut delete = transaction
-                .prepare("DELETE FROM execution_history WHERE workspace_id = ?1 AND id = ?2")?;
+            let mut delete = transaction.prepare_cached(
+                "DELETE FROM execution_history WHERE workspace_id = ?1 AND id = ?2",
+            )?;
             let mut deleted_ids = Vec::new();
             for id in ids {
                 if delete.execute(params![workspace_id, id.as_str()])? > 0 {
@@ -237,10 +243,9 @@ impl WorkspaceStore {
                 }
                 ids
             };
-            transaction.execute(
-                "DELETE FROM execution_history WHERE workspace_id = ?1",
-                params![workspace_id],
-            )?;
+            transaction
+                .prepare_cached("DELETE FROM execution_history WHERE workspace_id = ?1")?
+                .execute(params![workspace_id])?;
             Ok(deleted_ids)
         })
     }
@@ -273,7 +278,7 @@ impl WorkspaceStore {
                 self.prune_source(transaction, &workspace_id, source)?;
             }
             let mut exists =
-                transaction.prepare("SELECT 1 FROM execution_history WHERE id = ?1")?;
+                transaction.prepare_cached("SELECT 1 FROM execution_history WHERE id = ?1")?;
             let mut surviving = Vec::with_capacity(restored_ids.len());
             for id in restored_ids {
                 if exists.exists(params![id.as_str()])? {
@@ -386,7 +391,7 @@ impl WorkspaceStore {
         };
         self.atomic(|transaction| {
             let rows: Vec<ScrubRow> = {
-                let mut statement = transaction.prepare(
+                let mut statement = transaction.prepare_cached(
                     "SELECT id, request_snapshot_json, sent_request_json, request_url, final_url
                      FROM execution_history
                      WHERE workspace_id = ?1
@@ -407,7 +412,7 @@ impl WorkspaceStore {
                     })?
                     .collect::<Result<_, _>>()?
             };
-            let mut update = transaction.prepare(
+            let mut update = transaction.prepare_cached(
                 "UPDATE execution_history
                  SET request_snapshot_json = ?2, sent_request_json = ?3, request_url = ?4,
                      final_url = ?5

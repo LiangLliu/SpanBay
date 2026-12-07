@@ -30,6 +30,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::model::items::FlowExtractionSource;
+use spanbay_desktop::state::flow_graph::flow_graph_layout_fingerprint;
 use spanbay_desktop::state::{FlowViewMode, build_flow_graph_layout};
 
 use crate::bridge::runtime;
@@ -194,8 +195,13 @@ impl FlowsView {
             pending_sync: false,
             syncing: false,
             pending_handoff: Cell::new(None),
+            graph_layout_cache: None,
+            reload_task: None,
+            past_runs_task: None,
+            flow_stream_task: None,
+            flow_run_task: None,
             _subscriptions: subs,
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         if let Some(ws) = workspace_id {
             view.reload(ws, cx);
@@ -207,6 +213,9 @@ impl FlowsView {
         if self.workspace_id == workspace_id {
             return;
         }
+        self.reload_task = None;
+        self.past_runs_task = None;
+        self.graph_layout_cache = None;
         self.workspace_id = workspace_id.clone();
         self.entries.clear();
         self.requests.clear();
@@ -279,20 +288,41 @@ impl Render for FlowsView {
         let fl = crate::ui::Tr(self.lang).flows();
         let left = sidebar::render_sidebar(self, cx);
 
-        let right = if let Some(flow) = self.draft.clone() {
+        if let Some(flow) = self.draft.as_ref() {
+            let overlay = self.active_overlay_source();
+            let fp = flow_graph_layout_fingerprint(flow, &self.requests, overlay, self.running);
+            if self
+                .graph_layout_cache
+                .as_ref()
+                .is_none_or(|(cached_fp, _)| *cached_fp != fp)
+            {
+                let built = std::sync::Arc::new(build_flow_graph_layout(
+                    flow,
+                    &self.requests,
+                    overlay,
+                    self.running,
+                ));
+                self.graph_layout_cache = Some((fp, built));
+            }
+        } else {
+            self.graph_layout_cache = None;
+        }
+
+        let right = if let (Some(flow), Some((_, graph_layout))) = (
+            self.draft.as_ref(),
+            self.graph_layout_cache
+                .as_ref()
+                .map(|(fp, l)| (*fp, std::sync::Arc::clone(l))),
+        ) {
             let fid_del = flow.id.clone();
             let fname_del = flow.name.clone();
-            let overlay = self.active_overlay_source();
-            let graph_layout =
-                build_flow_graph_layout(&flow, &self.requests, overlay, self.running);
 
             let ent_env = cx.entity().clone();
-            let envs_pop = self.environments.clone();
             let sel_env_id = self.selected_env_id.clone();
             let is_pinned = self.env_pinned;
             let sel_env = sel_env_id
                 .as_deref()
-                .and_then(|id| envs_pop.iter().find(|e| e.id == id));
+                .and_then(|id| self.environments.iter().find(|e| e.id == id));
             let sel_dot = sel_env.map(|e| env_color_hsla(e.color, cx));
             let env_label = if !is_pinned {
                 match sel_env {
@@ -366,6 +396,7 @@ impl Render for FlowsView {
                         .child(status_indicator(StatusShape::Idle, pop_cx))
                         .child(div().text_xs().child(fl_pop.flows_no_environment())),
                     );
+                    let envs_pop = ent_env.read(pop_cx).environments.clone();
                     if !envs_pop.is_empty() {
                         col = col.child(menu_divider(pop_cx));
                     }
@@ -435,7 +466,7 @@ impl Render for FlowsView {
                         )),
                 );
 
-            let view_bar = toolbar::render_view_toolbar(self, &flow, &graph_layout, cx);
+            let view_bar = toolbar::render_view_toolbar(self, flow, &graph_layout, cx);
 
             let main_stage = match self.view_mode {
                 FlowViewMode::Graph => graph::render_flow_graph(self, &graph_layout, cx),

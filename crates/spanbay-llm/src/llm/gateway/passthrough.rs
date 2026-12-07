@@ -67,6 +67,14 @@ pub(super) fn cap_output(
         return Some((serde_json::to_vec(&json).ok()?, "maxOutputTokens", asked));
     }
     let fields = output_fields(protocol);
+    // O(1) check on already-parsed JSON avoids scanning or allocating raw bytes when under cap.
+    if !fields.iter().any(|field| {
+        json.get(*field)
+            .and_then(Value::as_u64)
+            .is_some_and(|v| v > u64::from(cap))
+    }) {
+        return None;
+    }
     let mut found: Option<(&'static str, u64)> = None;
     let replacement = cap.to_string().into_bytes();
     let edited = edit_top_level(raw, |key, value| {
@@ -78,6 +86,55 @@ pub(super) fn cap_output(
         })
     })?;
     found.map(|(field, asked)| (edited, field, asked))
+}
+
+/// Single-pass top-level rewrite for non-Gemini passthrough bodies: replaces `"model"` and
+/// optionally lowers any over-cap output field in one scan of `raw` (instead of two full scans
+/// and two up-to-32-MiB allocations). Returns `(edited_bytes_if_model_replaced, cap_note)`.
+#[must_use]
+pub(super) fn rewrite_model_and_cap(
+    protocol: Protocol,
+    raw: &[u8],
+    json: &Value,
+    model: &str,
+    max_output: Option<u32>,
+) -> (Option<Vec<u8>>, Option<(&'static str, u64)>) {
+    let fields = output_fields(protocol);
+    let cap = max_output.filter(|&cap| {
+        fields.iter().any(|field| {
+            json.get(*field)
+                .and_then(Value::as_u64)
+                .is_some_and(|v| v > u64::from(cap))
+        })
+    });
+    let Ok(model_bytes) = serde_json::to_vec(model) else {
+        return (None, None);
+    };
+    let cap_bytes = cap.map(|c| c.to_string().into_bytes());
+    let mut model_replaced = false;
+    let mut found_cap: Option<(&'static str, u64)> = None;
+    let edited = edit_top_level(raw, |key, value| {
+        if key == "model" && value.first() == Some(&b'"') {
+            model_replaced = true;
+            return Some(model_bytes.clone());
+        }
+        if let (Some(limit), Some(replacement)) = (cap, cap_bytes.as_ref())
+            && let Some(field) = fields.iter().find(|field| **field == key)
+            && let Some(asked) = std::str::from_utf8(value)
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+            && asked > u64::from(limit)
+        {
+            found_cap.get_or_insert((*field, asked));
+            return Some(replacement.clone());
+        }
+        None
+    });
+    if model_replaced {
+        (edited, found_cap)
+    } else {
+        (None, None)
+    }
 }
 
 /// Removes, in place, what a client echoed back that another protocol produced: a reasoning block
@@ -129,7 +186,7 @@ fn edit_top_level(
     raw: &[u8],
     mut edit: impl FnMut(&str, &[u8]) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(raw.len() + 16);
+    let mut out: Vec<u8> = Vec::new();
     let mut copied = 0;
     let mut changed = false;
     let mut at = skip_space(raw, 0);
@@ -139,14 +196,24 @@ fn edit_top_level(
     at = skip_space(raw, at + 1);
     while raw.get(at)? != &b'}' {
         let key_end = skip_string(raw, at)?;
-        let key: String = serde_json::from_slice(&raw[at..key_end]).ok()?;
+        let key_slice = &raw[at + 1..key_end - 1];
+        let key_owned;
+        let key: &str = if memchr::memchr(b'\\', key_slice).is_none() {
+            std::str::from_utf8(key_slice).ok()?
+        } else {
+            key_owned = serde_json::from_slice::<String>(&raw[at..key_end]).ok()?;
+            &key_owned
+        };
         at = skip_space(raw, key_end);
         if raw.get(at)? != &b':' {
             return None;
         }
         at = skip_space(raw, at + 1);
         let value_end = skip_value(raw, at)?;
-        if let Some(replacement) = edit(&key, &raw[at..value_end]) {
+        if let Some(replacement) = edit(key, &raw[at..value_end]) {
+            if !changed {
+                out.reserve(raw.len() + 16);
+            }
             out.extend_from_slice(&raw[copied..at]);
             out.extend_from_slice(&replacement);
             copied = value_end;
@@ -173,17 +240,23 @@ fn skip_space(raw: &[u8], mut at: usize) -> usize {
     at
 }
 
-/// The index after the string that starts at `at` (a `"`).
+/// The index after the string that starts at `at` (a `"`). Uses SIMD `memchr2` to skip
+/// multi-megabyte base64/text payloads without byte-by-byte branching.
 fn skip_string(raw: &[u8], at: usize) -> Option<usize> {
     if raw.get(at)? != &b'"' {
         return None;
     }
     let mut i = at + 1;
     loop {
-        match raw.get(i)? {
-            b'\\' => i += 2,
-            b'"' => return Some(i + 1),
-            _ => i += 1,
+        let off = memchr::memchr2(b'"', b'\\', raw.get(i..)?)?;
+        i += off;
+        if raw[i] == b'\\' {
+            i += 2;
+            if i > raw.len() {
+                return None;
+            }
+        } else {
+            return Some(i + 1);
         }
     }
 }
@@ -328,5 +401,28 @@ mod tests {
     fn literals_and_numbers_are_skipped_whole() {
         let out = rewritten(r#"{"n":-1.5e3,"t":true,"z":null,"model":"a","e":{}}"#, "b").unwrap();
         assert_eq!(out, r#"{"n":-1.5e3,"t":true,"z":null,"model":"b","e":{}}"#);
+    }
+
+    #[test]
+    fn rewrite_model_and_cap_matches_separate_passes_with_escapes() {
+        let payload = "x".repeat(4096) + r#"\"nested\""# + &"y".repeat(2048);
+        let raw = format!(
+            r#"{{"max_tokens":64000,"model":"old","messages":[{{"role":"user","content":"{payload}"}}]}}"#
+        );
+        let json: Value = serde_json::from_str(&raw).unwrap();
+        let (single, capped) = rewrite_model_and_cap(
+            Protocol::AnthropicMessages,
+            raw.as_bytes(),
+            &json,
+            "new-model",
+            Some(8192),
+        );
+        let single = single.expect("should rewrite");
+        assert_eq!(capped, Some(("max_tokens", 64000)));
+        let step1 = with_model(raw.as_bytes(), "new-model").unwrap();
+        let (step2, field, asked) =
+            cap_output(Protocol::AnthropicMessages, &step1, &json, 8192).unwrap();
+        assert_eq!((field, asked), ("max_tokens", 64000));
+        assert_eq!(single, step2);
     }
 }

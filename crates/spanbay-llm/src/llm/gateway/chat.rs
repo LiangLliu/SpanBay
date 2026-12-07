@@ -46,7 +46,7 @@ use super::fields::{
     BETA_HEADER, conform, dropped_header, drops, feature_of_error, refusal, refusal_message,
 };
 use super::journal::{Ended, Journal};
-use super::passthrough::{cap_output, strip_signature_tags, with_model};
+use super::passthrough::{cap_output, rewrite_model_and_cap, strip_signature_tags};
 use super::pump::Pump;
 use super::reply::{bytes_response, with_dropped};
 use super::server::{Context, GatewayBody, status_of};
@@ -155,7 +155,10 @@ fn capped_note(field: &str, asked: u64, cap: u32) -> TranslationNote {
 struct Preparer<'a> {
     llm: &'a LlmRuntime,
     inbound: &'a Inbound,
-    decoded: &'a Result<HubRequest, AppError>,
+    codec_in: &'a dyn ChatCodec,
+    hint: InboundHint,
+    /// Lazily decoded on first cross-protocol target; same-protocol passthrough never decodes.
+    decoded: Option<Result<HubRequest, AppError>>,
     stream: bool,
     capture: bool,
     wants_hub: bool,
@@ -170,7 +173,6 @@ impl Preparer<'_> {
         };
         self.cache[group].insert(prep)
     }
-
     fn refused(&self, feature: &str, outbound: Protocol, target: &Target) -> Prep {
         Prep::Refused(Refusal {
             reason: format!("cannot carry {feature}"),
@@ -200,23 +202,37 @@ impl Preparer<'_> {
             ),
             None => (inbound.bytes.clone(), &inbound.json),
         };
-        let body = match protocol {
-            // Gemini names the model in the URL, not the body.
-            Protocol::Gemini => Some(bytes.clone()),
-            _ => with_model(&bytes, &target.model).map(Bytes::from),
-        };
-        let mut body = body.unwrap_or_else(|| {
-            let mut json = json.clone();
-            rewrite_model(protocol, &mut json, &target.model);
-            Bytes::from(serde_json::to_vec(&json).unwrap_or_default())
-        });
         let mut notes = Vec::new();
-        if let Some(cap) = target.max_output
-            && let Some((capped, field, asked)) = cap_output(protocol, &body, json, cap)
-        {
-            body = Bytes::from(capped);
-            notes.push(capped_note(field, asked, cap));
-        }
+        let body = if protocol == Protocol::Gemini {
+            let mut body = bytes.clone();
+            if let Some(cap) = target.max_output
+                && let Some((capped, field, asked)) = cap_output(protocol, &body, json, cap)
+            {
+                body = Bytes::from(capped);
+                notes.push(capped_note(field, asked, cap));
+            }
+            body
+        } else {
+            let (rewritten, capped) =
+                rewrite_model_and_cap(protocol, &bytes, json, &target.model, target.max_output);
+            if let Some(edited) = rewritten {
+                if let (Some(cap), Some((field, asked))) = (target.max_output, capped) {
+                    notes.push(capped_note(field, asked, cap));
+                }
+                Bytes::from(edited)
+            } else {
+                let mut json_copy = json.clone();
+                rewrite_model(protocol, &mut json_copy, &target.model);
+                let mut body = Bytes::from(serde_json::to_vec(&json_copy).unwrap_or_default());
+                if let Some(cap) = target.max_output
+                    && let Some((capped, field, asked)) = cap_output(protocol, &body, json, cap)
+                {
+                    body = Bytes::from(capped);
+                    notes.push(capped_note(field, asked, cap));
+                }
+                body
+            }
+        };
         let changed = stripped.is_some() || !notes.is_empty();
         Prep::Ready(Prepared {
             protocol,
@@ -246,7 +262,7 @@ impl Preparer<'_> {
             .flatten()
     }
 
-    fn build(&self, target: &Target) -> Prep {
+    fn build(&mut self, target: &Target) -> Prep {
         let inbound = self.inbound;
         let Some(protocol) = target.chat_protocol(Some(inbound.protocol)) else {
             return Prep::Invalid(AppError::unsupported("the provider has no chat endpoint"));
@@ -257,10 +273,14 @@ impl Preparer<'_> {
         if let Some(feature) = refusal(inbound.protocol, &inbound.json) {
             return self.refused(&feature, protocol, target);
         }
-        let request = match self.decoded {
+        let decoded = self
+            .decoded
+            .get_or_insert_with(|| self.codec_in.decode_request(&inbound.json, &self.hint));
+        let request = match decoded {
             Ok(request) => request,
             Err(error @ AppError::Unsupported { .. }) => {
-                return self.refused(&feature_of_error(error.message()), protocol, target);
+                let feature = feature_of_error(error.message());
+                return self.refused(&feature, protocol, target);
             }
             Err(error) => return Prep::Invalid(error.clone()),
         };
@@ -441,13 +461,9 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
     };
     let mut hint = inbound.hint.clone();
     hint.stream = stream;
-    // A body the codec cannot read still passes verbatim to a same-protocol target; the error
-    // only matters for the targets that need the hub format.
-    let decoded = codec_in.decode_request(&inbound.json, &hint);
-    let needs = decoded
-        .as_ref()
-        .map(RequestNeeds::from_hub)
-        .unwrap_or_default();
+    // Extract routing needs directly from the already-parsed wire JSON so same-protocol
+    // passthrough skips full Hub decoding (and multi-MiB payload cloning).
+    let needs = RequestNeeds::from_wire(protocol, &inbound.json);
     let identity = context.identity();
     let scope = |name: &str| identity.allows(name);
     let planned = match &inbound.pin {
@@ -490,7 +506,9 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
     let mut gate = Preparer {
         llm: &context.llm,
         inbound: &inbound,
-        decoded: &decoded,
+        codec_in,
+        hint,
+        decoded: None,
         stream,
         capture: journal.capturing(),
         wants_hub: journal.wants_hub(),

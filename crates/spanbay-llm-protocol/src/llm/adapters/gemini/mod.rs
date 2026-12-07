@@ -16,6 +16,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
+pub use decode::{Media as GeminiMedia, classify_mime as classify_gemini_mime};
 use serde_json::{Map, Value, json};
 
 use crate::llm::adapters::{

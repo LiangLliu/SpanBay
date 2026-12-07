@@ -170,15 +170,31 @@ impl CookieJarEntry {
     /// from its `created_at`, which no edit changes. A value that does not parse never expires.
     #[must_use]
     pub fn is_expired_at(&self, now: SystemTime) -> bool {
-        if let Some(max_age) = self.max_age.as_deref() {
-            return cookie_is_expired_by_max_age(max_age, &self.created_at, now).unwrap_or(false);
-        }
-
-        self.expires
-            .as_deref()
-            .and_then(parse_cookie_date)
-            .is_some_and(|expires_at| expires_at <= now)
+        cookie_is_expired_at(
+            self.expires.as_deref(),
+            self.max_age.as_deref(),
+            &self.created_at,
+            now,
+        )
     }
+}
+
+/// Returns whether `max_age` or `expires` places a cookie created at `created_at` in the past at
+/// `now`. A value that does not parse never expires.
+#[must_use]
+pub fn cookie_is_expired_at(
+    expires: Option<&str>,
+    max_age: Option<&str>,
+    created_at: &str,
+    now: SystemTime,
+) -> bool {
+    if let Some(max_age) = max_age {
+        return cookie_is_expired_by_max_age(max_age, created_at, now).unwrap_or(false);
+    }
+
+    expires
+        .and_then(parse_cookie_date)
+        .is_some_and(|expires_at| expires_at <= now)
 }
 
 /// Versioned envelope used to export a workspace cookie jar.

@@ -259,12 +259,15 @@ fn snippet_highlights_for(
     snippet: &str,
     query: Option<&str>,
 ) -> (String, Vec<std::ops::Range<usize>>) {
-    let q = query.map(str::trim).filter(|q| !q.is_empty());
-    let q_folded: Option<String> = q.map(|s| s.to_lowercase());
-    let has_query_match = q_folded.as_deref().is_some_and(|qf| {
-        let lower = snippet.to_lowercase();
-        lower.contains(&format!("[{qf}]"))
-    });
+    let q_folded: Option<String> = query
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_lowercase);
+    let snippet_lower = q_folded.as_ref().map(|_| snippet.to_lowercase());
+    let has_query_match = match (&q_folded, &snippet_lower) {
+        (Some(qf), Some(lower)) => lower.contains(&format!("[{qf}]")),
+        _ => false,
+    };
     let mut text = String::with_capacity(snippet.len());
     let mut ranges = Vec::new();
     let mut rest = snippet;
@@ -272,24 +275,21 @@ fn snippet_highlights_for(
         text.push_str(&rest[..open_pos]);
         let after_open = &rest[open_pos + 1..];
         if let Some(qf) = q_folded.as_deref().filter(|_| has_query_match) {
-            // Check if the prefix of `after_open` matches `query` followed by `]`.
-            let mut matched_len = None;
-            for (idx, ch) in after_open.char_indices() {
-                let end = idx + ch.len_utf8();
-                if after_open[..end].to_lowercase() == qf && after_open[end..].starts_with(']') {
-                    matched_len = Some(end);
-                    break;
+            if let Some(close_pos) = after_open.find(']') {
+                let candidate = &after_open[..close_pos];
+                // ASCII fast path avoids any heap allocation; Unicode fallback lowers only the candidate.
+                let matches = if candidate.is_ascii() && qf.is_ascii() {
+                    candidate.eq_ignore_ascii_case(qf)
+                } else {
+                    candidate.to_lowercase() == qf
+                };
+                if matches {
+                    let start = text.len();
+                    text.push_str(candidate);
+                    ranges.push(start..text.len());
+                    rest = &after_open[close_pos + 1..];
+                    continue;
                 }
-                if end > qf.len() * 2 + 4 {
-                    break;
-                }
-            }
-            if let Some(mlen) = matched_len {
-                let start = text.len();
-                text.push_str(&after_open[..mlen]);
-                ranges.push(start..text.len());
-                rest = &after_open[mlen + 1..];
-                continue;
             }
             text.push('[');
             rest = after_open;

@@ -4,7 +4,9 @@
 //! core scalars, `<<` as a plain key, duplicate keys left to the target type). The tests pin that
 //! reading; the few inputs that now read differently are pinned in `known_differences`.
 
-use serde::de::DeserializeOwned;
+use std::fmt;
+
+use serde::de::{Deserialize, DeserializeOwned, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_saphyr::{DuplicateKeyPolicy, MergeKeyPolicy, NonFiniteFloatPolicy, Options};
 
 /// A YAML syntax, budget or type error.
@@ -31,13 +33,118 @@ fn options(untyped: bool) -> Options {
         duplicate_keys: DuplicateKeyPolicy::PassThrough,
         merge_keys: MergeKeyPolicy::AsOrdinary,
         leading_zero_numbers_as_strings: true,
-        underscored_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
         // `.inf` and `.nan` reach JSON as null.
         non_finite_float_policy: NonFiniteFloatPolicy::PassThrough,
         ignore_binary_tag_for_string: true,
         strict_booleans: untyped,
         reject_unsupported_tags: untyped,
+        reject_tagged_field_names: untyped,
         with_snippet: false,
+    }
+}
+
+/// Untyped JSON wrapper accepting `i128`/`u128` scalars emitted by `serde-saphyr` 3.x by
+/// converting them to `f64` JSON numbers (matching `serde_json` for oversized integers) rather
+/// than failing the whole document.
+struct JsonValue(serde_json::Value);
+
+impl<'de> Deserialize<'de> for JsonValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(JsonValueVisitor).map(Self)
+    }
+}
+
+struct JsonValueVisitor;
+
+impl<'de> Visitor<'de> for JsonValueVisitor {
+    type Value = serde_json::Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any valid JSON value")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(serde_json::Value::Bool(value))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(serde_json::Value::Number(value.into()))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(serde_json::Value::Number(value.into()))
+    }
+
+    fn visit_i128<E>(self, value: i128) -> Result<Self::Value, E> {
+        Ok(serde_json::Number::from_f64(value as f64).map_or_else(
+            || serde_json::Value::String(value.to_string()),
+            serde_json::Value::Number,
+        ))
+    }
+
+    fn visit_u128<E>(self, value: u128) -> Result<Self::Value, E> {
+        Ok(serde_json::Number::from_f64(value as f64).map_or_else(
+            || serde_json::Value::String(value.to_string()),
+            serde_json::Value::Number,
+        ))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+        Ok(serde_json::Number::from_f64(value)
+            .map_or(serde_json::Value::Null, serde_json::Value::Number))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+    where
+        E: serde::de::Error,
+    {
+        Ok(serde_json::Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        Ok(serde_json::Value::String(value))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(serde_json::Value::Null)
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        JsonValue::deserialize(deserializer).map(|v| v.0)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(serde_json::Value::Null)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut vec = Vec::new();
+        while let Some(elem) = seq.next_element::<JsonValue>()? {
+            vec.push(elem.0);
+        }
+        Ok(serde_json::Value::Array(vec))
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut obj = serde_json::Map::new();
+        while let Some((key, value)) = map.next_entry::<String, JsonValue>()? {
+            obj.insert(key, value.0);
+        }
+        Ok(serde_json::Value::Object(obj))
     }
 }
 
@@ -46,7 +153,7 @@ fn options(untyped: bool) -> Options {
 /// # Errors
 /// Invalid YAML, more than one document, an unknown tag, or nesting deeper than 128 levels.
 pub fn to_json(text: &str) -> Result<serde_json::Value, Error> {
-    serde_saphyr::from_str_with_options(text, options(true))
+    serde_saphyr::from_str_with_options::<JsonValue>(text, options(true)).map(|v| v.0)
 }
 
 /// Parses one YAML document into `T`.
@@ -117,10 +224,11 @@ mod tests {
                 Some(json!({"a": true, "b": true, "c": true, "d": false, "e": false, "f": false})),
             ),
             (
-                "a: 0o17\nb: 0x1F\nc: 0b101\nd: 017\ne: 08\nf: -007\ng: 00",
-                Some(
-                    json!({"a": 15, "b": 31, "c": 5, "d": "017", "e": "08", "f": "-007", "g": "00"}),
-                ),
+                "a: 0o17\nb: 0x1F\nc: 0b101\nd: 017\ne: 08\nf: -007\ng: 00\nh: 0X1F",
+                Some(json!({
+                    "a": 15, "b": 31, "c": 5, "d": "017", "e": "08",
+                    "f": "-007", "g": "00", "h": "0X1F"
+                })),
             ),
             (
                 "a: 1_000\nb: 0x_1F\nc: 0_1",
@@ -237,7 +345,7 @@ mod tests {
             ("name: 123\ndescription: 1e3", fm(Some("123"), Some("1e3"))),
             ("name: !custom foo", fm(Some("foo"), None)),
             (
-                "name: x\nflag: !!bool \"yes\"\ntags: !custom [a]",
+                "name: x\nflag: !!bool \"yes\"\ntags: !custom [a]\n!custom extra: 1",
                 fm(Some("x"), None),
             ),
             (
@@ -284,14 +392,19 @@ mod tests {
         // Was {"null": "c"} and {"~": "c"}: a null key no longer becomes a string key.
         assert!(to_json("null: c").is_err());
         assert!(to_json("~: c").is_err());
-        // Was an error: integers past u64/i64 now read as a float (as JSON does) or a string.
+        // Was an error: integers past u64/i64 now read as floats (up to u128/i128 via JsonValue,
+        // and decimal >128-bit via serde-saphyr), while >128-bit radix literals stay strings.
         assert_eq!(
-            to_json("a: 99999999999999999999").ok(),
-            Some(json!({"a": 1e20}))
+            to_json("a: 99999999999999999999\nb: [-99999999999999999999]").ok(),
+            Some(json!({"a": 1e20, "b": [-1e20]}))
         );
         assert_eq!(
             to_json("a: 0xFFFFFFFFFFFFFFFFFF").ok(),
-            Some(json!({"a": "0xFFFFFFFFFFFFFFFFFF"}))
+            Some(json!({"a": 0xFF_FFFF_FFFF_FFFF_FFFF_u128 as f64}))
+        );
+        assert_eq!(
+            to_json("a: 0x100000000000000000000000000000000").ok(),
+            Some(json!({"a": "0x100000000000000000000000000000000"}))
         );
         // Was an error: a tab before the first key.
         assert_eq!(to_json("\ta: b").ok(), Some(json!({"a": "b"})));

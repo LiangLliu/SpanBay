@@ -6,6 +6,7 @@
 //! they count as defined; runner data columns are unknown and can show up here.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,9 @@ pub struct UnresolvedVariableDto {
 /// `pm.variables.set`, `pm.collectionVariables.set` and any other `.set` with a literal key).
 const SCRIPT_SET_PATTERN: &str = r#"\.set\s*\(\s*(?:"([^"]+)"|'([^']+)'|`([^`]+)`)"#;
 
+static SCRIPT_SET_REGEX: LazyLock<Result<Regex, regex::Error>> =
+    LazyLock::new(|| Regex::new(SCRIPT_SET_PATTERN));
+
 /// Lists the unresolved `{{name}}` tokens of the saved requests of a workspace for the given
 /// environment (or none: then only the globals and collections define names), most used first
 /// (then by name).
@@ -99,14 +103,9 @@ pub fn environment_unresolved_scan_impl(
         let collections = store
             .list_collections(&workspace_id)
             .map_err(command_error)?;
-        let mut folders = Vec::new();
-        for collection in &collections {
-            folders.extend(
-                store
-                    .list_folders(&workspace, &collection.id)
-                    .map_err(command_error)?,
-            );
-        }
+        let folders = store
+            .list_workspace_folders(&workspace)
+            .map_err(command_error)?;
         let global_profile = store
             .active_global_profile()
             .map_err(command_error)?
@@ -171,10 +170,9 @@ pub fn environment_unresolved_scan_impl(
                 .find(|collection| collection.id.as_str() == id)
         });
         let own = collection_id.and_then(|id| collection_variables.get(id));
-        let mut resolved_request = request.clone();
-        resolved_request.auth = effective_auth(request, collection, &folders);
+        let resolved_auth = effective_auth(request, collection, &folders);
 
-        for name in request_tokens(&resolved_request) {
+        for name in request_tokens_with_auth(request, &resolved_auth) {
             // Explicit `global.KEY` resolves strictly against Active Global Profile -> Global Vault.
             let bound = if let Some(global_key) =
                 name.strip_prefix(crate::workspace::variables::GLOBAL_NAMESPACE_PREFIX)
@@ -245,6 +243,13 @@ fn bound_keys(variables: &[EnvironmentVariable]) -> HashMap<&str, bool> {
 
 /// Every token name of the parts of `request` that are sent.
 pub fn request_tokens(request: &Request) -> Vec<String> {
+    request_tokens_with_auth(request, &request.auth)
+}
+
+pub(crate) fn request_tokens_with_auth(
+    request: &Request,
+    auth: &crate::workspace::AuthConfig,
+) -> Vec<String> {
     let mut texts: Vec<&str> = vec![request.url.as_str()];
     for row in request
         .path_variables
@@ -257,7 +262,7 @@ pub fn request_tokens(request: &Request) -> Vec<String> {
         texts.push(&row.value);
     }
     texts.extend(body_templates(&request.body));
-    texts.extend(auth_templates(&request.auth));
+    texts.extend(auth_templates(auth));
     texts.into_iter().flat_map(template_tokens).collect()
 }
 
@@ -269,7 +274,8 @@ fn assigned_names(
     collections: &[Collection],
     flows: &[Flow],
 ) -> Result<HashSet<String>, AppError> {
-    let pattern = Regex::new(SCRIPT_SET_PATTERN)
+    let pattern = SCRIPT_SET_REGEX
+        .as_ref()
         .map_err(|error| AppError::internal(format!("script scan pattern: {error}")))?;
     let scripts = requests
         .iter()

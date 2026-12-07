@@ -32,7 +32,7 @@ pub(super) struct ResponseBody {
     /// Base64 of the bytes when they are not UTF-8 or are a previewable image.
     pub(super) base64: Option<String>,
     /// The captured bytes.
-    pub(super) raw: bytes::Bytes,
+    pub(super) raw: Option<bytes::Bytes>,
 }
 
 /// How one body read ends besides the server finishing it.
@@ -169,26 +169,29 @@ pub(super) async fn read_response_body(
     } else {
         None
     };
-    let decoded = decode_text(&body, response_headers);
+    let body_len = body.len();
+    let decoded = decode_text(body, response_headers);
     // A body above the inline limit is stored by handle and its base64 dropped, so encoding up
-    // to 10 MiB here would be thrown away; the exact bytes travel in `raw`.
-    let body_base64 = (body.len() <= options.limits.inline_body_bytes
+    // to 10 MiB here would be thrown away; the exact bytes travel in `raw` or `text`.
+    let body_base64 = (body_len <= options.limits.inline_body_bytes
         && (!decoded.exact_utf8
             || (is_image_content_type(response_headers)
                 && !truncated
                 && incomplete.is_none()
-                && body.len() <= MAX_IMAGE_PREVIEW_BYTES)))
-        .then(|| BASE64_STANDARD.encode(&body));
-    let text = decoded.text;
+                && body_len <= MAX_IMAGE_PREVIEW_BYTES)))
+        .then(|| {
+            let bytes = decoded.raw.as_deref().unwrap_or(decoded.text.as_bytes());
+            BASE64_STANDARD.encode(bytes)
+        });
 
     Ok(ResponseBody {
-        text,
+        text: decoded.text,
         size_bytes: body_size_bytes,
         truncated,
         total_bytes,
         incomplete,
         base64: body_base64,
-        raw: bytes::Bytes::from(body),
+        raw: decoded.raw,
     })
 }
 
@@ -205,32 +208,43 @@ struct DecodedText {
     text: String,
     /// The bytes were valid UTF-8 and decoded as such, so they can be rebuilt from `text`.
     exact_utf8: bool,
+    raw: Option<bytes::Bytes>,
 }
 
 /// Decodes `body` with the charset the Content-Type declares (GBK, Shift_JIS,
 /// ISO-8859-1 and every other WHATWG label). Without a declared charset, or for UTF-8, it stays
-/// lossy UTF-8, so an undeclared body never changes reading.
-fn decode_text(body: &[u8], headers: &HeaderMap) -> DecodedText {
+/// lossy UTF-8, moving `body` in place without copying when it is already valid UTF-8.
+fn decode_text(body: Vec<u8>, headers: &HeaderMap) -> DecodedText {
     let declared = headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(declared_encoding);
     if let Some(encoding) = declared {
-        let (text, _) = encoding.decode_without_bom_handling(body);
+        let (text, _) = encoding.decode_without_bom_handling(&body);
         return DecodedText {
             text: text.into_owned(),
             exact_utf8: false,
+            raw: Some(bytes::Bytes::from(body)),
         };
     }
-    match String::from_utf8_lossy(body) {
-        Cow::Borrowed(text) => DecodedText {
-            text: text.to_owned(),
-            exact_utf8: true,
-        },
-        Cow::Owned(text) => DecodedText {
+    match String::from_utf8(body) {
+        Ok(text) => DecodedText {
             text,
-            exact_utf8: false,
+            exact_utf8: true,
+            raw: None,
         },
+        Err(err) => {
+            let body = err.into_bytes();
+            let text = match String::from_utf8_lossy(&body) {
+                Cow::Borrowed(text) => text.to_owned(),
+                Cow::Owned(text) => text,
+            };
+            DecodedText {
+                text,
+                exact_utf8: false,
+                raw: Some(bytes::Bytes::from(body)),
+            }
+        }
     }
 }
 

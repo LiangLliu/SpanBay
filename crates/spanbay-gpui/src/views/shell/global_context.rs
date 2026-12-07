@@ -3,8 +3,7 @@
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, Window, div, px};
 use spanbay_desktop::core::app::{
-    GlobalContextSnapshotDto, ProxyTestOutcome, global_context_get_impl,
-    global_profile_activate_impl,
+    ProxyTestOutcome, global_context_get_impl, global_profile_activate_impl,
 };
 use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
 use spanbay_desktop::core::proxy_url;
@@ -25,13 +24,17 @@ use super::titlebar::{GlobalProxyMode, compact_proxy_host};
 impl AppShell {
     /// Reloads the app-global profiles & vault snapshot used by the titlebar switcher.
     pub fn refresh_global_context(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(cx, global_context_get_impl, |this, res, cx| {
-            if let Ok(snap) = res {
-                this.global_context = Some(snap);
-                cx.notify();
-            }
-        });
-        self._tasks.push(task);
+        self.global_context_task = Some(spawn_blocking_into(
+            cx,
+            global_context_get_impl,
+            |this, res, cx| {
+                this.global_context_task = None;
+                if let Ok(snap) = res {
+                    this.global_context = Some(snap);
+                    cx.notify();
+                }
+            },
+        ));
     }
 
     /// Activates (or clears, with `None`) the single app-global profile from the titlebar switcher.
@@ -42,7 +45,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.proxy_test_result = None;
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| global_profile_activate_impl(state, profile_id, false),
             move |this, res, cx| match res {
@@ -61,7 +64,6 @@ impl AppShell {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     /// Single source of truth for switching the active workspace environment across all modules
@@ -138,51 +140,50 @@ pub(super) fn render_global_profile_popover(
     cx: &mut Context<AppShell>,
 ) -> Popover {
     let sh = tr(cx).shell();
-    let snap: Option<GlobalContextSnapshotDto> = shell.global_context.clone();
-    let active_profile = snap.as_ref().and_then(|s| s.active_profile.clone());
-    let effective_proxy = snap
+    let active_profile_meta = shell
+        .global_context
         .as_ref()
-        .map(|s| s.effective_proxy.clone())
-        .unwrap_or_else(|| shell.state.settings.network.proxy_url.clone());
-    let raw_settings_proxy = shell.state.settings.network.proxy_url.clone();
-    let no_proxy_count = shell.state.settings.network.no_proxy.len();
-    let settings_mode = GlobalProxyMode::from_url(&raw_settings_proxy);
-    let testing = shell.proxy_testing;
-    let test_result = shell.proxy_test_result.clone();
-    let proxy_input = shell.proxy_url_input.clone();
+        .and_then(|s| s.active_profile.as_ref())
+        .map(|p| (p.color, p.name.clone()));
+    let effective_proxy = shell
+        .global_context
+        .as_ref()
+        .map(|s| s.effective_proxy.as_str())
+        .unwrap_or(shell.state.settings.network.proxy_url.as_str());
     let shell_ent = cx.entity().clone();
 
-    let pill_color = active_profile
+    let pill_color = active_profile_meta
         .as_ref()
-        .map_or(EnvColor::Slate, |prof| prof.color);
-    let profile_label = active_profile.as_ref().map_or_else(
+        .map_or(EnvColor::Slate, |(col, _)| *col);
+    let profile_label = active_profile_meta.as_ref().map_or_else(
         || sh.global_default_profile().to_owned(),
-        |prof| prof.name.clone(),
+        |(_, name)| name.clone(),
     );
-    let net_label = describe_network_label(&effective_proxy, sh);
+    let has_active_profile = active_profile_meta.is_some();
+    let net_label = describe_network_label(effective_proxy, sh);
     let tooltip_text = sh.global_tooltip(&profile_label, &net_label);
-    let show_pill_text = active_profile.is_some()
+    let show_pill_text = has_active_profile
         || !matches!(
-            GlobalProxyMode::from_url(&effective_proxy),
+            GlobalProxyMode::from_url(effective_proxy),
             GlobalProxyMode::System
         );
 
     let trigger_el = if show_pill_text {
-        let label = if active_profile.is_some() {
+        let label = if has_active_profile {
             profile_label.clone()
         } else {
             net_label.clone()
         };
-        let dot = if active_profile.is_some() {
+        let dot = if has_active_profile {
             Some(env_color_hsla(pill_color, cx))
         } else {
-            Some(match GlobalProxyMode::from_url(&effective_proxy) {
+            Some(match GlobalProxyMode::from_url(effective_proxy) {
                 GlobalProxyMode::Custom => to_hsla(palette(cx).ok),
                 GlobalProxyMode::Direct => to_hsla(palette(cx).warn),
                 GlobalProxyMode::System => to_hsla(palette(cx).muted),
             })
         };
-        titlebar_pill_btn("tb-proxy-trigger", dot, label, active_profile.is_some(), cx)
+        titlebar_pill_btn("tb-proxy-trigger", dot, label, has_active_profile, cx)
             .tooltip(SharedString::from(tooltip_text))
     } else {
         titlebar_icon_btn(
@@ -204,13 +205,36 @@ pub(super) fn render_global_profile_popover(
             let t = tr(pop_cx);
             let sh = t.shell();
             let c = t.common();
-            let profiles = snap
-                .as_ref()
-                .map(|s| s.profiles.clone())
-                .unwrap_or_default();
-            let vault_count = snap.as_ref().map_or(0, |s| s.app_globals.variables.len());
-            let active_id = active_profile.as_ref().map(|p| p.id.clone());
-
+            let (
+                profiles,
+                vault_count,
+                active_id,
+                settings_mode,
+                no_proxy_count,
+                testing,
+                test_result,
+                proxy_input,
+            ) = {
+                let s = shell_ent.read(pop_cx);
+                let snap = s.global_context.as_ref();
+                let profiles = snap.map(|g| g.profiles.clone()).unwrap_or_default();
+                let vault_count = snap.map_or(0, |g| g.app_globals.variables.len());
+                let active_id = snap
+                    .and_then(|g| g.active_profile.as_ref())
+                    .map(|p| p.id.clone());
+                let settings_mode = GlobalProxyMode::from_url(&s.state.settings.network.proxy_url);
+                let no_proxy_count = s.state.settings.network.no_proxy.len();
+                (
+                    profiles,
+                    vault_count,
+                    active_id,
+                    settings_mode,
+                    no_proxy_count,
+                    s.proxy_testing,
+                    s.proxy_test_result.clone(),
+                    s.proxy_url_input.clone(),
+                )
+            };
             let e_prof = shell_ent.clone();
             let p_prof = pop_cx.entity().clone();
             let mut menu = v_col().w(px(332.0)).gap(px(6.0));

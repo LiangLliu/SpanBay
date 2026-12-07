@@ -135,6 +135,37 @@ pub struct RequestSummary {
     pub agent_touched_ms: Option<i64>,
 }
 
+/// The fields the Requests sidebar needs, including the complete searchable URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarRequest {
+    pub id: String,
+    pub collection_id: Option<String>,
+    pub folder_id: Option<String>,
+    pub name: String,
+    pub method: HttpMethod,
+    pub mode: RequestMode,
+    pub url: String,
+    pub agent_touched_ms: Option<i64>,
+}
+
+impl From<&Request> for SidebarRequest {
+    fn from(request: &Request) -> Self {
+        Self {
+            id: request.id.as_str().to_owned(),
+            collection_id: request
+                .collection_id
+                .as_ref()
+                .map(|id| id.as_str().to_owned()),
+            folder_id: request.folder_id.as_ref().map(|id| id.as_str().to_owned()),
+            name: request.name.clone(),
+            method: request.method,
+            mode: request.mode,
+            url: request.url.clone(),
+            agent_touched_ms: request.agent_touched_ms,
+        }
+    }
+}
+
 /// The collections, folders and requests of one workspace as summaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceTree {

@@ -67,7 +67,7 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
         );
     }
 
-    let Some(entry) = view.active_entry().cloned() else {
+    let Some(entry) = view.active_entry() else {
         return v_col()
             .size_full()
             .child(top_banners)
@@ -114,8 +114,6 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
         (format!("{} {}", entry.status_code, entry.status_text), tone)
     };
 
-    let entry_open = entry.clone();
-    let entry_agent = entry.clone();
     let eid_har = entry.id.as_str().to_owned();
     let eid_del = entry.id.as_str().to_owned();
 
@@ -197,8 +195,10 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                         crate::ui::Tr(view.lang).history().toast_open(),
                     )
                     .icon(icon_xs(UiIcon::Send))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_in_requests(&entry_open, cx);
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(entry) = this.active_entry().cloned() {
+                            this.open_in_requests(&entry, cx);
+                        }
                     })),
                 )
                 .child(
@@ -207,8 +207,10 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                         crate::ui::Tr(view.lang).history().detail_ask_agent(),
                     )
                     .icon(icon_xs(UiIcon::Sparkles))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ask_agent(&entry_agent, cx);
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(entry) = this.active_entry().cloned() {
+                            this.ask_agent(&entry, cx);
+                        }
                     })),
                 )
                 .child(
@@ -259,6 +261,9 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
         tabs = tabs.child(tab_item(lbl));
     }
 
+    let executed_at_label = format_timestamp(&entry.executed_at, view.lang);
+    let tab_body = render_detail_tab(view, entry, cx);
+
     v_col()
         .size_full()
         .min_h_0()
@@ -266,16 +271,10 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
         .child(top_banners)
         .child(subtab_strip(
             tabs,
-            Some(meta_pill(format_timestamp(&entry.executed_at, view.lang), cx).into_any_element()),
+            Some(meta_pill(executed_at_label, cx).into_any_element()),
             cx,
         ))
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(render_detail_tab(view, &entry, cx)),
-        )
+        .child(div().flex_1().min_h_0().w_full().child(tab_body))
         .into_any_element()
 }
 

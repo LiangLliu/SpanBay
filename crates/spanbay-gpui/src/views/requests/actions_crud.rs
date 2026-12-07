@@ -12,9 +12,8 @@ use spanbay_desktop::core::app::{
     request_delete_impl, request_move_impl, request_save_impl, restore_deleted_impl,
     tree_copy_impl,
 };
-use spanbay_desktop::core::model::{AuthConfig, NetworkOptions, Request};
+use spanbay_desktop::core::model::AuthConfig;
 
-use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{Tone, tr};
 
 use super::RequestsView;
@@ -26,111 +25,6 @@ impl RequestsView {
             self.active_env_id = env_id;
             self.reload_resolved_vars(cx);
             cx.notify();
-        }
-    }
-
-    pub fn open_saved_request_by_id(
-        &mut self,
-        request_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(req) = self
-            .requests
-            .iter()
-            .find(|r| r.id.as_str() == request_id)
-            .cloned()
-        {
-            self.open_request_tab(&req, window, cx);
-            return;
-        }
-        let rt = runtime(cx);
-        let state = rt.state();
-        if let Some(ws_id) = self.workspace_id.clone()
-            && let Ok(reqs) = spanbay_desktop::core::app::request_list_impl(state, ws_id)
-        {
-            self.requests = reqs;
-            if let Some(req) = self
-                .requests
-                .iter()
-                .find(|r| r.id.as_str() == request_id)
-                .cloned()
-            {
-                self.open_request_tab(&req, window, cx);
-                return;
-            }
-        }
-        if let Ok(workspaces) = spanbay_desktop::core::app::workspace_list_impl(state) {
-            for ws in workspaces {
-                let wid = ws.id.as_str().to_owned();
-                if self.workspace_id.as_deref() == Some(wid.as_str()) {
-                    continue;
-                }
-                if let Ok(reqs) = spanbay_desktop::core::app::request_list_impl(state, wid.clone())
-                    && let Some(req) = reqs.iter().find(|r| r.id.as_str() == request_id).cloned()
-                {
-                    self.set_workspace(Some(wid), cx);
-                    self.requests = reqs;
-                    self.open_request_tab(&req, window, cx);
-                    return;
-                }
-            }
-        }
-    }
-
-    pub fn open_ai_client_draft(
-        &mut self,
-        draft: spanbay_desktop::core::llm::capture::ApiClientDraft,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(ws_id) = self.workspace_id.clone() else {
-            return;
-        };
-        let req = match draft.target {
-            spanbay_desktop::core::llm::capture::ApiClientTarget::Provider {
-                provider_id,
-                model,
-            } => {
-                let mut r = super::model::default_ai_request(
-                    &ws_id,
-                    &draft.title,
-                    Some((
-                        &provider_id,
-                        &model,
-                        draft.protocol.as_str(),
-                        "/chat/completions",
-                    )),
-                )
-                .or_else(|| {
-                    Request::new(new_entity_id("req-ai"), &ws_id, draft.title.clone(), "").ok()
-                });
-                if let Some(ref mut req) = r
-                    && !draft.body.trim().is_empty()
-                {
-                    req.body = spanbay_desktop::core::model::RequestBody::Json {
-                        content: draft.body,
-                    };
-                }
-                r
-            }
-            spanbay_desktop::core::llm::capture::ApiClientTarget::Custom { url } => {
-                Request::new(new_entity_id("req-ai"), &ws_id, draft.title, url)
-                    .ok()
-                    .map(|mut r| {
-                        r.method = spanbay_desktop::core::model::HttpMethod::Post;
-                        if !draft.body.trim().is_empty() {
-                            r.body = spanbay_desktop::core::model::RequestBody::Json {
-                                content: draft.body,
-                            };
-                        }
-                        r
-                    })
-            }
-        };
-        if let Some(mut r) = req {
-            r.network_options = NetworkOptions::from(&self.settings.network);
-            self.open_external_draft_request(r, window, cx);
         }
     }
 
@@ -155,7 +49,7 @@ impl RequestsView {
             test_script: String::new(),
             position: self.collections.len() as i64,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| collection_save_impl(state, input),
             move |this, res, cx| {
@@ -175,6 +69,7 @@ impl RequestsView {
                             this.status_msg = Some((Tone::Success, msg));
                             if !this.collections.iter().any(|c| c.id == col.id) {
                                 this.collections.push(col);
+                                this.sidebar_cache.borrow_mut().invalidate();
                             }
                             this.reload_workspace_no_window(ws_reload, cx);
                         }
@@ -192,7 +87,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn create_folder(
@@ -221,7 +115,7 @@ impl RequestsView {
             test_script: String::new(),
             position: self.folders.len() as i64,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| folder_save_impl(state, input),
             move |this, res, cx| {
@@ -241,6 +135,7 @@ impl RequestsView {
                             this.status_msg = Some((Tone::Success, msg));
                             if !this.folders.iter().any(|x| x.id == f.id) {
                                 this.folders.push(f);
+                                this.rebuild_tree_index();
                             }
                             this.reload_workspace_no_window(ws_reload, cx);
                         }
@@ -258,7 +153,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn duplicate_tree_item(&mut self, kind: TreeItemKind, id: String, cx: &mut Context<Self>) {
@@ -276,7 +170,7 @@ impl RequestsView {
                 .requests
                 .iter()
                 .find(|r| r.id.as_str() == id)
-                .and_then(|r| r.collection_id.as_ref().map(|c| c.as_str().to_owned())),
+                .and_then(|r| r.collection_id.clone()),
             TreeItemKind::Folder => self
                 .folders
                 .iter()
@@ -292,7 +186,7 @@ impl RequestsView {
             target_collection_id: target_col,
             target_folder_id: None,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| tree_copy_impl(state, input),
             move |this, res, cx| {
@@ -307,7 +201,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_tree_item(
@@ -322,7 +215,7 @@ impl RequestsView {
         };
         let ws_reload = ws_id.clone();
         let del_id = id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| match kind {
                 TreeItemKind::Collection => collection_delete_impl(state, ws_id, id),
@@ -353,7 +246,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_last_delete(&mut self, cx: &mut Context<Self>) {
@@ -363,7 +255,7 @@ impl RequestsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| restore_deleted_impl(state, ws_id, token),
             move |this, res, cx| {
@@ -378,7 +270,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn rename_tree_item(
@@ -425,7 +316,7 @@ impl RequestsView {
                     test_script: col.test_script,
                     position: col.position,
                 };
-                let task = spawn_blocking_into(
+                self.run_blocking(
                     cx,
                     move |state| collection_save_impl(state, input),
                     move |this, res, cx| {
@@ -438,7 +329,6 @@ impl RequestsView {
                         cx.notify();
                     },
                 );
-                self._tasks.push(task);
             }
             TreeItemKind::Folder => {
                 let Some(f) = self.folders.iter().find(|f| f.id.as_str() == id).cloned() else {
@@ -455,7 +345,7 @@ impl RequestsView {
                     test_script: f.test_script,
                     position: f.position,
                 };
-                let task = spawn_blocking_into(
+                self.run_blocking(
                     cx,
                     move |state| folder_save_impl(state, input),
                     move |this, res, cx| {
@@ -468,21 +358,23 @@ impl RequestsView {
                         cx.notify();
                     },
                 );
-                self._tasks.push(task);
             }
             TreeItemKind::Request => {
-                let Some(mut req) = self.requests.iter().find(|r| r.id.as_str() == id).cloned()
-                else {
-                    return;
-                };
-                req.name = trimmed.clone();
-                let st = RequestTabState::from_request("tmp".into(), req, true);
-                let input = st.to_save_input();
-                let task = spawn_blocking_into(
+                let name_for_save = trimmed.clone();
+                self.run_blocking(
                     cx,
-                    move |state| request_save_impl(state, input),
+                    move |state| {
+                        let ws = spanbay_desktop::core::model::WorkspaceId::new(&ws_id).ok()?;
+                        let rid = spanbay_desktop::core::model::RequestId::new(&id).ok()?;
+                        let mut req = state.store().get_request(&ws, &rid).ok()??;
+                        req.name = name_for_save;
+                        let input =
+                            RequestTabState::from_request("tmp".into(), req, true).to_save_input();
+                        request_save_impl(state, input).ok()
+                    },
                     move |this, res, cx| {
-                        if res.is_ok() {
+                        if let Some(saved) = res {
+                            this.upsert_sidebar_request(&saved);
                             this.active_modal = None;
                             let msg = tr(cx).requests().act_renamed(&trimmed);
                             this.status_msg = Some((Tone::Success, msg));
@@ -491,7 +383,6 @@ impl RequestsView {
                         cx.notify();
                     },
                 );
-                self._tasks.push(task);
             }
         }
     }
@@ -514,12 +405,15 @@ impl RequestsView {
             target_folder_id,
             position: None,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| request_move_impl(state, input),
             move |this, res, cx| {
                 match res {
-                    Ok(_) => {
+                    Ok(moved) => {
+                        if let Some(request) = moved.as_ref() {
+                            this.upsert_sidebar_request(request);
+                        }
                         this.active_modal = None;
                         let msg = tr(cx).requests().act_moved_request().into();
                         this.status_msg = Some((Tone::Success, msg));
@@ -530,7 +424,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     // ── URL ⇄ Query Params & Path Variables Sync ─────────────────────────────

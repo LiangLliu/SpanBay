@@ -1,8 +1,9 @@
 //! Server-side filtering, keyset paging, HAR export, delete+undo, clear-filtered, and cross-module handoffs for `HistoryView`.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, WeakEntity, Window};
 use spanbay_desktop::core::app::factory_service::new_entity_id;
 use spanbay_desktop::core::app::misc_logic_service::{
     HISTORY_PAGE_SIZE, history_entries_delete_impl, history_entries_undo_impl, history_page_impl,
@@ -18,6 +19,7 @@ use spanbay_desktop::core::model::{
     ExecutionHistoryEntry, HistoryFilter, HistorySource, NetworkOptions, Request,
 };
 use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
+use spanbay_desktop::state::models_settings::MODELS_SEARCH_DEBOUNCE_MS;
 
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::Tone;
@@ -25,12 +27,49 @@ use crate::ui::Tone;
 use super::state::{HistoryHandoff, HistoryView};
 
 impl HistoryView {
+    pub fn on_search_edited(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        let raw = self.search_input.read(cx).value().to_string();
+        let Some(generation) = self.search_debounce.on_input(&raw) else {
+            if immediate && self.search_debounce.pending {
+                self.search_debounce.commit_now();
+                self.debounce_task = None;
+                self.reload_page(true, cx);
+            }
+            return;
+        };
+        if immediate {
+            self.search_debounce.commit_now();
+            self.debounce_task = None;
+            self.reload_page(true, cx);
+            return;
+        }
+        self.debounce_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(MODELS_SEARCH_DEBOUNCE_MS))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.search_debounce.commit_if_current(generation) {
+                    view.reload_page(true, cx);
+                }
+            });
+        }));
+    }
+
     pub fn reload_page(&mut self, reset: bool, cx: &mut Context<Self>) {
+        self.reload_page_with_envs(reset, false, cx);
+    }
+
+    pub fn reload_page_with_envs(
+        &mut self,
+        reset: bool,
+        refresh_envs: bool,
+        cx: &mut Context<Self>,
+    ) {
         if reset {
             self.page_cursors = vec![None];
             self.page_index = 0;
         }
-        self.load_current_page(reset, cx);
+        self.load_current_page(refresh_envs, cx);
     }
 
     pub fn go_first_page(&mut self, cx: &mut Context<Self>) {
@@ -68,10 +107,16 @@ impl HistoryView {
         self.lang =
             crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let query = self.search_input.read(cx).value().trim().to_owned();
-        self.filter.query = query;
+        self.filter.query = query.clone();
+        self.search_debounce.raw_query = query.clone();
+        self.search_debounce.committed_query = query;
+        self.search_debounce.pending = false;
+        self.debounce_task = None;
         let filter = self.filter.clone();
         let cursor = self.page_cursors.get(self.page_index).cloned().flatten();
         let req_page = self.page_index;
+        self.page_seq = self.page_seq.wrapping_add(1);
+        let seq = self.page_seq;
         self.loading = true;
         cx.notify();
 
@@ -93,9 +138,10 @@ impl HistoryView {
                 Ok::<_, AppError>((page, envs))
             },
             move |this, res, cx| {
-                if this.page_index != req_page {
+                if this.page_seq != seq || this.page_index != req_page {
                     return;
                 }
+                this.page_task = None;
                 this.loading = false;
                 match res {
                     Ok::<_, AppError>((page, envs)) => {
@@ -135,7 +181,7 @@ impl HistoryView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.page_task = Some(task);
     }
 
     pub fn select_entry(&mut self, id: String, cx: &mut Context<Self>) {
@@ -157,6 +203,8 @@ impl HistoryView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
+        self.detail_seq = self.detail_seq.wrapping_add(1);
+        let seq = self.detail_seq;
         let id_match = id.clone();
         let task = spawn_blocking_into(
             cx,
@@ -171,7 +219,8 @@ impl HistoryView {
                 Ok::<_, AppError>((entry, children_page))
             },
             move |this, res, cx| {
-                if this.selected_id.as_deref() != Some(id_match.as_str()) {
+                if this.detail_seq != seq || this.selected_id.as_deref() != Some(id_match.as_str())
+                {
                     return;
                 }
                 if let Ok((entry, children_page)) = res {
@@ -189,7 +238,7 @@ impl HistoryView {
                 }
             },
         );
-        self._tasks.push(task);
+        self.detail_task = Some(task);
     }
 
     pub fn load_more_run_children(&mut self, cx: &mut Context<Self>) {
@@ -233,7 +282,7 @@ impl HistoryView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.children_task = Some(task);
     }
 
     pub fn toggle_source(&mut self, src: HistorySource, cx: &mut Context<Self>) {
@@ -275,6 +324,8 @@ impl HistoryView {
 
     pub fn reset_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter = HistoryFilter::default();
+        self.search_debounce.clear();
+        self.debounce_task = None;
         self.search_input
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.reload_page(true, cx);
@@ -284,7 +335,7 @@ impl HistoryView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| history_entries_delete_impl(state, ws_id, vec![id]),
             |this, res, cx| {
@@ -320,7 +371,6 @@ impl HistoryView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_delete(&mut self, cx: &mut Context<Self>) {
@@ -328,7 +378,7 @@ impl HistoryView {
         else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| history_entries_undo_impl(state, ws_id, token),
             |this, res, cx| {
@@ -347,7 +397,6 @@ impl HistoryView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn clear_filtered(&mut self, cx: &mut Context<Self>) {
@@ -355,7 +404,7 @@ impl HistoryView {
             return;
         };
         let filter = self.filter.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| history_clear_filtered_impl(state, ws_id, filter),
             |this, res, cx| {
@@ -379,7 +428,6 @@ impl HistoryView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn export_har(&mut self, single_id: Option<String>, cx: &mut Context<Self>) {
@@ -399,7 +447,7 @@ impl HistoryView {
             Some(id) => HistoryExportScope::Ids(vec![id]),
             None => HistoryExportScope::Filter(self.filter.clone()),
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| history_export_save_to_path_impl(state, ws_id, scope, path),
             |this, res, cx| {
@@ -418,7 +466,6 @@ impl HistoryView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn open_in_requests(&mut self, entry: &ExecutionHistoryEntry, cx: &mut Context<Self>) {

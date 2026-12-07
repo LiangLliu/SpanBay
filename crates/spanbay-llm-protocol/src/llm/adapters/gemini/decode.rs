@@ -86,8 +86,8 @@ pub(super) fn request(body: &Value, hint: &InboundHint) -> Result<HubRequest, Ap
 }
 
 /// The kinds of inline media Gemini carries.
-#[derive(Clone, Copy)]
-pub(super) enum Media {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Media {
     Image,
     Audio,
     Document,
@@ -103,7 +103,10 @@ impl Media {
     }
 }
 
-fn classify(mime: &str) -> Result<Media, String> {
+/// Classifies a Gemini `inlineData`/`fileData` MIME type (case-insensitive, stripping parameters).
+/// Returns `None` for unsupported media types.
+#[must_use]
+pub fn classify_mime(mime: &str) -> Option<Media> {
     let base = mime
         .split(';')
         .next()
@@ -111,14 +114,18 @@ fn classify(mime: &str) -> Result<Media, String> {
         .trim()
         .to_ascii_lowercase();
     if base.starts_with("image/") {
-        Ok(Media::Image)
+        Some(Media::Image)
     } else if base.starts_with("audio/") {
-        Ok(Media::Audio)
+        Some(Media::Audio)
     } else if base == "application/pdf" || base.starts_with("text/") {
-        Ok(Media::Document)
+        Some(Media::Document)
     } else {
-        Err(format!("media type `{mime}` is not supported"))
+        None
     }
+}
+
+fn classify(mime: &str) -> Result<Media, String> {
+    classify_mime(mime).ok_or_else(|| format!("media type `{mime}` is not supported"))
 }
 
 /// The hub part of an `inlineData` or `fileData` part; `None` for any other part.

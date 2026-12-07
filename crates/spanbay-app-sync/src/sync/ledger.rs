@@ -100,14 +100,14 @@ impl Ledger {
 
 /// Makes `next` the set of entities seen in `dir`, writing only the difference from what the
 /// ledger holds now.
-pub(crate) fn replace_seen(
+pub(crate) fn replace_seen_from(
     store: &WorkspaceStore,
     dir: &Path,
+    before: &HashSet<EntityId>,
     next: &HashSet<EntityId>,
 ) -> Result<(), AppError> {
-    let before = Ledger::load(store, dir)?.seen;
     let added: Vec<(String, String)> = next
-        .difference(&before)
+        .difference(before)
         .map(|entity| (entity_path(entity), String::new()))
         .collect();
     let gone: Vec<String> = before.difference(next).map(entity_path).collect();

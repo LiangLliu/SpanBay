@@ -38,9 +38,9 @@ pub fn render_runner_tab(
         .requests
         .iter()
         .filter(|r| {
-            r.collection_id.as_ref().map(|c| c.as_str()) == Some(run.collection_id.as_str())
+            r.collection_id.as_deref() == Some(run.collection_id.as_str())
                 && match &run.folder_id {
-                    Some(fid) => r.folder_id.as_ref().map(|f| f.as_str()) == Some(fid.as_str()),
+                    Some(fid) => r.folder_id.as_deref() == Some(fid.as_str()),
                     None => true,
                 }
         })
@@ -262,13 +262,8 @@ pub fn render_runner_tab(
                     .border_1()
                     .border_color(to_hsla(p.line.composite_over(p.pane)))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(req) = this
-                            .requests
-                            .iter()
-                            .find(|r| r.id.as_str() == req_id_open)
-                            .cloned()
-                        {
-                            this.open_request_tab(&req, window, cx);
+                        if this.requests.iter().any(|r| r.id == req_id_open) {
+                            this.open_saved_request_by_id(req_id_open.clone(), window, cx);
                         }
                     }))
                     .child(

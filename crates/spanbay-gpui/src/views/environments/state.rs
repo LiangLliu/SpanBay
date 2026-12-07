@@ -286,6 +286,7 @@ pub struct EnvironmentsView {
     pub inline_local_input: Entity<InputState>,
     pub inline_note_input: Entity<InputState>,
     pub dotenv_mode: bool,
+    pub(super) dotenv_target: Option<VarEditTarget>,
     pub dotenv_editor: Entity<EditorState>,
     pub dotenv_secret_keys: HashSet<String>,
 
@@ -336,8 +337,18 @@ pub struct EnvironmentsView {
     pub status_msg: Option<(Tone, String)>,
     pub pending_sync: bool,
     pub syncing: bool,
+    pub(super) dotenv_preview: Option<super::bulk_dotenv::DotenvPreview>,
+    pub(super) dotenv_generation: u64,
+    pub(super) dotenv_timer: Option<Task<()>>,
+    pub(super) dotenv_task: Option<Task<()>>,
+    pub(super) envs_task: Option<Task<()>>,
+    pub(super) analysis_task: Option<Task<()>>,
+    pub(super) globals_task: Option<Task<()>>,
+    pub(super) cookies_task: Option<Task<()>>,
+    pub(super) certs_task: Option<Task<()>>,
+    pub(super) global_ctx_task: Option<Task<()>>,
     pub(super) _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl EnvironmentsView {
@@ -446,6 +457,54 @@ impl EnvironmentsView {
                 .update(cx, |s, cx| s.set_value(ck.value.clone(), window, cx));
         }
         self.syncing = false;
+    }
+
+    pub(super) fn run_blocking<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.pending_tasks.spawn_blocking(cx, work, done);
+    }
+
+    pub(super) fn reset_workspace_state(&mut self, workspace_id: Option<String>) {
+        self.envs_task = None;
+        self.analysis_task = None;
+        self.globals_task = None;
+        self.cookies_task = None;
+        self.certs_task = None;
+        self.dotenv_timer = None;
+        self.dotenv_task = None;
+        self.dotenv_target = None;
+        self.dotenv_preview = None;
+        self.dotenv_generation = self.dotenv_generation.wrapping_add(1);
+        self.workspace_id = workspace_id;
+        self.environments.clear();
+        self.selected_env_id = None;
+        self.env_draft_vars.clear();
+        self.env_dirty = false;
+        self.env_undo = None;
+        self.resolved_vars.clear();
+        self.unresolved_vars.clear();
+        self.declared_hosts.clear();
+        self.compare_rows.clear();
+        self.globals_dto = None;
+        self.globals_draft.clear();
+        self.globals_dirty = false;
+        self.inline_edit_row = None;
+        self.dotenv_mode = false;
+        self.cookies.clear();
+        self.selected_cookie_id = None;
+        self.deleted_cookies_undo = None;
+        self.cookies_page = 0;
+        self.vars_page = 0;
+        self.certificates.clear();
+        self.active_modal = None;
     }
 }
 

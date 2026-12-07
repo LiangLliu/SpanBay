@@ -16,33 +16,45 @@ pub(super) fn compute_turn_file_changes(
     turn_call_ids: &[String],
     run_id: Option<&str>,
     persisted_changes: &[FileChange],
+    side: &super::grouping::TurnSideIndex,
     live_changes: &[LiveFileChange],
 ) -> Vec<TurnFileChangeSummary> {
-    let call_set: HashSet<&str> = turn_call_ids.iter().map(String::as_str).collect();
     let mut by_path: BTreeMap<String, usize> = BTreeMap::new();
     let mut summaries: Vec<TurnFileChangeSummary> = Vec::new();
     let mut seen_call_ids: HashSet<&str> = HashSet::new();
 
-    for fc in persisted_changes {
-        if fc.status == FileChangeStatus::Applying {
-            continue;
+    let mut matched_indices: Vec<usize> = Vec::new();
+    if turn_call_ids.is_empty() {
+        if let Some(indices) = run_id.and_then(|r| side.changes_by_run.get(r)) {
+            matched_indices.extend_from_slice(indices);
         }
-        let matches_turn = call_set.contains(fc.call_id.as_str())
-            || (call_set.is_empty() && run_id.is_some_and(|r| r == fc.run_id));
-        if !matches_turn {
-            continue;
+    } else {
+        for cid in turn_call_ids {
+            if let Some(indices) = side.changes_by_call.get(cid.as_str()) {
+                matched_indices.extend_from_slice(indices);
+            }
         }
+        if matched_indices.len() > 1 {
+            matched_indices.sort_unstable();
+            matched_indices.dedup();
+        }
+    }
+
+    for idx in matched_indices {
+        let Some(fc) = persisted_changes.get(idx) else {
+            continue;
+        };
         seen_call_ids.insert(fc.call_id.as_str());
-        if let Some(&idx) = by_path.get(&fc.path) {
-            let entry: &mut TurnFileChangeSummary = &mut summaries[idx];
+        if let Some(&pos) = by_path.get(&fc.path) {
+            let entry: &mut TurnFileChangeSummary = &mut summaries[pos];
             entry.added = entry.added.saturating_add(fc.added);
             entry.removed = entry.removed.saturating_add(fc.removed);
             entry.status = fc.status;
             entry.change_ids.push(fc.id.clone());
             entry.edit_count += 1;
         } else {
-            let idx = summaries.len();
-            by_path.insert(fc.path.clone(), idx);
+            let pos = summaries.len();
+            by_path.insert(fc.path.clone(), pos);
             summaries.push(TurnFileChangeSummary {
                 path: fc.path.clone(),
                 kind: fc.kind,
@@ -55,6 +67,10 @@ pub(super) fn compute_turn_file_changes(
         }
     }
 
+    if live_changes.is_empty() || turn_call_ids.is_empty() {
+        return summaries;
+    }
+    let call_set: HashSet<&str> = turn_call_ids.iter().map(String::as_str).collect();
     for lc in live_changes {
         if !call_set.contains(lc.call_id.as_str()) || seen_call_ids.contains(lc.call_id.as_str()) {
             continue;
@@ -234,6 +250,9 @@ pub fn extract_message_reasoning_parts(
 /// fenced and inline code blocks.
 #[must_use]
 pub fn extract_inline_thinking_text(raw: &str, streaming: bool) -> (Vec<String>, String) {
+    if !raw.contains("<think") {
+        return (Vec::new(), raw.to_owned());
+    }
     let mut reasoning = Vec::new();
     let mut answer = String::with_capacity(raw.len());
     let bytes = raw.as_bytes();

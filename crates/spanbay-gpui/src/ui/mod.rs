@@ -26,7 +26,6 @@ pub mod widgets;
 
 // Controlled re-exports of stateful headless/controller types from `gpui-component` so views
 // never reference `gpui_kit::component` directly.
-pub use gpui_kit::Anchor;
 #[cfg(any(test, feature = "test-support"))]
 pub use gpui_kit::component::Root;
 pub use gpui_kit::component::{
@@ -39,10 +38,11 @@ pub use gpui_kit::component::{
     popover::{Popover, PopoverState},
     progress::Progress,
     resizable::{h_resizable, resizable_panel, v_resizable},
-    scroll::ScrollableElement,
+    scroll::{ScrollableElement, Scrollbar},
     slider::{Slider, SliderEvent, SliderState},
     tab::{Tab, TabBar},
 };
+pub use gpui_kit::{Anchor, UniformListScrollHandle, uniform_list};
 
 pub use assets::{APP_ICON_PNG_BYTES, SpanBayAssets};
 pub use code_editor::{
@@ -97,9 +97,9 @@ pub use payload_viewer::{
 };
 pub use primitives::{
     Tone, app_title_bar, badge, btn_danger, btn_danger_link, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, btn_warning, card, code_editor, editor_tab_size, field_row, form_input,
-    form_input_readonly, form_input_with_prefix, form_select_trigger, h_row, inline_tag,
-    inline_tag_mono, kbd_chip, kbd_chip_accent, list_row, markdown_view, mcp_back_btn,
+    btn_secondary, btn_warning, card, code_editor, editor_line_count, editor_tab_size, field_row,
+    form_input, form_input_readonly, form_input_with_prefix, form_select_trigger, h_row,
+    inline_tag, inline_tag_mono, kbd_chip, kbd_chip_accent, list_row, markdown_view, mcp_back_btn,
     mcp_btn_danger, mcp_btn_ghost, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
     mcp_btn_primary_sm, mcp_btn_surface_sm, mcp_btn_warning_sm, mcp_disclosure_btn, method_badge,
     multiline_input, secret_input, section_heading, streaming_markdown_view, sync_editors_tab_size,
@@ -109,6 +109,7 @@ pub use process_chrome::{
     lane_draw_spec, process_edge_label_pill, process_lane_header, process_segmented_waterfall_bar,
     process_zoom_stepper,
 };
+pub use spanbay_desktop::state::{contains_ascii_case_insensitive, contains_case_insensitive};
 pub use status::{
     WaitKind, run_status_meta, status_badge, status_label, status_row, status_row_wait,
     status_visual, status_word_color, wait_kind,
@@ -116,18 +117,19 @@ pub use status::{
 #[cfg(any(test, feature = "test-support"))]
 pub use theme::apply_palette;
 pub use theme::{
-    apply_theme, is_compact, mcp_focus_ring_color, mono_font_family, mono_font_size, palette,
-    resolve_is_dark, sync_window_scale, syntax_palette, theme_prefs, to_hsla,
+    apply_theme, cached_base_palette, cached_preset_swatch_color, cached_syntax_preview,
+    is_compact, mcp_focus_ring_color, mono_font_family, mono_font_size, palette, resolve_is_dark,
+    sync_window_scale, syntax_palette, theme_prefs, to_hsla,
 };
 pub use widgets::{
     StatusShape, checkbox, code_lines_preview, collapsible_box, diff_lines_preview,
     disclosure_row_btn, exit_code_badge, filter_chip, image_actual, image_fit, image_thumb,
     kv_chip, labeled_divider, pill_btn, pill_search_input, popover, popover_full_trigger,
     popover_trigger_btn, progress_bar, round_icon_btn, search_input, search_input_with_kbd,
-    segmented_toggle, segmented_toggle_with_disabled, select_dropdown, select_dropdown_with_dot,
-    select_pill, select_pill_with_dot, slider, spinner_xs, status_indicator, tab_bar_segmented,
-    tab_bar_underline, tab_item, text_tooltip, titlebar_icon_btn, titlebar_pill_btn,
-    top_accent_card, warn_pill_btn, wrap_root,
+    segmented_toggle, segmented_toggle_with_disabled, select_dropdown, select_dropdown_lazy,
+    select_dropdown_with_dot, select_pill, select_pill_with_dot, slider, spinner_xs,
+    status_indicator, tab_bar_segmented, tab_bar_underline, tab_item, text_tooltip,
+    titlebar_icon_btn, titlebar_pill_btn, top_accent_card, warn_pill_btn, wrap_root,
 };
 
 /// Per-`App` prepainted bounds table populated by [`track_test_bounds`] under `test-support`.

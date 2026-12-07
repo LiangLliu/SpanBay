@@ -12,7 +12,6 @@ pub(super) use crate::llm::journal::{Ended, JournalCore};
 use crate::llm::router::{Plan, SkippedTarget, Target};
 use crate::llm::runtime::{LlmRuntime, now_ms};
 use crate::llm::upstream::{AttemptError, UpstreamMeta};
-use crate::llm::usage::estimate_tokens;
 use crate::llm::wire::Protocol;
 
 /// The row of one call, queued when the call ends.
@@ -126,9 +125,9 @@ impl Journal {
         if done.serving
             && done.outcome != "success"
             && done.usage.output_tokens.is_none()
-            && !done.generated.is_empty()
+            && let Some(estimated_out) = done.generated_tokens
         {
-            done.usage.output_tokens = Some(estimate_tokens(&done.generated));
+            done.usage.output_tokens = Some(estimated_out);
             done.usage.input_tokens.get_or_insert(0);
             tokens_estimated = true;
         }

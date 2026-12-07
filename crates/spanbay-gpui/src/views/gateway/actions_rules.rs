@@ -6,7 +6,6 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::llm::store::ModelRef;
 
-use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::{GatewayView, RuleEditorState};
@@ -20,7 +19,7 @@ impl GatewayView {
     ) {
         let pid = primary.provider_id.clone();
         let mid = primary.model.clone();
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_model_fallback_candidates_impl(state, &pid, &mid).unwrap_or_default(),
             move |this, candidates, cx| {
@@ -32,7 +31,6 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_rule_editor(&mut self, cx: &mut Context<Self>) {
@@ -42,7 +40,7 @@ impl GatewayView {
         let pid = ed.primary.provider_id;
         let mid = ed.primary.model;
         let chain = ed.chain;
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_model_fallbacks_set_impl(state, &pid, &mid, chain),
             move |this, res, cx| {
@@ -87,11 +85,10 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_gateway_rule(&mut self, primary: ModelRef, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| {
                 llm_model_fallbacks_set_impl(
@@ -118,7 +115,6 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn load_route_preview(
@@ -127,7 +123,7 @@ impl GatewayView {
         client_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_route_preview_impl(state, &requested, client_id.as_deref()),
             |this, res, cx| {
@@ -138,6 +134,5 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }

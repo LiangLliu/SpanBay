@@ -169,11 +169,13 @@ pub fn apply_imported_provider(
         store::save_model(tx, model)?;
         // A fallback on a provider that arrives later (or never) is skipped at routing time, so
         // the chain is stored as the file has it.
-        let primary = ModelRef {
-            provider_id: model.provider_id.clone(),
-            model: model.model_id.clone(),
-        };
-        store::set_model_fallbacks(tx, &primary, &model.fallbacks)?;
+        if !model.fallbacks.is_empty() || local.is_some() {
+            let primary = ModelRef {
+                provider_id: model.provider_id.clone(),
+                model: model.model_id.clone(),
+            };
+            store::set_model_fallbacks(tx, &primary, &model.fallbacks)?;
+        }
     }
     Ok(outcome)
 }

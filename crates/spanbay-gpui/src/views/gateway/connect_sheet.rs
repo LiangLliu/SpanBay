@@ -15,7 +15,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::client_config::{ClientApp, ClientConfigPlan, SnippetClient};
 use spanbay_desktop::core::llm::store::ClientInput;
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
+use crate::bridge::{TaskBag, spawn_blocking_into};
 use crate::ui::{
     InputState, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerState,
     ScrollableElement as _, Tone, alert_banner, badge, btn_secondary, h_row, modal_dialog,
@@ -75,7 +75,8 @@ pub struct ConnectClientSheet {
     pub busy: bool,
     pub flash: Option<(Tone, String)>,
     _subscriptions: Vec<Subscription>,
-    _tasks: Vec<Task<()>>,
+    preview_task: Option<Task<()>>,
+    pending_tasks: TaskBag,
 }
 
 impl ConnectClientSheet {
@@ -124,7 +125,8 @@ impl ConnectClientSheet {
             busy: false,
             flash: None,
             _subscriptions: vec![model_picker_obs],
-            _tasks: Vec::new(),
+            preview_task: None,
+            pending_tasks: TaskBag::default(),
         };
         sheet.refresh_preview(cx);
         sheet
@@ -187,7 +189,7 @@ impl ConnectClientSheet {
                         cx.notify();
                     },
                 );
-                self._tasks.push(task);
+                self.preview_task = Some(task);
             }
             ConnectToolKind::Snippet(sc) => {
                 let addr = self.gateway_url.clone();
@@ -213,12 +215,15 @@ impl ConnectClientSheet {
                         cx.notify();
                     },
                 );
-                self._tasks.push(task);
+                self.preview_task = Some(task);
             }
         }
     }
 
     pub fn apply_connect(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let ConnectToolKind::File(app) = self.tool else {
             return;
         };
@@ -238,7 +243,7 @@ impl ConnectClientSheet {
         cx.notify();
 
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_client_connect_impl(state, input),
             move |this, res, cx| {
@@ -259,10 +264,12 @@ impl ConnectClientSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn mint_snippet_token(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let raw_name = self.client_name_input.read(cx).value().trim().to_owned();
         let name = if raw_name.is_empty() {
             self.tool.label(crate::ui::active_language(cx)).to_owned()
@@ -271,8 +278,11 @@ impl ConnectClientSheet {
         };
         let allowed_models: Vec<String> = self.selected_model.clone().into_iter().collect();
         let allow_all = allowed_models.is_empty();
+        self.busy = true;
+        self.flash = None;
+        cx.notify();
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 llm_gateway_client_create_impl(
@@ -286,6 +296,7 @@ impl ConnectClientSheet {
                 )
             },
             move |this, res, cx| {
+                this.busy = false;
                 match res {
                     Ok(created) => {
                         this.revealed_token = Some(created.token);
@@ -304,17 +315,19 @@ impl ConnectClientSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn run_verify(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let (ConnectToolKind::File(app), Some(res)) = (self.tool, &self.connect_result) else {
             return;
         };
         let cid = res.client.id.clone();
         self.busy = true;
         cx.notify();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { llm_client_verify_impl(&state, &cid, app).await },
             |this, res, cx| {
@@ -326,18 +339,24 @@ impl ConnectClientSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn restore_prev(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let ConnectToolKind::File(app) = self.tool else {
             return;
         };
+        self.busy = true;
+        self.flash = None;
+        cx.notify();
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_client_restore_impl(state, app, false),
             move |this, res, cx| {
+                this.busy = false;
                 match res {
                     Ok(r) => {
                         this.flash = Some((
@@ -356,7 +375,6 @@ impl ConnectClientSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     fn target_display_path(&self) -> String {

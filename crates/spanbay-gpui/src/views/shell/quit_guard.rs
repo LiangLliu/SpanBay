@@ -199,6 +199,7 @@ impl AppShell {
     pub fn flush_before_quit(&mut self, cx: &mut Context<Self>) {
         self.modules.flush_drafts_for_quit(cx);
         self.persist_local(cx);
+        runtime(cx).flush_persistence();
     }
 
     /// Unified close/quit gate called from `on_window_should_close`, Linux CSD `TitleBar` close,

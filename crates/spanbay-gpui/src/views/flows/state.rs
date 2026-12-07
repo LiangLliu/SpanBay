@@ -1,9 +1,6 @@
 //! State container, view modes, modals, and input synchronization for the unified ProcessView
 //! `FlowsView` workbench (`NavModule::Flows`).
 
-use std::cell::Cell;
-use std::collections::HashMap;
-
 use gpui_kit::{Context, Entity, Subscription, Task, Window};
 use spanbay_desktop::core::app::{EnvironmentDto, FlowListEntryDto};
 use spanbay_desktop::core::model::Request;
@@ -12,7 +9,10 @@ use spanbay_desktop::core::model::items::{
     FlowStepSummary,
 };
 use spanbay_desktop::core::model::settings::Language;
-use spanbay_desktop::state::{AlignmentGuide, FlowOverlaySource, FlowViewMode};
+use spanbay_desktop::state::{AlignmentGuide, FlowGraphLayout, FlowOverlaySource, FlowViewMode};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::ui::{EditorState, InputState, Tone};
 
@@ -189,8 +189,13 @@ pub struct FlowsView {
     pub pending_sync: bool,
     pub syncing: bool,
     pub pending_handoff: Cell<Option<FlowsHandoff>>,
+    pub(crate) graph_layout_cache: Option<(u64, Arc<FlowGraphLayout>)>,
+    pub(super) reload_task: Option<Task<()>>,
+    pub(super) past_runs_task: Option<Task<()>>,
+    pub(super) flow_stream_task: Option<Task<()>>,
+    pub(super) flow_run_task: Option<Task<()>>,
     pub(super) _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl FlowsView {
@@ -226,6 +231,19 @@ impl FlowsView {
             return FlowOverlaySource::Result(res);
         }
         FlowOverlaySource::DesignOnly
+    }
+
+    pub(super) fn run_blocking<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.pending_tasks.spawn_blocking(cx, work, done);
     }
 
     #[must_use]

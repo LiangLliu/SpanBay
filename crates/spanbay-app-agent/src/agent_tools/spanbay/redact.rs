@@ -167,16 +167,28 @@ fn cap_text(mut text: String, cap: usize) -> String {
 /// Replaces every form of every secret value with its placeholder in one pass, so a placeholder
 /// is never scanned again.
 fn mask_secret_values(text: &str, secrets: &[NamedSecret]) -> String {
+    if text.is_empty() || secrets.is_empty() {
+        return text.to_owned();
+    }
+    let text_bytes = text.as_bytes();
     let mut forms: Vec<(String, String)> = Vec::new();
     let mut seen = HashSet::new();
     for secret in secrets
         .iter()
         .filter(|secret| secret.value.chars().count() >= MIN_SECRET_CHARS)
     {
-        let placeholder = format!("{{{{secret:{}}}}}", secret.name);
+        let mut placeholder: Option<String> = None;
         for form in value_forms(&secret.value) {
-            if seen.insert(form.clone()) {
-                forms.push((form, placeholder.clone()));
+            // SIMD substring pre-filter: only forms literally present in `text` can ever match
+            // the alternation regex, avoiding 64 MiB RegexBuilder compilation on clean outputs.
+            if !form.is_empty()
+                && memchr::memmem::find(text_bytes, form.as_bytes()).is_some()
+                && seen.insert(form.clone())
+            {
+                let ph = placeholder
+                    .get_or_insert_with(|| format!("{{{{secret:{}}}}}", secret.name))
+                    .clone();
+                forms.push((form, ph));
             }
         }
     }
@@ -185,6 +197,10 @@ fn mask_secret_values(text: &str, secrets: &[NamedSecret]) -> String {
     }
     // Longest first: at one position the regex alternation tries the longest form first.
     forms.sort_by_key(|(form, _)| std::cmp::Reverse(form.len()));
+    let lookup: std::collections::HashMap<&str, &str> = forms
+        .iter()
+        .map(|(form, ph)| (form.as_str(), ph.as_str()))
+        .collect();
     let pattern = forms
         .iter()
         .map(|(form, _)| regex::escape(form))
@@ -193,10 +209,7 @@ fn mask_secret_values(text: &str, secrets: &[NamedSecret]) -> String {
     match RegexBuilder::new(&pattern).size_limit(64 << 20).build() {
         Ok(regex) => regex
             .replace_all(text, |found: &regex::Captures<'_>| {
-                forms
-                    .iter()
-                    .find(|(form, _)| form == &found[0])
-                    .map_or_else(String::new, |(_, placeholder)| placeholder.clone())
+                lookup.get(&found[0]).copied().unwrap_or("")
             })
             .into_owned(),
         // Never fail open: without the combined pattern, replace form by form.

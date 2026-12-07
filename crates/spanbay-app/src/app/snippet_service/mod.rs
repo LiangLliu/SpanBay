@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use url::form_urlencoded;
 
 use crate::app::AppState;
-use crate::app::execution_service::{ExecutionContext, execution_context};
+use crate::app::execution_service::{ExecutionContext, execution_scopes_context};
 use crate::app::request_model_service::{encode_component, map_outside_tokens};
 use crate::error::AppError;
 use crate::executor::{substitute_path_variables, with_default_scheme};
@@ -179,7 +179,7 @@ pub fn request_code_snippet_impl(
     // the snippet still renders, with no inherited auth and variables as written.
     let context = {
         let store = state.store();
-        execution_context(&store, request, options.environment_id.as_deref()).ok()
+        execution_scopes_context(&store, request, options.environment_id.as_deref()).ok()
     };
     let mut resolved = request.clone();
     resolved.auth = match &context {

@@ -79,13 +79,10 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
     let c = t.common();
     let os = current_shortcut_os(cx);
     let overrides = &view.settings.shortcuts.overrides;
-    let query = view
-        .inputs
-        .shortcut_filter
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
+    let raw_q = view.inputs.shortcut_filter.read(cx).value();
+    let trimmed_q = raw_q.trim();
+    let q_lower = (!trimmed_q.is_ascii()).then(|| trimmed_q.to_lowercase());
+    let query = q_lower.as_deref().unwrap_or(trimmed_q);
     let custom_count = SHORTCUT_SPECS
         .iter()
         .filter(|sp| sp.rebindable && has_custom_override(sp.id, overrides))
@@ -129,21 +126,15 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                     return true;
                 }
                 let active = effective_key(sp, overrides, os);
-                sp.title(Language::ZhCn).to_lowercase().contains(&query)
-                    || sp.title(Language::En).to_lowercase().contains(&query)
-                    || sp.desc(Language::ZhCn).to_lowercase().contains(&query)
-                    || sp.desc(Language::En).to_lowercase().contains(&query)
-                    || sp
-                        .scope
-                        .label(Language::ZhCn)
-                        .to_lowercase()
-                        .contains(&query)
-                    || sp.scope.label(Language::En).to_lowercase().contains(&query)
-                    || sp.id.to_lowercase().contains(&query)
-                    || active.to_lowercase().contains(&query)
-                    || format_key_display(&active, os)
-                        .to_lowercase()
-                        .contains(&query)
+                crate::ui::contains_case_insensitive(sp.title(Language::ZhCn), query)
+                    || crate::ui::contains_case_insensitive(sp.title(Language::En), query)
+                    || crate::ui::contains_case_insensitive(sp.desc(Language::ZhCn), query)
+                    || crate::ui::contains_case_insensitive(sp.desc(Language::En), query)
+                    || crate::ui::contains_case_insensitive(sp.scope.label(Language::ZhCn), query)
+                    || crate::ui::contains_case_insensitive(sp.scope.label(Language::En), query)
+                    || crate::ui::contains_ascii_case_insensitive(sp.id, query)
+                    || crate::ui::contains_case_insensitive(&active, query)
+                    || crate::ui::contains_case_insensitive(&format_key_display(&active, os), query)
             })
             .collect();
         if specs.is_empty() {

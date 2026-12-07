@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -22,16 +23,20 @@ pub(super) fn render_condition(expression: &str, scopes: &VariableScopes) -> Str
 pub(super) fn extract_value(
     extraction: &FlowExtraction,
     result: &ExecutionResult,
+    parsed_body: &OnceCell<Option<Value>>,
 ) -> Result<String, String> {
     match extraction.source {
         FlowExtractionSource::BodyJsonPath => {
-            let body: Value = serde_json::from_str(&result.body_text).map_err(|_| {
-                format!(
-                    "extraction '{}': response body is not JSON",
-                    extraction.variable_name
-                )
-            })?;
-            let found = json_path_lookup(&body, &extraction.expression).map_err(|message| {
+            let body = parsed_body
+                .get_or_init(|| serde_json::from_str(&result.body_text).ok())
+                .as_ref()
+                .ok_or_else(|| {
+                    format!(
+                        "extraction '{}': response body is not JSON",
+                        extraction.variable_name
+                    )
+                })?;
+            let found = json_path_lookup(body, &extraction.expression).map_err(|message| {
                 format!(
                     "extraction '{}': path '{}' is not valid: {message}",
                     extraction.variable_name, extraction.expression

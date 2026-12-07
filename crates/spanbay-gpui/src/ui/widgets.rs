@@ -550,6 +550,68 @@ pub fn select_dropdown<T: Clone + PartialEq + 'static>(
     )
 }
 
+/// Lazy variant of [`select_dropdown`] that builds `options` only while the dropdown popover is open.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn select_dropdown_lazy<T: Clone + PartialEq + 'static>(
+    id_prefix: impl Into<SharedString>,
+    current_label: impl Into<SharedString>,
+    active_highlight: bool,
+    menu_width_px: f32,
+    options_loader: impl Fn(&App) -> Vec<(SharedString, T)> + 'static,
+    current: T,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Popover {
+    let prefix: SharedString = id_prefix.into();
+    let trigger = select_pill_with_dot(
+        SharedString::from(format!("{prefix}-btn")),
+        None,
+        current_label,
+        active_highlight,
+        cx,
+    );
+    popover(SharedString::from(format!("{prefix}-pop")))
+        .anchor(Anchor::TopRight)
+        .trigger(trigger)
+        .content(move |_, _, pop_cx| {
+            let pop_p = palette(pop_cx);
+            let options = options_loader(pop_cx);
+            let mut col = v_col().w(px(menu_width_px)).gap(px(2.0));
+            for (idx, (label, val)) in options.iter().enumerate() {
+                let sel = *val == current;
+                let cb = on_select.clone();
+                let picked = val.clone();
+                let ph = pop_cx.entity().clone();
+                let left = h_row()
+                    .gap(px(6.0))
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_xs().truncate().child(label.clone()));
+                col = col.child(
+                    menu_option(
+                        SharedString::from(format!("{prefix}-opt-{idx}")),
+                        sel,
+                        pop_cx,
+                        move |_, window, cx| {
+                            cb(picked.clone(), window, cx);
+                            ph.update(cx, |s, cx| s.dismiss(window, cx));
+                        },
+                    )
+                    .justify_between()
+                    .child(left)
+                    .children(sel.then(|| {
+                        div()
+                            .text_color(to_hsla(pop_p.accent_ink))
+                            .flex_shrink_0()
+                            .child(icon_xs(UiIcon::Check))
+                    })),
+                );
+            }
+            col
+        })
+}
+
 /// Unified single-select dropdown with optional semantic color dots on the trigger and rows
 /// (used for environment pickers, status pickers, etc.).
 #[allow(clippy::too_many_arguments)]

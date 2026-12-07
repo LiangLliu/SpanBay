@@ -62,39 +62,55 @@ struct TextFilter {
 fn list_sql(text_match: &str) -> String {
     format!(
         "
-        SELECT s.id, s.title, s.target_json, s.updated_at_ms, s.pinned_at_ms IS NOT NULL,
-               s.archived_at_ms IS NOT NULL, s.workspace_dir, s.parent_session_id,
+        WITH page AS MATERIALIZED (
+            SELECT s.id, s.title, s.target_json, s.updated_at_ms, s.pinned_at_ms,
+                   s.archived_at_ms, s.workspace_dir, s.parent_session_id,
+                   s.spanbay_workspace_id, s.forked_from
+            FROM agent_sessions s
+            WHERE (?1 IS NULL OR s.title LIKE ?1 ESCAPE '\\' {text_match})
+              AND (?2 = 0 OR s.pinned_at_ms IS NOT NULL)
+              AND (?3 = 1 OR s.archived_at_ms IS NULL)
+              AND (?4 IS NULL OR s.workspace_dir = ?4)
+              AND (?5 = 0 OR EXISTS (SELECT 1 FROM agent_runs r
+                                     WHERE r.session_id = s.id
+                                       AND r.status IN {ACTIVE_RUN_STATUSES}))
+              AND (?6 = 1 OR ?15 = 1 OR s.deleted_at_ms IS NULL)
+              AND (?15 = 0 OR s.deleted_at_ms IS NOT NULL)
+              AND s.parent_session_id IS ?7
+              AND (?13 IS NULL OR s.spanbay_workspace_id = ?13)
+              AND (?14 = 0 OR s.workspace_dir IS NULL)
+              AND (?9 IS NULL OR
+                   (s.pinned_at_ms IS NULL, -s.updated_at_ms, s.id) > (?9, -?10, ?11))
+            ORDER BY s.pinned_at_ms IS NULL, s.updated_at_ms DESC, s.id
+            LIMIT ?12
+        ),
+        fc_totals AS (
+            SELECT fc.session_id,
+                   COALESCE(SUM(fc.added), 0) AS pending_added,
+                   COALESCE(SUM(fc.removed), 0) AS pending_removed
+            FROM agent_file_changes fc
+            WHERE fc.session_id IN (SELECT id FROM page)
+              AND fc.status IN ('pending', 'conflict')
+            GROUP BY fc.session_id
+        )
+        SELECT p.id, p.title, p.target_json, p.updated_at_ms, p.pinned_at_ms IS NOT NULL,
+               p.archived_at_ms IS NOT NULL, p.workspace_dir, p.parent_session_id,
                EXISTS (SELECT 1 FROM agent_runs r
-                       WHERE r.session_id = s.id AND r.status IN {ACTIVE_RUN_STATUSES}),
-               (SELECT COUNT(*) FROM agent_messages m WHERE m.session_id = s.id),
+                       WHERE r.session_id = p.id AND r.status IN {ACTIVE_RUN_STATUSES}),
+               (SELECT COUNT(*) FROM agent_messages m WHERE m.session_id = p.id),
                COALESCE((SELECT m.search_text FROM agent_messages m
-                         WHERE m.session_id = s.id AND m.search_text <> ''
+                         WHERE m.session_id = p.id AND m.search_text <> ''
                            AND m.role IN ('user', 'assistant')
                          ORDER BY m.seq DESC LIMIT 1), ''),
-               s.spanbay_workspace_id,
-               (SELECT name FROM workspaces WHERE id = s.spanbay_workspace_id),
-               s.forked_from,
-               COALESCE((SELECT SUM(fc.added) FROM agent_file_changes fc
-                         WHERE fc.session_id = s.id AND fc.status IN ('pending', 'conflict')), 0),
-               COALESCE((SELECT SUM(fc.removed) FROM agent_file_changes fc
-                         WHERE fc.session_id = s.id AND fc.status IN ('pending', 'conflict')), 0)
-        FROM agent_sessions s
-        WHERE (?1 IS NULL OR s.title LIKE ?1 ESCAPE '\\' {text_match})
-          AND (?2 = 0 OR s.pinned_at_ms IS NOT NULL)
-          AND (?3 = 1 OR s.archived_at_ms IS NULL)
-          AND (?4 IS NULL OR s.workspace_dir = ?4)
-          AND (?5 = 0 OR EXISTS (SELECT 1 FROM agent_runs r
-                                 WHERE r.session_id = s.id
-                                   AND r.status IN {ACTIVE_RUN_STATUSES}))
-          AND (?6 = 1 OR ?15 = 1 OR s.deleted_at_ms IS NULL)
-          AND (?15 = 0 OR s.deleted_at_ms IS NOT NULL)
-          AND s.parent_session_id IS ?7
-          AND (?13 IS NULL OR s.spanbay_workspace_id = ?13)
-          AND (?14 = 0 OR s.workspace_dir IS NULL)
-          AND (?9 IS NULL OR
-               (s.pinned_at_ms IS NULL, -s.updated_at_ms, s.id) > (?9, -?10, ?11))
-        ORDER BY s.pinned_at_ms IS NULL, s.updated_at_ms DESC, s.id
-        LIMIT ?12
+               p.spanbay_workspace_id,
+               w.name,
+               p.forked_from,
+               COALESCE(fc.pending_added, 0),
+               COALESCE(fc.pending_removed, 0)
+        FROM page p
+        LEFT JOIN workspaces w ON w.id = p.spanbay_workspace_id
+        LEFT JOIN fc_totals fc ON fc.session_id = p.id
+        ORDER BY p.pinned_at_ms IS NULL, p.updated_at_ms DESC, p.id
         "
     )
 }
@@ -236,5 +252,51 @@ impl WorkspaceStore {
             text_match,
             matching_chats,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod list_regression_tests {
+    use super::*;
+
+    #[test]
+    fn session_list_ordering_and_pagination_preserve_pins_and_counts() {
+        let store = WorkspaceStore::open_in_memory().unwrap();
+        let conn = store.connection();
+        conn.execute_batch(
+            "INSERT INTO agent_sessions (id, title, permission_mode, pinned_at_ms, updated_at_ms, created_at_ms) VALUES
+                ('p-old', 'Pinned Old', 'ask', 100, 1000, 1000),
+                ('p-new', 'Pinned New', 'ask', 200, 500, 500),
+                ('u-3', 'Unpinned 3', 'ask', NULL, 3000, 3000),
+                ('u-2b', 'Unpinned 2b', 'ask', NULL, 2000, 2000),
+                ('u-2a', 'Unpinned 2a', 'ask', NULL, 2000, 2000),
+                ('u-1', 'Unpinned 1', 'ask', NULL, 1000, 1000);
+             INSERT INTO agent_messages (id, session_id, seq, role, parts_json, search_text, parent_id, created_at_ms) VALUES
+                ('m1', 'p-new', 1, 'user', '[{\"type\":\"text\",\"text\":\"hi\"}]', 'hi', NULL, 500),
+                ('m2', 'p-new', 2, 'assistant', '[{\"type\":\"text\",\"text\":\"hello\"}]', 'hello', 'm1', 501),
+                ('m3', 'p-new', 3, 'tool', '[]', '', 'm2', 502);",
+        )
+        .unwrap();
+        let filter = AgentSessionFilter::default();
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = store
+                .list_agent_sessions(&filter, Some(2), cursor.as_deref())
+                .unwrap();
+            for s in &page.sessions {
+                seen.push(s.id.clone());
+                if s.id == "p-new" {
+                    assert_eq!(s.message_count, 3, "counts all rows of the session");
+                    assert_eq!(s.preview, "hello");
+                }
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(seen, vec!["p-old", "p-new", "u-3", "u-2a", "u-2b", "u-1"]);
     }
 }

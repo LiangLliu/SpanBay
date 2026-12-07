@@ -30,6 +30,7 @@ pub struct CommandPaletteView {
     engine: PaletteEngine,
     frecency: BTreeMap<String, (u32, i64)>,
     selected_idx: usize,
+    cached_matches: Option<Vec<usize>>,
     pending_action: Option<(String, PaletteAction)>,
     dismissed: Cell<bool>,
     lang: Language,
@@ -44,6 +45,7 @@ impl CommandPaletteView {
         let sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| match ev {
             InputEvent::Change => {
                 this.selected_idx = 0;
+                this.cached_matches = None;
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
@@ -56,6 +58,7 @@ impl CommandPaletteView {
             engine: PaletteEngine::default(),
             frecency: BTreeMap::new(),
             selected_idx: 0,
+            cached_matches: None,
             pending_action: None,
             dismissed: Cell::new(false),
             lang: initial_lang,
@@ -88,6 +91,7 @@ impl CommandPaletteView {
         );
         self.frecency = frecency;
         self.selected_idx = 0;
+        self.cached_matches = None;
         self.pending_action = None;
         self.dismissed.set(false);
         let placeholder = tr_lang(lang).shell().palette_placeholder();
@@ -97,6 +101,30 @@ impl CommandPaletteView {
             input.set_value(init_val, window, cx);
             input.focus_handle(cx).focus(window, cx);
         });
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_dynamic(
+        &mut self,
+        lang: Language,
+        workspaces: Vec<(String, String)>,
+        attention: Vec<(String, String)>,
+        dynamic: PaletteDynamicItems,
+        overrides: &BTreeMap<String, String>,
+        os: ShortcutOs,
+        cx: &mut Context<Self>,
+    ) {
+        self.lang = lang;
+        self.engine = PaletteEngine::build_full_with_shortcuts(
+            lang,
+            &workspaces,
+            &attention,
+            &dynamic,
+            overrides,
+            os,
+        );
+        self.cached_matches = None;
         cx.notify();
     }
 
@@ -117,9 +145,16 @@ impl CommandPaletteView {
             .find(|item| item.id == item_id)
             .and_then(|item| item.shortcut.clone())
     }
+    fn ensure_matches(&mut self, cx: &App) -> &[usize] {
+        if self.cached_matches.is_none() {
+            let query = self.search_input.read(cx).value();
+            self.cached_matches = Some(self.engine.search_indices(&query, &self.frecency, 24));
+        }
+        self.cached_matches.as_deref().unwrap_or(&[])
+    }
+
     pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let query = self.search_input.read(cx).value().to_string();
-        let count = self.engine.search(&query, &self.frecency, 24).len();
+        let count = self.ensure_matches(cx).len();
         if count == 0 {
             self.selected_idx = 0;
         } else {
@@ -131,13 +166,19 @@ impl CommandPaletteView {
     }
 
     pub fn trigger_selected(&mut self, cx: &mut Context<Self>) {
-        let query = self.search_input.read(cx).value().to_string();
-        let matches = self.engine.search(&query, &self.frecency, 24);
-        if matches.is_empty() {
-            return;
-        }
-        let idx = self.selected_idx.min(matches.len().saturating_sub(1));
-        if let Some(item) = matches.get(idx) {
+        let sel = self.selected_idx;
+        let item_idx = {
+            let indices = self.ensure_matches(cx);
+            if indices.is_empty() {
+                return;
+            }
+            indices
+                .get(sel.min(indices.len().saturating_sub(1)))
+                .copied()
+        };
+        if let Some(item_idx) = item_idx
+            && let Some(item) = self.engine.items().get(item_idx)
+        {
             self.pending_action = Some((item.id.clone(), item.action.clone()));
             cx.notify();
         }
@@ -161,10 +202,9 @@ impl Render for CommandPaletteView {
         let p = palette(cx);
         let sh = tr_lang(self.lang).shell();
         let gate_badge = sh.palette_badge_gate();
-        let query = self.search_input.read(cx).value().to_string();
-        let matches = self.engine.search(&query, &self.frecency, 24);
+        self.ensure_matches(cx);
+        let matches = self.cached_matches.as_deref().unwrap_or(&[]);
         let clamped_idx = self.selected_idx.min(matches.len().saturating_sub(1));
-
         let mut list = v_col().w_full().gap(px(2.0)).p(px(6.0));
         if matches.is_empty() {
             list = list.child(
@@ -177,7 +217,8 @@ impl Render for CommandPaletteView {
             );
         } else {
             let mut last_cat: Option<PaletteCategory> = None;
-            for (idx, item) in matches.iter().enumerate() {
+            for (idx, &item_idx) in matches.iter().enumerate() {
+                let item = &self.engine.items()[item_idx];
                 if last_cat != Some(item.category) {
                     last_cat = Some(item.category);
                     list = list.child(
@@ -305,10 +346,19 @@ impl super::AppShell {
     /// Snapshots dynamic workspace & shared-AI entities for the `⌘K` Command Palette.
     pub fn collect_palette_dynamic_items(&self, cx: &App) -> PaletteDynamicItems {
         let rt = runtime(cx);
-        let state = rt.state();
+        Self::collect_palette_dynamic_items_from_state(
+            rt.state(),
+            self.state.active_workspace_id.as_deref(),
+        )
+    }
+
+    pub(super) fn collect_palette_dynamic_items_from_state(
+        state: &spanbay_desktop::core::app::AppState,
+        active_ws_id: Option<&str>,
+    ) -> PaletteDynamicItems {
         let mut out = PaletteDynamicItems::default();
 
-        if let Some(ws_id) = self.state.active_workspace_id.as_deref() {
+        if let Some(ws_id) = active_ws_id {
             if let Ok(reqs) = request_list_impl(state, ws_id.to_owned()) {
                 out.requests = reqs
                     .into_iter()

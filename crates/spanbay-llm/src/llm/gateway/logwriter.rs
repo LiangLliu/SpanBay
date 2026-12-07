@@ -55,6 +55,8 @@ const MAX_CACHED_PRICES: usize = 1024;
 const MAX_QUEUED_CAPTURE_BYTES: u64 = 64 * 1024 * 1024;
 /// How long [`LogQueue::shutdown`] waits to hand the writer its stop message.
 const STOP_PATIENCE: Duration = Duration::from_secs(5);
+/// Maximum queued jobs persisted in one SQLite transaction.
+const MAX_WRITE_BATCH: usize = 64;
 
 /// One finished request, as the request path hands it over. Public inside the crate: the chat
 /// and stream code build it. Everything in it is bounded and **not yet redacted**.
@@ -343,10 +345,8 @@ impl PriceCache {
 
 /// The names of every provider's extra headers: their values are secrets of any length, so the
 /// capture masks them by name (the snapshot is cached until the next `touch`).
-fn extra_header_names(llm: &LlmRuntime) -> Vec<String> {
-    let Ok(snapshot) = llm.snapshot_blocking() else {
-        return Vec::new();
-    };
+fn extra_header_names(llm: &LlmRuntime) -> Result<Vec<String>, AppError> {
+    let snapshot = llm.snapshot_blocking()?;
     let mut names: Vec<String> = snapshot
         .providers
         .values()
@@ -354,7 +354,7 @@ fn extra_header_names(llm: &LlmRuntime) -> Vec<String> {
         .collect();
     names.sort_unstable();
     names.dedup();
-    names
+    Ok(names)
 }
 
 fn capture_source(source: &str) -> CaptureSource {
@@ -392,6 +392,11 @@ struct Writer {
     /// When each client's "Verified" instant was last written.
     verified_marks: HashMap<String, Instant>,
     prices: PriceCache,
+    /// Cached sorted provider extra header names keyed by `llm.version()`.
+    extra_headers_cache: Option<(u64, Vec<String>)>,
+    /// Running estimate of stored capture bytes; invalidated on prune, confirmed against SQLite
+    /// only when crossing `CAPTURE_MAX_BYTES`.
+    capture_bytes_estimate: Option<u64>,
 }
 
 impl Writer {
@@ -417,9 +422,10 @@ impl Writer {
             last_clients_event: None,
             verified_marks: HashMap::new(),
             prices: PriceCache::default(),
+            extra_headers_cache: None,
+            capture_bytes_estimate: None,
         }
     }
-
     /// The runtime, while it lives (the writer must not keep it alive).
     fn runtime(&self) -> Option<Arc<LlmRuntime>> {
         self.llm.upgrade()
@@ -427,23 +433,47 @@ impl Writer {
 
     fn run(mut self, rx: &Receiver<Message>) {
         self.maintain();
+        let mut batch = Vec::with_capacity(MAX_WRITE_BATCH);
         loop {
+            let mut flush_done: Option<mpsc::Sender<()>> = None;
+            let mut stop = false;
             match rx.recv_timeout(self.wait()) {
                 Ok(Message::Job(job, bytes)) => {
                     self.queued_capture_bytes
                         .fetch_sub(bytes, Ordering::Relaxed);
-                    self.write(*job);
+                    batch.push(*job);
+                    while batch.len() < MAX_WRITE_BATCH {
+                        match rx.try_recv() {
+                            Ok(Message::Job(next_job, next_bytes)) => {
+                                self.queued_capture_bytes
+                                    .fetch_sub(next_bytes, Ordering::Relaxed);
+                                batch.push(*next_job);
+                            }
+                            Ok(Message::Flush(done)) => {
+                                flush_done = Some(done);
+                                break;
+                            }
+                            Ok(Message::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
+                                stop = true;
+                                break;
+                            }
+                            Err(mpsc::TryRecvError::Empty) => break,
+                        }
+                    }
+                    self.write_batch(&mut batch);
                 }
                 Ok(Message::Flush(done)) => {
-                    self.roll_up_overflow();
-                    self.flush();
-                    let _ = done.send(());
+                    flush_done = Some(done);
                 }
                 Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
             self.roll_up_overflow();
-            if self.llm.strong_count() == 0 {
+            if let Some(done) = flush_done {
+                self.flush();
+                let _ = done.send(());
+            }
+            if stop || self.llm.strong_count() == 0 {
                 break;
             }
             self.tick();
@@ -469,6 +499,7 @@ impl Writer {
         let Some(connection) = self.connection.as_ref() else {
             return;
         };
+        let mut deltas = Vec::with_capacity(jobs.len());
         for LogJob {
             mut entry, usage, ..
         } in jobs
@@ -476,7 +507,7 @@ impl Writer {
             if !counts_in_usage(&entry) {
                 continue;
             }
-            let delta = priced_delta(
+            deltas.push(priced_delta(
                 &mut self.prices,
                 &llm,
                 connection,
@@ -484,12 +515,11 @@ impl Writer {
                 tz_offset_minutes,
                 &mut entry,
                 usage.as_ref(),
-            );
-            // Best effort, like the row it stands for.
-            let _ = store::upsert_rollup(connection, &delta);
+            ));
         }
+        // Best effort, like the rows they stand for, in one WAL transaction.
+        let _ = store::upsert_rollup_batch(connection, &deltas);
     }
-
     /// How long to wait for the next job before something else is due.
     fn wait(&self) -> Duration {
         let now = Instant::now();
@@ -600,121 +630,233 @@ impl Writer {
         }
     }
 
+    /// Cached provider extra header names for the current config version.
+    fn cached_extra_header_names(&mut self, llm: &LlmRuntime, version: u64) -> Option<&[String]> {
+        let stale = self
+            .extra_headers_cache
+            .as_ref()
+            .is_none_or(|(cached_ver, _)| *cached_ver != version);
+        if stale {
+            // Never cache a failed snapshot read: stale or empty header names would leak custom
+            // provider auth headers into captures until the next config change.
+            let names = extra_header_names(llm).ok()?;
+            self.extra_headers_cache = Some((version, names));
+        }
+        self.extra_headers_cache
+            .as_ref()
+            .map(|(_, names)| names.as_slice())
+    }
+
     /// The stored captures passed the byte cap (a prune brings them back under it).
-    fn captures_over_cap(&mut self) -> bool {
-        self.connection()
+    fn captures_over_cap(&mut self, added_bytes: u64) -> bool {
+        let est = match self.capture_bytes_estimate {
+            Some(current) => current.saturating_add(added_bytes),
+            None => {
+                let Some(total) = self
+                    .connection()
+                    .and_then(|connection| store::capture_bytes_total(connection).ok())
+                else {
+                    return false;
+                };
+                total
+            }
+        };
+        self.capture_bytes_estimate = Some(est);
+        if est <= CAPTURE_MAX_BYTES {
+            return false;
+        }
+        // Confirm against SQLite (other actions may have deleted captures since our estimate).
+        let Some(actual) = self
+            .connection()
             .and_then(|connection| store::capture_bytes_total(connection).ok())
-            .is_some_and(|bytes| bytes > CAPTURE_MAX_BYTES)
+        else {
+            self.capture_bytes_estimate = None;
+            return false;
+        };
+        self.capture_bytes_estimate = Some(actual);
+        actual > CAPTURE_MAX_BYTES
     }
 
     fn prune_log(&mut self) {
         self.inserts_since_prune = 0;
+        self.capture_bytes_estimate = None;
         let limits = PruneLimits::default();
         if let Some(connection) = self.connection() {
             let _ = store::prune_log(connection, &limits, now_ms());
         }
     }
 
-    /// Redacts, prices, rolls up and stores one job.
-    fn write(&mut self, job: LogJob) {
+    /// Redacts, prices, rolls up and stores a batch of queued jobs in one SQLite transaction.
+    fn write_batch(&mut self, jobs: &mut Vec<LogJob>) {
+        if jobs.is_empty() {
+            return;
+        }
         let Some(llm) = self.runtime() else {
+            jobs.clear();
             return;
         };
-        let wanted = should_capture(
-            llm.settings().ai.gateway.capture_mode,
-            capture_source(&job.entry.source),
-            job.entry.status,
-            log_outcome(&job.entry.outcome),
-            job.any_attempt_failed,
-            job.keep_exchange,
-        );
-        let LogJob {
-            mut entry,
-            usage,
-            raw,
-            ..
-        } = job;
-        let capture = raw.filter(|_| wanted);
-        let has_attempts = entry.attempts.as_array().is_some_and(|a| !a.is_empty());
-        // Read per row, never cached: a secret stored or rotated since the last row (a key, a
-        // token, a settings secret) is redacted from the very next one.
-        let needles = if capture.is_some() || entry.error.is_some() || has_attempts {
+        let version = llm.version();
+        let tz_offset_minutes = llm.tz_offset_minutes();
+        let capture_mode = llm.settings().ai.gateway.capture_mode;
+
+        struct PreparedJob {
+            entry: RequestLogEntry,
+            usage: Option<CostUsage>,
+            raw: Option<RawExchange>,
+            needs_redaction: bool,
+        }
+        let mut prepared = Vec::with_capacity(jobs.len());
+        let mut any_needs_redaction = false;
+        let mut any_has_capture = false;
+        for job in jobs.drain(..) {
+            let wanted = should_capture(
+                capture_mode,
+                capture_source(&job.entry.source),
+                job.entry.status,
+                log_outcome(&job.entry.outcome),
+                job.any_attempt_failed,
+                job.keep_exchange,
+            );
+            let capture = job.raw.filter(|_| wanted);
+            let has_attempts = job.entry.attempts.as_array().is_some_and(|a| !a.is_empty());
+            let needs_redaction = capture.is_some() || job.entry.error.is_some() || has_attempts;
+            any_needs_redaction |= needs_redaction;
+            any_has_capture |= capture.is_some();
+            prepared.push(PreparedJob {
+                entry: job.entry,
+                usage: job.usage,
+                raw: capture,
+                needs_redaction,
+            });
+        }
+
+        // Read at most once per batch; `active_redaction_needles` is version-cached in the store
+        // so rotated secrets still apply on the very next batch.
+        let needles = if any_needs_redaction {
             let mut needles = llm.secrets().active_redaction_needles();
             needles.extend(self.seen.snapshot());
             needles
         } else {
             Vec::new()
         };
-        redact_row_texts(entry.error.as_mut(), &mut entry.attempts, &needles);
-        let captured = capture.map(|raw| {
-            let hidden = extra_header_names(&llm);
-            redact_exchange_hiding(raw, &needles, &hidden).0
-        });
+        // Fail closed on snapshot read failure: drop this batch's captures rather than persisting
+        // headers without knowing every provider's configured `extra_headers` names.
+        let hidden: Option<Vec<String>> = if any_has_capture {
+            self.cached_extra_header_names(&llm, version)
+                .map(<[String]>::to_vec)
+        } else {
+            Some(Vec::new())
+        };
+
+        struct StagedJob {
+            entry: RequestLogEntry,
+            usage: Option<CostUsage>,
+            captured: Option<crate::llm::capture_record::CapturedExchange>,
+            rollup: Option<RollupDelta>,
+        }
+        let mut staged = Vec::with_capacity(prepared.len());
+        for mut item in prepared {
+            if item.needs_redaction {
+                redact_row_texts(
+                    item.entry.error.as_mut(),
+                    &mut item.entry.attempts,
+                    &needles,
+                );
+            }
+            let captured = hidden.as_deref().and_then(|hidden| {
+                item.raw
+                    .map(|raw| redact_exchange_hiding(raw, &needles, hidden).0)
+            });
+            staged.push(StagedJob {
+                entry: item.entry,
+                usage: item.usage,
+                captured,
+                rollup: None,
+            });
+        }
 
         if self.connection().is_none() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.dropped
+                .fetch_add(staged.len() as u64, Ordering::Relaxed);
             return;
         }
-        let version = llm.version();
-        let tz_offset_minutes = llm.tz_offset_minutes();
-        let stored = {
+        let results = {
             let Some(connection) = self.connection.as_ref() else {
                 return;
             };
-            let delta = counts_in_usage(&entry).then(|| {
-                priced_delta(
-                    &mut self.prices,
-                    &llm,
-                    connection,
-                    version,
-                    tz_offset_minutes,
-                    &mut entry,
-                    usage.as_ref(),
-                )
-            });
-            let insert = |entry: &RequestLogEntry| {
-                store::insert_log(
-                    connection,
-                    &LogWrite {
-                        entry,
-                        capture: captured.as_ref(),
-                        rollup: delta.as_ref(),
-                    },
-                )
-            };
-            let mut stored = insert(&entry);
-            // Defence against an id that already names a stored row (64 random bits make it
-            // vanishingly rare): the row and its rollup are kept under a fresh id. The client was
-            // already sent the first id, so only this path lets the two differ.
-            let taken = stored.is_err()
-                && entry.request_id.as_deref().is_some_and(|id| {
-                    matches!(store::log_id_for_request_id(connection, id), Ok(Some(_)))
-                });
-            if taken {
-                entry.request_id = Some(store::new_request_id());
-                stored = insert(&entry);
-            }
-            stored
-        };
-        match stored {
-            Ok(id) => {
-                entry.id = id;
-                self.note_client(&entry);
-                let entry_had_capture = captured.is_some();
-                entry.has_capture = entry_had_capture;
-                // The announced row equals the one a read returns, derived words included.
-                store::derive_log_reason(&mut entry);
-                self.pending.push(entry);
-                self.inserts_since_prune += 1;
-                if self.inserts_since_prune >= PRUNE_EVERY_INSERTS
-                    || (entry_had_capture && self.captures_over_cap())
-                {
-                    self.prune_log();
+            for item in &mut staged {
+                if counts_in_usage(&item.entry) {
+                    item.rollup = Some(priced_delta(
+                        &mut self.prices,
+                        &llm,
+                        connection,
+                        version,
+                        tz_offset_minutes,
+                        &mut item.entry,
+                        item.usage.as_ref(),
+                    ));
                 }
             }
-            Err(_) => {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
+            let writes: Vec<LogWrite<'_>> = staged
+                .iter()
+                .map(|item| LogWrite {
+                    entry: &item.entry,
+                    capture: item.captured.as_ref(),
+                    rollup: item.rollup.as_ref(),
+                })
+                .collect();
+            let mut results = match store::insert_log_batch(connection, &writes) {
+                Ok(res) => res,
+                Err(_) => {
+                    self.dropped
+                        .fetch_add(staged.len() as u64, Ordering::Relaxed);
+                    return;
+                }
+            };
+            drop(writes);
+            // Defence against a colliding `request_id`: retry once under a fresh id so neither
+            // the log row nor its usage rollup is lost.
+            for (item, res) in staged.iter_mut().zip(&mut results) {
+                if res.is_err()
+                    && item.entry.request_id.as_deref().is_some_and(|id| {
+                        matches!(store::log_id_for_request_id(connection, id), Ok(Some(_)))
+                    })
+                {
+                    item.entry.request_id = Some(store::new_request_id());
+                    *res = store::insert_log(
+                        connection,
+                        &LogWrite {
+                            entry: &item.entry,
+                            capture: item.captured.as_ref(),
+                            rollup: item.rollup.as_ref(),
+                        },
+                    );
+                }
             }
+            results
+        };
+
+        let mut added_capture_bytes: u64 = 0;
+        for (mut item, res) in staged.into_iter().zip(results) {
+            let Ok(id) = res else {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                continue;
+            };
+            item.entry.id = id;
+            if let Some(cap) = &item.captured {
+                item.entry.has_capture = true;
+                added_capture_bytes = added_capture_bytes.saturating_add(cap.bytes_total);
+            }
+            self.note_client(&item.entry);
+            // The announced row equals the one a read returns, derived words included.
+            store::derive_log_reason(&mut item.entry);
+            self.pending.push(item.entry);
+            self.inserts_since_prune = self.inserts_since_prune.saturating_add(1);
+        }
+        if self.inserts_since_prune >= PRUNE_EVERY_INSERTS
+            || (added_capture_bytes > 0 && self.captures_over_cap(added_capture_bytes))
+        {
+            self.prune_log();
         }
     }
 }
@@ -824,5 +966,244 @@ mod tests {
             h.db.query_row("SELECT COUNT(*) FROM llm_usage_failures", [], |r| r.get(0))
                 .unwrap();
         assert_eq!((daily, minute, failures), (1, 1, 0));
+    }
+
+    #[test]
+    fn batched_writes_persist_rows_rollups_and_isolate_invalid_rows() {
+        let h = super::super::tests::Harness::build(|_| {});
+        let queue = LogQueue::spawn(Arc::clone(&h.llm), Arc::default(), 256).unwrap();
+        let ts = now_ms();
+        for i in 0..40_i64 {
+            // Interleave an invalid source row in the middle of the batch: per-row savepoints
+            // must isolate it without rolling back valid neighbours or their rollups.
+            if i == 20 {
+                queue.submit(LogJob::from_entry(RequestLogEntry {
+                    ts_ms: ts + i,
+                    source: "invalid-source".into(),
+                    provider_id: Some("p".into()),
+                    status: 200,
+                    outcome: "success".into(),
+                    requested_model: "m".into(),
+                    input_tokens: Some(999),
+                    output_tokens: Some(999),
+                    ..RequestLogEntry::default()
+                }));
+            }
+            queue.submit(LogJob::from_entry(RequestLogEntry {
+                ts_ms: ts + i,
+                source: "gateway".into(),
+                provider_id: Some("p".into()),
+                upstream_model: Some("m".into()),
+                status: 200,
+                outcome: "success".into(),
+                requested_model: "m".into(),
+                request_id: Some(format!("rq-batch-{i}")),
+                input_tokens: Some(10),
+                output_tokens: Some(5),
+                ..RequestLogEntry::default()
+            }));
+        }
+        queue.flush();
+        assert_eq!(queue.dropped(), 1, "only the invalid-source row is dropped");
+        let rows = store::today_gateway_rows(&h.db, ts, h.llm.tz_offset_minutes()).unwrap();
+        let requests: u64 = rows.iter().map(|r| r.requests).sum();
+        let input: u64 = rows.iter().map(|r| r.input_tokens).sum();
+        let output: u64 = rows.iter().map(|r| r.output_tokens).sum();
+        assert_eq!((requests, input, output), (40, 400, 200));
+    }
+
+    #[test]
+    fn snapshot_failure_does_not_poison_extra_headers_cache_or_leak_capture() {
+        use crate::llm::capture::RawExchange;
+        use crate::llm::runtime::{DbHandle, LlmRuntime};
+        use crate::llm::wire::Protocol;
+        use spanbay_model::settings::Settings;
+
+        let h = super::super::tests::Harness::build(|_| {});
+        let broken_llm = Arc::new(
+            LlmRuntime::new(
+                DbHandle::Unavailable,
+                Arc::new(Settings::default()),
+                Arc::clone(h.llm.secrets()),
+            )
+            .unwrap(),
+        );
+        let mut writer = super::Writer::new(
+            Arc::downgrade(&broken_llm),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+        );
+        // Give the writer a live SQLite connection while `broken_llm.snapshot_blocking()` fails.
+        writer.connection = Some(h.llm.db().open().unwrap());
+        let mut job = LogJob::from_entry(RequestLogEntry {
+            ts_ms: now_ms(),
+            source: "api".into(),
+            provider_id: Some("p".into()),
+            status: 200,
+            outcome: "success".into(),
+            requested_model: "m".into(),
+            ..RequestLogEntry::default()
+        });
+        job.raw = Some(RawExchange {
+            request_log_id: 0,
+            ts_ms: now_ms(),
+            client_protocol: Protocol::OpenaiChat,
+            client_req_headers: Vec::new(),
+            client_req_body: None,
+            hub_request: None,
+            upstream_url: "https://example.test/v1/chat/completions".into(),
+            upstream_req_headers: vec![("x-custom-secret".into(), "plain-value".into())],
+            upstream_req_body: None,
+            upstream_status: Some(200),
+            upstream_resp_headers: Vec::new(),
+            upstream_resp_body: None,
+            client_resp_headers: Vec::new(),
+            client_resp_body: None,
+            upstream_frames: None,
+            client_frames: None,
+            translation_notes: Vec::new(),
+            timing: Default::default(),
+        });
+        let mut batch = vec![job];
+        writer.write_batch(&mut batch);
+
+        assert!(
+            writer.extra_headers_cache.is_none(),
+            "snapshot failure must not poison extra_headers_cache"
+        );
+        let rows = store::list_log(&h.db, &store::LogPage::default()).unwrap();
+        assert_eq!(rows.len(), 1, "log row itself is still persisted");
+        assert!(
+            !rows[0].has_capture,
+            "capture must be dropped rather than written without extra header names"
+        );
+        let captures: i64 =
+            h.db.query_row("SELECT COUNT(*) FROM llm_debug_captures", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(captures, 0);
+
+        // Once a healthy runtime answers, the cache populates cleanly for its version.
+        let names = writer.cached_extra_header_names(&h.llm, h.llm.version());
+        assert!(names.is_some());
+        assert!(writer.extra_headers_cache.is_some());
+    }
+
+    #[test]
+    fn batched_writes_derive_log_reason_and_retry_duplicate_request_ids() {
+        use crate::llm::events::LlmEvent;
+        use spanbay_model::events::Sequenced;
+
+        let h = super::super::tests::Harness::build(|_| {});
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _sub = h
+            .llm
+            .events()
+            .subscribe(
+                None,
+                Arc::new(move |ev: Sequenced<LlmEvent>| {
+                    if let LlmEvent::GatewayLogBatch { entries } = ev.event {
+                        for entry in entries {
+                            let _ = tx.send(entry);
+                        }
+                    }
+                    true
+                }),
+            )
+            .unwrap();
+        let queue = LogQueue::spawn(Arc::clone(&h.llm), Arc::default(), 64).unwrap();
+        let ts = now_ms();
+        // Failed refusal + rate-limit retry_after_s must carry derived `reason` and `retry_after_s`.
+        queue.submit(LogJob::from_entry(RequestLogEntry {
+            ts_ms: ts,
+            source: "gateway".into(),
+            status: 401,
+            outcome: "failure".into(),
+            error: Some("token_unknown".into()),
+            ..RequestLogEntry::default()
+        }));
+        queue.submit(LogJob::from_entry(RequestLogEntry {
+            ts_ms: ts + 1,
+            source: "gateway".into(),
+            provider_id: Some("p".into()),
+            upstream_model: Some("m".into()),
+            status: 429,
+            outcome: "failure".into(),
+            attempts: serde_json::json!([{"outcome": "failure", "retry_after_s": 17}]),
+            ..RequestLogEntry::default()
+        }));
+        // Two rows colliding on the same `request_id`: the second retries with a fresh id.
+        for i in 0..2 {
+            queue.submit(LogJob::from_entry(RequestLogEntry {
+                ts_ms: ts + 2 + i,
+                source: "gateway".into(),
+                provider_id: Some("p".into()),
+                upstream_model: Some("m".into()),
+                status: 200,
+                outcome: "success".into(),
+                requested_model: "m".into(),
+                request_id: Some("rq-dup-collision".into()),
+                input_tokens: Some(10),
+                output_tokens: Some(5),
+                ..RequestLogEntry::default()
+            }));
+        }
+        queue.flush();
+        assert_eq!(
+            queue.dropped(),
+            0,
+            "duplicate request_id must be retried, not dropped"
+        );
+
+        let mut announced = Vec::new();
+        while let Ok(entry) = rx.try_recv() {
+            announced.push(entry);
+        }
+        assert_eq!(announced.len(), 4);
+        assert_eq!(announced[0].reason.as_deref(), Some("token unknown"));
+        assert_eq!(announced[1].retry_after_s, Some(17));
+        assert_eq!(announced[1].reason.as_deref(), Some("retry-after 17"));
+        assert_ne!(announced[2].request_id, announced[3].request_id);
+
+        let rows = store::today_gateway_rows(&h.db, ts, h.llm.tz_offset_minutes()).unwrap();
+        let input: u64 = rows.iter().map(|r| r.input_tokens).sum();
+        assert_eq!(input, 20, "both colliding rows must reach usage rollups");
+    }
+
+    #[test]
+    fn captures_over_cap_keeps_estimate_unset_when_query_fails() {
+        use crate::llm::capture::CAPTURE_MAX_BYTES;
+        use crate::llm::runtime::{DbHandle, LlmRuntime};
+        use spanbay_model::settings::Settings;
+
+        let h = super::super::tests::Harness::build(|_| {});
+        let broken_llm = Arc::new(
+            LlmRuntime::new(
+                DbHandle::Unavailable,
+                Arc::new(Settings::default()),
+                Arc::clone(h.llm.secrets()),
+            )
+            .unwrap(),
+        );
+        let mut writer = super::Writer::new(
+            Arc::downgrade(&broken_llm),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+        );
+        assert!(!writer.captures_over_cap(1024));
+        assert!(
+            writer.capture_bytes_estimate.is_none(),
+            "failed initial total query must not cache Some(0)"
+        );
+
+        writer.capture_bytes_estimate = Some(CAPTURE_MAX_BYTES + 1);
+        assert!(!writer.captures_over_cap(1));
+        assert!(
+            writer.capture_bytes_estimate.is_none(),
+            "failed confirmation query must clear stale estimate"
+        );
     }
 }

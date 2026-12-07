@@ -246,21 +246,22 @@ pub fn capture_stats(connection: &Connection) -> Result<CaptureStats, AppError> 
     })
 }
 
-fn clear_orphaned_flags(connection: &Connection) -> Result<(), AppError> {
-    connection
-        .execute(
-            "UPDATE llm_request_log SET has_capture = 0
-             WHERE has_capture = 1
-               AND id NOT IN (SELECT request_log_id FROM llm_debug_captures)",
-            [],
-        )
+fn clear_capture_flags_for_ids(connection: &Connection, ids: &[i64]) -> Result<(), AppError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = connection
+        .prepare_cached("UPDATE llm_request_log SET has_capture = 0 WHERE id = ?1")
         .map_err(db)?;
+    for &id in ids {
+        stmt.execute(params![id]).map_err(db)?;
+    }
     Ok(())
 }
 
 /// The over-cap window: the captures, newest first, whose running byte total passes `?1`. The
 /// materialized `sizes` makes SQLite read `(bytes_total, rowid)` from the covering index, not the
-/// payload pages of the table.
+/// payload pages of the table. `RETURNING request_log_id` avoids a full `has_capture = 1` scan.
 const OVER_CAP_SQL: &str = "DELETE FROM llm_debug_captures WHERE request_log_id IN (
          WITH sizes AS MATERIALIZED (
              SELECT request_log_id, bytes_total FROM llm_debug_captures
@@ -270,7 +271,7 @@ const OVER_CAP_SQL: &str = "DELETE FROM llm_debug_captures WHERE request_log_id 
                     SUM(bytes_total) OVER (ORDER BY request_log_id DESC) AS running
              FROM sizes
          ) WHERE running > ?1
-     )";
+     ) RETURNING request_log_id";
 
 /// Deletes the oldest captures until at most `max_bytes` remain (the newest are kept; a single
 /// capture bigger than the cap goes too) and clears `has_capture` on their rows. Returns how many
@@ -279,30 +280,43 @@ pub(super) fn prune_capture_bytes(
     connection: &Connection,
     max_bytes: u64,
 ) -> Result<u64, AppError> {
-    let deleted = connection
-        .execute(OVER_CAP_SQL, params![to_i64(max_bytes)])
+    // Covering-index total check skips the window sort whenever total bytes are within cap.
+    let total_bytes: i64 = connection
+        .prepare_cached("SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures")
+        .map_err(db)?
+        .query_row([], |row| row.get(0))
         .map_err(db)?;
-    if deleted > 0 {
-        clear_orphaned_flags(connection)?;
+    if total_bytes <= to_i64(max_bytes) {
+        return Ok(0);
     }
-    Ok(deleted as u64)
+    let deleted_ids: Vec<i64> = {
+        let mut stmt = connection.prepare_cached(OVER_CAP_SQL).map_err(db)?;
+        let rows = stmt
+            .query_map(params![to_i64(max_bytes)], |row| row.get::<_, i64>(0))
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)?
+    };
+    clear_capture_flags_for_ids(connection, &deleted_ids)?;
+    Ok(deleted_ids.len() as u64)
 }
 
 /// Deletes the captures made before `cutoff_ms` and clears `has_capture` on their rows (the rows
 /// stay). Returns how many were deleted. Runs inside the caller's transaction.
 pub(super) fn prune_capture_age(connection: &Connection, cutoff_ms: i64) -> Result<u64, AppError> {
-    let deleted = connection
-        .execute(
-            "DELETE FROM llm_debug_captures WHERE ts_ms < ?1",
-            params![cutoff_ms],
-        )
-        .map_err(db)?;
-    if deleted > 0 {
-        clear_orphaned_flags(connection)?;
-    }
-    Ok(deleted as u64)
+    let deleted_ids: Vec<i64> = {
+        let mut stmt = connection
+            .prepare_cached(
+                "DELETE FROM llm_debug_captures WHERE ts_ms < ?1 RETURNING request_log_id",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map(params![cutoff_ms], |row| row.get::<_, i64>(0))
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)?
+    };
+    clear_capture_flags_for_ids(connection, &deleted_ids)?;
+    Ok(deleted_ids.len() as u64)
 }
-
 /// Captures one "Delete captures only" transaction removes, so the writer's busy timeout is not
 /// held off by one long delete.
 pub(super) const DELETE_BATCH_ROWS: i64 = 500;

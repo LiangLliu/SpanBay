@@ -143,8 +143,19 @@ pub fn agent_run_topology_impl(
     }
 
     let parent_messages = store
-        .list_agent_messages(&parent_summary.session_id)
+        .list_run_messages_with_prompt(
+            &parent_summary.session_id,
+            run_id,
+            parent_summary.started_at_ms,
+        )
         .unwrap_or_default();
+    let mut child_messages_by_run = store.list_runs_messages(&child_order).unwrap_or_default();
+    let chat_file_changes = store
+        .list_chat_file_changes(&parent_summary.session_id)
+        .unwrap_or_default();
+    // Release the global store mutex before narrative extraction and DAG wave assembly.
+    drop(store);
+
     let parent_outputs = collect_tool_outputs(&parent_messages);
     let (user_prompt, mut reasoning_preview, mut full_answer) =
         extract_run_narrative(&parent_messages, run_id, parent_summary.started_at_ms);
@@ -156,9 +167,6 @@ pub fn agent_run_topology_impl(
             full_answer = extract_live_text(snap);
         }
     }
-    let chat_file_changes = store
-        .list_chat_file_changes(&parent_summary.session_id)
-        .unwrap_or_default();
     let changes_by_call: HashMap<String, FileChange> = chat_file_changes
         .into_iter()
         .map(|fc| (fc.call_id.clone(), fc))
@@ -217,8 +225,8 @@ pub fn agent_run_topology_impl(
             }
         }
         let child_records = calls_by_run.remove(&summary.run_id).unwrap_or_default();
-        let child_messages = store
-            .list_agent_messages(&summary.session_id)
+        let child_messages = child_messages_by_run
+            .remove(&summary.run_id)
             .unwrap_or_default();
         let child_outputs = collect_tool_outputs(&child_messages);
         let (_, _, mut child_full_report) =
@@ -247,10 +255,25 @@ pub fn agent_run_topology_impl(
             summary.model_label.clone()
         };
         let child_answer = if !summary.status.is_active() {
-            store
-                .agent_run_last_answer(&summary.run_id, LAST_ANSWER_CHARS)
-                .ok()
-                .flatten()
+            child_messages
+                .iter()
+                .rev()
+                .filter(|m| {
+                    m.run_id.as_deref() == Some(summary.run_id.as_str())
+                        && m.role == AgentRole::Assistant
+                        && !m.partial
+                })
+                .take(5)
+                .find_map(|m| {
+                    m.parts.iter().find_map(|part| match part {
+                        HubPart::Text { text, .. } => text
+                            .lines()
+                            .map(str::trim)
+                            .find(|line| !line.is_empty())
+                            .map(|line| line.chars().take(LAST_ANSWER_CHARS).collect()),
+                        _ => None,
+                    })
+                })
         } else {
             None
         };
@@ -540,12 +563,30 @@ fn build_run_history_items(
         return Ok(Vec::new());
     }
     let snapshot_ms = current_time_ms();
-    let store = state.store();
     let run_ids: Vec<String> = runs.iter().map(|r| r.run_id.clone()).collect();
-    let mut extras = store.agent_run_extras(&run_ids).map_err(command_error)?;
-    let all_calls = store
-        .list_runs_tool_calls(&run_ids)
-        .map_err(command_error)?;
+    let session_ids: Vec<String> = runs
+        .iter()
+        .map(|r| r.session_id.clone())
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .collect();
+    let (mut extras, all_calls, sessions, pending_changes, user_msgs) = {
+        let store = state.store();
+        let extras = store.agent_run_extras(&run_ids).map_err(command_error)?;
+        let all_calls = store
+            .list_runs_tool_calls(&run_ids)
+            .map_err(command_error)?;
+        let sessions = store
+            .agent_session_board_meta(&session_ids)
+            .map_err(command_error)?;
+        let pending_changes = store
+            .agent_pending_changes_batch(&run_ids)
+            .map_err(command_error)?;
+        let user_msgs = store
+            .list_sessions_user_messages(&session_ids)
+            .unwrap_or_default();
+        (extras, all_calls, sessions, pending_changes, user_msgs)
+    };
     let mut calls_by_run: HashMap<String, Vec<AgentToolCallRecord>> = HashMap::new();
     for rec in all_calls {
         calls_by_run
@@ -554,22 +595,14 @@ fn build_run_history_items(
             .push(rec);
     }
 
-    let mut session_meta: HashMap<String, (String, bool, Vec<AgentMessage>)> = HashMap::new();
     let mut out = Vec::with_capacity(runs.len());
     for run in runs {
-        let (title, has_task_graph, msgs) = session_meta
-            .entry(run.session_id.clone())
-            .or_insert_with(|| {
-                let sess = store.get_agent_session(&run.session_id).ok().flatten();
-                let title = sess.as_ref().map_or_else(String::new, |s| s.title.clone());
-                let has_tg = sess
-                    .as_ref()
-                    .is_some_and(|s| s.todos.iter().any(|t| t.has_graph_metadata()));
-                let msgs = store
-                    .list_agent_messages(&run.session_id)
-                    .unwrap_or_default();
-                (title, has_tg, msgs)
-            });
+        let meta = sessions.get(&run.session_id);
+        let title = meta.map_or_else(String::new, |m| m.title.clone());
+        let has_task_graph = meta.is_some_and(|m| m.has_task_graph);
+        let msgs = user_msgs
+            .get(&run.session_id)
+            .map_or(&[][..], Vec::as_slice);
 
         let extra = extras.remove(&run.run_id).unwrap_or_default();
         let live = state.agent.runs.get(&run.run_id);
@@ -591,18 +624,21 @@ fn build_run_history_items(
         let subagent_count =
             u32::try_from(records.iter().filter(|r| r.name == TASK).count()).unwrap_or(u32::MAX);
         let has_parallel = detect_parallel_records(&records);
-        let changes = store.agent_pending_changes(&run.run_id).unwrap_or_default();
+        let changes = pending_changes
+            .get(&run.run_id)
+            .copied()
+            .unwrap_or_default();
         let prompt_preview = extract_user_prompt_first_line(msgs, run.started_at_ms);
         let cost_currency = extra.cost_currency.or_else(|| run.cost_currency.clone());
 
         out.push(SessionRunHistoryItem {
-            title: title.clone(),
+            title,
             prompt_preview,
             awake_ms,
             tool_count,
             subagent_count,
             has_parallel,
-            has_task_graph: *has_task_graph,
+            has_task_graph,
             pending_changes: BoardChanges {
                 files: changes.files,
                 added: changes.added,

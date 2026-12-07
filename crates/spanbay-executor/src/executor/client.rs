@@ -187,9 +187,17 @@ pub(super) async fn build_client_async(
             .check_literal(&host, port)
             .map_err(|refusal| ExecutionError::GuardRefused { host: refusal.host })?;
     }
-    let cache_key = client_cache_key(request, certificates, &host, port, guard, network);
-    if let Some(client) = cached_client(&cache_key) {
-        return Ok(client);
+    let has_cert_files = !network.ca_bundle_path.is_empty()
+        || certificates.iter().any(|c| {
+            c.enabled
+                && (c.kind == TlsCertificateKind::Ca
+                    || certificate_host_score(&c.host_pattern, &host, port).is_some())
+        });
+    if !has_cert_files {
+        let cache_key = client_cache_key(request, certificates, &host, port, guard, network);
+        if let Some(client) = cached_client(&cache_key) {
+            return Ok(client);
+        }
     }
     let (request, certificates, url, guard, network) = (
         request.clone(),
@@ -329,9 +337,15 @@ pub(super) fn client_cache_key(
         .map(disabled_tls_version_key)
         .collect::<Vec<_>>()
         .join(",");
+    let matched_client_id =
+        matching_client_certificate(certificates, host, port).map(|c| c.id.as_str());
     let certificate_key = certificates
         .iter()
-        .filter(|certificate| certificate.enabled)
+        .filter(|certificate| {
+            certificate.enabled
+                && (certificate.kind == TlsCertificateKind::Ca
+                    || Some(certificate.id.as_str()) == matched_client_id)
+        })
         .map(|certificate| {
             // The host pattern decides whether a client certificate is presented at all.
             format!(
@@ -370,12 +384,14 @@ pub(super) fn client_cache_key(
             file_stamp(&network.ca_bundle_path)
         )
     };
+    let guard_key = guard
+        .map(|guard| format!("{}:{port}", guard.cache_key()))
+        .unwrap_or_default();
     format!(
-        "{}|{}|{route}|{}|{tls_key}|{host}|{port}|{certificate_key}|{}|{ca_bundle}",
+        "{}|{}|{route}|{}|{tls_key}|{certificate_key}|{guard_key}|{ca_bundle}",
         options.timeout_ms,
         options.verify_tls,
         http_version_key(options.http_version),
-        guard.map(ResolveGuard::cache_key).unwrap_or_default(),
     )
 }
 

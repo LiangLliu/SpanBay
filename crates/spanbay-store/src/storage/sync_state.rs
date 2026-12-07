@@ -161,18 +161,22 @@ impl WorkspaceStore {
         gone: &[String],
     ) -> Result<(), StorageError> {
         self.atomic(|transaction| {
-            for (path, sha256) in written {
-                transaction.execute(
+            if !written.is_empty() {
+                let mut upsert = transaction.prepare_cached(
                     "INSERT OR REPLACE INTO sync_export_files (directory, path, sha256)
                      VALUES (?1, ?2, ?3)",
-                    params![directory, path, sha256],
                 )?;
+                for (path, sha256) in written {
+                    upsert.execute(params![directory, path, sha256])?;
+                }
             }
-            for path in gone {
-                transaction.execute(
+            if !gone.is_empty() {
+                let mut delete = transaction.prepare_cached(
                     "DELETE FROM sync_export_files WHERE directory = ?1 AND path = ?2",
-                    params![directory, path],
                 )?;
+                for path in gone {
+                    delete.execute(params![directory, path])?;
+                }
             }
             Ok(())
         })

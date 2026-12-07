@@ -86,6 +86,7 @@ impl WorkflowMonitorModal {
             neighbors,
         );
         self.pinned_positions.insert(drag.node_id.clone(), (sx, sy));
+        self.tasks.invalidate_layout();
         self.alignment_guides = guides;
         cx.notify();
     }

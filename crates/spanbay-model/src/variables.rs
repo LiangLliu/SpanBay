@@ -1,7 +1,8 @@
 //! Layered `{{variable}}` scopes and template interpolation for requests.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
@@ -21,7 +22,7 @@ pub enum VariableResolutionError {
 
 /// Variable scopes ordered from broadest to narrowest:
 /// app_globals, global_profile, globals (workspace), collection, environment, data, local.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct VariableScopes {
     app_globals: Vec<EnvironmentVariable>,
     global_profile: Vec<EnvironmentVariable>,
@@ -30,7 +31,45 @@ pub struct VariableScopes {
     environment: Vec<EnvironmentVariable>,
     data: Vec<EnvironmentVariable>,
     local: Vec<EnvironmentVariable>,
+    index: OnceLock<ScopeIndex>,
+    lookup_count: AtomicUsize,
 }
+
+#[derive(Debug, Default)]
+struct ScopeIndex {
+    plain: HashMap<String, (usize, usize)>,
+    global: HashMap<String, (usize, usize)>,
+}
+
+impl Clone for VariableScopes {
+    fn clone(&self) -> Self {
+        Self {
+            app_globals: self.app_globals.clone(),
+            global_profile: self.global_profile.clone(),
+            globals: self.globals.clone(),
+            collection: self.collection.clone(),
+            environment: self.environment.clone(),
+            data: self.data.clone(),
+            local: self.local.clone(),
+            index: OnceLock::new(),
+            lookup_count: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl PartialEq for VariableScopes {
+    fn eq(&self, other: &Self) -> bool {
+        self.app_globals == other.app_globals
+            && self.global_profile == other.global_profile
+            && self.globals == other.globals
+            && self.collection == other.collection
+            && self.environment == other.environment
+            && self.data == other.data
+            && self.local == other.local
+    }
+}
+
+impl Eq for VariableScopes {}
 
 impl VariableScopes {
     /// Creates an empty set of scopes.
@@ -43,6 +82,7 @@ impl VariableScopes {
     #[must_use]
     pub fn with_app_globals(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.app_globals = variables;
+        self.clear_index();
         self
     }
 
@@ -50,6 +90,7 @@ impl VariableScopes {
     #[must_use]
     pub fn with_global_profile_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.global_profile = variables;
+        self.clear_index();
         self
     }
 
@@ -57,6 +98,7 @@ impl VariableScopes {
     #[must_use]
     pub fn with_globals(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.globals = variables;
+        self.clear_index();
         self
     }
 
@@ -64,6 +106,7 @@ impl VariableScopes {
     #[must_use]
     pub fn with_collection_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.collection = variables;
+        self.clear_index();
         self
     }
 
@@ -71,6 +114,7 @@ impl VariableScopes {
     #[must_use]
     pub fn with_environment_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.environment = variables;
+        self.clear_index();
         self
     }
 
@@ -78,6 +122,7 @@ impl VariableScopes {
     #[must_use]
     pub fn with_data_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.data = variables;
+        self.clear_index();
         self
     }
 
@@ -85,6 +130,7 @@ impl VariableScopes {
     #[must_use]
     pub fn with_local_vars(mut self, variables: Vec<EnvironmentVariable>) -> Self {
         self.local = variables;
+        self.clear_index();
         self
     }
 
@@ -125,6 +171,53 @@ impl VariableScopes {
         ]
     }
 
+    fn clear_index(&mut self) {
+        self.index.take();
+        *self.lookup_count.get_mut() = 0;
+    }
+
+    fn lookup_index(&self) -> Option<&ScopeIndex> {
+        if let Some(index) = self.index.get() {
+            return Some(index);
+        }
+        if self
+            .layers()
+            .iter()
+            .map(|(vars, _)| vars.len())
+            .sum::<usize>()
+            < 32
+            || self.lookup_count.fetch_add(1, Ordering::Relaxed) == 0
+        {
+            return None;
+        }
+        Some(self.index.get_or_init(|| {
+            let mut index = ScopeIndex::default();
+            for (layer, (variables, _)) in self.layers().into_iter().enumerate() {
+                for (row, variable) in variables.iter().enumerate().filter(|(_, v)| v.enabled) {
+                    index
+                        .plain
+                        .entry(variable.key.clone())
+                        .or_insert((layer, row));
+                    if layer >= 5 {
+                        index
+                            .global
+                            .entry(variable.key.clone())
+                            .or_insert((layer, row));
+                    }
+                }
+            }
+            index
+        }))
+    }
+
+    fn indexed_binding(
+        &self,
+        position: (usize, usize),
+    ) -> (&EnvironmentVariable, VariableResolutionSource) {
+        let (variables, source) = self.layers()[position.0];
+        (&variables[position.1], source)
+    }
+
     /// The narrowest enabled definition of `key` and its scope. The first enabled row decides,
     /// a secret without a value included ([`EnvironmentVariable::needs_value`]): it shadows the
     /// broader scopes instead of letting a same-named value from another layer through.
@@ -135,15 +228,13 @@ impl VariableScopes {
             if global_key.is_empty() {
                 return None;
             }
-            return self
-                .global_layers()
-                .into_iter()
-                .find_map(|(variables, source)| {
-                    variables
-                        .iter()
-                        .find(|variable| variable.enabled && variable.key == global_key)
-                        .map(|variable| (variable, source))
-                });
+            return self.global_binding(global_key);
+        }
+        if let Some(index) = self.lookup_index() {
+            return index
+                .plain
+                .get(key)
+                .map(|&position| self.indexed_binding(position));
         }
         self.layers().into_iter().find_map(|(variables, source)| {
             variables
@@ -153,13 +244,37 @@ impl VariableScopes {
         })
     }
 
+    fn global_binding(
+        &self,
+        global_key: &str,
+    ) -> Option<(&EnvironmentVariable, VariableResolutionSource)> {
+        if let Some(index) = self.lookup_index() {
+            return index
+                .global
+                .get(global_key)
+                .map(|&position| self.indexed_binding(position));
+        }
+        self.global_layers()
+            .into_iter()
+            .find_map(|(variables, source)| {
+                variables
+                    .iter()
+                    .find(|variable| variable.enabled && variable.key == global_key)
+                    .map(|variable| (variable, source))
+            })
+    }
+
+    fn resolve_plain_str(&self, key: &str) -> Option<&str> {
+        self.binding(key.trim())
+            .filter(|(variable, _)| !variable.needs_value())
+            .and_then(|(variable, _)| variable.effective_value())
+    }
+
     /// Returns the effective value of a variable: the narrowest enabled definition's value, or
     /// none when that definition needs a value (a cleared secret) or no scope defines the key.
     #[must_use]
     pub fn resolve_plain(&self, key: &str) -> Option<String> {
-        self.binding(key.trim())
-            .filter(|(variable, _)| !variable.needs_value())
-            .and_then(|(variable, _)| variable.effective_value().map(str::to_owned))
+        self.resolve_plain_str(key).map(str::to_owned)
     }
 
     /// Resolves `key` the way [`resolve_template`] does, reporting which scope answered and
@@ -209,6 +324,7 @@ impl VariableScopes {
     #[must_use]
     pub fn secret_values(&self) -> Vec<String> {
         let mut values: Vec<String> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         for variable in self
             .app_globals
             .iter()
@@ -222,11 +338,7 @@ impl VariableScopes {
             let Some(value) = variable.effective_value() else {
                 continue;
             };
-            if variable.enabled
-                && variable.is_secret
-                && value.len() >= 4
-                && !values.iter().any(|existing| existing.as_str() == value)
-            {
+            if variable.enabled && variable.is_secret && value.len() >= 4 && seen.insert(value) {
                 values.push(value.to_owned());
             }
         }
@@ -337,16 +449,19 @@ fn resolve_global_template_inner(
         if let Some(key) = token.strip_prefix(GLOBAL_NAMESPACE_PREFIX) {
             let key = key.trim();
             if !key.is_empty() && crate::validation::validate_variable_key(key).is_ok() {
-                let namespaced = format!("{GLOBAL_NAMESPACE_PREFIX}{key}");
-                match scopes.resolve_variable(&namespaced) {
-                    Ok(value) => output.push_str(&value),
-                    Err(_) => {
-                        if strict {
-                            push_unique(&mut unresolved_keys, namespaced);
-                        } else {
-                            output.push_str(&input[start..end + 2]);
-                        }
-                    }
+                if let Some(value) = scopes
+                    .global_binding(key)
+                    .filter(|(variable, _)| !variable.needs_value())
+                    .and_then(|(variable, _)| variable.effective_value())
+                {
+                    output.push_str(value);
+                } else if strict {
+                    push_unique(
+                        &mut unresolved_keys,
+                        format!("{GLOBAL_NAMESPACE_PREFIX}{key}"),
+                    );
+                } else {
+                    output.push_str(&input[start..end + 2]);
                 }
             } else {
                 output.push_str(&input[start..end + 2]);
@@ -388,6 +503,9 @@ fn resolve_template_inner(
     scopes: &VariableScopes,
     strict: bool,
 ) -> Result<String, VariableResolutionError> {
+    if !input.contains("{{") {
+        return Ok(input.to_owned());
+    }
     let mut output = String::with_capacity(input.len());
     let mut cursor = 0;
     let mut unresolved_keys = Vec::new();
@@ -408,21 +526,14 @@ fn resolve_template_inner(
 
         if let Some(value) = dynamic_variable(key) {
             output.push_str(&value);
+        } else if let Some(value) = scopes.resolve_plain_str(key) {
+            output.push_str(value);
+        } else if strict {
+            push_unique(&mut unresolved_keys, key.to_owned());
         } else {
-            match scopes.resolve_variable(key) {
-                Ok(value) => output.push_str(&value),
-                Err(VariableResolutionError::UnresolvedVariables { keys }) => {
-                    if strict {
-                        for key in keys {
-                            push_unique(&mut unresolved_keys, key);
-                        }
-                    } else {
-                        output.push_str("{{");
-                        output.push_str(key);
-                        output.push_str("}}");
-                    }
-                }
-            }
+            output.push_str("{{");
+            output.push_str(key);
+            output.push_str("}}");
         }
 
         cursor = end + 2;
@@ -733,6 +844,33 @@ mod tests {
             scopes.resolve_variable("baseUrl").unwrap(),
             "https://local".to_owned()
         );
+    }
+
+    #[test]
+    fn indexed_scopes_preserve_shadowing_and_invalidate_after_changes() {
+        let globals = (0..40)
+            .map(|i| EnvironmentVariable::plain(format!("key{i}"), format!("v{i}")).unwrap())
+            .chain([EnvironmentVariable::plain("token", "global").unwrap()])
+            .collect();
+        let cleared = EnvironmentVariable::masked("token", "").unwrap();
+        let mut disabled = EnvironmentVariable::plain("key1", "disabled").unwrap();
+        disabled.enabled = false;
+        let scopes = VariableScopes::new()
+            .with_globals(globals)
+            .with_environment_vars(vec![cleared, disabled])
+            .with_app_globals(vec![EnvironmentVariable::plain("key1", "app").unwrap()]);
+
+        assert_eq!(scopes.resolve_plain("key1").as_deref(), Some("v1"));
+        assert_eq!(scopes.resolve_plain("key2").as_deref(), Some("v2"));
+        assert_eq!(scopes.resolve_plain("global.key1").as_deref(), Some("app"));
+        assert_eq!(scopes.resolve_plain("token"), None);
+        assert_eq!(scopes, scopes.clone());
+
+        let scopes =
+            scopes.with_environment_vars(vec![EnvironmentVariable::plain("key1", "new").unwrap()]);
+        assert_eq!(scopes.resolve_plain("key1").as_deref(), Some("new"));
+        assert_eq!(scopes.resolve_plain("token").as_deref(), Some("global"));
+        assert_eq!(scopes.resolve_plain("global.key1").as_deref(), Some("app"));
     }
 
     #[test]

@@ -25,14 +25,15 @@ pub fn render_cookies_tab(
         .value()
         .trim()
         .to_lowercase();
+    use spanbay_desktop::state::palette::contains_case_insensitive;
     let filtered: Vec<_> = view
         .cookies
         .iter()
         .filter(|c| {
             q.is_empty()
-                || c.domain.to_lowercase().contains(&q)
-                || c.name.to_lowercase().contains(&q)
-                || c.path.to_lowercase().contains(&q)
+                || contains_case_insensitive(&c.domain, &q)
+                || contains_case_insensitive(&c.name, &q)
+                || contains_case_insensitive(&c.path, &q)
         })
         .collect();
     let expired_count = view.cookies.iter().filter(|c| c.expired).count();

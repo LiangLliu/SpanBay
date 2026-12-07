@@ -455,24 +455,41 @@ impl Doc {
     /// A document built from local data.
     fn local<T: Serialize>(
         kind: SyncKind,
+        key: &str,
+        name: &str,
+        workspace: Option<&str>,
         body: &T,
         updated_at_ms: Option<i64>,
     ) -> Result<Self, AppError> {
-        let raw =
+        let mut body =
             serde_json::to_value(body).map_err(|error| AppError::internal(error.to_string()))?;
-        let mut doc = Self::from_value(kind, raw).map_err(AppError::internal)?;
-        doc.updated_at_ms = updated_at_ms;
-        Ok(doc)
+        if let Value::Object(fields) = &mut body {
+            fields.remove("updated_at_ms");
+        }
+        Ok(Self {
+            kind,
+            key: key.to_owned(),
+            name: name.to_owned(),
+            workspace: workspace.map(str::to_owned),
+            updated_at_ms,
+            row_ms: None,
+            file: None,
+            fingerprint: None,
+            body,
+        })
     }
 
     /// [`Doc::local`] for an entity whose file records no timestamp: `row_ms` is the store's row
     /// time, used only when comparing with an incoming copy.
     fn local_with_row_time<T: Serialize>(
         kind: SyncKind,
+        key: &str,
+        name: &str,
+        workspace: Option<&str>,
         body: &T,
         row_ms: Option<i64>,
     ) -> Result<Self, AppError> {
-        let mut doc = Self::local(kind, body, None)?;
+        let mut doc = Self::local(kind, key, name, workspace, body, None)?;
         doc.row_ms = row_ms;
         Ok(doc)
     }
@@ -522,6 +539,9 @@ pub(crate) fn collect_local(
     if !app_globals.is_empty() {
         docs.push(Doc::local(
             SyncKind::AppGlobals,
+            "app_globals",
+            "global variables",
+            None,
             &AppGlobalsBody {
                 variables: app_globals,
             },
@@ -532,13 +552,21 @@ pub(crate) fn collect_local(
     for mut profile in store.list_global_profiles().map_err(storage)? {
         let updated = profile_stamps.get(profile.id.as_str()).copied();
         let proxy_url = profile.proxy_url.clone();
+        let id = profile.id.as_str().to_owned();
+        let name = profile.name.clone();
         profile = profile.without_local_overrides();
         profile.is_active = false;
         let mut doc = Doc::local(
             SyncKind::GlobalProfile,
+            &id,
+            &name,
+            None,
             &GlobalProfileBody { profile },
             updated,
         )?;
+        if let Some(Value::Object(profile_obj)) = doc.body.get_mut("profile") {
+            profile_obj.remove("is_active");
+        }
         if !proxy_url.is_empty() {
             set_profile_proxy_url(&mut doc.body, proxy_url);
         }
@@ -550,16 +578,24 @@ pub(crate) fn collect_local(
         let stamps = store.sync_workspace_stamps(wid).map_err(storage)?;
         docs.push(Doc::local_with_row_time(
             SyncKind::Workspace,
+            wid,
+            &workspace.name,
+            None,
             &WorkspaceBody {
                 workspace: workspace.clone(),
             },
             stamps.workspaces.get(wid).copied(),
         )?);
 
-        let mut requests = store.list_requests(wid).map_err(storage)?;
-        // The agent-touched marker is this machine's trust decision: never exported.
-        for request in &mut requests {
+        let mut requests_by_collection: BTreeMap<Option<String>, Vec<Request>> = BTreeMap::new();
+        for mut request in store.list_requests(wid).map_err(storage)? {
+            // The agent-touched marker is this machine's trust decision: never exported.
             request.agent_touched_ms = None;
+            let key = request
+                .collection_id
+                .as_ref()
+                .map(|id| id.as_str().to_owned());
+            requests_by_collection.entry(key).or_default().push(request);
         }
         for collection in store.list_collections(wid).map_err(storage)? {
             let mut folders = store
@@ -568,25 +604,27 @@ pub(crate) fn collect_local(
             by_position(&mut folders, |folder| {
                 (folder.position, folder.id.as_str().to_owned())
             });
-            let mut members: Vec<Request> = requests
-                .iter()
-                .filter(|request| request.collection_id.as_ref() == Some(&collection.id))
-                .cloned()
-                .collect();
+            let mut members = requests_by_collection
+                .remove(&Some(collection.id.as_str().to_owned()))
+                .unwrap_or_default();
             by_position(&mut members, |request| {
                 (request.position, request.id.as_str().to_owned())
             });
-            let id = collection.id.as_str();
+            let id = collection.id.as_str().to_owned();
+            let name = collection.name.clone();
             let updated = [
                 &stamps.collections,
                 &stamps.folders,
                 &stamps.collection_requests,
             ]
             .into_iter()
-            .filter_map(|map| map.get(id).copied())
+            .filter_map(|map| map.get(id.as_str()).copied())
             .max();
             docs.push(Doc::local(
                 SyncKind::Collection,
+                &id,
+                &name,
+                Some(wid),
                 &CollectionBody {
                     collection,
                     folders,
@@ -596,16 +634,16 @@ pub(crate) fn collect_local(
             )?);
         }
 
-        let mut loose: Vec<Request> = requests
-            .into_iter()
-            .filter(|request| request.collection_id.is_none())
-            .collect();
+        let mut loose = requests_by_collection.remove(&None).unwrap_or_default();
         if !loose.is_empty() {
             by_position(&mut loose, |request| {
                 (request.position, request.id.as_str().to_owned())
             });
             docs.push(Doc::local_with_row_time(
                 SyncKind::LooseRequests,
+                wid,
+                "requests without a collection",
+                Some(wid),
                 &LooseBody {
                     workspace_id: wid.to_owned(),
                     requests: loose,
@@ -617,9 +655,14 @@ pub(crate) fn collect_local(
         for environment in store.list_environments(wid).map_err(storage)? {
             let updated = stamps.environments.get(environment.id.as_str()).copied();
             let proxy_url = environment.proxy_url.clone();
+            let id = environment.id.as_str().to_owned();
+            let name = environment.name.clone();
             let environment = environment.without_local_overrides();
             let mut doc = Doc::local(
                 SyncKind::Environment,
+                &id,
+                &name,
+                Some(wid),
                 &EnvironmentBody { environment },
                 updated,
             )?;
@@ -637,6 +680,9 @@ pub(crate) fn collect_local(
         if !variables.is_empty() {
             docs.push(Doc::local(
                 SyncKind::Globals,
+                wid,
+                "globals",
+                Some(wid),
                 &GlobalsBody {
                     workspace_id: wid.to_owned(),
                     variables,
@@ -646,8 +692,13 @@ pub(crate) fn collect_local(
         }
         for server in store.list_mock_servers(wid).map_err(storage)? {
             let updated = Some(server.updated_at_ms);
+            let id = server.id.clone();
+            let name = server.name.clone();
             docs.push(Doc::local(
                 SyncKind::Mock,
+                &id,
+                &name,
+                Some(wid),
                 &MockBody {
                     mock_server: server,
                 },
@@ -656,11 +707,20 @@ pub(crate) fn collect_local(
         }
         for flow in store.list_flows(wid).map_err(storage)? {
             let updated = Some(flow.updated_at_ms);
-            docs.push(Doc::local(SyncKind::Flow, &FlowBody { flow }, updated)?);
+            let id = flow.id.clone();
+            let name = flow.name.clone();
+            docs.push(Doc::local(
+                SyncKind::Flow,
+                &id,
+                &name,
+                Some(wid),
+                &FlowBody { flow },
+                updated,
+            )?);
         }
     }
 
-    let mut keys: Vec<SyncKey> = store::list_resolved_keys(connection)?
+    let mut keys = store::list_resolved_keys(connection)?
         .into_iter()
         .map(|resolved| {
             let secret = match resolved.key.global_secret_ref.as_deref() {
@@ -681,8 +741,26 @@ pub(crate) fn collect_local(
                 protocols: resolved.key.protocols.filter(|list| !list.is_empty()),
             }
         })
-        .collect();
-    let mut models = store::list_models(connection, None)?;
+        .fold(
+            BTreeMap::<String, Vec<SyncKey>>::new(),
+            |mut grouped, key| {
+                grouped
+                    .entry(key.provider_id.clone())
+                    .or_default()
+                    .push(key);
+                grouped
+            },
+        );
+    let mut models = store::list_models(connection, None)?.into_iter().fold(
+        BTreeMap::<String, Vec<ProviderModel>>::new(),
+        |mut grouped, model| {
+            grouped
+                .entry(model.provider_id.clone())
+                .or_default()
+                .push(model);
+            grouped
+        },
+    );
     for mut provider in store::list_providers(connection)? {
         // Rotation settings at their defaults are left out (an absent field means the default on
         // import), so files written before they existed compare unchanged.
@@ -690,14 +768,8 @@ pub(crate) fn collect_local(
         provider.key_cooldown = provider.key_cooldown.filter(|on| !on);
         // The review mark is this machine's: the importing side sets its own (C-S1).
         provider.review_pending_since_ms = None;
-        let (own_keys, rest): (Vec<_>, Vec<_>) = keys
-            .into_iter()
-            .partition(|key| key.provider_id == provider.id);
-        keys = rest;
-        let (own_models, rest): (Vec<_>, Vec<_>) = models
-            .into_iter()
-            .partition(|model| model.provider_id == provider.id);
-        models = rest;
+        let own_keys = keys.remove(&provider.id).unwrap_or_default();
+        let own_models = models.remove(&provider.id).unwrap_or_default();
         let updated = own_keys
             .iter()
             .map(|key| key.updated_at_ms)
@@ -706,8 +778,13 @@ pub(crate) fn collect_local(
         // `Provider` serializes its proxy URL masked; the document carries the real one so the
         // slot table can mask it on export (and Include secrets can carry the password).
         let proxy_url = provider.proxy_url.clone();
+        let id = provider.id.clone();
+        let name = provider.name.clone();
         let mut doc = Doc::local(
             SyncKind::LlmProvider,
+            &id,
+            &name,
+            None,
             &ProviderBody {
                 provider,
                 keys: own_keys,
@@ -728,6 +805,9 @@ pub(crate) fn collect_local(
         let models: Vec<UserModelInput> = user_models.into_iter().map(|(m, _)| m).collect();
         docs.push(Doc::local(
             SyncKind::LlmCustomModels,
+            "custom_models",
+            "custom models",
+            None,
             &CustomModelsBody { models },
             updated,
         )?);
@@ -745,6 +825,9 @@ pub(crate) fn collect_local(
             .max();
         docs.push(Doc::local(
             SyncKind::LlmPricing,
+            "pricing",
+            "model pricing",
+            None,
             &PricingBody {
                 model_pricing,
                 provider_pricing,
@@ -756,11 +839,19 @@ pub(crate) fn collect_local(
     for mut server in store.list_agent_mcp_servers().map_err(storage)? {
         unmask_mcp_transport(store, &server.id, &mut server.transport);
         let updated = Some(server.updated_at_ms);
-        docs.push(Doc::local(
+        let name = server.name.clone();
+        let mut doc = Doc::local(
             SyncKind::McpServer,
+            &name,
+            &name,
+            None,
             &McpBody { server },
             updated,
-        )?);
+        )?;
+        if let Some(Value::Object(server_obj)) = doc.body.get_mut("server") {
+            server_obj.remove("trusted");
+        }
+        docs.push(doc);
     }
 
     let flags = store.list_agent_skill_flags().map_err(storage)?;
@@ -775,6 +866,9 @@ pub(crate) fn collect_local(
     refs.sort_by(|a, b| a.name.cmp(&b.name));
     docs.push(Doc::local(
         SyncKind::Skills,
+        "skills",
+        "skills",
+        None,
         &SkillsBody { skills: refs },
         None,
     )?);

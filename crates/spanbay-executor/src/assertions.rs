@@ -1,11 +1,42 @@
 //! Structured response assertions.
 
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::collections::VecDeque;
+use std::sync::{Mutex, PoisonError};
+
+use serde_json::Value;
 use spanbay_model::assertion::{AiResultView, AssertionResult};
+use spanbay_model::models::{Assertion, AssertionOp, AssertionTarget, json_number};
 
 use crate::executor::{ExecutionHeader, ExecutionResult};
 use crate::json_schema;
-use serde_json::Value;
-use spanbay_model::models::{Assertion, AssertionOp, AssertionTarget, json_number};
+
+static REGEX_CHECK_CACHE: Mutex<VecDeque<(String, Option<String>)>> = Mutex::new(VecDeque::new());
+
+fn cached_regex_check(pattern: &str) -> Option<String> {
+    {
+        let mut cache = REGEX_CHECK_CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(idx) = cache.iter().position(|(p, _)| p == pattern)
+            && let Some(entry) = cache.remove(idx)
+        {
+            let res = entry.1.clone();
+            cache.push_back(entry);
+            return res;
+        }
+    }
+    let res = spanbay_base::regex::regex_check(pattern);
+    let mut cache = REGEX_CHECK_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= 64 {
+        cache.pop_front();
+    }
+    cache.push_back((pattern.to_owned(), res.clone()));
+    res
+}
 
 /// Evaluates each assertion against an HTTP execution result, in order. AI kinds fail: they
 /// need [`evaluate_assertions_with_ai`].
@@ -25,12 +56,12 @@ pub fn evaluate_assertions_with_ai(
     result: &ExecutionResult,
     ai: Option<&AiResultView<'_>>,
 ) -> Vec<AssertionResult> {
+    let parsed_body: OnceCell<Result<Value, String>> = OnceCell::new();
     assertions
         .iter()
         .enumerate()
         .map(|(index, assertion)| {
-            let checked = check_assertion(assertion, result, ai);
-
+            let checked = check_assertion(assertion, result, ai, &parsed_body);
             AssertionResult {
                 index,
                 label: assertion_label(assertion),
@@ -83,6 +114,7 @@ fn check_assertion(
     assertion: &Assertion,
     result: &ExecutionResult,
     ai: Option<&AiResultView<'_>>,
+    parsed_body: &OnceCell<Result<Value, String>>,
 ) -> Checked {
     match assertion {
         Assertion::StatusEquals { value } => {
@@ -138,31 +170,33 @@ fn check_assertion(
             ),
             None => Checked::of(false, format!("Header {key} is missing")),
         },
-        Assertion::JsonPathExists { path } => match lookup_body_json(result, path) {
+        Assertion::JsonPathExists { path } => match lookup_body_json(result, parsed_body, path) {
             Ok(Some(_)) => Checked::of(true, format!("Found JSON path {path}")),
             Ok(None) => Checked::of(false, format!("JSON path {path} was not found")),
             Err(message) => Checked::of(false, message),
         },
-        Assertion::JsonPathEquals { path, value } => match lookup_body_json(result, path) {
-            Ok(Some(actual)) if &actual == value => Checked::compared(
-                true,
-                format!("{path} is {}", display_json(&actual)),
-                display_json(value),
-                display_json(&actual),
-            ),
-            Ok(Some(actual)) => Checked::compared(
-                false,
-                format!(
-                    "Expected {path} to be {}, got {}",
+        Assertion::JsonPathEquals { path, value } => {
+            match lookup_body_json(result, parsed_body, path) {
+                Ok(Some(actual)) if actual.as_ref() == value => Checked::compared(
+                    true,
+                    format!("{path} is {}", display_json(&actual)),
                     display_json(value),
-                    display_json(&actual)
+                    display_json(&actual),
                 ),
-                display_json(value),
-                display_json(&actual),
-            ),
-            Ok(None) => Checked::of(false, format!("JSON path {path} was not found")),
-            Err(message) => Checked::of(false, message),
-        },
+                Ok(Some(actual)) => Checked::compared(
+                    false,
+                    format!(
+                        "Expected {path} to be {}, got {}",
+                        display_json(value),
+                        display_json(&actual)
+                    ),
+                    display_json(value),
+                    display_json(&actual),
+                ),
+                Ok(None) => Checked::of(false, format!("JSON path {path} was not found")),
+                Err(message) => Checked::of(false, message),
+            }
+        }
         Assertion::BodyContains { value } => {
             let passed = result.body_text.contains(value.as_str());
             let message = if passed {
@@ -204,24 +238,21 @@ fn check_assertion(
                 format!("{size} bytes"),
             )
         }
-        Assertion::Check { target, op, value } => check_target(target, *op, value, result),
+        Assertion::Check { target, op, value } => {
+            check_target(target, *op, value, result, parsed_body)
+        }
         Assertion::JsonSchemaValid { schema, path } => {
-            let instance = match path {
-                Some(path) => match lookup_body_json(result, path) {
+            let instance: Cow<'_, Value> = match path {
+                Some(path) => match lookup_body_json(result, parsed_body, path) {
                     Ok(Some(found)) => found,
                     Ok(None) => {
                         return Checked::of(false, format!("JSON path {path} was not found"));
                     }
                     Err(message) => return Checked::of(false, message),
                 },
-                None => match serde_json::from_str::<Value>(&result.body_text) {
-                    Ok(body) => body,
-                    Err(error) => {
-                        return Checked::of(
-                            false,
-                            format!("Response body is not valid JSON: {error}"),
-                        );
-                    }
+                None => match parse_body_json(result, parsed_body) {
+                    Ok(body) => Cow::Borrowed(body),
+                    Err(message) => return Checked::of(false, message.clone()),
                 },
             };
             match json_schema::validate_document(schema, &instance) {
@@ -243,7 +274,7 @@ fn check_assertion(
             }
         }),
         Assertion::AiReplyMatches { pattern } => with_view(ai, |view| {
-            if let Some(problem) = spanbay_base::regex::regex_check(pattern) {
+            if let Some(problem) = cached_regex_check(pattern) {
                 Checked::of(
                     false,
                     format!("Pattern {pattern:?} cannot be used: {problem}"),
@@ -436,21 +467,53 @@ const fn op_phrase(op: AssertionOp) -> &'static str {
     }
 }
 
+enum TargetValue<'a> {
+    Body(&'a str),
+    Json(Cow<'a, Value>),
+}
+
+impl TargetValue<'_> {
+    fn display(&self) -> Cow<'_, str> {
+        match self {
+            Self::Body(text) => Cow::Borrowed(text),
+            Self::Json(value) => match value.as_ref() {
+                Value::String(text) => Cow::Borrowed(text),
+                other => Cow::Owned(other.to_string()),
+            },
+        }
+    }
+
+    fn compare(&self, op: AssertionOp, expected: &Value) -> Result<bool, String> {
+        match self {
+            Self::Body(text) => compare_body(op, text, expected),
+            Self::Json(value) => compare(op, value, expected),
+        }
+    }
+}
+
 /// The value `target` reads from `result`: `None` when it is absent (a missing header or JSON
 /// path), `Err` when it cannot be read (the body is not JSON, the path is malformed).
-fn target_value(
+fn target_value<'a>(
     target: &AssertionTarget,
-    result: &ExecutionResult,
-) -> Result<Option<Value>, String> {
+    result: &'a ExecutionResult,
+    parsed_body: &'a OnceCell<Result<Value, String>>,
+) -> Result<Option<TargetValue<'a>>, String> {
     Ok(match target {
-        AssertionTarget::Status => Some(Value::from(result.status_code)),
-        AssertionTarget::Header { name } => header_value(&result.headers, name).map(Value::String),
-        AssertionTarget::JsonPath { path } => lookup_body_json(result, path)?,
-        AssertionTarget::Body => Some(Value::String(result.body_text.clone())),
-        AssertionTarget::ResponseTimeMs => Some(Value::from(
+        AssertionTarget::Status => Some(TargetValue::Json(Cow::Owned(Value::from(
+            result.status_code,
+        )))),
+        AssertionTarget::Header { name } => header_value(&result.headers, name)
+            .map(|v| TargetValue::Json(Cow::Owned(Value::String(v)))),
+        AssertionTarget::JsonPath { path } => {
+            lookup_body_json(result, parsed_body, path)?.map(TargetValue::Json)
+        }
+        AssertionTarget::Body => Some(TargetValue::Body(&result.body_text)),
+        AssertionTarget::ResponseTimeMs => Some(TargetValue::Json(Cow::Owned(Value::from(
             u64::try_from(result.elapsed_ms).unwrap_or(u64::MAX),
-        )),
-        AssertionTarget::BodySizeBytes => Some(Value::from(body_size(result))),
+        )))),
+        AssertionTarget::BodySizeBytes => Some(TargetValue::Json(Cow::Owned(Value::from(
+            body_size(result),
+        )))),
     })
 }
 
@@ -460,29 +523,27 @@ fn check_target(
     op: AssertionOp,
     expected: &Value,
     result: &ExecutionResult,
+    parsed_body: &OnceCell<Result<Value, String>>,
 ) -> Checked {
     let label = target_label(target);
-    let actual = match target_value(target, result) {
+    let actual = match target_value(target, result, parsed_body) {
         Ok(actual) => actual,
         Err(message) => return Checked::of(false, message),
     };
     match (op, actual) {
         (AssertionOp::Exists, Some(actual)) => {
-            Checked::of(true, format!("{label} is {}", display_json(&actual)))
+            Checked::of(true, format!("{label} is {}", actual.display()))
         }
         (AssertionOp::Exists, None) => Checked::of(false, format!("{label} is missing")),
         (AssertionOp::NotExists, None) => Checked::of(true, format!("{label} is absent")),
         (AssertionOp::NotExists, Some(actual)) => Checked::of(
             false,
-            format!(
-                "Expected {label} to be absent, got {}",
-                display_json(&actual)
-            ),
+            format!("Expected {label} to be absent, got {}", actual.display()),
         ),
         (_, None) => Checked::of(false, format!("{label} is missing")),
-        (op, Some(actual)) => match compare(op, &actual, expected) {
+        (op, Some(actual)) => match actual.compare(op, expected) {
             Ok(passed) => {
-                let (expected, actual) = (display_json(expected), display_json(&actual));
+                let (expected, actual) = (display_json(expected), actual.display().into_owned());
                 let phrase = op_phrase(op);
                 let message = if passed {
                     format!("{label} {phrase} {expected}")
@@ -494,6 +555,60 @@ fn check_target(
             Err(message) => Checked::of(false, message),
         },
     }
+}
+
+fn compare_body(op: AssertionOp, actual: &str, expected: &Value) -> Result<bool, String> {
+    let numeric = || actual.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    Ok(match op {
+        AssertionOp::Equals | AssertionOp::NotEquals => {
+            let equal = match expected {
+                Value::String(text) => actual == text,
+                Value::Number(_) => {
+                    matches!((numeric(), json_number(expected)), (Some(a), Some(b)) if a == b)
+                }
+                Value::Bool(flag) => actual.trim() == if *flag { "true" } else { "false" },
+                _ => false,
+            };
+            equal == (op == AssertionOp::Equals)
+        }
+        AssertionOp::Contains | AssertionOp::NotContains => {
+            let found = actual.contains(&display_json(expected));
+            found == (op == AssertionOp::Contains)
+        }
+        AssertionOp::GreaterThan
+        | AssertionOp::GreaterOrEqual
+        | AssertionOp::LessThan
+        | AssertionOp::LessOrEqual => {
+            let left = numeric().ok_or_else(|| format!("{actual} is not a number"))?;
+            let right = json_number(expected).ok_or_else(|| {
+                format!(
+                    "The expected value {} is not a number",
+                    display_json(expected)
+                )
+            })?;
+            match op {
+                AssertionOp::GreaterThan => left > right,
+                AssertionOp::GreaterOrEqual => left >= right,
+                AssertionOp::LessThan => left < right,
+                _ => left <= right,
+            }
+        }
+        AssertionOp::Matches | AssertionOp::NotMatches => {
+            let pattern = expected
+                .as_str()
+                .ok_or_else(|| "The pattern must be text".to_owned())?;
+            if let Some(problem) = cached_regex_check(pattern) {
+                return Err(format!("Pattern {pattern:?} cannot be used: {problem}"));
+            }
+            spanbay_base::regex::is_match(pattern, actual, false) == (op == AssertionOp::Matches)
+        }
+        AssertionOp::IsType => expected
+            .as_str()
+            .map(|name| name == "string")
+            .ok_or_else(|| "The type name must be text".to_owned())?,
+        AssertionOp::Exists => true,
+        AssertionOp::NotExists => false,
+    })
 }
 
 /// Whether `actual` satisfies `op` against `expected`; `Err` when the two cannot be compared
@@ -528,10 +643,13 @@ fn compare(op: AssertionOp, actual: &Value, expected: &Value) -> Result<bool, St
             let Some(pattern) = expected.as_str() else {
                 return Err("The pattern must be text".to_owned());
             };
-            if let Some(problem) = spanbay_base::regex::regex_check(pattern) {
+            if let Some(problem) = cached_regex_check(pattern) {
                 return Err(format!("Pattern {pattern:?} cannot be used: {problem}"));
             }
-            let found = spanbay_base::regex::is_match(pattern, &display_json(actual), false);
+            let found = match actual {
+                Value::String(text) => spanbay_base::regex::is_match(pattern, text, false),
+                other => spanbay_base::regex::is_match(pattern, &other.to_string(), false),
+            };
             found == (op == AssertionOp::Matches)
         }
         AssertionOp::IsType => match expected.as_str() {
@@ -617,15 +735,27 @@ fn header_value(headers: &[ExecutionHeader], key: &str) -> Option<String> {
     }
 }
 
-fn lookup_body_json(
+fn parse_body_json<'a>(
     result: &ExecutionResult,
-    path: &str,
-) -> Result<Option<serde_json::Value>, String> {
-    let body = serde_json::from_str::<serde_json::Value>(&result.body_text)
-        .map_err(|error| format!("Response body is not valid JSON: {error}"))?;
+    parsed_body: &'a OnceCell<Result<Value, String>>,
+) -> &'a Result<Value, String> {
+    parsed_body.get_or_init(|| {
+        serde_json::from_str::<serde_json::Value>(&result.body_text)
+            .map_err(|error| format!("Response body is not valid JSON: {error}"))
+    })
+}
 
-    spanbay_response::response_viewer::json_path_value(&body, path)
-        .map(|found| found.map(std::borrow::Cow::into_owned))
+fn lookup_body_json<'a>(
+    result: &ExecutionResult,
+    parsed_body: &'a OnceCell<Result<Value, String>>,
+    path: &str,
+) -> Result<Option<Cow<'a, serde_json::Value>>, String> {
+    let body = match parse_body_json(result, parsed_body) {
+        Ok(body) => body,
+        Err(message) => return Err(message.clone()),
+    };
+
+    spanbay_response::response_viewer::json_path_value(body, path)
         .map_err(|message| format!("JSON path {path} is not valid: {message}"))
 }
 
@@ -1225,8 +1355,9 @@ mod tests {
                 Ok(found) => shown(found.as_deref()),
                 Err(_) => "!".to_owned(),
             };
-            let assertion = match lookup_body_json(&result, path) {
-                Ok(found) => shown(found.as_ref()),
+            let parsed = OnceCell::new();
+            let assertion = match lookup_body_json(&result, &parsed, path) {
+                Ok(found) => shown(found.as_deref()),
                 Err(_) => "!".to_owned(),
             };
             let trimmed = path.trim();
@@ -1254,5 +1385,103 @@ mod tests {
             }
         }
         assert!(mismatches.is_empty(), "{mismatches:#?}");
+    }
+
+    #[test]
+    fn single_parse_assertions_match_individual_evaluation_on_valid_and_invalid_json() {
+        let assertions = vec![
+            Assertion::JsonPathExists {
+                path: "$.data.items[0].id".into(),
+            },
+            Assertion::JsonPathEquals {
+                path: "$.data.items[0].amount".into(),
+                value: json!(42),
+            },
+            Assertion::JsonPathEquals {
+                path: "$.data.total".into(),
+                value: json!(99),
+            },
+            Assertion::Check {
+                target: AssertionTarget::JsonPath {
+                    path: "$.ok".into(),
+                },
+                op: AssertionOp::Equals,
+                value: json!(true),
+            },
+            Assertion::Check {
+                target: AssertionTarget::Body,
+                op: AssertionOp::Matches,
+                value: json!(r#""inv_\d+""#),
+            },
+            Assertion::JsonSchemaValid {
+                path: Some("$.data".into()),
+                schema: json!({
+                    "type": "object",
+                    "required": ["items", "total"]
+                }),
+            },
+            Assertion::JsonSchemaValid {
+                path: None,
+                schema: json!({
+                    "type": "object",
+                    "required": ["missing_key"]
+                }),
+            },
+        ];
+
+        for res in [response(), {
+            let mut bad = response();
+            bad.body_text = "{not-valid-json".into();
+            bad
+        }] {
+            let batch = evaluate_assertions(&assertions, &res);
+            assert_eq!(batch.len(), assertions.len());
+            for (idx, assertion) in assertions.iter().enumerate() {
+                let single = evaluate_assertions(std::slice::from_ref(assertion), &res);
+                assert_eq!(
+                    (batch[idx].passed, &batch[idx].label, &batch[idx].message),
+                    (single[0].passed, &single[0].label, &single[0].message),
+                    "mismatch at assertion {idx}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn borrowed_body_comparison_matches_json_string_semantics() {
+        let operators = [
+            AssertionOp::Equals,
+            AssertionOp::NotEquals,
+            AssertionOp::Contains,
+            AssertionOp::NotContains,
+            AssertionOp::GreaterThan,
+            AssertionOp::GreaterOrEqual,
+            AssertionOp::LessThan,
+            AssertionOp::LessOrEqual,
+            AssertionOp::Matches,
+            AssertionOp::NotMatches,
+            AssertionOp::IsType,
+            AssertionOp::Exists,
+            AssertionOp::NotExists,
+        ];
+        let expected = [
+            json!("2"),
+            json!(2),
+            json!(true),
+            json!(null),
+            json!("string"),
+            json!("(?=x)"),
+        ];
+        for body in ["2", "  true  ", "abc", "NaN", ""] {
+            for op in operators {
+                for value in &expected {
+                    assert_eq!(
+                        compare_body(op, body, value),
+                        compare(op, &Value::String(body.into()), value),
+                        "body={body:?} op={op:?} expected={value}"
+                    );
+                }
+            }
+        }
     }
 }

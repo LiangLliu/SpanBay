@@ -170,7 +170,7 @@ pub fn postman_import_text_impl(
 }
 
 /// Largest import file (Postman collection, cookie jar) read into memory, in bytes.
-pub(crate) const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Reads a UTF-8 text file of at most `max_bytes` that the user picked; a bigger file is refused
 /// before it is loaded. `what` names the file in the error, for example
@@ -179,7 +179,7 @@ pub(crate) const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// # Errors
 /// [`AppError::Validation`] for a file over the cap or not UTF-8 text, [`AppError::Io`] when it
 /// cannot be read.
-pub(crate) fn read_capped(path: &Path, max_bytes: u64, what: &str) -> Result<String, AppError> {
+pub fn read_capped(path: &Path, max_bytes: u64, what: &str) -> Result<String, AppError> {
     let too_large = || {
         AppError::validation(format!(
             "the {what} is larger than {} MiB",
@@ -335,21 +335,6 @@ pub fn environment_export_impl(
     .map_err(command_error)
 }
 
-/// Whether `request` belongs to `collection`, directly or through one of its folders.
-#[must_use]
-pub(crate) fn request_belongs_to_collection(
-    request: &Request,
-    collection: &Collection,
-    folders: &[Folder],
-) -> bool {
-    request.collection_id.as_ref() == Some(&collection.id)
-        || (request.collection_id.is_none()
-            && request
-                .folder_id
-                .as_ref()
-                .is_some_and(|id| folders.iter().any(|folder| &folder.id == id)))
-}
-
 /// Builds the Postman v2.1 JSON of a collection, with the chosen environment's variables laid
 /// over the collection's (the environment wins for a shared key, as at send time), and
 /// the warnings of what the export could not carry. Literal credentials are left empty unless
@@ -380,11 +365,8 @@ pub fn postman_export_impl(
         .list_folders(&workspace_id, &collection.id)
         .map_err(command_error)?;
     let requests = store
-        .list_requests(workspace_id.as_str())
-        .map_err(command_error)?
-        .into_iter()
-        .filter(|request| request_belongs_to_collection(request, &collection, &folders))
-        .collect::<Vec<_>>();
+        .list_requests_by_collection(workspace_id.as_str(), &collection.id)
+        .map_err(command_error)?;
     let variables = match environment_id.as_ref() {
         Some(environment_id) => {
             store
@@ -597,7 +579,7 @@ pub fn response_save_bytes_to_path_impl(
 
 /// Slugged `*.postman_collection.json` file name for a collection name.
 #[must_use]
-fn postman_export_filename(collection_name: &str) -> String {
+pub fn postman_export_filename(collection_name: &str) -> String {
     let mut slug = String::new();
     for character in collection_name.chars() {
         if character.is_ascii_alphanumeric() {

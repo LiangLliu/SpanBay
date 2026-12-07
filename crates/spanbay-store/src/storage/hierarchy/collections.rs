@@ -1,6 +1,8 @@
 //! Collection rows: upsert with the secret variables moved to the secret store, reads that put
 //! them back, and delete.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, params};
 
 use spanbay_model::models::{
@@ -41,25 +43,27 @@ impl WorkspaceStore {
 
         // The conflict clause only updates a row the workspace already owns, so an id owned by
         // another workspace changes nothing (child requests stay put) and is reported.
-        let changed = connection.execute(
-            "
-            INSERT INTO collections (
-                id, workspace_id, name, description, auth_json, variables_json,
-                pre_request_script, test_script, position, updated_at
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                auth_json = excluded.auth_json,
-                variables_json = excluded.variables_json,
-                pre_request_script = excluded.pre_request_script,
-                test_script = excluded.test_script,
-                position = excluded.position,
-                updated_at = excluded.updated_at
-            WHERE collections.workspace_id = excluded.workspace_id
-            ",
-            params![
+        let changed = connection
+            .prepare_cached(
+                "
+                INSERT INTO collections (
+                    id, workspace_id, name, description, auth_json, variables_json,
+                    pre_request_script, test_script, position, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    auth_json = excluded.auth_json,
+                    variables_json = excluded.variables_json,
+                    pre_request_script = excluded.pre_request_script,
+                    test_script = excluded.test_script,
+                    position = excluded.position,
+                    updated_at = excluded.updated_at
+                WHERE collections.workspace_id = excluded.workspace_id
+                ",
+            )?
+            .execute(params![
                 collection.id.as_str(),
                 collection.workspace_id.as_str(),
                 collection.name,
@@ -69,8 +73,7 @@ impl WorkspaceStore {
                 collection.pre_request_script,
                 collection.test_script,
                 collection.position,
-            ],
-        )?;
+            ])?;
         if changed == 0 {
             return Err(StorageError::ItemWorkspaceMismatch {
                 kind: "collection",
@@ -87,11 +90,8 @@ impl WorkspaceStore {
         collection_id: &str,
     ) -> Result<(), StorageError> {
         let json: Option<String> = connection
-            .query_row(
-                "SELECT variables_json FROM collections WHERE id = ?1",
-                params![collection_id],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT variables_json FROM collections WHERE id = ?1")?
+            .query_row(params![collection_id], |row| row.get(0))
             .optional()?;
         // An unreadable row names no secrets, and must not block saving or deleting the row.
         let variables = json
@@ -107,18 +107,45 @@ impl WorkspaceStore {
         Ok(())
     }
 
-    /// Fills in the blank value of every secret variable from the secret store.
-    fn load_collection_secrets(&self, collection: &mut Collection) -> Result<(), StorageError> {
-        for variable in collection.variables.iter_mut().filter(|v| v.is_secret) {
-            variable.value = Some(
-                secrets::get(
-                    &self.connection,
-                    &collection_secret_ref(collection.id.as_str(), &variable.key),
-                )?
-                .unwrap_or_default(),
-            );
+    /// Fills in the blank value of every secret variable across `collections` from the secret store.
+    fn load_collections_secrets(&self, collections: &mut [Collection]) -> Result<(), StorageError> {
+        let mut refs = Vec::new();
+        for collection in collections.iter() {
+            for variable in collection.variables.iter().filter(|v| v.is_secret) {
+                refs.push(collection_secret_ref(collection.id.as_str(), &variable.key));
+            }
         }
-
+        if refs.is_empty() {
+            return Ok(());
+        }
+        if refs.len() == 1 {
+            let value = secrets::get(&self.connection, &refs[0])?.unwrap_or_default();
+            for collection in collections.iter_mut() {
+                for variable in collection.variables.iter_mut().filter(|v| v.is_secret) {
+                    variable.value = Some(value.clone());
+                }
+            }
+            return Ok(());
+        }
+        let refs_json = serde_json::to_string(&refs)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT secret_ref, value_text FROM secrets WHERE secret_ref IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = statement.query_map(params![refs_json], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut values = HashMap::with_capacity(refs.len());
+        for row in rows {
+            let (secret_ref, text) = row?;
+            values.insert(secret_ref, text);
+        }
+        for collection in collections.iter_mut() {
+            let col_id = collection.id.as_str();
+            for variable in collection.variables.iter_mut().filter(|v| v.is_secret) {
+                let secret_ref = collection_secret_ref(col_id, &variable.key);
+                variable.value = Some(values.get(&secret_ref).cloned().unwrap_or_default());
+            }
+        }
         Ok(())
     }
 
@@ -130,12 +157,14 @@ impl WorkspaceStore {
     ) -> Result<Option<Collection>, StorageError> {
         let row = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "
                 SELECT id, workspace_id, name, description, auth_json, variables_json,
                        pre_request_script, test_script, position
                 FROM collections WHERE workspace_id = ?1 AND id = ?2
                 ",
+            )?
+            .query_row(
                 params![workspace_id.as_str(), id.as_str()],
                 stored_collection_row,
             )
@@ -143,7 +172,7 @@ impl WorkspaceStore {
 
         let mut collection = row.map(StoredCollection::into_domain).transpose()?;
         if let Some(collection) = collection.as_mut() {
-            self.load_collection_secrets(collection)?;
+            self.load_collections_secrets(std::slice::from_mut(collection))?;
         }
         Ok(collection)
     }
@@ -163,10 +192,9 @@ impl WorkspaceStore {
 
         let mut collections = Vec::new();
         for row in rows {
-            let mut collection = row?.into_domain()?;
-            self.load_collection_secrets(&mut collection)?;
-            collections.push(collection);
+            collections.push(row?.into_domain()?);
         }
+        self.load_collections_secrets(&mut collections)?;
 
         Ok(collections)
     }

@@ -105,7 +105,7 @@ impl Pump {
     }
 
     /// Bytes for the client, and what the capture sees of them.
-    fn deliver(&mut self, out: Vec<u8>) -> Option<Bytes> {
+    fn deliver(&mut self, out: Bytes) -> Option<Bytes> {
         if out.is_empty() {
             return None;
         }
@@ -113,7 +113,7 @@ impl Pump {
             taps.client.feed(&out);
         }
         self.journal.sent_to_client(out.len());
-        Some(Bytes::from(out))
+        Some(out)
     }
 
     async fn next_bytes(&mut self) -> Option<Bytes> {
@@ -126,24 +126,30 @@ impl Pump {
                     None => return self.complete(),
                 },
             };
-            let mut out: Vec<u8> = Vec::new();
-            for event in &chunk.events {
-                self.observe(event);
-                if let Some(encoder) = &mut self.encoder {
-                    out.extend(encoder.push(event));
+            let out_bytes = if self.encoder.is_some() {
+                let mut out: Vec<u8> = Vec::new();
+                for event in &chunk.events {
+                    self.observe(event);
+                    if let Some(encoder) = &mut self.encoder {
+                        out.extend(encoder.push(event));
+                    }
                 }
-            }
-            if let Some(Taps {
-                upstream: Some(tap),
-                ..
-            }) = &mut self.taps
-            {
-                tap.feed(&chunk.raw);
-            }
-            if self.encoder.is_none() {
-                out.extend_from_slice(&chunk.raw);
-            }
-            if let Some(bytes) = self.deliver(out) {
+                if let Some(Taps {
+                    upstream: Some(tap),
+                    ..
+                }) = &mut self.taps
+                {
+                    tap.feed(&chunk.raw);
+                }
+                Bytes::from(out)
+            } else {
+                for event in &chunk.events {
+                    self.observe(event);
+                }
+                // Passthrough: zero-copy forward of the upstream `Bytes` chunk.
+                chunk.raw
+            };
+            if let Some(bytes) = self.deliver(out_bytes) {
                 return Some(bytes);
             }
         }
@@ -158,7 +164,7 @@ impl Pump {
             .as_mut()
             .map(|encoder| encoder.finish())
             .unwrap_or_default();
-        let bytes = self.deliver(tail);
+        let bytes = self.deliver(Bytes::from(tail));
         match self.stream_error.clone() {
             Some(message) => self.finalize(
                 Outcome::Failure,
@@ -190,7 +196,7 @@ impl Pump {
         };
         let mut out = encoder.push(&event);
         out.extend(encoder.finish());
-        let bytes = self.deliver(out);
+        let bytes = self.deliver(Bytes::from(out));
         if matches!(error, AttemptError::Cancelled) {
             self.finalize(Outcome::Canceled, Ended::Canceled);
         } else {

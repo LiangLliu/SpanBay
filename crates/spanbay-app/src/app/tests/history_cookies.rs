@@ -747,7 +747,9 @@ fn a_delete_of_more_than_200_rows_gets_no_token() {
 
 #[test]
 fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_the_entries() {
-    use crate::app::{HistoryExportScope, history_export_har_impl};
+    use crate::app::{
+        HistoryExportScope, history_export_har_impl, history_export_save_to_path_impl,
+    };
     use crate::workspace::HttpMethod;
 
     let state = state_with_workspaces(&["ws_har"]);
@@ -783,9 +785,12 @@ fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_t
         methods: vec![HttpMethod::Post],
         ..HistoryFilter::default()
     };
-    let (json, count) =
-        history_export_har_impl(&state, "ws_har".into(), HistoryExportScope::Filter(filter))
-            .unwrap();
+    let (json, count) = history_export_har_impl(
+        &state,
+        "ws_har".into(),
+        HistoryExportScope::Filter(filter.clone()),
+    )
+    .unwrap();
     let har: serde_json::Value = serde_json::from_str(&json).unwrap();
     let entries = har["log"]["entries"].as_array().unwrap();
 
@@ -807,4 +812,58 @@ fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_t
         manifest["sha256"],
         spanbay_base::crypto::sha256_hex(&serde_json::to_vec(entries).unwrap()).as_str()
     );
+
+    let path = temp_path("streamed-history.har");
+    let saved = history_export_save_to_path_impl(
+        &state,
+        "ws_har".into(),
+        HistoryExportScope::Filter(filter),
+        Some(path.clone()),
+    )
+    .unwrap();
+    let streamed: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.entries, 1);
+    assert_eq!(streamed, har);
+
+    let ids = vec!["h_post".into(), "h_post".into(), "h_get".into()];
+    let (expected, count) = history_export_har_impl(
+        &state,
+        "ws_har".into(),
+        HistoryExportScope::Ids(ids.clone()),
+    )
+    .unwrap();
+    assert_eq!(count, 3);
+    history_export_save_to_path_impl(
+        &state,
+        "ws_har".into(),
+        HistoryExportScope::Ids(ids),
+        Some(path.clone()),
+    )
+    .unwrap();
+    let streamed: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        streamed,
+        serde_json::from_str::<serde_json::Value>(&expected).unwrap()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    fs::write(&path, b"keep existing file").unwrap();
+    assert!(
+        history_export_save_to_path_impl(
+            &state,
+            "ws_har".into(),
+            HistoryExportScope::Ids(vec![String::new()]),
+            Some(path.clone()),
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"keep existing file");
+    fs::remove_file(path).unwrap();
 }

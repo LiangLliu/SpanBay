@@ -249,6 +249,47 @@ fn store_at_head(
         .ok_or_else(|| invalid_data(format!("message {} vanished", message.id)))
 }
 
+/// Inserts or updates an unfinished (`partial`) assistant message row inside an active
+/// transaction without reading the stored row back.
+fn upsert_partial_assistant_on(
+    transaction: &Connection,
+    session_id: &str,
+    run_id: &str,
+    message_id: &str,
+    parts: Vec<HubPart>,
+) -> Result<(), StorageError> {
+    match row_state(transaction, message_id)? {
+        Some((true, owner)) if owner == session_id => {
+            transaction
+                .prepare_cached("UPDATE agent_messages SET parts_json = ?2 WHERE id = ?1")?
+                .execute(params![message_id, serde_json::to_string(&parts)?])?;
+            link_part_attachments(transaction, message_id, &parts)?;
+            Ok(())
+        }
+        Some(_) => Err(invalid_data(format!(
+            "message {message_id} is not an unfinished message of this chat"
+        ))),
+        None => {
+            let message = AgentMessage {
+                partial: true,
+                ..new_message(
+                    session_id,
+                    message_id.to_owned(),
+                    AgentRole::Assistant,
+                    parts,
+                    Some(run_id.to_owned()),
+                    AgentMessageMeta::default(),
+                    now_ms(),
+                )
+            };
+            insert_under_head(transaction, &message)?;
+            advance_head(transaction, session_id, &message.id)?;
+            touch_session(transaction, session_id, message.created_at_ms)?;
+            Ok(())
+        }
+    }
+}
+
 impl WorkspaceStore {
     /// Appends `message` to the session's active path: its parent is the current head, its
     /// `seq` and `branch_index` are assigned here (any values in `message` are ignored), the head
@@ -290,37 +331,23 @@ impl WorkspaceStore {
         parts: Vec<HubPart>,
     ) -> Result<AgentMessage, StorageError> {
         self.atomic(|transaction| {
-            match row_state(transaction, message_id)? {
-                Some((true, owner)) if owner == session_id => {
-                    transaction
-                        .prepare_cached("UPDATE agent_messages SET parts_json = ?2 WHERE id = ?1")?
-                        .execute(params![message_id, serde_json::to_string(&parts)?])?;
-                    link_part_attachments(transaction, message_id, &parts)?;
-                }
-                Some(_) => {
-                    return Err(invalid_data(format!(
-                        "message {message_id} is not an unfinished message of this chat"
-                    )));
-                }
-                // The insert returns the stored row: no need to read it again.
-                None => {
-                    let message = AgentMessage {
-                        partial: true,
-                        ..new_message(
-                            session_id,
-                            message_id.to_owned(),
-                            AgentRole::Assistant,
-                            parts,
-                            Some(run_id.to_owned()),
-                            AgentMessageMeta::default(),
-                            now_ms(),
-                        )
-                    };
-                    return store_at_head(transaction, &message);
-                }
-            }
+            upsert_partial_assistant_on(transaction, session_id, run_id, message_id, parts)?;
             load_message(transaction, session_id, message_id)?
                 .ok_or_else(|| invalid_data(format!("message {message_id} vanished")))
+        })
+    }
+
+    /// Like [`WorkspaceStore::upsert_partial_assistant`], but avoids re-reading the stored row
+    /// (and its `branch_siblings`) when the caller discards the returned [`AgentMessage`].
+    pub fn upsert_partial_assistant_fast(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        message_id: &str,
+        parts: Vec<HubPart>,
+    ) -> Result<(), StorageError> {
+        self.atomic(|transaction| {
+            upsert_partial_assistant_on(transaction, session_id, run_id, message_id, parts)
         })
     }
 
@@ -386,38 +413,58 @@ impl WorkspaceStore {
         call_id: &str,
         result: &HubPart,
     ) -> Result<bool, StorageError> {
-        if !matches!(result, HubPart::ToolResult { call_id: id, .. } if id == call_id) {
-            return Err(invalid_data(format!(
-                "the replacement must be a tool result for call {call_id}"
-            )));
+        Ok(self.update_tool_result_parts(message_id, &[(call_id, result)])? > 0)
+    }
+
+    /// Replaces multiple `ToolResult` parts in `message_id` inside one transaction with a single
+    /// `parts_json` read/deserialize/serialize/write (avoids O(K^2) JSON round-trips after a
+    /// parallel tool batch). Returns how many parts were replaced.
+    pub fn update_tool_result_parts(
+        &self,
+        message_id: &str,
+        updates: &[(&str, &HubPart)],
+    ) -> Result<usize, StorageError> {
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        for &(call_id, result) in updates {
+            if !matches!(result, HubPart::ToolResult { call_id: id, .. } if id == call_id) {
+                return Err(invalid_data(format!(
+                    "the replacement must be a tool result for call {call_id}"
+                )));
+            }
         }
         self.atomic(|transaction| {
             let Some(parts_json) = transaction
-                .query_row(
-                    "SELECT parts_json FROM agent_messages WHERE id = ?1",
-                    params![message_id],
-                    |row| row.get::<_, String>(0),
-                )
+                .prepare_cached("SELECT parts_json FROM agent_messages WHERE id = ?1")?
+                .query_row(params![message_id], |row| row.get::<_, String>(0))
                 .optional()?
             else {
-                return Ok(false);
+                return Ok(0);
             };
             let mut parts: Vec<HubPart> = serde_json::from_str(&parts_json)?;
-            let Some(slot) = parts.iter_mut().find(
-                |part| matches!(part, HubPart::ToolResult { call_id: id, .. } if id == call_id),
-            ) else {
-                return Ok(false);
-            };
-            *slot = result.clone();
-            transaction.execute(
-                "UPDATE agent_messages SET parts_json = ?2, search_text = ?3 WHERE id = ?1",
-                params![
+            let mut updated = 0_usize;
+            for &(call_id, result) in updates {
+                if let Some(slot) = parts.iter_mut().find(
+                    |part| matches!(part, HubPart::ToolResult { call_id: id, .. } if id == call_id),
+                ) {
+                    *slot = result.clone();
+                    updated += 1;
+                }
+            }
+            if updated == 0 {
+                return Ok(0);
+            }
+            transaction
+                .prepare_cached(
+                    "UPDATE agent_messages SET parts_json = ?2, search_text = ?3 WHERE id = ?1",
+                )?
+                .execute(params![
                     message_id,
                     serde_json::to_string(&parts)?,
                     search_text(&parts)
-                ],
-            )?;
-            Ok(true)
+                ])?;
+            Ok(updated)
         })
     }
 

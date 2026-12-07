@@ -182,7 +182,7 @@ fn capture_and_delete(
                 .collect();
             let folders = parents_first(&all, roots);
             let requests = store
-                .list_requests(workspace.as_str())
+                .list_requests_by_collection(workspace.as_str(), &collection_id)
                 .map_err(command_error)?
                 .into_iter()
                 .filter(|request| request.collection_id.as_ref() == Some(&collection_id))
@@ -294,7 +294,7 @@ pub(crate) fn snapshot_collection(
         .collect();
     let folders = parents_first(&all, roots);
     let requests = store
-        .list_requests(workspace.as_str())
+        .list_requests_by_collection(workspace.as_str(), id)
         .map_err(command_error)?
         .into_iter()
         .filter(|request| request.collection_id.as_ref() == Some(id))

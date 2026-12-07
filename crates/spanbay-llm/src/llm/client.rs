@@ -41,7 +41,7 @@ use spanbay_base::error::AppError;
 pub(crate) use attempts::retry_wait;
 use attempts::{Run, Spent};
 use journal::Ended;
-pub use reshape::{Reshape, TargetFacts, shape_for};
+pub use reshape::{Reshape, ReshapeNeeded, TargetFacts, shape_for};
 
 /// Whole-request timeout of a non-streaming call.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -429,7 +429,8 @@ impl LlmClient {
             Arc::clone(&self.runtime),
             self.tag.clone(),
             target,
-            request,
+            Arc::new(request),
+            None,
             None,
             cancel,
         )
@@ -449,12 +450,33 @@ impl LlmClient {
             Arc::clone(&self.runtime),
             self.tag.clone(),
             target,
-            request,
+            Arc::new(request),
             Some(reshape),
+            None,
             cancel,
         )
     }
 
+    /// Zero-copy [`Self::stream_reshaped`] taking a shared `Arc<HubRequest>` and an optional
+    /// predicate skipping the clone when the attempt's target needs no reshaping.
+    pub fn stream_reshaped_arc(
+        &self,
+        target: ChatTarget,
+        request: Arc<HubRequest>,
+        reshape: Reshape,
+        reshape_needed: Option<ReshapeNeeded>,
+        cancel: Option<CancelToken>,
+    ) -> BoxStream<'static, Result<HubEvent, ChatError>> {
+        flow::events(
+            Arc::clone(&self.runtime),
+            self.tag.clone(),
+            target,
+            request,
+            Some(reshape),
+            reshape_needed,
+            cancel,
+        )
+    }
     /// [`LlmClient::stream_typed`] with the failures flattened to [`AppError`].
     pub fn stream(
         &self,

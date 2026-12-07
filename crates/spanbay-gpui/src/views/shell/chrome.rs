@@ -43,28 +43,54 @@ impl AppShell {
         self.state.shortcuts_overlay_open = false;
         self.state.palette_open = true;
         let lang = self.language();
-        let workspaces = self
+        let workspaces: Vec<(String, String)> = self
             .state
             .workspaces
             .iter()
             .map(|w| (w.id.as_str().to_owned(), w.name.clone()))
             .collect();
-        let attention = self
+        let attention: Vec<(String, String)> = self
             .state
             .attention
             .approvals
             .iter()
             .map(|a| (a.session_id.clone(), a.summary.clone()))
             .collect();
-        let dynamic = self.collect_palette_dynamic_items(cx);
         let frecency = self.local_ui.palette_frecency.clone();
         let overrides = self.state.settings.shortcuts.overrides.clone();
         let os = current_shortcut_os(cx);
         self.palette_view.update(cx, |view, cx| {
             view.open(
-                lang, workspaces, attention, dynamic, frecency, &overrides, os, prefix, window, cx,
+                lang,
+                workspaces.clone(),
+                attention.clone(),
+                spanbay_desktop::state::PaletteDynamicItems::default(),
+                frecency,
+                &overrides,
+                os,
+                prefix,
+                window,
+                cx,
             );
         });
+        let active_ws_id = self.state.active_workspace_id.clone();
+        self.palette_load_task = Some(crate::bridge::spawn_blocking_into(
+            cx,
+            move |state| {
+                Self::collect_palette_dynamic_items_from_state(state, active_ws_id.as_deref())
+            },
+            move |this, dynamic, cx| {
+                this.palette_load_task = None;
+                if !this.state.palette_open {
+                    return;
+                }
+                let lang = this.language();
+                let overrides = this.state.settings.shortcuts.overrides.clone();
+                this.palette_view.update(cx, |view, cx| {
+                    view.update_dynamic(lang, workspaces, attention, dynamic, &overrides, os, cx);
+                });
+            },
+        ));
         cx.notify();
     }
     /// Opens the unified workspace Import / Export modal dialog.

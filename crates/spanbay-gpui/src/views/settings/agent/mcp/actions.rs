@@ -19,7 +19,6 @@ use spanbay_desktop::state::{
 
 use super::form_state::format_mcp_json_error;
 use super::{BatchSaveEntry, McpSettingsView, PendingStdioSave};
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 enum BatchStep {
     Done,
@@ -44,13 +43,7 @@ impl McpSettingsView {
         Work: FnOnce(&AppState) -> T + Send + 'static,
         Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        let tid = self.next_task_id;
-        self.next_task_id = self.next_task_id.wrapping_add(1);
-        let task = spawn_blocking_into(cx, work, move |this, val, cx| {
-            this.pending_tasks.remove(&tid);
-            done(this, val, cx);
-        });
-        self.pending_tasks.insert(tid, task);
+        self.pending_tasks.spawn_blocking(cx, work, done);
     }
 
     pub(super) fn run_async<T, Fut, Work, Done>(
@@ -64,13 +57,7 @@ impl McpSettingsView {
         Work: FnOnce(AppState) -> Fut + Send + 'static,
         Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        let tid = self.next_task_id;
-        self.next_task_id = self.next_task_id.wrapping_add(1);
-        let task = spawn_async_into(cx, work, move |this, val, cx| {
-            this.pending_tasks.remove(&tid);
-            done(this, val, cx);
-        });
-        self.pending_tasks.insert(tid, task);
+        self.pending_tasks.spawn_async(cx, work, done);
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -117,6 +104,20 @@ impl McpSettingsView {
                         .map(|p| (p.tool_key, p.policy))
                         .collect();
                     this.tools = tools;
+                    if let McpPageRoute::Detail(sid) = &this.route {
+                        let prefix = format!("mcp:{sid}:");
+                        let count = this
+                            .tools
+                            .iter()
+                            .filter(|t| {
+                                t.info
+                                    .policy_key
+                                    .as_deref()
+                                    .is_some_and(|k| k.starts_with(&prefix))
+                            })
+                            .count();
+                        this.tools_page = this.tools_page.min(count.div_ceil(50).saturating_sub(1));
+                    }
                     cx.notify();
                 }
             },
@@ -495,6 +496,13 @@ impl McpSettingsView {
             move |state| agent_mcp_server_log_impl(state, &server_id),
             move |this, res, cx| {
                 if let Ok(lines) = res {
+                    if let McpPageRoute::Detail(cur) = &this.route
+                        && cur == &sid
+                    {
+                        this.logs_page = this
+                            .logs_page
+                            .min(lines.len().div_ceil(100).saturating_sub(1));
+                    }
                     this.logs.insert(sid, lines);
                     cx.notify();
                 }

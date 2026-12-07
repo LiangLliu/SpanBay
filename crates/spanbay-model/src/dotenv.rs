@@ -1,6 +1,6 @@
 //! Pure `.env` bulk parser and formatter for environment & global variable editors.
 
-use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::credentials::is_credential_key;
 use crate::models::EnvironmentVariable;
@@ -28,6 +28,7 @@ pub struct DotEnvParseResult {
 #[must_use]
 pub fn parse_dotenv(text: &str) -> DotEnvParseResult {
     let mut entries: Vec<DotEnvEntry> = Vec::new();
+    let mut entry_by_key = HashMap::<String, usize>::new();
     let mut warnings = Vec::new();
     let mut pending_note = String::new();
 
@@ -66,13 +67,15 @@ pub fn parse_dotenv(text: &str) -> DotEnvParseResult {
         } else {
             std::mem::take(&mut pending_note)
         };
-        let likely_secret = is_credential_key(&valid_key);
-        if let Some(existing) = entries.iter_mut().find(|entry| entry.key == valid_key) {
+        if let Some(&index) = entry_by_key.get(&valid_key) {
+            let existing = &mut entries[index];
             existing.value = value;
             if !note.is_empty() {
                 existing.note = note;
             }
         } else {
+            let likely_secret = is_credential_key(&valid_key);
+            entry_by_key.insert(valid_key.clone(), entries.len());
             entries.push(DotEnvEntry {
                 key: valid_key,
                 value,
@@ -210,9 +213,17 @@ pub fn diff_dotenv(
     replace_all: bool,
 ) -> DotEnvDiff {
     let mut diff = DotEnvDiff::default();
-    let incoming_keys: BTreeSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+    if entries.is_empty() && !replace_all {
+        return diff;
+    }
+    let mut existing_by_key = HashMap::with_capacity(existing.len());
+    for variable in existing {
+        existing_by_key
+            .entry(variable.key.as_str())
+            .or_insert(variable);
+    }
     for entry in entries {
-        match existing.iter().find(|var| var.key == entry.key) {
+        match existing_by_key.get(entry.key.as_str()) {
             None => diff.added.push(entry.key.clone()),
             Some(var) => {
                 if var.is_secret {
@@ -230,6 +241,7 @@ pub fn diff_dotenv(
         }
     }
     if replace_all {
+        let incoming_keys: HashSet<&str> = entries.iter().map(|entry| entry.key.as_str()).collect();
         for var in existing {
             if !incoming_keys.contains(var.key.as_str()) {
                 diff.removed.push(var.key.clone());
@@ -266,6 +278,54 @@ bad line without equals
         assert!(result.entries[1].likely_secret);
         assert_eq!(result.entries[2].value, "hello # world");
         assert_eq!(result.entries[3].value, "line1\nline2");
+    }
+
+    #[test]
+    fn duplicate_keys_keep_first_position_and_last_value_and_note() {
+        let result = parse_dotenv("B=1\n# first note\nA=old\nB=2 # later note\nA=new\nB=3\n");
+        assert_eq!(
+            result
+                .entries
+                .iter()
+                .map(|entry| entry.key.as_str())
+                .collect::<Vec<_>>(),
+            ["B", "A"]
+        );
+        assert_eq!(
+            (
+                result.entries[0].value.as_str(),
+                result.entries[0].note.as_str()
+            ),
+            ("3", "later note")
+        );
+        assert_eq!(
+            (
+                result.entries[1].value.as_str(),
+                result.entries[1].note.as_str()
+            ),
+            ("new", "first note")
+        );
+    }
+
+    #[test]
+    fn diff_uses_first_existing_duplicate_and_keeps_input_order() {
+        let existing = vec![
+            EnvironmentVariable::plain("A", "one").unwrap(),
+            EnvironmentVariable::plain("A", "two").unwrap(),
+            EnvironmentVariable::plain("C", "old").unwrap(),
+            EnvironmentVariable::plain("D", "unused").unwrap(),
+        ];
+        let parsed = parse_dotenv("Z=9\nA=one\nB=2\nC=new\n");
+        let diff = diff_dotenv(&existing, &parsed.entries, true);
+        assert_eq!(diff.added, ["Z", "B"]);
+        assert_eq!(diff.updated, ["C"]);
+        assert_eq!(diff.unchanged, ["A"]);
+        assert_eq!(diff.removed, ["D"]);
+        assert_eq!(diff_dotenv(&existing, &[], false), DotEnvDiff::default());
+        assert_eq!(
+            diff_dotenv(&existing, &[], true).removed,
+            ["A", "A", "C", "D"]
+        );
     }
 
     #[test]

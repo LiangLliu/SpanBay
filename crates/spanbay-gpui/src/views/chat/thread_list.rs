@@ -165,20 +165,26 @@ impl ChatView {
             }
             self.list_keys = keys;
         }
-        let mut combined_toggles = self.expanded_reasoning.clone();
-        combined_toggles.extend(self.expanded_traces.iter().cloned());
-        combined_toggles.insert(format!("density-{:?}-{has_live}", self.density));
-        if self.last_expanded_reasoning != combined_toggles {
-            self.last_expanded_reasoning = combined_toggles;
+        let measure_sig = (self.tasks.toggles_version, self.density);
+        let live_flipped = self.tasks.last_has_live != has_live;
+        if self.tasks.last_measure_sig != measure_sig {
+            self.tasks.last_measure_sig = measure_sig;
+            self.tasks.last_has_live = has_live;
+            self.tasks.last_live_thread_version = self.thread.version;
             if !items.is_empty() {
                 self.list_state.remeasure_items(0..items.len());
             }
-        } else if has_live
+        } else if (live_flipped
+            || (has_live && self.tasks.last_live_thread_version != self.thread.version))
             && let Some(ix) = items
                 .iter()
                 .rposition(|i| matches!(i, ThreadItem::TurnEntry(_)))
         {
+            self.tasks.last_has_live = has_live;
+            self.tasks.last_live_thread_version = self.thread.version;
             self.list_state.remeasure_items(ix..ix + 1);
+        } else if live_flipped {
+            self.tasks.last_has_live = has_live;
         }
         if !self.thread.messages.is_empty()
             && let Some(target_id) = self.pending_scroll_message_id.take()

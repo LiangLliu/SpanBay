@@ -23,7 +23,7 @@ use spanbay_base::secrets::SecretRef;
 use spanbay_model::variables::{contains_global_ref, resolve_global_template};
 
 /// What opens a placeholder; a header value holding it must be exactly this provider's own.
-const PLACEHOLDER_OPEN: &str = "{{secret:";
+pub(super) const PLACEHOLDER_OPEN: &str = "{{secret:";
 
 pub(super) fn header_secret(provider_id: &str, name: &str) -> SecretRef {
     SecretRef(format!("llm.{provider_id}.header.{name}"))
@@ -149,11 +149,30 @@ pub fn resolve_provider_headers(
     provider: &Provider,
 ) -> Result<BTreeMap<String, String>, AppError> {
     let mut global_scopes = None;
+    resolve_provider_headers_with_scopes(connection, provider, &mut global_scopes)
+}
+
+/// [`resolve_provider_headers`] sharing a caller-owned lazy `VariableScopes` slot across providers.
+pub fn resolve_provider_headers_with_scopes(
+    connection: &Connection,
+    provider: &Provider,
+    global_scopes: &mut Option<spanbay_model::variables::VariableScopes>,
+) -> Result<BTreeMap<String, String>, AppError> {
+    let references: Vec<String> = provider
+        .quirks
+        .extra_headers
+        .iter()
+        .filter_map(|(name, value)| {
+            let own = header_secret(&provider.id, name);
+            (*value == own.placeholder()).then(|| own.as_str().to_owned())
+        })
+        .collect();
+    let mut stored_values = secrets::get_many(connection, &references)?;
     let mut resolved = BTreeMap::new();
     for (name, value) in &provider.quirks.extra_headers {
         let own = header_secret(&provider.id, name);
         let text = if *value == own.placeholder() {
-            secrets::get(connection, own.as_str())?.ok_or_else(|| {
+            stored_values.remove(own.as_str()).ok_or_else(|| {
                 AppError::validation(format!("the secret of the {name} header is missing"))
             })?
         } else if value.contains(PLACEHOLDER_OPEN) {

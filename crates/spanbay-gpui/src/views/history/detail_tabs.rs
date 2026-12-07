@@ -224,7 +224,6 @@ fn render_snapshot_tab(
         )
         .into_any_element();
     };
-    let entry_clone = entry.clone();
     let mut box_el = card(cx)
         .p(px(12.0))
         .gap(px(6.0))
@@ -240,8 +239,10 @@ fn render_snapshot_tab(
                         .detail_tabs_open_in_requests(),
                 )
                 .icon(icon_xs(UiIcon::Send))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_in_requests(&entry_clone, cx);
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(entry) = this.active_entry().cloned() {
+                        this.open_in_requests(&entry, cx);
+                    }
                 }))
                 .into_any_element(),
             ),

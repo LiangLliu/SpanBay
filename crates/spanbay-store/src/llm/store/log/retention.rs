@@ -68,35 +68,49 @@ pub fn prune_log(
     let cutoff = now_ms.saturating_sub(i64::from(limits.max_days).saturating_mul(MS_PER_DAY));
     atomic(connection, |transaction| {
         let mut rows_deleted = transaction
-            .execute(
-                "DELETE FROM llm_request_log WHERE ts_ms < ?1",
-                params![cutoff],
-            )
+            .prepare_cached("DELETE FROM llm_request_log WHERE ts_ms < ?1")
+            .map_err(db)?
+            .execute(params![cutoff])
             .map_err(db)?;
-        // Rows beyond each source's floor compete for what the floors leave of `max_rows`, newest
-        // first; the oldest of them go.
-        rows_deleted += transaction
-            .execute(
-                "WITH ranked AS (SELECT id, ROW_NUMBER() OVER \
-                     (PARTITION BY source ORDER BY id DESC) AS nth FROM llm_request_log), \
-                 spare AS (SELECT id, ROW_NUMBER() OVER (ORDER BY id DESC) AS nth \
-                     FROM ranked WHERE nth > ?2) \
-                 DELETE FROM llm_request_log WHERE id IN (SELECT id FROM spare WHERE nth > \
-                     MAX(0, ?1 - (SELECT COUNT(*) FROM ranked WHERE nth <= ?2)))",
-                params![
+        // Skip the full-table window sort whenever row count is already within `max_rows`.
+        let total_rows: i64 = transaction
+            .prepare_cached("SELECT COUNT(*) FROM llm_request_log")
+            .map_err(db)?
+            .query_row([], |row| row.get(0))
+            .map_err(db)?;
+        if total_rows > i64::from(limits.max_rows) {
+            // Rows beyond each source's floor compete for what the floors leave of `max_rows`,
+            // newest first; the oldest of them go.
+            rows_deleted += transaction
+                .prepare_cached(
+                    "WITH ranked AS (SELECT id, ROW_NUMBER() OVER \
+                         (PARTITION BY source ORDER BY id DESC) AS nth FROM llm_request_log), \
+                     spare AS (SELECT id, ROW_NUMBER() OVER (ORDER BY id DESC) AS nth \
+                         FROM ranked WHERE nth > ?2) \
+                     DELETE FROM llm_request_log WHERE id IN (SELECT id FROM spare WHERE nth > \
+                         MAX(0, ?1 - (SELECT COUNT(*) FROM ranked WHERE nth <= ?2)))",
+                )
+                .map_err(db)?
+                .execute(params![
                     i64::from(limits.max_rows),
                     i64::from(limits.per_source_rows)
-                ],
-            )
-            .map_err(db)?;
-        // Not every connection enforces foreign keys, so the captures of deleted rows go explicitly.
-        let mut captures_deleted = transaction
-            .execute(
-                "DELETE FROM llm_debug_captures \
-                 WHERE request_log_id NOT IN (SELECT id FROM llm_request_log)",
-                [],
-            )
-            .map_err(db)? as u64;
+                ])
+                .map_err(db)?;
+        }
+        // Not every connection enforces foreign keys, so the captures of deleted rows go
+        // explicitly; skip the anti-join scan when no log row was deleted.
+        let mut captures_deleted = if rows_deleted > 0 {
+            transaction
+                .prepare_cached(
+                    "DELETE FROM llm_debug_captures \
+                     WHERE request_log_id NOT IN (SELECT id FROM llm_request_log)",
+                )
+                .map_err(db)?
+                .execute([])
+                .map_err(db)? as u64
+        } else {
+            0
+        };
         let capture_cutoff =
             now_ms.saturating_sub(i64::from(limits.max_capture_days).saturating_mul(MS_PER_DAY));
         captures_deleted += prune_capture_age(transaction, capture_cutoff)?;

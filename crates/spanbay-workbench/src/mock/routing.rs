@@ -51,8 +51,8 @@ struct RuleContext<'a> {
 }
 
 /// Finds the first enabled route matching the request and selects its response.
-pub(super) fn find_route(
-    config: &MockServer,
+pub(super) fn find_route<'a>(
+    config: &'a MockServer,
     counters: &Mutex<HashMap<String, u64>>,
     route_hits: &Mutex<HashMap<String, u64>>,
     request: &ParsedRequest,
@@ -60,9 +60,9 @@ pub(super) fn find_route(
     cookies: &HashMap<String, String>,
     body_json: Option<&Value>,
 ) -> Option<(
-    MockRoute,
+    &'a MockRoute,
     HashMap<String, String>,
-    MockResponse,
+    &'a MockResponse,
     MockSelection,
 )> {
     let mut routes: Vec<&MockRoute> = config
@@ -100,14 +100,14 @@ pub(super) fn find_route(
             preferred_status(&request.headers).and_then(|status| preferred_response(route, status));
         if let Some(response) = preferred {
             return Some((
-                route.clone(),
+                route,
                 params,
-                response.clone(),
+                response,
                 selection(MockSelectionKind::Prefer),
             ));
         }
         if let Some((response, selection)) = select_response(route, &context, counters) {
-            return Some((route.clone(), params, response, selection));
+            return Some((route, params, response, selection));
         }
         if route.response_mode != MockResponseMode::Fallback {
             return None;
@@ -172,21 +172,22 @@ pub fn method_matches(route_method: &str, request_method: &str) -> bool {
 /// Mockoon's `chooseResponse`: in FirstMatch and Fallback a response without rules never
 /// matches and the default's rules take part in order; FirstMatch then answers with the default
 /// (else the first response), Fallback yields `None`. DisableRules answers with the default.
-fn select_response(
-    route: &MockRoute,
+fn select_response<'a>(
+    route: &'a MockRoute,
     context: &RuleContext<'_>,
     counters: &Mutex<HashMap<String, u64>>,
-) -> Option<(MockResponse, MockSelection)> {
-    let mut responses: Vec<&MockResponse> = route.responses.iter().collect();
+) -> Option<(&'a MockResponse, MockSelection)> {
+    let mut responses: Vec<&'a MockResponse> = route.responses.iter().collect();
     if responses.is_empty() {
         return None;
     }
     responses.sort_by_key(|response| response.position);
-    let plain = |response: &MockResponse, kind| Some((response.clone(), selection(kind)));
-    let default = |kind_without_default| match responses.iter().find(|r| r.is_default) {
+    let plain = |response: &'a MockResponse, kind| Some((response, selection(kind)));
+    let default = |kind_without_default| match responses.iter().copied().find(|r| r.is_default) {
         Some(response) => plain(response, kind_without_default),
         None => responses
             .first()
+            .copied()
             .and_then(|response| plain(response, MockSelectionKind::First)),
     };
 
@@ -216,7 +217,7 @@ fn select_response(
                         value
                     });
                     Some((
-                        response.clone(),
+                        response,
                         MockSelection {
                             kind: MockSelectionKind::Rule,
                             rule_number: u32::try_from(index + 1).ok(),

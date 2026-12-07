@@ -1,8 +1,10 @@
 //! Right-side inline Changes & Unified Diff Review Panel (`⌘⇧D`) view rendering for AI Chat.
 
+use std::sync::Arc;
+
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, list, px,
 };
 use spanbay_desktop::core::agent::model::FileChangeStatus;
 use spanbay_desktop::services::clipboard;
@@ -15,7 +17,7 @@ use crate::ui::{
 use crate::views::runs::status::file_change_status_label;
 
 use super::ChatView;
-use super::review_actions::{DiffLineKind, GroupedFileChange};
+use super::review_actions::{DiffLineKind, GroupedFileChange, ReviewDiffRow};
 use super::types::{ReviewDiffMode, ReviewScope};
 use super::welcome::{render_tool_output_panel, render_undo_precheck};
 
@@ -339,7 +341,6 @@ fn render_diff_body(
     let mono = cfg.font_family;
     let code_px = f32::from(cfg.font_size_px);
     let show_ln = cfg.line_numbers;
-    let tab_spaces = " ".repeat(usize::from(cfg.tab_size));
     let active_change_id = selected
         .active_ids
         .first()
@@ -347,30 +348,35 @@ fn render_diff_body(
         .cloned();
     let can_revert_hunk = view.can_revert_hunk_in_current_view(&selected.path);
 
-    let mut scroll = v_col()
+    let mut container = v_col()
         .id("chat-rv-diff-scroll")
         .flex_1()
         .min_h_0()
         .w_full()
         .p(px(10.0))
-        .gap(px(10.0))
-        .overflow_y_scrollbar();
-
-    if selected.status == FileChangeStatus::Conflict {
-        scroll = scroll.child(alert_banner(
-            Tone::Warning,
-            crate::ui::tr(cx).common().change_conflict_hint(),
-            None,
-            cx,
-        ));
-    }
-    if let Some((_, err)) = &view.review_diff_error {
-        return scroll
+        .gap(px(8.0))
+        .children((selected.status == FileChangeStatus::Conflict).then(|| {
+            alert_banner(
+                Tone::Warning,
+                crate::ui::tr(cx).common().change_conflict_hint(),
+                None,
+                cx,
+            )
+        }));
+    let expected_key = view.expected_review_diff_key(selected, cfg.tab_size);
+    if let Some((err_key, err)) = &view.review_diff_error
+        && expected_key.as_deref() == Some(err_key.as_str())
+    {
+        return container
             .child(alert_banner(Tone::Danger, err.clone(), None, cx))
             .into_any_element();
     }
-    let Some(cached) = &view.review_diff_cache else {
-        return scroll
+    let Some(cached) = view
+        .review_diff_cache
+        .as_ref()
+        .filter(|c| expected_key.as_deref() == Some(c.key.as_str()))
+    else {
+        return container
             .child(empty_inline(
                 crate::ui::tr(cx).common().loading(),
                 None,
@@ -380,7 +386,7 @@ fn render_diff_body(
             .into_any_element();
     };
     if cached.binary {
-        return scroll
+        return container
             .child(
                 div()
                     .text_xs()
@@ -390,78 +396,109 @@ fn render_diff_body(
             .into_any_element();
     }
 
-    for (hunk_ix, hunk) in cached.hunks.iter().enumerate() {
-        let mut hunk_card = v_col()
-            .w_full()
-            .rounded(px(8.0))
-            .overflow_hidden()
-            .border_1()
-            .border_color(to_hsla(p.line.composite_over(p.surface)))
-            .font_family(mono.clone());
-
-        let cid_hunk = active_change_id.clone().unwrap_or_default();
-        let hunk_head = h_row()
-            .w_full()
-            .justify_between()
-            .px(px(10.0))
-            .py(px(4.0))
-            .bg(to_hsla(p.pane))
-            .border_b_1()
-            .border_color(to_hsla(p.line.composite_over(p.pane)))
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(to_hsla(p.accent_ink))
-                    .truncate()
-                    .child(SharedString::from(hunk.header.clone())),
-            )
-            .children(can_revert_hunk.then(|| {
-                btn_ghost(
-                    SharedString::from(format!("chat-rv-revert-hunk-{hunk_ix}")),
-                    format!("{} ↺", ch.rv_revert_hunk()),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.revert_change_hunk(cid_hunk.clone(), hunk_ix, cx);
-                }))
-            }));
-        hunk_card = hunk_card.child(hunk_head);
-
-        for (line_ix, line) in hunk.lines.iter().enumerate() {
-            let (bg, fg) = match line.kind {
-                DiffLineKind::Add => (
-                    to_hsla(p.diff_add_bg.composite_over(p.surface)),
-                    to_hsla(p.diff_add),
-                ),
-                DiffLineKind::Del => (
-                    to_hsla(p.diff_del_bg.composite_over(p.surface)),
-                    to_hsla(p.diff_del),
-                ),
-                DiffLineKind::Context => (to_hsla(p.surface), to_hsla(p.ink_2)),
-            };
-            let path_for_line = selected.path.clone();
-            let ln = line.line_no;
-            let is_commenting = view
-                .review_comment_target
-                .as_ref()
-                .is_some_and(|(cp, cl)| cp == &selected.path && *cl == ln);
-
-            hunk_card = hunk_card.child(
+    let rows = Arc::clone(&cached.rows);
+    let list_state = cached.list_state.clone();
+    let scrollbar_state = list_state.clone();
+    let selected_path = selected.path.clone();
+    let cid_hunk = active_change_id.unwrap_or_default();
+    let ent = cx.entity().clone();
+    let vlist = list(list_state, move |row_ix, _window, cx| {
+        let Some(row) = rows.get(row_ix) else {
+            return div().into_any_element();
+        };
+        let p = palette(cx);
+        let ch = crate::ui::tr(cx).chat();
+        match row {
+            ReviewDiffRow::HunkHeader { hunk_ix, header } => {
+                let hunk_ix = *hunk_ix;
+                let cid = cid_hunk.clone();
+                let ent_btn = ent.clone();
                 h_row()
+                    .w_full()
+                    .mt(if row_ix > 0 { px(8.0) } else { px(0.0) })
+                    .justify_between()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .bg(to_hsla(p.pane))
+                    .border_1()
+                    .border_color(to_hsla(p.line.composite_over(p.pane)))
+                    .rounded_t(px(6.0))
+                    .font_family(mono.clone())
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(to_hsla(p.accent_ink))
+                            .truncate()
+                            .child(header.clone()),
+                    )
+                    .children(can_revert_hunk.then(|| {
+                        btn_ghost(
+                            SharedString::from(format!("chat-rv-revert-hunk-{hunk_ix}")),
+                            format!("{} ↺", ch.rv_revert_hunk()),
+                        )
+                        .on_click(move |_, _, cx| {
+                            ent_btn.update(cx, |this, cx| {
+                                this.revert_change_hunk(cid.clone(), hunk_ix, cx);
+                            });
+                        })
+                    }))
+                    .into_any_element()
+            }
+            ReviewDiffRow::Line {
+                hunk_ix,
+                line_ix,
+                kind,
+                line_no,
+                text,
+            } => {
+                let (bg, fg) = match kind {
+                    DiffLineKind::Add => (
+                        to_hsla(p.diff_add_bg.composite_over(p.surface)),
+                        to_hsla(p.diff_add),
+                    ),
+                    DiffLineKind::Del => (
+                        to_hsla(p.diff_del_bg.composite_over(p.surface)),
+                        to_hsla(p.diff_del),
+                    ),
+                    DiffLineKind::Context => (to_hsla(p.surface), to_hsla(p.ink_2)),
+                };
+                let ln = *line_no;
+                let path_for_line = selected_path.clone();
+                let ent_click = ent.clone();
+                let (is_commenting, comment_input) = {
+                    let v = ent.read(cx);
+                    (
+                        v.review_comment_target
+                            .as_ref()
+                            .is_some_and(|(cp, cl)| cp == &selected_path && *cl == ln),
+                        v.review_comment_input.clone(),
+                    )
+                };
+                let line_el = h_row()
                     .id(SharedString::from(format!(
                         "chat-rv-line-{hunk_ix}-{line_ix}"
                     )))
                     .w_full()
                     .bg(bg)
+                    .border_x_1()
+                    .border_color(to_hsla(p.line.composite_over(p.surface)))
+                    .font_family(mono.clone())
                     .px(px(8.0))
                     .py(px(1.5))
                     .gap(px(8.0))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.review_comment_target = Some((path_for_line.clone(), ln));
-                        this.review_comment_input
-                            .update(cx, |inp, cx| inp.set_value("", window, cx));
-                        cx.notify();
-                    }))
+                    .on_click(move |_, window, cx| {
+                        let path = path_for_line.clone();
+                        ent_click.update(cx, |this, cx| {
+                            this.review_comment_target = Some((path, ln));
+                            this.review_comment_input
+                                .update(cx, |inp, cx| inp.set_value("", window, cx));
+                            if let Some(cache) = &this.review_diff_cache {
+                                cache.list_state.remeasure_items(0..cache.rows.len());
+                            }
+                            cx.notify();
+                        });
+                    })
                     .children(show_ln.then(|| {
                         div()
                             .w(px(38.0))
@@ -477,50 +514,75 @@ fn render_diff_body(
                             .min_w_0()
                             .text_size(px(code_px))
                             .text_color(fg)
-                            .child(SharedString::from(if line.text.contains('\t') {
-                                line.text.replace('\t', &tab_spaces)
-                            } else {
-                                line.text.clone()
-                            })),
-                    ),
-            );
-            if is_commenting {
-                hunk_card = hunk_card.child(
-                    h_row()
+                            .child(text.clone()),
+                    );
+                if is_commenting {
+                    let ent_cancel = ent.clone();
+                    let ent_save = ent.clone();
+                    v_col()
                         .w_full()
-                        .gap(px(6.0))
-                        .p(px(8.0))
-                        .bg(to_hsla(p.pane))
-                        .border_t_1()
-                        .border_color(to_hsla(p.line.composite_over(p.pane)))
-                        .child(div().flex_1().child(text_input(&view.review_comment_input)))
+                        .child(line_el)
                         .child(
-                            btn_ghost(
-                                "chat-rv-comment-cancel",
-                                crate::ui::tr(cx).common().cancel(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.review_comment_target = None;
-                                cx.notify();
-                            })),
+                            h_row()
+                                .w_full()
+                                .gap(px(6.0))
+                                .p(px(8.0))
+                                .bg(to_hsla(p.pane))
+                                .border_1()
+                                .border_color(to_hsla(p.line.composite_over(p.pane)))
+                                .child(div().flex_1().child(text_input(&comment_input)))
+                                .child(
+                                    btn_ghost(
+                                        "chat-rv-comment-cancel",
+                                        crate::ui::tr(cx).common().cancel(),
+                                    )
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            ent_cancel.update(cx, |this, cx| {
+                                                this.review_comment_target = None;
+                                                if let Some(cache) = &this.review_diff_cache {
+                                                    cache
+                                                        .list_state
+                                                        .remeasure_items(0..cache.rows.len());
+                                                }
+                                                cx.notify();
+                                            });
+                                        },
+                                    ),
+                                )
+                                .child(
+                                    btn_primary("chat-rv-comment-save", ch.rv_comment_add())
+                                        .on_click(move |_, _, cx| {
+                                            ent_save.update(cx, |this, cx| {
+                                                this.submit_review_comment(cx);
+                                            });
+                                        }),
+                                ),
                         )
-                        .child(
-                            btn_primary("chat-rv-comment-save", ch.rv_comment_add()).on_click(
-                                cx.listener(|this, _, _, cx| this.submit_review_comment(cx)),
-                            ),
-                        ),
-                );
+                        .into_any_element()
+                } else {
+                    line_el.into_any_element()
+                }
             }
-        }
-        scroll = scroll.child(hunk_card);
-    }
-    if cached.omitted > 0 {
-        scroll = scroll.child(
-            div()
+            ReviewDiffRow::Omitted(n) => div()
+                .py(px(6.0))
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(ch.trace_more_lines(cached.omitted)),
-        );
-    }
-    scroll.into_any_element()
+                .child(ch.trace_more_lines(*n))
+                .into_any_element(),
+        }
+    })
+    .flex_1()
+    .size_full();
+
+    container = container.child(
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(vlist)
+            .vertical_scrollbar(&scrollbar_state),
+    );
+    container.into_any_element()
 }

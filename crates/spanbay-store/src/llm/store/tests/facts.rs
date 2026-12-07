@@ -443,20 +443,37 @@ fn balance_signals_count_exhausted_keys_unless_balance_is_off() {
 #[test]
 fn gateway_traffic_queries_use_the_provider_index() {
     let c = setup();
-    for sql in [
-        crate::llm::store::facts::GATEWAY_TTFT_SQL,
-        crate::llm::store::facts::GATEWAY_RECENT_SQL,
-        crate::llm::store::facts::GATEWAY_SUCCESS_SQL,
-    ] {
-        let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
-        let text = stmt
-            .query_map(params!["p1", 0_i64], |r| r.get::<_, String>(3))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect::<Vec<_>>()
-            .join(" | ");
-        assert!(
-            text.contains("idx_llm_request_log_provider") && !text.contains("SCAN llm_request_log")
-        );
+    let sql = crate::llm::store::facts::GATEWAY_EVIDENCE_SQL;
+    let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let text = stmt
+        .query_map(params!["p1", 0_i64], |r| r.get::<_, String>(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect::<Vec<_>>()
+        .join(" | ");
+    assert!(
+        text.contains("idx_llm_request_log_provider") && !text.contains("SCAN llm_request_log")
+    );
+}
+
+#[test]
+fn older_stream_samples_still_count_after_the_outage_sample_is_full() {
+    let c = setup();
+    for n in 1..=3 {
+        log_row(&c, NOW - n * 1_000, 502, "failure", false, None, "gateway");
     }
+    let older = NOW - (crate::llm::status::FRESH_MS + crate::llm::status::OUTAGE_WINDOW_MS) / 2;
+    log_row(&c, older, 200, "success", true, Some(87), "api");
+    log_row(&c, NOW, 200, "canceled", true, Some(99), "gateway");
+    log_row(&c, NOW, 200, "success", true, Some(300), "probe");
+    let facts = facts_of(&c, "p1");
+    assert_eq!(facts.gateway_ttft_ms, vec![87]);
+    assert_eq!(facts.newest_gateway_success_ms, Some(older + 100));
+    assert_eq!(facts.recent_gateway.len(), 3);
+    assert!(
+        facts
+            .recent_gateway
+            .iter()
+            .all(|attempt| attempt.outcome == GatewayOutcome::TransportFailure)
+    );
 }

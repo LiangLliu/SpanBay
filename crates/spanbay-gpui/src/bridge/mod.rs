@@ -4,7 +4,10 @@
 //! runtime (blocking SQLite/filesystem ops on Tokio's blocking pool), and results return cleanly
 //! to GPUI entities on the main UI thread via `cx.spawn` + `WeakEntity::update`.
 
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Global, Task, WeakEntity};
@@ -122,4 +125,222 @@ where
             }
         }
     })
+}
+
+/// Tracks in-flight one-off tasks by monotonic id, reclaiming each entry as soon as its
+/// completion callback runs and cancelling any still-running tasks when dropped.
+#[derive(Debug)]
+pub struct TaskBag<T = Task<()>> {
+    next_id: Cell<u64>,
+    tasks: Rc<RefCell<BTreeMap<u64, T>>>,
+}
+
+impl<T> Default for TaskBag<T> {
+    fn default() -> Self {
+        Self {
+            next_id: Cell::new(0),
+            tasks: Rc::new(RefCell::new(BTreeMap::new())),
+        }
+    }
+}
+
+impl<T> Drop for TaskBag<T> {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+impl<T> TaskBag<T> {
+    /// Allocates a monotonic task id for manual [`Self::insert`] / [`Self::complete`] tracking.
+    #[must_use]
+    pub fn alloc_id(&self) -> u64 {
+        let id = self.next_id.get();
+        self.next_id.set(id.wrapping_add(1));
+        id
+    }
+
+    /// Retains `task` under `id` without evicting other in-flight tasks.
+    pub fn insert(&self, id: u64, task: T) {
+        self.tasks.borrow_mut().insert(id, task);
+    }
+
+    /// Removes and returns the completed task for `id`, dropping outside the `RefCell` borrow.
+    pub fn complete(&self, id: u64) -> Option<T> {
+        self.tasks.borrow_mut().remove(&id)
+    }
+
+    /// Drops all tracked tasks outside the `RefCell` borrow.
+    pub fn clear(&self) {
+        let old = std::mem::take(&mut *self.tasks.borrow_mut());
+        drop(old);
+    }
+
+    /// Number of currently tracked in-flight tasks.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.tasks.borrow().len()
+    }
+
+    /// Returns `true` when no tasks are currently tracked.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tasks.borrow().is_empty()
+    }
+}
+
+impl TaskBag<Task<()>> {
+    /// Runs `work` on Tokio's blocking pool and removes the tracked GPUI task before `on_done`.
+    pub fn spawn_blocking<V, T, Work, Done>(&self, cx: &mut Context<V>, work: Work, on_done: Done)
+    where
+        V: 'static,
+        T: Send + 'static,
+        Work: FnOnce(&AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    {
+        let id = self.alloc_id();
+        let tasks = Rc::downgrade(&self.tasks);
+        let task = spawn_blocking_into(cx, work, move |view, value, cx| {
+            if let Some(tasks) = tasks.upgrade() {
+                let finished = tasks.borrow_mut().remove(&id);
+                drop(finished);
+            }
+            on_done(view, value, cx);
+        });
+        self.insert(id, task);
+    }
+
+    /// Runs `build` on Tokio's async runtime and removes the tracked GPUI task before `on_done`.
+    pub fn spawn_async<V, F, T, Build, Done>(
+        &self,
+        cx: &mut Context<V>,
+        build: Build,
+        on_done: Done,
+    ) where
+        V: 'static,
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+        Build: FnOnce(AppState) -> F,
+        Done: FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    {
+        let id = self.alloc_id();
+        let tasks = Rc::downgrade(&self.tasks);
+        let task = spawn_async_into(cx, build, move |view, value, cx| {
+            if let Some(tasks) = tasks.upgrade() {
+                let finished = tasks.borrow_mut().remove(&id);
+                drop(finished);
+            }
+            on_done(view, value, cx);
+        });
+        self.insert(id, task);
+    }
+}
+
+#[cfg(test)]
+mod task_bag_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::TaskBag;
+
+    struct DropCounter(Rc<Cell<usize>>);
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    #[test]
+    fn never_drops_in_flight_tasks_and_reclaims_only_on_complete_or_drop() {
+        let dropped = Rc::new(Cell::new(0));
+        let bag = TaskBag::default();
+        let mut ids = Vec::new();
+        for _ in 0..64 {
+            let id = bag.alloc_id();
+            bag.insert(id, DropCounter(Rc::clone(&dropped)));
+            ids.push(id);
+        }
+        assert_eq!(dropped.get(), 0, "in-flight tasks must never be evicted");
+        assert_eq!(bag.len(), 64);
+
+        for (idx, id) in ids.iter().copied().take(32).enumerate() {
+            assert!(bag.complete(id).is_some());
+            assert_eq!(dropped.get(), idx + 1);
+        }
+        assert_eq!(bag.len(), 32);
+
+        drop(bag);
+        assert_eq!(
+            dropped.get(),
+            64,
+            "dropping bag must cancel remaining tasks"
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui_kit::test]
+    fn concurrent_spawn_blocking_and_async_all_deliver_and_reclaim(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{Context, IntoElement, Render, Window, div};
+        use spanbay_desktop::runtime::DesktopRuntime;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        struct Harness {
+            bag: TaskBag,
+            done: Vec<usize>,
+        }
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(super::CoreBridge::new(Arc::clone(&rt)));
+        });
+        let (view, visual) = cx.add_window_view(|_, _| Harness {
+            bag: TaskBag::default(),
+            done: Vec::new(),
+        });
+        visual.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                for i in 0..6 {
+                    this.bag.spawn_blocking(
+                        cx,
+                        move |_| {
+                            std::thread::sleep(Duration::from_millis((6 - i) as u64 * 5));
+                            i
+                        },
+                        |this, val, _| this.done.push(val),
+                    );
+                }
+                for i in 6..10 {
+                    this.bag.spawn_async(
+                        cx,
+                        move |_| async move { i },
+                        |this, val, _| this.done.push(val),
+                    );
+                }
+                assert_eq!(this.bag.len(), 10);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.update(|_, cx| view.read(cx).done.len() == 10 && view.read(cx).bag.is_empty())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        visual.update(|_, cx| {
+            let h = view.read(cx);
+            assert_eq!(h.done.len(), 10);
+            assert!(h.bag.is_empty());
+        });
+        rt.shutdown_blocking();
+    }
 }

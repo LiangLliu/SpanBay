@@ -404,6 +404,7 @@
     window.PD.McpUi?.onSettingsNavigate?.();
     window.PD.ModelsUi?.onSettingsNavigate?.();
   }
+  window.PD.setSettingsPage = setSettingsPage;
 
   function setReqMode(mode, clickedEl) {
     state.reqMode = mode;

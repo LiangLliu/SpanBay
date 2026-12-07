@@ -23,12 +23,13 @@ pub const MAX_GROUP_NAME_CHARS: usize = crate::llm::providers::MAX_NAME_CHARS;
 /// Columns of a key plus the management token's presence and hint (one join, no per-key query);
 /// the order is what `key_from_row` reads.
 // The join's secret ref must match `key_secrets::management_token_secret`.
-const KEY_SELECT: &str = "SELECT k.id, k.provider_id, k.name, k.secret_hint, k.enabled, k.position, \
+pub(super) const KEY_SELECT_COLUMNS: &str = "SELECT k.id, k.provider_id, k.name, k.secret_hint, k.enabled, k.position, \
      k.created_at_ms, k.updated_at_ms, k.api_user_id, k.balance_json, k.balance_error_json, \
      k.balance_attempt_ms, s.secret_ref IS NOT NULL, COALESCE(s.hint, ''), k.last_test_json, k.notes, \
      k.group_name, k.protocols_json, k.preferred_protocol, k.models_listed_at_ms, \
-     (SELECT COUNT(*) FROM llm_key_models m WHERE m.key_id = k.id), k.global_secret_ref \
-     FROM llm_keys k LEFT JOIN secrets s \
+     (SELECT COUNT(*) FROM llm_key_models m WHERE m.key_id = k.id), k.global_secret_ref";
+
+const KEY_FROM: &str = "FROM llm_keys k LEFT JOIN secrets s \
        ON s.secret_ref = 'llm.key.' || k.id || '.management_token'";
 
 /// A stored protocol list; one that no longer parses, or an empty one, is no list.
@@ -54,7 +55,7 @@ fn stored_balance(report: Option<String>, error: Option<String>) -> Option<Store
     })
 }
 
-fn key_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderKey> {
+pub(super) fn key_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderKey> {
     Ok(ProviderKey {
         id: row.get(0)?,
         provider_id: row.get(1)?,
@@ -100,7 +101,7 @@ pub fn list_keys(
 ) -> Result<Vec<ProviderKey>, AppError> {
     let mut statement = connection
         .prepare_cached(&format!(
-            "{KEY_SELECT} WHERE (?1 IS NULL OR k.provider_id = ?1) \
+            "{KEY_SELECT_COLUMNS} {KEY_FROM} WHERE (?1 IS NULL OR k.provider_id = ?1) \
              ORDER BY k.provider_id, k.position, k.name, k.id"
         ))
         .map_err(db)?;
@@ -116,7 +117,7 @@ pub fn list_keys(
 /// [`AppError::Database`] on SQLite failure.
 pub fn get_key(connection: &Connection, id: &str) -> Result<Option<ProviderKey>, AppError> {
     let mut statement = connection
-        .prepare_cached(&format!("{KEY_SELECT} WHERE k.id = ?1"))
+        .prepare_cached(&format!("{KEY_SELECT_COLUMNS} {KEY_FROM} WHERE k.id = ?1"))
         .map_err(db)?;
     statement
         .query_row(params![id], key_from_row)

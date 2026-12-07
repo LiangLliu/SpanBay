@@ -13,14 +13,13 @@ use spanbay_desktop::core::client_config::ClientApp;
 use spanbay_desktop::core::llm::store::{ClientInput, ClientLimits, ClientPolicyInput};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::GatewayView;
 
 impl GatewayView {
     pub fn gateway_action(&mut self, action: &'static str, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| match action {
                 "start" => llm_gateway_start_impl(state).map(|_| "Gateway started".to_owned()),
@@ -39,7 +38,6 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn patch_gateway_setting(
@@ -50,7 +48,7 @@ impl GatewayView {
     ) {
         let patch = serde_json::json!({ "gateway": gw_patch });
         let running = self.overview.as_ref().is_some_and(|o| o.status.running);
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| {
                 settings_update_impl(state, CoreSection::Ai, &patch)?;
@@ -69,11 +67,10 @@ impl GatewayView {
                 this.reload_all(cx);
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn reset_all_circuits(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(cx, llm_gateway_reset_circuits_impl, move |this, (), cx| {
+        self.track_blocking(cx, llm_gateway_reset_circuits_impl, move |this, (), cx| {
             this.status_msg = Some((
                 Tone::Success,
                 crate::ui::tr(cx)
@@ -83,12 +80,11 @@ impl GatewayView {
             ));
             this.reload_all(cx);
         });
-        self._tasks.push(task);
     }
 
     pub fn rewrite_all_client_addresses(&mut self, cx: &mut Context<Self>) {
         let apps: Vec<ClientApp> = self.managed_tools.iter().map(|t| t.app).collect();
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| {
                 apps.into_iter()
@@ -105,7 +101,6 @@ impl GatewayView {
                 this.reload_all(cx);
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn create_gateway_client(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,7 +129,7 @@ impl GatewayView {
             allowed_aliases: Vec::new(),
             allowed_models: Vec::new(),
         };
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_gateway_client_create_impl(state, input),
             move |this, res, cx| {
@@ -149,7 +144,6 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn rotate_gateway_client(&mut self, cid: String, cx: &mut Context<Self>) {
@@ -157,7 +151,7 @@ impl GatewayView {
             .managed_tools
             .iter()
             .any(|t| t.files.iter().any(|f| f.client_id == cid));
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| {
                 if has_managed {
@@ -188,11 +182,10 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn revoke_gateway_client(&mut self, cid: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_gateway_client_revoke_impl(state, &cid),
             move |this, res, cx| {
@@ -209,11 +202,10 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_gateway_client(&mut self, cid: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_gateway_client_delete_impl(state, &cid),
             move |this, res, cx| {
@@ -233,7 +225,6 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_edit_client_policy(
@@ -272,7 +263,7 @@ impl GatewayView {
             allowed_aliases: cl.allowed_aliases,
             allowed_models: cl.allowed_models,
         };
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_gateway_client_update_impl(state, &cid, input),
             move |this, res, cx| match res {
@@ -288,7 +279,6 @@ impl GatewayView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_client_allowed_model(
@@ -312,7 +302,7 @@ impl GatewayView {
             allowed_aliases: cl.allowed_aliases,
             allowed_models: allowed,
         };
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_gateway_client_update_impl(state, &cid, input),
             move |this, res, cx| match res {
@@ -328,7 +318,6 @@ impl GatewayView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_client_unknown_default(
@@ -344,7 +333,7 @@ impl GatewayView {
             limits: cl.limits,
             unknown_model_to_default: Some(next),
         };
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_gateway_client_set_policy_impl(state, &cid, policy),
             move |this, res, cx| match res {
@@ -360,7 +349,6 @@ impl GatewayView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_client_limits(&mut self, cid: String, cx: &mut Context<Self>) {
@@ -410,7 +398,7 @@ impl GatewayView {
             limits,
             unknown_model_to_default: None,
         };
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_gateway_client_set_policy_impl(state, &cid, policy),
             move |this, res, cx| {
@@ -430,7 +418,6 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn verify_client_tool(
@@ -439,7 +426,7 @@ impl GatewayView {
         app: ClientApp,
         cx: &mut Context<Self>,
     ) {
-        let task = spawn_async_into(
+        self.track_async(
             cx,
             move |state| async move { llm_client_verify_impl(&state, &client_id, app).await },
             move |this, res, cx| {
@@ -459,11 +446,10 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn restore_client_tool(&mut self, app: ClientApp, original: bool, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| {
                 if original {
@@ -491,11 +477,10 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn purge_client_backups(&mut self, app: ClientApp, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_client_kept_purge_impl(state, app),
             move |this, res, cx| {
@@ -514,7 +499,6 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

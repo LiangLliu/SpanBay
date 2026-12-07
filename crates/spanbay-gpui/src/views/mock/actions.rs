@@ -1,6 +1,6 @@
 //! Server lifecycle, status polling, live log stream subscription, and recording toggle for `MockView`.
 
-use gpui_kit::{Context, Focusable as _, Window};
+use gpui_kit::{Context, Focusable as _, ScrollStrategy, Window};
 use spanbay_desktop::core::app::factory_service::{mock_server_add_route, mock_server_new};
 use spanbay_desktop::core::app::{
     environment_list_impl, mock_port_suggest_impl, mock_recording_set_impl,
@@ -71,7 +71,8 @@ impl MockView {
     pub fn reload(&mut self, ws_id: String, cx: &mut Context<Self>) {
         self.lang =
             crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
-        let task = spawn_blocking_into(
+        let expected_ws = ws_id.clone();
+        self.reload_task = Some(spawn_blocking_into(
             cx,
             move |state| {
                 let servers = mock_server_list_impl(state, ws_id.clone())?;
@@ -79,7 +80,11 @@ impl MockView {
                 let envs = environment_list_impl(state, ws_id).unwrap_or_default();
                 Ok::<_, AppError>((servers, statuses, envs))
             },
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.reload_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 match res {
                     Ok((servers, statuses, envs)) => {
                         this.servers = servers;
@@ -112,8 +117,7 @@ impl MockView {
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn select_server(&mut self, id: String, cx: &mut Context<Self>) {
@@ -130,6 +134,8 @@ impl MockView {
         self.selected_log_id = None;
         self.logs.clear();
         self.traffic_page = 0;
+        self.route_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.live_data_task = None;
         self.live_data = None;
         self.try_it_busy = false;
         self.try_it_result = None;
@@ -143,6 +149,7 @@ impl MockView {
             let _ = mock_server_logs_unsubscribe_impl(runtime(cx).state(), sub_id);
         }
         self.log_stream_task = None;
+        self.live_attach_task = None;
     }
 
     pub fn attach_live_server(&mut self, server_id: &str, cx: &mut Context<Self>) {
@@ -151,9 +158,10 @@ impl MockView {
             return;
         };
         let sid = server_id.to_owned();
+        let expected_ws = ws_id.clone();
         let ws_for_logs = ws_id.clone();
         let sid_for_logs = sid.clone();
-        let task = spawn_blocking_into(
+        self.live_attach_task = Some(spawn_blocking_into(
             cx,
             move |state| {
                 let logs = mock_server_logs_impl(state, ws_for_logs.clone(), sid_for_logs.clone())
@@ -162,7 +170,10 @@ impl MockView {
                 Ok::<_, AppError>((logs, live))
             },
             move |this, res, cx| {
-                if this.selected_id.as_deref() != Some(sid.as_str()) {
+                this.live_attach_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str())
+                    || this.selected_id.as_deref() != Some(sid.as_str())
+                {
                     return;
                 }
                 if let Ok((logs, live)) = res {
@@ -171,9 +182,7 @@ impl MockView {
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
-
+        ));
         if self.is_running(server_id) {
             let (sink, rx) = channel_sink::<MockLogEvent>();
             if let Ok(sub_id) = mock_server_logs_subscribe_impl(
@@ -221,10 +230,15 @@ impl MockView {
     }
 
     pub fn refresh_statuses(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        let expected_ws = ws_id.clone();
+        self.status_refresh_task = Some(spawn_blocking_into(
             cx,
             move |state| mock_server_status_list_impl(state, ws_id),
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.status_refresh_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 if let Ok(statuses) = res {
                     this.statuses = statuses
                         .into_iter()
@@ -233,8 +247,7 @@ impl MockView {
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn open_create_server_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,7 +303,7 @@ impl MockView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 let mut srv = mock_server_new(state, &ws_id)?;
@@ -328,7 +341,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_draft(&mut self, cx: &mut Context<Self>) {
@@ -336,7 +348,7 @@ impl MockView {
         let Some(draft) = self.draft.clone() else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_server_save_impl(state, draft),
             |this, res, cx| {
@@ -367,7 +379,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_start_stop(&mut self, cx: &mut Context<Self>) {
@@ -382,7 +393,7 @@ impl MockView {
             .then(|| self.draft.clone())
             .flatten();
         let sid_ret = sid.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 if let Some(d) = draft_to_save {
@@ -426,14 +437,13 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
         let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_server_duplicate_impl(state, ws_id, sid),
             |this, res, cx| {
@@ -458,7 +468,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_server(&mut self, id: String, cx: &mut Context<Self>) {
@@ -466,7 +475,7 @@ impl MockView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_server_delete_impl(state, ws_id, id),
             move |this, res, cx| {
@@ -490,14 +499,13 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn reset_runtime_state(&mut self, cx: &mut Context<Self>) {
         let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_server_state_reset_impl(state, ws_id, sid),
             |this, res, cx| {
@@ -517,7 +525,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn suggest_free_port(&mut self, cx: &mut Context<Self>) {
@@ -528,7 +535,7 @@ impl MockView {
             .draft
             .as_ref()
             .map_or(3001, |s| s.port.saturating_add(1));
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_port_suggest_impl(state, ws_id, from_port),
             |this, res, cx| {
@@ -545,7 +552,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_recording(&mut self, cx: &mut Context<Self>) {
@@ -554,7 +560,7 @@ impl MockView {
         };
         let next = !self.status_of(&sid).is_some_and(|s| s.recording);
         let sid_ret = sid.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| mock_recording_set_impl(state, ws_id, sid, next),
             move |this, res, cx| {
@@ -583,6 +589,5 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }

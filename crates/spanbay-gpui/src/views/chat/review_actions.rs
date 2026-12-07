@@ -1,7 +1,9 @@
 //! Review panel state management, unified diff hunk parser, and density/review actions on
 //! [`ChatView`].
 
-use gpui_kit::Context;
+use std::sync::Arc;
+
+use gpui_kit::{Context, ListAlignment, ListState, SharedString, px};
 use spanbay_desktop::core::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_desktop::core::app::{
     agent_change_diff_impl, agent_change_net_diff_impl, agent_change_revert_hunk_impl,
@@ -14,6 +16,7 @@ use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::ChatView;
+pub use super::types::{CachedReviewDiff, DiffLineKind, ReviewDiffRow};
 use super::types::{DiffCommentChip, ReviewDiffMode, ReviewScope, TranscriptDensity};
 
 /// Maximum diff lines rendered in the review panel to keep large files bounded and fast.
@@ -31,34 +34,6 @@ pub(super) struct GroupedFileChange {
     pub is_deleted: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiffLineKind {
-    Context,
-    Add,
-    Del,
-}
-
-#[derive(Debug, Clone)]
-pub struct ParsedDiffLine {
-    pub kind: DiffLineKind,
-    pub line_no: usize,
-    pub text: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ParsedHunk {
-    pub header: String,
-    pub lines: Vec<ParsedDiffLine>,
-}
-
-#[derive(Debug, Clone)]
-pub struct CachedReviewDiff {
-    pub key: String,
-    pub hunks: Vec<ParsedHunk>,
-    pub omitted: usize,
-    pub binary: bool,
-}
-
 fn parse_hunk_coord(header: &str, prefix: char) -> usize {
     header
         .split_whitespace()
@@ -68,8 +43,12 @@ fn parse_hunk_coord(header: &str, prefix: char) -> usize {
         .unwrap_or(1)
 }
 
-pub(super) fn parse_unified_diff_hunks(diff: &str) -> (Vec<ParsedHunk>, usize) {
-    let mut hunks: Vec<ParsedHunk> = Vec::new();
+pub(super) fn parse_unified_diff_hunks(diff: &str, tab_size: u8) -> (Vec<ReviewDiffRow>, usize) {
+    let tab_spaces = " ".repeat(usize::from(tab_size.max(1)));
+    let mut rows: Vec<ReviewDiffRow> = Vec::new();
+    let mut hunk_ix = 0usize;
+    let mut line_ix = 0usize;
+    let mut in_hunk = false;
     let mut old_ln = 1usize;
     let mut new_ln = 1usize;
     let mut total_lines = 0usize;
@@ -80,15 +59,23 @@ pub(super) fn parse_unified_diff_hunks(diff: &str) -> (Vec<ParsedHunk>, usize) {
         if raw.starts_with("@@") {
             old_ln = parse_hunk_coord(raw, '-');
             new_ln = parse_hunk_coord(raw, '+');
-            hunks.push(ParsedHunk {
-                header: raw.to_owned(),
-                lines: Vec::new(),
+            let cur_hunk = if in_hunk {
+                hunk_ix += 1;
+                hunk_ix
+            } else {
+                in_hunk = true;
+                0
+            };
+            line_ix = 0;
+            rows.push(ReviewDiffRow::HunkHeader {
+                hunk_ix: cur_hunk,
+                header: SharedString::from(raw.to_owned()),
             });
             continue;
         }
-        let Some(cur) = hunks.last_mut() else {
+        if !in_hunk {
             continue;
-        };
+        }
         total_lines += 1;
         if total_lines > MAX_RENDERED_DIFF_LINES {
             continue;
@@ -107,14 +94,25 @@ pub(super) fn parse_unified_diff_hunks(diff: &str) -> (Vec<ParsedHunk>, usize) {
             new_ln += 1;
             (DiffLineKind::Context, n)
         };
-        cur.lines.push(ParsedDiffLine {
+        let expanded = if raw.contains('\t') {
+            raw.replace('\t', &tab_spaces)
+        } else {
+            raw.to_owned()
+        };
+        rows.push(ReviewDiffRow::Line {
+            hunk_ix,
+            line_ix,
             kind,
             line_no,
-            text: raw.to_owned(),
+            text: SharedString::from(expanded),
         });
+        line_ix += 1;
     }
     let omitted = total_lines.saturating_sub(MAX_RENDERED_DIFF_LINES);
-    (hunks, omitted)
+    if omitted > 0 {
+        rows.push(ReviewDiffRow::Omitted(omitted));
+    }
+    (rows, omitted)
 }
 
 pub(super) fn merge_file_status(a: FileChangeStatus, b: FileChangeStatus) -> FileChangeStatus {
@@ -166,7 +164,11 @@ impl ChatView {
             self.sidebar_collapsed = false;
             self.review_undo_precheck = false;
             self.review_tool_output = None;
-            self.review_comment_target = None;
+            if self.review_comment_target.take().is_some()
+                && let Some(cache) = &self.review_diff_cache
+            {
+                cache.list_state.remeasure_items(0..cache.rows.len());
+            }
             cx.notify();
         }
     }
@@ -249,7 +251,7 @@ impl ChatView {
                     Ok(list) => {
                         this.persisted_changes = list;
                         this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                        this.review_diff_cache = None;
+                        this.clear_review_diff_cache();
                         this.status_msg = Some((
                             Tone::Success,
                             crate::ui::tr(cx).chat().act_reverted_change().into(),
@@ -297,7 +299,7 @@ impl ChatView {
                             .any(|c| c.status == FileChangeStatus::Conflict);
                         this.persisted_changes = list;
                         this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                        this.review_diff_cache = None;
+                        this.clear_review_diff_cache();
                         if any_conflict && !force {
                             this.review_undo_precheck = true;
                         } else {
@@ -350,6 +352,9 @@ impl ChatView {
                 line,
                 comment,
             });
+        }
+        if let Some(cache) = &self.review_diff_cache {
+            cache.list_state.remeasure_items(0..cache.rows.len());
         }
         cx.notify();
     }
@@ -444,6 +449,30 @@ impl ChatView {
         }
         self.load_review_diff(cx);
     }
+    pub(super) fn clear_review_diff_cache(&mut self) {
+        self.tasks.review_diff_task = None;
+        self.review_diff_cache = None;
+        self.review_diff_error = None;
+    }
+
+    pub(super) fn expected_review_diff_key(
+        &self,
+        selected: &GroupedFileChange,
+        tab_size: u8,
+    ) -> Option<String> {
+        let single_id = self
+            .review_selected_change_id
+            .as_ref()
+            .filter(|id| selected.change_ids.contains(id))
+            .or_else(|| selected.active_ids.first())
+            .or_else(|| selected.change_ids.first())?;
+        let use_net = self.review_diff_mode == ReviewDiffMode::Net && selected.active_ids.len() > 1;
+        Some(if use_net {
+            format!("net:{}:tab={tab_size}", selected.active_ids.join(","))
+        } else {
+            format!("single:{single_id}:tab={tab_size}")
+        })
+    }
 
     pub(super) fn load_review_diff(&mut self, cx: &mut Context<Self>) {
         let groups = self.grouped_review_files();
@@ -453,25 +482,24 @@ impl ChatView {
             .and_then(|p| groups.iter().find(|g| &g.path == p))
             .or_else(|| groups.first())
         else {
-            self.review_diff_cache = None;
-            self.review_diff_error = None;
+            self.clear_review_diff_cache();
             return;
         };
         let ids_for_net = selected.active_ids.clone();
-        let target_id = self
+        let Some(single_id) = self
             .review_selected_change_id
             .clone()
             .filter(|id| selected.change_ids.contains(id))
             .or_else(|| selected.active_ids.first().cloned())
-            .or_else(|| selected.change_ids.first().cloned());
-        let Some(single_id) = target_id else {
+            .or_else(|| selected.change_ids.first().cloned())
+        else {
+            self.clear_review_diff_cache();
             return;
         };
+        let tab_size = crate::ui::code_editor_config(cx).tab_size;
         let use_net = self.review_diff_mode == ReviewDiffMode::Net && ids_for_net.len() > 1;
-        let cache_key = if use_net {
-            format!("net:{}", ids_for_net.join(","))
-        } else {
-            format!("single:{single_id}")
+        let Some(cache_key) = self.expected_review_diff_key(selected, tab_size) else {
+            return;
         };
         if self
             .review_diff_cache
@@ -480,30 +508,47 @@ impl ChatView {
         {
             return;
         }
+        let expected_sid = self.thread.session_id.clone();
         let key_check = cache_key;
-        let task = spawn_blocking_into(
+        self.tasks.review_diff_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                if use_net {
+                let dto = if use_net {
                     agent_change_net_diff_impl(state, &ids_for_net)
                         .or_else(|_| agent_change_diff_impl(state, &single_id))
                 } else {
                     agent_change_diff_impl(state, &single_id)
-                }
+                }?;
+                let rows = if dto.binary {
+                    Vec::new()
+                } else {
+                    parse_unified_diff_hunks(&dto.unified_diff, tab_size).0
+                };
+                Ok::<_, spanbay_desktop::core::error::AppError>((rows, dto.binary))
             },
             move |this, res, cx| {
+                this.tasks.review_diff_task = None;
+                if this.thread.session_id != expected_sid {
+                    return;
+                }
+                let groups = this.grouped_review_files();
+                let current_key = this
+                    .review_selected_path
+                    .as_ref()
+                    .and_then(|p| groups.iter().find(|g| &g.path == p))
+                    .or_else(|| groups.first())
+                    .and_then(|sel| this.expected_review_diff_key(sel, tab_size));
+                if current_key.as_deref() != Some(key_check.as_str()) {
+                    return;
+                }
                 match res {
-                    Ok(diff) => {
-                        let (hunks, omitted) = if diff.binary {
-                            (Vec::new(), 0)
-                        } else {
-                            parse_unified_diff_hunks(&diff.unified_diff)
-                        };
+                    Ok((rows, binary)) => {
+                        let count = rows.len();
                         this.review_diff_cache = Some(CachedReviewDiff {
                             key: key_check,
-                            hunks,
-                            omitted,
-                            binary: diff.binary,
+                            rows: Arc::from(rows),
+                            list_state: ListState::new(count, ListAlignment::Top, px(200.0)),
+                            binary,
                         });
                         this.review_diff_error = None;
                     }
@@ -513,60 +558,6 @@ impl ChatView {
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
-    }
-
-    pub fn set_active_binding(
-        &mut self,
-        workspace_id: Option<String>,
-        env_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let ws_changed = self.active_workspace_id != workspace_id;
-        let env_changed = self.active_environment_id != env_id;
-        if !ws_changed && !env_changed {
-            return;
-        }
-        self.active_workspace_id = workspace_id;
-        self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
-        self.active_environment_id = env_id;
-        if ws_changed {
-            self.invalidate_trigger_object_cache();
-            self.refresh_catalog(cx);
-        }
-        cx.notify();
-    }
-
-    pub fn set_active_workspace(&mut self, workspace_id: Option<String>, cx: &mut Context<Self>) {
-        if self.active_workspace_id == workspace_id {
-            return;
-        }
-        self.active_workspace_id = workspace_id;
-        self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
-        self.active_environment_id = None;
-        self.invalidate_trigger_object_cache();
-        self.refresh_catalog(cx);
-        cx.notify();
-    }
-
-    pub fn set_active_environment(&mut self, env_id: Option<String>, cx: &mut Context<Self>) {
-        if self.active_environment_id == env_id {
-            return;
-        }
-        self.active_environment_id = env_id;
-        cx.notify();
-    }
-
-    #[must_use]
-    pub fn pending_attention_count(&self) -> usize {
-        self.board.as_ref().map_or_else(
-            || {
-                self.thread.pending_approvals.len()
-                    + self.thread.open_gates.len()
-                    + usize::from(self.thread.cost_pause.is_some())
-            },
-            |b| b.needs_you.len(),
-        )
+        ));
     }
 }

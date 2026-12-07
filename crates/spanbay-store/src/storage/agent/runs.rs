@@ -1,5 +1,7 @@
 //! Run rows (`agent_runs`): background-run bookkeeping, crash recovery and usage attribution.
 
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, params};
 
 use spanbay_model::agent::{AgentRunKind, AgentRunStatus, AgentRunSummary, SubagentRole};
@@ -112,39 +114,37 @@ impl RawRun {
 impl WorkspaceStore {
     /// Stores a new run row. `last_seq` is not persisted.
     pub fn insert_agent_run(&self, run: &AgentRunSummary) -> Result<(), StorageError> {
-        self.connection.execute(
-            &format!(
-                "INSERT INTO agent_runs ({RUN_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19, ?20, ?21)"
-            ),
-            params![
-                run.run_id,
-                run.session_id,
-                run.parent_run_id,
-                run.status.as_str(),
-                run.model_label,
-                run.iterations,
-                serde_json::to_string(&run.usage)?,
-                run.cost_micro_usd,
-                run.started_at_ms,
-                run.finished_at_ms,
-                run.error,
-                run.parent_call_id,
-                run.kind.as_str(),
-                run.last_event_ms,
-                run.stop_reason,
-                run.error_kind,
-                run.target.as_ref().map(serde_json::to_string).transpose()?,
-                run.last_step,
-                run.failure
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()?,
-                run.role.map(SubagentRole::as_str),
-                run.cost_currency,
-            ],
-        )?;
+        let mut stmt = self.connection.prepare_cached(&format!(
+            "INSERT INTO agent_runs ({RUN_COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17, ?18, ?19, ?20, ?21)"
+        ))?;
+        stmt.execute(params![
+            run.run_id,
+            run.session_id,
+            run.parent_run_id,
+            run.status.as_str(),
+            run.model_label,
+            run.iterations,
+            serde_json::to_string(&run.usage)?,
+            run.cost_micro_usd,
+            run.started_at_ms,
+            run.finished_at_ms,
+            run.error,
+            run.parent_call_id,
+            run.kind.as_str(),
+            run.last_event_ms,
+            run.stop_reason,
+            run.error_kind,
+            run.target.as_ref().map(serde_json::to_string).transpose()?,
+            run.last_step,
+            run.failure
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+            run.role.map(SubagentRole::as_str),
+            run.cost_currency,
+        ])?;
         Ok(())
     }
 
@@ -153,36 +153,34 @@ impl WorkspaceStore {
     /// The session, kind, role, parent links and start time never change. Returns whether the run
     /// exists.
     pub fn update_agent_run(&self, run: &AgentRunSummary) -> Result<bool, StorageError> {
-        Ok(self.connection.execute(
-            "
-            UPDATE agent_runs
-            SET status = ?2, model_label = ?3, iterations = ?4, usage_json = ?5,
-                cost_micro_usd = ?6, finished_at_ms = ?7, error = ?8, last_event_ms = ?9,
-                stop_reason = ?10, error_kind = ?11, target_json = ?12,
-                last_step = ?13, failure_json = ?14, cost_currency = ?15
-            WHERE id = ?1
-            ",
-            params![
-                run.run_id,
-                run.status.as_str(),
-                run.model_label,
-                run.iterations,
-                serde_json::to_string(&run.usage)?,
-                run.cost_micro_usd,
-                run.finished_at_ms,
-                run.error,
-                run.last_event_ms,
-                run.stop_reason,
-                run.error_kind,
-                run.target.as_ref().map(serde_json::to_string).transpose()?,
-                run.last_step,
-                run.failure
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()?,
-                run.cost_currency,
-            ],
-        )? > 0)
+        let mut stmt = self.connection.prepare_cached(
+            "UPDATE agent_runs
+             SET status = ?2, model_label = ?3, iterations = ?4, usage_json = ?5,
+                 cost_micro_usd = ?6, finished_at_ms = ?7, error = ?8, last_event_ms = ?9,
+                 stop_reason = ?10, error_kind = ?11, target_json = ?12,
+                 last_step = ?13, failure_json = ?14, cost_currency = ?15
+             WHERE id = ?1",
+        )?;
+        Ok(stmt.execute(params![
+            run.run_id,
+            run.status.as_str(),
+            run.model_label,
+            run.iterations,
+            serde_json::to_string(&run.usage)?,
+            run.cost_micro_usd,
+            run.finished_at_ms,
+            run.error,
+            run.last_event_ms,
+            run.stop_reason,
+            run.error_kind,
+            run.target.as_ref().map(serde_json::to_string).transpose()?,
+            run.last_step,
+            run.failure
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+            run.cost_currency,
+        ])? > 0)
     }
 
     pub fn get_agent_run(&self, id: &str) -> Result<Option<AgentRunSummary>, StorageError> {
@@ -194,6 +192,27 @@ impl WorkspaceStore {
             .optional()?
             .map(RawRun::into_domain)
             .transpose()
+    }
+
+    /// Batch-loads persisted run summaries for `run_ids`; unknown ids are absent.
+    pub fn agent_runs_by_ids(
+        &self,
+        run_ids: &[String],
+    ) -> Result<HashMap<String, AgentRunSummary>, StorageError> {
+        if run_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS} FROM agent_runs
+             WHERE id IN (SELECT value FROM json_each(?1))"
+        ))?;
+        let rows = statement.query_map(params![serde_json::to_string(run_ids)?], run_from_row)?;
+        let mut map = HashMap::with_capacity(run_ids.len());
+        for row in rows {
+            let summary = row?.into_domain()?;
+            map.insert(summary.run_id.clone(), summary);
+        }
+        Ok(map)
     }
 
     /// Lists runs, newest start first, at most `limit`: of one session or of all, only the
@@ -262,14 +281,11 @@ impl WorkspaceStore {
 
     /// Whether `session_id` has a queued, running or approval-waiting run.
     pub fn has_active_agent_run(&self, session_id: &str) -> Result<bool, StorageError> {
-        Ok(self.connection.query_row(
-            &format!(
-                "SELECT EXISTS (SELECT 1 FROM agent_runs
-                                WHERE session_id = ?1 AND status IN {ACTIVE_RUN_STATUSES})"
-            ),
-            params![session_id],
-            |row| row.get(0),
-        )?)
+        let mut stmt = self.connection.prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM agent_runs
+                            WHERE session_id = ?1 AND status IN {ACTIVE_RUN_STATUSES})"
+        ))?;
+        Ok(stmt.query_row(params![session_id], |row| row.get(0))?)
     }
 
     /// Marks every run a previous process left `queued`, `running` or `waiting_approval` as

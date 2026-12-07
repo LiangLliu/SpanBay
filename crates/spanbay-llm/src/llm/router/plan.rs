@@ -91,6 +91,271 @@ impl RequestNeeds {
         needs
     }
 
+    /// Lightweight wire-JSON extraction equivalent to [`RequestNeeds::from_hub`] without decoding
+    /// or cloning large multi-megabyte request payloads on the same-protocol passthrough path.
+    #[must_use]
+    pub fn from_wire(protocol: Protocol, json: &serde_json::Value) -> Self {
+        use serde_json::Value;
+        use std::hash::{Hash, Hasher};
+
+        fn scan_anthropic_parts(parts: &[Value], needs: &mut RequestNeeds) {
+            for part in parts {
+                match part.get("type").and_then(Value::as_str) {
+                    Some("image") => needs.vision = true,
+                    Some("document") => needs.document = true,
+                    Some("tool_result") => {
+                        if let Some(inner) = part.get("content").and_then(Value::as_array) {
+                            scan_anthropic_parts(inner, needs);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        fn scan_openai_parts(parts: &[Value], needs: &mut RequestNeeds) {
+            for part in parts {
+                match part.get("type").and_then(Value::as_str) {
+                    Some("image_url" | "input_image") => needs.vision = true,
+                    Some("file" | "input_file" | "document") => needs.document = true,
+                    _ => {}
+                }
+            }
+        }
+
+        fn scan_gemini_parts(parts: &[Value], needs: &mut RequestNeeds) {
+            use crate::llm::adapters::{GeminiMedia, classify_gemini_mime};
+
+            for part in parts {
+                for field in ["inlineData", "inline_data", "fileData", "file_data"] {
+                    if let Some(blob) = part.get(field) {
+                        let mime = blob
+                            .get("mimeType")
+                            .or_else(|| blob.get("mime_type"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        match classify_gemini_mime(mime) {
+                            Some(GeminiMedia::Image) => needs.vision = true,
+                            Some(GeminiMedia::Document) => needs.document = true,
+                            Some(GeminiMedia::Audio) | None => {}
+                        }
+                    }
+                }
+                if let Some(resp) = part
+                    .get("functionResponse")
+                    .or_else(|| part.get("function_response"))
+                    && let Some(inner) = resp.get("parts").and_then(Value::as_array)
+                {
+                    scan_gemini_parts(inner, needs);
+                }
+            }
+        }
+
+        let mut needs = Self::default();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut any_affinity = false;
+        let mut hash_text = |text: &str| {
+            if !text.is_empty() {
+                any_affinity = true;
+                text.hash(&mut hasher);
+            }
+        };
+
+        match protocol {
+            Protocol::OpenaiChat => {
+                needs.tools = json
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+                    || json
+                        .get("functions")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty());
+                let mut first_non_sys: Option<&Value> = None;
+                if let Some(msgs) = json.get("messages").and_then(Value::as_array) {
+                    for msg in msgs {
+                        let role = msg.get("role").and_then(Value::as_str).unwrap_or_default();
+                        if matches!(role, "system" | "developer") {
+                            match msg.get("content") {
+                                Some(Value::String(s)) => hash_text(s),
+                                Some(Value::Array(arr)) => {
+                                    for p in arr {
+                                        if let Some(t) = p.get("text").and_then(Value::as_str) {
+                                            hash_text(t);
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        } else if first_non_sys.is_none() {
+                            first_non_sys = Some(msg);
+                        }
+                        if let Some(arr) = msg.get("content").and_then(Value::as_array) {
+                            scan_openai_parts(arr, &mut needs);
+                        }
+                    }
+                }
+                if let Some(first) = first_non_sys {
+                    match first.get("content") {
+                        Some(Value::String(s)) => hash_text(s),
+                        Some(Value::Array(arr)) => {
+                            for p in arr {
+                                if let Some(t) = p.get("text").and_then(Value::as_str) {
+                                    hash_text(t);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Protocol::AnthropicMessages => {
+                needs.tools = json
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| {
+                        a.iter().any(|t| {
+                            !t.get("type")
+                                .and_then(Value::as_str)
+                                .is_some_and(|ty| ty.starts_with("web_search"))
+                        })
+                    });
+                match json.get("system") {
+                    Some(Value::String(s)) => hash_text(s),
+                    Some(Value::Array(arr)) => {
+                        for p in arr {
+                            if let Some(t) = p.get("text").and_then(Value::as_str) {
+                                hash_text(t);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(msgs) = json.get("messages").and_then(Value::as_array) {
+                    if let Some(first) = msgs.first() {
+                        match first.get("content") {
+                            Some(Value::String(s)) => hash_text(s),
+                            Some(Value::Array(arr)) => {
+                                for p in arr {
+                                    if p.get("type").and_then(Value::as_str) == Some("text")
+                                        && let Some(t) = p.get("text").and_then(Value::as_str)
+                                    {
+                                        hash_text(t);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    for msg in msgs {
+                        if let Some(arr) = msg.get("content").and_then(Value::as_array) {
+                            scan_anthropic_parts(arr, &mut needs);
+                        }
+                    }
+                }
+            }
+            Protocol::OpenaiResponses => {
+                needs.tools = json
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| {
+                        a.iter()
+                            .any(|t| t.get("type").and_then(Value::as_str) == Some("function"))
+                    });
+                if let Some(s) = json.get("instructions").and_then(Value::as_str) {
+                    hash_text(s);
+                }
+                match json.get("input") {
+                    Some(Value::String(s)) => hash_text(s),
+                    Some(Value::Array(items)) => {
+                        let mut first_non_sys: Option<&Value> = None;
+                        for item in items {
+                            let role = item.get("role").and_then(Value::as_str).unwrap_or_default();
+                            if matches!(role, "system" | "developer") {
+                                match item.get("content") {
+                                    Some(Value::String(s)) => hash_text(s),
+                                    Some(Value::Array(arr)) => {
+                                        for p in arr {
+                                            if let Some(t) = p.get("text").and_then(Value::as_str) {
+                                                hash_text(t);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            } else if first_non_sys.is_none() {
+                                first_non_sys = Some(item);
+                            }
+                            if let Some(arr) = item.get("content").and_then(Value::as_array) {
+                                scan_openai_parts(arr, &mut needs);
+                            }
+                            if let Some(arr) = item.get("output").and_then(Value::as_array) {
+                                scan_openai_parts(arr, &mut needs);
+                            }
+                        }
+                        if let Some(first) = first_non_sys {
+                            match first.get("content") {
+                                Some(Value::String(s)) => hash_text(s),
+                                Some(Value::Array(arr)) => {
+                                    for p in arr {
+                                        if let Some(t) = p.get("text").and_then(Value::as_str) {
+                                            hash_text(t);
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Protocol::Gemini => {
+                needs.tools = json
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| {
+                        a.iter().any(|t| {
+                            t.get("functionDeclarations")
+                                .or_else(|| t.get("function_declarations"))
+                                .and_then(Value::as_array)
+                                .is_some_and(|d| !d.is_empty())
+                        })
+                    });
+                if let Some(sys) = json
+                    .get("systemInstruction")
+                    .or_else(|| json.get("system_instruction"))
+                    && let Some(parts) = sys.get("parts").and_then(Value::as_array)
+                {
+                    for p in parts {
+                        if let Some(t) = p.get("text").and_then(Value::as_str) {
+                            hash_text(t);
+                        }
+                    }
+                }
+                if let Some(contents) = json.get("contents").and_then(Value::as_array) {
+                    if let Some(first) = contents.first()
+                        && let Some(parts) = first.get("parts").and_then(Value::as_array)
+                    {
+                        for p in parts {
+                            if let Some(t) = p.get("text").and_then(Value::as_str) {
+                                hash_text(t);
+                            }
+                        }
+                    }
+                    for item in contents {
+                        if let Some(parts) = item.get("parts").and_then(Value::as_array) {
+                            scan_gemini_parts(parts, &mut needs);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        needs.affinity = any_affinity.then(|| hasher.finish());
+        needs
+    }
+
     /// The first capability the request needs that `model` is *known* not to have (measured or
     /// set by the user; a model that was never probed lacks nothing).
     fn missing(self, model: Option<&ProviderModel>) -> Option<Capability> {
@@ -343,7 +608,11 @@ struct Leftovers {
 
 impl RoutingSnapshot {
     /// The stored model `provider_id`/`model_id`, if the provider has it in its list.
-    fn stored_model(&self, provider_id: &str, model_id: &str) -> Option<&ProviderModel> {
+    pub(super) fn stored_model(&self, provider_id: &str, model_id: &str) -> Option<&ProviderModel> {
+        if self.indexes.built {
+            let idx = *self.indexes.models_by_key.get(provider_id)?.get(model_id)?;
+            return self.models.get(idx);
+        }
         self.models
             .iter()
             .find(|model| model.provider_id == provider_id && model.model_id == model_id)
@@ -837,5 +1106,167 @@ impl RoutingSnapshot {
     pub fn has_model(&self, model: &ModelRef) -> bool {
         self.stored_model(&model.provider_id, &model.model)
             .is_some()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod from_wire_tests {
+    use super::*;
+    use crate::llm::adapters::{InboundHint, codec};
+
+    #[test]
+    fn from_wire_matches_from_hub_capabilities_across_protocols() {
+        let cases: [(Protocol, serde_json::Value); 4] = [
+            (
+                Protocol::OpenaiChat,
+                serde_json::json!({
+                    "model": "gpt-4o",
+                    "tools": [{"type": "function", "function": {"name": "f", "parameters": {}}}],
+                    "messages": [
+                        {"role": "system", "content": "sys"},
+                        {"role": "user", "content": [
+                            {"type": "text", "text": "hello"},
+                            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                            {"type": "file", "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,AA=="}}
+                        ]}
+                    ]
+                }),
+            ),
+            (
+                Protocol::AnthropicMessages,
+                serde_json::json!({
+                    "model": "claude",
+                    "max_tokens": 128,
+                    "system": "sys",
+                    "tools": [{"name": "f", "input_schema": {"type": "object"}}],
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "hello"},
+                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}},
+                            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "AA=="}}
+                        ]
+                    }]
+                }),
+            ),
+            (
+                Protocol::OpenaiResponses,
+                serde_json::json!({
+                    "model": "gpt-5",
+                    "instructions": "sys",
+                    "tools": [{"type": "function", "name": "f", "parameters": {}}],
+                    "input": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "hello"},
+                            {"type": "input_image", "image_url": "data:image/png;base64,AA=="},
+                            {"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,AA=="}
+                        ]
+                    }]
+                }),
+            ),
+            (
+                Protocol::Gemini,
+                serde_json::json!({
+                    "systemInstruction": {"parts": [{"text": "sys"}]},
+                    "tools": [{"functionDeclarations": [{"name": "f", "parameters": {"type": "OBJECT"}}]}],
+                    "contents": [{
+                        "role": "user",
+                        "parts": [
+                            {"text": "hello"},
+                            {"inlineData": {"mimeType": "image/png", "data": "AA=="}},
+                            {"inlineData": {"mimeType": "application/pdf", "data": "AA=="}}
+                        ]
+                    }]
+                }),
+            ),
+        ];
+        for (proto, body) in cases {
+            let wire = RequestNeeds::from_wire(proto, &body);
+            let hint = InboundHint {
+                model: Some("m".into()),
+                stream: false,
+            };
+            let hub = codec(proto).unwrap().decode_request(&body, &hint).unwrap();
+            let from_hub = RequestNeeds::from_hub(&hub);
+            assert_eq!(wire.vision, from_hub.vision, "{proto:?} vision");
+            assert_eq!(wire.document, from_hub.document, "{proto:?} document");
+            assert_eq!(wire.tools, from_hub.tools, "{proto:?} tools");
+            assert_eq!(
+                wire.affinity.is_some(),
+                from_hub.affinity.is_some(),
+                "{proto:?} affinity"
+            );
+        }
+    }
+
+    #[test]
+    fn from_wire_gemini_scans_function_response_parts_and_normalizes_mime() {
+        let hint = InboundHint {
+            model: Some("gemini-2.5".into()),
+            stream: false,
+        };
+        let body = serde_json::json!({
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": "screenshot",
+                            "response": {"result": "ok"},
+                            "parts": [
+                                {"inlineData": {"mimeType": "IMAGE/PNG; charset=binary", "data": "AA=="}}
+                            ]
+                        }
+                    },
+                    {
+                        "function_response": {
+                            "name": "read_doc",
+                            "response": {"result": "ok"},
+                            "parts": [
+                                {"inline_data": {"mime_type": "Text/Plain; charset=utf-8", "data": "AA=="}}
+                            ]
+                        }
+                    },
+                    {"inlineData": {"mimeType": "AUDIO/WAV", "data": "AA=="}}
+                ]
+            }]
+        });
+        let wire = RequestNeeds::from_wire(Protocol::Gemini, &body);
+        let hub = codec(Protocol::Gemini)
+            .unwrap()
+            .decode_request(&body, &hint)
+            .unwrap();
+        let from_hub = RequestNeeds::from_hub(&hub);
+        assert!(wire.vision && wire.document);
+        assert_eq!(
+            (wire.vision, wire.document),
+            (from_hub.vision, from_hub.document)
+        );
+
+        // Uppercase image MIME must set vision (not document); audio and unsupported video must not set document.
+        let audio_and_video = serde_json::json!({
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"inlineData": {"mimeType": "AUDIO/MPEG", "data": "AA=="}},
+                    {"inlineData": {"mimeType": "video/mp4", "data": "AA=="}}
+                ]
+            }]
+        });
+        let wire = RequestNeeds::from_wire(Protocol::Gemini, &audio_and_video);
+        assert!(!wire.vision && !wire.document);
+
+        let upper_img = serde_json::json!({
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"inlineData": {"mimeType": " IMAGE/JPEG ", "data": "AA=="}}
+                ]
+            }]
+        });
+        let wire = RequestNeeds::from_wire(Protocol::Gemini, &upper_img);
+        assert!(wire.vision && !wire.document);
     }
 }

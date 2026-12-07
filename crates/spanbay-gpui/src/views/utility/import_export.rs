@@ -100,7 +100,9 @@ pub struct ImportExportModal {
     pub collections: Vec<CollectionDto>,
     pub environments: Vec<EnvironmentDto>,
     pub status_note: Option<(Tone, String)>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) preview_task: Option<Task<()>>,
+    pub(super) catalog_task: Option<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl ImportExportModal {
@@ -126,7 +128,9 @@ impl ImportExportModal {
             collections: Vec::new(),
             environments: Vec::new(),
             status_note: None,
-            _tasks: Vec::new(),
+            preview_task: None,
+            catalog_task: None,
+            pending_tasks: crate::bridge::TaskBag::default(),
         }
     }
 
@@ -209,7 +213,20 @@ impl ImportExportModal {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.catalog_task = Some(task);
+    }
+
+    pub(super) fn run_blocking<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.pending_tasks.spawn_blocking(cx, work, done);
     }
 }
 

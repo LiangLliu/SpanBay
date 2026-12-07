@@ -10,7 +10,6 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::core::sync::SyncImportOptions;
 use spanbay_desktop::services::{HostDialog as _, RfdDialog};
 
-use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::SettingsView;
@@ -22,7 +21,7 @@ impl SettingsView {
         if path.is_empty() {
             return;
         }
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| reveal_path_impl(state, &path),
             |this, res, cx| {
@@ -31,7 +30,6 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn pick_sync_directory(&mut self, cx: &mut Context<Self>) {
@@ -88,7 +86,7 @@ impl SettingsView {
             return;
         }
         let dir_clone = dir.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| inspect_sync_folder_impl(state, &dir_clone),
             move |this, res, cx| {
@@ -109,7 +107,6 @@ impl SettingsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn confirm_sync_include_secrets(&mut self, cx: &mut Context<Self>) {
@@ -127,24 +124,22 @@ impl SettingsView {
         }
         self.sync_busy = true;
         cx.notify();
-        let task =
-            spawn_blocking_into(cx, remove_secrets_from_folder_impl, move |this, res, cx| {
-                this.sync_busy = false;
-                match res {
-                    Ok(n) => {
-                        this.set_flash(
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .settings()
-                                .actions_sync_replaced_secrets_with_placeholders_in(n),
-                            cx,
-                        );
-                        this.refresh_data_and_sync(cx);
-                    }
-                    Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
+        self.run_blocking(cx, remove_secrets_from_folder_impl, move |this, res, cx| {
+            this.sync_busy = false;
+            match res {
+                Ok(n) => {
+                    this.set_flash(
+                        Tone::Success,
+                        crate::ui::tr(cx)
+                            .settings()
+                            .actions_sync_replaced_secrets_with_placeholders_in(n),
+                        cx,
+                    );
+                    this.refresh_data_and_sync(cx);
                 }
-            });
-        self._tasks.push(task);
+                Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
+            }
+        });
     }
 
     pub fn export_sync_now(&mut self, cx: &mut Context<Self>) {
@@ -153,7 +148,7 @@ impl SettingsView {
         }
         self.sync_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             |state| sync_export_impl(state, None),
             move |this, res, cx| {
@@ -184,7 +179,6 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn preview_sync_import(&mut self, cx: &mut Context<Self>) {
@@ -193,7 +187,7 @@ impl SettingsView {
         }
         self.sync_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             |state| sync_preview_impl(state, None),
             |this, res, cx| {
@@ -210,7 +204,6 @@ impl SettingsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn confirm_sync_import(&mut self, cx: &mut Context<Self>) {
@@ -230,7 +223,7 @@ impl SettingsView {
         };
         self.sync_busy = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| sync_import_impl(state, None, &opts),
             move |this, res, cx| {
@@ -255,6 +248,5 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 }

@@ -32,6 +32,19 @@ const LIST_COLUMNS: &str = "
     origin_ref
 ";
 
+/// Columns for HAR export: includes sent request, response headers, and fallback request snapshot
+/// when `sent_request_json` is NULL, while skipping call chains and origin refs.
+const EXPORT_COLUMNS: &str = "
+    id, workspace_id, request_id, environment_id, result_kind, request_name, method, request_url,
+    status_code, status_text, final_url, elapsed_ms, body_size_bytes, attempt_count,
+    response_body_preview, response_body_truncated, error_kind, error_message, executed_at,
+    CASE WHEN sent_request_json IS NULL THEN request_snapshot_json ELSE NULL END AS request_snapshot_json,
+    source, source_name, source_id, run_id, protocol, timing_json,
+    environment_name, response_headers_json, response_headers_truncated,
+    sent_request_json, NULL AS call_chain_json, connect_phase, check_passed, check_failed,
+    NULL AS origin_ref
+";
+
 impl WorkspaceStore {
     /// Newest entries of a workspace, without the heavy blobs.
     #[cfg(any(test, feature = "test-support"))]
@@ -100,29 +113,41 @@ impl WorkspaceStore {
             }
             _ => None,
         };
+        let is_unfiltered = run_id.is_none() && filter.is_empty();
         if let Some(cursor) = cursor {
             let at = clause.bind(Value::Text(cursor.executed_at.clone()));
             let id = clause.bind(Value::Text(cursor.id.clone()));
-            clause.sql.push_str(&format!(
-                " AND (executed_at < ?{at} OR (executed_at = ?{at} AND id < ?{id}))"
-            ));
+            clause
+                .sql
+                .push_str(&format!(" AND (executed_at, id) < (?{at}, ?{id})"));
         }
         let limit_index = clause.bind(Value::Integer(i64::from(page_size) + 1));
-        // `prepare`, not `prepare_cached`: the filter shapes outnumber the statement cache.
-        let mut statement = self.connection.prepare(&format!(
+        let sql = format!(
             "SELECT {LIST_COLUMNS} FROM execution_history WHERE {}
              ORDER BY executed_at DESC, id DESC LIMIT ?{limit_index}",
             clause.sql
-        ))?;
-        let rows = statement.query_map(
-            params_from_iter(clause.params.iter()),
-            stored_execution_history_row,
-        )?;
+        );
         let mut entries = Vec::new();
-        for row in rows {
-            entries.push(row?.into_domain()?);
+        if is_unfiltered {
+            let mut statement = self.connection.prepare_cached(&sql)?;
+            let rows = statement.query_map(
+                params_from_iter(clause.params.iter()),
+                stored_execution_history_row,
+            )?;
+            for row in rows {
+                entries.push(row?.into_domain()?);
+            }
+        } else {
+            // `prepare`, not `prepare_cached`: the filter shapes outnumber the statement cache.
+            let mut statement = self.connection.prepare(&sql)?;
+            let rows = statement.query_map(
+                params_from_iter(clause.params.iter()),
+                stored_execution_history_row,
+            )?;
+            for row in rows {
+                entries.push(row?.into_domain()?);
+            }
         }
-        drop(statement);
 
         let next_cursor = if entries.len() > page_size as usize {
             entries.truncate(page_size as usize);
@@ -160,14 +185,20 @@ impl WorkspaceStore {
     }
 
     fn count_matching(&self, clause: &Clause) -> Result<u64, StorageError> {
-        let count: i64 = self.connection.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM execution_history WHERE {}",
-                clause.sql
-            ),
-            params_from_iter(clause.params.iter()),
-            |row| row.get(0),
-        )?;
+        let sql = format!(
+            "SELECT COUNT(*) FROM execution_history WHERE {}",
+            clause.sql
+        );
+        let count: i64 = if clause.params.len() == 1 {
+            self.connection
+                .prepare_cached(&sql)?
+                .query_row(params_from_iter(clause.params.iter()), |row| row.get(0))?
+        } else {
+            self.connection
+                .query_row(&sql, params_from_iter(clause.params.iter()), |row| {
+                    row.get(0)
+                })?
+        };
 
         Ok(to_u64(count))
     }
@@ -259,5 +290,92 @@ impl WorkspaceStore {
             self.fill_origin_labels(std::slice::from_mut(entry))?;
         }
         Ok(entry)
+    }
+
+    /// Pages through history entries for HAR export without count, run-summary, collection-path,
+    /// or origin-label queries.
+    pub fn query_execution_history_for_export(
+        &self,
+        workspace_id: &str,
+        filter: &HistoryFilter,
+        limit: u32,
+        cursor: Option<&HistoryCursor>,
+    ) -> Result<(Vec<ExecutionHistoryEntry>, Option<HistoryCursor>), StorageError> {
+        let page_size = limit.clamp(1, MAX_PAGE_ROWS);
+        let mut clause = filter_clause(workspace_id, filter);
+        if let Some(cursor) = cursor {
+            let at = clause.bind(Value::Text(cursor.executed_at.clone()));
+            let id = clause.bind(Value::Text(cursor.id.clone()));
+            clause
+                .sql
+                .push_str(&format!(" AND (executed_at, id) < (?{at}, ?{id})"));
+        }
+        let limit_index = clause.bind(Value::Integer(i64::from(page_size) + 1));
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {EXPORT_COLUMNS} FROM execution_history WHERE {}
+             ORDER BY executed_at DESC, id DESC LIMIT ?{limit_index}",
+            clause.sql
+        ))?;
+        let rows = statement.query_map(
+            params_from_iter(clause.params.iter()),
+            stored_execution_history_row,
+        )?;
+        let mut entries = Vec::with_capacity(page_size as usize + 1);
+        for row in rows {
+            entries.push(row?.into_domain()?);
+        }
+        drop(statement);
+        let next_cursor = if entries.len() > page_size as usize {
+            entries.truncate(page_size as usize);
+            entries.last().map(|entry| HistoryCursor {
+                executed_at: entry.executed_at.clone(),
+                id: entry.id.as_str().to_owned(),
+            })
+        } else {
+            None
+        };
+        Ok((entries, next_cursor))
+    }
+
+    /// Loads a batch of history entries by id for HAR export, preserving `ids` order and skipping
+    /// foreign-workspace or missing rows as well as collection-path/origin-label enrichment.
+    pub fn get_execution_history_for_export_by_ids(
+        &self,
+        workspace_id: &str,
+        ids: &[HistoryEntryId],
+    ) -> Result<Vec<ExecutionHistoryEntry>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids_json = serde_json::to_string(ids)?;
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {EXPORT_COLUMNS} FROM execution_history
+             WHERE workspace_id = ?1 AND id IN (SELECT value FROM json_each(?2))"
+        ))?;
+        let rows = statement.query_map(
+            params![workspace_id, ids_json],
+            stored_execution_history_row,
+        )?;
+        let mut by_id = std::collections::HashMap::with_capacity(ids.len());
+        for row in rows {
+            let entry = row?.into_domain()?;
+            by_id.insert(entry.id.clone(), entry);
+        }
+        let mut remaining = std::collections::HashMap::with_capacity(ids.len());
+        for id in ids {
+            *remaining.entry(id).or_insert(0usize) += 1;
+        }
+        Ok(ids
+            .iter()
+            .filter_map(|id| {
+                let count = remaining.get_mut(id)?;
+                *count -= 1;
+                if *count == 0 {
+                    by_id.remove(id)
+                } else {
+                    by_id.get(id).cloned()
+                }
+            })
+            .collect())
     }
 }

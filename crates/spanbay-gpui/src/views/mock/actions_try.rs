@@ -10,7 +10,7 @@ use spanbay_desktop::core::model::{
     AuthConfig, HttpMethod, KeyValue, NetworkOptions, ProtocolKind, RequestBody,
 };
 
-use crate::bridge::{runtime, spawn_async_into};
+use crate::bridge::runtime;
 use crate::ui::Tone;
 
 use super::state::{MockHandoff, MockView};
@@ -72,7 +72,7 @@ impl MockView {
             confirmed: Some(true),
             save_to_history: Some(false),
         };
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move { request_execute_draft_impl(&state, input, None).await },
             move |this, res, cx| {
@@ -90,7 +90,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn test_callback_now(&mut self, cx: &mut Context<Self>) {
@@ -133,7 +132,7 @@ impl MockView {
             confirmed: Some(true),
             save_to_history: Some(false),
         };
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move { request_execute_draft_impl(&state, input, None).await },
             |this, res, cx| {
@@ -160,7 +159,6 @@ impl MockView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }
 

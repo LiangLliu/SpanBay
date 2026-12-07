@@ -6,6 +6,7 @@ mod agent;
 mod attachments;
 mod collection_runs;
 mod cookies;
+mod counts;
 mod data_usage;
 mod environments;
 mod error;
@@ -30,7 +31,7 @@ mod tree;
 mod vault;
 
 pub use agent::{
-    BoardRunIds, MCP_REVIEW_PENDING, PendingChanges, RunExtras, SpanBayBinding,
+    BoardRunIds, MCP_REVIEW_PENDING, PendingChanges, RunExtras, SessionBoardMeta, SpanBayBinding,
     SubagentStatusCounts, UnseenRun,
 };
 pub use cookies::{COOKIE_JAR_MAX_ROWS, COOKIE_MAX_BYTES};

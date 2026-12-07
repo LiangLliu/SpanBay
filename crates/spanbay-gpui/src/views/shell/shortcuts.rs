@@ -17,7 +17,6 @@ use crate::app::actions::{
     ToggleConsole, TogglePalette, ToggleReviewPanel, ToggleShortcutsOverlay, ToggleSidebar,
     ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, contexts, current_shortcut_os,
 };
-use crate::bridge::spawn_blocking_into;
 use crate::ui::{WindowExt as _, sync_window_scale};
 const UI_FONT_MIN: u8 = 10;
 const UI_FONT_MAX: u8 = 26;
@@ -333,7 +332,7 @@ impl AppShell {
             "ui_font_size": ui_font_size,
             "mono_font_size": mono_font_size,
         });
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSettingsSection::Appearance, &patch),
             |this, res, cx| {
@@ -344,7 +343,6 @@ impl AppShell {
                 }
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 

@@ -17,6 +17,8 @@ pub mod actions_ai;
 pub mod actions_compare;
 pub mod actions_crud;
 pub mod actions_exec;
+mod actions_open;
+mod actions_reload;
 pub mod actions_runner;
 pub mod actions_tools;
 pub mod actions_tree;
@@ -45,6 +47,7 @@ pub mod runner_and_settings;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod sidebar_nodes;
+mod sidebar_tree;
 pub mod state_hydrate;
 pub mod state_sync;
 pub mod toolbar;
@@ -52,8 +55,9 @@ pub mod toolbar_url;
 pub mod vars_popover;
 pub mod widgets_init;
 
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
 use gpui_kit::{
     Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
@@ -68,7 +72,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::llm::store::ProviderModel;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::model::settings::Settings;
-use spanbay_desktop::core::model::{Folder, Request};
+use spanbay_desktop::core::model::{Folder, Request, SidebarRequest};
 
 use crate::bridge::runtime;
 use crate::ui::{
@@ -86,10 +90,14 @@ pub struct RequestsView {
     pub settings: Settings,
     pub collections: Vec<CollectionDto>,
     pub folders: Vec<Folder>,
-    pub requests: Vec<Request>,
+    pub requests: Vec<SidebarRequest>,
+    pub tree_index: model::SidebarTreeIndex,
+    pub(super) sidebar_list_state: gpui_kit::ListState,
+    sidebar_cache: RefCell<sidebar_tree::SidebarCache>,
     pub environments: Vec<EnvironmentDto>,
     pub active_env_id: Option<String>,
     pub resolved_vars: Vec<ResolvedVariable>,
+    unresolved_cache: RefCell<Option<vars_popover::UnresolvedCache>>,
     pub var_pop_tab: usize,
     pub var_pop_search: Entity<InputState>,
     pub var_pop_edit_key: Option<(
@@ -156,6 +164,7 @@ pub struct RequestsView {
 
     // Response widgets
     pub response_editor: Entity<EditorState>,
+    pub response_line_count: usize,
     pub resp_filter_input: Entity<InputState>,
 
     // Runner & Container Settings widgets
@@ -190,8 +199,26 @@ pub struct RequestsView {
     pub(super) pending_hydrate: bool,
     pub(super) pending_net_hydrate: bool,
     pub(super) hydrating: bool,
+    pub(super) script_compat_cache: [Option<Vec<spanbay_desktop::core::app::ScriptCompatIssue>>; 2],
+    pub(super) script_compat_generation: [u64; 2],
+    pub(super) script_compat_timers: [Option<Task<()>>; 2],
+    pub(super) script_compat_tasks: [Option<Task<()>>; 2],
+    pub(super) reload_task: Option<Task<()>>,
+    pub(super) pending_restore_tabs: bool,
+    pub(super) open_request_task: Option<Task<()>>,
+    pub(super) open_request_generation: u64,
+    pub(super) ai_catalog_task: Option<Task<()>>,
+    pub(super) resolved_vars_task: Option<Task<()>>,
+    pub(super) effective_auth_task: Option<Task<()>>,
+    pub(super) tab_session_versions: HashMap<String, Arc<AtomicU64>>,
+    pub(super) tab_session_write_lock: Arc<Mutex<()>>,
+    pub(super) response_tasks: BTreeMap<String, Task<()>>,
+    pub(super) snippet_task: Option<Task<()>>,
+    pub(super) compare_est_task: Option<Task<()>>,
+    pub(super) compare_stream_task: Option<Task<()>>,
+    pub(super) tab_stream_tasks: BTreeMap<String, Task<()>>,
     _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl RequestsView {
@@ -199,14 +226,26 @@ impl RequestsView {
         if self.workspace_id == workspace_id {
             return;
         }
+        self.snapshot_active_tab(cx);
         self.persist_tab_session(cx);
+        self.reload_task = None;
+        self.resolved_vars_task = None;
+        self.effective_auth_task = None;
+        self.pending_restore_tabs = workspace_id.is_some();
         self.workspace_id = workspace_id.clone();
         self.collections.clear();
         self.folders.clear();
         self.requests.clear();
+        self.tree_index = model::SidebarTreeIndex::default();
+        self.sidebar_list_state.reset(0);
+        *self.sidebar_cache.borrow_mut() = sidebar_tree::SidebarCache::default();
         self.environments.clear();
         self.resolved_vars.clear();
+        self.unresolved_cache.borrow_mut().take();
         self.tabs.clear();
+        self.tab_stream_tasks.clear();
+        self.response_tasks.clear();
+        self.compare_stream_task = None;
         self.active_tab_id = None;
         self.active_env_id = None;
         self.last_undo = None;
@@ -295,46 +334,6 @@ impl RequestsView {
         if self.console_entries.len() > 500 {
             let excess = self.console_entries.len() - 500;
             self.console_entries.drain(0..excess);
-        }
-    }
-
-    #[must_use]
-    pub fn active_tab(&self) -> Option<&OpenTab> {
-        let id = self.active_tab_id.as_deref()?;
-        self.tabs.iter().find(|t| t.tab_id() == id)
-    }
-
-    pub fn active_tab_mut(&mut self) -> Option<&mut OpenTab> {
-        let id = self.active_tab_id.clone()?;
-        self.tabs.iter_mut().find(|t| t.tab_id() == id.as_str())
-    }
-
-    #[must_use]
-    pub fn active_req(&self) -> Option<&RequestTabState> {
-        match self.active_tab()? {
-            OpenTab::Request(t) => Some(t),
-            _ => None,
-        }
-    }
-
-    pub fn active_req_mut(&mut self) -> Option<&mut RequestTabState> {
-        match self.active_tab_mut()? {
-            OpenTab::Request(t) => Some(t),
-            _ => None,
-        }
-    }
-
-    pub fn tab_req_mut(&mut self, tab_id: &str) -> Option<&mut RequestTabState> {
-        self.tabs.iter_mut().find_map(|t| match t {
-            OpenTab::Request(r) if r.tab_id == tab_id => Some(r.as_mut()),
-            _ => None,
-        })
-    }
-
-    pub fn mark_active_dirty(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active_req_mut() {
-            tab.dirty = true;
-            cx.notify();
         }
     }
 

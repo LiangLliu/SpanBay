@@ -564,19 +564,18 @@ fn reimport_effects(
     );
     let mut gone: std::collections::HashSet<String> =
         removed.iter().map(|id| id.as_str().to_owned()).collect();
-    gone.extend(
-        store
-            .list_requests(workspace_id.as_str())
-            .map_err(command_error)?
-            .into_iter()
-            .filter(|request| {
-                request
-                    .collection_id
-                    .as_ref()
-                    .is_some_and(|id| others.iter().any(|other| other == id.as_str()))
-            })
-            .map(|request| request.id.as_str().to_owned()),
-    );
+    for other in others {
+        if let Ok(other_id) = CollectionId::new(other) {
+            for request in store
+                .list_requests_by_collection(workspace_id.as_str(), &other_id)
+                .map_err(command_error)?
+            {
+                if request.collection_id.as_ref() == Some(&other_id) {
+                    gone.insert(request.id.as_str().to_owned());
+                }
+            }
+        }
+    }
     let steps = store
         .list_flows(workspace_id.as_str())
         .map_err(command_error)?

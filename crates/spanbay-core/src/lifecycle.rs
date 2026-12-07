@@ -119,6 +119,9 @@ fn bootstrap_ai_blocking(state: &AppState) -> Vec<String> {
         sweep_old_files(&dirs.root.join("tool-output"), TOOL_OUTPUT_MAX_AGE_MS, now);
     }
     sweep_session_temp_dirs(SESSION_TEMP_MAX_AGE);
+    if let Err(error) = state.store().prune_orphan_transport_secrets() {
+        warnings.push(format!("orphan transport secrets were not pruned: {error}"));
+    }
     match state
         .store()
         .purge_deleted_sessions(now - DELETED_SESSION_GRACE_MS)

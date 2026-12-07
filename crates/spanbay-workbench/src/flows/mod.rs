@@ -418,8 +418,9 @@ where
             fill_step_result(&mut step_result, &execution);
             step_result.request_assertion_count = request_assertion_count;
 
+            let parsed_body = std::cell::OnceCell::new();
             for extraction in &step.extractions {
-                match extract_value(extraction, &execution) {
+                match extract_value(extraction, &execution, &parsed_body) {
                     Ok(value) => {
                         extracted.push((
                             extraction.variable_name.clone(),

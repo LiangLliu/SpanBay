@@ -12,7 +12,7 @@ pub(super) use crate::llm::journal::{Ended, JournalCore};
 use crate::llm::router::{Plan, SkippedTarget, Target};
 use crate::llm::runtime::now_ms;
 use crate::llm::upstream::{AttemptError, UpstreamMeta};
-use crate::llm::usage::{estimate_tokens, estimate_tokens_bytes};
+use crate::llm::usage::estimate_tokens_bytes;
 use crate::llm::wire::Protocol;
 
 use super::chat::Inbound;
@@ -28,8 +28,10 @@ const HUB_CAPTURE_MAX_BYTES: u64 = 256 * 1024;
 pub(super) struct Journal {
     context: Context,
     protocol_in: Protocol,
-    /// The client's body, for its size and the token estimate when the upstream reports none.
-    request: bytes::Bytes,
+    /// Size and token estimate of the client's body, precomputed so `inbound.bytes` is not
+    /// pinned in memory for the lifetime of a streaming response.
+    request_bytes: u64,
+    request_tokens_est: u64,
     core: JournalCore,
     last_sent: Option<Sent>,
     last_error_body: Option<BoundedBody>,
@@ -73,7 +75,8 @@ impl Journal {
         Self {
             context: context.clone(),
             protocol_in: inbound.protocol,
-            request: inbound.bytes.clone(),
+            request_bytes: inbound.bytes.len() as u64,
+            request_tokens_est: estimate_tokens_bytes(&inbound.bytes),
             core: JournalCore::new(requested, stream, ts_ms),
             last_sent: None,
             last_error_body: None,
@@ -89,7 +92,7 @@ impl Journal {
 
     /// Whether the client's request body is small enough to store its hub decode too.
     pub(super) fn wants_hub(&self) -> bool {
-        self.capture.is_some() && self.request.len() as u64 <= HUB_CAPTURE_MAX_BYTES
+        self.capture.is_some() && self.request_bytes <= HUB_CAPTURE_MAX_BYTES
     }
 
     /// Notes the targets the plan left out (`skipped: disabled`...).
@@ -263,19 +266,19 @@ impl Journal {
             && done.usage.input_tokens.is_none()
             && done.usage.output_tokens.is_none()
         {
-            done.usage.input_tokens = Some(estimate_tokens_bytes(&self.request));
-            done.usage.output_tokens = Some(estimate_tokens(&done.generated));
+            done.usage.input_tokens = Some(self.request_tokens_est);
+            done.usage.output_tokens = Some(done.generated_tokens.unwrap_or(0));
             estimated = true;
         } else if done.outcome != "success"
             && done.serving
             && done.usage.output_tokens.is_none()
-            && !done.generated.is_empty()
+            && let Some(estimated_out) = done.generated_tokens
         {
             // Cut short after it served; the reported input stays, the rest is estimated.
             done.usage
                 .input_tokens
-                .get_or_insert_with(|| estimate_tokens_bytes(&self.request));
-            done.usage.output_tokens = Some(estimate_tokens(&done.generated));
+                .get_or_insert(self.request_tokens_est);
+            done.usage.output_tokens = Some(estimated_out);
             estimated = true;
         }
         done.entry.protocol_in = self.protocol_in.as_str().to_owned();
@@ -286,7 +289,7 @@ impl Journal {
         done.entry.reasoning_tokens = done.usage.reasoning_tokens;
         done.entry.tokens_estimated = estimated;
         done.entry.translated = sent.as_ref().is_some_and(|s| s.reencoded);
-        done.entry.req_bytes = Some(self.request.len() as u64);
+        done.entry.req_bytes = Some(self.request_bytes);
         done.entry.resp_bytes = Some(self.resp_bytes);
         done.entry.timing.clone_from(&done.timing);
 

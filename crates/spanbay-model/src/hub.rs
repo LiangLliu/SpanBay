@@ -812,6 +812,321 @@ pub fn too_large(what: &str, cap: usize) -> String {
     )
 }
 
+/// Incremental O(1)-per-delta event reducer backing [`collect_events`] and streamed agent turns.
+#[derive(Debug, Clone)]
+pub struct HubEventCollector {
+    id: String,
+    model: String,
+    content: Vec<HubPart>,
+    finish: HubFinish,
+    usage: HubUsage,
+    // Index of the tool-call part for each stream index.
+    calls: Vec<(u32, usize)>,
+    // Protocol whose signatures the stream carries (`Origin` event).
+    stream_origin: Option<Protocol>,
+    error: Option<String>,
+    partial_dirty: bool,
+}
+
+impl Default for HubEventCollector {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            model: String::new(),
+            content: Vec::new(),
+            finish: HubFinish::Stop,
+            usage: HubUsage::default(),
+            calls: Vec::new(),
+            stream_origin: None,
+            error: None,
+            partial_dirty: false,
+        }
+    }
+}
+
+impl HubEventCollector {
+    /// Folds one streamed [`HubEvent`] into the response buffer. Once an error or size limit
+    /// failure is recorded, subsequent events are ignored.
+    pub fn push(&mut self, event: HubEvent) {
+        if self.error.is_some() {
+            return;
+        }
+        match event {
+            HubEvent::Start { id, model } => {
+                self.id = id;
+                self.model = model;
+            }
+            HubEvent::Origin { protocol } => self.stream_origin = Some(protocol),
+            HubEvent::Served { .. } => {}
+            // A signed text part is closed: Gemini says never to merge it with unsigned text.
+            HubEvent::TextDelta { text } => {
+                match self.content.last_mut() {
+                    Some(HubPart::Text {
+                        text: current,
+                        signature: None,
+                        ..
+                    }) => {
+                        if current.len() + text.len() > MAX_TEXT_BYTES {
+                            self.error = Some(too_large("answer text", MAX_TEXT_BYTES));
+                            return;
+                        }
+                        current.push_str(&text);
+                    }
+                    _ => {
+                        if text.len() > MAX_TEXT_BYTES {
+                            self.error = Some(too_large("answer text", MAX_TEXT_BYTES));
+                            return;
+                        }
+                        self.content.push(HubPart::text(text));
+                    }
+                }
+                self.partial_dirty = true;
+            }
+            HubEvent::TextSignature { signature } => {
+                match self.content.last_mut() {
+                    Some(HubPart::Text {
+                        signature: slot,
+                        origin,
+                        ..
+                    }) => {
+                        *slot = Some(signature);
+                        *origin = self.stream_origin;
+                    }
+                    _ => self.content.push(HubPart::Text {
+                        text: String::new(),
+                        signature: Some(signature),
+                        origin: self.stream_origin,
+                        citations: Vec::new(),
+                    }),
+                }
+                self.partial_dirty = true;
+            }
+            // Only an unfinished block takes more text: once a block has its signature, item id or
+            // encrypted payload it is closed and the next delta starts a new block.
+            HubEvent::ReasoningDelta { text } => {
+                match self.content.last_mut() {
+                    Some(part @ HubPart::Reasoning { .. }) if is_open_reasoning(part) => {
+                        if let HubPart::Reasoning { text: current, .. } = part {
+                            if current.len() + text.len() > MAX_REASONING_BYTES {
+                                self.error = Some(too_large("reasoning text", MAX_REASONING_BYTES));
+                                return;
+                            }
+                            current.push_str(&text);
+                        }
+                    }
+                    _ => {
+                        if text.len() > MAX_REASONING_BYTES {
+                            self.error = Some(too_large("reasoning text", MAX_REASONING_BYTES));
+                            return;
+                        }
+                        self.content.push(HubPart::Reasoning {
+                            text,
+                            signature: None,
+                            encrypted: None,
+                            id: None,
+                            origin: None,
+                        });
+                    }
+                }
+                self.partial_dirty = true;
+            }
+            HubEvent::ReasoningSignature { signature } => {
+                if let Some(part @ HubPart::Reasoning { .. }) = self.content.last_mut()
+                    && is_open_reasoning(part)
+                {
+                    if let HubPart::Reasoning {
+                        signature: slot,
+                        origin,
+                        ..
+                    } = part
+                    {
+                        *slot = Some(signature);
+                        *origin = self.stream_origin;
+                    }
+                } else {
+                    self.content.push(HubPart::Reasoning {
+                        text: String::new(),
+                        signature: Some(signature),
+                        encrypted: None,
+                        id: None,
+                        origin: self.stream_origin,
+                    });
+                }
+                self.partial_dirty = true;
+            }
+            HubEvent::RedactedReasoning { data } => {
+                self.content.push(HubPart::Reasoning {
+                    text: String::new(),
+                    signature: None,
+                    encrypted: Some(data),
+                    id: None,
+                    origin: self.stream_origin,
+                });
+                self.partial_dirty = true;
+            }
+            HubEvent::ReasoningItem {
+                id: item_id,
+                encrypted: item_encrypted,
+            } => {
+                if item_id.is_none() && item_encrypted.is_none() {
+                    // Nothing to attach: never creates an empty part or erases anything.
+                    return;
+                }
+                if let Some(
+                    part @ HubPart::Reasoning {
+                        signature: None, ..
+                    },
+                ) = self.content.last_mut()
+                    && is_open_reasoning(part)
+                    && let HubPart::Reasoning {
+                        id,
+                        encrypted,
+                        origin,
+                        ..
+                    } = part
+                {
+                    // The item describes the block just streamed; a field it does not carry
+                    // never erases one the block already has.
+                    if item_id.is_some() {
+                        *id = item_id;
+                    }
+                    if item_encrypted.is_some() {
+                        *encrypted = item_encrypted;
+                    }
+                    *origin = self.stream_origin;
+                } else {
+                    self.content.push(HubPart::Reasoning {
+                        text: String::new(),
+                        signature: None,
+                        encrypted: item_encrypted,
+                        id: item_id,
+                        origin: self.stream_origin,
+                    });
+                }
+                self.partial_dirty = true;
+            }
+            HubEvent::ToolCallStart {
+                index,
+                id,
+                name,
+                signature,
+            } => {
+                self.calls.push((index, self.content.len()));
+                let origin = signature.as_ref().and(self.stream_origin);
+                self.content.push(HubPart::ToolCall {
+                    id,
+                    name,
+                    arguments: String::new(),
+                    signature,
+                    origin,
+                });
+            }
+            HubEvent::ToolCallDelta { index, arguments } => {
+                let slot = self
+                    .calls
+                    .iter()
+                    .rev()
+                    .find(|(call_index, _)| *call_index == index)
+                    .map(|(_, position)| *position);
+                if let Some(HubPart::ToolCall {
+                    arguments: current, ..
+                }) = slot.and_then(|position| self.content.get_mut(position))
+                {
+                    if current.len() + arguments.len() > MAX_TOOL_ARGUMENT_BYTES {
+                        self.error =
+                            Some(too_large("tool-call arguments", MAX_TOOL_ARGUMENT_BYTES));
+                        return;
+                    }
+                    current.push_str(&arguments);
+                }
+            }
+            HubEvent::Citation { citation } => {
+                match self.content.last_mut() {
+                    Some(HubPart::Text { citations, .. }) => citations.push(citation),
+                    _ => self.content.push(HubPart::Text {
+                        text: String::new(),
+                        signature: None,
+                        origin: None,
+                        citations: vec![citation],
+                    }),
+                }
+                self.partial_dirty = true;
+            }
+            HubEvent::ServerToolStart { id, name, input } => {
+                self.content.push(HubPart::ServerToolUse {
+                    id,
+                    name,
+                    input,
+                    origin: self.stream_origin,
+                });
+            }
+            HubEvent::ServerToolResult {
+                call_id,
+                name,
+                payload,
+                citations,
+            } => {
+                self.content.push(HubPart::ServerToolResult {
+                    call_id,
+                    name,
+                    payload,
+                    citations,
+                    origin: self.stream_origin,
+                });
+            }
+            HubEvent::Usage { usage } => self.usage.merge(&usage),
+            HubEvent::Finish { reason } => self.finish = reason,
+            HubEvent::Error { message, .. } => self.error = Some(message),
+        }
+    }
+
+    /// Whether an error or size-limit overflow has already been recorded.
+    #[must_use]
+    pub fn has_error(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// The text and reasoning parts produced so far (empty once an error was recorded).
+    #[must_use]
+    pub fn partial_parts(&self) -> Vec<HubPart> {
+        if self.error.is_some() {
+            return Vec::new();
+        }
+        self.content
+            .iter()
+            .filter(|part| matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }))
+            .cloned()
+            .collect()
+    }
+
+    /// Returns [`Self::partial_parts`] only when text/reasoning changed since the last snapshot.
+    pub fn take_dirty_partial(&mut self) -> Option<Vec<HubPart>> {
+        if !self.partial_dirty {
+            return None;
+        }
+        self.partial_dirty = false;
+        let parts = self.partial_parts();
+        (!parts.is_empty()).then_some(parts)
+    }
+
+    /// Finalizes the accumulated stream into a [`HubResponse`].
+    ///
+    /// # Errors
+    /// Returns the provider's error message or the size-limit message if the stream failed.
+    pub fn finish(self) -> Result<HubResponse, String> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        Ok(HubResponse {
+            id: self.id,
+            model: self.model,
+            content: self.content,
+            finish: self.finish,
+            usage: self.usage,
+        })
+    }
+}
+
 /// Folds a finished event sequence back into a [`HubResponse`].
 ///
 /// Used by `complete_chat` on streamed upstreams and by tests as the round-trip oracle. Adjacent
@@ -824,218 +1139,14 @@ pub fn too_large(what: &str, cap: usize) -> String {
 /// Returns the provider's message when the stream carried an `Error` event, or a size message
 /// when answer text, one tool call's arguments or one reasoning block outgrew its limit.
 pub fn collect_events(events: &[HubEvent]) -> Result<HubResponse, String> {
-    let mut id = String::new();
-    let mut model = String::new();
-    let mut content: Vec<HubPart> = Vec::new();
-    let mut finish = HubFinish::Stop;
-    let mut usage = HubUsage::default();
-    // Index of the tool-call part for each stream index.
-    let mut calls: Vec<(u32, usize)> = Vec::new();
-    // Protocol whose signatures the stream carries (`Origin` event).
-    let mut stream_origin: Option<Protocol> = None;
+    let mut collector = HubEventCollector::default();
     for event in events {
-        match event {
-            HubEvent::Start {
-                id: new_id,
-                model: new_model,
-            } => {
-                id.clone_from(new_id);
-                model.clone_from(new_model);
-            }
-            HubEvent::Origin { protocol } => stream_origin = Some(*protocol),
-            HubEvent::Served { .. } => {}
-            // A signed text part is closed: Gemini says never to merge it with unsigned text.
-            HubEvent::TextDelta { text } => match content.last_mut() {
-                Some(HubPart::Text {
-                    text: current,
-                    signature: None,
-                    ..
-                }) => {
-                    if current.len() + text.len() > MAX_TEXT_BYTES {
-                        return Err(too_large("answer text", MAX_TEXT_BYTES));
-                    }
-                    current.push_str(text);
-                }
-                _ => {
-                    if text.len() > MAX_TEXT_BYTES {
-                        return Err(too_large("answer text", MAX_TEXT_BYTES));
-                    }
-                    content.push(HubPart::text(text.clone()));
-                }
-            },
-            HubEvent::TextSignature { signature } => match content.last_mut() {
-                Some(HubPart::Text {
-                    signature: slot,
-                    origin,
-                    ..
-                }) => {
-                    *slot = Some(signature.clone());
-                    *origin = stream_origin;
-                }
-                _ => content.push(HubPart::Text {
-                    text: String::new(),
-                    signature: Some(signature.clone()),
-                    origin: stream_origin,
-                    citations: Vec::new(),
-                }),
-            },
-            // Only an unfinished block takes more text: once a block has its signature, item id or
-            // encrypted payload it is closed and the next delta starts a new block.
-            HubEvent::ReasoningDelta { text } => match content.last_mut() {
-                Some(part @ HubPart::Reasoning { .. }) if is_open_reasoning(part) => {
-                    if let HubPart::Reasoning { text: current, .. } = part {
-                        if current.len() + text.len() > MAX_REASONING_BYTES {
-                            return Err(too_large("reasoning text", MAX_REASONING_BYTES));
-                        }
-                        current.push_str(text);
-                    }
-                }
-                _ => content.push(HubPart::Reasoning {
-                    text: text.clone(),
-                    signature: None,
-                    encrypted: None,
-                    id: None,
-                    origin: None,
-                }),
-            },
-            HubEvent::ReasoningSignature { signature } => {
-                if let Some(part @ HubPart::Reasoning { .. }) = content.last_mut()
-                    && is_open_reasoning(part)
-                {
-                    if let HubPart::Reasoning {
-                        signature: slot,
-                        origin,
-                        ..
-                    } = part
-                    {
-                        *slot = Some(signature.clone());
-                        *origin = stream_origin;
-                    }
-                } else {
-                    content.push(HubPart::Reasoning {
-                        text: String::new(),
-                        signature: Some(signature.clone()),
-                        encrypted: None,
-                        id: None,
-                        origin: stream_origin,
-                    });
-                }
-            }
-            HubEvent::RedactedReasoning { data } => content.push(HubPart::Reasoning {
-                text: String::new(),
-                signature: None,
-                encrypted: Some(data.clone()),
-                id: None,
-                origin: stream_origin,
-            }),
-            HubEvent::ReasoningItem {
-                id: item_id,
-                encrypted: item_encrypted,
-            } => {
-                if item_id.is_none() && item_encrypted.is_none() {
-                    // Nothing to attach: never creates an empty part or erases anything.
-                } else if let Some(
-                    part @ HubPart::Reasoning {
-                        signature: None, ..
-                    },
-                ) = content.last_mut()
-                    && is_open_reasoning(part)
-                    && let HubPart::Reasoning {
-                        id,
-                        encrypted,
-                        origin,
-                        ..
-                    } = part
-                {
-                    // The item describes the block just streamed; a field it does not carry
-                    // never erases one the block already has.
-                    if item_id.is_some() {
-                        id.clone_from(item_id);
-                    }
-                    if item_encrypted.is_some() {
-                        encrypted.clone_from(item_encrypted);
-                    }
-                    *origin = stream_origin;
-                } else {
-                    content.push(HubPart::Reasoning {
-                        text: String::new(),
-                        signature: None,
-                        encrypted: item_encrypted.clone(),
-                        id: item_id.clone(),
-                        origin: stream_origin,
-                    });
-                }
-            }
-            HubEvent::ToolCallStart {
-                index,
-                id,
-                name,
-                signature,
-            } => {
-                calls.push((*index, content.len()));
-                content.push(HubPart::ToolCall {
-                    id: id.clone(),
-                    name: name.clone(),
-                    arguments: String::new(),
-                    signature: signature.clone(),
-                    origin: signature.as_ref().and(stream_origin),
-                });
-            }
-            HubEvent::ToolCallDelta { index, arguments } => {
-                let slot = calls
-                    .iter()
-                    .rev()
-                    .find(|(call_index, _)| call_index == index)
-                    .map(|(_, position)| *position);
-                if let Some(HubPart::ToolCall {
-                    arguments: current, ..
-                }) = slot.and_then(|position| content.get_mut(position))
-                {
-                    if current.len() + arguments.len() > MAX_TOOL_ARGUMENT_BYTES {
-                        return Err(too_large("tool-call arguments", MAX_TOOL_ARGUMENT_BYTES));
-                    }
-                    current.push_str(arguments);
-                }
-            }
-            HubEvent::Citation { citation } => match content.last_mut() {
-                Some(HubPart::Text { citations, .. }) => citations.push(citation.clone()),
-                _ => content.push(HubPart::Text {
-                    text: String::new(),
-                    signature: None,
-                    origin: None,
-                    citations: vec![citation.clone()],
-                }),
-            },
-            HubEvent::ServerToolStart { id, name, input } => content.push(HubPart::ServerToolUse {
-                id: id.clone(),
-                name: name.clone(),
-                input: input.clone(),
-                origin: stream_origin,
-            }),
-            HubEvent::ServerToolResult {
-                call_id,
-                name,
-                payload,
-                citations,
-            } => content.push(HubPart::ServerToolResult {
-                call_id: call_id.clone(),
-                name: name.clone(),
-                payload: payload.clone(),
-                citations: citations.clone(),
-                origin: stream_origin,
-            }),
-            HubEvent::Usage { usage: newer } => usage.merge(newer),
-            HubEvent::Finish { reason } => finish = reason.clone(),
-            HubEvent::Error { message, .. } => return Err(message.clone()),
+        collector.push(event.clone());
+        if collector.has_error() {
+            break;
         }
     }
-    Ok(HubResponse {
-        id,
-        model,
-        content,
-        finish,
-        usage,
-    })
+    collector.finish()
 }
 
 /// Whether a signature (or encrypted payload, or item id) produced by `origin` may be sent to a
@@ -1574,5 +1685,17 @@ mod tests {
             ..HubRequest::default()
         };
         assert!(prefill.ends_with_assistant());
+    }
+
+    #[test]
+    fn oversized_single_reasoning_delta_is_rejected_by_collector_and_collect_events() {
+        let huge = "r".repeat(MAX_REASONING_BYTES + 1);
+        let event = HubEvent::ReasoningDelta { text: huge };
+        assert!(collect_events(std::slice::from_ref(&event)).is_err());
+        let mut collector = HubEventCollector::default();
+        collector.push(event);
+        assert!(collector.has_error());
+        assert!(collector.partial_parts().is_empty());
+        assert!(collector.finish().is_err());
     }
 }

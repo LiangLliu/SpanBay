@@ -3,15 +3,15 @@
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::settings::Language;
 
-use crate::ui::{
-    Disableable as _, Tone, UiIcon, btn_danger, btn_ghost, btn_primary, btn_secondary, empty_state,
-    h_row, icon_xs, inline_tag, inline_tag_mono, meta_pill, mono_font_family, palette,
-    settings_sub_well, to_hsla, toggle_switch, v_col,
-};
-
 use super::AgentSettingsView;
 use super::widgets::{
     confirm_strip, render_load_state_card, section_card_flush, section_card_padded,
+};
+use crate::ui::{
+    Disableable as _, PaginationBar, Tone, UiIcon, btn_danger, btn_ghost, btn_primary,
+    btn_secondary, empty_state, h_row, icon_xs, inline_tag, inline_tag_mono, meta_pill,
+    mono_font_family, page_slice, pagination_bar, palette, settings_sub_well, to_hsla,
+    toggle_switch, v_col,
 };
 
 pub(super) fn render_skills(
@@ -204,229 +204,261 @@ pub(super) fn render_skills(
         }));
 
     // ── Section 2: Discovered & imported skills table ────────────────────────
-    let table_section =
-        if view.skill_entries.is_empty() && (view.loading_block || view.load_error().is_some()) {
-            render_load_state_card(
-                crate::ui::tr(cx).settings().page_skills_discovered_skills(),
-                None,
-                view.load_error(),
-                cx.listener(|this, _, _, cx| this.reload_all(cx)),
+    let table_section = if view.skill_entries.is_empty()
+        && (view.loading_block || view.load_error().is_some())
+    {
+        render_load_state_card(
+            crate::ui::tr(cx).settings().page_skills_discovered_skills(),
+            None,
+            view.load_error(),
+            cx.listener(|this, _, _, cx| this.reload_all(cx)),
+            cx,
+        )
+    } else if view.skill_entries.is_empty() {
+        section_card_padded(
+            crate::ui::tr(cx).settings().page_skills_discovered_skills(),
+            None,
+            settings_sub_well(cx).h(px(168.0)).child(empty_state(
+                UiIcon::Sparkles,
+                crate::ui::Tr(lang)
+                    .settings()
+                    .skills_empty_title()
+                    .to_owned(),
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_skills_put_a_folder_holding_skill(),
                 cx,
+            )),
+            cx,
+        )
+    } else {
+        let head = h_row()
+            .px(px(12.0))
+            .py(px(8.0))
+            .gap(px(10.0))
+            .bg(to_hsla(p.pane))
+            .border_b_1()
+            .border_color(to_hsla(p.line.composite_over(p.pane)))
+            .text_xs()
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .text_color(to_hsla(p.muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(crate::ui::tr(cx).settings().page_skills_skill()),
             )
-        } else if view.skill_entries.is_empty() {
-            section_card_padded(
-                crate::ui::tr(cx).settings().page_skills_discovered_skills(),
-                None,
-                settings_sub_well(cx).h(px(168.0)).child(empty_state(
-                    UiIcon::Sparkles,
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .skills_empty_title()
-                        .to_owned(),
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_skills_put_a_folder_holding_skill(),
+            .child(
+                div()
+                    .w(px(170.0))
+                    .flex_shrink_0()
+                    .child(crate::ui::tr(cx).settings().page_skills_source()),
+            )
+            .child(
+                div()
+                    .w(px(140.0))
+                    .flex_shrink_0()
+                    .child(crate::ui::tr(cx).settings().page_skills_trigger()),
+            )
+            .child(
+                div()
+                    .w(px(130.0))
+                    .flex_shrink_0()
+                    .text_right()
+                    .child(crate::ui::tr(cx).common().kv_enabled()),
+            );
+
+        const SKILLS_PAGE_SIZE: usize = 50;
+        let mut rows = v_col().child(head);
+        let total = view.skill_entries.len();
+        let (page_entries, clamped_page, _) =
+            page_slice(&view.skill_entries, view.skills_page, SKILLS_PAGE_SIZE);
+        for (local_idx, entry) in page_entries.iter().enumerate() {
+            let idx = clamped_page * SKILLS_PAGE_SIZE + local_idx;
+            let sk = &entry.skill;
+            let is_managed = sk.origin == "managed";
+            let name_tog = sk.name.clone();
+            let name_rm = sk.name.clone();
+            let confirming_del =
+                view.skill_confirm_delete_name.as_deref() == Some(sk.name.as_str());
+            let muted_fg = if sk.enabled { p.muted } else { p.faint };
+
+            let origin_cell = if is_managed {
+                inline_tag(
+                    crate::ui::tr(cx).settings().page_skills_imported(),
+                    if sk.enabled {
+                        Tone::Accent
+                    } else {
+                        Tone::Neutral
+                    },
                     cx,
-                )),
-                cx,
-            )
-        } else {
-            let head = h_row()
+                )
+            } else {
+                div()
+                    .font_family(mono.clone())
+                    .text_xs()
+                    .text_color(to_hsla(muted_fg))
+                    .truncate()
+                    .child(SharedString::from(sk.origin.clone()))
+            };
+
+            let row = h_row()
                 .px(px(12.0))
-                .py(px(8.0))
+                .py(px(10.0))
                 .gap(px(10.0))
-                .bg(to_hsla(p.pane))
-                .border_b_1()
-                .border_color(to_hsla(p.line.composite_over(p.pane)))
-                .text_xs()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(to_hsla(p.muted))
                 .child(
-                    div()
+                    v_col()
                         .flex_1()
                         .min_w_0()
-                        .child(crate::ui::tr(cx).settings().page_skills_skill()),
-                )
-                .child(
-                    div()
-                        .w(px(170.0))
-                        .flex_shrink_0()
-                        .child(crate::ui::tr(cx).settings().page_skills_source()),
-                )
-                .child(
-                    div()
-                        .w(px(140.0))
-                        .flex_shrink_0()
-                        .child(crate::ui::tr(cx).settings().page_skills_trigger()),
-                )
-                .child(
-                    div()
-                        .w(px(130.0))
-                        .flex_shrink_0()
-                        .text_right()
-                        .child(crate::ui::tr(cx).common().kv_enabled()),
-                );
-
-            let mut rows = v_col().child(head);
-            let total = view.skill_entries.len();
-            for (idx, entry) in view.skill_entries.iter().enumerate() {
-                let sk = &entry.skill;
-                let is_managed = sk.origin == "managed";
-                let name_tog = sk.name.clone();
-                let name_rm = sk.name.clone();
-                let confirming_del =
-                    view.skill_confirm_delete_name.as_deref() == Some(sk.name.as_str());
-                let muted_fg = if sk.enabled { p.muted } else { p.faint };
-
-                let origin_cell = if is_managed {
-                    inline_tag(
-                        crate::ui::tr(cx).settings().page_skills_imported(),
-                        if sk.enabled {
-                            Tone::Accent
-                        } else {
-                            Tone::Neutral
-                        },
-                        cx,
-                    )
-                } else {
-                    div()
-                        .font_family(mono.clone())
-                        .text_xs()
-                        .text_color(to_hsla(muted_fg))
-                        .truncate()
-                        .child(SharedString::from(sk.origin.clone()))
-                };
-
-                let row = h_row()
-                    .px(px(12.0))
-                    .py(px(10.0))
-                    .gap(px(10.0))
-                    .child(
-                        v_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.0))
-                            .child(
-                                h_row()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .text_color(to_hsla(if sk.enabled {
-                                                p.ink
-                                            } else {
-                                                p.muted
-                                            }))
-                                            .child(SharedString::from(sk.name.clone())),
+                        .gap(px(2.0))
+                        .child(
+                            h_row()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(to_hsla(if sk.enabled {
+                                            p.ink
+                                        } else {
+                                            p.muted
+                                        }))
+                                        .child(SharedString::from(sk.name.clone())),
+                                )
+                                .children(entry.invalid.is_some().then(|| {
+                                    inline_tag(
+                                        crate::ui::tr(cx)
+                                            .settings()
+                                            .page_skills_missing_description(),
+                                        Tone::Warning,
+                                        cx,
                                     )
-                                    .children(entry.invalid.is_some().then(|| {
-                                        inline_tag(
-                                            crate::ui::tr(cx)
-                                                .settings()
-                                                .page_skills_missing_description(),
-                                            Tone::Warning,
-                                            cx,
-                                        )
-                                    })),
+                                })),
+                        )
+                        .children((!sk.description.trim().is_empty()).then(|| {
+                            div()
+                                .text_xs()
+                                .text_color(to_hsla(muted_fg))
+                                .truncate()
+                                .child(SharedString::from(sk.description.clone()))
+                        })),
+                )
+                .child(div().w(px(170.0)).min_w_0().child(origin_cell))
+                .child(div().w(px(140.0)).child(inline_tag_mono(
+                    format!("/{}", sk.name),
+                    Tone::Neutral,
+                    cx,
+                )))
+                .child(
+                    h_row()
+                        .w(px(130.0))
+                        .justify_end()
+                        .gap(px(6.0))
+                        .children(is_managed.then(|| {
+                            btn_danger(
+                                SharedString::from(format!("skill-rm-{idx}")),
+                                crate::ui::Tr(lang).settings().skills_remove().to_owned(),
                             )
-                            .children((!sk.description.trim().is_empty()).then(|| {
-                                div()
-                                    .text_xs()
-                                    .text_color(to_hsla(muted_fg))
-                                    .truncate()
-                                    .child(SharedString::from(sk.description.clone()))
-                            })),
-                    )
-                    .child(div().w(px(170.0)).min_w_0().child(origin_cell))
-                    .child(div().w(px(140.0)).child(inline_tag_mono(
-                        format!("/{}", sk.name),
-                        Tone::Neutral,
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.skill_confirm_delete_name = Some(name_rm.clone());
+                                    cx.notify();
+                                },
+                            ))
+                        }))
+                        .child(
+                            toggle_switch(
+                                SharedString::from(format!("skill-en-{idx}")),
+                                sk.enabled,
+                            )
+                            .on_change(cx.listener(
+                                move |this, checked: &bool, _, cx| {
+                                    this.toggle_skill(name_tog.clone(), *checked, cx);
+                                },
+                            )),
+                        ),
+                );
+            let mut item_wrap = v_col().child(row);
+            if confirming_del {
+                let name_go = sk.name.clone();
+                item_wrap = item_wrap.child(confirm_strip(
+                    format!("skill-rm-{idx}"),
+                    true,
+                    crate::ui::Tr(lang).settings().skills_remove_title(&sk.name),
+                    crate::ui::Tr(lang)
+                        .settings()
+                        .skills_remove_body()
+                        .to_owned(),
+                    crate::ui::Tr(lang).settings().skills_remove().to_owned(),
+                    cx.listener(|this, _, _, cx| {
+                        this.skill_confirm_delete_name = None;
+                        cx.notify();
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.remove_imported_skill(name_go.clone(), cx);
+                    }),
+                    cx,
+                ));
+            }
+            if local_idx + 1 < page_entries.len() {
+                item_wrap = item_wrap
+                    .border_b_1()
+                    .border_color(to_hsla(p.line.composite_over(p.surface)));
+            }
+            rows = rows.child(item_wrap);
+        }
+        if total > SKILLS_PAGE_SIZE {
+            rows = rows.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .bg(to_hsla(p.pane))
+                    .border_t_1()
+                    .border_color(to_hsla(p.line.composite_over(p.surface)))
+                    .child(pagination_bar(
+                        PaginationBar {
+                            id_prefix: "skills-pg",
+                            page: clamped_page,
+                            page_size: SKILLS_PAGE_SIZE,
+                            total,
+                            page_sizes: &[],
+                            loading: false,
+                            compact: false,
+                        },
+                        |this: &mut AgentSettingsView, next_page, cx| {
+                            this.skills_page = next_page;
+                            cx.notify();
+                        },
+                        None::<fn(&mut AgentSettingsView, usize, &mut Context<AgentSettingsView>)>,
                         cx,
-                    )))
+                    )),
+            );
+        }
+
+        v_col()
+            .w_full()
+            .gap(px(8.0))
+            .child(section_card_flush(
+                crate::ui::tr(cx)
+                    .settings()
+                    .page_skills_discovered_skills_2(total),
+                None,
+                rows,
+                cx,
+            ))
+            .child(
+                div()
+                    .px(px(4.0))
+                    .text_xs()
+                    .text_color(to_hsla(p.faint))
                     .child(
-                        h_row()
-                            .w(px(130.0))
-                            .justify_end()
-                            .gap(px(6.0))
-                            .children(is_managed.then(|| {
-                                btn_danger(
-                                    SharedString::from(format!("skill-rm-{idx}")),
-                                    crate::ui::Tr(lang).settings().skills_remove().to_owned(),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.skill_confirm_delete_name = Some(name_rm.clone());
-                                        cx.notify();
-                                    },
-                                ))
-                            }))
-                            .child(
-                                toggle_switch(
-                                    SharedString::from(format!("skill-en-{idx}")),
-                                    sk.enabled,
-                                )
-                                .on_change(cx.listener(
-                                    move |this, checked: &bool, _, cx| {
-                                        this.toggle_skill(name_tog.clone(), *checked, cx);
-                                    },
-                                )),
-                            ),
-                    );
-                let mut item_wrap = v_col().child(row);
-                if confirming_del {
-                    let name_go = sk.name.clone();
-                    item_wrap = item_wrap.child(confirm_strip(
-                        format!("skill-rm-{idx}"),
-                        true,
-                        crate::ui::Tr(lang).settings().skills_remove_title(&sk.name),
                         crate::ui::Tr(lang)
                             .settings()
-                            .skills_remove_body()
+                            .skills_toggle_hint()
                             .to_owned(),
-                        crate::ui::Tr(lang).settings().skills_remove().to_owned(),
-                        cx.listener(|this, _, _, cx| {
-                            this.skill_confirm_delete_name = None;
-                            cx.notify();
-                        }),
-                        cx.listener(move |this, _, _, cx| {
-                            this.remove_imported_skill(name_go.clone(), cx);
-                        }),
-                        cx,
-                    ));
-                }
-                if idx + 1 < total {
-                    item_wrap = item_wrap
-                        .border_b_1()
-                        .border_color(to_hsla(p.line.composite_over(p.surface)));
-                }
-                rows = rows.child(item_wrap);
-            }
-
-            v_col()
-                .w_full()
-                .gap(px(8.0))
-                .child(section_card_flush(
-                    crate::ui::tr(cx)
-                        .settings()
-                        .page_skills_discovered_skills_2(total),
-                    None,
-                    rows,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .px(px(4.0))
-                        .text_xs()
-                        .text_color(to_hsla(p.faint))
-                        .child(
-                            crate::ui::Tr(lang)
-                                .settings()
-                                .skills_toggle_hint()
-                                .to_owned(),
-                        ),
-                )
-        };
+                    ),
+            )
+    };
 
     v_col()
         .w_full()

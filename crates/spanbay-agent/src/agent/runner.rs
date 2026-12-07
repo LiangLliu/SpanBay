@@ -47,9 +47,10 @@ use spanbay_llm::llm::usage::{BookedCost, CostUsage, PriceResolution, book_cost}
 use super::approvals::ApprovalOutcome;
 use super::compaction;
 use super::context::{
-    ContextState, ResultScope, advance_watermark, estimate_context_tokens, full_result_text,
-    prune_calls, repair_orphan_tool_calls, result_cap_bytes, scoped_result_bytes,
-    shorten_scoped_results, shorten_turn_results, turn_cap_bytes, window_from_error,
+    ContextState, PRUNE_AT_PCT, ResultScope, advance_watermark_by_ref,
+    estimate_context_tokens_iter, full_result_text_by_ref, prune_calls, repair_orphan_tool_calls,
+    result_cap_bytes, scoped_result_bytes, shorten_scoped_results, shorten_turn_results,
+    turn_cap_bytes, window_from_error,
 };
 use super::failure::{AgentFailure, error_kind_name};
 use super::model::{
@@ -83,7 +84,7 @@ pub trait ChatBackend: Sync {
         &self,
         meta: &CallMeta,
         target: ChatTarget,
-        request: HubRequest,
+        request: std::sync::Arc<HubRequest>,
         cancel: Option<CancelToken>,
     ) -> BoxStream<'static, Result<HubEvent, ChatError>>;
 
@@ -106,14 +107,15 @@ impl ChatBackend for LlmClient {
         &self,
         meta: &CallMeta,
         target: ChatTarget,
-        request: HubRequest,
+        request: std::sync::Arc<HubRequest>,
         cancel: Option<CancelToken>,
     ) -> BoxStream<'static, Result<HubEvent, ChatError>> {
-        LlmClient::stream_reshaped(
+        LlmClient::stream_reshaped_arc(
             &self.for_call(meta),
             target,
             request,
             std::sync::Arc::new(reshape_for_target),
+            Some(std::sync::Arc::new(needs_reshape_for_target)),
             cancel,
         )
     }
@@ -160,6 +162,15 @@ pub(crate) fn reshape_for_target(facts: &TargetFacts, request: &mut HubRequest) 
     if !caches(&facts.capabilities) {
         request.cache = None;
     }
+}
+
+/// Cheap read-only check matching [`reshape_for_target`]: avoids cloning the full `HubRequest`
+/// when the attempt's target already matches what the request was built for.
+fn needs_reshape_for_target(facts: &TargetFacts, request: &HubRequest) -> bool {
+    scoped_result_bytes(&request.messages, ResultScope::LastStep)
+        > turn_cap_bytes(facts.context_limit)
+        || (!request.native_tools.is_empty() && !facts.capabilities.web_search.supported)
+        || (request.cache.is_some() && !caches(&facts.capabilities))
 }
 
 /// Whether the catalogue (or a probe, or the user) says the model caches prompts: the default
@@ -377,6 +388,20 @@ pub trait RunHost: Sync {
         tool_message_id: &str,
         result: spanbay_llm::llm::hub::HubPart,
     ) -> impl Future<Output = Result<(), AppError>> + Send;
+    /// Replaces multiple pending tool results in `tool_message_id` in one batch. Default
+    /// delegates to [`RunHost::save_tool_result`]; production hosts batch into one transaction.
+    fn save_tool_results(
+        &self,
+        tool_message_id: &str,
+        results: Vec<spanbay_llm::llm::hub::HubPart>,
+    ) -> impl Future<Output = Result<(), AppError>> + Send {
+        async move {
+            for result in results {
+                self.save_tool_result(tool_message_id, result).await?;
+            }
+            Ok(())
+        }
+    }
     /// Stores a compaction summary that replaces history through `compacted_through`.
     fn save_summary(
         &self,
@@ -1070,14 +1095,12 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
                         compacted_reactively = true;
                         self.learn_window(failure.error.message());
                         let pruned_now = self.advance_watermark(&entries, self.window()).await;
-                        let raw: Vec<HubMessage> =
+                        let mut raw: Vec<HubMessage> =
                             entries.iter().map(|e| e.message.clone()).collect();
                         let fixed_budget = self.shrink_budget(&raw);
-                        let shortenable = shorten_scoped_results(
-                            &mut raw.clone(),
-                            fixed_budget,
-                            ResultScope::UserTurn,
-                        ) > 0;
+                        let shortenable =
+                            shorten_scoped_results(&mut raw, fixed_budget, ResultScope::UserTurn)
+                                > 0;
                         self.shrink_budget_fixed = Some(fixed_budget);
                         let compacted = match compaction::compact_with_config(
                             self.backend,
@@ -1137,8 +1160,11 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
 
         self.iterations += 1;
         let context_tokens = turn.usage.input_tokens.unwrap_or_else(|| {
-            let raw: Vec<HubMessage> = entries.iter().map(|e| e.message.clone()).collect();
-            estimate_context_tokens(self.config.system.as_deref(), &raw, &self.config.tools)
+            estimate_context_tokens_iter(
+                self.config.system.as_deref(),
+                entries.iter().map(|e| &e.message),
+                &self.config.tools,
+            )
         });
         self.last_context_tokens = context_tokens;
         // A fallback that answered is priced with its own price, in its own currency.
@@ -1377,19 +1403,23 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
     /// Moves the pruning watermark when the context is half full and that frees enough; the
     /// newly pruned full outputs are kept on disk first so their markers name a handle.
     async fn advance_watermark(&mut self, entries: &[HistoryEntry], used: u64) -> bool {
-        let history: Vec<HubMessage> = entries.iter().map(|e| e.message.clone()).collect();
+        let window = self.window();
+        if u128::from(used) * 100 < u128::from(window) * u128::from(PRUNE_AT_PCT) {
+            return false;
+        }
+        let history: Vec<&HubMessage> = entries.iter().map(|e| &e.message).collect();
         let current = self
             .context
             .prune_through
             .as_ref()
             .and_then(|id| entries.iter().position(|entry| entry.id == *id));
         let Some((through, calls)) =
-            advance_watermark(&history, current, &self.context.pruned, used, self.window())
+            advance_watermark_by_ref(&history, current, &self.context.pruned, used, window)
         else {
             return false;
         };
         for call in calls {
-            if let Some(text) = full_result_text(&history, &call)
+            if let Some(text) = full_result_text_by_ref(&history, &call)
                 && self.host.spill_output(&call, text).await.is_some()
             {
                 self.context.kept.insert(call.clone());

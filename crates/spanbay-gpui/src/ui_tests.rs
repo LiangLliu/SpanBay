@@ -344,13 +344,48 @@ mod gpui_integration {
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
                 v.open_code_snippets_modal(window, cx);
-                for lang in SnippetLanguage::ALL {
+            });
+            window.refresh();
+        });
+        for lang in SnippetLanguage::ALL {
+            visual.update(|window, cx| {
+                view.update(cx, |v, cx| {
+                    v.snippet_editor
+                        .update(cx, |e, cx| e.set_value("", window, cx));
                     v.refresh_snippet(lang, false, window, cx);
-                    assert!(
-                        !v.snippet_editor.read(cx).value().trim().is_empty(),
-                        "snippet for {lang:?} should be non-empty"
-                    );
+                });
+            });
+            for _ in 0..80 {
+                visual.run_until_parked();
+                let ready = visual.update(|_window, cx| {
+                    !view
+                        .read(cx)
+                        .snippet_editor
+                        .read(cx)
+                        .value()
+                        .trim()
+                        .is_empty()
+                });
+                if ready {
+                    break;
                 }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            visual.update(|_window, cx| {
+                assert!(
+                    !view
+                        .read(cx)
+                        .snippet_editor
+                        .read(cx)
+                        .value()
+                        .trim()
+                        .is_empty(),
+                    "snippet for {lang:?} should be non-empty"
+                );
+            });
+        }
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
                 assert!(v.dismiss_modal_if_open(cx));
             });
             window.refresh();
@@ -12380,6 +12415,18 @@ mod gpui_integration {
                 }
                 v.set_http_response_format(ResponseBodyFormat::Text, false, window, cx);
             });
+        });
+        for _ in 0..80 {
+            req_vis.run_until_parked();
+            let ready = req_vis.update(|_window, cx| {
+                req_view.read(cx).response_editor.read(cx).value().len() == 1_200_000
+            });
+            if ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        req_vis.update(|_window, cx| {
             assert_eq!(
                 req_view.read(cx).response_editor.read(cx).value().len(),
                 1_200_000,

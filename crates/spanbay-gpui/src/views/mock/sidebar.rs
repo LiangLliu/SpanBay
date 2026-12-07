@@ -15,16 +15,19 @@ use super::state::MockView;
 
 pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement {
     let p = palette(cx);
-    let query = view.search_input.read(cx).value().trim().to_lowercase();
+    let raw_q = view.search_input.read(cx).value();
+    let trimmed_q = raw_q.trim();
+    let q_lower = (!trimmed_q.is_ascii()).then(|| trimmed_q.to_lowercase());
+    let query = q_lower.as_deref().unwrap_or(trimmed_q);
 
     let filtered: Vec<_> = view
         .servers
         .iter()
         .filter(|srv| {
             query.is_empty()
-                || srv.name.to_lowercase().contains(&query)
-                || srv.port.to_string().contains(&query)
-                || srv.endpoint_prefix.to_lowercase().contains(&query)
+                || crate::ui::contains_case_insensitive(&srv.name, query)
+                || crate::ui::contains_case_insensitive(&srv.endpoint_prefix, query)
+                || srv.port.to_string().contains(query)
         })
         .collect();
 

@@ -419,3 +419,41 @@ fn a_saved_cookie_keeps_its_first_creation_time_and_an_import_replaces_it() {
     assert_eq!(imported.len(), 1);
     assert_eq!(imported[0].created_at, "0000000000009");
 }
+
+#[test]
+fn cookie_save_short_circuit_and_expiry_prune_preserve_exact_semantics() {
+    let store = WorkspaceStore::open_in_memory().unwrap();
+    store
+        .save_workspace(&Workspace::new("ws_prune", "Prune").unwrap())
+        .unwrap();
+
+    let mut batch = Vec::with_capacity(COOKIE_JAR_MAX_ROWS + 4);
+    for i in 0..COOKIE_JAR_MAX_ROWS {
+        batch.push(cookie_on("ws_prune", &format!("k{i:04}"), "v", 1000 + i));
+    }
+    store.save_cookie_jar_entries("ws_prune", &batch).unwrap();
+    assert_eq!(
+        store.list_cookie_jar("ws_prune").unwrap().len(),
+        COOKIE_JAR_MAX_ROWS
+    );
+
+    // Adding 3 fresh cookies plus 1 already-expired cookie keeps exact cap and removes expired.
+    let mut expired = cookie_on("ws_prune", "exp_now", "v", 9_999_999);
+    expired.max_age = Some("0".into());
+    let extra = vec![
+        cookie_on("ws_prune", "fresh_1", "v", 9_000_001),
+        cookie_on("ws_prune", "fresh_2", "v", 9_000_002),
+        cookie_on("ws_prune", "fresh_3", "v", 9_000_003),
+        expired,
+    ];
+    store.save_cookie_jar_entries("ws_prune", &extra).unwrap();
+    let remaining = store.list_cookie_jar("ws_prune").unwrap();
+    // 3000 + 4 = 3004 -> cap trims 4 oldest (k0000..k0003), then expiry removes exp_now -> 2999.
+    assert_eq!(remaining.len(), COOKIE_JAR_MAX_ROWS - 1);
+    let names: std::collections::HashSet<&str> =
+        remaining.iter().map(|c| c.name.as_str()).collect();
+    assert!(names.contains("fresh_1") && names.contains("fresh_2") && names.contains("fresh_3"));
+    assert!(!names.contains("exp_now"));
+    assert!(!names.contains("k0000") && !names.contains("k0003"));
+    assert!(names.contains("k0004"));
+}

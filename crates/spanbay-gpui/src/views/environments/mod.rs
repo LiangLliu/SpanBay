@@ -122,11 +122,14 @@ impl EnvironmentsView {
                 }
             }));
         }
-        subs.push(cx.subscribe(&dotenv_editor, |_, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change) {
-                cx.notify();
-            }
-        }));
+        subs.push(
+            cx.subscribe(&dotenv_editor, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.schedule_dotenv_preview(cx);
+                    cx.notify();
+                }
+            }),
+        );
         subs.push(
             cx.subscribe(&env_search_input, |_, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -219,6 +222,7 @@ impl EnvironmentsView {
             inline_local_input,
             inline_note_input,
             dotenv_mode: false,
+            dotenv_target: None,
             dotenv_editor,
             dotenv_secret_keys: HashSet::new(),
             cookies: Vec::new(),
@@ -261,8 +265,18 @@ impl EnvironmentsView {
             status_msg: None,
             pending_sync: false,
             syncing: false,
+            dotenv_preview: None,
+            dotenv_generation: 0,
+            dotenv_timer: None,
+            dotenv_task: None,
+            envs_task: None,
+            analysis_task: None,
+            globals_task: None,
+            cookies_task: None,
+            certs_task: None,
+            global_ctx_task: None,
             _subscriptions: subs,
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         view.reload_global_context(cx);
         if let Some(ws) = workspace_id {
@@ -275,28 +289,7 @@ impl EnvironmentsView {
         if self.workspace_id == workspace_id {
             return;
         }
-        self.workspace_id = workspace_id.clone();
-        self.environments.clear();
-        self.selected_env_id = None;
-        self.env_draft_vars.clear();
-        self.env_dirty = false;
-        self.env_undo = None;
-        self.resolved_vars.clear();
-        self.unresolved_vars.clear();
-        self.declared_hosts.clear();
-        self.compare_rows.clear();
-        self.globals_dto = None;
-        self.globals_draft.clear();
-        self.globals_dirty = false;
-        self.inline_edit_row = None;
-        self.dotenv_mode = false;
-        self.cookies.clear();
-        self.selected_cookie_id = None;
-        self.deleted_cookies_undo = None;
-        self.cookies_page = 0;
-        self.vars_page = 0;
-        self.certificates.clear();
-        self.active_modal = None;
+        self.reset_workspace_state(workspace_id.clone());
         if let Some(ws) = workspace_id {
             self.reload_all(ws, cx);
         }

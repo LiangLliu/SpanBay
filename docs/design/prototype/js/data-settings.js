@@ -8,7 +8,24 @@ window.PD = window.PD || {};
   const row = (label, desc, ctl, meta = "") => `<div class="set-row"><div class="set-row-info"><span class="set-row-label">${label}${meta ? `<span class="set-meta-pill">${meta}</span>` : ""}</span>${desc ? `<span class="set-row-desc">${desc}</span>` : ""}</div><div>${ctl}</div></div>`;
   const sec = (title, body, reset = true, padded = false, rightExtra = "") => `<div class="set-section"><div class="set-section-head"><span class="set-section-title">${title}</span>${rightExtra || (reset ? `<button class="btn btn-sm btn-ghost" data-modal="restore-page">↺ 恢复默认</button>` : "")}</div><div class="set-card${padded ? " set-card-pad" : ""}">${body}</div></div>`;
 
-  window.PD.ui = { sw, seg, num, row, sec };
+  const pageBar = (total, page, size, key, compact = false, english = window.PD.isEnglish?.()) => {
+    if (total <= size) return "";
+    const pages = Math.max(1, Math.ceil(total / size));
+    const current = Math.min(page, pages - 1);
+    const start = current * size + 1;
+    const end = Math.min(total, start + size - 1);
+    const summary = compact
+      ? (english ? `${current + 1}/${pages} · ${total}` : `${current + 1}/${pages} 页 · 共 ${total}条`)
+      : (english ? `${start}–${end} of ${total}` : `第 ${start}–${end}条 · 共 ${total}条`);
+    const button = (label, target, disabled, title) => `<button type="button" data-${key}-page="${target}"${disabled ? " disabled" : ""} title="${title}">${label}</button>`;
+    const first = !compact || current > 1 ? button("«", 0, current === 0, english ? "First page" : "首页") : "";
+    const prev = button("‹", Math.max(0, current - 1), current === 0, english ? "Previous page" : "上一页");
+    const next = button("›", Math.min(pages - 1, current + 1), current + 1 === pages, english ? "Next page" : "下一页");
+    const last = compact ? "" : button("»", pages - 1, current + 1 === pages, english ? "Last page" : "末页");
+    return `<div class="pg-bar${compact ? " compact" : ""}"><span>${summary}</span><div class="pg-nav">${first}${prev}${compact ? "" : `<span class="pg-page-num">${current + 1} / ${pages}</span>`}${next}${last}</div></div>`;
+  };
+
+  window.PD.ui = { sw, seg, num, row, sec, pageBar };
 
   window.PD.SETTINGS_PAGES = {
     general: {
@@ -218,7 +235,13 @@ window.PD = window.PD || {};
     },
     "ai/skills": {
       group: "智能体", title: "技能", changed: 0,
-      html: () => [
+      html: () => {
+        const rows = [
+          `<tr><td><b>api-contract-audit</b></td><td><span class="tag tag-accent">已导入</span></td><td><span class="tag mono">/api-contract-audit</span></td><td style="text-align:right"><div class="row-center" style="justify-content:flex-end;gap:6px"><button class="btn btn-sm btn-danger" data-toast="确认永久移除？">移除</button>${sw(true)}</div></td></tr>`,
+          `<tr><td><b>sql-migration-review</b></td><td class="mono">~/.agents/skills</td><td><span class="tag mono">/sql-migration-review</span></td><td style="text-align:right">${sw(true)}</td></tr>`,
+        ];
+        const page = Math.min(window.PD.skillsPage || 0, Math.max(0, Math.ceil(rows.length / 50) - 1));
+        return [
         sec(`技能目录与扫描 <span class="set-meta-pill">仅这台电脑</span>`, `
           <table class="kv-table">
             <tbody>
@@ -227,16 +250,16 @@ window.PD = window.PD || {};
             </tbody>
           </table>`, false, true, `<div class="row-center" style="gap:8px"><button class="btn btn-sm" data-toast="扫描完成：找到 2 个技能">重新扫描</button><button class="btn btn-sm btn-primary" data-toast="选择技能文件夹">+ 添加目录</button><button class="btn btn-sm" data-toast="选择包含 SKILL.md 的文件夹">导入技能…</button><button class="btn btn-sm btn-ghost" data-modal="restore-page">↺ 恢复默认</button></div>`),
         `<p class="set-row-desc" style="padding:0 4px">打开此页、开始对话和点重新扫描时读取这些文件夹，只读，不会改动磁盘上的文件。每个启用的技能都是对话里的 /名称 命令；想要自己的命令，就写一个技能。</p>`,
-        sec("已发现技能（2）", `
+        sec(`已发现技能（${rows.length}）`, `
           <table class="kv-table">
             <thead><tr><th>技能名称</th><th>来源目录</th><th>触发方式</th><th style="width:110px;text-align:right">已启用</th></tr></thead>
             <tbody>
-              <tr><td><b>api-contract-audit</b></td><td><span class="tag tag-accent">已导入</span></td><td><span class="tag mono">/api-contract-audit</span></td><td style="text-align:right"><div class="row-center" style="justify-content:flex-end;gap:6px"><button class="btn btn-sm btn-danger" data-toast="确认永久移除？">移除</button>${sw(true)}</div></td></tr>
-              <tr><td><b>sql-migration-review</b></td><td class="mono">~/.agents/skills</td><td><span class="tag mono">/sql-migration-review</span></td><td style="text-align:right">${sw(true)}</td></tr>
+              ${rows.slice(page * 50, (page + 1) * 50).join("")}
             </tbody>
-          </table>`, false, true),
+          </table>${pageBar(rows.length, page, 50, "skills")}`, false, true),
         `<p class="set-row-desc" style="padding:0 4px">停用的技能不会出现在 / 列表中，智能体也看不到。</p>`,
-      ].join(""),
+        ].join("");
+      },
     },
     "ai/routing": {
       group: "模型", title: "调用与容错", changed: 0,
@@ -318,4 +341,10 @@ window.PD = window.PD || {};
         ].join(""), false)}`,
     },
   };
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-skills-page]");
+    if (!button || window.PD.activeSettingsPage !== "ai/skills") return;
+    window.PD.skillsPage = Number(button.dataset.skillsPage);
+    window.PD.setSettingsPage?.("ai/skills");
+  });
 })();

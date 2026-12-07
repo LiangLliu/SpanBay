@@ -3,6 +3,8 @@
 //! Single responsibility: render the first bytes of a captured body (as raw bytes, not through a
 //! lossy text decode) the way the workbench's Hex and Base64 views show them.
 
+use std::fmt::Write as _;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 
 use super::FormattedBodyDto;
@@ -16,14 +18,22 @@ pub(super) const MAX_BASE64_BYTES: usize = 2 * 1024 * 1024;
 pub(super) fn hex_view(body: &[u8]) -> FormattedBodyDto {
     let limited = body.len() > MAX_HEX_BYTES;
     let shown = &body[..body.len().min(MAX_HEX_BYTES)];
-    let mut text = String::with_capacity(shown.len() * 4 + 64);
+    let mut text = String::with_capacity(shown.len().div_ceil(16) * 78);
     for (row, chunk) in shown.chunks(16).enumerate() {
         if row > 0 {
             text.push('\n');
         }
-        text.push_str(&format!("{:08x}  ", row * 16));
-        let hex: Vec<String> = chunk.iter().map(|byte| format!("{byte:02x}")).collect();
-        text.push_str(&format!("{:<47}  |", hex.join(" ")));
+        let _ = write!(text, "{:08x}  ", row * 16);
+        for (i, byte) in chunk.iter().enumerate() {
+            if i > 0 {
+                text.push(' ');
+            }
+            let _ = write!(text, "{byte:02x}");
+        }
+        for _ in chunk.len()..16 {
+            text.push_str("   ");
+        }
+        text.push_str("  |");
         text.extend(chunk.iter().map(|byte| {
             if (32..127).contains(byte) {
                 char::from(*byte)

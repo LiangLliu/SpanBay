@@ -505,6 +505,8 @@ window.PD = window.PD || {};
     editMode: "form", // "form" | "json"
     detailId: "mcp_fs",
     logsOpen: false,
+    toolsPage: 0,
+    logsPage: 0,
     autoSplitHint: false,
     form: {
       name: "",
@@ -925,6 +927,10 @@ window.PD = window.PD || {};
     const enabledCount = tools.filter((x) => x.enabled).length;
     const reviewNames = srv.reviewTools || [];
     const logs = srv.logs || [];
+    st.toolsPage = Math.min(st.toolsPage, Math.max(0, Math.ceil(tools.length / 50) - 1));
+    st.logsPage = Math.min(st.logsPage, Math.max(0, Math.ceil(logs.length / 100) - 1));
+    const pageTools = tools.slice(st.toolsPage * 50, (st.toolsPage + 1) * 50);
+    const pageLogs = logs.slice(st.logsPage * 100, (st.logsPage + 1) * 100);
 
     return `
       <div class="mcp-page">
@@ -974,7 +980,7 @@ window.PD = window.PD || {};
           ` : ""}
           ${tools.length === 0
             ? `<div class="mcp-empty" style="padding:24px"><div class="mcp-empty-text">${esc(t("toolsEmpty"))}</div></div>`
-            : tools.map((tl) => `
+            : pageTools.map((tl) => `
                 <div class="mcp-tool-row ${tl.enabled ? "" : "is-off"}">
                   <div class="col-stack-sm flex-1" style="gap:3px;min-width:0">
                     <div class="row-wrap">
@@ -987,6 +993,7 @@ window.PD = window.PD || {};
                   <button type="button" class="switch-ui${tl.enabled ? " on" : ""}" data-mcp-tool-toggle="${esc(srv.id)}:${esc(tl.name)}" aria-pressed="${tl.enabled}"></button>
                 </div>
               `).join("")}
+          ${window.PD.ui.pageBar(tools.length, st.toolsPage, 50, "mcp-tools", false, st.lang === "en")}
         </div>
 
         <div class="mcp-card">
@@ -1000,9 +1007,10 @@ window.PD = window.PD || {};
           ${st.logsOpen ? `
             <div class="mcp-logs-body">
               ${logs.length
-                ? logs.map((l) => `<div class="mcp-log-line"><span class="mcp-log-ts">${esc(l.ts)}</span><span class="${l.src === "sys" ? "mcp-log-sys" : l.src === "bad" ? "mcp-log-bad" : "mcp-log-err"}">${esc(l.text.split(" ")[0])}</span><span>${esc(l.text.split(" ").slice(1).join(" "))}</span></div>`).join("")
+                ? pageLogs.map((l) => `<div class="mcp-log-line"><span class="mcp-log-ts">${esc(l.ts)}</span><span class="${l.src === "sys" ? "mcp-log-sys" : l.src === "bad" ? "mcp-log-bad" : "mcp-log-err"}">${esc(l.text.split(" ")[0])}</span><span>${esc(l.text.split(" ").slice(1).join(" "))}</span></div>`).join("")
                 : `<span class="text-muted">${esc(t("logsEmpty"))}</span>`}
             </div>
+            ${window.PD.ui.pageBar(logs.length, st.logsPage, 100, "mcp-logs", true, st.lang === "en")}
           ` : ""}
         </div>
 
@@ -1105,6 +1113,8 @@ window.PD = window.PD || {};
     st.moreMenuOpen = false;
     st.modal = null;
     st.logsOpen = false;
+    st.toolsPage = 0;
+    st.logsPage = 0;
     st.autoSplitHint = false;
     st.servers = seedServers();
 
@@ -1283,11 +1293,13 @@ window.PD = window.PD || {};
       "[data-mcp-toggle-env], [data-mcp-toggle-hdrs], [data-mcp-env-add], [data-mcp-env-del], [data-mcp-env-replace], " +
       "[data-mcp-hdr-replace], [data-mcp-hdr-del], [data-mcp-save], [data-mcp-close-modal], [data-mcp-modal-scrim], " +
       "[data-mcp-confirm-stdio], [data-mcp-approve-review], [data-mcp-tool-toggle], [data-mcp-toggle-logs], " +
-      "[data-mcp-open-delete], [data-mcp-confirm-delete], [data-mcp-retry]"
+      "[data-mcp-open-delete], [data-mcp-confirm-delete], [data-mcp-retry], [data-mcp-tools-page], [data-mcp-logs-page]"
     );
     if (!el) return;
     if (el.dataset.mcpModalScrim && e.target !== el) return;
 
+    if (el.dataset.mcpToolsPage !== undefined) { st.toolsPage = Number(el.dataset.mcpToolsPage); renderAll(); return; }
+    if (el.dataset.mcpLogsPage !== undefined) { st.logsPage = Number(el.dataset.mcpLogsPage); renderAll(); return; }
     if (el.dataset.mcpStep) {
       const idx = REVIEW_STATES.findIndex((r) => r.id === st.reviewState);
       const next = (idx + Number(el.dataset.mcpStep) + REVIEW_STATES.length) % REVIEW_STATES.length;
@@ -1328,6 +1340,8 @@ window.PD = window.PD || {};
         st.view = "detail";
         st.editMode = "form";
         st.logsOpen = false;
+        st.toolsPage = 0;
+        st.logsPage = 0;
         loadFormFromServer(srv);
         renderAll();
       }

@@ -702,10 +702,13 @@ fn build_object_group_rows(
     query: &str,
     object_cache: Option<&CachedSpanBayObjects>,
 ) -> Vec<RankedAtRow> {
-    let Some(items) = object_cache.and_then(|c| c.by_group.get(&group)) else {
+    let Some(cache) = object_cache else {
         return Vec::new();
     };
-    // Requests and History carry URL/path identity in `detail`, so exact/prefix URL matches
+    let items = cache.items_for_group(group, query);
+    if items.is_empty() {
+        return Vec::new();
+    }
     // (`@/refunds`, `@v1/invoices`) count as strong matches.
     let detail_strong = matches!(
         group,
@@ -1263,7 +1266,10 @@ mod tests {
                 },
             }],
         );
-        let obj_cache = CachedSpanBayObjects { by_group };
+        let obj_cache = CachedSpanBayObjects {
+            by_group,
+            ..CachedSpanBayObjects::default()
+        };
 
         // Case A: search in-flight in same folder -> real SpanBay match beats stale file, stale is non-strong.
         let groups = rank_at_groups(&RankAtInput {
@@ -1362,7 +1368,10 @@ mod tests {
                 },
             ],
         );
-        let obj_cache = CachedSpanBayObjects { by_group };
+        let obj_cache = CachedSpanBayObjects {
+            by_group,
+            ..CachedSpanBayObjects::default()
+        };
 
         for (q, expected_name) in [
             ("/refunds", "Create refund"),

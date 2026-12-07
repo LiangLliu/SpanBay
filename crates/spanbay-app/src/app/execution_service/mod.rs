@@ -11,8 +11,10 @@ mod pipeline;
 mod runner;
 mod scripts;
 
-pub(crate) use context::execution_context;
 pub use context::{ExecutionContext, ExecutionMeta, SentCredentials, execution_context_for};
+pub(crate) use context::{
+    blocking, execution_context, execution_scopes_context, execution_scopes_context_for,
+};
 pub use pipeline::response_cookie_entries;
 #[cfg(test)]
 pub(crate) use pipeline::store_response_cookies;
@@ -38,7 +40,7 @@ use std::{fs, path::PathBuf};
 #[cfg(any(test, feature = "test-support"))]
 use super::ExecuteRequestInput;
 use super::prod_guard::guard_request;
-use super::secret_hosts::{carried_secret, declared_hosts, host_listed, host_of_url};
+use super::secret_hosts::{carried_secret_with_auth, declared_hosts, host_listed, host_of_url};
 use super::{AppState, ExecuteDraftRequestInput, command_error, request_from_input};
 use crate::error::{AppError, ErrorCode};
 use crate::executor::ExecutionResult;
@@ -50,7 +52,6 @@ use crate::workspace::{
     WorkspaceId, WorkspaceStore, effective_auth, resolve_template,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use context::blocking;
 
 /// Executes a saved request and records history; `cancel_token` lets `execution_cancel_impl`
 /// abort it. Before the response headers that returns [`AppError::Cancelled`] without a history
@@ -211,10 +212,6 @@ fn review_agent_request(
     if !untrusted.contains(request.id.as_str()) {
         return Ok(AgentReview::Untouched);
     }
-    let scopes = context.scopes();
-    let mut sent = request.clone();
-    sent.auth = effective_auth(request, context.collection.as_ref(), &context.folders);
-    let target = host_of_url(&resolve_template_lenient(&request.url, &scopes));
     let declared: Vec<String> = declared_hosts(
         state,
         &request.workspace_id,
@@ -224,19 +221,36 @@ fn review_agent_request(
     .into_iter()
     .map(|entry| entry.host)
     .collect();
+    Ok(review_agent_request_with_declared(
+        request, context, untrusted, &declared,
+    ))
+}
+
+fn review_agent_request_with_declared(
+    request: &Request,
+    context: &ExecutionContext,
+    untrusted: &std::collections::HashSet<String>,
+    declared: &[String],
+) -> AgentReview {
+    if !untrusted.contains(request.id.as_str()) {
+        return AgentReview::Untouched;
+    }
+    let scopes = context.scopes();
+    let target = host_of_url(&resolve_template_lenient(&request.url, &scopes));
     if target
         .as_deref()
-        .is_some_and(|target| host_listed(&declared, target))
+        .is_some_and(|target| host_listed(declared, target))
     {
-        return Ok(AgentReview::Declared);
+        return AgentReview::Declared;
     }
-    Ok(match carried_secret(&sent, &scopes) {
+    let auth = effective_auth(request, context.collection.as_ref(), &context.folders);
+    match carried_secret_with_auth(request, &auth, &scopes) {
         Some(carried) => AgentReview::Carries {
             carried,
             host: target,
         },
         None => AgentReview::Undeclared,
-    })
+    }
 }
 
 /// A request the agent wrote or changed (not sent from the UI since) that carries a secret
@@ -330,17 +344,50 @@ pub(crate) async fn refuse_unreviewed_agent_requests(
         if touched.is_empty() {
             return Ok(());
         }
-        let contexts = {
+        let (shared, contexts) = {
             let store = state.store();
-            touched
-                .iter()
-                .map(|request| execution_context(&store, request, environment_id.as_deref()))
-                .collect::<Result<Vec<_>, _>>()?
+            let first = &touched[0];
+            let shared = std::sync::Arc::new(execution_scopes_context(
+                &store,
+                first,
+                environment_id.as_deref(),
+            )?);
+            let first_placement = (&first.collection_id, &first.folder_id);
+            let mut by_placement =
+                std::collections::HashMap::<_, std::sync::Arc<ExecutionContext>>::new();
+            let mut contexts = Vec::with_capacity(touched.len());
+            for request in &touched {
+                let placement = (&request.collection_id, &request.folder_id);
+                let context = if let Some(cached) = by_placement.get(&placement) {
+                    std::sync::Arc::clone(cached)
+                } else {
+                    let context = if placement == first_placement {
+                        std::sync::Arc::clone(&shared)
+                    } else {
+                        std::sync::Arc::new(context::execution_scopes_context_reusing_workspace(
+                            &store, request, &shared,
+                        )?)
+                    };
+                    by_placement.insert(placement, std::sync::Arc::clone(&context));
+                    context
+                };
+                contexts.push(context);
+            }
+            (shared, contexts)
         };
+        let declared: Vec<String> = declared_hosts(
+            state,
+            &workspace_id,
+            shared.environment.as_ref(),
+            &untrusted,
+        )?
+        .into_iter()
+        .map(|entry| entry.host)
+        .collect();
         let mut refused: Vec<String> = Vec::new();
         for (request, context) in touched.iter().zip(&contexts) {
             if let AgentReview::Carries { carried, host } =
-                review_agent_request(state, request, context, &untrusted)?
+                review_agent_request_with_declared(request, context, &untrusted, &declared)
             {
                 refused.push(format!(
                     "\"{}\" ({carried} to {})",
@@ -452,14 +499,15 @@ pub(crate) fn externalize_body(state: &AppState, result: &mut ExecutionResult) {
     if result.body_size_bytes <= crate::bodies::INLINE_BODY_LIMIT_BYTES {
         return;
     }
-    let raw = raw.unwrap_or_else(|| match result.body_base64.as_deref() {
+    let preview =
+        bounded_body_preview(&result.body_text, crate::bodies::LARGE_BODY_PREVIEW_BYTES).0;
+    let old_text = std::mem::replace(&mut result.body_text, preview);
+    let raw = raw.unwrap_or_else(|| match result.body_base64.take() {
         Some(encoded) => BASE64_STANDARD
             .decode(encoded)
-            .map_or_else(|_| result.body_text.clone().into_bytes().into(), Into::into),
-        None => result.body_text.clone().into_bytes().into(),
+            .map_or_else(|_| old_text.into_bytes().into(), Into::into),
+        None => old_text.into_bytes().into(),
     });
-    result.body_text =
-        bounded_body_preview(&result.body_text, crate::bodies::LARGE_BODY_PREVIEW_BYTES).0;
     result.body_base64 = None;
     let content_type = result
         .headers

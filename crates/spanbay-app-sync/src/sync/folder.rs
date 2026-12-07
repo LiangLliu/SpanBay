@@ -65,6 +65,16 @@ fn cloud_service_of(ancestor: &Path) -> Option<&'static str> {
 /// Classifies `directory` (it need not exist yet: its nearest existing ancestor decides).
 #[must_use]
 pub fn classify(directory: &Path) -> SyncFolderRisk {
+    classify_dir(directory, true)
+}
+
+/// Classifies `directory` without reading exported files when `scan_secret_files` is false.
+#[must_use]
+pub(crate) fn classify_location(directory: &Path) -> SyncFolderRisk {
+    classify_dir(directory, false)
+}
+
+fn classify_dir(directory: &Path, scan_secret_files: bool) -> SyncFolderRisk {
     let resolved = fs::canonicalize(directory)
         .ok()
         .or_else(|| {
@@ -89,7 +99,11 @@ pub fn classify(directory: &Path) -> SyncFolderRisk {
         .as_ref()
         .or(cloud.as_ref().map(|(_, path)| path))
         .map(|path| path.display().to_string());
-    let secret_files = files_with_secrets(directory).len();
+    let secret_files = if scan_secret_files {
+        files_with_secrets(directory).len()
+    } else {
+        0
+    };
     SyncFolderRisk {
         directory: directory.display().to_string(),
         in_git: git_root.is_some(),

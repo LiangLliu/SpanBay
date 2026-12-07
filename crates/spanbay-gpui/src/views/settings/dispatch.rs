@@ -103,14 +103,18 @@ pub(super) fn render_page_body(
                 existing.clone()
             } else {
                 let created = cx.new(|cx| agent::AgentSettingsView::new(sec, window, cx));
-                let sub = cx.observe(&created, |this, _ent, cx| {
-                    let latest = spanbay_desktop::core::app::settings_get_impl(
-                        crate::bridge::runtime(cx).state(),
+                let sub = cx.observe(&created, |this, ent, cx| {
+                    let av = ent.read(cx);
+                    let next_state = (
+                        av.has_error(cx),
+                        av.has_unsaved(),
+                        av.mcp_attention_count(),
+                        av.mcp_sub_breadcrumb(cx),
                     );
-                    if latest != this.settings {
-                        this.apply_updated_settings(latest, cx);
+                    if this.last_agent_chrome_state.as_ref() != Some(&next_state) {
+                        this.last_agent_chrome_state = Some(next_state);
+                        cx.notify();
                     }
-                    cx.notify();
                 });
                 view._subscriptions.push(sub);
                 view.agent_view = Some(created.clone());

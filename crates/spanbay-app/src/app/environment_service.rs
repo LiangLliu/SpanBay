@@ -1015,48 +1015,68 @@ pub fn environment_resolved_list_impl(
         (VariableResolutionSource::AppGlobal, &app_globals),
     ];
     let mut names: Vec<&str> = Vec::new();
-    for (_, variables) in layers {
+    let mut layers_by_name: HashMap<&str, Vec<ResolvedLayer>> = HashMap::new();
+    let mut winning_by_name: HashMap<&str, (Option<&str>, VariableResolutionSource, bool)> =
+        HashMap::new();
+    let mut global_by_name: HashMap<&str, (Option<&str>, VariableResolutionSource, bool)> =
+        HashMap::new();
+    for (source, variables) in layers {
         for variable in variables.iter() {
-            if !names.contains(&variable.key.as_str()) {
-                names.push(&variable.key);
+            let key = variable.key.as_str();
+            let entry = layers_by_name.entry(key).or_insert_with(|| {
+                names.push(key);
+                Vec::new()
+            });
+            entry.push(ResolvedLayer {
+                source,
+                value: variable
+                    .effective_value()
+                    .filter(|_| !variable.is_secret)
+                    .map(str::to_owned),
+                is_secret: variable.is_secret,
+                has_value: !variable.needs_value()
+                    && variable.effective_value().is_some_and(|v| !v.is_empty()),
+                enabled: variable.enabled,
+            });
+            if variable.enabled {
+                let value = variable
+                    .effective_value()
+                    .filter(|_| !variable.needs_value() && !variable.is_secret);
+                let winner = (value, source, variable.is_secret);
+                winning_by_name.entry(key).or_insert(winner);
+                if matches!(
+                    source,
+                    VariableResolutionSource::GlobalProfile | VariableResolutionSource::AppGlobal
+                ) {
+                    global_by_name.entry(key).or_insert(winner);
+                }
             }
         }
     }
-    let scopes = VariableScopes::new()
-        .with_app_globals(app_globals.clone())
-        .with_global_profile_vars(global_profile.clone())
-        .with_globals(globals.clone())
-        .with_collection_vars(collection.clone())
-        .with_environment_vars(environment.clone());
     Ok(names
         .into_iter()
         .map(|name| {
-            let (value, source, is_secret) = scopes.resolve_trace(name);
-            let layers = layers
-                .iter()
-                .flat_map(|(source, variables)| {
-                    variables
-                        .iter()
-                        .filter(|variable| variable.key == name)
-                        .map(|variable| ResolvedLayer {
-                            source: *source,
-                            value: variable
-                                .effective_value()
-                                .filter(|_| !variable.is_secret)
-                                .map(str::to_owned),
-                            is_secret: variable.is_secret,
-                            has_value: !variable.needs_value()
-                                && variable.effective_value().is_some_and(|v| !v.is_empty()),
-                            enabled: variable.enabled,
-                        })
-                })
-                .collect();
+            let builtin = VariableScopes::new().resolve_trace(name);
+            let (value, source, is_secret) = if builtin.1 == VariableResolutionSource::BuiltIn {
+                builtin
+            } else {
+                let winner = if let Some(key) =
+                    name.strip_prefix(crate::workspace::variables::GLOBAL_NAMESPACE_PREFIX)
+                {
+                    global_by_name.get(key)
+                } else {
+                    winning_by_name.get(name)
+                };
+                winner
+                    .map(|(value, source, secret)| (value.map(str::to_owned), *source, *secret))
+                    .unwrap_or((None, VariableResolutionSource::Unresolved, false))
+            };
             ResolvedVariable {
                 name: name.to_owned(),
                 source,
-                value: value.filter(|_| !is_secret),
+                value,
                 is_secret,
-                layers,
+                layers: layers_by_name.remove(name).unwrap_or_default(),
             }
         })
         .collect())

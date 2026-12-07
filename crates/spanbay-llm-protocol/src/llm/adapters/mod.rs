@@ -24,6 +24,7 @@ mod shared;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use gemini::{GeminiMedia, classify_gemini_mime};
 pub(crate) use shared::{
     arguments_text, as_u32, effort_str, image_data_url, insert_some, non_null, object, object_map,
     parse_args_object, parse_base64_data_url, parse_effort, parse_sse_json, str_of, str_or_empty,

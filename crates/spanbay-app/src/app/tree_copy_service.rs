@@ -313,17 +313,10 @@ fn copy_folder(
         }
         copies.push(folder);
     }
+    let source_folder_ids: Vec<FolderId> = map.keys().cloned().collect();
     let requests = store
-        .list_requests(source_workspace.as_str())
-        .map_err(command_error)?
-        .into_iter()
-        .filter(|request| {
-            request
-                .folder_id
-                .as_ref()
-                .is_some_and(|folder| map.contains_key(folder))
-        })
-        .collect();
+        .list_requests_by_folders(source_workspace.as_str(), &source_folder_ids)
+        .map_err(command_error)?;
     let requests = copy_requests(requests, target_workspace, &destination.id, &map, None)?;
     // The save covers the destination's folders too: a copied folder's parent must be in it.
     let mut folders = target_folders;

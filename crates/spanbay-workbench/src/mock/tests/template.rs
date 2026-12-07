@@ -1,6 +1,7 @@
 //! Response templating and data-helper snapshot tests.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -21,7 +22,7 @@ fn templating_and_data_helper_snapshots_work() {
     let body_json: Value = serde_json::from_str(body).unwrap();
     let buckets = HashMap::from([(
         "bucket_users".to_owned(),
-        serde_json::json!([{"id": 1, "name": "Ada"}]),
+        Arc::new(serde_json::json!([{"id": 1, "name": "Ada"}])),
     )]);
     let bucket_defs = [MockDataBucket {
         id: "bucket_users".into(),
@@ -155,7 +156,7 @@ fn with_context<R>(run: impl FnOnce(&TemplateContext<'_>) -> R) -> R {
     let body_json: Value = serde_json::from_str(body).unwrap();
     let buckets = HashMap::from([(
         "bucket_users".to_owned(),
-        serde_json::json!([{"id": 1, "name": "Ada"}, {"id": 2, "name": "Lin"}]),
+        Arc::new(serde_json::json!([{"id": 1, "name": "Ada"}, {"id": 2, "name": "Lin"}])),
     )]);
     let bucket_defs = [MockDataBucket {
         id: "bucket_users".into(),

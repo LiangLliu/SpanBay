@@ -237,6 +237,17 @@ impl std::fmt::Debug for ProviderHeaders {
     }
 }
 
+/// Precomputed O(1) lookup indexes over a [`RoutingSnapshot`]. Built once in `build_snapshot`
+/// (`rebuild_indexes`); manually constructed test snapshots without `rebuild_indexes` fall back
+/// to linear scans.
+#[derive(Debug, Clone, Default)]
+pub struct SnapshotIndexes {
+    pub(super) built: bool,
+    pub(super) models_by_key: HashMap<String, HashMap<String, usize>>,
+    pub(super) provider_by_lower_name: HashMap<String, String>,
+    pub(super) provider_by_lower_id: HashMap<String, String>,
+}
+
 /// An immutable copy of everything routing needs.
 #[derive(Debug, Clone, Default)]
 pub struct RoutingSnapshot {
@@ -257,8 +268,10 @@ pub struct RoutingSnapshot {
     pub headers: ProviderHeaders,
     /// Which key may call which model (see [`KeyScopes`]).
     pub key_scopes: KeyScopes,
+    /// Precomputed O(1) lookup maps populated by [`RoutingSnapshot::rebuild_indexes`].
+    #[doc(hidden)]
+    pub indexes: SnapshotIndexes,
 }
-
 /// What a model answers: fallbacks must answer the same kind of call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallKind {
@@ -386,15 +399,40 @@ impl RoutingSnapshot {
         Ok(quirks)
     }
 
+    /// Builds the O(1) lookup indexes over `providers` and `models`.
+    pub fn rebuild_indexes(&mut self) {
+        let mut models_by_key: HashMap<String, HashMap<String, usize>> = HashMap::new();
+        for (idx, model) in self.models.iter().enumerate() {
+            models_by_key
+                .entry(model.provider_id.clone())
+                .or_default()
+                .entry(model.model_id.clone())
+                .or_insert(idx);
+        }
+        let mut provider_by_lower_name = HashMap::with_capacity(self.providers.len());
+        let mut provider_by_lower_id = HashMap::with_capacity(self.providers.len());
+        for (id, provider) in &self.providers {
+            provider_by_lower_name
+                .entry(provider.name.trim().to_lowercase())
+                .or_insert_with(|| id.clone());
+            provider_by_lower_id
+                .entry(id.to_lowercase())
+                .or_insert_with(|| id.clone());
+        }
+        self.indexes = SnapshotIndexes {
+            built: true,
+            models_by_key,
+            provider_by_lower_name,
+            provider_by_lower_id,
+        };
+    }
+
     /// The resolved output cap of a stored model, if it has one.
     fn max_output_of(&self, provider_id: &str, model: &str) -> Option<u32> {
-        self.models
-            .iter()
-            .find(|stored| stored.provider_id == provider_id && stored.model_id == model)
+        self.stored_model(provider_id, model)
             .and_then(|stored| stored.max_output)
             .map(|cap| u32::try_from(cap).unwrap_or(u32::MAX))
     }
-
     /// The enabled keys of a provider (only `key_id` when given), in configured order.
     fn enabled_keys(&self, provider_id: &str, key_id: Option<&str>) -> Vec<&ResolvedKey> {
         self.keys
@@ -521,6 +559,26 @@ impl RoutingSnapshot {
     /// former name; all case-insensitive.
     fn provider_named(&self, text: &str) -> Option<&Provider> {
         let lower = text.to_lowercase();
+        if self.indexes.built {
+            return self
+                .indexes
+                .provider_by_lower_name
+                .get(&lower)
+                .and_then(|id| self.providers.get(id))
+                .or_else(|| self.providers.get(text))
+                .or_else(|| {
+                    self.indexes
+                        .provider_by_lower_id
+                        .get(&lower)
+                        .and_then(|id| self.providers.get(id))
+                })
+                .or_else(|| {
+                    let (id, expires_at_ms) = self.former_names.get(&lower)?;
+                    (*expires_at_ms > wall_ms())
+                        .then(|| self.providers.get(id))
+                        .flatten()
+                });
+        }
         self.providers
             .values()
             .find(|provider| provider.name.trim().to_lowercase() == lower)

@@ -50,8 +50,7 @@ impl Clause {
 
     /// The free-text search: `query` (trimmed) as a literal substring of any searchable column.
     ///
-    /// Short metadata columns (name, method, URLs, status, error, source, environment) are
-    /// compared after `pd_casefold`, the Unicode lowercase, against the Unicode-lowercased query,
+    /// Short metadata columns use ASCII-insensitive `LIKE` plus Unicode lowercase when needed,
     /// so `É` matches `é`. The recorded payloads (response body preview, response headers and the
     /// sent request with its masked headers and body preview) are larger, so they are matched
     /// without folding them: `LIKE` (ASCII case-insensitive), plus an exact-case `instr` when the
@@ -72,7 +71,9 @@ impl Clause {
             "environment_name",
         ]
         .iter()
-        .map(|column| format!("pd_casefold({column}) LIKE ?{pattern} ESCAPE '\\'"))
+        .map(|column| {
+            format!("({column} LIKE ?{pattern} ESCAPE '\\' OR pd_unicode_casefold({column}) LIKE ?{pattern} ESCAPE '\\')")
+        })
         .collect::<Vec<_>>()
         .join("\n                OR ");
         let mut payload_terms = vec![

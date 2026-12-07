@@ -11,7 +11,7 @@ use spanbay_desktop::core::model::items::{
 };
 use spanbay_desktop::core::model::settings::Language;
 
-use crate::ui::{EditorState, InputState, Tone};
+use crate::ui::{EditorState, InputState, Tone, UniformListScrollHandle};
 
 /// Detail sub-tabs inside a selected mock server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +137,7 @@ pub struct MockView {
     pub selected_log_id: Option<String>,
     pub traffic_filter: TrafficFilter,
     pub traffic_page: usize,
+    pub(super) route_scroll: UniformListScrollHandle,
     pub log_sub_id: Option<u64>,
     pub log_stream_task: Option<Task<()>>,
     pub live_data: Option<MockLiveDataDto>,
@@ -195,9 +196,12 @@ pub struct MockView {
     pub syncing: bool,
     pub pending_handoff: Cell<Option<MockHandoff>>,
     pub(super) _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) reload_task: Option<Task<()>>,
+    pub(super) live_attach_task: Option<Task<()>>,
+    pub(super) status_refresh_task: Option<Task<()>>,
+    pub(super) live_data_task: Option<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
-
 impl MockView {
     #[must_use]
     pub fn status_of(&self, server_id: &str) -> Option<&MockServerStatusDto> {
@@ -207,6 +211,33 @@ impl MockView {
     #[must_use]
     pub fn is_running(&self, server_id: &str) -> bool {
         self.statuses.get(server_id).is_some_and(|s| s.running)
+    }
+
+    pub(super) fn run_blocking<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.pending_tasks.spawn_blocking(cx, work, done);
+    }
+
+    pub(super) fn run_async<T, Fut, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        done: Done,
+    ) where
+        T: Send + 'static,
+        Fut: Future<Output = T> + Send + 'static,
+        Work: FnOnce(spanbay_desktop::core::app::AppState) -> Fut + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.pending_tasks.spawn_async(cx, work, done);
     }
 
     #[must_use]

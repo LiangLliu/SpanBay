@@ -28,7 +28,9 @@ pub fn render_env_sidebar(
     let filtered: Vec<_> = view
         .environments
         .iter()
-        .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+        .filter(|e| {
+            q.is_empty() || spanbay_desktop::state::palette::contains_case_insensitive(&e.name, &q)
+        })
         .collect();
 
     let actions = h_row()

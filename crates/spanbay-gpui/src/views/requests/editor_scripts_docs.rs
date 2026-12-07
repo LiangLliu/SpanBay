@@ -1,5 +1,7 @@
 //! HTTP/AI Pre & Post Scripts editor (with live Boa compat lint) and Docs/Response Examples tab.
 
+use std::time::Duration;
+
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::app::script_compat_list_impl;
 
@@ -12,6 +14,43 @@ use crate::ui::{
 use super::RequestsView;
 use super::model::ScriptSubTab;
 
+impl RequestsView {
+    pub(super) fn schedule_script_compat(&mut self, is_pre: bool, cx: &mut Context<Self>) {
+        let index = usize::from(!is_pre);
+        self.script_compat_generation[index] = self.script_compat_generation[index].wrapping_add(1);
+        let generation = self.script_compat_generation[index];
+        self.script_compat_tasks[index] = None;
+        self.script_compat_timers[index] =
+            Some(cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.script_compat_generation[index] != generation {
+                        return;
+                    }
+                    let editor = if is_pre {
+                        &view.pre_script_editor
+                    } else {
+                        &view.post_script_editor
+                    };
+                    let text = editor.read(cx).text().clone();
+                    let task = crate::bridge::spawn_blocking_into(
+                        cx,
+                        move |_| script_compat_list_impl(&text.to_string()),
+                        move |view, issues, cx| {
+                            if view.script_compat_generation[index] == generation {
+                                view.script_compat_cache[index] = Some(issues);
+                                cx.notify();
+                            }
+                        },
+                    );
+                    view.script_compat_tasks[index] = Some(task);
+                });
+            }));
+    }
+}
+
 pub fn render_scripts_tab(
     view: &RequestsView,
     is_ai: bool,
@@ -22,12 +61,8 @@ pub fn render_scripts_tab(
     };
     let sub = tab.script_sub;
     let ent = cx.entity().clone();
-    let source = if sub == ScriptSubTab::Pre {
-        view.pre_script_editor.read(cx).value().to_string()
-    } else {
-        view.post_script_editor.read(cx).value().to_string()
-    };
-    let compat = script_compat_list_impl(&source);
+    let is_pre = sub == ScriptSubTab::Pre;
+    let compat = view.script_compat_cache[usize::from(!is_pre)].as_deref();
 
     let seg = tab_bar_segmented("req-script-phase-seg")
         .selected_index(usize::from(sub == ScriptSubTab::Post))
@@ -104,12 +139,12 @@ pub fn render_scripts_tab(
                 })),
         );
 
-    if compat.is_empty() {
+    if compat.is_some_and(|issues| issues.is_empty()) {
         top = top.child(meta_pill("Boa sandbox", cx));
     }
 
     let mut col = v_col().size_full().p(px(10.0)).gap(px(8.0)).child(top);
-    if !compat.is_empty() {
+    if let Some(compat) = compat.filter(|issues| !issues.is_empty()) {
         let apis = compat
             .iter()
             .map(|c| format!("{} (L{})", c.api, c.line))

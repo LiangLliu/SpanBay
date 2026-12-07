@@ -1010,3 +1010,98 @@ fn scrubbing_a_value_rewrites_snapshots_sent_requests_and_urls_but_not_short_val
         .unwrap();
     assert_eq!(raw, "{\"url\": \"https://x.test/?t={{tok}}\" broken");
 }
+
+#[test]
+fn keyset_paging_preserves_order_and_boundary_when_executed_at_ties() {
+    let store = WorkspaceStore::open_in_memory().unwrap();
+    let ws = Workspace::new("ws_tie", "Tie").unwrap();
+    let req = Request::new("req_tie", "ws_tie", "Tie", "https://api.example.com/tie").unwrap();
+    store.save_workspace(&ws).unwrap();
+    store.save_request(&req).unwrap();
+
+    let rows = [
+        ok_entry("h_late", &req, 200, 1, "1700000002000"),
+        ok_entry("h_tie_1", &req, 200, 2, "1700000001000"),
+        ok_entry("h_tie_2", &req, 200, 3, "1700000001000"),
+        ok_entry("h_tie_3", &req, 200, 4, "1700000001000"),
+        ok_entry("h_tie_4", &req, 200, 5, "1700000001000"),
+        ok_entry("h_tie_5", &req, 200, 6, "1700000001000"),
+        ok_entry("h_early", &req, 200, 7, "1700000000500"),
+    ];
+    store.save_execution_history_batch(&rows).unwrap();
+
+    let expected = vec![
+        "h_late", "h_tie_5", "h_tie_4", "h_tie_3", "h_tie_2", "h_tie_1", "h_early",
+    ];
+    let mut collected = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .query_execution_history("ws_tie", &HistoryFilter::default(), 2, cursor.as_ref())
+            .unwrap();
+        collected.extend(page.entries.iter().map(|e| e.id.as_str().to_owned()));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(collected, expected);
+
+    let mut export_ids = Vec::new();
+    let mut export_cursor = None;
+    loop {
+        let (page, next) = store
+            .query_execution_history_for_export(
+                "ws_tie",
+                &HistoryFilter::default(),
+                2,
+                export_cursor.as_ref(),
+            )
+            .unwrap();
+        export_ids.extend(page.iter().map(|e| e.id.as_str().to_owned()));
+        match next {
+            Some(next) => export_cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(export_ids, expected);
+}
+
+#[test]
+fn ascii_search_matches_unicode_lowercase_expansion_in_metadata() {
+    let store = WorkspaceStore::open_in_memory().unwrap();
+    let ws = Workspace::new("ws_fold", "W").unwrap();
+    let req = Request::new("req_fold", "ws_fold", "İ", "https://x.test").unwrap();
+    store.save_workspace(&ws).unwrap();
+    store.save_request(&req).unwrap();
+    let mut entry = ok_entry("h_fold", &req, 200, 1, "1700000000000");
+    entry.final_url = "https://x.test".into();
+    store.save_execution_history(&entry).unwrap();
+    let filter = HistoryFilter {
+        query: "i".into(),
+        ..HistoryFilter::default()
+    };
+    let page = store
+        .query_execution_history("ws_fold", &filter, 10, None)
+        .unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].id.as_str(), "h_fold");
+
+    let mut ascii_entry = ok_entry("h_kelvin", &req, 200, 1, "1700000001000");
+    ascii_entry.request_name = "KELVIN".into();
+    store.save_execution_history(&ascii_entry).unwrap();
+    let filter = HistoryFilter {
+        query: "Kelvin".into(),
+        ..HistoryFilter::default()
+    };
+    let page = store
+        .query_execution_history("ws_fold", &filter, 10, None)
+        .unwrap();
+    assert_eq!(
+        page.entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        ["h_kelvin"]
+    );
+}

@@ -106,6 +106,18 @@ fn query_messages(
     Ok(messages)
 }
 
+/// Like [`query_messages`] without populating `branch_siblings` (for topology/history views
+/// that never render branch switchers).
+fn query_messages_raw(
+    connection: &Connection,
+    sql: &str,
+    params: impl Params,
+) -> Result<Vec<AgentMessage>, StorageError> {
+    let mut statement = connection.prepare_cached(sql)?;
+    let rows = statement.query_map(params, message_from_row)?;
+    rows.map(|row| row?.into_domain()).collect()
+}
+
 /// Sets `branch_siblings` of every message that shares its parent with another one: the ids at
 /// the node ordered by `branch_index`, the message itself included. A steer or a system message
 /// has no switcher: it is not a turn boundary.
@@ -191,6 +203,115 @@ impl WorkspaceStore {
             ),
             params![session_id],
         )
+    }
+
+    /// Loads only the messages belonging to `run_id` plus the single preceding `user` prompt
+    /// message of `session_id` (avoids deserializing an entire 500-message session for topology).
+    pub fn list_run_messages_with_prompt(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        run_started_ms: i64,
+    ) -> Result<Vec<AgentMessage>, StorageError> {
+        let mut msgs = query_messages_raw(
+            &self.connection,
+            &format!(
+                "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+                 WHERE m.run_id = ?1
+                 ORDER BY m.seq"
+            ),
+            params![run_id],
+        )?;
+        let first_asst_seq = msgs
+            .iter()
+            .find(|m| m.role == AgentRole::Assistant)
+            .map(|m| m.seq);
+        let prompt = if let Some(seq) = first_asst_seq {
+            query_messages_raw(
+                &self.connection,
+                &format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+                     WHERE m.session_id = ?1 AND m.role = 'user' AND m.seq < ?2
+                     ORDER BY m.seq DESC LIMIT 1"
+                ),
+                params![session_id, seq],
+            )?
+            .pop()
+        } else {
+            None
+        }
+        .or_else(|| {
+            query_messages_raw(
+                &self.connection,
+                &format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+                     WHERE m.session_id = ?1 AND m.role = 'user' AND m.created_at_ms <= ?2
+                     ORDER BY m.seq DESC LIMIT 1"
+                ),
+                params![session_id, run_started_ms.saturating_add(5_000)],
+            )
+            .ok()
+            .and_then(|mut v| v.pop())
+        });
+        if let Some(prompt) = prompt
+            && !msgs.iter().any(|m| m.id == prompt.id)
+        {
+            msgs.insert(0, prompt);
+        }
+        Ok(msgs)
+    }
+
+    /// Batch-loads messages for all `run_ids` (grouped by `run_id`, ascending `seq`), without
+    /// sibling queries.
+    pub fn list_runs_messages(
+        &self,
+        run_ids: &[String],
+    ) -> Result<HashMap<String, Vec<AgentMessage>>, StorageError> {
+        if run_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = query_messages_raw(
+            &self.connection,
+            &format!(
+                "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+                 WHERE m.run_id IN (SELECT value FROM json_each(?1))
+                 ORDER BY m.run_id, m.seq"
+            ),
+            params![serde_json::to_string(run_ids)?],
+        )?;
+        let mut map: HashMap<String, Vec<AgentMessage>> = HashMap::new();
+        for msg in rows {
+            if let Some(rid) = msg.run_id.clone() {
+                map.entry(rid).or_default().push(msg);
+            }
+        }
+        Ok(map)
+    }
+
+    /// Batch-loads only `role = 'user'` messages for `session_ids` (for run history prompt
+    /// previews, skipping all assistant/tool message payloads).
+    pub fn list_sessions_user_messages(
+        &self,
+        session_ids: &[String],
+    ) -> Result<HashMap<String, Vec<AgentMessage>>, StorageError> {
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = query_messages_raw(
+            &self.connection,
+            &format!(
+                "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+                 WHERE m.session_id IN (SELECT value FROM json_each(?1))
+                   AND m.role = 'user'
+                 ORDER BY m.session_id, m.seq"
+            ),
+            params![serde_json::to_string(session_ids)?],
+        )?;
+        let mut map: HashMap<String, Vec<AgentMessage>> = HashMap::new();
+        for msg in rows {
+            map.entry(msg.session_id.clone()).or_default().push(msg);
+        }
+        Ok(map)
     }
 
     /// The active path: the messages from the root to the session's head, oldest first. Empty

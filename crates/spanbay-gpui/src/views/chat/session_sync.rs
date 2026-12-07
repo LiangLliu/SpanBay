@@ -1,18 +1,18 @@
 //! Session catalog, titles, open/refresh of the active chat for `ChatView` (the live stream
 //! itself is in `stream_sync.rs`).
 
+use std::collections::HashMap;
+
 use gpui_kit::{Context, FollowMode};
 use spanbay_desktop::core::agent::model::{
-    AgentSession, AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentSkill,
-    AgentToolCallRecord, FileChange, QueuedTurn, ReasoningEffort,
+    AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentToolCallRecord, ReasoningEffort,
 };
-use spanbay_desktop::core::agent::tools::process::BackgroundProcess;
 use spanbay_desktop::core::app::{
-    AgentPageRequest, AppState, EnvironmentDto, WorkspaceInfo, agent_board_impl,
-    agent_changes_list_impl, agent_process_list_impl, agent_queue_list_impl,
-    agent_session_create_impl, agent_session_generate_title_impl, agent_session_get_impl,
-    agent_session_list_impl, agent_session_search_impl, agent_session_update_impl,
-    agent_skill_list_impl, agent_workspace_info_impl, environment_list_impl, workspace_list_impl,
+    AgentPageRequest, agent_board_impl, agent_changes_list_impl, agent_process_list_impl,
+    agent_queue_list_impl, agent_session_create_impl, agent_session_generate_title_impl,
+    agent_session_get_impl, agent_session_list_impl, agent_session_search_impl,
+    agent_session_update_impl, agent_skill_list_impl, agent_workspace_info_impl,
+    workspace_list_impl,
 };
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::ChatThreadState;
@@ -23,7 +23,8 @@ use crate::ui::Tone;
 use super::ChatView;
 use super::actions::{load_model_options, resolve_fallback_target};
 use super::actions_extra::resolve_active_binding;
-use super::types::ChatModal;
+pub(super) use super::types::load_session_extras;
+use super::types::{ChatModal, SessionExtras};
 
 impl ChatView {
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
@@ -48,6 +49,8 @@ impl ChatView {
         let sid_check = self.thread.session_id.clone();
         self.catalog_filter_epoch = self.catalog_filter_epoch.wrapping_add(1);
         let filter_epoch = self.catalog_filter_epoch;
+        self.tasks.search_debounce_task = None;
+        self.tasks.search_task = None;
         let task = spawn_blocking_into(
             cx,
             move |state| {
@@ -105,7 +108,7 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.tasks.catalog_task = Some(task);
     }
 
     /// Reflects a session title update immediately in the active header and sidebar list.
@@ -189,7 +192,7 @@ impl ChatView {
                 }
                 this.persisted_changes = changes;
                 this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                this.review_diff_cache = None;
+                this.clear_review_diff_cache();
                 if this.review_open {
                     this.ensure_review_selection_and_load(cx);
                 }
@@ -304,8 +307,7 @@ impl ChatView {
         self.plan_gate_show_markdown.clear();
         self.active_modal = None;
         self.tool_output_loading_more = false;
-        self.review_diff_cache = None;
-        self.review_diff_error = None;
+        self.clear_review_diff_cache();
         self.review_tool_output = None;
         self.review_selected_path = None;
         self.review_selected_change_id = None;
@@ -362,15 +364,33 @@ impl ChatView {
     /// Upserts audit tool-call rows by `call_id` so terminal rows replace earlier mid-run ones
     /// while preserving rows loaded for earlier pages.
     pub(super) fn merge_audit_tool_calls(&mut self, incoming: Vec<AgentToolCallRecord>) {
-        for tc in incoming {
-            if let Some(existing) = self
+        if incoming.len() > 4 && self.audit_tool_calls.len() > 16 {
+            let mut by_id: HashMap<String, usize> = self
                 .audit_tool_calls
-                .iter_mut()
-                .find(|e| e.call_id == tc.call_id)
-            {
-                *existing = tc;
-            } else {
-                self.audit_tool_calls.push(tc);
+                .iter()
+                .enumerate()
+                .map(|(ix, rec)| (rec.call_id.clone(), ix))
+                .collect();
+            for tc in incoming {
+                if let Some(&ix) = by_id.get(&tc.call_id) {
+                    self.audit_tool_calls[ix] = tc;
+                } else {
+                    let ix = self.audit_tool_calls.len();
+                    by_id.insert(tc.call_id.clone(), ix);
+                    self.audit_tool_calls.push(tc);
+                }
+            }
+        } else {
+            for tc in incoming {
+                if let Some(existing) = self
+                    .audit_tool_calls
+                    .iter_mut()
+                    .find(|e| e.call_id == tc.call_id)
+                {
+                    *existing = tc;
+                } else {
+                    self.audit_tool_calls.push(tc);
+                }
             }
         }
         self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
@@ -570,31 +590,5 @@ impl ChatView {
             },
             cx,
         );
-    }
-}
-
-pub(super) struct SessionExtras {
-    changes: Vec<FileChange>,
-    processes: Vec<BackgroundProcess>,
-    queue: Vec<QueuedTurn>,
-    workspace_info: Option<WorkspaceInfo>,
-    environments: Vec<EnvironmentDto>,
-    skills: Vec<AgentSkill>,
-}
-
-pub(super) fn load_session_extras(state: &AppState, session: &AgentSession) -> SessionExtras {
-    let sid = session.id.as_str();
-    let dir = session.workspace_dir.as_deref();
-    SessionExtras {
-        changes: agent_changes_list_impl(state, sid).unwrap_or_default(),
-        processes: agent_process_list_impl(state, Some(sid)).unwrap_or_default(),
-        queue: agent_queue_list_impl(state, sid).unwrap_or_default(),
-        workspace_info: dir.and_then(|p| agent_workspace_info_impl(state, p).ok()),
-        environments: session
-            .spanbay_workspace_id
-            .clone()
-            .and_then(|wid| environment_list_impl(state, wid).ok())
-            .unwrap_or_default(),
-        skills: agent_skill_list_impl(state, dir).unwrap_or_default(),
     }
 }

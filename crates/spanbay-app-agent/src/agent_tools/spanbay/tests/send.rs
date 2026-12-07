@@ -402,6 +402,32 @@ async fn a_binary_body_reports_its_type_and_size_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_large_binary_body_without_base64_still_reports_binary() {
+    // >1 MiB non-UTF-8 body: executor skips base64 encoding and carries bytes in `raw_body`.
+    let bytes: Vec<u8> = (0..1_200_000_usize).map(|i| (i & 0xff) as u8).collect();
+    let response = http_response(&[("Content-Type", "application/octet-stream")], &bytes);
+    let (addr, _) = raw_server(response).await;
+    let world = World::new().await;
+    {
+        let store = world.state.store();
+        let mut environment = crate::workspace::Environment::new("env_big", WS_A, "Big").unwrap();
+        environment.declared_hosts = vec![addr.to_string()];
+        store.save_environment(&environment).unwrap();
+    }
+    let out = call(
+        &SendRequestTool::new(),
+        &world,
+        json!({"draft": {"url": format!("http://{addr}/big")}, "environment": "Big"}),
+    )
+    .await;
+    let value = json_of(&out);
+    assert_eq!(value["body"]["binary"], true);
+    assert_eq!(value["body"]["size_bytes"], 1_200_000);
+    assert_eq!(value["body"]["content_type"], "application/octet-stream");
+    assert!(value["body"].get("text").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn at_most_twenty_sends_per_run_and_a_new_run_starts_fresh() {
     let world = World::new().await;
     let tool = SendRequestTool::new();

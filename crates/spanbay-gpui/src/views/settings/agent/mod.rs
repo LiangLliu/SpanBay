@@ -60,6 +60,7 @@ pub struct AgentSettingsView {
     pub trusted_folders: Vec<TrustedFolderRow>,
     pub permission_rules: Vec<PermissionRuleView>,
     pub rules_page: usize,
+    pub skills_page: usize,
     pub blocked_rules: Vec<BlockedRule>,
     pub skill_entries: Vec<AgentSkillEntry>,
     pub skill_folders: Vec<SkillFolderDto>,
@@ -108,8 +109,7 @@ pub struct AgentSettingsView {
     pub(super) reload_block_task: Option<Task<()>>,
     pub(super) patch_seq: u64,
     pub(super) patch_queue_task: Option<Task<()>>,
-    pub(super) next_task_id: u64,
-    pub(super) pending_tasks: BTreeMap<u64, Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 impl AgentSettingsView {
     pub fn new(initial: SettingsSection, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -266,6 +266,7 @@ impl AgentSettingsView {
             trusted_folders: Vec::new(),
             permission_rules: Vec::new(),
             rules_page: 0,
+            skills_page: 0,
             blocked_rules: Vec::new(),
             skill_entries: Vec::new(),
             skill_folders: Vec::new(),
@@ -309,8 +310,7 @@ impl AgentSettingsView {
             reload_block_task: None,
             patch_seq: 0,
             patch_queue_task: None,
-            next_task_id: 0,
-            pending_tasks: BTreeMap::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         view.reload_all(cx);
         view
@@ -366,6 +366,7 @@ impl AgentSettingsView {
             self.skill_confirm_delete_name = None;
             self.perm_rule_confirm_delete_id = None;
             self.rules_page = 0;
+            self.skills_page = 0;
             if reverted {
                 self.pending_sync_inputs = true;
                 self.pending_clear_transient_inputs = true;

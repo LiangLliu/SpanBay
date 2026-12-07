@@ -7,6 +7,7 @@ use spanbay_desktop::core::app::factory_service::{
     flow_duplicate, flow_new, flow_step_duplicate, flow_step_new, flow_step_remove,
     flow_steps_reorder, new_entity_id,
 };
+use spanbay_desktop::core::app::flow_service::flow_save_async_impl;
 use spanbay_desktop::core::app::{
     environment_list_impl, execution_cancel_impl, flow_delete_impl, flow_list_impl, flow_run_impl,
     flow_run_list_impl, flow_save_impl, request_list_impl, settings_get_impl,
@@ -35,6 +36,7 @@ impl FlowsView {
     pub fn reload(&mut self, ws_id: String, cx: &mut Context<Self>) {
         self.lang =
             crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| {
@@ -43,7 +45,11 @@ impl FlowsView {
                 let envs = environment_list_impl(state, ws_id).unwrap_or_default();
                 Ok::<_, AppError>((entries, requests, envs))
             },
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.reload_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 match res {
                     Ok((entries, requests, envs)) => {
                         this.entries = entries;
@@ -74,7 +80,7 @@ impl FlowsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.reload_task = Some(task);
     }
 
     pub fn select_flow(&mut self, flow_id: String, cx: &mut Context<Self>) {
@@ -105,12 +111,16 @@ impl FlowsView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
+        let expected_ws = ws_id.clone();
         let fid_match = flow_id.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| flow_run_list_impl(state, ws_id, flow_id),
             move |this, res, cx| {
-                if this.selected_flow_id.as_deref() != Some(fid_match.as_str()) {
+                this.past_runs_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str())
+                    || this.selected_flow_id.as_deref() != Some(fid_match.as_str())
+                {
                     return;
                 }
                 if let Ok(runs) = res {
@@ -119,7 +129,7 @@ impl FlowsView {
                 }
             },
         );
-        self._tasks.push(task);
+        self.past_runs_task = Some(task);
     }
 
     pub fn open_create_flow_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,7 +151,7 @@ impl FlowsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 let mut flow = flow_new(state, &ws_id)?;
@@ -175,7 +185,6 @@ impl FlowsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_flow(&mut self, cx: &mut Context<Self>) {
@@ -184,7 +193,7 @@ impl FlowsView {
             return;
         };
         let ws_reload = self.workspace_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| flow_save_impl(state, flow),
             move |this, res, cx| {
@@ -209,7 +218,6 @@ impl FlowsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
@@ -219,7 +227,7 @@ impl FlowsView {
         };
         let ws_reload = self.workspace_id.clone();
         let copy = flow_duplicate(flow);
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| flow_save_impl(state, copy),
             move |this, res, cx| {
@@ -245,7 +253,6 @@ impl FlowsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_flow(&mut self, flow_id: String, cx: &mut Context<Self>) {
@@ -253,7 +260,7 @@ impl FlowsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| flow_delete_impl(state, ws_id, flow_id),
             move |this, res, cx| {
@@ -277,7 +284,6 @@ impl FlowsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn add_inline_step(&mut self, cx: &mut Context<Self>) {
@@ -401,6 +407,9 @@ impl FlowsView {
         confirmed: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        if self.running {
+            return;
+        }
         self.snapshot_inputs(cx);
         let (Some(ws_id), Some(flow)) = (self.workspace_id.clone(), self.draft.clone()) else {
             return;
@@ -433,7 +442,14 @@ impl FlowsView {
         cx.notify();
 
         let (sink, rx) = channel_sink::<FlowEvent>();
-        let stream_task = subscribe_stream_into(cx, rx, 16, |this, events, cx| {
+        let stream_ws = ws_id.clone();
+        let stream_flow = flow_id.clone();
+        let stream_task = subscribe_stream_into(cx, rx, 16, move |this, events, cx| {
+            if this.workspace_id.as_deref() != Some(stream_ws.as_str())
+                || this.selected_flow_id.as_deref() != Some(stream_flow.as_str())
+            {
+                return;
+            }
             for ev in events {
                 match ev {
                     FlowEvent::StepsFinished { total, steps, .. } => {
@@ -447,7 +463,7 @@ impl FlowsView {
             }
             cx.notify();
         });
-        self._tasks.push(stream_task);
+        self.flow_stream_task = Some(stream_task);
 
         let fid_reload = flow_id.clone();
         let ws_reload = ws_id.clone();
@@ -455,7 +471,7 @@ impl FlowsView {
             cx,
             move |state| async move {
                 if let Some(f) = dirty_save {
-                    let _ = flow_save_impl(&state, f)?;
+                    let _ = flow_save_async_impl(&state, f).await?;
                 }
                 flow_run_impl(
                     &state,
@@ -475,6 +491,12 @@ impl FlowsView {
             move |this, res, cx| {
                 this.running = false;
                 this.cancel_token = None;
+                if this.workspace_id.as_deref() != Some(ws_reload.as_str())
+                    || this.selected_flow_id.as_deref() != Some(fid_reload.as_str())
+                {
+                    cx.notify();
+                    return;
+                }
                 match res {
                     Ok(run) => {
                         this.dirty = false;
@@ -531,7 +553,7 @@ impl FlowsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.flow_run_task = Some(task);
     }
 
     pub fn cancel_run(&mut self, cx: &mut Context<Self>) {

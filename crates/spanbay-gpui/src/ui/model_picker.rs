@@ -4,6 +4,7 @@
 //! Shared across Chat composer, Settings › Agent (defaults, fallback chains, subagent roles),
 //! Requests › AI bar, Gateway › Fallback Rules, and Gateway › Connect Client sheet.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::Selectable;
@@ -22,6 +23,7 @@ use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::format_tokens_compact;
 
+use super::contains_ascii_case_insensitive;
 use super::i18n::tr;
 use super::icons::{UiIcon, icon_xs};
 use super::menus::{menu_divider, menu_option};
@@ -190,6 +192,7 @@ pub struct ModelPickerState {
     pub scroll_handle: ScrollHandle,
     pub last_scrolled_child_idx: Option<usize>,
     pub pending_scroll_to_child: Option<usize>,
+    cached_items: Option<Rc<Vec<ModelPickerItem>>>,
     _sub: Subscription,
 }
 
@@ -214,6 +217,7 @@ impl ModelPickerState {
             scroll_handle: ScrollHandle::new(),
             last_scrolled_child_idx: None,
             pending_scroll_to_child: None,
+            cached_items: None,
             _sub: sub,
         }
     }
@@ -231,6 +235,7 @@ impl ModelPickerState {
         self.visible_limit = INITIAL_VISIBLE_LIMIT;
         self.last_scrolled_child_idx = None;
         self.pending_scroll_to_child = None;
+        self.cached_items = None;
         self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
         self.search_input.update(cx, |i, cx| {
             i.set_placeholder(ph, window, cx);
@@ -238,6 +243,13 @@ impl ModelPickerState {
             i.focus(window, cx);
         });
         cx.notify();
+    }
+
+    fn candidates(&mut self, config: &ModelPickerConfig, cx: &App) -> Rc<Vec<ModelPickerItem>> {
+        get_or_load_picker_items(&mut self.cached_items, || match &config.items_loader {
+            Some(loader) => loader(cx),
+            None => config.items.clone(),
+        })
     }
 
     /// Moves the keyboard highlight by `delta` with wrap-around, expanding `visible_limit` when
@@ -313,32 +325,37 @@ pub fn filter_and_group_models<'a>(
     items: &'a [ModelPickerItem],
     query: &str,
 ) -> Vec<(&'a str, Vec<&'a ModelPickerItem>)> {
-    let q = query.trim().to_ascii_lowercase();
-    let mut groups: Vec<(&'a str, Vec<&'a ModelPickerItem>)> = Vec::new();
-    for item in items {
-        if !matches_query(item, &q) {
-            continue;
-        }
-        if let Some((_, list)) = groups
-            .iter_mut()
-            .find(|(pname, _)| *pname == item.provider_name.as_str())
-        {
-            list.push(item);
-        } else {
-            groups.push((item.provider_name.as_str(), vec![item]));
-        }
-    }
-    groups
+    filter_and_group_model_indices(items, query)
+        .into_iter()
+        .map(|(provider, indices)| {
+            (
+                provider,
+                indices.into_iter().map(|index| &items[index]).collect(),
+            )
+        })
+        .collect()
 }
 
-#[inline]
-fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
-    if needle_lower.is_empty() {
-        return true;
+fn filter_and_group_model_indices<'a>(
+    items: &'a [ModelPickerItem],
+    query: &str,
+) -> Vec<(&'a str, Vec<usize>)> {
+    let query = query.trim().to_ascii_lowercase();
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    let mut providers = HashMap::new();
+    for (index, item) in items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| matches_query(item, &query))
+    {
+        let next = groups.len();
+        let group = *providers.entry(item.provider_name.as_str()).or_insert(next);
+        if group == next {
+            groups.push((item.provider_name.as_str(), Vec::new()));
+        }
+        groups[group].1.push(index);
     }
-    let h = haystack.as_bytes();
-    let n = needle_lower.as_bytes();
-    n.len() <= h.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+    groups
 }
 
 fn matches_query(item: &ModelPickerItem, query_lower: &str) -> bool {
@@ -457,17 +474,20 @@ fn render_picker_content(
     let p = palette(pop_cx);
     let sh = tr(pop_cx).shared();
     let cm = tr(pop_cx).common();
-    let st_read = state.read(pop_cx);
-    let search_ent = st_read.search_input.clone();
-    let scroll_handle = st_read.scroll_handle.clone();
-    let pending_scroll = st_read.pending_scroll_to_child;
+    let (search_ent, scroll_handle, pending_scroll) = {
+        let st_read = state.read(pop_cx);
+        (
+            st_read.search_input.clone(),
+            st_read.scroll_handle.clone(),
+            st_read.pending_scroll_to_child,
+        )
+    };
     let raw_query = search_ent.read(pop_cx).value().to_string();
     let q_lower = raw_query.trim().to_ascii_lowercase();
 
-    let loaded_items: Option<Vec<ModelPickerItem>> =
-        config.items_loader.as_ref().map(|loader| loader(pop_cx));
-    let candidate_items: &[ModelPickerItem] = loaded_items.as_deref().unwrap_or(&config.items);
-
+    let candidates = state.update(pop_cx, |st, cx| st.candidates(config, cx));
+    let candidate_items = candidates.as_slice();
+    let st_read = state.read(pop_cx);
     let matching_specials: Vec<&ModelPickerSpecial> = config
         .special_options
         .iter()
@@ -480,7 +500,7 @@ fn render_picker_content(
         })
         .collect();
 
-    let groups = filter_and_group_models(candidate_items, &raw_query);
+    let groups = filter_and_group_model_indices(candidate_items, &raw_query);
     let total_models: usize = groups.iter().map(|(_, items)| items.len()).sum();
     let total_selectable = matching_specials.len() + total_models;
     let highlighted_idx = if total_selectable == 0 {
@@ -489,17 +509,6 @@ fn render_picker_content(
         st_read.highlighted_idx.min(total_selectable - 1)
     };
     let visible_limit = st_read.visible_limit.max(highlighted_idx + 1);
-    // Build flat choice vector for Enter key selection (covers every matching item, not just visible slice).
-    let mut all_choices: Vec<ModelPickerChoice> = Vec::with_capacity(total_selectable);
-    for s in &matching_specials {
-        all_choices.push(ModelPickerChoice::Special(s.id.clone()));
-    }
-    for (_, items) in &groups {
-        for m in items {
-            all_choices.push(ModelPickerChoice::Model((*m).clone()));
-        }
-    }
-
     let all_child_indices = compute_all_selectable_child_indices(matching_specials.len(), &groups);
     let mut children: Vec<AnyElement> = Vec::new();
     let mut flat_idx = 0usize;
@@ -559,13 +568,14 @@ fn render_picker_content(
                 )
                 .into_any_element(),
         );
-        for item in items {
+        for &item_index in items {
             if rendered_models >= model_budget {
                 break;
             }
+            let item = &candidate_items[item_index];
             let is_selected = config.active_id.as_deref() == Some(item.id.as_str());
             let is_hl = flat_idx == highlighted_idx;
-            let picked = (*item).clone();
+            let picked = Rc::clone(&candidates);
             let on_sel = on_select.clone();
             let pop_h = pop_cx.entity().clone();
             children.push(
@@ -579,7 +589,11 @@ fn render_picker_content(
                     cm.cap_vision(),
                     pop_cx,
                     move |_, window, cx| {
-                        on_sel(ModelPickerChoice::Model(picked.clone()), window, cx);
+                        on_sel(
+                            ModelPickerChoice::Model(picked[item_index].clone()),
+                            window,
+                            cx,
+                        );
                         pop_h.update(cx, |s, cx| s.dismiss(window, cx));
                     },
                 )
@@ -691,7 +705,14 @@ fn render_picker_content(
     let on_sel_key = on_select.clone();
     let pop_for_key = pop_cx.entity().clone();
     let child_indices = Rc::new(all_child_indices);
-    let choices_rc = Rc::new(all_choices);
+    let special_ids: Vec<String> = matching_specials
+        .iter()
+        .map(|special| special.id.clone())
+        .collect();
+    let model_indices: Vec<usize> = groups
+        .iter()
+        .flat_map(|(_, indices)| indices.iter().copied())
+        .collect();
     let mut root = v_col()
         .w(px(config.width_px))
         .gap(px(2.0))
@@ -710,22 +731,24 @@ fn render_picker_content(
             match ev.keystroke.key.as_str() {
                 "down" => {
                     state_for_key.update(cx, |s, cx| {
-                        s.move_highlight(1, choices_rc.len(), &child_indices, cx);
+                        s.move_highlight(1, total_selectable, &child_indices, cx);
                     });
                     pop_for_key.update(cx, |_, cx| cx.notify());
                     cx.stop_propagation();
                 }
                 "up" => {
                     state_for_key.update(cx, |s, cx| {
-                        s.move_highlight(-1, choices_rc.len(), &child_indices, cx);
+                        s.move_highlight(-1, total_selectable, &child_indices, cx);
                     });
                     pop_for_key.update(cx, |_, cx| cx.notify());
                     cx.stop_propagation();
                 }
                 "enter" => {
-                    let idx = state_for_key.read(cx).highlighted_idx;
-                    if let Some(choice) = choices_rc.get(idx) {
-                        on_sel_key(choice.clone(), window, cx);
+                    let index = state_for_key.read(cx).highlighted_idx;
+                    if let Some(choice) =
+                        picker_choice_at(index, &special_ids, &model_indices, &candidates)
+                    {
+                        on_sel_key(choice, window, cx);
                         pop_for_key.update(cx, |s, cx| s.dismiss(window, cx));
                         cx.stop_propagation();
                     }
@@ -745,6 +768,37 @@ fn render_picker_content(
     }
 
     root.child(kbd_bar)
+}
+
+fn get_or_load_picker_items(
+    cached: &mut Option<Rc<Vec<ModelPickerItem>>>,
+    loader: impl FnOnce() -> Vec<ModelPickerItem>,
+) -> Rc<Vec<ModelPickerItem>> {
+    match cached {
+        Some(items) if !items.is_empty() => Rc::clone(items),
+        _ => {
+            let items = Rc::new(loader());
+            if !items.is_empty() {
+                *cached = Some(Rc::clone(&items));
+            }
+            items
+        }
+    }
+}
+
+fn picker_choice_at(
+    index: usize,
+    specials: &[String],
+    model_indices: &[usize],
+    candidates: &[ModelPickerItem],
+) -> Option<ModelPickerChoice> {
+    if index < specials.len() {
+        specials.get(index).cloned().map(ModelPickerChoice::Special)
+    } else {
+        model_indices
+            .get(index - specials.len())
+            .map(|&model_index| ModelPickerChoice::Model(candidates[model_index].clone()))
+    }
 }
 
 fn render_special_row(
@@ -941,5 +995,104 @@ mod tests {
         assert_eq!(indices[50], 52);
         assert_eq!(indices[51], 54);
         assert_eq!(indices[100], 103);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui_kit::test]
+    fn picker_cache_refreshes_changed_models_when_reopened(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext as _, Render};
+        use std::cell::{Cell, RefCell};
+        struct Harness {
+            picker: Entity<ModelPickerState>,
+        }
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(gpui_kit::init);
+        let source = Rc::new(RefCell::new(vec![item(
+            "p_oa",
+            "OpenAI",
+            "old-model",
+            true,
+            true,
+        )]));
+        let calls = Rc::new(Cell::new(0));
+        let config = ModelPickerConfig::new_lazy("cache-models", {
+            let source = Rc::clone(&source);
+            let calls = Rc::clone(&calls);
+            move |_| {
+                calls.set(calls.get() + 1);
+                source.borrow().clone()
+            }
+        });
+        let (harness, visual) = cx.add_window_view(|window, cx| Harness {
+            picker: cx.new(|cx| ModelPickerState::new(window, cx)),
+        });
+        visual.update(|window, cx| {
+            let picker = harness.read(cx).picker.clone();
+            let first = picker.update(cx, |s, cx| s.candidates(&config, cx));
+            source.borrow_mut()[0] = item("p_oa", "OpenAI", "new-model", false, false);
+            let same_open = picker.update(cx, |s, cx| s.candidates(&config, cx));
+            assert_eq!(same_open[0].model_id, "old-model");
+            assert!(Rc::ptr_eq(&first, &same_open));
+            assert_eq!(calls.get(), 1);
+            picker.update(cx, |s, cx| s.reset_for_open(window, cx));
+            let reopened = picker.update(cx, |s, cx| s.candidates(&config, cx));
+            let Some(ModelPickerChoice::Model(chosen)) = picker_choice_at(0, &[], &[0], &reopened)
+            else {
+                panic!("reopened model must remain selectable");
+            };
+            assert_eq!(chosen.model_id, "new-model");
+            assert!(!chosen.reasoning);
+            assert!(!chosen.vision);
+            assert_eq!(calls.get(), 2);
+        });
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui_kit::test]
+    fn picker_cache_does_not_pin_empty_list_until_models_arrive(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext as _, Render};
+        use std::cell::{Cell, RefCell};
+        struct Harness {
+            picker: Entity<ModelPickerState>,
+        }
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(gpui_kit::init);
+        let source: Rc<RefCell<Vec<ModelPickerItem>>> = Rc::new(RefCell::new(Vec::new()));
+        let calls = Rc::new(Cell::new(0));
+        let config = ModelPickerConfig::new_lazy("empty-then-loaded", {
+            let source = Rc::clone(&source);
+            let calls = Rc::clone(&calls);
+            move |_| {
+                calls.set(calls.get() + 1);
+                source.borrow().clone()
+            }
+        });
+        let (harness, visual) = cx.add_window_view(|window, cx| Harness {
+            picker: cx.new(|cx| ModelPickerState::new(window, cx)),
+        });
+        visual.update(|_, cx| {
+            let picker = harness.read(cx).picker.clone();
+            let empty = picker.update(cx, |s, cx| s.candidates(&config, cx));
+            assert!(empty.is_empty());
+            source
+                .borrow_mut()
+                .push(item("p_oa", "OpenAI", "gpt-5", true, false));
+            let loaded = picker.update(cx, |s, cx| s.candidates(&config, cx));
+            assert_eq!(loaded.len(), 1);
+            assert_eq!(loaded[0].model_id, "gpt-5");
+            assert_eq!(calls.get(), 2);
+            // Once non-empty, stays cached within the same open session.
+            let cached = picker.update(cx, |s, cx| s.candidates(&config, cx));
+            assert!(Rc::ptr_eq(&loaded, &cached));
+            assert_eq!(calls.get(), 2);
+        });
     }
 }

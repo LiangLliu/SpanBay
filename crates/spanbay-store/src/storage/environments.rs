@@ -1,5 +1,6 @@
 //! Environment, environment-variable, and global-variable persistence.
 
+use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::OnceLock;
@@ -288,11 +289,10 @@ impl WorkspaceStore {
     ) -> Result<Option<Environment>, StorageError> {
         let environment_row = self
             .connection
-            .query_row(
-                &format!("{SELECT_ENVIRONMENT} WHERE workspace_id = ?1 AND id = ?2"),
-                params![workspace_id.as_str(), id.as_str()],
-                environment_row,
-            )
+            .prepare_cached(&format!(
+                "{SELECT_ENVIRONMENT} WHERE workspace_id = ?1 AND id = ?2"
+            ))?
+            .query_row(params![workspace_id.as_str(), id.as_str()], environment_row)
             .optional()?;
 
         environment_row
@@ -315,40 +315,108 @@ impl WorkspaceStore {
         name: &str,
         except_id: &EnvironmentId,
     ) -> Result<bool, StorageError> {
-        Ok(self.connection.query_row(
-            "
-            SELECT EXISTS(
-                SELECT 1 FROM environments
-                WHERE workspace_id = ?1 AND name = ?2 COLLATE NOCASE AND id <> ?3
-            )
-            ",
-            params![workspace_id.as_str(), name, except_id.as_str()],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .connection
+            .prepare_cached(
+                "
+                SELECT EXISTS(
+                    SELECT 1 FROM environments
+                    WHERE workspace_id = ?1 AND name = ?2 COLLATE NOCASE AND id <> ?3
+                )
+                ",
+            )?
+            .query_row(
+                params![workspace_id.as_str(), name, except_id.as_str()],
+                |row| row.get(0),
+            )?)
     }
 
     /// Lists a workspace's environments, with variables, ordered by name and id.
     pub fn list_environments(&self, workspace_id: &str) -> Result<Vec<Environment>, StorageError> {
-        let mut statement = self.connection.prepare_cached(&format!(
-            "{SELECT_ENVIRONMENT} WHERE workspace_id = ?1 ORDER BY name ASC, id ASC"
-        ))?;
-        let rows = statement
-            .query_map(params![workspace_id], environment_row)?
-            .collect::<Result<Vec<_>, _>>()?;
+        let rows = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT e.id, e.workspace_id, e.name, e.color, e.proxy_url, e.confirm_before_send,
+                        e.confirm_safe_methods, e.declared_hosts_json, e.guard_changed_at_ms,
+                        sp.value_text
+                 FROM environments e
+                 LEFT JOIN secrets sp
+                   ON sp.secret_ref = CASE WHEN e.proxy_url <> '' THEN 'env.' || e.id || '.proxy_password' ELSE NULL END
+                 WHERE e.workspace_id = ?1
+                 ORDER BY e.name ASC, e.id ASC",
+            )?;
+            statement
+                .query_map(params![workspace_id], |row| {
+                    Ok((environment_row(row)?, row.get::<_, Option<String>>(9)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
 
-        rows.into_iter()
-            .map(|row| self.environment_from_row(row))
-            .collect()
+        let mut vars_by_env: HashMap<String, Vec<EnvironmentVariable>> =
+            HashMap::with_capacity(rows.len());
+        {
+            let mut statement = self.connection.prepare_cached(&format!(
+                "SELECT v.environment_id, v.key, {ENV_VALUE}, v.local_value, v.is_secret, v.enabled, v.note, v.variable_id
+                 FROM environment_variables v
+                 JOIN environments e ON e.id = v.environment_id
+                 LEFT JOIN secrets s
+                   ON s.secret_ref = 'env.' || v.environment_id || '.' || v.key
+                 WHERE e.workspace_id = ?1
+                 ORDER BY v.environment_id ASC, v.position ASC, v.key ASC"
+            ))?;
+            let var_rows = statement.query_map(params![workspace_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    StoredEnvironmentVariable {
+                        key: row.get(1)?,
+                        value: row.get(2)?,
+                        local_value: row.get(3)?,
+                        is_secret: row.get(4)?,
+                        enabled: row.get(5)?,
+                        note: row.get(6)?,
+                        id: row.get(7)?,
+                    },
+                ))
+            })?;
+            for var_row in var_rows {
+                let (env_id, stored_var) = var_row?;
+                let domain_var = stored_var.into_domain(&env_id)?;
+                vars_by_env.entry(env_id).or_default().push(domain_var);
+            }
+        }
+
+        let mut environments = Vec::with_capacity(rows.len());
+        for (row, proxy_password) in rows {
+            let variables = vars_by_env.remove(&row.id).unwrap_or_default();
+            environments.push(Self::build_environment(row, proxy_password, variables)?);
+        }
+        Ok(environments)
     }
 
     /// Builds the domain environment of a stored row, loading its variables.
     fn environment_from_row(&self, row: StoredEnvironment) -> Result<Environment, StorageError> {
+        let proxy_password =
+            if !row.proxy_url.is_empty() && proxy_url::split(&row.proxy_url).is_masked {
+                secrets::get(&self.connection, &proxy_url::environment_secret(&row.id))?
+            } else {
+                None
+            };
+        let variables = self.environment_variables(&row.id)?;
+        Self::build_environment(row, proxy_password, variables)
+    }
+
+    fn build_environment(
+        row: StoredEnvironment,
+        proxy_password: Option<String>,
+        variables: Vec<EnvironmentVariable>,
+    ) -> Result<Environment, StorageError> {
         let mut environment = Environment::new(&row.id, &row.workspace_id, &row.name)?;
         environment.color = EnvColor::from_stored(&row.color);
         environment.proxy_url = row.proxy_url;
         if !environment.proxy_url.is_empty()
-            && let Some(password) =
-                secrets::get(&self.connection, &proxy_url::environment_secret(&row.id))?
+            && let Some(password) = proxy_password
         {
             environment.proxy_url = proxy_url::restore(&environment.proxy_url, &password);
         }
@@ -356,7 +424,7 @@ impl WorkspaceStore {
         environment.confirm_safe_methods = row.confirm_safe_methods;
         environment.declared_hosts = serde_json::from_str(&row.declared_hosts_json)?;
         environment.guard_changed_at = row.guard_changed_at;
-        environment.variables = self.environment_variables(&row.id)?;
+        environment.variables = variables;
         Ok(environment)
     }
 
@@ -470,7 +538,7 @@ fn insert_variables(
     variables: &[EnvironmentVariable],
 ) -> Result<(), StorageError> {
     let now_ms = now_ms();
-    let mut insert = connection.prepare(insert_sql)?;
+    let mut insert = connection.prepare_cached(insert_sql)?;
     for (position, variable) in variables.iter().enumerate() {
         let stored_value = column_value(connection, &secret_ref(&variable.key), variable, now_ms)?;
         let local_value = if variable.is_secret {
@@ -532,13 +600,13 @@ pub(super) fn variable_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEn
 }
 
 pub(super) struct StoredEnvironmentVariable {
-    key: String,
-    value: Option<String>,
-    local_value: Option<String>,
-    is_secret: bool,
-    enabled: bool,
-    note: String,
-    id: String,
+    pub(super) key: String,
+    pub(super) value: Option<String>,
+    pub(super) local_value: Option<String>,
+    pub(super) is_secret: bool,
+    pub(super) enabled: bool,
+    pub(super) note: String,
+    pub(super) id: String,
 }
 
 impl StoredEnvironmentVariable {

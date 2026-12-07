@@ -15,7 +15,7 @@
 //! stored items the file lacks are removed; a secret variable the file leaves blank keeps its
 //! stored value.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::discriminant;
 
 use crate::workspace::models::{AuthConfig, HttpMethod, KeyValue, NetworkOptions};
@@ -186,12 +186,14 @@ pub(crate) fn plan_merge(
     // Folders by path.
     let stored_paths = folder_paths(stored_folders);
     let imported_paths = folder_paths(&imported_folders);
-    let mut stored_by_path: HashMap<&Vec<String>, Vec<&Folder>> = HashMap::new();
+    let mut stored_by_path: HashMap<&Vec<String>, VecDeque<&Folder>> = HashMap::new();
     for folder in stored_folders {
         if let Some(path) = stored_paths.get(&folder.id) {
-            stored_by_path.entry(path).or_default().push(folder);
+            stored_by_path.entry(path).or_default().push_back(folder);
         }
     }
+    let stored_folder_by_id: HashMap<&FolderId, &Folder> =
+        stored_folders.iter().map(|f| (&f.id, f)).collect();
     let mut folder_map: HashMap<FolderId, FolderId> = HashMap::new();
     let mut paired_folders: HashSet<FolderId> = HashSet::new();
     let mut added_folders = Vec::new();
@@ -199,12 +201,7 @@ pub(crate) fn plan_merge(
         let stored = imported_paths
             .get(&folder.id)
             .and_then(|path| stored_by_path.get_mut(path))
-            .and_then(|candidates| {
-                let at = candidates
-                    .iter()
-                    .position(|candidate| !paired_folders.contains(&candidate.id))?;
-                Some(candidates.remove(at))
-            });
+            .and_then(VecDeque::pop_front);
         let id = match stored {
             Some(stored) => {
                 paired_folders.insert(stored.id.clone());
@@ -230,7 +227,7 @@ pub(crate) fn plan_merge(
             .and_then(|parent| folder_map.get(parent).cloned());
         folder.collection_id = collection_id.clone();
         if mode == MergeMode::Update
-            && let Some(old) = stored_folders.iter().find(|old| old.id == id)
+            && let Some(&old) = stored_folder_by_id.get(&id)
         {
             folder.description = keep_if_blank(folder.description, &old.description);
             folder.auth = merge_auth(folder.auth, &old.auth);
@@ -272,20 +269,73 @@ pub(crate) fn plan_merge(
         .iter()
         .map(|request| key(request, &stored_paths))
         .collect();
-    let passes: [fn(&RequestKey, &RequestKey) -> bool; 3] = [
-        |new, old| new.method == old.method && new.url == old.url && new.folder == old.folder,
-        |new, old| new.method == old.method && new.url == old.url,
-        |new, old| new.name == old.name && new.folder == old.folder,
-    ];
     let mut paired_requests = vec![false; stored_requests.len()];
     let mut pairs: Vec<Option<usize>> = vec![None; imported_requests.len()];
-    for pass in passes {
+
+    // Pass 1: exact (method, url, folder)
+    {
+        let mut index_map: HashMap<(&str, &str, &[String]), VecDeque<usize>> =
+            HashMap::with_capacity(old_keys.len());
+        for (idx, old) in old_keys.iter().enumerate() {
+            index_map
+                .entry((old.method.as_str(), old.url.as_str(), old.folder.as_slice()))
+                .or_default()
+                .push_back(idx);
+        }
+        for (index, new) in new_keys.iter().enumerate() {
+            if let Some(queue) =
+                index_map.get_mut(&(new.method.as_str(), new.url.as_str(), new.folder.as_slice()))
+                && let Some(found) = queue.pop_front()
+            {
+                paired_requests[found] = true;
+                pairs[index] = Some(found);
+            }
+        }
+    }
+
+    // Pass 2: (method, url) anywhere
+    {
+        let mut index_map: HashMap<(&str, &str), VecDeque<usize>> =
+            HashMap::with_capacity(old_keys.len());
+        for (idx, old) in old_keys.iter().enumerate() {
+            if !paired_requests[idx] {
+                index_map
+                    .entry((old.method.as_str(), old.url.as_str()))
+                    .or_default()
+                    .push_back(idx);
+            }
+        }
         for (index, new) in new_keys.iter().enumerate() {
             if pairs[index].is_some() {
                 continue;
             }
-            if let Some(found) = (0..old_keys.len())
-                .find(|&candidate| !paired_requests[candidate] && pass(new, &old_keys[candidate]))
+            if let Some(queue) = index_map.get_mut(&(new.method.as_str(), new.url.as_str()))
+                && let Some(found) = queue.pop_front()
+            {
+                paired_requests[found] = true;
+                pairs[index] = Some(found);
+            }
+        }
+    }
+
+    // Pass 3: (name, folder)
+    {
+        let mut index_map: HashMap<(&str, &[String]), VecDeque<usize>> =
+            HashMap::with_capacity(old_keys.len());
+        for (idx, old) in old_keys.iter().enumerate() {
+            if !paired_requests[idx] {
+                index_map
+                    .entry((old.name.as_str(), old.folder.as_slice()))
+                    .or_default()
+                    .push_back(idx);
+            }
+        }
+        for (index, new) in new_keys.iter().enumerate() {
+            if pairs[index].is_some() {
+                continue;
+            }
+            if let Some(queue) = index_map.get_mut(&(new.name.as_str(), new.folder.as_slice()))
+                && let Some(found) = queue.pop_front()
             {
                 paired_requests[found] = true;
                 pairs[index] = Some(found);
@@ -401,4 +451,162 @@ pub(crate) fn count_matches(
 ) -> (usize, Vec<RequestId>) {
     let plan = plan_merge(stored, imported, MergeMode::Replace);
     (plan.matched, plan.removed_requests)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::{CollectionId, HttpMethod};
+
+    fn mk_req(
+        id: &str,
+        col: &CollectionId,
+        folder: Option<&FolderId>,
+        name: &str,
+        method: HttpMethod,
+        url: &str,
+    ) -> Request {
+        let mut r = Request::new(id, "ws_m", name, url).unwrap();
+        r.collection_id = Some(col.clone());
+        r.folder_id = folder.cloned();
+        r.method = method;
+        r
+    }
+
+    #[test]
+    fn three_pass_request_pairing_preserves_fifo_duplicates_and_fallbacks() {
+        let col_old = Collection::new("col_old", "ws_m", "API").unwrap();
+        let col_new = Collection::new("col_new", "ws_m", "API").unwrap();
+        let fld_a_old = Folder::new("fld_a_old", col_old.id.as_str(), "Users").unwrap();
+        let fld_b_old = Folder::new("fld_b_old", col_old.id.as_str(), "Admin").unwrap();
+        let fld_a_new = Folder::new("fld_a_new", col_new.id.as_str(), "Users").unwrap();
+        let fld_b_new = Folder::new("fld_b_new", col_new.id.as_str(), "Admin").unwrap();
+
+        let stored_reqs = vec![
+            // Two duplicate (GET, /users) in Users folder -> FIFO order must hold.
+            mk_req(
+                "r_dup_1",
+                &col_old.id,
+                Some(&fld_a_old.id),
+                "List A",
+                HttpMethod::Get,
+                "https://x.test/users",
+            ),
+            mk_req(
+                "r_dup_2",
+                &col_old.id,
+                Some(&fld_a_old.id),
+                "List B",
+                HttpMethod::Get,
+                "https://x.test/users",
+            ),
+            // Pass 2 candidate: same (POST, /login) moved from Users -> Admin.
+            mk_req(
+                "r_moved",
+                &col_old.id,
+                Some(&fld_a_old.id),
+                "Old Login",
+                HttpMethod::Post,
+                "https://x.test/login",
+            ),
+            // Pass 3 candidate: same (name, folder) with changed URL and method.
+            mk_req(
+                "r_url_changed",
+                &col_old.id,
+                Some(&fld_b_old.id),
+                "Audit",
+                HttpMethod::Get,
+                "https://x.test/v1/audit",
+            ),
+            // Unpaired old request.
+            mk_req(
+                "r_legacy",
+                &col_old.id,
+                None,
+                "Legacy",
+                HttpMethod::Delete,
+                "https://x.test/legacy",
+            ),
+        ];
+        let imported_reqs = vec![
+            mk_req(
+                "n1",
+                &col_new.id,
+                Some(&fld_a_new.id),
+                "List 1",
+                HttpMethod::Get,
+                "https://x.test/users",
+            ),
+            mk_req(
+                "n2",
+                &col_new.id,
+                Some(&fld_a_new.id),
+                "List 2",
+                HttpMethod::Get,
+                "https://x.test/users",
+            ),
+            mk_req(
+                "n3",
+                &col_new.id,
+                Some(&fld_b_new.id),
+                "Login",
+                HttpMethod::Post,
+                "https://x.test/login",
+            ),
+            mk_req(
+                "n4",
+                &col_new.id,
+                Some(&fld_b_new.id),
+                "Audit",
+                HttpMethod::Post,
+                "https://x.test/v2/audit",
+            ),
+            mk_req(
+                "n5",
+                &col_new.id,
+                None,
+                "Brand New",
+                HttpMethod::Get,
+                "https://x.test/new",
+            ),
+        ];
+
+        let plan = plan_merge(
+            (
+                &col_old,
+                &[fld_a_old.clone(), fld_b_old.clone()],
+                &stored_reqs,
+            ),
+            (
+                col_new.clone(),
+                vec![fld_a_new.clone(), fld_b_new.clone()],
+                imported_reqs.clone(),
+            ),
+            MergeMode::Update,
+        );
+        assert_eq!(plan.matched, 4);
+        assert_eq!(plan.kept_requests, 1);
+        assert_eq!(plan.added_requests.len(), 1);
+        assert_eq!(plan.requests[0].id.as_str(), "r_dup_1");
+        assert_eq!(plan.requests[1].id.as_str(), "r_dup_2");
+        assert_eq!(plan.requests[2].id.as_str(), "r_moved");
+        assert_eq!(plan.requests[3].id.as_str(), "r_url_changed");
+        assert_ne!(plan.requests[4].id.as_str(), "r_legacy");
+
+        let replace_plan = plan_merge(
+            (&col_old, &[fld_a_old, fld_b_old], &stored_reqs),
+            (col_new, vec![fld_a_new, fld_b_new], imported_reqs),
+            MergeMode::Replace,
+        );
+        assert_eq!(replace_plan.matched, 4);
+        assert_eq!(replace_plan.kept_requests, 0);
+        assert_eq!(
+            replace_plan
+                .removed_requests
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["r_legacy"]
+        );
+    }
 }

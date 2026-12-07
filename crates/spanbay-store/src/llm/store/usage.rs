@@ -13,7 +13,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::{db, to_i64, to_u64};
+use super::{atomic, db, to_i64, to_u64};
 use crate::llm::failure::FailureKind;
 pub use crate::llm::usage::FailureCount;
 use crate::llm::usage::{
@@ -160,6 +160,25 @@ pub fn upsert_rollup(connection: &Connection, delta: &RollupDelta) -> Result<(),
             .map_err(db)?;
     }
     Ok(())
+}
+
+/// Writes a batch of [`RollupDelta`]s in one `BEGIN IMMEDIATE` transaction (for overflow rollups).
+///
+/// # Errors
+/// [`AppError::Database`] on SQLite failure.
+pub fn upsert_rollup_batch(
+    connection: &Connection,
+    deltas: &[RollupDelta],
+) -> Result<(), AppError> {
+    if deltas.is_empty() {
+        return Ok(());
+    }
+    atomic(connection, |transaction| {
+        for delta in deltas {
+            upsert_rollup(transaction, delta)?;
+        }
+        Ok(())
+    })
 }
 
 /// Adds the latency of a request that succeeded to its `llm_usage_daily` row (the one
@@ -588,76 +607,83 @@ pub fn today_gateway_ops(
     let end_ms = start_ms.saturating_add(MS_PER_DAY);
     let source = UsageSource::Gateway.as_str();
 
-    let (total_logged, passthrough, translated, failover_recovered, rejected) = connection
-        .prepare_cached(
-            "SELECT \
-                 COUNT(*), \
-                 COALESCE(SUM(CASE WHEN COALESCE(provider_id, '') <> '' AND translated = 0 THEN 1 ELSE 0 END), 0), \
-                 COALESCE(SUM(CASE WHEN COALESCE(provider_id, '') <> '' AND translated = 1 THEN 1 ELSE 0 END), 0), \
-                 COALESCE(SUM(CASE WHEN outcome = 'success' AND status < 400 \
-                     AND (CASE WHEN json_valid(attempts_json) THEN json_array_length(attempts_json) ELSE 0 END) > 1 \
-                     THEN 1 ELSE 0 END), 0), \
-                 COALESCE(SUM(CASE WHEN COALESCE(provider_id, '') = '' THEN 1 ELSE 0 END), 0) \
-             FROM llm_request_log \
-             WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3",
-        )
-        .map_err(db)?
-        .query_row(params![source, start_ms, end_ms], |row| {
-            Ok((
-                to_u64(row.get(0)?),
-                to_u64(row.get(1)?),
-                to_u64(row.get(2)?),
-                to_u64(row.get(3)?),
-                to_u64(row.get(4)?),
-            ))
-        })
-        .map_err(db)?;
+    let (total_logged, passthrough, translated, failover_recovered, rejected, ttft_count) =
+        connection
+            .prepare_cached(
+                "SELECT \
+                     COUNT(*), \
+                     COALESCE(SUM(CASE WHEN COALESCE(provider_id, '') <> '' AND translated = 0 THEN 1 ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN COALESCE(provider_id, '') <> '' AND translated = 1 THEN 1 ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN outcome = 'success' AND status < 400 \
+                         AND (CASE WHEN json_valid(attempts_json) THEN json_array_length(attempts_json) ELSE 0 END) > 1 \
+                         THEN 1 ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN COALESCE(provider_id, '') = '' THEN 1 ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN outcome = 'success' AND status < 400 AND ttft_ms IS NOT NULL THEN 1 ELSE 0 END), 0) \
+                 FROM llm_request_log \
+                 WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3",
+            )
+            .map_err(db)?
+            .query_row(params![source, start_ms, end_ms], |row| {
+                Ok((
+                    to_u64(row.get(0)?),
+                    to_u64(row.get(1)?),
+                    to_u64(row.get(2)?),
+                    to_u64(row.get(3)?),
+                    to_u64(row.get(4)?),
+                    to_u64(row.get(5)?),
+                ))
+            })
+            .map_err(db)?;
 
-    let mut ttft_stmt = connection
-        .prepare_cached(
-            "SELECT ttft_ms FROM llm_request_log \
-             WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3 \
-               AND outcome = 'success' AND status < 400 AND ttft_ms IS NOT NULL \
-             ORDER BY ttft_ms ASC",
-        )
-        .map_err(db)?;
-    let ttfts: Vec<u64> = ttft_stmt
-        .query_map(params![source, start_ms, end_ms], |row| {
-            Ok(to_u64(row.get(0)?))
-        })
-        .map_err(db)?
-        .collect::<Result<_, _>>()
-        .map_err(db)?;
-    let median_ttft_ms = if ttfts.is_empty() {
+    // Fetch only the 1 or 2 middle TTFT rows via LIMIT/OFFSET instead of loading all TTFTs into Vec.
+    let median_ttft_ms = if ttft_count == 0 {
         None
     } else {
-        let mid = ttfts.len() / 2;
-        if ttfts.len() % 2 == 1 {
-            ttfts.get(mid).copied()
+        let (limit, offset) = if ttft_count % 2 == 1 {
+            (1_i64, to_i64(ttft_count / 2))
         } else {
-            match (ttfts.get(mid - 1), ttfts.get(mid)) {
-                (Some(&a), Some(&b)) => Some(a.saturating_add(b) / 2),
-                _ => None,
-            }
+            (2_i64, to_i64(ttft_count / 2 - 1))
+        };
+        let mut ttft_stmt = connection
+            .prepare_cached(
+                "SELECT ttft_ms FROM llm_request_log \
+                 WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3 \
+                   AND outcome = 'success' AND status < 400 AND ttft_ms IS NOT NULL \
+                 ORDER BY ttft_ms ASC LIMIT ?4 OFFSET ?5",
+            )
+            .map_err(db)?;
+        let mid_vals: Vec<u64> = ttft_stmt
+            .query_map(params![source, start_ms, end_ms, limit, offset], |row| {
+                Ok(to_u64(row.get(0)?))
+            })
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        match mid_vals.as_slice() {
+            [a] => Some(*a),
+            [a, b] => Some(a.saturating_add(*b) / 2),
+            _ => None,
         }
     };
 
-    let mut hits_stmt = connection
-        .prepare_cached(
-            "SELECT requested_model, COUNT(*) FROM llm_request_log \
-             WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3 AND requested_model <> '' \
-             GROUP BY requested_model",
-        )
-        .map_err(db)?;
-    let mut model_hits = BTreeMap::new();
-    let hit_rows = hits_stmt
-        .query_map(params![source, start_ms, end_ms], |row| {
-            Ok((row.get::<_, String>(0)?, to_u64(row.get(1)?)))
-        })
-        .map_err(db)?;
-    for row in hit_rows {
-        let (model, count) = row.map_err(db)?;
-        model_hits.insert(model, count);
+    let mut model_hits: BTreeMap<String, u64> = BTreeMap::new();
+    if total_logged > 0 {
+        let mut hits_stmt = connection
+            .prepare_cached(
+                "SELECT requested_model, COUNT(*) FROM llm_request_log \
+                 WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3 AND requested_model <> '' \
+                 GROUP BY requested_model",
+            )
+            .map_err(db)?;
+        let hit_rows = hits_stmt
+            .query_map(params![source, start_ms, end_ms], |row| {
+                Ok((row.get::<_, String>(0)?, to_u64(row.get(1)?)))
+            })
+            .map_err(db)?;
+        for row in hit_rows {
+            let (model, count) = row.map_err(db)?;
+            model_hits.insert(model, count);
+        }
     }
 
     Ok(GatewayTodayOps {

@@ -14,8 +14,12 @@ mod palette_grid;
 mod theme_studio;
 mod typography_layout;
 
+use std::sync::Arc;
+
 use gpui_kit::{Context, ParentElement as _, Styled as _, px};
-use spanbay_desktop::theme::{AccentPreset, PaletteId, SyntaxThemeId};
+use spanbay_desktop::theme::{
+    AccentPreset, PaletteId, ResolvedPalette, SyntaxThemeId, resolve_palette_with_accent,
+};
 
 use crate::ui::{palette, v_col};
 
@@ -30,6 +34,23 @@ pub fn render_appearance(view: &SettingsView, cx: &mut Context<SettingsView>) ->
         .child(theme_studio::render_theme_studio(view, is_dark, cx))
         .child(typography_layout::render_typography_section(view, cx))
         .child(typography_layout::render_layout_motion_section(view, cx))
+}
+
+impl SettingsView {
+    pub(super) fn mode_preview_palettes(&self) -> (Arc<ResolvedPalette>, Arc<ResolvedPalette>) {
+        let key = (self.theme_prefs.palette, self.theme_prefs.accent);
+        if let Some((cached_key, pair)) = self.mode_preview_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return pair.clone();
+        }
+        let pair = (
+            Arc::new(resolve_palette_with_accent(key.0, key.1, false)),
+            Arc::new(resolve_palette_with_accent(key.0, key.1, true)),
+        );
+        *self.mode_preview_cache.borrow_mut() = Some((key, pair.clone()));
+        pair
+    }
 }
 
 pub(crate) fn palette_name(pid: PaletteId, cx: &gpui_kit::App) -> &'static str {

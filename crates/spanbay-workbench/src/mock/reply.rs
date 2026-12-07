@@ -17,7 +17,7 @@ use crate::workspace::items::{
 use crate::workspace::models::KeyValue;
 
 use super::callbacks::{PendingCallback, prepare_callbacks};
-use super::crud::{crud_reply, find_crud_route};
+use super::crud::{BucketSnapshot, crud_reply, find_crud_route};
 use super::http::{MAX_BODY_BYTES, ParsedRequest, json_headers};
 use super::proxy::proxy_reply;
 use super::routing::{find_route, header_value, parse_cookies};
@@ -77,11 +77,26 @@ pub(super) struct MockReply {
 
 impl MockReply {
     /// A JSON reply with no response id.
-    pub(super) fn json(status: u16, body: &Value, route_id: Option<String>) -> Self {
+    pub(super) fn json(
+        status: u16,
+        body: &(impl serde::Serialize + ?Sized),
+        route_id: Option<String>,
+    ) -> Self {
+        let (status, body) = match serde_json::to_vec(body) {
+            Ok(body) => (status, body),
+            Err(error) => (
+                500,
+                format!(
+                    "{{\"error\":\"mock_reply_json\",\"message\":{}}}",
+                    Value::String(error.to_string())
+                )
+                .into_bytes(),
+            ),
+        };
         Self {
             status,
             headers: json_headers(),
-            body: Bytes::from(body.to_string()),
+            body: Bytes::from(body),
             route_id,
             response_id: None,
             proxied: false,
@@ -172,7 +187,7 @@ pub(super) async fn build_reply(
         );
         if let Some((route, params, response, selection)) = routed {
             context.params = params;
-            if response_uses_data(config, &response) {
+            if response_uses_data(config, response) {
                 live_buckets = bucket_snapshot(state);
                 context.buckets = &live_buckets;
             }
@@ -182,10 +197,10 @@ pub(super) async fn build_reply(
                 }
                 _ => None,
             };
-            let mut reply = serve_route(config, request, &route, &response, &context, file_body);
+            let mut reply = serve_route(config, request, route, response, &context, file_body);
             reply.selection = Some(selection);
             (reply.callbacks, reply.callback_results) =
-                prepare_callbacks(config, &response, &context);
+                prepare_callbacks(config, response, &context);
             return reply;
         }
         if let Some((route, item_id)) = find_crud_route(config, &request.method, path) {
@@ -235,11 +250,8 @@ pub(super) async fn build_reply(
     MockReply::not_found(request)
 }
 
-/// Copy of the live buckets keyed by id; one clone per request, and only for
-/// templates that reference `{{data ...}}`. `{{data 'name'}}` resolves names
-/// through [`TemplateContext::bucket_defs`], so CRUD mutations from earlier
-/// calls are visible without cloning each bucket twice.
-fn bucket_snapshot(state: &ServerState) -> HashMap<String, Value> {
+/// Shared live-bucket view for one reply, stable across concurrent CRUD writes.
+fn bucket_snapshot(state: &ServerState) -> BucketSnapshot {
     lock(&state.buckets).snapshot()
 }
 

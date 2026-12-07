@@ -1,6 +1,6 @@
 //! Hydrates shared GPUI editor widgets whenever the active tab changes.
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, SharedString, Window};
 use spanbay_desktop::core::model::{AuthConfig, NetworkField, RequestBody};
 use spanbay_desktop::core::proxy_url;
 
@@ -8,10 +8,10 @@ use super::RequestsView;
 use super::model::OpenTab;
 
 impl RequestsView {
-    /// Hydrates all shared GPUI editor widgets from the currently active tab.
+    /// Hydrates only the widgets used by the active tab, borrowing its data until setters copy it.
     pub fn hydrate_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hydrating = true;
-        match self.active_tab().cloned() {
+        match self.active_tab() {
             Some(OpenTab::Request(tab)) => {
                 self.name_input
                     .update(cx, |i, cx| i.set_value(tab.draft.name.clone(), window, cx));
@@ -23,108 +23,104 @@ impl RequestsView {
                 self.post_script_editor.update(cx, |e, cx| {
                     e.set_value(tab.draft.test_script.clone(), window, cx)
                 });
-                self.docs_input.update(cx, |t, cx| {
-                    t.set_value(tab.draft.description.clone(), window, cx)
+                self.docs_input.update(cx, |e, cx| {
+                    e.set_value(tab.draft.description.clone(), window, cx)
                 });
-
-                // Body
-                let (body_txt, hl, gql_vars, bin_path) = match &tab.draft.body {
-                    RequestBody::Json { content } => {
-                        (content.clone(), "json", String::new(), String::new())
-                    }
-                    RequestBody::RawText { content, language } => {
-                        let h = match language {
-                            Some(spanbay_desktop::core::model::RawLanguage::Javascript) => {
-                                "javascript"
-                            }
-                            Some(spanbay_desktop::core::model::RawLanguage::Html) => "html",
-                            Some(spanbay_desktop::core::model::RawLanguage::Xml) => "html",
-                            _ => "plain",
-                        };
-                        (content.clone(), h, String::new(), String::new())
-                    }
-                    RequestBody::Graphql {
-                        query,
-                        variables_json,
-                        ..
-                    } => (
-                        query.clone(),
-                        "graphql",
-                        variables_json.clone().unwrap_or_default(),
-                        String::new(),
-                    ),
-                    RequestBody::Binary { file_path, .. } => {
-                        (String::new(), "json", String::new(), file_path.clone())
-                    }
-                    _ => (String::new(), "json", String::new(), String::new()),
-                };
-                self.body_editor.update(cx, |e, cx| {
-                    e.set_highlighter(hl, cx);
-                    e.set_value(body_txt, window, cx);
-                });
-                self.gql_vars_editor
-                    .update(cx, |e, cx| e.set_value(gql_vars, window, cx));
-                self.binary_path_input
-                    .update(cx, |i, cx| i.set_value(bin_path, window, cx));
-
-                // Auth
                 self.hydrate_auth_inputs(&tab.draft.auth, window, cx);
-
-                // Network
                 self.hydrate_network_inputs_inner(&tab.draft.network_options, window, cx);
-
-                // AI fields
-                self.ai_custom_url_input
-                    .update(cx, |i, cx| i.set_value(tab.draft.url.clone(), window, cx));
-                let model_val = tab
-                    .draft
-                    .ai
-                    .as_ref()
-                    .map(|a| a.target.model().to_owned())
-                    .unwrap_or_default();
-                self.ai_custom_model_input
-                    .update(cx, |i, cx| i.set_value(model_val, window, cx));
-                self.ai_temp_input.update(cx, |i, cx| {
-                    i.set_value(tab.ai_params.temperature.clone(), window, cx)
-                });
-                self.ai_max_tok_input.update(cx, |i, cx| {
-                    i.set_value(tab.ai_params.max_tokens.clone(), window, cx)
-                });
-                self.ai_top_p_input.update(cx, |i, cx| {
-                    i.set_value(tab.ai_params.top_p.clone(), window, cx)
-                });
-                self.ai_tools_editor.update(cx, |e, cx| {
-                    e.set_value(tab.ai_tools_json.clone(), window, cx)
-                });
-                let raw_ai = match &tab.draft.body {
-                    RequestBody::Json { content } | RequestBody::RawText { content, .. } => {
-                        content.clone()
-                    }
-                    _ => String::new(),
-                };
-                self.ai_raw_editor
-                    .update(cx, |e, cx| e.set_value(raw_ai, window, cx));
-
-                // Response editor
-                let resp_txt = if let Some((_, txt, _)) = &tab.http_jsonpath_result {
-                    txt.clone()
-                } else if let Some(formatted) = &tab.http_formatted_text {
-                    formatted.clone()
-                } else if let Some(resp) = &tab.last_http {
-                    resp.body_text.clone()
+                if tab.is_ai() {
+                    let model = tab
+                        .draft
+                        .ai
+                        .as_ref()
+                        .map(|a| a.target.model())
+                        .unwrap_or_default();
+                    let raw = match &tab.draft.body {
+                        RequestBody::Json { content } | RequestBody::RawText { content, .. } => {
+                            content.as_str()
+                        }
+                        _ => "",
+                    };
+                    self.ai_custom_url_input
+                        .update(cx, |i, cx| i.set_value(tab.draft.url.clone(), window, cx));
+                    self.ai_custom_model_input
+                        .update(cx, |i, cx| i.set_value(model.to_owned(), window, cx));
+                    self.ai_temp_input.update(cx, |i, cx| {
+                        i.set_value(tab.ai_params.temperature.clone(), window, cx)
+                    });
+                    self.ai_max_tok_input.update(cx, |i, cx| {
+                        i.set_value(tab.ai_params.max_tokens.clone(), window, cx)
+                    });
+                    self.ai_top_p_input.update(cx, |i, cx| {
+                        i.set_value(tab.ai_params.top_p.clone(), window, cx)
+                    });
+                    self.ai_tools_editor.update(cx, |e, cx| {
+                        e.set_value(tab.ai_tools_json.clone(), window, cx)
+                    });
+                    self.ai_raw_editor
+                        .update(cx, |e, cx| e.set_value(raw.to_owned(), window, cx));
                 } else {
-                    crate::ui::tr(cx).requests().ph_resp_init().into()
-                };
-                let resp_hl = crate::ui::highlighter_for_format(tab.http_format);
-                let resp_wrap = tab.http_soft_wrap;
-                self.response_editor.update(cx, |e, cx| {
-                    e.set_highlighter(resp_hl, cx);
-                    e.set_soft_wrap(resp_wrap, window, cx);
-                    e.set_value(resp_txt, window, cx);
-                });
-                self.resp_filter_input.update(cx, |i, cx| {
-                    i.set_value(tab.http_jsonpath_query.clone(), window, cx)
-                });
+                    let (body, highlighter, gql_vars, binary_path) = match &tab.draft.body {
+                        RequestBody::Json { content } => (content.as_str(), "json", "", ""),
+                        RequestBody::RawText { content, language } => {
+                            let highlighter = match language {
+                                Some(spanbay_desktop::core::model::RawLanguage::Javascript) => {
+                                    "javascript"
+                                }
+                                Some(
+                                    spanbay_desktop::core::model::RawLanguage::Html
+                                    | spanbay_desktop::core::model::RawLanguage::Xml,
+                                ) => "html",
+                                _ => "plain",
+                            };
+                            (content.as_str(), highlighter, "", "")
+                        }
+                        RequestBody::Graphql {
+                            query,
+                            variables_json,
+                            ..
+                        } => (
+                            query.as_str(),
+                            "graphql",
+                            variables_json.as_deref().unwrap_or_default(),
+                            "",
+                        ),
+                        RequestBody::Binary { file_path, .. } => {
+                            ("", "json", "", file_path.as_str())
+                        }
+                        _ => ("", "json", "", ""),
+                    };
+                    self.body_editor.update(cx, |e, cx| {
+                        e.set_highlighter(highlighter, cx);
+                        e.set_value(body.to_owned(), window, cx);
+                    });
+                    self.gql_vars_editor
+                        .update(cx, |e, cx| e.set_value(gql_vars.to_owned(), window, cx));
+                    self.binary_path_input
+                        .update(cx, |i, cx| i.set_value(binary_path.to_owned(), window, cx));
+                    let response: SharedString =
+                        if let Some((_, text, _)) = &tab.http_jsonpath_result {
+                            text.clone().into()
+                        } else if let Some(formatted) = &tab.http_formatted_text {
+                            formatted.clone()
+                        } else if let Some(response) = &tab.last_http {
+                            response.body_text.clone().into()
+                        } else {
+                            crate::ui::tr(cx).requests().ph_resp_init().into()
+                        };
+                    let resp_hl = crate::ui::highlighter_for_format(tab.http_format);
+                    let resp_wrap = tab.http_soft_wrap;
+                    self.resp_filter_input.update(cx, |i, cx| {
+                        i.set_value(tab.http_jsonpath_query.clone(), window, cx)
+                    });
+                    self.set_response_editor_value(
+                        response,
+                        Some(resp_hl),
+                        Some(resp_wrap),
+                        window,
+                        cx,
+                    );
+                }
             }
             Some(OpenTab::Runner(run)) => {
                 self.runner_iter_input.update(cx, |i, cx| {
@@ -134,20 +130,43 @@ impl RequestsView {
                     i.set_value(run.delay_ms.to_string(), window, cx)
                 });
             }
-            Some(OpenTab::Container(c)) => {
+            Some(OpenTab::Container(container)) => {
                 self.container_name_input
-                    .update(cx, |i, cx| i.set_value(c.name.clone(), window, cx));
-                self.container_desc_input
-                    .update(cx, |t, cx| t.set_value(c.description.clone(), window, cx));
-                self.container_pre_editor.update(cx, |e, cx| {
-                    e.set_value(c.pre_request_script.clone(), window, cx)
+                    .update(cx, |i, cx| i.set_value(container.name.clone(), window, cx));
+                self.container_desc_input.update(cx, |i, cx| {
+                    i.set_value(container.description.clone(), window, cx)
                 });
-                self.container_post_editor
-                    .update(cx, |e, cx| e.set_value(c.test_script.clone(), window, cx));
+                self.container_pre_editor.update(cx, |e, cx| {
+                    e.set_value(container.pre_request_script.clone(), window, cx)
+                });
+                self.container_post_editor.update(cx, |e, cx| {
+                    e.set_value(container.test_script.clone(), window, cx)
+                });
             }
             None => {}
         }
         self.hydrating = false;
+    }
+
+    pub(super) fn set_response_editor_value(
+        &mut self,
+        text: impl Into<SharedString>,
+        highlighter: Option<&'static str>,
+        soft_wrap: Option<bool>,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+    ) {
+        let text = text.into();
+        self.response_editor.update(cx, |e, cx| {
+            if let Some(hl) = highlighter {
+                e.set_highlighter(hl, cx);
+            }
+            if let Some(wrap) = soft_wrap {
+                e.set_soft_wrap(wrap, window, cx);
+            }
+            e.set_value(text, window, cx);
+        });
+        self.response_line_count = crate::ui::editor_line_count(&self.response_editor, cx);
     }
 
     /// Re-hydrates only the Network tab input boxes from the active request and current global
@@ -214,7 +233,7 @@ impl RequestsView {
     }
 
     pub fn hydrate_auth_inputs(
-        &mut self,
+        &self,
         auth: &AuthConfig,
         window: &mut Window,
         cx: &mut Context<Self>,

@@ -4,6 +4,8 @@
 //! callers use lives in [`spanbay_base::secrets`]. Fixed-shape statements are cached: key
 //! resolution reads a secret on every gateway request.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{StorageError, WorkspaceStore};
@@ -15,6 +17,23 @@ pub fn get(connection: &Connection, secret_ref: &str) -> Result<Option<String>, 
         .prepare_cached("SELECT value_text FROM secrets WHERE secret_ref = ?1")?
         .query_row(params![secret_ref], |row| row.get(0))
         .optional()?)
+}
+
+pub(crate) fn get_many(
+    connection: &Connection,
+    secret_refs: &[String],
+) -> Result<HashMap<String, String>, StorageError> {
+    if secret_refs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let refs_json = serde_json::to_string(secret_refs)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT secret_ref, value_text FROM secrets
+         WHERE secret_ref IN (SELECT value FROM json_each(?1))",
+    )?;
+    Ok(statement
+        .query_map([refs_json], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
 }
 
 /// Upserts `plaintext` under `secret_ref` and returns its masked hint.

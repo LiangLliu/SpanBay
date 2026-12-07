@@ -16,7 +16,7 @@ use crate::agent::dto::{
     AgentBoard, AgentBoardRow, AgentSubscribeTarget, BoardChanges, BoardLimits,
     BoardSubagentCounts, BoardWait, TokensToday,
 };
-use crate::agent::model::{AgentRunKind, AgentRunStatus, AgentRunSummary, AgentTodoStatus};
+use crate::agent::model::{AgentRunKind, AgentRunStatus, AgentRunSummary};
 use crate::error::AppError;
 use crate::llm::store as llm_store;
 use crate::llm::usage::{UsageQuery, UsageSource};
@@ -101,27 +101,32 @@ fn local_midnight_ms(now_ms: i64, offset_minutes: i16) -> i64 {
     now_ms - local.rem_euclid(DAY_MS)
 }
 
-/// One card.
-fn row(
-    state: &AppState,
-    run_id: &str,
-    approvals: &HashMap<String, Vec<PendingApprovalSummary>>,
-    extras: &HashMap<String, crate::workspace::storage::RunExtras>,
-    subagents: &HashMap<String, BoardSubagentCounts>,
-) -> Option<AgentBoardRow> {
-    let live = state.agent.runs.get(run_id);
-    let store = state.store();
-    let summary: AgentRunSummary = match &live {
-        Some(run) => run.summary(),
-        None => store.get_agent_run(run_id).ok().flatten()?,
+/// Pre-fetched batch maps for constructing all board cards without per-row DB queries.
+struct BoardBatch {
+    live_runs: HashMap<String, (AgentRunSummary, u64, bool)>,
+    stored_runs: HashMap<String, AgentRunSummary>,
+    sessions: HashMap<String, crate::workspace::storage::SessionBoardMeta>,
+    approvals: HashMap<String, Vec<PendingApprovalSummary>>,
+    extras: HashMap<String, crate::workspace::storage::RunExtras>,
+    subagents: HashMap<String, BoardSubagentCounts>,
+    pending_changes: HashMap<String, crate::workspace::storage::PendingChanges>,
+    last_answers: HashMap<String, String>,
+}
+
+/// One card (pure in-memory assembly over [`BoardBatch`]).
+fn row(run_id: &str, batch: &BoardBatch) -> Option<AgentBoardRow> {
+    let (summary, live_awake, live_timed_out) = match batch.live_runs.get(run_id) {
+        Some((s, awake, timed_out)) => (s.clone(), Some(*awake), *timed_out),
+        None => (batch.stored_runs.get(run_id)?.clone(), None, false),
     };
-    let session = store.get_agent_session(&summary.session_id).ok().flatten();
-    let extra = extras.get(run_id).cloned().unwrap_or_default();
-    let pending_approval = approvals
+    let session = batch.sessions.get(&summary.session_id);
+    let extra = batch.extras.get(run_id);
+    let pending_approval = batch
+        .approvals
         .get(run_id)
         .and_then(|list| {
             list.iter()
-                .min_by_key(|a| (a.requested_ms, a.call_id.clone()))
+                .min_by_key(|a| (a.requested_ms, a.call_id.as_str()))
         })
         .cloned();
     let active = summary.status.is_active();
@@ -134,35 +139,23 @@ fn row(
     } else {
         None
     };
-    let (plan_done, plan_total) = session.as_ref().map_or((0, 0), |session| {
-        let counted = session
-            .todos
-            .iter()
-            .filter(|todo| todo.status != AgentTodoStatus::Cancelled);
-        let done = counted
-            .clone()
-            .filter(|todo| todo.status == AgentTodoStatus::Completed)
-            .count();
-        (
-            u32::try_from(done).unwrap_or(u32::MAX),
-            u32::try_from(counted.count()).unwrap_or(u32::MAX),
-        )
-    });
-    let changes = store.agent_pending_changes(run_id).unwrap_or_default();
-    let seen = active || extra.seen_at_ms.is_some();
-    let subagent_counts = subagents.get(run_id).copied().unwrap_or_default();
+    let changes = batch
+        .pending_changes
+        .get(run_id)
+        .copied()
+        .unwrap_or_default();
+    let seen = active || extra.is_some_and(|e| e.seen_at_ms.is_some());
+    let subagent_counts = batch.subagents.get(run_id).copied().unwrap_or_default();
     Some(AgentBoardRow {
         waiting_for_slot: summary.status == AgentRunStatus::Queued,
         wait,
         pending_approval,
-        title: session
-            .as_ref()
-            .map_or_else(String::new, |s| s.title.clone()),
-        folder: session.as_ref().and_then(|s| s.workspace_dir.clone()),
-        awake_ms: live.as_ref().map_or(extra.awake_ms, |run| run.awake_ms()),
-        plan_done,
-        plan_total,
-        cost_currency: extra.cost_currency,
+        title: session.map_or_else(String::new, |s| s.title.clone()),
+        folder: session.and_then(|s| s.workspace_dir.clone()),
+        awake_ms: live_awake.unwrap_or_else(|| extra.map_or(0, |e| e.awake_ms)),
+        plan_done: session.map_or(0, |s| s.plan_done),
+        plan_total: session.map_or(0, |s| s.plan_total),
+        cost_currency: extra.and_then(|e| e.cost_currency.clone()),
         subagents: subagent_counts.total,
         subagent_counts,
         pending_changes: BoardChanges {
@@ -170,12 +163,8 @@ fn row(
             added: changes.added,
             removed: changes.removed,
         },
-        last_answer: store
-            .agent_run_last_answer(run_id, LAST_ANSWER_CHARS)
-            .ok()
-            .flatten(),
-        approval_timed_out: extra.approval_timed_out
-            || live.as_ref().is_some_and(|run| run.approval_timed_out()),
+        last_answer: batch.last_answers.get(run_id).cloned(),
+        approval_timed_out: extra.is_some_and(|e| e.approval_timed_out) || live_timed_out,
         review: !active && !seen,
         seen,
         run: summary,
@@ -249,13 +238,50 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let (extras, stored_subagents) = {
+    let mut live_runs: HashMap<String, (AgentRunSummary, u64, bool)> = HashMap::new();
+    let mut missing_run_ids: Vec<String> = Vec::new();
+    for run_id in &every {
+        if let Some(run) = state.agent.runs.get(run_id) {
+            live_runs.insert(
+                run_id.clone(),
+                (run.summary(), run.awake_ms(), run.approval_timed_out()),
+            );
+        } else {
+            missing_run_ids.push(run_id.clone());
+        }
+    }
+    let (extras, stored_subagents, stored_runs, sessions, pending_changes, last_answers) = {
         let store = state.store();
+        let extras = store.agent_run_extras(&every).map_err(command_error)?;
+        let stored_subagents = store
+            .agent_subagent_status_counts(&every)
+            .map_err(command_error)?;
+        let stored_runs = store
+            .agent_runs_by_ids(&missing_run_ids)
+            .map_err(command_error)?;
+        let session_ids: Vec<String> = live_runs
+            .values()
+            .map(|(s, _, _)| s.session_id.clone())
+            .chain(stored_runs.values().map(|s| s.session_id.clone()))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let sessions = store
+            .agent_session_board_meta(&session_ids)
+            .map_err(command_error)?;
+        let pending_changes = store
+            .agent_pending_changes_batch(&every)
+            .map_err(command_error)?;
+        let last_answers = store
+            .agent_run_last_answers(&every, LAST_ANSWER_CHARS)
+            .map_err(command_error)?;
         (
-            store.agent_run_extras(&every).map_err(command_error)?,
-            store
-                .agent_subagent_status_counts(&every)
-                .map_err(command_error)?,
+            extras,
+            stored_subagents,
+            stored_runs,
+            sessions,
+            pending_changes,
+            last_answers,
         )
     };
     let subagents: HashMap<String, BoardSubagentCounts> = stored_subagents
@@ -284,11 +310,18 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
             .count(),
     )
     .unwrap_or(u32::MAX);
+    let batch = BoardBatch {
+        live_runs,
+        stored_runs,
+        sessions,
+        approvals,
+        extras,
+        subagents,
+        pending_changes,
+        last_answers,
+    };
     let cards = |run_ids: &[String]| -> Vec<AgentBoardRow> {
-        run_ids
-            .iter()
-            .filter_map(|id| row(state, id, &approvals, &extras, &subagents))
-            .collect()
+        run_ids.iter().filter_map(|id| row(id, &batch)).collect()
     };
     let mut needs_you = cards(&waiting);
     let mut running = Vec::new();

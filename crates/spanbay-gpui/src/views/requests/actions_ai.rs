@@ -14,7 +14,7 @@ use spanbay_desktop::core::model::ai_request::{
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{spawn_async_into, subscribe_stream_into};
+use crate::bridge::subscribe_stream_into;
 
 use super::RequestsView;
 use super::model::{
@@ -367,9 +367,9 @@ impl RequestsView {
             }
             cx.notify();
         });
-        self._tasks.push(stream_task);
+        self.tab_stream_tasks.insert(tid.clone(), stream_task);
 
-        let run_task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move {
                 ai_request_run_impl(&state, input, Some(cancel_id), sink.as_ref()).await
@@ -432,7 +432,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(run_task);
         cx.notify();
     }
 

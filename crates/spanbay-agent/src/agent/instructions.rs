@@ -6,11 +6,13 @@
 //! [`trust_digest`] hashes those bytes together with the folder's own skills, so editing either
 //! asks "Trust this folder?" again. Nothing in this module decides whether a folder is trusted.
 
+use spanbay_base::crypto::{sha256, sha256_hex};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-
-use spanbay_base::crypto::{sha256, sha256_hex};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::UNIX_EPOCH;
 
 use super::skills::workspace_skill_files;
 
@@ -96,6 +98,111 @@ fn read_candidate(root: &Path, name: &'static str) -> Option<SelectedInstruction
     })
 }
 
+/// Stat fingerprint for caching per-skill-file SHA-256 hashes in [`trust_digest`].
+///
+/// Security invariant: includes byte length, modification time, and (on Unix) `ctime`, `ino`, and
+/// `dev` so in-place edits, atomic renames, and metadata updates all miss the cache and re-hash
+/// the file. Only an attacker who overwrites identical-length bytes while forging both mtime and
+/// ctime on the exact same inode could reuse a cached hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    mtime_secs: i64,
+    mtime_nanos: u32,
+    #[cfg(unix)]
+    ctime_secs: i64,
+    #[cfg(unix)]
+    ctime_nanos: i64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    dev: u64,
+}
+
+impl FileStamp {
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        let mtime = meta.modified().ok()?;
+        let dur = mtime.duration_since(UNIX_EPOCH).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                len: meta.len(),
+                mtime_secs: i64::try_from(dur.as_secs()).unwrap_or(i64::MAX),
+                mtime_nanos: dur.subsec_nanos(),
+                ctime_secs: meta.ctime(),
+                ctime_nanos: meta.ctime_nsec(),
+                ino: meta.ino(),
+                dev: meta.dev(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {
+                len: meta.len(),
+                mtime_secs: i64::try_from(dur.as_secs()).unwrap_or(i64::MAX),
+                mtime_nanos: dur.subsec_nanos(),
+            })
+        }
+    }
+
+    fn of_path(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Self::from_metadata(&meta)
+    }
+
+    fn of_file(file: &File) -> Option<Self> {
+        let meta = file.metadata().ok()?;
+        Self::from_metadata(&meta)
+    }
+}
+
+const MAX_SKILL_HASH_CACHE: usize = 512;
+type SkillHashMap = HashMap<PathBuf, (FileStamp, [u8; 32])>;
+static SKILL_HASH_CACHE: LazyLock<Mutex<SkillHashMap>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn skill_file_hash(path: &Path) -> [u8; 32] {
+    if let Some(stamp) = FileStamp::of_path(path) {
+        let cache = SKILL_HASH_CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((cached_stamp, hash)) = cache.get(path)
+            && *cached_stamp == stamp
+        {
+            return *hash;
+        }
+    }
+    // Open first and stamp the open handle so the cached fingerprint matches the bytes read;
+    // never cache an open/read error as an empty-file hash.
+    let Ok(file) = File::open(path) else {
+        return sha256(&[]);
+    };
+    let before = FileStamp::of_file(&file);
+    let mut head = Vec::new();
+    if (&file)
+        .take(SKILL_HASHED_BYTES)
+        .read_to_end(&mut head)
+        .is_err()
+    {
+        return sha256(&[]);
+    }
+    let hash = sha256(&head);
+    let after = FileStamp::of_file(&file);
+    if let Some(stamp) = before
+        && Some(stamp) == after
+    {
+        let mut cache = SKILL_HASH_CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cache.len() >= MAX_SKILL_HASH_CACHE {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), (stamp, hash));
+    }
+    hash
+}
+
 /// The trust digest of `folder`: the SHA-256 of the injected instruction bytes followed by each
 /// regular file of the folder's skills (both `SKILL.md` and supporting files), sorted by relative
 /// path, as (relative path, SHA-256 of its first 256 KiB). Every part is length-prefixed. Blocking.
@@ -108,15 +215,9 @@ pub fn trust_digest(folder: &Path, selected: Option<&SelectedInstructions>) -> S
     let mut skills = workspace_skill_files(folder);
     skills.sort();
     for (relative, skill_file) in skills {
-        let mut head = Vec::new();
-        let read = File::open(&skill_file)
-            .and_then(|file| file.take(SKILL_HASHED_BYTES).read_to_end(&mut head));
-        if read.is_err() {
-            head.clear();
-        }
         data.extend_from_slice(&(relative.len() as u64).to_le_bytes());
         data.extend_from_slice(relative.as_bytes());
-        data.extend_from_slice(&sha256(&head));
+        data.extend_from_slice(&skill_file_hash(&skill_file));
     }
     sha256_hex(&data)
 }
@@ -180,5 +281,46 @@ mod tests {
         large.push_str("INJECTED");
         fs::write(root.join(".claude/skills/deploy/SKILL.md"), &large).unwrap();
         assert_ne!(digest(&root), large_a);
+    }
+
+    #[test]
+    fn failed_skill_reads_are_never_cached() {
+        let temp = TempDir::new("skill-hash-fail");
+        let root = temp.0.canonicalize().unwrap();
+        let dir = root.join("not-a-file");
+        fs::create_dir(&dir).unwrap();
+        assert_eq!(skill_file_hash(&dir), sha256(&[]));
+        assert!(
+            !SKILL_HASH_CACHE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(&dir),
+            "failed read must not insert into SKILL_HASH_CACHE"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let skill = root.join("SKILL.md");
+            fs::write(&skill, "real skill content").unwrap();
+            fs::set_permissions(&skill, fs::Permissions::from_mode(0o000)).unwrap();
+            if File::open(&skill).is_err() {
+                assert_eq!(skill_file_hash(&skill), sha256(&[]));
+                assert!(
+                    !SKILL_HASH_CACHE
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains_key(&skill)
+                );
+            }
+            fs::set_permissions(&skill, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(skill_file_hash(&skill), sha256(b"real skill content"));
+            assert!(
+                SKILL_HASH_CACHE
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains_key(&skill)
+            );
+        }
     }
 }

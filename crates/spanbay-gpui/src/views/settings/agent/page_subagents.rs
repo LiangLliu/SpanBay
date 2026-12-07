@@ -178,6 +178,7 @@ pub(super) fn render_subagents(
                     .to_owned()
             });
 
+        let ent_loader = cx.entity().clone();
         let ent = cx.entity().clone();
         let picker = model_picker_popover(
             format!("role-pop-{}", role.as_str()),
@@ -189,10 +190,17 @@ pub(super) fn render_subagents(
                     .settings()
                     .page_subagents_not_set_use_chat_model(),
             )),
-            view.model_choices.clone(),
+            move |app| {
+                ent_loader
+                    .read(app)
+                    .model_choices
+                    .iter()
+                    .map(super::widgets::ModelChoice::to_picker_item)
+                    .collect()
+            },
             &view.model_picker,
             move |picked, cx| {
-                let next_ref = picked.map(|c| c.id_ref());
+                let next_ref = picked.map(|c| c.id);
                 ent.update(cx, |this, cx| this.set_role_model(role, next_ref, cx));
             },
             cx,

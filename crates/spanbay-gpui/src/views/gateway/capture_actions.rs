@@ -3,7 +3,6 @@
 use gpui_kit::Context;
 use spanbay_desktop::core::app::clear_captured_bodies_impl;
 
-use crate::bridge::spawn_async_into;
 use crate::ui::Tone;
 
 use super::GatewayView;
@@ -16,7 +15,7 @@ impl GatewayView {
         self.confirm_clear_captures = false;
         self.clearing_captures = true;
         cx.notify();
-        let task = spawn_async_into(
+        self.track_async(
             cx,
             |state| async move { clear_captured_bodies_impl(&state).await },
             move |this, res, cx| {
@@ -40,6 +39,5 @@ impl GatewayView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }

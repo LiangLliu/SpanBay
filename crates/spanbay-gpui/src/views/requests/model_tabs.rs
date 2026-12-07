@@ -1,9 +1,7 @@
 //! Per-tab state containers (`RequestTabState`, `RunnerTabState`,
 //! `ContainerSettingsTabState`, `OpenTab`) and modal specs for `RequestsView`.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-
+use gpui_kit::SharedString;
 use spanbay_desktop::core::app::request_model_service::EffectiveAuth;
 use spanbay_desktop::core::app::{
     AiCompareEstimateDto, AiCompareResultDto, AiCompareRow, EnvironmentVariableDto, RunnerItem,
@@ -17,10 +15,15 @@ use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::model::{AuthConfig, Request, RequestBodyFileValidationResult};
 use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
 use spanbay_desktop::state::SettingsSection;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::model::{
     AiEdTab, AiRespTab, HttpEdTab, HttpRespTab, ScriptSubTab, parse_ai_builder_from_request,
 };
+
+static NEXT_DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// Structured message card for the AI API request builder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +74,7 @@ pub struct RequestTabState {
     pub tab_id: String,
     pub saved_request_id: Option<String>,
     pub draft: Request,
+    pub(super) draft_version: u64,
     pub saved_snapshot: Option<Request>,
     pub revision: Option<String>,
     pub dirty: bool,
@@ -95,7 +99,7 @@ pub struct RequestTabState {
     pub http_pretty: bool,
     pub http_soft_wrap: bool,
     pub http_format: ResponseBodyFormat,
-    pub http_formatted_text: Option<String>,
+    pub http_formatted_text: Option<SharedString>,
     pub http_jsonpath_query: String,
     pub http_jsonpath_result: Option<(bool, String, String)>,
     pub last_ai: Option<AiResultDto>,
@@ -119,6 +123,7 @@ impl RequestTabState {
             tab_id,
             saved_request_id,
             draft: req,
+            draft_version: NEXT_DRAFT_VERSION.fetch_add(1, Ordering::Relaxed),
             saved_snapshot,
             revision,
             dirty: !saved,
@@ -157,28 +162,29 @@ impl RequestTabState {
         }
     }
 
+    pub(super) fn touch_draft(&mut self) {
+        self.draft_version = NEXT_DRAFT_VERSION.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Recomputes `dirty` against `saved_snapshot`.
     pub fn recompute_dirty(&mut self) {
         self.dirty = match &self.saved_snapshot {
             None => true,
             Some(snap) => {
-                snap.name != self.draft.name
-                    || snap.method != self.draft.method
-                    || snap.url != self.draft.url
+                snap.method != self.draft.method
                     || snap.protocol != self.draft.protocol
                     || snap.mode != self.draft.mode
-                    || snap.ai != self.draft.ai
-                    || snap.query_params != self.draft.query_params
-                    || snap.path_variables != self.draft.path_variables
-                    || snap.headers != self.draft.headers
-                    || snap.auth != self.draft.auth
-                    || snap.body != self.draft.body
-                    || snap.network_options != self.draft.network_options
-                    || snap.assertions != self.draft.assertions
-                    || snap.description != self.draft.description
-                    || snap.pre_request_script != self.draft.pre_request_script
-                    || snap.test_script != self.draft.test_script
-                    || snap.examples != self.draft.examples
+                    || snap.name != self.draft.name
+                    || snap.url != self.draft.url
+                    || snap.query_params.len() != self.draft.query_params.len()
+                    || snap.path_variables.len() != self.draft.path_variables.len()
+                    || snap.headers.len() != self.draft.headers.len()
+                    || snap.assertions.len() != self.draft.assertions.len()
+                    || snap.examples.len() != self.draft.examples.len()
+                    || snap.description.len() != self.draft.description.len()
+                    || snap.pre_request_script.len() != self.draft.pre_request_script.len()
+                    || snap.test_script.len() != self.draft.test_script.len()
+                    || snap != &self.draft
             }
         };
     }

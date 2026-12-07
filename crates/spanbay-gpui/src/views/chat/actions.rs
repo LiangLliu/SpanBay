@@ -32,7 +32,9 @@ pub(super) fn load_model_options(
     let providers = llm_provider_list_impl(state).unwrap_or_default();
     let models = llm_model_list_impl(state, None).unwrap_or_default();
     let mut meta = HashMap::with_capacity(providers.len());
+    let mut provider_enabled = HashMap::with_capacity(providers.len());
     for p in &providers {
+        provider_enabled.insert(p.id.as_str(), p.enabled);
         meta.insert(
             p.id.clone(),
             ProviderChatMeta {
@@ -45,9 +47,14 @@ pub(super) fn load_model_options(
     }
     let mut opts = Vec::with_capacity(models.len());
     for m in models {
-        let provider = providers.iter().find(|p| p.id == m.provider_id);
-        let pname = provider.map_or_else(|| m.provider_id.clone(), |p| p.name.clone());
-        let enabled = m.enabled && provider.is_none_or(|p| p.enabled);
+        let pname = meta
+            .get(&m.provider_id)
+            .map_or_else(|| m.provider_id.clone(), |p| p.name.clone());
+        let enabled = m.enabled
+            && provider_enabled
+                .get(m.provider_id.as_str())
+                .copied()
+                .unwrap_or(true);
         opts.push(ModelOption {
             provider_id: m.provider_id,
             provider_name: pname,

@@ -529,28 +529,31 @@ pub fn filter_mcp_servers<'a>(
     servers: &'a [AgentMcpServerView],
     query: &str,
 ) -> Vec<&'a AgentMcpServerView> {
-    let needle = query.trim().to_ascii_lowercase();
-    if needle.is_empty() {
+    use super::palette::{contains_ascii_case_insensitive, contains_case_insensitive};
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
         return servers.iter().collect();
     }
+    let needle_lower = (!trimmed.is_ascii()).then(|| trimmed.to_lowercase());
+    let needle = needle_lower.as_deref().unwrap_or(trimmed);
     servers
         .iter()
         .filter(|sv| {
-            if sv.server.name.to_ascii_lowercase().contains(&needle) {
+            if contains_case_insensitive(&sv.server.name, needle) {
                 return true;
             }
             match &sv.server.transport {
                 McpTransportConfig::Stdio { command, args, .. } => {
-                    command.to_ascii_lowercase().contains(&needle)
-                        || args
-                            .iter()
-                            .any(|a| a.to_ascii_lowercase().contains(&needle))
+                    contains_case_insensitive(command, needle)
+                        || args.iter().any(|a| contains_case_insensitive(a, needle))
                 }
                 McpTransportConfig::Http { url, .. } => {
-                    url.to_ascii_lowercase().contains(&needle) || "http".contains(&needle)
+                    contains_case_insensitive(url, needle)
+                        || contains_ascii_case_insensitive("http", trimmed)
                 }
                 McpTransportConfig::Sse { url, .. } => {
-                    url.to_ascii_lowercase().contains(&needle) || "sse".contains(&needle)
+                    contains_case_insensitive(url, needle)
+                        || contains_ascii_case_insensitive("sse", trimmed)
                 }
             }
         })

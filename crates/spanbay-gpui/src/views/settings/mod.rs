@@ -25,8 +25,6 @@ pub mod page_routing;
 pub mod page_shortcuts;
 pub mod state_inputs;
 
-use std::cell::Cell;
-
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, Task, Window, div, px,
@@ -44,11 +42,13 @@ use spanbay_desktop::core::sync::SyncStatus;
 use spanbay_desktop::state::{SettingsGroup, SettingsSection};
 use spanbay_desktop::streams::channel_sink;
 use spanbay_desktop::theme::{
-    AccentChoice, PaletteId, SyntaxThemeId, ThemePreferences, format_hex_rgb, parse_hex_rgb,
-    resolve_palette_with_accent,
+    AccentChoice, PaletteId, ResolvedPalette, SyntaxThemeId, ThemePreferences, format_hex_rgb,
+    parse_hex_rgb, resolve_palette_with_accent,
 };
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
-use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{TaskBag, runtime, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::{
     CodeLanguage, EditorState, InputEvent, InputState, SliderEvent, Tone, UiIcon, btn_secondary,
     dismissible_banner, h_row, icon_xs, new_code_editor_state, palette, sample_for, to_hsla, v_col,
@@ -96,10 +96,23 @@ pub struct SettingsView {
     pub(crate) catalog_view: Option<Entity<catalog::CatalogSettingsView>>,
     pub(super) search_input: Entity<InputState>,
     last_accent_hex_sync: Option<(PaletteId, AccentChoice, bool)>,
+    #[allow(clippy::type_complexity)]
+    mode_preview_cache: RefCell<
+        Option<(
+            (PaletteId, AccentChoice),
+            (Arc<ResolvedPalette>, Arc<ResolvedPalette>),
+        )>,
+    >,
+    last_agent_chrome_state: Option<(bool, bool, usize, Option<String>)>,
     pending_theme_prefs: Cell<Option<ThemePreferences>>,
     pub(super) pending_back: Cell<bool>,
     _subscriptions: Vec<Subscription>,
-    _tasks: Vec<Task<()>>,
+    _settings_stream_task: Task<()>,
+    pub(super) aux_reload_task: Option<Task<()>>,
+    pub(super) data_refresh_task: Option<Task<()>>,
+    pub(super) usage_preview_task: Option<Task<()>>,
+    pub(super) chat_preview_task: Option<Task<()>>,
+    pub(super) pending_tasks: TaskBag,
 }
 
 impl SettingsView {
@@ -303,10 +316,17 @@ impl SettingsView {
             catalog_view: None,
             search_input,
             last_accent_hex_sync: Some((theme_prefs.palette, theme_prefs.accent, initial_dark)),
+            mode_preview_cache: RefCell::new(None),
+            last_agent_chrome_state: None,
             pending_theme_prefs: Cell::new(None),
             pending_back: Cell::new(false),
             _subscriptions: subscriptions,
-            _tasks: vec![settings_task],
+            _settings_stream_task: settings_task,
+            aux_reload_task: None,
+            data_refresh_task: None,
+            usage_preview_task: None,
+            chat_preview_task: None,
+            pending_tasks: TaskBag::default(),
         };
         view.reload_aux(cx);
         view.refresh_data_and_sync(cx);
@@ -314,10 +334,11 @@ impl SettingsView {
     }
 
     pub fn reload_aux(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.aux_reload_task = Some(spawn_blocking_into(
             cx,
             |state| agent_mcp_server_list_impl(state).unwrap_or_default(),
             |this, mcp, cx| {
+                this.aux_reload_task = None;
                 let latest = settings_get_impl(runtime(cx).state());
                 if latest != this.settings {
                     this.apply_updated_settings(latest, cx);
@@ -325,10 +346,8 @@ impl SettingsView {
                 this.mcp_servers = mcp;
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
     }
-
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active = section;
         self.shortcut_recorder = None;

@@ -725,3 +725,273 @@ fn tool_output_starting_with_context_tag_is_not_stripped_while_user_contexts_are
     }
     assert!(saw_saved && saw_live && saw_steer);
 }
+
+#[test]
+fn tail_tool_step_via_reducer_preserves_prefix_cache_and_prefix_changes_invalidate() {
+    use spanbay_core::agent::model::{AgentEnvelope, AgentEvent, ToolCallStatus};
+    let mut thread = ChatThreadState::new("s-prefix-hit", "PrefixHit");
+    thread.replace_snapshot(
+        "PrefixHit".into(),
+        vec![
+            mk_msg("u-1", 1, AgentRole::User, vec![HubPart::text("Turn 1")]),
+            mk_msg(
+                "a-1",
+                2,
+                AgentRole::Assistant,
+                vec![HubPart::text("Answer 1")],
+            ),
+            mk_msg("u-2", 3, AgentRole::User, vec![HubPart::text("Turn 2")]),
+        ],
+    );
+    let mut cache = TurnViewCache::default();
+    let first = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Normal,
+    );
+    let ThreadTurnEntry::AssistantTurn(t1_first) = &first[1] else {
+        panic!("expected Turn 1");
+    };
+    let prefix_ver_before = thread.prefix_messages_version();
+
+    let a2 = mk_msg(
+        "a-2",
+        4,
+        AgentRole::Assistant,
+        vec![HubPart::ToolCall {
+            id: "c-2".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"src/lib.rs"}"#.into(),
+            signature: None,
+            origin: None,
+        }],
+    );
+    let t2 = mk_msg(
+        "t-2",
+        5,
+        AgentRole::Tool,
+        vec![HubPart::ToolResult {
+            call_id: "c-2".into(),
+            name: Some("read_file".into()),
+            content: vec![HubPart::text("[interrupted before tool finished]")],
+            is_error: true,
+        }],
+    );
+    let _ = thread.apply_batch([
+        AgentEnvelope {
+            run_id: "r-1".into(),
+            first_seq: 1,
+            seq: 1,
+            ts_ms: 100,
+            event: AgentEvent::MessageSaved {
+                message: Box::new(a2),
+            },
+        },
+        AgentEnvelope {
+            run_id: "r-1".into(),
+            first_seq: 2,
+            seq: 2,
+            ts_ms: 101,
+            event: AgentEvent::MessageSaved {
+                message: Box::new(t2),
+            },
+        },
+        AgentEnvelope {
+            run_id: "r-1".into(),
+            first_seq: 3,
+            seq: 3,
+            ts_ms: 102,
+            event: AgentEvent::ToolResult {
+                call_id: "c-2".into(),
+                name: "read_file".into(),
+                status: ToolCallStatus::Ok,
+                parts: vec![HubPart::text("fn ok() {}")],
+                duration_ms: 5,
+                meta: None,
+                exit_code: Some(0),
+            },
+        },
+    ]);
+    assert_eq!(
+        thread.prefix_messages_version(),
+        prefix_ver_before,
+        "tail-only MessageSaved/ToolResult must not bump prefix_messages_version"
+    );
+
+    let second = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Normal,
+    );
+    let ThreadTurnEntry::AssistantTurn(t1_second) = &second[1] else {
+        panic!("expected Turn 1");
+    };
+    assert!(
+        Arc::ptr_eq(t1_first, t1_second),
+        "prefix turn Arc must be reused without rebuilding on tail tool steps"
+    );
+
+    thread.prepend_earlier_messages(vec![mk_msg(
+        "u-0",
+        0,
+        AgentRole::User,
+        vec![HubPart::text("Earlier")],
+    )]);
+    assert_ne!(thread.prefix_messages_version(), prefix_ver_before);
+    let third = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Normal,
+    );
+    assert_eq!(third.len(), second.len() + 1);
+
+    let ver_after_prepend = thread.prefix_messages_version();
+    let mut a1_edited = mk_msg(
+        "a-1",
+        2,
+        AgentRole::Assistant,
+        vec![HubPart::text("Answer 1 edited")],
+    );
+    a1_edited.partial = false;
+    let _ = thread.apply_batch([AgentEnvelope {
+        run_id: "r-1".into(),
+        first_seq: 4,
+        seq: 4,
+        ts_ms: 103,
+        event: AgentEvent::MessageSaved {
+            message: Box::new(a1_edited),
+        },
+    }]);
+    assert_ne!(thread.prefix_messages_version(), ver_after_prepend);
+    let fourth = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Normal,
+    );
+    let ThreadTurnEntry::AssistantTurn(t1_fourth) = &fourth[2] else {
+        panic!("expected Turn 1 at index 2 after prepend");
+    };
+    assert_eq!(t1_fourth.final_markdown, "Answer 1 edited");
+}
+
+#[test]
+fn cache_invalidates_on_version_bump_even_when_side_slices_mutate_in_place_and_on_session_switch() {
+    use spanbay_core::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
+    let mut thread_a = ChatThreadState::new("s-a", "Session A");
+    thread_a.replace_snapshot(
+        "Session A".into(),
+        vec![
+            mk_msg("u-1", 1, AgentRole::User, vec![HubPart::text("Edit file")]),
+            mk_msg(
+                "a-1",
+                2,
+                AgentRole::Assistant,
+                vec![HubPart::ToolCall {
+                    id: "c-1".into(),
+                    name: "edit_file".into(),
+                    arguments: r#"{"path":"src/main.rs"}"#.into(),
+                    signature: None,
+                    origin: None,
+                }],
+            ),
+        ],
+    );
+    let mut changes = vec![FileChange {
+        id: "fc-1".into(),
+        session_id: "s-a".into(),
+        run_id: "r-1".into(),
+        call_id: "c-1".into(),
+        path: "src/main.rs".into(),
+        folder: Some("/tmp".into()),
+        kind: FileChangeKind::Edit,
+        status: FileChangeStatus::Pending,
+        added: 3,
+        removed: 1,
+        before_sha256: None,
+        after_sha256: None,
+        created_at_ms: 1,
+    }];
+    let ptr_before = changes.as_ptr() as usize;
+    let mut cache = TurnViewCache::default();
+    let first = cache.get_or_build(
+        &thread_a,
+        1,
+        &[],
+        &changes,
+        &HashMap::new(),
+        None,
+        false,
+        TranscriptDensity::Normal,
+    );
+    let ThreadTurnEntry::AssistantTurn(t_first) = &first[1] else {
+        panic!("expected assistant turn");
+    };
+    assert_eq!(t_first.turn_changes.len(), 1);
+    assert_eq!(t_first.turn_changes[0].status, FileChangeStatus::Pending);
+
+    changes[0].status = FileChangeStatus::Kept;
+    assert_eq!(changes.as_ptr() as usize, ptr_before);
+    let second = cache.get_or_build(
+        &thread_a,
+        2,
+        &[],
+        &changes,
+        &HashMap::new(),
+        None,
+        false,
+        TranscriptDensity::Normal,
+    );
+    let ThreadTurnEntry::AssistantTurn(t_second) = &second[1] else {
+        panic!("expected assistant turn");
+    };
+    assert_eq!(t_second.turn_changes[0].status, FileChangeStatus::Kept);
+
+    let mut thread_b = ChatThreadState::new("s-b", "Session B");
+    thread_b.replace_snapshot(
+        "Session B".into(),
+        vec![
+            mk_msg("u-b", 1, AgentRole::User, vec![HubPart::text("Other")]),
+            mk_msg(
+                "a-b",
+                2,
+                AgentRole::Assistant,
+                vec![HubPart::text("Session B reply")],
+            ),
+        ],
+    );
+    assert_eq!(thread_a.version, thread_b.version);
+    let third = cache.get_or_build(
+        &thread_b,
+        2,
+        &[],
+        &changes,
+        &HashMap::new(),
+        None,
+        false,
+        TranscriptDensity::Normal,
+    );
+    let ThreadTurnEntry::AssistantTurn(t_third) = &third[1] else {
+        panic!("expected session B assistant turn");
+    };
+    assert_eq!(t_third.final_markdown, "Session B reply");
+}

@@ -30,9 +30,9 @@ pub(crate) use diff::{Item, compare};
 pub(crate) use docs::{Doc, collect_local};
 pub(crate) use export::{ExportOutcome, fingerprint_unchanged, write_dir};
 pub use folder::SyncFolderRisk;
-pub(crate) use folder::{classify, remove_secrets};
+pub(crate) use folder::{classify, classify_location, remove_secrets};
 pub(crate) use ledger::{
-    EntityId, Ledger, StoredStatus, acknowledge_files, replace_seen, save_status,
+    EntityId, Ledger, StoredStatus, acknowledge_files, replace_seen_from, save_status,
 };
 pub(crate) use read::read_dir;
 
@@ -325,10 +325,21 @@ pub fn attach_auto_export(state: &crate::app::AppState) {
     if let crate::llm::runtime::DbHandle::Path { path, .. } = state.llm().db() {
         let path = path.clone();
         let skills_dir = state.data_dirs().map(|dirs| dirs.skills.clone());
+        let cached_store = std::sync::Mutex::new(None);
         state
             .sync
             .install_auto_exporter(AUTO_EXPORT_DEBOUNCE, move || {
-                crate::sync_service::auto_export_job(&path, skills_dir.as_deref())
+                let mut cache = cached_store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let store = match &mut *cache {
+                    Some(store) => store,
+                    slot => slot.insert(
+                        crate::workspace::WorkspaceStore::open(&path)
+                            .map_err(crate::app::command_error)?,
+                    ),
+                };
+                crate::sync_service::auto_export_on_store(store, skills_dir.as_deref())
             });
     }
 }

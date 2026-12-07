@@ -187,8 +187,9 @@ impl WorkspaceStore {
     /// Drops the stored thumbnail of the given attachments (their content is gone).
     pub fn forget_attachment_previews(&self, ids: &[String]) -> Result<(), StorageError> {
         self.atomic(|transaction| {
-            let mut forget = transaction
-                .prepare("UPDATE agent_attachments SET thumb_data_url = NULL WHERE id = ?1")?;
+            let mut forget = transaction.prepare_cached(
+                "UPDATE agent_attachments SET thumb_data_url = NULL WHERE id = ?1",
+            )?;
             for id in ids {
                 forget.execute(params![id])?;
             }

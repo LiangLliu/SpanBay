@@ -1,15 +1,15 @@
 //! Core data loaders, live LlmEvent subscription, body search, CSV export, and drill-down actions for `UsageView`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gpui_kit::{AppContext as _, Context, ParentElement as _, Styled as _, Window, px};
 use spanbay_desktop::core::app::{
-    current_time_ms, llm_gateway_client_list_impl, llm_key_list_impl, llm_log_capture_stats_impl,
-    llm_log_clear_impl, llm_log_count_impl, llm_log_delete_captures_impl, llm_log_get_impl,
-    llm_log_page_impl, llm_log_search_bodies_impl, llm_model_list_impl, llm_provider_list_impl,
-    llm_provider_status_list_impl, llm_subscribe_impl, llm_usage_failures_impl,
-    llm_usage_latency_impl, llm_usage_latency_modes_impl, llm_usage_set_tz_offset_impl,
-    llm_usage_summary_impl, settings_get_impl,
+    LogDetailDto, current_time_ms, llm_gateway_client_list_impl, llm_key_list_impl,
+    llm_log_capture_stats_impl, llm_log_clear_impl, llm_log_count_impl,
+    llm_log_delete_captures_impl, llm_log_get_impl, llm_log_page_impl, llm_model_list_impl,
+    llm_provider_list_impl, llm_provider_status_list_impl, llm_subscribe_impl,
+    llm_usage_failures_impl, llm_usage_latency_impl, llm_usage_latency_modes_impl,
+    llm_usage_set_tz_offset_impl, llm_usage_summary_impl, settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::events::LlmEvent;
@@ -41,6 +41,7 @@ impl UsageView {
             self.llm_stream_task = Some(subscribe_stream_into(cx, rx, 24, |this, batch, cx| {
                 let mut need_summary_refresh = false;
                 let mut incoming_logs = 0u64;
+                let mut from_config_change = false;
                 for seq in batch {
                     match seq.event {
                         LlmEvent::GatewayLogBatch { entries } => {
@@ -55,6 +56,7 @@ impl UsageView {
                         | LlmEvent::ProviderStatusChanged { .. }
                         | LlmEvent::Gap { .. } => {
                             need_summary_refresh = true;
+                            from_config_change = true;
                         }
                         _ => {}
                     }
@@ -62,14 +64,21 @@ impl UsageView {
                 if incoming_logs > 0 {
                     this.updated_at_ms = current_time_ms();
                     if this.calls_page == 0 && !this.body_searching {
-                        this.reload_logs_page(false, cx);
+                        this.tasks.live_needs_logs = true;
                     } else {
                         this.pending_live_logs =
                             this.pending_live_logs.saturating_add(incoming_logs);
                     }
                 }
-                if need_summary_refresh {
+                if from_config_change {
                     this.reload_analytics_only(cx);
+                    if this.tasks.live_needs_logs {
+                        this.tasks.live_needs_logs = false;
+                        this.reload_logs_page(false, cx);
+                    }
+                } else if need_summary_refresh || incoming_logs > 0 {
+                    this.tasks.live_needs_analytics |= need_summary_refresh;
+                    this.schedule_live_refresh(true, cx);
                 }
                 cx.notify();
             }));
@@ -77,13 +86,14 @@ impl UsageView {
     }
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
+        self.tasks.live_dirty_while_hidden = false;
         let settings = settings_get_impl(runtime(cx).state());
         self.lang = crate::ui::resolve_language(settings.general.language);
         self.retention_days = settings.ai.providers.usage_retention_days;
         self.breakdown_page = 0;
         let _ = llm_usage_set_tz_offset_impl(runtime(cx).state(), local_tz_offset_minutes());
 
-        let t_cat = spawn_blocking_into(
+        self.tasks.catalog_task = Some(spawn_blocking_into(
             cx,
             move |state| {
                 let providers = llm_provider_list_impl(state).unwrap_or_default();
@@ -93,6 +103,7 @@ impl UsageView {
                 Ok::<_, AppError>((providers, keys, models, clients))
             },
             |this, res, cx| {
+                this.tasks.catalog_task = None;
                 if let Ok((providers, keys, models, clients)) = res {
                     this.providers = providers;
                     this.keys = keys;
@@ -102,12 +113,10 @@ impl UsageView {
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(t_cat);
+        ));
         self.reload_logs_page(true, cx);
         self.reload_analytics_only(cx);
     }
-
     pub fn reload_analytics_only(&mut self, cx: &mut Context<Self>) {
         let now = current_time_ms();
         let group_by = self
@@ -208,7 +217,7 @@ impl UsageView {
                 cx.notify();
             },
         );
-        self._tasks.push(t);
+        self.tasks.analytics_task = Some(t);
     }
 
     pub fn reload_logs_page(&mut self, reset_page: bool, cx: &mut Context<Self>) {
@@ -250,7 +259,7 @@ impl UsageView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.tasks.logs_page_task = Some(task);
     }
 
     pub fn set_calls_page(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -275,38 +284,6 @@ impl UsageView {
         }
         self.calls_page_size = clamped;
         self.reload_logs_page(true, cx);
-    }
-
-    pub fn handle_calls_search_changed(&mut self, cx: &mut Context<Self>) {
-        let raw = self.calls_search_input.read(cx).value().to_string();
-        let body_term = raw
-            .split_whitespace()
-            .find_map(|tok| tok.strip_prefix("body:"))
-            .map(str::to_owned);
-        match body_term {
-            Some(term) if !term.is_empty() => {
-                self.body_searching = true;
-                self.calls_page = 0;
-                cx.notify();
-                let task = spawn_async_into(
-                    cx,
-                    move |state| async move { llm_log_search_bodies_impl(&state, &term).await },
-                    |this, res, cx| {
-                        this.body_searching = false;
-                        if let Ok(ids) = res {
-                            this.body_match_ids = Some(ids.into_iter().collect::<HashSet<_>>());
-                        }
-                        this.reload_logs_page(true, cx);
-                    },
-                );
-                self._tasks.push(task);
-            }
-            _ => {
-                self.body_match_ids = None;
-                self.body_searching = false;
-                self.reload_logs_page(true, cx);
-            }
-        }
     }
 
     pub fn drill_down(
@@ -360,7 +337,7 @@ impl UsageView {
 
     pub fn open_clear_logs_modal(&mut self, cx: &mut Context<Self>) {
         let filter = self.active_log_filter(cx);
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| llm_log_count_impl(state, Some(filter)),
             |this, res, cx| {
@@ -373,12 +350,11 @@ impl UsageView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn confirm_clear_logs(&mut self, cx: &mut Context<Self>) {
         let filter = self.active_log_filter(cx);
-        let task = spawn_async_into(
+        self.track_async(
             cx,
             move |state| async move { llm_log_clear_impl(&state, Some(filter)).await },
             |this, res, cx| {
@@ -398,11 +374,10 @@ impl UsageView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn confirm_clear_captures(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_async_into(
+        self.track_async(
             cx,
             |state| async move { llm_log_delete_captures_impl(&state).await },
             |this, res, cx| {
@@ -422,32 +397,38 @@ impl UsageView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
-    pub fn open_call_drawer(&mut self, row_id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let res = llm_log_get_impl(runtime(cx).state(), row_id);
-        match res {
-            Ok(detail) => {
-                let parent = cx.entity().clone();
-                let sheet_entity = cx.new(|cx| {
-                    CallDetailSheet::new(CallDetailHost::Usage(parent), detail, window, cx)
-                });
-                window.open_sheet(cx, move |sheet, w, _cx| {
-                    let sheet_w = crate::ui::responsive_sheet_width(
-                        640.0,
-                        f32::from(w.viewport_size().width),
-                    );
-                    sheet.size(px(sheet_w)).p_0().child(sheet_entity.clone())
-                });
-            }
-            Err(e) => {
-                self.status_msg = Some((Tone::Danger, e.message().to_owned()));
+    pub fn open_call_drawer(&mut self, row_id: i64, _window: &mut Window, cx: &mut Context<Self>) {
+        self.tasks.drawer_load_task = Some(spawn_blocking_into(
+            cx,
+            move |state| llm_log_get_impl(state, row_id),
+            |this, res, cx| {
+                this.tasks.drawer_load_task = None;
+                match res {
+                    Ok(detail) => this.tasks.pending_open_detail = Some(detail),
+                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                }
                 cx.notify();
-            }
-        }
+            },
+        ));
     }
 
+    pub(super) fn present_call_drawer(
+        &mut self,
+        detail: LogDetailDto,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let parent = cx.entity().clone();
+        let sheet_entity =
+            cx.new(|cx| CallDetailSheet::new(CallDetailHost::Usage(parent), detail, window, cx));
+        window.open_sheet(cx, move |sheet, w, _cx| {
+            let sheet_w =
+                crate::ui::responsive_sheet_width(640.0, f32::from(w.viewport_size().width));
+            sheet.size(px(sheet_w)).p_0().child(sheet_entity.clone())
+        });
+    }
     pub fn export_csv(&mut self, cx: &mut Context<Self>) {
         let Some(path) = RfdDialog.save_file(&SaveFileSpec {
             title: None,
@@ -463,7 +444,7 @@ impl UsageView {
 
         let filter = self.active_log_filter(cx);
         let path_for_msg = path.clone();
-        let task = spawn_blocking_into(
+        self.track_blocking(
             cx,
             move |state| {
                 const MAX_EXPORT: u64 = 5_000;
@@ -527,7 +508,6 @@ impl UsageView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     fn active_log_filter(&self, cx: &gpui_kit::App) -> LogFilter {

@@ -38,10 +38,10 @@ impl HistoryView {
             crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let ph = crate::ui::tr(cx).history().search_placeholder();
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
-        let sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                this.reload_page(true, cx);
-            }
+        let sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| match ev {
+            InputEvent::Change => this.on_search_edited(false, cx),
+            InputEvent::PressEnter { .. } => this.on_search_edited(true, cx),
+            _ => {}
         });
 
         let body_viewer = cx.new(|cx| PayloadViewer::new("hist-body", true, window, cx));
@@ -59,6 +59,7 @@ impl HistoryView {
             environments: Vec::new(),
             filter: HistoryFilter::default(),
             search_input,
+            search_debounce: Default::default(),
             loading: false,
             selected_id: None,
             selected_entry: None,
@@ -73,11 +74,17 @@ impl HistoryView {
             active_modal: None,
             status_msg: None,
             pending_handoff: Cell::new(None),
+            page_seq: 0,
+            detail_seq: 0,
+            debounce_task: None,
+            page_task: None,
+            detail_task: None,
+            children_task: None,
             _subscriptions: vec![sub],
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         if workspace_id.is_some() {
-            view.reload_page(true, cx);
+            view.reload_page_with_envs(true, true, cx);
         }
         view
     }
@@ -99,6 +106,12 @@ impl HistoryView {
             return;
         }
         self.workspace_id = workspace_id.clone();
+        self.page_seq = self.page_seq.wrapping_add(1);
+        self.detail_seq = self.detail_seq.wrapping_add(1);
+        self.page_task = None;
+        self.detail_task = None;
+        self.children_task = None;
+        self.loading = false;
         self.entries.clear();
         self.page_cursors = vec![None];
         self.page_index = 0;
@@ -108,6 +121,8 @@ impl HistoryView {
         self.mock_dropped = None;
         self.environments.clear();
         self.filter = HistoryFilter::default();
+        self.search_debounce.clear();
+        self.debounce_task = None;
         self.selected_id = None;
         self.selected_entry = None;
         self.run_children.clear();
@@ -117,13 +132,13 @@ impl HistoryView {
         self.last_undo = None;
         self.active_modal = None;
         if workspace_id.is_some() {
-            self.reload_page(true, cx);
+            self.reload_page_with_envs(true, true, cx);
         }
         cx.notify();
     }
 
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.reload_page(true, cx);
+        self.reload_page_with_envs(true, true, cx);
     }
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
@@ -243,5 +258,127 @@ impl Render for HistoryView {
         }
 
         root
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod ui_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use gpui_kit::{TestAppContext, VisualTestContext};
+    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::model::{ExecutionHistoryEntry, Request, Workspace};
+    use spanbay_desktop::runtime::DesktopRuntime;
+    use spanbay_desktop::theme::PaletteId;
+
+    use super::HistoryView;
+    use crate::bridge::CoreBridge;
+    use crate::ui::apply_palette;
+
+    #[gpui_kit::test]
+    fn search_debounce_keeps_inflight_load_and_recovers_after_backspace(cx: &mut TestAppContext) {
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        let workspace = Workspace::new("ws-hist", "History").unwrap();
+        let req = Request::new(
+            "req-hist",
+            workspace.id.as_str(),
+            "Alpha",
+            "https://example.test/alpha",
+        )
+        .unwrap();
+        let entry = ExecutionHistoryEntry::from_success(
+            "hist-1",
+            &req,
+            None,
+            200,
+            "OK",
+            "https://example.test/alpha",
+            15,
+            "{}",
+            2,
+            1,
+            "1700000000000",
+        )
+        .unwrap();
+        {
+            let store = rt.state().store();
+            store.save_workspace(&workspace).unwrap();
+            store.save_request(&req).unwrap();
+            store.save_execution_history(&entry).unwrap();
+        }
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) =
+            cx.add_window_view(|window, cx| HistoryView::new(Some("ws-hist".into()), window, cx));
+        let wait_for = |visual: &mut VisualTestContext,
+                        predicate: &dyn Fn(&HistoryView) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| predicate(view.read(cx))) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(wait_for(visual, &|v| {
+            v.page_task.is_none() && v.entries.len() == 1
+        }));
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.entries.clear();
+                v.reload_page_with_envs(true, false, cx);
+                assert!(v.page_task.is_some());
+                v.search_input
+                    .update(cx, |inp, cx| inp.set_value("a", window, cx));
+                v.on_search_edited(false, cx);
+                assert!(
+                    v.page_task.is_some(),
+                    "debounced keystroke must not cancel in-flight load"
+                );
+                v.search_input
+                    .update(cx, |inp, cx| inp.set_value("", window, cx));
+                v.on_search_edited(false, cx);
+                assert!(
+                    v.page_task.is_some(),
+                    "backspacing to committed query must keep in-flight load alive"
+                );
+            })
+        });
+        assert!(wait_for(visual, &|v| {
+            v.page_task.is_none() && v.entries.len() == 1
+        }));
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.search_input
+                    .update(cx, |inp, cx| inp.set_value("nomatch", window, cx));
+                v.on_search_edited(false, cx);
+            })
+        });
+        assert!(wait_for(visual, &|v| {
+            v.debounce_task.is_none() && v.page_task.is_none() && v.entries.is_empty()
+        }));
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.search_input
+                    .update(cx, |inp, cx| inp.set_value("", window, cx));
+                v.on_search_edited(false, cx);
+            })
+        });
+        assert!(wait_for(visual, &|v| {
+            v.debounce_task.is_none() && v.page_task.is_none() && v.entries.len() == 1
+        }));
+        rt.shutdown_blocking();
     }
 }

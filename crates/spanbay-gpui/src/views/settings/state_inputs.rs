@@ -429,7 +429,9 @@ pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
     }
     let zh_lbl = section.label(spanbay_desktop::core::model::settings::Language::ZhCn);
     let en_lbl = section.label(spanbay_desktop::core::model::settings::Language::En);
-    if zh_lbl.to_lowercase().contains(query) || en_lbl.to_lowercase().contains(query) {
+    if crate::ui::contains_case_insensitive(zh_lbl, query)
+        || crate::ui::contains_case_insensitive(en_lbl, query)
+    {
         return true;
     }
     let s = crate::ui::Tr(spanbay_desktop::core::model::settings::Language::En).settings();
@@ -455,7 +457,7 @@ pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
         SettingsSection::Advanced => s.kw_advanced(),
         SettingsSection::About => s.kw_about(),
     };
-    keywords.to_lowercase().contains(query)
+    crate::ui::contains_case_insensitive(keywords, query)
 }
 
 /// Formats a byte size into compact human-readable units (`B`, `KiB`, `MiB`, `GiB`).

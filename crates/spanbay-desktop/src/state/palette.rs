@@ -88,6 +88,7 @@ pub struct PaletteItem {
 #[derive(Debug, Default)]
 pub struct PaletteEngine {
     items: Vec<PaletteItem>,
+    lower_fields: Vec<(String, String)>,
 }
 
 impl PaletteEngine {
@@ -433,27 +434,38 @@ impl PaletteEngine {
             action: PaletteAction::ToggleLanguage,
         });
 
-        Self { items }
+        let lower_fields = items
+            .iter()
+            .map(|i| (i.title.to_lowercase(), i.keywords.to_lowercase()))
+            .collect();
+        Self {
+            items,
+            lower_fields,
+        }
     }
 
-    /// Searches and ranks items by fuzzy score + frecency boost.
-    ///
-    /// A leading `>` filters exclusively to executable commands, wizards, and utilities
-    /// (`⇧⌘P` / `Ctrl+Shift+P` command-palette mode).
+    /// Returns the underlying indexed items slice.
     #[must_use]
-    pub fn search<'a>(
-        &'a self,
+    pub fn items(&self) -> &[PaletteItem] {
+        &self.items
+    }
+
+    /// Searches and ranks item indices by fuzzy score + frecency boost using precomputed lowercase
+    /// fields so repeated keystrokes allocate zero per-item temporary `String`s.
+    #[must_use]
+    pub fn search_indices(
+        &self,
         query: &str,
         frecency: &BTreeMap<String, (u32, i64)>,
         limit: usize,
-    ) -> Vec<&'a PaletteItem> {
+    ) -> Vec<usize> {
         let trimmed = query.trim();
         let (cmd_only, raw_term) = match trimmed.strip_prefix('>') {
             Some(rest) => (true, rest.trim()),
             None => (false, trimmed),
         };
-        let q = raw_term.to_lowercase();
-        let mut scored: Vec<(i64, usize, &PaletteItem)> = self
+        let q_lower = raw_term.to_lowercase();
+        let mut scored: Vec<(i64, usize)> = self
             .items
             .iter()
             .enumerate()
@@ -467,22 +479,47 @@ impl PaletteEngine {
                     )
             })
             .filter_map(|(idx, item)| {
-                let base = if q.is_empty() {
+                let base = if raw_term.is_empty() {
                     category_base_priority(item.category)
                 } else {
-                    fuzzy_score(&q, &item.title, &item.keywords)?
+                    let (tl, kl) = self
+                        .lower_fields
+                        .get(idx)
+                        .map(|(t, k)| (Some(t.as_str()), Some(k.as_str())))
+                        .unwrap_or((None, None));
+                    fuzzy_score_with_lower(
+                        raw_term,
+                        Some(&q_lower),
+                        &item.title,
+                        tl,
+                        &item.keywords,
+                        kl,
+                    )?
                 };
                 let boost = frecency
                     .get(&item.id)
                     .map_or(0_i64, |(count, _)| i64::from((*count).min(50)) * 8);
-                Some((base + boost, idx, item))
+                Some((base + boost, idx))
             })
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        scored
+        scored.into_iter().take(limit).map(|(_, idx)| idx).collect()
+    }
+
+    /// Searches and ranks items by fuzzy score + frecency boost.
+    ///
+    /// A leading `>` filters exclusively to executable commands, wizards, and utilities
+    /// (`⇧⌘P` / `Ctrl+Shift+P` command-palette mode).
+    #[must_use]
+    pub fn search<'a>(
+        &'a self,
+        query: &str,
+        frecency: &BTreeMap<String, (u32, i64)>,
+        limit: usize,
+    ) -> Vec<&'a PaletteItem> {
+        self.search_indices(query, frecency, limit)
             .into_iter()
-            .take(limit)
-            .map(|(_, _, item)| item)
+            .filter_map(|idx| self.items.get(idx))
             .collect()
     }
 }
@@ -500,11 +537,66 @@ fn category_base_priority(cat: PaletteCategory) -> i64 {
     }
 }
 
+/// Zero-allocation ASCII case-insensitive substring check (`needle` may be any case).
+#[inline]
+#[must_use]
+pub fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    let Some((&last, prefix)) = n.split_last() else {
+        return true;
+    };
+    if h.len() < n.len() {
+        return false;
+    }
+    memchr::memchr2_iter(
+        last.to_ascii_lowercase(),
+        last.to_ascii_uppercase(),
+        &h[prefix.len()..],
+    )
+    .any(|index| h[index..index + prefix.len()].eq_ignore_ascii_case(prefix))
+}
+
+/// Case-insensitive substring search without allocations for ASCII, with Unicode lowercase fallback.
+#[inline]
+#[must_use]
+pub fn contains_case_insensitive(haystack: &str, needle: &str) -> bool {
+    if contains_ascii_case_insensitive(haystack, needle) {
+        return true;
+    }
+    if needle.is_ascii() && haystack.is_ascii() {
+        return false;
+    }
+    let folded = if needle
+        .chars()
+        .all(|ch| ch.to_lowercase().eq(std::iter::once(ch)))
+    {
+        std::borrow::Cow::Borrowed(needle)
+    } else {
+        std::borrow::Cow::Owned(needle.to_lowercase())
+    };
+    if haystack.is_ascii() {
+        return contains_ascii_case_insensitive(haystack, &folded);
+    }
+    haystack.to_lowercase().contains(folded.as_ref())
+}
+
+#[cfg(test)]
 pub(crate) fn fuzzy_score(query: &str, title: &str, keywords: &str) -> Option<i64> {
-    let title_l = title.to_lowercase();
-    let kw_l = keywords.to_lowercase();
-    let title_score = score_single_field(query, &title_l, true);
-    let kw_score = score_single_field(query, &kw_l, false);
+    let q_lower = query.to_lowercase();
+    fuzzy_score_with_lower(query, Some(&q_lower), title, None, keywords, None)
+}
+
+fn fuzzy_score_with_lower(
+    query: &str,
+    query_lower: Option<&str>,
+    title: &str,
+    title_lower: Option<&str>,
+    keywords: &str,
+    keywords_lower: Option<&str>,
+) -> Option<i64> {
+    let title_score = score_single_field(query, query_lower, title, title_lower, true);
+    let kw_score = score_single_field(query, query_lower, keywords, keywords_lower, false);
     match (title_score, kw_score) {
         (Some(t), Some(k)) => Some(t.max(k)),
         (Some(t), None) => Some(t),
@@ -513,21 +605,66 @@ pub(crate) fn fuzzy_score(query: &str, title: &str, keywords: &str) -> Option<i6
     }
 }
 
-fn score_single_field(query: &str, field_lower: &str, is_title: bool) -> Option<i64> {
-    if field_lower.is_empty() {
+fn score_single_field(
+    query: &str,
+    query_lower: Option<&str>,
+    field: &str,
+    precomputed_lower: Option<&str>,
+    is_title: bool,
+) -> Option<i64> {
+    if field.is_empty() {
         return None;
     }
-    if field_lower == query {
+    if query.is_ascii() && field.is_ascii() {
+        let q_bytes = query.as_bytes();
+        let f_bytes = field.as_bytes();
+        if f_bytes.eq_ignore_ascii_case(q_bytes) {
+            return Some(if is_title { 1_000 } else { 700 });
+        }
+        if f_bytes.len() >= q_bytes.len() && f_bytes[..q_bytes.len()].eq_ignore_ascii_case(q_bytes)
+        {
+            return Some(if is_title { 800 } else { 550 });
+        }
+        if contains_ascii_case_insensitive(field, query) {
+            return Some(if is_title { 600 } else { 400 });
+        }
+        let mut q_idx = 0usize;
+        let mut consecutive = 0_i64;
+        let mut score = if is_title { 120_i64 } else { 80_i64 };
+        for &b in f_bytes {
+            if b.eq_ignore_ascii_case(&q_bytes[q_idx]) {
+                q_idx += 1;
+                consecutive += 1;
+                score += 10 + consecutive * 4;
+                if q_idx == q_bytes.len() {
+                    return Some(score);
+                }
+            } else {
+                consecutive = 0;
+            }
+        }
+        return None;
+    }
+    let q = query_lower.unwrap_or(query);
+    let owned_lower;
+    let field_lower = match precomputed_lower {
+        Some(s) => s,
+        None => {
+            owned_lower = field.to_lowercase();
+            owned_lower.as_str()
+        }
+    };
+    if field_lower == q {
         return Some(if is_title { 1_000 } else { 700 });
     }
-    if field_lower.starts_with(query) {
+    if field_lower.starts_with(q) {
         return Some(if is_title { 800 } else { 550 });
     }
-    if field_lower.contains(query) {
+    if field_lower.contains(q) {
         return Some(if is_title { 600 } else { 400 });
     }
     // Ordered subsequence strictly within this single field (never across title + keywords).
-    let mut chars = query.chars().peekable();
+    let mut chars = q.chars().peekable();
     let mut consecutive = 0_i64;
     let mut score = if is_title { 120_i64 } else { 80_i64 };
     for ch in field_lower.chars() {
@@ -639,5 +776,70 @@ mod tests {
             .find(|i| i.action == PaletteAction::Navigate(NavModule::Requests))
             .expect("requests nav item");
         assert_eq!(req_nav.shortcut.as_deref(), Some("Ctrl+Shift+1"));
+    }
+
+    #[test]
+    fn zero_alloc_case_insensitive_helpers_match_ascii_and_unicode() {
+        assert!(contains_ascii_case_insensitive(
+            "Payment API /v1/orders",
+            "API"
+        ));
+        assert!(contains_ascii_case_insensitive("Payment API", "payment"));
+        assert!(!contains_ascii_case_insensitive("Payment", "payment-api"));
+        assert!(contains_case_insensitive("智能体网关 MCP Server", "mcp"));
+        assert!(contains_case_insensitive("智能体网关 MCP Server", "网关"));
+        assert!(!contains_case_insensitive("Payment API", "网关"));
+        assert!(contains_case_insensitive("Kelvin", "K"));
+        assert!(contains_case_insensitive("KELVIN", "K"));
+        assert!(fuzzy_score("kel", "Kelvin", "").is_some());
+        assert_eq!(
+            fuzzy_score("payapi", "Payment API", ""),
+            fuzzy_score("PAYAPI", "Payment API", "")
+        );
+    }
+
+    #[test]
+    fn precomputed_search_preserves_unicode_targets_and_frecency_order() {
+        let dynamic = PaletteDynamicItems {
+            requests: vec![
+                ("order-a".into(), "GET".into(), "Order Alpha".into()),
+                ("order-b".into(), "GET".into(), "Order Beta".into()),
+                ("unicode".into(), "GET".into(), "Éléphant".into()),
+            ],
+            ..PaletteDynamicItems::default()
+        };
+        let engine = PaletteEngine::build_full(Language::En, &[], &[], &dynamic);
+        let empty = BTreeMap::new();
+        let unicode = engine.search_indices("ÉLÉPHANT", &empty, 24);
+        assert!(
+            unicode.iter().any(|&idx| engine.items()[idx].action
+                == PaletteAction::OpenRequestById("unicode".into()))
+        );
+        let order = engine.search_indices("Order", &empty, 24);
+        let request_items: Vec<_> = order
+            .iter()
+            .filter_map(|&idx| match &engine.items()[idx].action {
+                PaletteAction::OpenRequestById(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(request_items, ["order-a", "order-b"]);
+        let boosted = engine
+            .items()
+            .iter()
+            .find(|item| item.action == PaletteAction::OpenRequestById("order-b".into()))
+            .expect("order-b");
+        let frecency = BTreeMap::from([(boosted.id.clone(), (10, 100))]);
+        let order = engine.search_indices("Order", &frecency, 24);
+        assert_eq!(
+            engine.items()[order[0]].action,
+            PaletteAction::OpenRequestById("order-b".into())
+        );
+        assert!(
+            !engine
+                .search("> Order", &empty, 24)
+                .iter()
+                .any(|item| matches!(item.action, PaletteAction::OpenRequestById(_)))
+        );
     }
 }

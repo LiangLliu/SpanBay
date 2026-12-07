@@ -8,10 +8,10 @@ use spanbay_desktop::core::app::factory_service::mock_crud_endpoints;
 use spanbay_desktop::core::model::items::{MockResponseMode, MockRouteType};
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_primary, btn_secondary,
-    card, checkbox, data_row, empty_inline, empty_state, h_row, icon_xs, list_row, meta_pill,
-    method_badge, palette, search_input, section_header, select_dropdown, table_header, text_input,
-    to_hsla, v_col,
+    ScrollableElement as _, Scrollbar, UiIcon, btn_ghost, btn_primary, btn_secondary, card,
+    data_row, empty_inline, empty_state, h_row, icon_xs, meta_pill, method_badge, palette,
+    search_input, section_header, select_dropdown, table_header, text_input, to_hsla, uniform_list,
+    v_col,
 };
 
 use super::state::MockView;
@@ -37,26 +37,25 @@ pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElem
     };
 
     // Left route list column
-    let route_q = view
-        .route_search_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
+    let raw_q = view.route_search_input.read(cx).value();
+    let trimmed_q = raw_q.trim();
+    let q_lower = (!trimmed_q.is_ascii()).then(|| trimmed_q.to_lowercase());
+    let route_q = q_lower.as_deref().unwrap_or(trimmed_q);
     let enabled_cnt = srv.routes.iter().filter(|r| r.enabled).count();
-    let filtered_routes: Vec<_> = srv
+    let filtered_routes: Vec<usize> = srv
         .routes
         .iter()
-        .filter(|r| {
+        .enumerate()
+        .filter(|(_, route)| {
             route_q.is_empty()
-                || r.path.to_lowercase().contains(&route_q)
-                || r.method.to_lowercase().contains(&route_q)
-                || r.description.to_lowercase().contains(&route_q)
+                || crate::ui::contains_case_insensitive(&route.path, route_q)
+                || crate::ui::contains_ascii_case_insensitive(&route.method, route_q)
+                || crate::ui::contains_case_insensitive(&route.description, route_q)
         })
+        .map(|(index, _)| index)
         .collect();
-    let mut route_list = v_col().w_full().p(px(8.0)).gap(px(4.0));
-    if filtered_routes.is_empty() {
-        route_list = route_list.child(empty_inline(
+    let route_list = if filtered_routes.is_empty() {
+        v_col().w_full().p(px(8.0)).child(empty_inline(
             if srv.routes.is_empty() {
                 crate::ui::Tr(view.lang).mock().tab_routes_no_routes_yet()
             } else {
@@ -71,116 +70,35 @@ pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElem
             )),
             None,
             cx,
-        ));
+        ))
     } else {
-        for route in filtered_routes {
-            let rid = route.id.clone();
-            let rid_toggle = route.id.clone();
-            let rid_dup = route.id.clone();
-            let rid_del = route.id.clone();
-            let rid_test = route.id.clone();
-            let active = view.selected_route_id.as_deref() == Some(route.id.as_str());
-            let is_crud = route.route_type == MockRouteType::Crud;
-
-            route_list = route_list.child(
-                list_row(
-                    SharedString::from(format!("mock-route-{}", route.id)),
-                    active,
-                    cx,
-                    cx.listener(move |this, _, _, cx| {
-                        this.snapshot_inputs(cx);
-                        this.selected_route_id = Some(rid.clone());
-                        this.selected_response_id = None;
-                        this.pending_sync = true;
-                        cx.notify();
-                    }),
-                )
-                .py(px(6.0))
-                .child(
-                    checkbox(
-                        SharedString::from(format!("mock-rt-en-{}", route.id)),
-                        route.enabled,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(srv) = this.draft.as_mut()
-                            && let Some(r) = srv.routes.iter_mut().find(|x| x.id == rid_toggle)
-                        {
-                            r.enabled = !r.enabled;
-                            this.dirty = true;
-                            cx.notify();
-                        }
-                    })),
-                )
-                .child(if is_crud {
-                    badge("CRUD", Tone::Accent, cx)
-                } else {
-                    method_badge(&route.method, cx)
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(if route.enabled {
-                            to_hsla(p.ink)
-                        } else {
-                            to_hsla(p.muted)
-                        })
-                        .truncate()
-                        .child(route.path.clone()),
-                )
-                .child(
-                    h_row()
-                        .gap(px(2.0))
-                        .flex_shrink_0()
-                        .child(
-                            btn_icon(
-                                SharedString::from(format!("mock-rt-test-{}", route.id)),
-                                UiIcon::Send,
-                            )
-                            .tooltip(
-                                crate::ui::Tr(view.lang)
-                                    .mock()
-                                    .tab_routes_test_in_requests(),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.test_route_in_requests(&rid_test, cx);
-                                },
-                            )),
+        let scroll = view.route_scroll.clone();
+        let rows = uniform_list(
+            "mock-route-rows",
+            filtered_routes.len(),
+            cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|index| {
+                        let route = view.draft.as_ref()?.routes.get(filtered_routes[index])?;
+                        Some(
+                            div()
+                                .pb(px(4.0))
+                                .child(super::route_list::render_route_row(view, route, cx)),
                         )
-                        .child(
-                            btn_icon(
-                                SharedString::from(format!("mock-rt-dup-{}", route.id)),
-                                UiIcon::Copy,
-                            )
-                            .tooltip(crate::ui::Tr(view.lang).mock().tab_routes_duplicate_route())
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.duplicate_route(rid_dup.clone(), cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            btn_icon(
-                                SharedString::from(format!("mock-rt-del-{}", route.id)),
-                                UiIcon::Trash,
-                            )
-                            .tooltip(crate::ui::Tr(view.lang).mock().route_delete())
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.delete_route(rid_del.clone(), cx);
-                                },
-                            )),
-                        ),
-                ),
-            );
-        }
-    }
+                    })
+                    .collect()
+            }),
+        )
+        .size_full()
+        .p(px(8.0))
+        .track_scroll(&scroll);
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(rows)
+            .child(Scrollbar::vertical(&scroll))
+    };
 
     let left_col = v_col()
         .w(px(280.0))
@@ -232,7 +150,7 @@ pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElem
                 .id("mock-routes-list-scroll")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scrollbar()
+                .overflow_hidden()
                 .child(route_list),
         )
         .child(
@@ -515,26 +433,24 @@ fn render_route_editor(
                     cx,
                 ));
             for ep in endpoints {
+                let path_el = div()
+                    .w(px(180.0))
+                    .text_xs()
+                    .text_color(to_hsla(p.ink))
+                    .truncate()
+                    .child(ep.path);
+                let desc_el = div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(to_hsla(p.muted))
+                    .truncate()
+                    .child(ep.description);
                 ep_card = ep_card.child(
                     data_row(cx)
                         .child(div().w(px(64.0)).child(method_badge(&ep.method, cx)))
-                        .child(
-                            div()
-                                .w(px(180.0))
-                                .text_xs()
-                                .text_color(to_hsla(p.ink))
-                                .truncate()
-                                .child(ep.path),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(to_hsla(p.muted))
-                                .truncate()
-                                .child(ep.description),
-                        ),
+                        .child(path_el)
+                        .child(desc_el),
                 );
             }
             content = content.child(ep_card);

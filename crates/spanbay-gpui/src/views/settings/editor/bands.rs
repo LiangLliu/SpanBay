@@ -11,12 +11,12 @@ use gpui_kit::{
 };
 use serde_json::json;
 use spanbay_desktop::core::model::settings::{IndentStyle, SettingsSection as CoreSection};
-use spanbay_desktop::theme::{SyntaxThemeId, resolve_syntax_palette};
+use spanbay_desktop::theme::SyntaxThemeId;
 
 use crate::ui::{
-    Tone, UiIcon, available_mono_fonts, h_row, icon_xs, inline_tag_mono, meta_pill, palette,
-    segmented_toggle, select_dropdown, setting_row, settings_section, settings_section_padded,
-    slider, system_mono_font, to_hsla, toggle_switch, v_col,
+    Tone, UiIcon, available_mono_fonts, cached_syntax_preview, h_row, icon_xs, inline_tag_mono,
+    meta_pill, palette, segmented_toggle, select_dropdown_lazy, setting_row, settings_section,
+    settings_section_padded, slider, system_mono_font, to_hsla, toggle_switch, v_col,
 };
 
 use super::super::SettingsView;
@@ -44,7 +44,7 @@ fn render_syntax_theme_band(view: &SettingsView, cx: &mut Context<SettingsView>)
     for chunk in SyntaxThemeId::ALL.chunks(3) {
         let mut row = h_row().w_full().gap(px(8.0));
         for &st in chunk {
-            let syn = resolve_syntax_palette(st, &p);
+            let syn = cached_syntax_preview(st, cx);
             let selected = active_st == st;
             let border = if selected {
                 to_hsla(p.accent)
@@ -193,21 +193,28 @@ fn render_typography_band(view: &SettingsView, cx: &mut Context<SettingsView>) -
         SharedString::from(cur_font.clone())
     };
 
-    let mut font_opts = vec![(SharedString::from(sys_label), String::new())];
-    for name in available_mono_fonts(cx) {
-        font_opts.push((SharedString::from(name.clone()), name.clone()));
-    }
-    if !cur_font.is_empty() && !font_opts.iter().any(|(_, v)| v == &cur_font) {
-        font_opts.push((SharedString::from(cur_font.clone()), cur_font.clone()));
-    }
-
+    let cur_font_for_loader = cur_font.clone();
     let ent_font = cx.entity().clone();
-    let font_picker = select_dropdown(
+    let font_picker = select_dropdown_lazy(
         "ed-font-family",
         cur_label,
         !cur_font.is_empty(),
         220.0,
-        font_opts,
+        move |app| {
+            let mut font_opts = vec![(SharedString::from(sys_label.clone()), String::new())];
+            for name in available_mono_fonts(app) {
+                font_opts.push((SharedString::from(name.clone()), name.clone()));
+            }
+            if !cur_font_for_loader.is_empty()
+                && !font_opts.iter().any(|(_, v)| v == &cur_font_for_loader)
+            {
+                font_opts.push((
+                    SharedString::from(cur_font_for_loader.clone()),
+                    cur_font_for_loader.clone(),
+                ));
+            }
+            font_opts
+        },
         cur_font,
         move |next, _, cx| {
             ent_font.update(cx, |this, cx| {

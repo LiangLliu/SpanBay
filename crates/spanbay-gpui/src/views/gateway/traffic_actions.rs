@@ -2,16 +2,20 @@
 //! Drawer launch for `GatewayView`.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, ParentElement as _, Styled as _, Window, px};
-use spanbay_desktop::core::app::{llm_log_get_impl, llm_log_page_impl, llm_log_search_bodies_impl};
+use gpui_kit::{AppContext as _, Context, ParentElement as _, Styled as _, WeakEntity, Window, px};
+use spanbay_desktop::core::app::{
+    LogDetailDto, llm_log_get_impl, llm_log_page_impl, llm_log_search_bodies_impl,
+};
 use spanbay_desktop::core::llm::store::{LogFilter, StatusClass};
 use spanbay_desktop::core::llm::usage::UsageSource;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{Tone, WindowExt as _};
 use crate::views::usage::call_drawer::{CallDetailHost, CallDetailSheet};
 
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 use super::GatewayView;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -98,10 +102,11 @@ impl GatewayView {
         self.traffic_loading = true;
         cx.notify();
 
-        let task = spawn_blocking_into(
+        self.tasks.traffic_page_task = Some(spawn_blocking_into(
             cx,
             move |state| llm_log_page_impl(state, Some(filter), offset, Some(page_size as u32)),
             move |this, res, cx| {
+                this.tasks.traffic_page_task = None;
                 this.traffic_loading = false;
                 match res {
                     Ok(page) => {
@@ -120,8 +125,7 @@ impl GatewayView {
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn set_traffic_page(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -148,35 +152,73 @@ impl GatewayView {
         self.reload_traffic_page(true, cx);
     }
 
-    pub fn handle_traffic_search_changed(&mut self, cx: &mut Context<Self>) {
+    pub fn handle_traffic_search_changed(&mut self, immediate: bool, cx: &mut Context<Self>) {
         let raw = self.traffic_search_input.read(cx).value().to_string();
         let body_term = raw
             .split_whitespace()
             .find_map(|tok| tok.strip_prefix("body:"))
             .map(str::to_owned);
+        self.tasks.traffic_search_epoch = self.tasks.traffic_search_epoch.wrapping_add(1);
+        let epoch = self.tasks.traffic_search_epoch;
         match body_term {
             Some(term) if !term.is_empty() => {
                 self.traffic_body_searching = true;
                 self.traffic_page = 0;
                 cx.notify();
-                let task = spawn_async_into(
-                    cx,
-                    move |state| async move { llm_log_search_bodies_impl(&state, &term).await },
-                    |this, res, cx| {
-                        this.traffic_body_searching = false;
-                        if let Ok(ids) = res {
-                            this.traffic_body_match_ids =
-                                Some(ids.into_iter().collect::<HashSet<_>>());
+                self.tasks.traffic_search_task =
+                    Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+                        if !immediate {
+                            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
                         }
-                        this.reload_traffic_page(true, cx);
-                    },
-                );
-                self._tasks.push(task);
+                        let rt = this
+                            .update(cx, |this, cx| {
+                                (this.tasks.traffic_search_epoch == epoch).then(|| runtime(cx))
+                            })
+                            .ok()
+                            .flatten();
+                        let Some(rt) = rt else {
+                            return;
+                        };
+                        let state = rt.state_cloned();
+                        let res = rt
+                            .spawn_async(
+                                async move { llm_log_search_bodies_impl(&state, &term).await },
+                            )
+                            .await
+                            .ok();
+                        let _ = this.update(cx, |this, cx| {
+                            if this.tasks.traffic_search_epoch != epoch {
+                                return;
+                            }
+                            this.tasks.traffic_search_task = None;
+                            this.traffic_body_searching = false;
+                            if let Some(Ok(ids)) = res {
+                                this.traffic_body_match_ids =
+                                    Some(ids.into_iter().collect::<HashSet<_>>());
+                            }
+                            this.reload_traffic_page(true, cx);
+                        });
+                    }));
             }
             _ => {
                 self.traffic_body_match_ids = None;
                 self.traffic_body_searching = false;
-                self.reload_traffic_page(true, cx);
+                if immediate {
+                    self.tasks.traffic_search_task = None;
+                    self.reload_traffic_page(true, cx);
+                } else {
+                    self.tasks.traffic_search_task =
+                        Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+                            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+                            let _ = this.update(cx, |this, cx| {
+                                if this.tasks.traffic_search_epoch != epoch {
+                                    return;
+                                }
+                                this.tasks.traffic_search_task = None;
+                                this.reload_traffic_page(true, cx);
+                            });
+                        }));
+                }
             }
         }
     }
@@ -184,25 +226,35 @@ impl GatewayView {
     pub fn open_traffic_call_drawer(
         &mut self,
         row_id: i64,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tasks.drawer_load_task = Some(spawn_blocking_into(
+            cx,
+            move |state| llm_log_get_impl(state, row_id),
+            |this, res, cx| {
+                this.tasks.drawer_load_task = None;
+                match res {
+                    Ok(detail) => this.tasks.pending_open_detail = Some(detail),
+                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                }
+                cx.notify();
+            },
+        ));
+    }
+
+    pub(super) fn present_traffic_call_drawer(
+        &mut self,
+        detail: LogDetailDto,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match llm_log_get_impl(runtime(cx).state(), row_id) {
-            Ok(detail) => {
-                let host = CallDetailHost::Gateway(cx.entity().clone());
-                let sheet_entity = cx.new(|cx| CallDetailSheet::new(host, detail, window, cx));
-                window.open_sheet(cx, move |sheet, w, _cx| {
-                    let sheet_w = crate::ui::responsive_sheet_width(
-                        640.0,
-                        f32::from(w.viewport_size().width),
-                    );
-                    sheet.size(px(sheet_w)).p_0().child(sheet_entity.clone())
-                });
-            }
-            Err(e) => {
-                self.status_msg = Some((Tone::Danger, e.message().to_owned()));
-                cx.notify();
-            }
-        }
+        let host = CallDetailHost::Gateway(cx.entity().clone());
+        let sheet_entity = cx.new(|cx| CallDetailSheet::new(host, detail, window, cx));
+        window.open_sheet(cx, move |sheet, w, _cx| {
+            let sheet_w =
+                crate::ui::responsive_sheet_width(640.0, f32::from(w.viewport_size().width));
+            sheet.size(px(sheet_w)).p_0().child(sheet_entity.clone())
+        });
     }
 }

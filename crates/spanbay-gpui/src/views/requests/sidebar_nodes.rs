@@ -1,142 +1,184 @@
-//! Recursive folder/request tree rows and per-node context menus for the Requests sidebar.
+//! Collection, folder, and request rows and per-node context menus for the Requests sidebar.
 
-use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
-use spanbay_desktop::core::model::ai_request::RequestMode;
-use spanbay_desktop::core::model::{Folder, Request};
+use std::collections::HashSet;
 
 use crate::ui::{
     Anchor, Popover, Tone, UiIcon, badge, btn_icon, h_row, icon_xs, list_row, menu_divider,
     menu_item, method_badge, palette, popover, to_hsla, v_col,
 };
+use gpui_kit::{
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+use spanbay_desktop::core::app::CollectionDto;
+use spanbay_desktop::core::model::ai_request::RequestMode;
+use spanbay_desktop::core::model::{Folder, SidebarRequest};
 
 use super::RequestsView;
-use super::model::{
-    ActiveModal, NewRequestKind, OpenTab, RequestsHandoff, TreeItemKind, method_str,
-};
+use super::model::{ActiveModal, NewRequestKind, RequestsHandoff, TreeItemKind, method_str};
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_folder_branch(
-    list: &mut gpui_kit::Div,
+pub(super) fn render_collection_row(
+    view: &RequestsView,
+    col: &CollectionDto,
+    query_empty: bool,
+    cx: &mut Context<RequestsView>,
+) -> gpui_kit::Div {
+    let p = palette(cx);
+    let col_key = format!("col:{}", col.id);
+    let collapsed = view.collapsed_nodes.contains(&col_key) && query_empty;
+    let col_id_run = col.id.clone();
+    let col_id_settings = col.id.clone();
+    let col_id_menu = col.id.clone();
+    let col_name_menu = col.name.clone();
+
+    h_row()
+        .w_full()
+        .justify_between()
+        .gap(px(4.0))
+        .px(px(6.0))
+        .py(px(5.0))
+        .rounded(px(6.0))
+        .hover(|s| s.bg(to_hsla(p.hover.composite_over(p.pane))))
+        .child(
+            div()
+                .id(SharedString::from(format!("col-tog-{}", col.id)))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .flex_1()
+                .min_w_0()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.collapsed_nodes.remove(&col_key) {
+                        this.collapsed_nodes.insert(col_key.clone());
+                    }
+                    this.sidebar_cache.borrow_mut().invalidate();
+                    cx.notify();
+                }))
+                .child(icon_xs(if collapsed {
+                    UiIcon::ChevronRight
+                } else {
+                    UiIcon::ChevronDown
+                }))
+                .child(icon_xs(if collapsed {
+                    UiIcon::Folder
+                } else {
+                    UiIcon::FolderOpen
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(to_hsla(p.ink))
+                        .truncate()
+                        .child(SharedString::from(col.name.clone())),
+                ),
+        )
+        .child(
+            h_row()
+                .gap(px(2.0))
+                .child(
+                    btn_icon(
+                        SharedString::from(format!("col-run-{}", col.id)),
+                        UiIcon::Play,
+                    )
+                    .tooltip(crate::ui::tr(cx).requests().sidebar_run_collection())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_collection_runner_tab(col_id_run.clone(), None, window, cx);
+                    })),
+                )
+                .child(
+                    btn_icon(
+                        SharedString::from(format!("col-cfg-{}", col.id)),
+                        UiIcon::Settings,
+                    )
+                    .tooltip(crate::ui::tr(cx).requests().coll_title_collection())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_collection_settings_tab(col_id_settings.clone(), window, cx);
+                    })),
+                )
+                .child(render_collection_menu(col_id_menu, col_name_menu, cx)),
+        )
+}
+
+pub(super) fn render_folder_row(
     view: &RequestsView,
     folder: &Folder,
     depth: usize,
-    query: &str,
-    active_req_id: Option<&str>,
-    matches_req: &dyn Fn(&Request) -> bool,
+    query_empty: bool,
     cx: &mut Context<RequestsView>,
-) {
+) -> gpui_kit::Div {
     let p = palette(cx);
     let fid = folder.id.as_str().to_owned();
     let fkey = format!("fld:{fid}");
-    let collapsed = view.collapsed_nodes.contains(&fkey) && query.is_empty();
+    let collapsed = view.collapsed_nodes.contains(&fkey) && query_empty;
     let indent = px((depth as f32) * 14.0 + 6.0);
-
-    let child_folders: Vec<&Folder> = view
-        .folders
-        .iter()
-        .filter(|f| f.parent_folder_id.as_ref().map(|p| p.as_str()) == Some(fid.as_str()))
-        .collect();
-    let direct_reqs: Vec<&Request> = view
-        .requests
-        .iter()
-        .filter(|r| {
-            r.folder_id.as_ref().map(|f| f.as_str()) == Some(fid.as_str()) && matches_req(r)
-        })
-        .collect();
-
-    let fkey_tog = fkey.clone();
     let fid_menu = fid.clone();
     let col_id_menu = folder.collection_id.as_str().to_owned();
     let fname_menu = folder.name.clone();
 
-    *list = std::mem::replace(list, v_col()).child(
-        h_row()
-            .w_full()
-            .justify_between()
-            .pl(indent)
-            .pr(px(4.0))
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .hover(|s| s.bg(to_hsla(p.hover.composite_over(p.pane))))
-            .child(
-                div()
-                    .id(SharedString::from(format!("fld-tog-{fid}")))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(5.0))
-                    .flex_1()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.collapsed_nodes.remove(&fkey_tog) {
-                            this.collapsed_nodes.insert(fkey_tog.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(icon_xs(if collapsed {
-                        UiIcon::ChevronRight
-                    } else {
-                        UiIcon::ChevronDown
-                    }))
-                    .child(icon_xs(UiIcon::Folder))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(to_hsla(p.ink_2))
-                            .truncate()
-                            .child(SharedString::from(folder.name.clone())),
-                    ),
-            )
-            .child(render_folder_menu(fid_menu, col_id_menu, fname_menu, cx)),
-    );
-
-    if !collapsed && depth < 6 {
-        for sub in child_folders {
-            render_folder_branch(
-                list,
-                view,
-                sub,
-                depth + 1,
-                query,
-                active_req_id,
-                matches_req,
-                cx,
-            );
-        }
-        for req in direct_reqs {
-            *list = std::mem::replace(list, v_col()).child(render_request_row(
-                view,
-                req,
-                depth + 1,
-                active_req_id,
-                cx,
-            ));
-        }
-    }
+    h_row()
+        .w_full()
+        .justify_between()
+        .pl(indent)
+        .pr(px(4.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .hover(|s| s.bg(to_hsla(p.hover.composite_over(p.pane))))
+        .child(
+            div()
+                .id(SharedString::from(format!("fld-tog-{fid}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .flex_1()
+                .min_w_0()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.collapsed_nodes.remove(&fkey) {
+                        this.collapsed_nodes.insert(fkey.clone());
+                    }
+                    this.sidebar_cache.borrow_mut().invalidate();
+                    cx.notify();
+                }))
+                .child(icon_xs(if collapsed {
+                    UiIcon::ChevronRight
+                } else {
+                    UiIcon::ChevronDown
+                }))
+                .child(icon_xs(UiIcon::Folder))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(to_hsla(p.ink_2))
+                        .truncate()
+                        .child(SharedString::from(folder.name.clone())),
+                ),
+        )
+        .child(render_folder_menu(fid_menu, col_id_menu, fname_menu, cx))
 }
 
 pub(super) fn render_request_row(
-    view: &RequestsView,
-    req: &Request,
+    req: &SidebarRequest,
     depth: usize,
     active_req_id: Option<&str>,
+    dirty_req_ids: &HashSet<String>,
     cx: &mut Context<RequestsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
     let rid = req.id.as_str().to_owned();
     let sel = active_req_id == Some(rid.as_str());
-    let is_dirty = view.tabs.iter().any(|t| match t {
-        OpenTab::Request(r) => r.saved_request_id.as_deref() == Some(rid.as_str()) && r.dirty,
-        _ => false,
-    });
-    let req_open = req.clone();
-    let req_menu = req.clone();
+    let is_dirty = dirty_req_ids.contains(rid.as_str());
+    let rid_open = rid.clone();
+    let rname = req.name.clone();
+    let col_id = req.collection_id.clone();
+    let folder_id = req.folder_id.clone();
     let indent = px((depth as f32) * 14.0 + 10.0);
 
     let method_el: gpui_kit::AnyElement = if req.mode == RequestMode::AiApi {
@@ -164,7 +206,7 @@ pub(super) fn render_request_row(
                 sel,
                 cx,
                 cx.listener(move |this, _, window, cx| {
-                    this.open_request_tab(&req_open, window, cx);
+                    this.open_saved_request_by_id(rid_open.clone(), window, cx);
                 }),
             )
             .flex_1()
@@ -194,7 +236,7 @@ pub(super) fn render_request_row(
                     .flex_shrink_0()
             })),
         )
-        .child(render_request_menu(req_menu, cx))
+        .child(render_request_menu(rid, rname, col_id, folder_id, cx))
 }
 
 pub(super) fn render_collection_menu(
@@ -369,8 +411,13 @@ fn render_folder_menu(
         })
 }
 
-fn render_request_menu(req: Request, cx: &mut Context<RequestsView>) -> Popover {
-    let rid = req.id.as_str().to_owned();
+fn render_request_menu(
+    rid: String,
+    req_name: String,
+    col_id: Option<String>,
+    folder_id: Option<String>,
+    cx: &mut Context<RequestsView>,
+) -> Popover {
     let ent = cx.entity().clone();
     popover(SharedString::from(format!("req-menu-pop-{rid}")))
         .anchor(Anchor::TopRight)
@@ -394,48 +441,42 @@ fn render_request_menu(req: Request, cx: &mut Context<RequestsView>) -> Popover 
                     m = m.child(menu_divider(pop_cx));
                 }
                 let ent_c = ent.clone();
-                let req_c = req.clone();
+                let id_c = rid.clone();
+                let name_c = req_name.clone();
+                let cid_c = col_id.clone();
+                let fid_c = folder_id.clone();
                 let ph = pop_h.clone();
                 m = m.child(menu_item(
-                    SharedString::from(format!("req-act-{}-{act}", req_c.id.as_str())),
+                    SharedString::from(format!("req-act-{id_c}-{act}")),
                     ic,
                     lbl,
                     danger,
                     pop_cx,
                     move |_, window, cx| {
                         ph.update(cx, |s, cx| s.dismiss(window, cx));
-                        let id = req_c.id.as_str().to_owned();
+                        let id = id_c.clone();
                         ent_c.update(cx, |this, cx| match act {
-                            0 => this.copy_request_as_curl(&req_c, cx),
+                            0 => this.copy_saved_request_as_curl(id, cx),
                             1 => this.duplicate_tree_item(TreeItemKind::Request, id, cx),
                             2 => {
                                 this.active_modal = Some(ActiveModal::MoveRequest {
                                     request_id: id,
-                                    target_collection_id: req_c
-                                        .collection_id
-                                        .as_ref()
-                                        .map(|c| c.as_str().to_owned()),
-                                    target_folder_id: req_c
-                                        .folder_id
-                                        .as_ref()
-                                        .map(|f| f.as_str().to_owned()),
+                                    target_collection_id: cid_c.clone(),
+                                    target_folder_id: fid_c.clone(),
                                 });
                                 cx.notify();
                             }
                             3 => {
-                                this.focus_modal_name_input(req_c.name.clone(), window, cx);
+                                this.focus_modal_name_input(name_c.clone(), window, cx);
                                 this.active_modal = Some(ActiveModal::Rename {
                                     kind: TreeItemKind::Request,
                                     id,
                                 });
                                 cx.notify();
                             }
-                            _ => this.delete_tree_item(
-                                TreeItemKind::Request,
-                                id,
-                                req_c.name.clone(),
-                                cx,
-                            ),
+                            _ => {
+                                this.delete_tree_item(TreeItemKind::Request, id, name_c.clone(), cx)
+                            }
                         });
                     },
                 ));

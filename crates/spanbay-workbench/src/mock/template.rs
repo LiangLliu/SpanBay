@@ -12,6 +12,7 @@
 //! as written and the plain expressions still render.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -87,7 +88,7 @@ pub(super) struct TemplateContext<'a> {
     pub(super) peer_ip: &'a str,
     pub(super) base_url: &'a str,
     /// Live data buckets by id; empty unless a template references `{{data ...}}`.
-    pub(super) buckets: &'a HashMap<String, Value>,
+    pub(super) buckets: &'a HashMap<String, Arc<Value>>,
     /// Configured buckets, used to resolve `{{data 'name'}}` to a bucket id.
     pub(super) bucket_defs: &'a [MockDataBucket],
 }
@@ -902,6 +903,7 @@ fn data_bucket<'c>(context: &TemplateContext<'c>, name: &str) -> Option<&'c Valu
         .find(|bucket| bucket.name == name)
         .and_then(|bucket| context.buckets.get(&bucket.id))
         .or_else(|| context.buckets.get(name))
+        .map(Arc::as_ref)
 }
 
 /// SpanBay's dotted tokens (`params.id`, `query.page`, `headers.x`, `cookies.x`, `body.a.b`,

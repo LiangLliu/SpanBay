@@ -14,7 +14,6 @@ use spanbay_desktop::theme::ThemePreferences;
 
 use super::AppShell;
 use super::module_host::ModuleHost;
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{
     InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette,
     resolve_language, tr,
@@ -69,6 +68,24 @@ impl ModuleHost {
 }
 
 impl AppShell {
+    pub(crate) fn run_blocking<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        self.pending_tasks.spawn_blocking(cx, work, done);
+    }
+
+    pub(crate) fn run_async<T: Send + 'static, Fut: Future<Output = T> + Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(spanbay_desktop::core::app::AppState) -> Fut + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        self.pending_tasks.spawn_async(cx, work, done);
+    }
+
     pub fn open_gateway_tab(
         &mut self,
         tab: GatewayTab,
@@ -113,12 +130,11 @@ impl AppShell {
         self.new_workspace_sub = None;
         self.refresh_running_work(cx);
         self.persist_local(cx);
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| workspace_touch_impl(state, id),
             |_, _, _| {},
         );
-        self._tasks.push(task);
         cx.notify();
     }
     pub fn toggle_theme_mode(&mut self, cx: &mut Context<Self>) {
@@ -138,7 +154,7 @@ impl AppShell {
                 SettingsTheme::System => "system",
             }
         });
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSettingsSection::Appearance, &patch),
             |this, res, cx| match res {
@@ -153,7 +169,6 @@ impl AppShell {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_language(&mut self, cx: &mut Context<Self>) {
@@ -162,7 +177,7 @@ impl AppShell {
             Language::En => "zh-CN",
         };
         let patch = serde_json::json!({ "language": next });
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSettingsSection::General, &patch),
             |this, res, cx| match res {
@@ -177,7 +192,6 @@ impl AppShell {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     /// Opens the full-window New Workspace modal dialog and focuses its name field.
@@ -221,7 +235,7 @@ impl AppShell {
         self.new_workspace_input = None;
         self.new_workspace_sub = None;
         let id = format!("ws-{}", spanbay_desktop::core::app::current_time_ms());
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| workspace_create_impl(state, id, name),
             |this, res, cx| match res {
@@ -230,6 +244,7 @@ impl AppShell {
                     this.state.workspaces.insert(0, ws);
                     this.state.active_workspace_id = Some(ws_id.clone());
                     this.state.active_environment_id = None;
+                    this.workspace_counts.insert(ws_id.clone(), (0, 0));
                     this.modules.set_workspace(Some(ws_id), cx);
                     this.modules.set_active_environment(None, cx);
                     this.refresh_running_work(cx);
@@ -246,7 +261,6 @@ impl AppShell {
                 }
             },
         );
-        self._tasks.push(task);
         cx.notify();
         true
     }
@@ -262,7 +276,7 @@ impl AppShell {
             sh.proxy_toast_custom()
         };
         let patch = serde_json::json!({ "proxy_url": url });
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSettingsSection::Network, &patch),
             move |this, res, cx| match res {
@@ -276,7 +290,6 @@ impl AppShell {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn apply_custom_global_proxy(&mut self, cx: &mut Context<Self>) {
@@ -305,7 +318,7 @@ impl AppShell {
         self.proxy_testing = true;
         self.proxy_test_result = None;
         cx.notify();
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move { network_proxy_test_impl(&state, &target_url).await },
             |this, res, cx| {
@@ -319,7 +332,6 @@ impl AppShell {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     /// Opens the shared 90% viewport Workflow Monitor modal on top of the active window.

@@ -14,26 +14,39 @@ impl WorkspaceStore {
     pub fn save_folder(&self, folder: &Folder) -> Result<(), StorageError> {
         self.ensure_collection_unchanged(folder)?;
         self.ensure_parent_chain(folder)?;
+        self.upsert_folder_row(folder)
+    }
 
-        self.connection.execute(
-            "
-            INSERT INTO folders (
-                id, collection_id, parent_folder_id, name, description, auth_json,
-                pre_request_script, test_script, position, updated_at
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(id) DO UPDATE SET
-                collection_id = excluded.collection_id,
-                parent_folder_id = excluded.parent_folder_id,
-                name = excluded.name,
-                description = excluded.description,
-                auth_json = excluded.auth_json,
-                pre_request_script = excluded.pre_request_script,
-                test_script = excluded.test_script,
-                position = excluded.position,
-                updated_at = excluded.updated_at
-            ",
-            params![
+    /// Upserts a folder whose parent chain and collection membership were already verified in
+    /// memory during an atomic collection import.
+    pub(super) fn save_folder_imported(&self, folder: &Folder) -> Result<(), StorageError> {
+        self.upsert_folder_row(folder)
+    }
+
+    fn upsert_folder_row(&self, folder: &Folder) -> Result<(), StorageError> {
+        let changed = self
+            .connection
+            .prepare_cached(
+                "
+                INSERT INTO folders (
+                    id, collection_id, parent_folder_id, name, description, auth_json,
+                    pre_request_script, test_script, position, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                ON CONFLICT(id) DO UPDATE SET
+                    collection_id = excluded.collection_id,
+                    parent_folder_id = excluded.parent_folder_id,
+                    name = excluded.name,
+                    description = excluded.description,
+                    auth_json = excluded.auth_json,
+                    pre_request_script = excluded.pre_request_script,
+                    test_script = excluded.test_script,
+                    position = excluded.position,
+                    updated_at = excluded.updated_at
+                WHERE folders.collection_id = excluded.collection_id
+                ",
+            )?
+            .execute(params![
                 folder.id.as_str(),
                 folder.collection_id.as_str(),
                 folder.parent_folder_id.as_ref().map(FolderId::as_str),
@@ -43,9 +56,10 @@ impl WorkspaceStore {
                 folder.pre_request_script,
                 folder.test_script,
                 folder.position,
-            ],
-        )?;
-
+            ])?;
+        if changed == 0 {
+            self.ensure_collection_unchanged(folder)?;
+        }
         Ok(())
     }
 
@@ -54,11 +68,8 @@ impl WorkspaceStore {
     fn ensure_collection_unchanged(&self, folder: &Folder) -> Result<(), StorageError> {
         let existing_collection: Option<String> = self
             .connection
-            .query_row(
-                "SELECT collection_id FROM folders WHERE id = ?1",
-                params![folder.id.as_str()],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT collection_id FROM folders WHERE id = ?1")?
+            .query_row(params![folder.id.as_str()], |row| row.get(0))
             .optional()?;
         if let Some(existing_collection) = existing_collection
             .as_deref()
@@ -95,11 +106,10 @@ impl WorkspaceStore {
             }
             let parent: Option<(String, Option<String>)> = self
                 .connection
-                .query_row(
+                .prepare_cached(
                     "SELECT collection_id, parent_folder_id FROM folders WHERE id = ?1",
-                    params![id.as_str()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
+                )?
+                .query_row(params![id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
                 .optional()?;
             let Some((collection_id, next_parent)) = parent else {
                 return Err(StorageError::InvalidFolderMove {
@@ -126,7 +136,7 @@ impl WorkspaceStore {
     ) -> Result<Option<Folder>, StorageError> {
         let row = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "
                 SELECT id, collection_id, parent_folder_id, name, description, auth_json,
                        pre_request_script, test_script, position
@@ -134,6 +144,8 @@ impl WorkspaceStore {
                 WHERE id = ?2
                   AND collection_id IN (SELECT id FROM collections WHERE workspace_id = ?1)
                 ",
+            )?
+            .query_row(
                 params![workspace_id.as_str(), id.as_str()],
                 stored_folder_row,
             )
@@ -173,20 +185,47 @@ impl WorkspaceStore {
         Ok(folders)
     }
 
+    /// Lists all folders across every collection of `workspace_id`, ordered by collection position
+    /// and folder position.
+    pub fn list_workspace_folders(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<Folder>, StorageError> {
+        let mut statement = self.connection.prepare_cached(
+            "
+            SELECT f.id, f.collection_id, f.parent_folder_id, f.name, f.description, f.auth_json,
+                   f.pre_request_script, f.test_script, f.position
+            FROM folders f
+            JOIN collections c ON c.id = f.collection_id
+            WHERE c.workspace_id = ?1
+            ORDER BY c.position ASC, c.created_at ASC, c.id ASC,
+                     f.position ASC, f.created_at ASC, f.id ASC
+            ",
+        )?;
+        let rows = statement.query_map(params![workspace_id.as_str()], stored_folder_row)?;
+        let mut folders = Vec::new();
+        for row in rows {
+            folders.push(row?.into_domain()?);
+        }
+        Ok(folders)
+    }
+
     /// Deletes a workspace's folder by id; returns whether a row was removed.
     pub fn delete_folder(
         &self,
         workspace_id: &WorkspaceId,
         id: &FolderId,
     ) -> Result<bool, StorageError> {
-        let affected_rows = self.connection.execute(
-            "
-            DELETE FROM folders
-            WHERE id = ?2
-              AND collection_id IN (SELECT id FROM collections WHERE workspace_id = ?1)
-            ",
-            params![workspace_id.as_str(), id.as_str()],
-        )?;
+        let affected_rows = self
+            .connection
+            .prepare_cached(
+                "
+                DELETE FROM folders
+                WHERE id = ?2
+                  AND collection_id IN (SELECT id FROM collections WHERE workspace_id = ?1)
+                ",
+            )?
+            .execute(params![workspace_id.as_str(), id.as_str()])?;
 
         Ok(affected_rows > 0)
     }
@@ -197,11 +236,8 @@ impl WorkspaceStore {
         collection_id: &str,
     ) -> Result<Option<WorkspaceId>, StorageError> {
         self.connection
-            .query_row(
-                "SELECT workspace_id FROM collections WHERE id = ?1",
-                params![collection_id],
-                |row| row.get::<_, String>(0),
-            )
+            .prepare_cached("SELECT workspace_id FROM collections WHERE id = ?1")?
+            .query_row(params![collection_id], |row| row.get::<_, String>(0))
             .optional()?
             .map(WorkspaceId::new)
             .transpose()
@@ -384,7 +420,7 @@ fn reparent_subtree(
         ],
     )?;
 
-    let mut move_folder = connection.prepare(
+    let mut move_folder = connection.prepare_cached(
         "
                     UPDATE folders
                     SET
@@ -403,7 +439,7 @@ fn reparent_subtree(
         ])?;
     }
 
-    let mut move_requests = connection.prepare(
+    let mut move_requests = connection.prepare_cached(
         "
                     UPDATE requests
                     SET

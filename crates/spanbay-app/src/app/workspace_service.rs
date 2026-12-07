@@ -454,3 +454,15 @@ pub fn request_list_impl(state: &AppState, workspace_id: String) -> Result<Vec<R
         .map(with_request_revision)
         .collect())
 }
+
+/// Returns `(request_count, mock_server_count)` for `workspace_id` via indexed SQL `COUNT(*)`
+/// queries without loading or deserializing request/mock JSON payloads.
+pub fn workspace_item_counts_impl(
+    state: &AppState,
+    workspace_id: &str,
+) -> Result<(usize, usize), AppError> {
+    state
+        .store()
+        .count_workspace_items(workspace_id)
+        .map_err(command_error)
+}

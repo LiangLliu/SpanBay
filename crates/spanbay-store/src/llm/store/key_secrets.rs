@@ -4,10 +4,10 @@
 //! The API key lives under `llm.key.<id>`, the console token under
 //! `llm.key.<id>.management_token`. Neither ever enters a DTO: only masked hints do.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Row};
 
-use super::ProviderKey;
-use super::keys::{get_key, list_keys};
+use super::keys::{KEY_SELECT_COLUMNS, get_key, key_from_row};
+use super::{ProviderKey, db};
 use crate::storage::secrets;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::SecretRef;
@@ -82,10 +82,61 @@ pub(super) fn delete_key_secrets(connection: &Connection, key_id: &str) -> Resul
 /// # Errors
 /// [`AppError::Database`] on SQLite failure.
 pub fn list_resolved_keys(connection: &Connection) -> Result<Vec<ResolvedKey>, AppError> {
-    list_keys(connection, None)?
-        .into_iter()
-        .map(|key| resolve_key(connection, key))
-        .collect()
+    let mut scopes = None;
+    list_resolved_keys_with_scopes(connection, &mut scopes)
+}
+
+/// [`list_resolved_keys`] sharing a caller-owned lazy `VariableScopes` slot and joining the key's
+/// secret and management token in one query (zero per-key `SELECT`s).
+pub fn list_resolved_keys_with_scopes(
+    connection: &Connection,
+    scopes: &mut Option<spanbay_model::variables::VariableScopes>,
+) -> Result<Vec<ResolvedKey>, AppError> {
+    let mut statement = connection
+        .prepare_cached(&format!(
+            "{KEY_SELECT_COLUMNS}, ks.value_text, s.value_text \
+             FROM llm_keys k \
+             LEFT JOIN secrets s ON s.secret_ref = 'llm.key.' || k.id || '.management_token' \
+             LEFT JOIN secrets ks ON ks.secret_ref = 'llm.key.' || k.id \
+             ORDER BY k.provider_id, k.position, k.name, k.id"
+        ))
+        .map_err(db)?;
+    let raw_rows: Vec<(ProviderKey, Option<String>, Option<String>)> = statement
+        .query_map([], |row: &Row<'_>| {
+            Ok((key_from_row(row)?, row.get(22)?, row.get(23)?))
+        })
+        .map_err(db)?
+        .collect::<Result<_, _>>()
+        .map_err(db)?;
+    drop(statement);
+
+    let mut resolved = Vec::with_capacity(raw_rows.len());
+    for (key, private_secret, mgmt_token) in raw_rows {
+        let secret = if let Some(global_key) = key.global_secret_ref.as_deref() {
+            let s = match scopes.as_ref() {
+                Some(s) => s,
+                None => scopes.insert(crate::storage::resolve_global_scopes_on(connection)?),
+            };
+            s.resolve_plain(&format!(
+                "{}{global_key}",
+                spanbay_model::variables::GLOBAL_NAMESPACE_PREFIX
+            ))
+            .unwrap_or_default()
+        } else {
+            private_secret.unwrap_or_default()
+        };
+        let management_token = if key.has_management_token {
+            mgmt_token.filter(|token| !token.is_empty())
+        } else {
+            None
+        };
+        resolved.push(ResolvedKey {
+            key,
+            secret,
+            management_token,
+        });
+    }
+    Ok(resolved)
 }
 
 /// The key with `id`, with its secrets loaded.
@@ -96,19 +147,30 @@ pub fn get_resolved_key(
     connection: &Connection,
     id: &str,
 ) -> Result<Option<ResolvedKey>, AppError> {
-    get_key(connection, id)?
-        .map(|key| resolve_key(connection, key))
-        .transpose()
+    let Some(key) = get_key(connection, id)? else {
+        return Ok(None);
+    };
+    let scopes = key
+        .global_secret_ref
+        .is_some()
+        .then(|| crate::storage::resolve_global_scopes_on(connection))
+        .transpose()?;
+    resolve_key_with_scopes(connection, key, scopes.as_ref()).map(Some)
 }
 
-fn resolve_key(connection: &Connection, key: ProviderKey) -> Result<ResolvedKey, AppError> {
+fn resolve_key_with_scopes(
+    connection: &Connection,
+    key: ProviderKey,
+    scopes: Option<&spanbay_model::variables::VariableScopes>,
+) -> Result<ResolvedKey, AppError> {
     let secret = if let Some(global_key) = key.global_secret_ref.as_deref() {
-        let scopes = crate::storage::resolve_global_scopes_on(connection)?;
         scopes
-            .resolve_plain(&format!(
-                "{}{global_key}",
-                spanbay_model::variables::GLOBAL_NAMESPACE_PREFIX
-            ))
+            .and_then(|s| {
+                s.resolve_plain(&format!(
+                    "{}{global_key}",
+                    spanbay_model::variables::GLOBAL_NAMESPACE_PREFIX
+                ))
+            })
             .unwrap_or_default()
     } else {
         secrets::get(connection, SecretRef::llm_key(&key.id).as_str())?.unwrap_or_default()

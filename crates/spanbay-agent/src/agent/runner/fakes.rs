@@ -183,9 +183,10 @@ impl ChatBackend for FakeBackend {
         &self,
         meta: &CallMeta,
         _target: ChatTarget,
-        mut request: HubRequest,
+        request: Arc<HubRequest>,
         _cancel: Option<CancelToken>,
     ) -> BoxStream<'static, Result<HubEvent, ChatError>> {
+        let mut request = Arc::unwrap_or_clone(request);
         let (fallback, mut steps) = self
             .streams
             .lock()

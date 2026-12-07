@@ -267,8 +267,9 @@ impl TurnMetricsSummary {
 }
 
 /// O(1) version key for [`TurnViewCache`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct TurnViewCacheKey {
+    session_id: String,
     thread_version: u64,
     turn_inputs_version: u64,
     run_active: bool,
@@ -279,20 +280,33 @@ struct TurnViewCacheKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PrefixCacheKey {
     session_id: String,
-    messages_version: u64,
+    prefix_messages_version: u64,
     last_boundary_idx: usize,
     turn_inputs_version: u64,
     density: TranscriptDensity,
 }
+
+/// Key for the cached audit/file-change lookup tables rebuilt only when side tables change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SideIndexCacheKey {
+    session_id: String,
+    turn_inputs_version: u64,
+    audit_len: usize,
+    changes_len: usize,
+}
+
 /// Incremental version-keyed cache over [`build_thread_turn_entries`].
 ///
-/// Caches completed turns before the latest turn boundary (`prefix_entries`) as `Arc` entries so
-/// 30 Hz streaming batches only rebuild the active tail turn in O(1) relative to history length.
+/// Caches completed turns before the latest turn boundary (`prefix_entries`) as `Arc` entries and
+/// caches audit/change lookup tables so 30 Hz streaming ticks and multi-step tool loops rebuild
+/// only the active tail turn in O(tail_size).
 #[derive(Debug, Clone, Default)]
 pub struct TurnViewCache {
     key: Option<TurnViewCacheKey>,
     prefix_key: Option<PrefixCacheKey>,
     prefix_entries: Vec<ThreadTurnEntry>,
+    side_index_key: Option<SideIndexCacheKey>,
+    side_index: grouping::TurnSideIndex,
     entries: Arc<[ThreadTurnEntry]>,
 }
 
@@ -302,6 +316,8 @@ impl TurnViewCache {
         self.key = None;
         self.prefix_key = None;
         self.prefix_entries.clear();
+        self.side_index_key = None;
+        self.side_index = grouping::TurnSideIndex::default();
         self.entries = Arc::from([]);
     }
 
@@ -320,13 +336,25 @@ impl TurnViewCache {
         density: TranscriptDensity,
     ) -> Arc<[ThreadTurnEntry]> {
         let key = TurnViewCacheKey {
+            session_id: thread.session_id.clone(),
             thread_version: thread.version,
             turn_inputs_version,
             run_active,
             density,
         };
-        if self.key == Some(key) {
+        if self.key.as_ref() == Some(&key) {
             return Arc::clone(&self.entries);
+        }
+
+        let side_key = SideIndexCacheKey {
+            session_id: thread.session_id.clone(),
+            turn_inputs_version,
+            audit_len: audit_tool_calls.len(),
+            changes_len: persisted_changes.len(),
+        };
+        if self.side_index_key.as_ref() != Some(&side_key) {
+            self.side_index = grouping::TurnSideIndex::build(audit_tool_calls, persisted_changes);
+            self.side_index_key = Some(side_key);
         }
 
         let last_boundary_idx = thread
@@ -338,18 +366,19 @@ impl TurnViewCache {
         let built = if last_boundary_idx > 0 {
             let pkey = PrefixCacheKey {
                 session_id: thread.session_id.clone(),
-                messages_version: thread.messages_version,
+                prefix_messages_version: thread.prefix_messages_version(),
                 last_boundary_idx,
                 turn_inputs_version,
                 density,
             };
             if self.prefix_key.as_ref() != Some(&pkey) {
-                self.prefix_entries = build_thread_turn_entries_range(
+                self.prefix_entries = grouping::build_thread_turn_entries_range_indexed(
                     thread,
                     0..last_boundary_idx,
                     false,
                     audit_tool_calls,
                     persisted_changes,
+                    &self.side_index,
                     thinking_durations,
                     session_ws_id,
                     run_active,
@@ -357,12 +386,13 @@ impl TurnViewCache {
                 );
                 self.prefix_key = Some(pkey);
             }
-            let mut tail = build_thread_turn_entries_range(
+            let mut tail = grouping::build_thread_turn_entries_range_indexed(
                 thread,
                 last_boundary_idx..thread.messages.len(),
                 true,
                 audit_tool_calls,
                 persisted_changes,
+                &self.side_index,
                 thinking_durations,
                 session_ws_id,
                 run_active,
@@ -376,15 +406,20 @@ impl TurnViewCache {
         } else {
             self.prefix_key = None;
             self.prefix_entries.clear();
-            build_thread_turn_entries(
+            let mut entries = grouping::build_thread_turn_entries_range_indexed(
                 thread,
+                0..thread.messages.len(),
+                true,
                 audit_tool_calls,
                 persisted_changes,
+                &self.side_index,
                 thinking_durations,
                 session_ws_id,
                 run_active,
                 density,
-            )
+            );
+            grouping::finalize_latest_turn_collapse(&mut entries, density);
+            entries
         };
 
         self.entries = Arc::from(built);

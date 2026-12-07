@@ -44,11 +44,14 @@ impl UsageView {
         let settings = settings_get_impl(runtime(cx).state());
         let search_ph = crate::ui::tr(cx).usage().usage_calls_search_placeholder();
         let calls_search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_ph));
-        let search_sub = cx.subscribe(&calls_search_input, |this, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                this.handle_calls_search_changed(cx);
-            }
-        });
+        let search_sub = cx.subscribe(
+            &calls_search_input,
+            |this, _, ev: &InputEvent, cx| match ev {
+                InputEvent::Change => this.handle_calls_search_changed(false, cx),
+                InputEvent::PressEnter { .. } => this.handle_calls_search_changed(true, cx),
+                _ => {}
+            },
+        );
 
         let mut view = Self {
             lang: crate::ui::resolve_language(settings.general.language),
@@ -92,8 +95,8 @@ impl UsageView {
             pending_open_call_id: None,
             pending_handoff: Cell::new(None),
             llm_stream_task: None,
+            tasks: state::UsageTaskState::default(),
             _subscriptions: vec![search_sub],
-            _tasks: Vec::new(),
         };
         view.init_tz_and_subscribe(cx);
         view.reload_all(cx);
@@ -203,6 +206,14 @@ impl UsageView {
 impl Render for UsageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
+        self.tasks.rendered_since_live_refresh = true;
+        if self.tasks.live_dirty_while_hidden {
+            self.tasks.live_dirty_while_hidden = false;
+            self.schedule_live_refresh(false, cx);
+        }
+        if let Some(detail) = self.tasks.pending_open_detail.take() {
+            self.present_call_drawer(detail, window, cx);
+        }
         if let Some(call_id) = self.pending_open_call_id.take() {
             self.open_call_drawer(call_id, window, cx);
         }

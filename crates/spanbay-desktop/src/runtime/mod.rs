@@ -20,7 +20,7 @@ use spanbay_core::{
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::task::JoinHandle;
 
-use crate::persistence::{ChatDraftsStore, UiLocalState};
+use crate::persistence::{ChatDraftsStore, PersistenceWorker, UiLocalState};
 
 /// Title of the native error dialog shown when the database cannot be opened.
 pub const FAILURE_DIALOG_TITLE: &str = "SpanBay could not open its database";
@@ -61,6 +61,7 @@ pub struct DesktopRuntime {
     data_dirs: Option<DataDirs>,
     tokio: Arc<Runtime>,
     set_aside_notice: Option<String>,
+    persistence: PersistenceWorker,
 }
 
 impl DesktopRuntime {
@@ -135,6 +136,7 @@ impl DesktopRuntime {
             data_dirs,
             tokio,
             set_aside_notice,
+            persistence: PersistenceWorker::new(),
         })
     }
 
@@ -184,20 +186,14 @@ impl DesktopRuntime {
     #[must_use]
     pub fn load_ui_state(&self) -> UiLocalState {
         self.ui_state_path()
-            .map(|p| UiLocalState::load_or_default(&p))
+            .map(|p| self.persistence.load_ui_state(&p))
             .unwrap_or_default()
     }
 
     /// Saves local UI state atomically with `0600` permissions on Unix.
     pub fn save_ui_state(&self, ui: &UiLocalState) {
-        if let Some(path) = self.ui_state_path()
-            && let Err(error) = ui.save(&path)
-        {
-            log_line(
-                LogLevel::Warn,
-                "persistence",
-                &format!("failed to save ui_state.json: {error}"),
-            );
+        if let Some(path) = self.ui_state_path() {
+            self.persistence.save_ui_state(path, ui);
         }
     }
 
@@ -205,21 +201,20 @@ impl DesktopRuntime {
     #[must_use]
     pub fn load_chat_drafts(&self) -> ChatDraftsStore {
         self.chat_drafts_path()
-            .map(|p| ChatDraftsStore::load_or_default(&p))
+            .map(|p| self.persistence.load_chat_drafts(&p))
             .unwrap_or_default()
     }
 
     /// Saves unsent chat drafts atomically with `0600` permissions on Unix.
     pub fn save_chat_drafts(&self, drafts: &ChatDraftsStore) {
-        if let Some(path) = self.chat_drafts_path()
-            && let Err(error) = drafts.save(&path)
-        {
-            log_line(
-                LogLevel::Warn,
-                "persistence",
-                &format!("failed to save chat_drafts.json: {error}"),
-            );
+        if let Some(path) = self.chat_drafts_path() {
+            self.persistence.save_chat_drafts(path, drafts);
         }
+    }
+
+    /// Flushes any queued `ui_state.json` and `chat_drafts.json` writes to disk synchronously.
+    pub fn flush_persistence(&self) {
+        self.persistence.flush();
     }
 
     /// Spawns an async task on the shared core Tokio runtime.
@@ -278,6 +273,7 @@ impl DesktopRuntime {
     /// Runs `AppState::shutdown()` to completion, stopping agent runs, MCP children, mock
     /// servers, the balance scheduler, and the local gateway cleanly.
     pub fn shutdown_blocking(&self) {
+        self.persistence.flush();
         let state = self.state.clone();
         self.tokio.block_on(async move {
             state.shutdown().await;

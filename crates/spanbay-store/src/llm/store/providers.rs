@@ -25,11 +25,11 @@ use spanbay_model::variables::{
     VariableScopes, contains_global_ref, resolve_global_template, resolve_global_template_lenient,
 };
 
-const PROVIDER_COLUMNS: &str = "id, name, preset_id, category, base_url, auth, endpoints_json, \
-     models_endpoint, quirks_json, enabled, position, notes, created_at_ms, updated_at_ms, proxy_url, \
-     gateway_family, quota_per_unit, display_in_currency, sniff_evidence_json, custom_balance_json, \
-     primary_protocol, model_drift_json, needs_resniff, sniff_summary_json, balance_off, \
-     key_strategy, key_cooldown, review_pending_since_ms";
+const PROVIDER_COLUMNS: &str = "p.id, p.name, p.preset_id, p.category, p.base_url, p.auth, p.endpoints_json, \
+     p.models_endpoint, p.quirks_json, p.enabled, p.position, p.notes, p.created_at_ms, p.updated_at_ms, p.proxy_url, \
+     p.gateway_family, p.quota_per_unit, p.display_in_currency, p.sniff_evidence_json, p.custom_balance_json, \
+     p.primary_protocol, p.model_drift_json, p.needs_resniff, p.sniff_summary_json, p.balance_off, \
+     p.key_strategy, p.key_cooldown, p.review_pending_since_ms";
 
 /// A server-owned cache column as `T`; a value that no longer parses counts as absent, so one bad
 /// cache never fails a listing.
@@ -96,16 +96,23 @@ fn provider_from_row(row: &Row<'_>) -> Result<Provider, AppError> {
 pub fn list_providers(connection: &Connection) -> Result<Vec<Provider>, AppError> {
     let mut statement = connection
         .prepare_cached(&format!(
-            "SELECT {PROVIDER_COLUMNS} FROM llm_providers ORDER BY position, name, id"
+            "SELECT {PROVIDER_COLUMNS}, s.value_text FROM llm_providers p \
+             LEFT JOIN secrets s ON s.secret_ref = 'llm.provider.' || p.id || '.proxy_password' \
+             ORDER BY p.position, p.name, p.id"
         ))
         .map_err(db)?;
     let mut rows = statement.query([]).map_err(db)?;
     let mut providers = Vec::new();
     while let Some(row) = rows.next().map_err(db)? {
-        providers.push(provider_from_row(row)?);
-    }
-    for provider in &mut providers {
-        hydrate_proxy(connection, provider)?;
+        let mut provider = provider_from_row(row)?;
+        let password: Option<String> = row.get(28).map_err(db)?;
+        if !provider.proxy_url.is_empty()
+            && !contains_global_ref(&provider.proxy_url)
+            && let Some(password) = password
+        {
+            provider.proxy_url = spanbay_base::proxy_url::restore(&provider.proxy_url, &password);
+        }
+        providers.push(provider);
     }
     Ok(providers)
 }
@@ -119,7 +126,7 @@ pub fn get_provider(connection: &Connection, id: &str) -> Result<Option<Provider
     let mut provider = {
         let mut statement = connection
             .prepare_cached(&format!(
-                "SELECT {PROVIDER_COLUMNS} FROM llm_providers WHERE id = ?1"
+                "SELECT {PROVIDER_COLUMNS} FROM llm_providers p WHERE p.id = ?1"
             ))
             .map_err(db)?;
         let mut rows = statement.query(params![id]).map_err(db)?;

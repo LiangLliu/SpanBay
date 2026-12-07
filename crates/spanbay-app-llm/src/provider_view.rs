@@ -29,9 +29,13 @@ pub struct ProviderView {
 
 /// The [`ProviderView`] of `provider`.
 fn view_of(connection: &Connection, provider: Provider) -> Result<ProviderView, AppError> {
-    let hints = store::provider_header_hints(connection, &provider)?;
+    let extra_header_hints = if provider.quirks.extra_headers.is_empty() {
+        BTreeMap::new()
+    } else {
+        store::provider_header_hints(connection, &provider)?.extra
+    };
     Ok(ProviderView {
-        extra_header_hints: hints.extra,
+        extra_header_hints,
         provider,
     })
 }

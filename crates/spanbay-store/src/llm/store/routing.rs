@@ -105,10 +105,11 @@ pub fn set_model_fallbacks(
     }
     atomic(connection, |connection| {
         connection
-            .execute(
+            .prepare_cached(
                 "DELETE FROM llm_model_fallbacks WHERE provider_id = ?1 AND model_id = ?2",
-                params![primary.provider_id, primary.model],
             )
+            .map_err(db)?
+            .execute(params![primary.provider_id, primary.model])
             .map_err(db)?;
         let mut insert = connection
             .prepare_cached(

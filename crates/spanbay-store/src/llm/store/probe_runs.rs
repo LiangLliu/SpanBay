@@ -342,11 +342,9 @@ pub fn record_probe_request(
     tz_offset_minutes: i16,
 ) -> Result<i64, AppError> {
     let provider_name: Option<String> = connection
-        .query_row(
-            "SELECT name FROM llm_providers WHERE id = ?1",
-            params![record.provider_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT name FROM llm_providers WHERE id = ?1")
+        .map_err(db)?
+        .query_row(params![record.provider_id], |row| row.get(0))
         .optional()
         .map_err(db)?;
     let mut entry = probe_log_entry(run_id, record, provider_name);

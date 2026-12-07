@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use super::{
     Provider, ProviderKey, ProviderModel, db, list_keys, list_models, list_providers, to_u64,
@@ -21,31 +21,13 @@ use crate::llm::wire::AuthStyle;
 use spanbay_base::error::AppError;
 use spanbay_llm_domain::llm::records::{balance_signal, decisive_test};
 
-/// TTFT of the last streamed, successful forwarded requests of a provider in the latency window
-/// (`?1` provider, `?2` earliest start). Forwarded means the sources the health card counts
-/// (gateway, agent and api), so the card and the status word read the same traffic. Served by
-/// `idx_llm_request_log_provider`; `source` is only a filter.
-pub(super) const GATEWAY_TTFT_SQL: &str = "SELECT ttft_ms FROM llm_request_log \
-     WHERE provider_id = ?1 AND ts_ms >= ?2 AND +source IN ('gateway', 'agent', 'api') \
-       AND stream = 1 \
-       AND outcome = 'success' AND ttft_ms IS NOT NULL \
-     ORDER BY ts_ms DESC LIMIT 20";
-
-/// The newest forwarded requests of a provider inside the outage window (`?1` provider, `?2`
-/// earliest start): end time, status, outcome, failure kind. Served by
-/// `idx_llm_request_log_provider`.
-pub(super) const GATEWAY_RECENT_SQL: &str = "SELECT ts_ms + latency_ms, status, outcome, failure_kind \
+/// Forwarded traffic of a provider, newest first (`?1` provider, `?2` earliest start).
+/// The reader stops once the success, outage and TTFT samples are complete.
+pub(super) const GATEWAY_EVIDENCE_SQL: &str = "SELECT ts_ms, ts_ms + latency_ms, status, outcome, \
+     failure_kind, outcome = 'success', stream = 1, ttft_ms, outcome <> 'canceled' \
      FROM llm_request_log \
      WHERE provider_id = ?1 AND ts_ms >= ?2 AND +source IN ('gateway', 'agent', 'api') \
-       AND outcome <> 'canceled' \
-     ORDER BY ts_ms DESC LIMIT 3";
-
-/// When the newest successful forwarded request of a provider ended (`?1` provider, `?2` earliest
-/// start). Served by `idx_llm_request_log_provider`.
-pub(super) const GATEWAY_SUCCESS_SQL: &str = "SELECT ts_ms + latency_ms FROM llm_request_log \
-     WHERE provider_id = ?1 AND ts_ms >= ?2 AND +source IN ('gateway', 'agent', 'api') \
-       AND outcome = 'success' \
-     ORDER BY ts_ms DESC LIMIT 1";
+     ORDER BY ts_ms DESC";
 
 struct ResultFact {
     provider_id: String,
@@ -213,46 +195,55 @@ fn gateway_outcome(status: i64, outcome: &str, failure_kind: Option<&str>) -> Ga
     }
 }
 
-/// The traffic evidence of one provider (forwarded requests of the gateway, the agent and the
-/// API workbench, as the health card counts them): newest success, the newest requests and the
-/// streamed TTFTs, each one indexed read.
+/// Reads the success, outage and streamed TTFT samples in one indexed walk.
 fn gateway_evidence(
     connection: &Connection,
     provider_id: &str,
     now_ms: i64,
     inputs: &mut StatusInputs,
 ) -> Result<(), AppError> {
-    inputs.newest_gateway_success_ms = connection
-        .prepare_cached(GATEWAY_SUCCESS_SQL)
-        .map_err(db)?
-        .query_row(params![provider_id, now_ms - FRESH_MS], |row| {
-            row.get::<_, i64>(0)
-        })
-        .optional()
+    let fresh_since = now_ms - FRESH_MS;
+    let outage_since = now_ms - OUTAGE_WINDOW_MS;
+    let mut statement = connection
+        .prepare_cached(GATEWAY_EVIDENCE_SQL)
         .map_err(db)?;
-    let mut recent = connection.prepare_cached(GATEWAY_RECENT_SQL).map_err(db)?;
-    inputs.recent_gateway = recent
-        .query_map(params![provider_id, now_ms - OUTAGE_WINDOW_MS], |row| {
-            Ok(GatewayAttempt {
-                at_ms: row.get(0)?,
+    let mut rows = statement
+        .query(params![provider_id, fresh_since.min(outage_since)])
+        .map_err(db)?;
+    while let Some(row) = rows.next().map_err(db)? {
+        let started: i64 = row.get(0).map_err(db)?;
+        let success: bool = row.get(5).map_err(db)?;
+        if started >= fresh_since && success {
+            if inputs.newest_gateway_success_ms.is_none() {
+                inputs.newest_gateway_success_ms = Some(row.get(1).map_err(db)?);
+            }
+            if inputs.gateway_ttft_ms.len() < 20
+                && row.get::<_, bool>(6).map_err(db)?
+                && let Some(ttft) = row.get::<_, Option<i64>>(7).map_err(db)?
+            {
+                inputs.gateway_ttft_ms.push(to_u64(ttft));
+            }
+        }
+        if started >= outage_since
+            && inputs.recent_gateway.len() < 3
+            && row.get::<_, bool>(8).map_err(db)?
+        {
+            inputs.recent_gateway.push(GatewayAttempt {
+                at_ms: row.get(1).map_err(db)?,
                 outcome: gateway_outcome(
-                    row.get(1)?,
-                    &row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?.as_deref(),
+                    row.get(2).map_err(db)?,
+                    &row.get::<_, String>(3).map_err(db)?,
+                    row.get::<_, Option<String>>(4).map_err(db)?.as_deref(),
                 ),
-            })
-        })
-        .map_err(db)?
-        .collect::<Result<_, _>>()
-        .map_err(db)?;
-    let mut ttft = connection.prepare_cached(GATEWAY_TTFT_SQL).map_err(db)?;
-    inputs.gateway_ttft_ms = ttft
-        .query_map(params![provider_id, now_ms - FRESH_MS], |row| {
-            row.get::<_, i64>(0).map(to_u64)
-        })
-        .map_err(db)?
-        .collect::<Result<_, _>>()
-        .map_err(db)?;
+            });
+        }
+        let fresh_done = started < fresh_since
+            || (inputs.newest_gateway_success_ms.is_some() && inputs.gateway_ttft_ms.len() == 20);
+        let outage_done = started < outage_since || inputs.recent_gateway.len() == 3;
+        if fresh_done && outage_done {
+            break;
+        }
+    }
     Ok(())
 }
 

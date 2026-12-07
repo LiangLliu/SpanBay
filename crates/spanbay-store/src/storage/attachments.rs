@@ -275,7 +275,8 @@ impl WorkspaceStore {
     /// is refused by the foreign key.
     pub fn delete_attachment_rows(&self, ids: &[String]) -> Result<usize, StorageError> {
         self.atomic(|transaction| {
-            let mut delete = transaction.prepare("DELETE FROM agent_attachments WHERE id = ?1")?;
+            let mut delete =
+                transaction.prepare_cached("DELETE FROM agent_attachments WHERE id = ?1")?;
             let mut deleted = 0;
             for id in ids {
                 deleted += delete.execute([id])?;

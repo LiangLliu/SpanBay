@@ -1,7 +1,7 @@
 //! Widget initialization and input subscriptions for `RequestsView::new`.
 
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::{AppContext as _, Context, Window};
 use spanbay_desktop::core::app::settings_get_impl;
@@ -95,6 +95,7 @@ impl RequestsView {
         let ai_raw_editor = mk_ed(CodeLanguage::Json, "", window, cx);
 
         let response_editor = mk_ed(CodeLanguage::Json, r.ph_resp_init(), window, cx);
+        let response_line_count = crate::ui::editor_line_count(&response_editor, cx);
         let resp_filter_input = mk_in(r.ph_resp_filter(), window, cx);
 
         let runner_iter_input = cx.new(|cx| {
@@ -175,15 +176,21 @@ impl RequestsView {
         }));
         subs.push(
             cx.subscribe(&pre_script_editor, |this, _, ev: &InputEvent, cx| {
-                if !this.hydrating && matches!(ev, InputEvent::Change) {
-                    this.mark_active_dirty(cx);
+                if matches!(ev, InputEvent::Change) {
+                    this.schedule_script_compat(true, cx);
+                    if !this.hydrating {
+                        this.mark_active_dirty(cx);
+                    }
                 }
             }),
         );
         subs.push(
             cx.subscribe(&post_script_editor, |this, _, ev: &InputEvent, cx| {
-                if !this.hydrating && matches!(ev, InputEvent::Change) {
-                    this.mark_active_dirty(cx);
+                if matches!(ev, InputEvent::Change) {
+                    this.schedule_script_compat(false, cx);
+                    if !this.hydrating {
+                        this.mark_active_dirty(cx);
+                    }
                 }
             }),
         );
@@ -306,9 +313,19 @@ impl RequestsView {
             collections: Vec::new(),
             folders: Vec::new(),
             requests: Vec::new(),
+            tree_index: super::model::SidebarTreeIndex::default(),
+            open_request_task: None,
+            open_request_generation: 0,
+            sidebar_list_state: gpui_kit::ListState::new(
+                0,
+                gpui_kit::ListAlignment::Top,
+                gpui_kit::px(200.0),
+            ),
+            sidebar_cache: RefCell::new(super::sidebar_tree::SidebarCache::default()),
             environments: Vec::new(),
             active_env_id: None,
             resolved_vars: Vec::new(),
+            unresolved_cache: RefCell::new(None),
             var_pop_tab: 0,
             var_pop_search,
             var_pop_edit_key: None,
@@ -362,6 +379,7 @@ impl RequestsView {
             ai_tools_editor,
             ai_raw_editor,
             response_editor,
+            response_line_count,
             resp_filter_input,
             runner_iter_input,
             runner_delay_input,
@@ -390,9 +408,27 @@ impl RequestsView {
             pending_hydrate: false,
             pending_net_hydrate: false,
             hydrating: false,
+            script_compat_cache: Default::default(),
+            script_compat_generation: [0; 2],
+            script_compat_timers: Default::default(),
+            script_compat_tasks: Default::default(),
+            pending_restore_tabs: workspace_id.is_some(),
+            reload_task: None,
+            ai_catalog_task: None,
+            resolved_vars_task: None,
+            effective_auth_task: None,
+            tab_session_versions: Default::default(),
+            tab_session_write_lock: Default::default(),
+            response_tasks: BTreeMap::new(),
+            snippet_task: None,
+            compare_est_task: None,
+            compare_stream_task: None,
+            tab_stream_tasks: BTreeMap::new(),
             _subscriptions: subs,
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
+        view.schedule_script_compat(true, cx);
+        view.schedule_script_compat(false, cx);
         if let Some(ws) = workspace_id {
             view.reload_workspace(ws, true, cx);
         }

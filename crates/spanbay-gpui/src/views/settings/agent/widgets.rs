@@ -22,6 +22,7 @@ const MAX_FALLBACKS: usize = 5;
 /// Flattened enabled chat model candidate for model pickers and fallback chains.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelChoice {
+    pub id: String,
     pub provider_id: String,
     pub provider_name: String,
     pub model_id: String,
@@ -34,8 +35,8 @@ pub struct ModelChoice {
 impl ModelChoice {
     /// Canonical id reference (`provider_id/model_id`) stored in `role_models` and `fallbacks`.
     #[must_use]
-    pub fn id_ref(&self) -> String {
-        format!("{}/{}", self.provider_id, self.model_id)
+    pub fn id_ref(&self) -> &str {
+        &self.id
     }
 
     /// Human-readable `provider_name / model_id` display label.
@@ -47,7 +48,7 @@ impl ModelChoice {
     #[must_use]
     pub fn to_picker_item(&self) -> ModelPickerItem {
         ModelPickerItem {
-            id: self.id_ref(),
+            id: self.id.clone(),
             provider_id: self.provider_id.clone(),
             provider_name: self.provider_name.clone(),
             model_id: self.model_id.clone(),
@@ -77,6 +78,7 @@ pub fn collect_model_choices(
         p_models.sort_by(|a, b| a.model_id.cmp(&b.model_id));
         for m in p_models {
             out.push(ModelChoice {
+                id: format!("{}/{}", p.id, m.model_id),
                 provider_id: p.id.clone(),
                 provider_name: p.name.clone(),
                 model_id: m.model_id.clone(),
@@ -227,15 +229,13 @@ pub fn model_picker_popover(
     trigger_label: impl Into<SharedString>,
     active_ref: Option<String>,
     clear_option: Option<SharedString>,
-    choices: Vec<ModelChoice>,
+    choices_loader: impl Fn(&App) -> Vec<ModelPickerItem> + 'static,
     picker_state: &Entity<ModelPickerState>,
     on_pick: impl Fn(Option<ModelChoice>, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Popover {
     let active = active_ref.is_some();
-    let mut cfg = ModelPickerConfig::new_lazy(pop_id, move |_| {
-        choices.iter().map(ModelChoice::to_picker_item).collect()
-    });
+    let mut cfg = ModelPickerConfig::new_lazy(pop_id, choices_loader);
     cfg.anchor = Anchor::TopRight;
     cfg.active_id = active_ref;
     cfg.empty_message = Some(SharedString::from(
@@ -255,6 +255,7 @@ pub fn model_picker_popover(
             ModelPickerChoice::Special(_) => on_pick(None, cx),
             ModelPickerChoice::Model(m) => on_pick(
                 Some(ModelChoice {
+                    id: m.id,
                     provider_id: m.provider_id,
                     provider_name: m.provider_name,
                     model_id: m.model_id,
@@ -313,12 +314,7 @@ pub fn render_fallback_chain(
     }
 
     if chain.len() < MAX_FALLBACKS {
-        let remaining: Vec<_> = view
-            .model_choices
-            .iter()
-            .filter(|c| !chain.contains(&c.id_ref()))
-            .cloned()
-            .collect();
+        let ent_loader = cx.entity().clone();
         let ent = cx.entity().clone();
         row = row.child(model_picker_popover(
             format!("fb-add-pop-{site}"),
@@ -326,11 +322,24 @@ pub fn render_fallback_chain(
             crate::ui::tr(cx).settings().widgets_add_fallback(),
             None,
             None,
-            remaining,
+            move |app| {
+                let v = ent_loader.read(app);
+                let cur_chain = match site {
+                    "fast" => &v.settings.ai.agent.fallbacks.fast,
+                    "deep" => &v.settings.ai.agent.fallbacks.deep,
+                    "vision" => &v.settings.ai.agent.fallbacks.vision,
+                    _ => &v.settings.ai.agent.fallbacks.main,
+                };
+                v.model_choices
+                    .iter()
+                    .filter(|c| !cur_chain.iter().any(|x| x == c.id_ref()))
+                    .map(ModelChoice::to_picker_item)
+                    .collect()
+            },
             &view.model_picker,
             move |picked, cx| {
                 if let Some(c) = picked {
-                    let id_ref = c.id_ref();
+                    let id_ref = c.id;
                     ent.update(cx, |this, cx| this.add_fallback(site, id_ref, cx));
                 }
             },

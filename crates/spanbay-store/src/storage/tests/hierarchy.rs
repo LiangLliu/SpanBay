@@ -742,3 +742,58 @@ fn an_invalid_imported_collection_is_rejected_whole() {
         );
     }
 }
+
+#[test]
+fn sidebar_rows_keep_full_urls_and_follow_saves_and_moves() {
+    let store = WorkspaceStore::open_in_memory().unwrap();
+    let workspace = Workspace::new("sidebar-ws", "Sidebar").unwrap();
+    let other = Workspace::new("sidebar-other", "Other").unwrap();
+    store.save_workspace(&workspace).unwrap();
+    store.save_workspace(&other).unwrap();
+    let collection = Collection::new("sidebar-col", workspace.id.as_str(), "Collection").unwrap();
+    store.save_collection(&collection).unwrap();
+    let folder = Folder::new("sidebar-folder", collection.id.as_str(), "Folder").unwrap();
+    store.save_folder(&folder).unwrap();
+    let url = format!("https://example.test/{}tail", "a".repeat(280));
+    let mut request = Request::new("sidebar-req", workspace.id.as_str(), "Before", &url)
+        .unwrap()
+        .with_collection(collection.id.as_str())
+        .unwrap()
+        .with_folder(folder.id.as_str())
+        .unwrap();
+    request.body = RequestBody::Json {
+        content: format!("{{\"data\":\"{}\"}}", "x".repeat(4096)),
+    };
+    store.save_request(&request).unwrap();
+    assert_eq!(
+        store.request_workspace(&request.id).unwrap(),
+        Some(workspace.id.clone())
+    );
+    assert!(store.get_request(&other.id, &request.id).unwrap().is_none());
+    assert_eq!(
+        store.list_request_sidebar_rows(&workspace.id).unwrap(),
+        vec![spanbay_model::SidebarRequest::from(&request)]
+    );
+    assert_eq!(
+        store.workspace_tree(&workspace.id).unwrap().requests[0]
+            .url
+            .chars()
+            .count(),
+        256
+    );
+
+    request.name = "After".to_owned();
+    store.save_request(&request).unwrap();
+    let moved = store
+        .move_request(&workspace.id, &request.id, None, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store.list_request_sidebar_rows(&workspace.id).unwrap(),
+        vec![spanbay_model::SidebarRequest::from(&moved)]
+    );
+    assert_eq!(
+        store.list_request_sidebar_rows(&workspace.id).unwrap()[0].url,
+        url
+    );
+}

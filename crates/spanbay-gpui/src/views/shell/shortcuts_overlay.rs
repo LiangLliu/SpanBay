@@ -215,7 +215,10 @@ impl Render for ShortcutsOverlayView {
         let sh = tr_lang(lang).shell();
         let set_tr = tr_lang(lang).settings();
         let c = tr_lang(lang).common();
-        let query = self.search_input.read(cx).value().trim().to_lowercase();
+        let raw_q = self.search_input.read(cx).value();
+        let trimmed_q = raw_q.trim();
+        let q_lower = (!trimmed_q.is_ascii()).then(|| trimmed_q.to_lowercase());
+        let query = q_lower.as_deref().unwrap_or(trimmed_q);
         let overlay_key = shortcut_label("app.shortcuts", &self.overrides, self.os);
         let border_col = to_hsla(p.line.composite_over(p.overlay));
 
@@ -239,12 +242,20 @@ impl Render for ShortcutsOverlayView {
                             format_key_display(&active_raw, self.os)
                         };
                         if !query.is_empty()
-                            && !(spec.title(Language::ZhCn).to_lowercase().contains(&query)
-                                || spec.title(Language::En).to_lowercase().contains(&query)
-                                || spec.desc(Language::ZhCn).to_lowercase().contains(&query)
-                                || spec.desc(Language::En).to_lowercase().contains(&query)
-                                || spec.id.to_lowercase().contains(&query)
-                                || disp.to_lowercase().contains(&query))
+                            && !(crate::ui::contains_case_insensitive(
+                                spec.title(Language::ZhCn),
+                                query,
+                            ) || crate::ui::contains_case_insensitive(
+                                spec.title(Language::En),
+                                query,
+                            ) || crate::ui::contains_case_insensitive(
+                                spec.desc(Language::ZhCn),
+                                query,
+                            ) || crate::ui::contains_case_insensitive(
+                                spec.desc(Language::En),
+                                query,
+                            ) || crate::ui::contains_ascii_case_insensitive(spec.id, query)
+                                || crate::ui::contains_case_insensitive(&disp, query))
                         {
                             continue;
                         }
@@ -295,9 +306,9 @@ impl Render for ShortcutsOverlayView {
                         let en = (entry.label_fn)(tr_lang(Language::En).shell());
                         let disp = self.format_structural_keys(entry);
                         if !query.is_empty()
-                            && !(zh.to_lowercase().contains(&query)
-                                || en.to_lowercase().contains(&query)
-                                || disp.to_lowercase().contains(&query))
+                            && !(crate::ui::contains_case_insensitive(zh, query)
+                                || crate::ui::contains_case_insensitive(en, query)
+                                || crate::ui::contains_case_insensitive(&disp, query))
                         {
                             continue;
                         }

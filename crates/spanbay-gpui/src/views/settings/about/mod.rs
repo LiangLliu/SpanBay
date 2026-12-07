@@ -60,7 +60,9 @@ pub struct AboutSettingsView {
     version_copied: bool,
     link_error: Option<String>,
     version_reset_task: Option<Task<()>>,
-    _tasks: Vec<Task<()>>,
+    refresh_task: Option<Task<()>>,
+    copy_task: Option<Task<()>>,
+    link_task: Option<Task<()>>,
 }
 
 impl AboutSettingsView {
@@ -72,7 +74,9 @@ impl AboutSettingsView {
             version_copied: false,
             link_error: None,
             version_reset_task: None,
-            _tasks: Vec::new(),
+            refresh_task: None,
+            copy_task: None,
+            link_task: None,
         };
         view.refresh(cx);
         view
@@ -83,7 +87,7 @@ impl AboutSettingsView {
         self.loading = true;
         cx.notify();
         let shell = current_shell_info();
-        let task = spawn_blocking_into(
+        self.refresh_task = Some(spawn_blocking_into(
             cx,
             move |state| {
                 let info = app_info_impl(state, &shell)?;
@@ -102,6 +106,7 @@ impl AboutSettingsView {
                 })
             },
             |this, res, cx| {
+                this.refresh_task = None;
                 this.loading = false;
                 match res {
                     Ok(snap) => {
@@ -114,8 +119,7 @@ impl AboutSettingsView {
                 }
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     fn copy_version(&mut self, cx: &mut Context<Self>) {
@@ -123,10 +127,11 @@ impl AboutSettingsView {
         if cfg!(debug_assertions) && !GIT_SHA.is_empty() {
             text.push_str(&format!(" [{GIT_SHA}]"));
         }
-        let task = spawn_blocking_into(
+        self.copy_task = Some(spawn_blocking_into(
             cx,
             move |_| clipboard::set_text(&text),
             |this, res, cx| {
+                this.copy_task = None;
                 if res.is_ok() {
                     this.version_copied = true;
                     this.version_reset_task = Some(cx.spawn(async move |weak, cx| {
@@ -141,23 +146,22 @@ impl AboutSettingsView {
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     fn open_external(&mut self, url: String, cx: &mut Context<Self>) {
         self.link_error = None;
-        let task = spawn_blocking_into(
+        self.link_task = Some(spawn_blocking_into(
             cx,
             move |_| system_open_external_impl(&url),
             |this, res, cx| {
+                this.link_task = None;
                 if let Err(err) = res {
                     this.link_error = Some(err.message().to_owned());
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     fn render_identity_card(&self, lang: Language, cx: &mut Context<Self>) -> impl IntoElement {

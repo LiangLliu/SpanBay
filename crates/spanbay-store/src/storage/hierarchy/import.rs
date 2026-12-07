@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use rusqlite::params;
+
 use spanbay_model::models::{Collection, CollectionId, Folder, FolderId, Request, RequestId};
 
 use crate::storage::{PlacementFault, StorageError, WorkspaceStore};
@@ -20,13 +22,27 @@ impl WorkspaceStore {
         if self.row_id_exists("collections", collection_id.as_str())? {
             return Ok(true);
         }
-        for id in folder_ids {
-            if self.row_id_exists("folders", id.as_str())? {
+        if !folder_ids.is_empty() {
+            let ids_json = serde_json::to_string(folder_ids)?;
+            let occupied: bool = self
+                .connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM folders WHERE id IN (SELECT value FROM json_each(?1)))",
+                )?
+                .query_row(params![ids_json], |row| row.get(0))?;
+            if occupied {
                 return Ok(true);
             }
         }
-        for id in request_ids {
-            if self.row_id_exists("requests", id.as_str())? {
+        if !request_ids.is_empty() {
+            let ids_json = serde_json::to_string(request_ids)?;
+            let occupied: bool = self
+                .connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM requests WHERE id IN (SELECT value FROM json_each(?1)))",
+                )?
+                .query_row(params![ids_json], |row| row.get(0))?;
+            if occupied {
                 return Ok(true);
             }
         }
@@ -50,7 +66,7 @@ impl WorkspaceStore {
             let folder_indices = index_import_folders(collection, folders)?;
             let order = folder_save_order(folders, &folder_indices)?;
             for &index in &order {
-                self.save_folder(&folders[index])?;
+                self.save_folder_imported(&folders[index])?;
             }
             if order.len() != folders.len() {
                 return Err(invalid_folder(
@@ -58,10 +74,11 @@ impl WorkspaceStore {
                 ));
             }
 
-            let mut request_ids = HashSet::new();
+            let has_proxy_secrets = self.has_any_request_proxy_secret()?;
+            let mut request_ids = HashSet::with_capacity(requests.len());
             for request in requests {
                 check_import_request(collection, &folder_indices, &mut request_ids, request)?;
-                self.save_request(request)?;
+                self.save_request_imported(request, has_proxy_secrets)?;
             }
 
             Ok(())
@@ -150,6 +167,16 @@ fn check_import_request<'a>(
         return Err(invalid_request(
             "imported request must belong to the imported collection and its folders",
         ));
+    }
+    if request.workspace_id != collection.workspace_id {
+        return Err(StorageError::InvalidRequestPlacement {
+            reason: format!(
+                "collection {} belongs to workspace {}",
+                collection.id.as_str(),
+                collection.workspace_id.as_str()
+            ),
+            fault: PlacementFault::Conflict,
+        });
     }
     if !seen.insert(request.id.as_str()) {
         return Err(invalid_request(

@@ -54,9 +54,6 @@ pub fn render_workspace_popover(
     active_ws_name: String,
     cx: &mut Context<AppShell>,
 ) -> Popover {
-    let workspaces_snapshot = shell.state.workspaces.clone();
-    let active_ws_id = shell.state.active_workspace_id.clone();
-    let ws_counts = shell.workspace_counts.clone();
     let shell_entity = cx.entity().clone();
     let sidebar_w = shell.state.sidebar_width.clamp(196.0, 260.0);
     // Keep expanded popover flush with the sidebar trigger pill (no overhang into adjacent panes).
@@ -118,6 +115,14 @@ pub fn render_workspace_popover(
         .content(move |_pop_state, _window, pop_cx| {
             let pop_p = palette(pop_cx);
             let sh = tr(pop_cx).shell();
+            let (workspaces_snapshot, active_ws_id, ws_counts) = {
+                let s = shell_entity.read(pop_cx);
+                (
+                    s.state.workspaces.clone(),
+                    s.state.active_workspace_id.clone(),
+                    s.workspace_counts.clone(),
+                )
+            };
 
             let mut ws_list = v_col()
                 .w_full()
@@ -253,14 +258,10 @@ pub fn render_running_work_popover(
     cx: &mut Context<AppShell>,
 ) -> Popover {
     let p = palette(cx);
-    let approvals = shell.state.attention.approvals.clone();
-    let mocks = shell.running_mock_summary.clone();
-    let gw_port = shell.state.gateway_port;
-    let work = shell.state.running_work;
     let prov_attn = shell.provider_attention_count;
     let shell_ent = cx.entity().clone();
 
-    let has_attention = !approvals.is_empty() || prov_attn > 0;
+    let has_attention = !shell.state.attention.approvals.is_empty() || prov_attn > 0;
     let trigger_shape = if has_attention {
         StatusShape::Warn
     } else if active_jobs > 0 {
@@ -315,6 +316,16 @@ pub fn render_running_work_popover(
         .content(move |_, _, pop_cx| {
             let pop_p = palette(pop_cx);
             let sh = tr(pop_cx).shell();
+            let (approvals, mocks, gw_port, work, prov_attn) = {
+                let s = shell_ent.read(pop_cx);
+                (
+                    s.state.attention.approvals.clone(),
+                    s.running_mock_summary.clone(),
+                    s.state.gateway_port,
+                    s.state.running_work,
+                    s.provider_attention_count,
+                )
+            };
             let mut body = v_col().w(px(286.0)).gap(px(3.0)).child(
                 div()
                     .px(px(8.0))

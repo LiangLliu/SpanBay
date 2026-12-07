@@ -237,7 +237,7 @@ impl ChatView {
                     Ok(list) => {
                         this.persisted_changes = list;
                         this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                        this.review_diff_cache = None;
+                        this.clear_review_diff_cache();
                         if this.review_open {
                             this.load_review_diff(cx);
                         }
@@ -267,7 +267,7 @@ impl ChatView {
                     Ok(list) => {
                         this.persisted_changes = list;
                         this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                        this.review_diff_cache = None;
+                        this.clear_review_diff_cache();
                         if this.review_open {
                             this.load_review_diff(cx);
                         }

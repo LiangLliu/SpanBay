@@ -271,6 +271,11 @@ pub struct ChatThreadState {
     pub version: u64,
     /// Monotonic counter bumped on every mutation of `messages` (never on pure streaming deltas).
     pub messages_version: u64,
+    /// Monotonic counter bumped alongside `messages_version` only for mutations confined to the
+    /// active tail turn (non-boundary messages at or after the last turn boundary). The difference
+    /// `messages_version.wrapping_sub(tail_messages_version)` changes iff older turns or turn
+    /// boundaries changed (including direct external mutations of `messages` + `messages_version`).
+    pub tail_messages_version: u64,
     /// Last applied sequence per run id.
     last_seq_by_run: BTreeMap<String, u64>,
     /// The current model step showed content already.
@@ -296,6 +301,13 @@ impl ChatThreadState {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    /// Version of messages preceding the active tail turn (see `tail_messages_version`).
+    #[must_use]
+    pub const fn prefix_messages_version(&self) -> u64 {
+        self.messages_version
+            .wrapping_sub(self.tail_messages_version)
     }
 
     /// Replaces persisted message history from a fresh database snapshot.
@@ -368,9 +380,8 @@ impl ChatThreadState {
                     .count()
             }
         };
-        let mut merged: Vec<AgentMessage> = self.messages.iter().take(keep_len).cloned().collect();
-        merged.extend(latest);
-        self.messages = merged;
+        self.messages.truncate(keep_len);
+        self.messages.extend(latest);
         self.version = self.version.wrapping_add(1);
         self.messages_version = self.messages_version.wrapping_add(1);
     }
@@ -934,7 +945,12 @@ impl ChatThreadState {
                 // `AgentRole::Tool` message so completed tool steps display their real status,
                 // metrics, and output immediately during multi-step runs.
                 let is_err = !matches!(status, ToolCallStatus::Ok);
-                'patch_msg: for msg in self.messages.iter_mut().rev() {
+                let last_boundary = self
+                    .messages
+                    .iter()
+                    .rposition(AgentMessage::is_turn_boundary)
+                    .unwrap_or(0);
+                'patch_msg: for (idx, msg) in self.messages.iter_mut().enumerate().rev() {
                     if msg.role != AgentRole::Tool {
                         continue;
                     }
@@ -950,6 +966,10 @@ impl ChatThreadState {
                             *content = parts;
                             *is_error = is_err;
                             self.messages_version = self.messages_version.wrapping_add(1);
+                            if idx >= last_boundary {
+                                self.tail_messages_version =
+                                    self.tail_messages_version.wrapping_add(1);
+                            }
                             break 'patch_msg;
                         }
                     }
@@ -1259,10 +1279,23 @@ impl ChatThreadState {
     }
 
     fn push_or_replace_message(&mut self, msg: AgentMessage) {
+        let last_boundary = self
+            .messages
+            .iter()
+            .rposition(AgentMessage::is_turn_boundary)
+            .unwrap_or(0);
+        let is_boundary = msg.is_turn_boundary();
         self.messages_version = self.messages_version.wrapping_add(1);
-        if let Some(existing) = self.messages.iter_mut().find(|m| m.id == msg.id) {
-            *existing = msg;
+        if let Some(pos) = self.messages.iter().position(|m| m.id == msg.id) {
+            let was_boundary = self.messages[pos].is_turn_boundary();
+            self.messages[pos] = msg;
+            if pos >= last_boundary && !is_boundary && !was_boundary {
+                self.tail_messages_version = self.tail_messages_version.wrapping_add(1);
+            }
         } else {
+            if !is_boundary {
+                self.tail_messages_version = self.tail_messages_version.wrapping_add(1);
+            }
             self.messages.push(msg);
         }
     }

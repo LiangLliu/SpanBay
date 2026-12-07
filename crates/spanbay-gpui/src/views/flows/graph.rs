@@ -7,6 +7,8 @@
 //! - Hybrid manual drag-to-reposition with 8px snapping, alignment guides, and cross-lane drop
 //!   target highlights.
 
+use std::sync::Arc;
+
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, SharedString,
@@ -132,7 +134,7 @@ impl FlowsView {
 
 pub fn render_flow_graph(
     view: &FlowsView,
-    layout: &FlowGraphLayout,
+    layout: &Arc<FlowGraphLayout>,
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
     let p = palette(cx);
@@ -245,7 +247,7 @@ pub fn render_flow_graph(
         })
         .collect();
 
-    let geom_for_drag = layout.geometry.clone();
+    let layout_for_drag = Arc::clone(layout);
     let canvas_w = (layout.geometry.canvas_width * scale).max(560.0);
     let canvas_h = (layout.geometry.canvas_height * scale).max(320.0);
 
@@ -264,7 +266,7 @@ pub fn render_flow_graph(
         )
         .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
             if this.drag_state.is_some() {
-                this.update_step_drag(ev, &geom_for_drag, cx);
+                this.update_step_drag(ev, &layout_for_drag.geometry, cx);
             }
         }))
         .capture_any_mouse_up(cx.listener(|this, ev: &MouseUpEvent, _, cx| {

@@ -6,7 +6,8 @@ use spanbay_desktop::core::app::snippet_service::{
     SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet_impl,
 };
 use spanbay_desktop::core::app::{
-    OAuthTokenInput, oauth_token_clear_impl, oauth_token_fetch_impl, oauth_token_refresh_impl,
+    DefineVariableInput, OAuthTokenInput, VariableScope, environment_variable_define,
+    oauth_token_clear_impl, oauth_token_fetch_impl, oauth_token_refresh_impl,
     oauth_token_status_impl, oauth_token_store_as_impl,
     request_body_validate_file_path_with_context_impl,
 };
@@ -14,7 +15,7 @@ use spanbay_desktop::core::model::models::RequestExample;
 use spanbay_desktop::core::model::{FormPart, KeyValue, Request, RequestBody};
 use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog, clipboard};
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::bridge::spawn_blocking_into;
 use crate::ui::{Tone, tr};
 
 use super::RequestsView;
@@ -56,7 +57,7 @@ impl RequestsView {
             .saved_request_id
             .clone()
             .unwrap_or_else(|| tab.draft.id.as_str().to_owned());
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 request_body_validate_file_path_with_context_impl(
@@ -72,7 +73,6 @@ impl RequestsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn pick_multipart_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -145,7 +145,7 @@ impl RequestsView {
         let Some((tid, input)) = self.build_oauth_input(cx) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| oauth_token_status_impl(state, &input).ok().flatten(),
             move |this, info, cx| {
@@ -155,7 +155,6 @@ impl RequestsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn oauth_fetch_token(&mut self, is_refresh: bool, cx: &mut Context<Self>) {
@@ -167,7 +166,7 @@ impl RequestsView {
             t.oauth_busy = true;
         }
         cx.notify();
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move {
                 if is_refresh {
@@ -195,7 +194,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn oauth_clear_token(&mut self, cx: &mut Context<Self>) {
@@ -203,7 +201,7 @@ impl RequestsView {
         let Some((tid, input)) = self.build_oauth_input(cx) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| oauth_token_clear_impl(state, &input),
             move |this, res, cx| {
@@ -219,7 +217,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn oauth_store_token_as_var(&mut self, cx: &mut Context<Self>) {
@@ -231,7 +228,7 @@ impl RequestsView {
         let Some((_, input)) = self.build_oauth_input(cx) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| oauth_token_store_as_impl(state, &input, &var_name),
             move |this, res, cx| {
@@ -248,7 +245,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     // ── Response Examples & Ask Agent Handoff ────────────────────────────────
@@ -351,13 +347,52 @@ impl RequestsView {
             mode: SnippetMode::Values,
             environment_id: self.active_env_id.clone(),
         };
-        let code =
-            request_code_snippet_impl(runtime(cx).state(), req, SnippetLanguage::Curl, &opts)
-                .unwrap_or_else(|e| format!("# {}", e.message()));
-        let _ = clipboard::set_text(&code);
-        let msg = tr(cx).requests().act_copied_curl().into();
-        self.status_msg = Some((Tone::Success, msg));
-        cx.notify();
+        let req_clone = req.clone();
+        self.run_blocking(
+            cx,
+            move |state| {
+                request_code_snippet_impl(state, &req_clone, SnippetLanguage::Curl, &opts)
+                    .unwrap_or_else(|e| format!("# {}", e.message()))
+            },
+            |this, code, cx| {
+                let _ = clipboard::set_text(&code);
+                let msg = tr(cx).requests().act_copied_curl().into();
+                this.status_msg = Some((Tone::Success, msg));
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn copy_saved_request_as_curl(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(workspace_id) = self.workspace_id.clone() else {
+            return;
+        };
+        let environment_id = self.active_env_id.clone();
+        self.run_blocking(
+            cx,
+            move |state| {
+                let workspace =
+                    spanbay_desktop::core::model::WorkspaceId::new(workspace_id).ok()?;
+                let id = spanbay_desktop::core::model::RequestId::new(id).ok()?;
+                let request = state.store().get_request(&workspace, &id).ok()??;
+                let opts = SnippetOptions {
+                    mode: SnippetMode::Values,
+                    environment_id,
+                };
+                Some(
+                    request_code_snippet_impl(state, &request, SnippetLanguage::Curl, &opts)
+                        .unwrap_or_else(|e| format!("# {}", e.message())),
+                )
+            },
+            |this, code, cx| {
+                if let Some(code) = code {
+                    let _ = clipboard::set_text(&code);
+                    this.status_msg =
+                        Some((Tone::Success, tr(cx).requests().act_copied_curl().into()));
+                    cx.notify();
+                }
+            },
+        );
     }
 
     pub fn open_code_snippets_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -377,6 +412,7 @@ impl RequestsView {
         let Some(tab) = self.active_req() else {
             return;
         };
+        let draft = tab.draft.clone();
         let opts = SnippetOptions {
             mode: if values_mode {
                 SnippetMode::Values
@@ -385,8 +421,6 @@ impl RequestsView {
             },
             environment_id: self.active_env_id.clone(),
         };
-        let code = request_code_snippet_impl(runtime(cx).state(), &tab.draft, lang, &opts)
-            .unwrap_or_else(|e| format!("// {}", e.message()));
         let hl = match lang {
             SnippetLanguage::Curl => "bash",
             SnippetLanguage::Fetch | SnippetLanguage::Axios => "javascript",
@@ -397,10 +431,95 @@ impl RequestsView {
             SnippetLanguage::Ruby => "ruby",
             SnippetLanguage::Php => "php",
         };
-        self.snippet_editor.update(cx, |e, cx| {
-            e.set_highlighter(hl, cx);
-            e.set_value(code, window, cx);
+        let win = window.window_handle();
+        let task = spawn_blocking_into(
+            cx,
+            move |state| {
+                request_code_snippet_impl(state, &draft, lang, &opts)
+                    .unwrap_or_else(|e| format!("// {}", e.message()))
+            },
+            move |this, code, cx| {
+                let _ = win.update(cx, |_, window, cx| {
+                    this.snippet_editor.update(cx, |e, cx| {
+                        e.set_highlighter(hl, cx);
+                        e.set_value(code, window, cx);
+                    });
+                });
+                cx.notify();
+            },
+        );
+        self.snippet_task = Some(task);
+    }
+
+    pub fn open_extract_variable_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_req() else {
+            return;
+        };
+        let val = tab
+            .http_jsonpath_result
+            .as_ref()
+            .filter(|(ok, txt, _)| *ok && !txt.trim().is_empty())
+            .map(|(_, txt, _)| txt.trim().trim_matches('"').to_owned())
+            .or_else(|| {
+                tab.last_http
+                    .as_ref()
+                    .map(|r| r.body_text.chars().take(200).collect())
+            })
+            .unwrap_or_default();
+        self.focus_modal_name_input("extracted_var".into(), window, cx);
+        self.active_modal = Some(ActiveModal::ExtractVariable {
+            value: val,
+            is_secret: false,
+            use_globals: self.active_env_id.is_none(),
         });
         cx.notify();
+    }
+
+    pub fn commit_extract_variable(
+        &mut self,
+        key: String,
+        value: String,
+        is_secret: bool,
+        use_globals: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws_id) = self.workspace_id.clone() else {
+            return;
+        };
+        let (scope, owner_id) = if use_globals {
+            (VariableScope::Global, None)
+        } else {
+            (VariableScope::Environment, self.active_env_id.clone())
+        };
+        let key_label = key.trim().to_owned();
+        let input = DefineVariableInput {
+            workspace_id: ws_id.clone(),
+            scope,
+            owner_id,
+            key: key_label.clone(),
+            value,
+            is_secret,
+        };
+        self.run_blocking(
+            cx,
+            move |state| environment_variable_define(state, input, "response-extract"),
+            move |this, res, cx| {
+                match res {
+                    Ok(done) => {
+                        this.active_modal = None;
+                        this.status_msg = Some((
+                            Tone::Success,
+                            crate::ui::tr(cx).requests().act_extracted_var(
+                                format!("{{{{{key_label}}}}}"),
+                                format!("{:?}", done.scope),
+                            ),
+                        ));
+                        this.reload_workspace_no_window(ws_id, cx);
+                    }
+                    Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
+                }
+                cx.notify();
+            },
+        );
     }
 }

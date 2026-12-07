@@ -3,13 +3,16 @@
 //! - Inline quick-edit & instant save for plain variables (Environment / Workspace Global / App Global)
 //! - Unresolved `{{var}}` scanner for the active request with 1-click `+ Env` and `+ Global` define.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::{DefineVariableInput, VariableScope, environment_variable_define};
-use spanbay_desktop::core::model::VariableResolutionSource;
+use spanbay_desktop::core::app::{
+    DefineVariableInput, ResolvedVariable, VariableScope, environment_variable_define,
+};
+use spanbay_desktop::core::executor::{auth_templates, body_templates, template_tokens};
+use spanbay_desktop::core::model::{RequestBody, VariableResolutionSource};
+use spanbay_desktop::state::palette::contains_case_insensitive;
 
-use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     Anchor, Popover, ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_primary,
     btn_secondary, empty_inline, h_row, menu_divider, mono_font_family, palette, pill_btn, popover,
@@ -17,7 +20,76 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::model::RequestsHandoff;
+use super::model::{RequestTabState, RequestsHandoff};
+
+pub(super) struct UnresolvedCache {
+    draft_version: u64,
+    footer: Vec<String>,
+    popover: Vec<String>,
+}
+
+impl UnresolvedCache {
+    fn new(tab: &RequestTabState, resolved: &[ResolvedVariable]) -> Self {
+        fn common(text: &str, all: &mut Vec<String>, visible: &mut BTreeSet<String>) {
+            for token in template_tokens(text) {
+                visible.insert(token.clone());
+                all.push(token);
+            }
+        }
+
+        let request = &tab.draft;
+        let mut all = Vec::new();
+        let mut visible = BTreeSet::new();
+        common(&request.url, &mut all, &mut visible);
+        for row in request.path_variables.iter().filter(|row| row.enabled) {
+            all.extend(template_tokens(&row.key));
+            all.extend(template_tokens(&row.value));
+        }
+        for row in request
+            .query_params
+            .iter()
+            .chain(&request.headers)
+            .filter(|row| row.enabled)
+        {
+            common(&row.key, &mut all, &mut visible);
+            common(&row.value, &mut all, &mut visible);
+        }
+        match &request.body {
+            RequestBody::RawText { content, .. } | RequestBody::Json { content } => {
+                common(content, &mut all, &mut visible);
+            }
+            body => {
+                for text in body_templates(body) {
+                    all.extend(template_tokens(text));
+                }
+            }
+        }
+        for text in auth_templates(&request.auth) {
+            all.extend(template_tokens(text));
+        }
+        let names: HashSet<&str> = resolved
+            .iter()
+            .filter(|variable| variable.source != VariableResolutionSource::Unresolved)
+            .map(|variable| variable.name.as_str())
+            .collect();
+        let footer = all
+            .into_iter()
+            .filter(|name| !name.starts_with('$') && !names.contains(name.as_str()))
+            .collect();
+        let popover = visible
+            .into_iter()
+            .filter(|name| {
+                let bare = name.strip_prefix("global.").unwrap_or(name.as_str());
+                !name.starts_with('$') && !names.contains(name.as_str()) && !names.contains(bare)
+            })
+            .collect();
+        Self {
+            draft_version: tab.draft_version,
+            footer,
+            popover,
+        }
+    }
+}
 
 impl RequestsView {
     /// Persists a single plain variable edit directly from the Quick Edit popover.
@@ -43,7 +115,7 @@ impl RequestsView {
             value,
             is_secret: false,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| environment_variable_define(state, input, "quick_edit"),
             move |this, res, cx| {
@@ -63,77 +135,46 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
-    /// Scans the active request draft for `{{var}}` references that do not currently resolve.
+    fn with_unresolved<T>(&self, empty: T, read: impl FnOnce(&UnresolvedCache) -> T) -> T {
+        let Some(tab) = self.active_req() else {
+            return empty;
+        };
+        let mut cache = self.unresolved_cache.borrow_mut();
+        if cache
+            .as_ref()
+            .is_none_or(|cached| cached.draft_version != tab.draft_version)
+        {
+            *cache = Some(UnresolvedCache::new(tab, &self.resolved_vars));
+        }
+        cache.as_ref().map_or(empty, read)
+    }
+
+    /// Returns unresolved `{{var}}` names referenced by the active request.
+    #[must_use]
+    pub fn active_unresolved_var_names(&self, _cx: &Context<Self>) -> Vec<String> {
+        self.with_unresolved(Vec::new(), |cached| cached.footer.clone())
+    }
+
+    pub(super) fn unresolved_count(&self) -> usize {
+        self.with_unresolved(0, |cached| cached.footer.len())
+    }
+
+    /// Returns unresolved names shown in the variable popover.
     #[must_use]
     pub fn active_request_unresolved_vars(&self) -> Vec<String> {
-        let Some(tab) = self.active_req() else {
-            return Vec::new();
-        };
-        let mut found = BTreeSet::new();
-        let mut scan = |text: &str| {
-            let mut rest = text;
-            while let Some(start) = rest.find("{{") {
-                let after = &rest[start + 2..];
-                let Some(end) = after.find("}}") else { break };
-                let token = after[..end].trim();
-                if !token.is_empty() && !token.starts_with('$') {
-                    found.insert(token.to_owned());
-                }
-                rest = &after[end + 2..];
-            }
-        };
-        scan(&tab.draft.url);
-        for h in &tab.draft.headers {
-            if h.enabled {
-                scan(&h.key);
-                scan(&h.value);
-            }
-        }
-        for q in &tab.draft.query_params {
-            if q.enabled {
-                scan(&q.key);
-                scan(&q.value);
-            }
-        }
-        if let spanbay_desktop::core::model::RequestBody::RawText { content, .. }
-        | spanbay_desktop::core::model::RequestBody::Json { content } = &tab.draft.body
-        {
-            scan(content);
-        }
+        self.with_unresolved(Vec::new(), |cached| cached.popover.clone())
+    }
 
-        let resolved_names: BTreeSet<&str> = self
-            .resolved_vars
-            .iter()
-            .filter(|v| v.source != VariableResolutionSource::Unresolved)
-            .map(|v| v.name.as_str())
-            .collect();
-
-        found
-            .into_iter()
-            .filter(|name| {
-                let bare = name.strip_prefix("global.").unwrap_or(name.as_str());
-                !resolved_names.contains(name.as_str()) && !resolved_names.contains(bare)
-            })
-            .collect()
+    pub(super) fn has_unresolved_variables(&self) -> bool {
+        self.with_unresolved(false, |cached| !cached.popover.is_empty())
     }
 }
 
 pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsView>) -> Popover {
-    let vars = view.resolved_vars.clone();
-    let unresolved = view.active_request_unresolved_vars();
-    let active_env_id = view.active_env_id.clone();
-    let active_env_name = active_env_id
-        .as_deref()
-        .and_then(|id| view.environments.iter().find(|e| e.id == id))
-        .map(|e| e.name.clone());
-    let has_secrets = vars.iter().any(|v| v.is_secret);
-    let active_tab = view.var_pop_tab;
-    let search_input_ent = view.var_pop_search.clone();
-    let edit_key = view.var_pop_edit_key.clone();
-    let edit_val_ent = view.var_pop_edit_val.clone();
+    let vars_len = view.resolved_vars.len();
+    let has_unresolved = view.has_unresolved_variables();
     let ent = cx.entity().clone();
 
     popover("req-vars-pop")
@@ -142,13 +183,45 @@ pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsVi
         .anchor(Anchor::TopRight)
         .trigger(pill_btn(
             "req-vars-btn",
-            crate::ui::tr(cx).requests().toolbar_url_vars_2(vars.len()),
+            crate::ui::tr(cx).requests().toolbar_url_vars_2(vars_len),
             Some(UiIcon::Eye),
-            !unresolved.is_empty(),
+            has_unresolved,
         ))
         .content(move |_, _, pop_cx| {
             let pop_p = palette(pop_cx);
             let r = crate::ui::tr(pop_cx).requests();
+            let (
+                vars,
+                unresolved,
+                active_env_id,
+                active_env_name,
+                has_secrets,
+                active_tab,
+                search_input_ent,
+                edit_key,
+                edit_val_ent,
+            ) = {
+                let v = ent.read(pop_cx);
+                let vars = v.resolved_vars.clone();
+                let unresolved = v.active_request_unresolved_vars();
+                let active_env_id = v.active_env_id.clone();
+                let active_env_name = active_env_id
+                    .as_deref()
+                    .and_then(|id| v.environments.iter().find(|e| e.id == id))
+                    .map(|e| e.name.clone());
+                let has_secrets = vars.iter().any(|rv| rv.is_secret);
+                (
+                    vars,
+                    unresolved,
+                    active_env_id,
+                    active_env_name,
+                    has_secrets,
+                    v.var_pop_tab,
+                    v.var_pop_search.clone(),
+                    v.var_pop_edit_key.clone(),
+                    v.var_pop_edit_val.clone(),
+                )
+            };
             let q = search_input_ent.read(pop_cx).value().trim().to_lowercase();
 
             let mut col = v_col().w(px(380.0)).max_h(px(420.0)).gap(px(6.0));
@@ -292,10 +365,10 @@ pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsVi
                 })
                 .filter(|v| {
                     q.is_empty()
-                        || v.name.to_lowercase().contains(&q)
+                        || contains_case_insensitive(&v.name, &q)
                         || v.value
                             .as_deref()
-                            .is_some_and(|val| val.to_lowercase().contains(&q))
+                            .is_some_and(|val| contains_case_insensitive(val, &q))
                 })
                 .collect();
 
@@ -475,4 +548,60 @@ pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsVi
                 )
             }))
         })
+}
+
+#[cfg(test)]
+mod unresolved_tests {
+    use super::*;
+    use spanbay_desktop::core::app::unresolved_scan::request_tokens;
+    use spanbay_desktop::core::model::{AuthConfig, KeyValue, Request};
+
+    #[test]
+    fn shared_scan_preserves_footer_and_popover_resolution_rules() {
+        let mut request = Request::new(
+            "r",
+            "ws",
+            "Request",
+            "https://{{HOST}}/{{global.REGION}}/{{MISSING}}",
+        )
+        .unwrap();
+        request.path_variables.push(KeyValue {
+            key: "id".into(),
+            value: "{{PATH_ONLY}}".into(),
+            enabled: true,
+            description: None,
+        });
+        request.body = RequestBody::Json {
+            content: "{{MISSING}} {{BODY_ONLY}} {{$timestamp}}".into(),
+        };
+        request.auth = AuthConfig::Bearer {
+            token_ref: "{{AUTH_ONLY}}".into(),
+        };
+        let resolved = vec![
+            ResolvedVariable {
+                name: "HOST".into(),
+                source: VariableResolutionSource::Global,
+                value: None,
+                is_secret: false,
+                layers: Vec::new(),
+            },
+            ResolvedVariable {
+                name: "REGION".into(),
+                source: VariableResolutionSource::Global,
+                value: None,
+                is_secret: false,
+                layers: Vec::new(),
+            },
+        ];
+        let expected: Vec<_> = request_tokens(&request)
+            .into_iter()
+            .filter(|name| {
+                !name.starts_with('$') && !resolved.iter().any(|item| item.name == *name)
+            })
+            .collect();
+        let tab = RequestTabState::from_request("tab".into(), request, false);
+        let cache = UnresolvedCache::new(&tab, &resolved);
+        assert_eq!(cache.footer, expected);
+        assert_eq!(cache.popover, vec!["BODY_ONLY", "MISSING"]);
+    }
 }

@@ -23,21 +23,20 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
     let running = view.is_running(&srv.id);
     let recording = view.status_of(&srv.id).is_some_and(|s| s.recording);
     let rec_count = view.status_of(&srv.id).map_or(0, |s| s.recorded_count);
-    let q = view
-        .traffic_search_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
+    let raw_q = view.traffic_search_input.read(cx).value();
+    let trimmed_q = raw_q.trim();
+    let q_lower = (!trimmed_q.is_ascii()).then(|| trimmed_q.to_lowercase());
+    let q = q_lower.as_deref().unwrap_or(trimmed_q);
 
     let filtered: Vec<&MockTransactionLog> = view
         .logs
         .iter()
         .filter(|row| {
             let match_q = q.is_empty()
-                || row.path.to_lowercase().contains(&q)
-                || row.method.to_lowercase().contains(&q)
-                || row.status_code.to_string().contains(&q);
+                || crate::ui::contains_case_insensitive(&row.path, q)
+                || crate::ui::contains_ascii_case_insensitive(&row.method, q)
+                || (q.bytes().all(|b| b.is_ascii_digit())
+                    && row.status_code.to_string().contains(q));
             let match_f = match view.traffic_filter {
                 TrafficFilter::All => true,
                 TrafficFilter::Route => row.outcome == Some(MockLogOutcome::Route),

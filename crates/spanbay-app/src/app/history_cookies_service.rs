@@ -4,9 +4,12 @@
 //! and manage the workspace cookie jar (list, export, import, edit, expire).
 
 use std::{
-    path::PathBuf,
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use sha2::{Digest, Sha256};
 
 use crate::platform::{normalize_display_path, write_private_file};
 use crate::workspace::models::format_cookie_date;
@@ -587,42 +590,11 @@ pub fn history_export_har_impl(
     scope: HistoryExportScope,
 ) -> Result<(String, usize), AppError> {
     let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let rows = {
-        let store = state.store();
-        let ids: Vec<HistoryEntryId> = match scope {
-            HistoryExportScope::Ids(ids) => ids
-                .iter()
-                .map(|id| HistoryEntryId::new(id).map_err(command_error))
-                .collect::<Result<_, _>>()?,
-            HistoryExportScope::Filter(filter) => {
-                let mut ids = Vec::new();
-                let mut cursor = None;
-                loop {
-                    let page = store
-                        .query_execution_history(workspace.as_str(), &filter, 200, cursor.as_ref())
-                        .map_err(command_error)?;
-                    ids.extend(page.entries.into_iter().map(|entry| entry.id));
-                    match page.next_cursor {
-                        Some(next) => cursor = Some(next),
-                        None => break,
-                    }
-                }
-                ids
-            }
-        };
-        let mut rows = Vec::with_capacity(ids.len());
-        for id in &ids {
-            // Ids of another workspace or already deleted are skipped, never loaded.
-            if let Some(entry) = store
-                .get_execution_history(workspace.as_str(), id)
-                .map_err(command_error)?
-            {
-                rows.push(entry);
-            }
-        }
-        rows
-    };
-    let entries: Vec<serde_json::Value> = rows.iter().map(har_entry).collect();
+    let mut entries = Vec::new();
+    for_each_export_entry(state, &workspace, scope, |row| {
+        entries.push(har_entry(row));
+        Ok(())
+    })?;
     let digest =
         spanbay_base::crypto::sha256_hex(&serde_json::to_vec(&entries).map_err(command_error)?);
     let count = entries.len();
@@ -653,14 +625,150 @@ pub fn history_export_save_to_path_impl(
             entries: 0,
         });
     };
-    let (json, count) = history_export_har_impl(state, workspace_id, scope)?;
-    write_private_file(&path, json).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let count = save_har_stream(state, &workspace, scope, &path)?;
     state.note_user_file(&path);
     Ok(HistoryExportResult {
         saved: true,
         path: Some(normalize_display_path(&path)),
         entries: u32::try_from(count).unwrap_or(u32::MAX),
     })
+}
+
+fn for_each_export_entry(
+    state: &AppState,
+    workspace: &WorkspaceId,
+    scope: HistoryExportScope,
+    mut visit: impl FnMut(&ExecutionHistoryEntry) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    match scope {
+        HistoryExportScope::Ids(ids) => {
+            let ids = ids
+                .iter()
+                .map(|id| HistoryEntryId::new(id).map_err(command_error))
+                .collect::<Result<Vec<_>, _>>()?;
+            for chunk in ids.chunks(200) {
+                let page = state
+                    .store()
+                    .get_execution_history_for_export_by_ids(workspace.as_str(), chunk)
+                    .map_err(command_error)?;
+                for row in &page {
+                    visit(row)?;
+                }
+            }
+        }
+        HistoryExportScope::Filter(filter) => {
+            let mut cursor = None;
+            loop {
+                let (page, next) = state
+                    .store()
+                    .query_execution_history_for_export(
+                        workspace.as_str(),
+                        &filter,
+                        200,
+                        cursor.as_ref(),
+                    )
+                    .map_err(command_error)?;
+                for row in &page {
+                    visit(row)?;
+                }
+                match next {
+                    Some(next) => cursor = Some(next),
+                    None => break,
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct DigestWriter<'a>(&'a mut Sha256);
+
+impl Write for DigestWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn write_har_stream(
+    state: &AppState,
+    workspace: &WorkspaceId,
+    scope: HistoryExportScope,
+    writer: &mut impl Write,
+) -> Result<usize, AppError> {
+    writer.write_all(b"{\n  \"log\": {\n    \"version\": \"1.2\",\n    \"creator\": {\"name\": \"SpanBay\", \"version\": ").map_err(command_error)?;
+    serde_json::to_writer(&mut *writer, env!("CARGO_PKG_VERSION")).map_err(command_error)?;
+    writer
+        .write_all(b"},\n    \"entries\": [\n")
+        .map_err(command_error)?;
+    let mut digest = Sha256::new();
+    digest.update(b"[");
+    let mut count = 0usize;
+    for_each_export_entry(state, workspace, scope, |row| {
+        if count != 0 {
+            digest.update(b",");
+            writer.write_all(b",\n").map_err(command_error)?;
+        }
+        let entry = har_entry(row);
+        serde_json::to_writer(DigestWriter(&mut digest), &entry).map_err(command_error)?;
+        let pretty = serde_json::to_string_pretty(&entry).map_err(command_error)?;
+        for (i, line) in pretty.lines().enumerate() {
+            if i != 0 {
+                writer.write_all(b"\n").map_err(command_error)?;
+            }
+            writer.write_all(b"      ").map_err(command_error)?;
+            writer.write_all(line.as_bytes()).map_err(command_error)?;
+        }
+        count += 1;
+        Ok(())
+    })?;
+    digest.update(b"]");
+    let hash = spanbay_base::crypto::hex_lower(&digest.finalize());
+    write!(writer, "\n    ],\n    \"_spanbay\": {{\"manifest\": {{\"entries\": {count}, \"sha256\": \"{hash}\"}}}}\n  }}\n}}\n")
+        .map_err(command_error)?;
+    Ok(count)
+}
+
+fn save_har_stream(
+    state: &AppState,
+    workspace: &WorkspaceId,
+    scope: HistoryExportScope,
+    path: &Path,
+) -> Result<usize, AppError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stage = parent.join(format!(
+        ".spanbay-har-{}.tmp",
+        spanbay_base::crypto::random_hex::<8>()?
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&stage).map_err(command_error)?;
+    let result = (|| {
+        let mut writer = BufWriter::new(file);
+        let count = write_har_stream(state, workspace, scope, &mut writer)?;
+        writer.flush().map_err(command_error)?;
+        writer.get_ref().sync_all().map_err(command_error)?;
+        drop(writer);
+        std::fs::rename(&stage, path).map_err(command_error)?;
+        Ok(count)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&stage);
+    }
+    result
 }
 
 fn har_text(text: &str) -> String {

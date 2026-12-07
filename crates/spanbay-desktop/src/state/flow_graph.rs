@@ -11,6 +11,7 @@
 //!   wrap for 5+ step pipelines without swimlanes).
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use spanbay_core::flows::has_dag_topology;
 use spanbay_core::model::Request;
@@ -129,6 +130,155 @@ impl FlowGraphLayout {
             .get(step_id)
             .and_then(|&i| self.nodes.get(i))
     }
+}
+
+/// Computes a lightweight fingerprint of `flow`, `requests`, `overlay_source`, and `running` so UI
+/// shells can cache [`FlowGraphLayout`] across render frames when nothing changed.
+#[must_use]
+pub fn flow_graph_layout_fingerprint(
+    flow: &Flow,
+    requests: &[Request],
+    overlay_source: FlowOverlaySource<'_>,
+    running: bool,
+) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    flow.id.hash(&mut h);
+    flow.updated_at_ms.hash(&mut h);
+    std::mem::discriminant(&flow.options.layout.direction).hash(&mut h);
+    flow.options.layout.center_align.hash(&mut h);
+    flow.options.layout.swimlanes.hash(&mut h);
+    flow.options.layout.show_data_flow.hash(&mut h);
+    flow.options.lanes.len().hash(&mut h);
+    for l in &flow.options.lanes {
+        l.id.hash(&mut h);
+        l.title.hash(&mut h);
+        l.accent_index.hash(&mut h);
+    }
+    flow.options.pinned_positions.len().hash(&mut h);
+    for (k, v) in &flow.options.pinned_positions {
+        k.hash(&mut h);
+        v.hash(&mut h);
+    }
+    flow.steps.len().hash(&mut h);
+    for s in &flow.steps {
+        s.id.hash(&mut h);
+        s.name.hash(&mut h);
+        s.position.hash(&mut h);
+        std::mem::discriminant(&s.step_kind).hash(&mut h);
+        s.assertions.len().hash(&mut h);
+        s.retries.hash(&mut h);
+        s.request_id.hash(&mut h);
+        s.method_override.map(|method| method.as_str()).hash(&mut h);
+        s.url_override.hash(&mut h);
+        s.condition_expression.hash(&mut h);
+        s.body_override.hash(&mut h);
+        for kv in s.headers_override.iter().chain(&s.query_override) {
+            kv.enabled.hash(&mut h);
+            if kv.enabled {
+                kv.value.hash(&mut h);
+            }
+        }
+        s.lane.hash(&mut h);
+        s.depends_on.hash(&mut h);
+        s.extractions.len().hash(&mut h);
+        for e in &s.extractions {
+            e.variable_name.hash(&mut h);
+            e.secret.hash(&mut h);
+            std::mem::discriminant(&e.source).hash(&mut h);
+            e.expression.hash(&mut h);
+        }
+        s.branches.len().hash(&mut h);
+        for b in &s.branches {
+            b.id.hash(&mut h);
+            b.label.hash(&mut h);
+            b.expression.hash(&mut h);
+            b.target_step_ids.hash(&mut h);
+        }
+    }
+    requests.len().hash(&mut h);
+    for request in requests {
+        request.id.hash(&mut h);
+        request.method.as_str().hash(&mut h);
+        request.url.hash(&mut h);
+        for kv in request.headers.iter().chain(&request.query_params) {
+            kv.enabled.hash(&mut h);
+            if kv.enabled {
+                kv.value.hash(&mut h);
+            }
+        }
+    }
+    running.hash(&mut h);
+    match overlay_source {
+        FlowOverlaySource::DesignOnly => 0u8.hash(&mut h),
+        FlowOverlaySource::Live { steps } => {
+            1u8.hash(&mut h);
+            steps.len().hash(&mut h);
+            for (k, v) in steps {
+                k.hash(&mut h);
+                hash_step_summary(v, &mut h);
+            }
+        }
+        FlowOverlaySource::Result(r) => {
+            2u8.hash(&mut h);
+            r.run_id.hash(&mut h);
+            r.steps.len().hash(&mut h);
+            r.passed.hash(&mut h);
+            r.cancelled.hash(&mut h);
+            for step in &r.steps {
+                step.step_id.hash(&mut h);
+                step.passed.hash(&mut h);
+                step.skipped.hash(&mut h);
+                step.status_code.hash(&mut h);
+                step.elapsed_ms.hash(&mut h);
+                step.started_offset_ms.hash(&mut h);
+                step.attempts.hash(&mut h);
+                step.error.hash(&mut h);
+                step.explanation.as_ref().map(|e| &e.message).hash(&mut h);
+                step.condition.hash(&mut h);
+                step.matched_branch_id.hash(&mut h);
+                for assertion in &step.assertion_results {
+                    assertion.passed.hash(&mut h);
+                }
+                step.timing
+                    .map(|timing| {
+                        (
+                            timing.request_ms,
+                            timing.response_ms,
+                            timing.dns_ms.ms(),
+                            timing.connect_ms.ms(),
+                            timing.tls_ms.ms(),
+                            timing.connect_includes_tls,
+                            timing.wait_ms,
+                        )
+                    })
+                    .hash(&mut h);
+            }
+        }
+        FlowOverlaySource::PastSummary(s) => {
+            3u8.hash(&mut h);
+            s.run_id.hash(&mut h);
+            s.steps.len().hash(&mut h);
+            for step in &s.steps {
+                hash_step_summary(step, &mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+fn hash_step_summary(step: &FlowStepSummary, h: &mut impl Hasher) {
+    step.step_id.hash(h);
+    step.passed.hash(h);
+    step.skipped.hash(h);
+    step.status_code.hash(h);
+    step.elapsed_ms.hash(h);
+    step.started_offset_ms.hash(h);
+    step.attempts.hash(h);
+    step.error.hash(h);
+    step.condition.hash(h);
+    step.matched_branch_id.hash(h);
+    step.assertions_passed.hash(h);
+    step.assertions_failed.hash(h);
 }
 
 /// Resolves the effective [`LayoutPolicy`] for `flow` (best-practice adaptive defaults).
@@ -894,6 +1044,86 @@ mod tests {
             layout.geometry.edges.iter().any(
                 |e| e.kind == ProcessEdgeKind::Conditional && e.label.as_deref() == Some("VIP")
             )
+        );
+    }
+
+    #[test]
+    fn graph_cache_key_tracks_request_edits_and_live_timing() {
+        let mut step = mk_step("one", "Step", 0, "");
+        step.url_override = None;
+        step.request_id = "request".into();
+        let mut flow = Flow {
+            id: "flow".into(),
+            workspace_id: WorkspaceId::new("ws").unwrap(),
+            name: "Flow".into(),
+            description: String::new(),
+            steps: vec![step],
+            updated_at_ms: 0,
+            options: FlowOptions::default(),
+        };
+        let mut request = Request::new("request", "ws", "Request", "https://one.test").unwrap();
+        let old = flow_graph_layout_fingerprint(
+            &flow,
+            std::slice::from_ref(&request),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        request.url = "https://two.test".into();
+        let changed = flow_graph_layout_fingerprint(
+            &flow,
+            std::slice::from_ref(&request),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert_ne!(old, changed);
+        let layout = build_flow_graph_layout(
+            &flow,
+            std::slice::from_ref(&request),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert_eq!(layout.node("one").unwrap().target_url, "https://two.test");
+
+        flow.steps[0].retries = 2;
+        assert_ne!(
+            changed,
+            flow_graph_layout_fingerprint(
+                &flow,
+                std::slice::from_ref(&request),
+                FlowOverlaySource::DesignOnly,
+                false
+            )
+        );
+
+        let summary: FlowStepSummary = serde_json::from_value(serde_json::json!({
+            "index": 0, "step_id": "one", "step_name": "Step", "elapsed_ms": 10,
+            "passed": true, "skipped": false, "attempts": 1
+        }))
+        .unwrap();
+        let mut steps = HashMap::from([("one".to_owned(), summary)]);
+        let before = flow_graph_layout_fingerprint(
+            &flow,
+            std::slice::from_ref(&request),
+            FlowOverlaySource::Live { steps: &steps },
+            true,
+        );
+        steps.get_mut("one").unwrap().started_offset_ms = Some(20);
+        let after = flow_graph_layout_fingerprint(
+            &flow,
+            std::slice::from_ref(&request),
+            FlowOverlaySource::Live { steps: &steps },
+            true,
+        );
+        assert_ne!(before, after);
+        let layout = build_flow_graph_layout(
+            &flow,
+            &[request],
+            FlowOverlaySource::Live { steps: &steps },
+            true,
+        );
+        assert_eq!(
+            layout.node("one").unwrap().overlay.started_offset_ms,
+            Some(20)
         );
     }
 }

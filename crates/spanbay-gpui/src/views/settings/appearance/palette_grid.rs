@@ -3,15 +3,14 @@
 //! Each miniature workspace card previews the palette's paper/dark surfaces with its native
 //! OKLCH accent preserved so active accent overrides do not erase palette identities.
 
-use crate::ui::{UiIcon, h_row, icon_xs, palette, to_hsla, v_col};
+use super::super::SettingsView;
+use super::{palette_name, palette_subtitle};
+use crate::ui::{UiIcon, cached_base_palette, h_row, icon_xs, palette, to_hsla, v_col};
 use gpui_kit::{
     Context, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::theme::{PaletteId, resolve_palette};
-
-use super::super::SettingsView;
-use super::{palette_name, palette_subtitle};
+use spanbay_desktop::theme::PaletteId;
 
 pub(super) fn render_palette_grid(
     view: &SettingsView,
@@ -21,7 +20,7 @@ pub(super) fn render_palette_grid(
     let p = palette(cx);
     let mut row = h_row().w_full().gap(px(10.0));
     for pid in PaletteId::ALL {
-        let preview = resolve_palette(pid, is_dark);
+        let preview = cached_base_palette(pid, is_dark);
         let selected = view.theme_prefs.palette == pid;
         let border = if selected {
             to_hsla(preview.accent)

@@ -509,7 +509,7 @@ pub(super) async fn send_with_redirects(
             cookies: captured_cookies,
             body_text: body.text,
             body_size_bytes: body.size_bytes,
-            raw_body: Some(body.raw),
+            raw_body: body.raw,
             body_handle: None,
             suggested_view,
             body_truncated: body.truncated,

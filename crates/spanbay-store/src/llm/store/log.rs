@@ -333,24 +333,53 @@ pub fn insert_log(connection: &Connection, write: &LogWrite<'_>) -> Result<i64, 
         )));
     }
     atomic(connection, |transaction| {
-        let id = insert_row(transaction, write.entry, write.capture.is_some())?;
-        if let Some(capture) = write.capture {
-            insert_capture(transaction, id, capture)?;
-        }
-        if let Some(rollup) = write.rollup {
-            upsert_rollup(transaction, rollup)?;
-            add_rollup_latency(transaction, rollup, write.entry.latency_ms)?;
-            upsert_minute(
-                transaction,
-                rollup,
-                write.entry.ts_ms,
-                write.entry.latency_ms,
-            )?;
-        }
-        Ok(id)
+        insert_log_in_tx(transaction, write)
     })
 }
 
+fn insert_log_in_tx(transaction: &Connection, write: &LogWrite<'_>) -> Result<i64, AppError> {
+    let id = insert_row(transaction, write.entry, write.capture.is_some())?;
+    if let Some(capture) = write.capture {
+        insert_capture(transaction, id, capture)?;
+    }
+    if let Some(rollup) = write.rollup {
+        upsert_rollup(transaction, rollup)?;
+        add_rollup_latency(transaction, rollup, write.entry.latency_ms)?;
+        upsert_minute(
+            transaction,
+            rollup,
+            write.entry.ts_ms,
+            write.entry.latency_ms,
+        )?;
+    }
+    Ok(id)
+}
+
+/// Writes a batch of finished requests in one WAL transaction with per-row savepoints.
+pub fn insert_log_batch(
+    connection: &Connection,
+    writes: &[LogWrite<'_>],
+) -> Result<Vec<Result<i64, AppError>>, AppError> {
+    if writes.is_empty() {
+        return Ok(Vec::new());
+    }
+    atomic(connection, |transaction| {
+        let mut results = Vec::with_capacity(writes.len());
+        for write in writes {
+            if !LOG_SOURCES.contains(&write.entry.source.as_str()) {
+                results.push(Err(AppError::validation(format!(
+                    "a log row's source must be gateway, agent, api or probe, not `{}`",
+                    write.entry.source
+                ))));
+                continue;
+            }
+            // Inside an active transaction `atomic` uses a SAVEPOINT (no disk fsync), giving
+            // per-row isolation while committing the whole batch in one WAL transaction.
+            results.push(atomic(transaction, |sp| insert_log_in_tx(sp, write)));
+        }
+        Ok(results)
+    })
+}
 /// One page of rows, newest first (keyset on `id`).
 ///
 /// # Errors
@@ -378,7 +407,9 @@ pub fn list_log(connection: &Connection, page: &LogPage) -> Result<Vec<RequestLo
 /// [`AppError::Database`] on SQLite failure.
 pub fn get_log(connection: &Connection, id: i64) -> Result<Option<LogDetail>, AppError> {
     let entry = connection
-        .query_row(GET_LOG_SQL, params![id], entry_from_row)
+        .prepare_cached(GET_LOG_SQL)
+        .map_err(db)?
+        .query_row(params![id], entry_from_row)
         .optional()
         .map_err(db)?;
     entry
@@ -408,11 +439,9 @@ pub fn log_id_for_request_id(
     request_id: &str,
 ) -> Result<Option<i64>, AppError> {
     connection
-        .query_row(
-            "SELECT id FROM llm_request_log WHERE request_id = ?1",
-            params![request_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT id FROM llm_request_log WHERE request_id = ?1")
+        .map_err(db)?
+        .query_row(params![request_id], |row| row.get(0))
         .optional()
         .map_err(db)
 }

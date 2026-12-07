@@ -52,12 +52,6 @@ impl AgentSettingsView {
             || !self.brave_key_input.read(cx).value().trim().is_empty()
     }
 
-    pub(super) fn alloc_task_id(&mut self) -> u64 {
-        let id = self.next_task_id;
-        self.next_task_id = id.wrapping_add(1);
-        id
-    }
-
     pub(super) fn run_blocking<T, Work, Done>(
         &mut self,
         cx: &mut Context<Self>,
@@ -68,12 +62,7 @@ impl AgentSettingsView {
         Work: FnOnce(&AppState) -> T + Send + 'static,
         Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        let id = self.alloc_task_id();
-        let task = spawn_blocking_into(cx, work, move |this, res, cx| {
-            this.pending_tasks.remove(&id);
-            on_done(this, res, cx);
-        });
-        self.pending_tasks.insert(id, task);
+        self.pending_tasks.spawn_blocking(cx, work, on_done);
     }
 
     pub(super) fn run_async<F, T, Build, Done>(
@@ -87,12 +76,7 @@ impl AgentSettingsView {
         Build: FnOnce(AppState) -> F,
         Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        let id = self.alloc_task_id();
-        let task = spawn_async_into(cx, build, move |this, res, cx| {
-            this.pending_tasks.remove(&id);
-            on_done(this, res, cx);
-        });
-        self.pending_tasks.insert(id, task);
+        self.pending_tasks.spawn_async(cx, build, on_done);
     }
 
     /// Reloads the aggregated AI snapshot, roles, tools, trusted folders, rules, and skills.
@@ -177,6 +161,9 @@ impl AgentSettingsView {
                         this.trusted_folders = trusted_folders;
                         this.permission_rules = rules;
                         this.skill_entries = skills;
+                        let max_skills_page =
+                            this.skill_entries.len().div_ceil(50).saturating_sub(1);
+                        this.skills_page = this.skills_page.min(max_skills_page);
                         this.block_error = None;
                     }
                     Err(err) => {

@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use tokio::task::spawn_blocking;
-
 use super::super::{AppState, command_error};
 use crate::error::AppError;
 use crate::workspace::models::TlsCertificate;
@@ -176,15 +174,18 @@ fn plain_variables(values: &BTreeMap<String, String>) -> Vec<EnvironmentVariable
         .collect()
 }
 
-/// Runs store work on a blocking worker: the store is a synchronous SQLite connection behind a
-/// mutex and must not be driven from an async runtime worker. The closure takes the store guard
-/// itself, so no guard is ever held across an `.await`.
-pub(super) async fn blocking<T: Send + 'static>(
+/// Runs store work on the runtime's blocking pool, or inline when no runtime is active.
+/// The closure takes the store guard itself, so no guard is held across an `.await`.
+pub(crate) async fn blocking<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce(&AppState) -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return work(state);
+    };
     let state = state.clone();
-    spawn_blocking(move || work(&state))
+    handle
+        .spawn_blocking(move || work(&state))
         .await
         .map_err(|error| AppError::internal(format!("store task failed: {error}")))?
 }
@@ -204,6 +205,60 @@ pub(crate) fn execution_context(
     )
 }
 
+/// Loads only the variable scopes, collection, folders, and environment of `request` (skipping the
+/// cookie jar and TLS certificates), for snippet rendering, condition evaluation, and host checks.
+pub(crate) fn execution_scopes_context(
+    store: &WorkspaceStore,
+    request: &Request,
+    environment_id: Option<&str>,
+) -> Result<ExecutionContext, AppError> {
+    execution_context_for_inner(
+        store,
+        request.workspace_id.as_str(),
+        request.collection_id.as_ref().map(CollectionId::as_str),
+        request.folder_id.as_ref().map(FolderId::as_str),
+        environment_id,
+        false,
+        None,
+    )
+}
+
+/// Reuses workspace-level scopes within one store-locked preflight, while validating placement.
+pub(crate) fn execution_scopes_context_reusing_workspace(
+    store: &WorkspaceStore,
+    request: &Request,
+    shared: &ExecutionContext,
+) -> Result<ExecutionContext, AppError> {
+    execution_context_for_inner(
+        store,
+        request.workspace_id.as_str(),
+        request.collection_id.as_ref().map(CollectionId::as_str),
+        request.folder_id.as_ref().map(FolderId::as_str),
+        None,
+        false,
+        Some(shared),
+    )
+}
+
+/// Like [`execution_scopes_context`] for an explicit collection/folder, without cookies or certs.
+pub(crate) fn execution_scopes_context_for(
+    store: &WorkspaceStore,
+    workspace_id: &str,
+    collection_id: Option<&str>,
+    folder_id: Option<&str>,
+    environment_id: Option<&str>,
+) -> Result<ExecutionContext, AppError> {
+    execution_context_for_inner(
+        store,
+        workspace_id,
+        collection_id,
+        folder_id,
+        environment_id,
+        false,
+        None,
+    )
+}
+
 /// Like [`execution_context`] for an explicit collection/folder, before a request exists.
 pub fn execution_context_for(
     store: &WorkspaceStore,
@@ -211,6 +266,26 @@ pub fn execution_context_for(
     collection_id: Option<&str>,
     folder_id: Option<&str>,
     environment_id: Option<&str>,
+) -> Result<ExecutionContext, AppError> {
+    execution_context_for_inner(
+        store,
+        workspace_id,
+        collection_id,
+        folder_id,
+        environment_id,
+        true,
+        None,
+    )
+}
+
+fn execution_context_for_inner(
+    store: &WorkspaceStore,
+    workspace_id: &str,
+    collection_id: Option<&str>,
+    folder_id: Option<&str>,
+    environment_id: Option<&str>,
+    include_transport: bool,
+    shared: Option<&ExecutionContext>,
 ) -> Result<ExecutionContext, AppError> {
     let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
     let folder_id = folder_id
@@ -271,37 +346,51 @@ pub fn execution_context_for(
         None => Vec::new(),
     };
 
-    let environment = match environment_id
-        .map(EnvironmentId::new)
-        .transpose()
-        .map_err(command_error)?
-    {
-        Some(environment_id) => Some(
-            store
-                .get_environment(&workspace, &environment_id)
-                .map_err(command_error)?
-                .ok_or_else(|| {
-                    AppError::not_found(format!(
-                        "environment {} not found",
-                        environment_id.as_str()
-                    ))
-                })?,
-        ),
-        None => None,
+    let (environment, globals, global_profile_vars, app_globals) = if let Some(shared) = shared {
+        (
+            shared.environment.clone(),
+            shared.globals.clone(),
+            shared.global_profile_vars.clone(),
+            shared.app_globals.clone(),
+        )
+    } else {
+        let environment = match environment_id
+            .map(EnvironmentId::new)
+            .transpose()
+            .map_err(command_error)?
+        {
+            Some(environment_id) => Some(
+                store
+                    .get_environment(&workspace, &environment_id)
+                    .map_err(command_error)?
+                    .ok_or_else(|| {
+                        AppError::not_found(format!(
+                            "environment {} not found",
+                            environment_id.as_str()
+                        ))
+                    })?,
+            ),
+            None => None,
+        };
+        let globals = store
+            .list_global_variables(workspace_id)
+            .map_err(command_error)?;
+        let global_profile_vars = store
+            .active_global_profile()
+            .map_err(command_error)?
+            .map(|profile| profile.variables)
+            .unwrap_or_default();
+        let app_globals = store.list_app_global_variables().map_err(command_error)?;
+        (environment, globals, global_profile_vars, app_globals)
     };
-
-    let globals = store
-        .list_global_variables(workspace_id)
-        .map_err(command_error)?;
-    let global_profile_vars = store
-        .active_global_profile()
-        .map_err(command_error)?
-        .map(|profile| profile.variables)
-        .unwrap_or_default();
-    let app_globals = store.list_app_global_variables().map_err(command_error)?;
-    let cookie_jar = store.list_cookie_jar(workspace_id).map_err(command_error)?;
-    let certificates = enabled_certificates(store, workspace_id)?;
-
+    let (cookie_jar, certificates) = if include_transport {
+        (
+            store.list_cookie_jar(workspace_id).map_err(command_error)?,
+            enabled_certificates(store, workspace_id)?,
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
     Ok(ExecutionContext {
         environment,
         cookie_jar,
@@ -328,4 +417,65 @@ fn enabled_certificates(
         .into_iter()
         .filter(|certificate| certificate.enabled)
         .collect())
+}
+
+#[cfg(test)]
+mod blocking_tests {
+    use super::*;
+
+    #[test]
+    fn works_without_a_runtime() {
+        let state = AppState::open_in_memory().unwrap();
+        let mut future = std::pin::pin!(blocking(&state, |_| Ok(42)));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(matches!(
+            future.as_mut().poll(&mut context),
+            std::task::Poll::Ready(Ok(42))
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn works_on_a_current_thread_runtime() {
+        let state = AppState::open_in_memory().unwrap();
+        assert_eq!(blocking(&state, |_| Ok(42)).await.unwrap(), 42);
+    }
+}
+
+#[cfg(test)]
+mod shared_scope_tests {
+    use super::*;
+    use crate::workspace::Workspace;
+
+    #[test]
+    fn shared_preflight_keeps_request_collection_precedence_and_placement_validation() {
+        let state = AppState::open_in_memory().unwrap();
+        let store = state.store();
+        store
+            .save_workspace(&Workspace::new("ws", "Workspace").unwrap())
+            .unwrap();
+        let mut first = Collection::new("c1", "ws", "First").unwrap();
+        first.variables = vec![EnvironmentVariable::plain("TOKEN", "first").unwrap()];
+        let mut second = Collection::new("c2", "ws", "Second").unwrap();
+        second.variables = vec![EnvironmentVariable::plain("TOKEN", "second").unwrap()];
+        store.save_collection(&first).unwrap();
+        store.save_collection(&second).unwrap();
+        let folder = Folder::new("f", "c1", "Folder").unwrap();
+        store.save_folder(&folder).unwrap();
+        let one = Request::new("r1", "ws", "One", "https://example.test")
+            .unwrap()
+            .with_collection("c1")
+            .unwrap();
+        let two = Request::new("r2", "ws", "Two", "https://example.test")
+            .unwrap()
+            .with_collection("c2")
+            .unwrap();
+        let shared = execution_scopes_context(&store, &one, None).unwrap();
+        let context = execution_scopes_context_reusing_workspace(&store, &two, &shared).unwrap();
+        assert_eq!(
+            crate::workspace::resolve_template("{{TOKEN}}", &context.scopes()).unwrap(),
+            "second"
+        );
+        let wrong = two.with_folder("f").unwrap();
+        assert!(execution_scopes_context_reusing_workspace(&store, &wrong, &shared).is_err());
+    }
 }

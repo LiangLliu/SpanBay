@@ -2,9 +2,12 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
-use gpui_kit::{Entity, Subscription, Task};
-use spanbay_desktop::core::app::current_time_ms;
+use gpui_kit::{Context, Entity, Subscription, Task, WeakEntity};
+use spanbay_desktop::core::app::{
+    AppState, LogDetailDto, current_time_ms, llm_log_search_bodies_impl,
+};
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
 use spanbay_desktop::core::llm::status::ProviderStatusDto;
 use spanbay_desktop::core::llm::store::{
@@ -17,6 +20,7 @@ use spanbay_desktop::core::llm::usage::{
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::time::local_tz_offset_minutes;
 
+use crate::bridge::{TaskBag, runtime};
 use crate::ui::{InputState, Tone};
 use crate::views::settings::catalog::CatalogTab;
 
@@ -43,6 +47,46 @@ pub enum UsageHandoff {
         title: String,
         context_markdown: String,
     },
+}
+
+const LIVE_REFRESH_INTERVAL: Duration = Duration::from_millis(1_500);
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// Task slots and live-refresh throttling state for [`UsageView`].
+pub struct UsageTaskState {
+    pub pending_open_detail: Option<LogDetailDto>,
+    pub rendered_since_live_refresh: bool,
+    pub live_dirty_while_hidden: bool,
+    pub live_needs_logs: bool,
+    pub live_needs_analytics: bool,
+    pub search_epoch: u64,
+    pub catalog_task: Option<Task<()>>,
+    pub analytics_task: Option<Task<()>>,
+    pub logs_page_task: Option<Task<()>>,
+    pub search_task: Option<Task<()>>,
+    pub live_refresh_task: Option<Task<()>>,
+    pub drawer_load_task: Option<Task<()>>,
+    pub pending_tasks: TaskBag,
+}
+
+impl Default for UsageTaskState {
+    fn default() -> Self {
+        Self {
+            pending_open_detail: None,
+            rendered_since_live_refresh: true,
+            live_dirty_while_hidden: false,
+            live_needs_logs: false,
+            live_needs_analytics: false,
+            search_epoch: 0,
+            catalog_task: None,
+            analytics_task: None,
+            logs_page_task: None,
+            search_task: None,
+            live_refresh_task: None,
+            drawer_load_task: None,
+            pending_tasks: TaskBag::default(),
+        }
+    }
 }
 
 pub struct UsageView {
@@ -90,11 +134,140 @@ pub struct UsageView {
     pub pending_open_call_id: Option<i64>,
     pub pending_handoff: Cell<Option<UsageHandoff>>,
     pub llm_stream_task: Option<Task<()>>,
+    pub tasks: UsageTaskState,
     pub _subscriptions: Vec<Subscription>,
-    pub _tasks: Vec<Task<()>>,
 }
 
 impl UsageView {
+    pub(super) fn track_blocking<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        on_done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.tasks.pending_tasks.spawn_blocking(cx, work, on_done);
+    }
+
+    pub(super) fn track_async<F, T, Build, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        build: Build,
+        on_done: Done,
+    ) where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+        Build: FnOnce(AppState) -> F,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.tasks.pending_tasks.spawn_async(cx, build, on_done);
+    }
+
+    /// Schedules a single-slot 1.5 s throttled refresh for live log batches, suppressed while
+    /// the Usage module is hidden and re-armed as soon as it renders again.
+    pub(super) fn schedule_live_refresh(&mut self, from_log_batch: bool, cx: &mut Context<Self>) {
+        if from_log_batch && !self.tasks.rendered_since_live_refresh {
+            self.tasks.live_dirty_while_hidden = true;
+            return;
+        }
+        if self.tasks.live_refresh_task.is_some() {
+            return;
+        }
+        let delay = if from_log_batch {
+            LIVE_REFRESH_INTERVAL
+        } else {
+            Duration::ZERO
+        };
+        self.tasks.live_refresh_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.tasks.live_refresh_task = None;
+                this.tasks.rendered_since_live_refresh = false;
+                if std::mem::take(&mut this.tasks.live_needs_logs)
+                    && this.calls_page == 0
+                    && !this.body_searching
+                {
+                    this.reload_logs_page(false, cx);
+                }
+                if std::mem::take(&mut this.tasks.live_needs_analytics) {
+                    this.reload_analytics_only(cx);
+                }
+            });
+        }));
+    }
+
+    pub fn handle_calls_search_changed(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        let raw = self.calls_search_input.read(cx).value().to_string();
+        let body_term = raw
+            .split_whitespace()
+            .find_map(|tok| tok.strip_prefix("body:"))
+            .map(str::to_owned);
+        self.tasks.search_epoch = self.tasks.search_epoch.wrapping_add(1);
+        let epoch = self.tasks.search_epoch;
+        match body_term {
+            Some(term) if !term.is_empty() => {
+                self.body_searching = true;
+                self.calls_page = 0;
+                cx.notify();
+                self.tasks.search_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+                    if !immediate {
+                        cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+                    }
+                    let rt = this
+                        .update(cx, |this, cx| {
+                            (this.tasks.search_epoch == epoch).then(|| runtime(cx))
+                        })
+                        .ok()
+                        .flatten();
+                    let Some(rt) = rt else {
+                        return;
+                    };
+                    let state = rt.state_cloned();
+                    let res = rt
+                        .spawn_async(async move { llm_log_search_bodies_impl(&state, &term).await })
+                        .await
+                        .ok();
+                    let _ = this.update(cx, |this, cx| {
+                        if this.tasks.search_epoch != epoch {
+                            return;
+                        }
+                        this.tasks.search_task = None;
+                        this.body_searching = false;
+                        if let Some(Ok(ids)) = res {
+                            this.body_match_ids = Some(ids.into_iter().collect::<HashSet<_>>());
+                        }
+                        this.reload_logs_page(true, cx);
+                    });
+                }));
+            }
+            _ => {
+                self.body_match_ids = None;
+                self.body_searching = false;
+                if immediate {
+                    self.tasks.search_task = None;
+                    self.reload_logs_page(true, cx);
+                } else {
+                    self.tasks.search_task =
+                        Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+                            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+                            let _ = this.update(cx, |this, cx| {
+                                if this.tasks.search_epoch != epoch {
+                                    return;
+                                }
+                                this.tasks.search_task = None;
+                                this.reload_logs_page(true, cx);
+                            });
+                        }));
+                }
+            }
+        }
+    }
+
     #[must_use]
     pub fn build_usage_query(&self, now_ms: i64, group_by: Vec<UsageGroup>) -> UsageQuery {
         let (from_ms, to_ms, bucket_minutes) = self.range.bounds(now_ms);

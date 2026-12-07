@@ -11,8 +11,11 @@ use spanbay_core::logging::{LogLevel, log_line};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
 
 use crate::state::{NavModule, SettingsSection};
 use crate::theme::{AccentChoice, PaletteId, SyntaxThemeId, ThemePreferences};
@@ -415,6 +418,162 @@ fn open_private_file(path: &Path) -> Result<fs::File, AppError> {
         .map_err(|e| AppError::io(format!("open {}: {e}", path.display())))
 }
 
+enum PersistCommand {
+    Changed,
+    Flush(Sender<()>),
+    Shutdown,
+}
+
+#[derive(Default)]
+struct PersistenceState {
+    ui: Option<UiLocalState>,
+    drafts: Option<ChatDraftsStore>,
+    pending: BTreeMap<PathBuf, String>,
+}
+
+fn flush_pending(state: &Mutex<PersistenceState>) {
+    let writes = std::mem::take(&mut state.lock().unwrap_or_else(PoisonError::into_inner).pending);
+    for (path, json) in writes {
+        if let Err(error) = atomic_write_private(&path, json.as_bytes()) {
+            log_line(
+                LogLevel::Warn,
+                "persistence",
+                &format!("failed to save {}: {error}", path.display()),
+            );
+        }
+    }
+}
+
+/// Latest-wins file writes with immediate cached reads and an explicit durability barrier.
+pub(crate) struct PersistenceWorker {
+    state: Arc<Mutex<PersistenceState>>,
+    tx: SyncSender<PersistCommand>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Default for PersistenceWorker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PersistenceWorker {
+    pub fn new() -> Self {
+        let state = Arc::new(Mutex::new(PersistenceState::default()));
+        let writer_state = Arc::clone(&state);
+        let (tx, rx) = mpsc::sync_channel(1);
+        let thread = thread::Builder::new()
+            .name("spanbay-persistence".to_owned())
+            .spawn(move || {
+                while let Ok(command) = rx.recv() {
+                    flush_pending(&writer_state);
+                    match command {
+                        PersistCommand::Changed => {}
+                        PersistCommand::Flush(done) => {
+                            let _ = done.send(());
+                        }
+                        PersistCommand::Shutdown => break,
+                    }
+                }
+            })
+            .map_err(|error| {
+                log_line(
+                    LogLevel::Warn,
+                    "persistence",
+                    &format!("background writer unavailable: {error}"),
+                )
+            })
+            .ok();
+        Self { state, tx, thread }
+    }
+
+    pub fn load_ui_state(&self, path: &Path) -> UiLocalState {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .ui
+            .get_or_insert_with(|| UiLocalState::load_or_default(path))
+            .clone()
+    }
+
+    pub fn save_ui_state(&self, path: PathBuf, ui: &UiLocalState) {
+        match serde_json::to_string_pretty(ui) {
+            Ok(json) => {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.ui = Some(ui.clone());
+                state.pending.insert(path, json);
+                drop(state);
+                self.wake();
+            }
+            Err(error) => log_line(
+                LogLevel::Warn,
+                "persistence",
+                &format!("failed to serialize ui_state: {error}"),
+            ),
+        }
+    }
+
+    pub fn load_chat_drafts(&self, path: &Path) -> ChatDraftsStore {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .drafts
+            .get_or_insert_with(|| ChatDraftsStore::load_or_default(path))
+            .clone()
+    }
+
+    pub fn save_chat_drafts(&self, path: PathBuf, drafts: &ChatDraftsStore) {
+        if drafts.preserve_unknown_version {
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drafts = Some(drafts.clone());
+            return;
+        }
+        match serde_json::to_string_pretty(drafts) {
+            Ok(json) => {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.drafts = Some(drafts.clone());
+                state.pending.insert(path, json);
+                drop(state);
+                self.wake();
+            }
+            Err(error) => log_line(
+                LogLevel::Warn,
+                "persistence",
+                &format!("failed to serialize chat_drafts: {error}"),
+            ),
+        }
+    }
+
+    fn wake(&self) {
+        // The queue holds only a wake-up; superseded JSON never accumulates behind slow disk I/O.
+        if matches!(
+            self.tx.try_send(PersistCommand::Changed),
+            Err(TrySendError::Disconnected(_))
+        ) {
+            flush_pending(&self.state);
+        }
+    }
+
+    /// Waits for pending atomic writes and fsync; I/O errors are logged.
+    pub fn flush(&self) {
+        let (done, finished) = mpsc::channel();
+        if self.tx.send(PersistCommand::Flush(done)).is_ok() {
+            let _ = finished.recv();
+        } else {
+            flush_pending(&self.state);
+        }
+    }
+}
+
+impl Drop for PersistenceWorker {
+    fn drop(&mut self) {
+        self.flush();
+        let _ = self.tx.send(PersistCommand::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +677,69 @@ mod tests {
             assert_eq!(loaded.open_request_tab_ids, vec!["req_1", "req_2"]);
             assert!((loaded.sidebar_width - 264.0).abs() < 1e-3);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistence_worker_coalesces_latest_wins_and_flushes_on_shutdown() {
+        let dir =
+            std::env::temp_dir().join(format!("spanbay-desktop-worker-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ui_path = dir.join("ui_state.json");
+        let draft_path = dir.join("chat_drafts.json");
+
+        let worker = PersistenceWorker::new();
+        for width in [200.0_f32, 220.0, 240.0, 268.0] {
+            let ui = UiLocalState {
+                sidebar_width: width,
+                active_workspace_id: Some(format!("ws_{width}")),
+                ..UiLocalState::default()
+            };
+            worker.save_ui_state(ui_path.clone(), &ui);
+        }
+        let mut drafts = ChatDraftsStore::default();
+        drafts.set("s1", "first".into());
+        worker.save_chat_drafts(draft_path.clone(), &drafts);
+        drafts.set("s1", "latest".into());
+        worker.save_chat_drafts(draft_path.clone(), &drafts);
+
+        // In-memory read-after-write is immediate even before flush.
+        assert_eq!(
+            worker
+                .load_ui_state(&ui_path)
+                .active_workspace_id
+                .as_deref(),
+            Some("ws_268")
+        );
+        assert_eq!(
+            worker.load_chat_drafts(&draft_path).get("s1"),
+            Some("latest")
+        );
+        worker.flush();
+        assert_eq!(
+            ChatDraftsStore::load_or_default(&draft_path).get("s1"),
+            Some("latest")
+        );
+        drafts.set("s1", "saved on quit".into());
+        worker.save_chat_drafts(draft_path.clone(), &drafts);
+
+        drop(worker);
+        let disk_ui = UiLocalState::load_or_default(&ui_path);
+        assert_eq!(disk_ui.active_workspace_id.as_deref(), Some("ws_268"));
+        let disk_drafts = ChatDraftsStore::load_or_default(&draft_path);
+        assert_eq!(disk_drafts.get("s1"), Some("saved on quit"));
+
+        let future = r#"{"version":99,"drafts":{"s1":"future draft"}}"#;
+        fs::write(&draft_path, future).unwrap();
+        let mut drafts = ChatDraftsStore::load_or_default(&draft_path);
+        drafts.set("s1", "local edit".into());
+        let worker = PersistenceWorker::new();
+        worker.save_chat_drafts(draft_path.clone(), &drafts);
+        worker.flush();
+        assert_eq!(fs::read_to_string(&draft_path).unwrap(), future);
+        drop(worker);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

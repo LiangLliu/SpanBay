@@ -10,7 +10,7 @@ use super::super::prod_guard::guard_run;
 use super::super::run_activity::RunKind;
 use super::super::{
     AppState, CollectionRunStatus, CollectionRunSummary, RunCollectionInput, RunnerItem,
-    RunnerResult, command_error, new_run_id, request_belongs_to_collection,
+    RunnerResult, command_error, new_run_id,
 };
 use super::context::{ExecutionContext, ExecutionMeta, blocking, execution_context_for};
 use super::pipeline::{Persistence, run_pipeline};
@@ -95,14 +95,11 @@ pub async fn run_collection_impl(
             let folders = store
                 .list_folders(&workspace_id, &collection.id)
                 .map_err(command_error)?;
-            // `list_requests` is ordered by stored position, which is the
+            // `list_requests_by_collection` is ordered by stored position, which is the
             // collection author's order. Never sort by name here.
             let requests = store
-                .list_requests(collection.workspace_id.as_str())
-                .map_err(command_error)?
-                .into_iter()
-                .filter(|request| request_belongs_to_collection(request, &collection, &folders))
-                .collect::<Vec<_>>();
+                .list_requests_by_collection(collection.workspace_id.as_str(), &collection.id)
+                .map_err(command_error)?;
             let requests = scope_run_requests(
                 requests,
                 &folders,
@@ -165,7 +162,7 @@ pub async fn run_collection_impl(
             input.environment_id.as_deref(),
         )
         .await?;
-        let mut refresh = None;
+        let mut refresh: Option<(bool, bool)> = None;
         let mut index = 0_usize;
 
         loop {
@@ -188,8 +185,8 @@ pub async fn run_collection_impl(
                 }
             }
 
-            if let Some(variables) = refresh.take() {
-                refresh_run_context(state, &workspace_id, &mut context, variables).await?;
+            if let Some((cookies, variables)) = refresh.take() {
+                refresh_run_context(state, &workspace_id, &mut context, cookies, variables).await?;
             }
             let request = requests[index].clone();
             // Script-local variables (`pm.variables`) live for one iteration: the context is
@@ -221,7 +218,16 @@ pub async fn run_collection_impl(
                 break 'iterations;
             }
             steps += 1;
-            refresh = Some(has_scripts);
+            let cookies_changed = match &outcome {
+                Ok((response, _)) => {
+                    response.cookie_report.jar == crate::executor::CookieJarOutcome::Stored
+                        || has_scripts
+                }
+                Err(_) => has_scripts,
+            };
+            if cookies_changed || has_scripts {
+                refresh = Some((cookies_changed, has_scripts));
+            }
 
             let (item, next_request, stop_run) = match outcome {
                 Ok((response, history_entry_id)) => {
@@ -480,16 +486,26 @@ async fn refresh_run_context(
     state: &AppState,
     workspace_id: &WorkspaceId,
     context: &mut ExecutionContext,
+    cookies: bool,
     variables: bool,
 ) -> Result<(), AppError> {
+    if !cookies && !variables {
+        return Ok(());
+    }
     let workspace_id = workspace_id.clone();
     let collection_id = context.collection.as_ref().map(|c| c.id.clone());
     let environment_id = context.environment.as_ref().map(|e| e.id.clone());
     let (cookie_jar, fresh) = blocking(state, move |state| {
         let store = state.store();
-        let cookie_jar = store
-            .list_cookie_jar(workspace_id.as_str())
-            .map_err(command_error)?;
+        let cookie_jar = if cookies {
+            Some(
+                store
+                    .list_cookie_jar(workspace_id.as_str())
+                    .map_err(command_error)?,
+            )
+        } else {
+            None
+        };
         if !variables {
             return Ok((cookie_jar, None));
         }
@@ -519,7 +535,9 @@ async fn refresh_run_context(
         Ok((cookie_jar, Some((collection, environment, globals))))
     })
     .await?;
-    context.cookie_jar = cookie_jar;
+    if let Some(cookie_jar) = cookie_jar {
+        context.cookie_jar = cookie_jar;
+    }
     if let Some((collection, environment, globals)) = fresh {
         context.collection = collection;
         context.environment = environment;

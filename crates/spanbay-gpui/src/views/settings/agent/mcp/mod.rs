@@ -10,6 +10,7 @@ mod form;
 mod form_state;
 mod json_order;
 mod list;
+mod logs;
 mod modals;
 mod validation;
 
@@ -114,7 +115,9 @@ pub struct McpSettingsView {
     pub(super) json_secret_masks: Vec<McpJsonSecretMask>,
 
     // Detail state
+    pub(super) tools_page: usize,
     pub(super) logs_open: bool,
+    pub(super) logs_page: usize,
     pub(super) logs: BTreeMap<String, Vec<String>>,
     pub(super) testing_id: Option<String>,
     pub(super) test_error: Option<String>,
@@ -132,8 +135,7 @@ pub struct McpSettingsView {
     _status_task: Option<Task<()>>,
     status_sub_id: Option<u64>,
     state_ref: AppState,
-    pub(super) next_task_id: u64,
-    pub(super) pending_tasks: BTreeMap<u64, Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl Drop for McpSettingsView {
@@ -263,7 +265,9 @@ impl McpSettingsView {
             json_error: None,
             json_preview: None,
             json_secret_masks: Vec::new(),
+            tools_page: 0,
             logs_open: false,
+            logs_page: 0,
             logs: BTreeMap::new(),
             testing_id: None,
             test_error: None,
@@ -277,8 +281,7 @@ impl McpSettingsView {
             _status_task: None,
             status_sub_id: None,
             state_ref,
-            next_task_id: 1,
-            pending_tasks: BTreeMap::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         view.start_status_stream(cx);
         view.reload(cx);

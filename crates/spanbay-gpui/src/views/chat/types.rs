@@ -2,14 +2,31 @@
 //! cached provider metadata.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use spanbay_desktop::core::agent::model::{AgentTarget, ApprovalDecision, ApprovalScope};
+use gpui_kit::{Context, ListState, SharedString, Task, WeakEntity};
+use spanbay_desktop::core::agent::model::{
+    AgentSession, AgentSessionFilter, AgentSkill, AgentTarget, ApprovalDecision, ApprovalScope,
+    FileChange, QueuedTurn,
+};
+use spanbay_desktop::core::agent::tools::process::BackgroundProcess;
+use spanbay_desktop::core::app::{
+    AppState, EnvironmentDto, WorkspaceInfo, agent_changes_list_impl, agent_process_list_impl,
+    agent_queue_list_impl, agent_session_list_impl, agent_session_search_impl,
+    agent_skill_list_impl, agent_workspace_info_impl, environment_list_impl,
+};
 use spanbay_desktop::core::llm::wire::{Protocol, ReasoningStyle};
 pub use spanbay_desktop::state::TranscriptDensity;
-use spanbay_desktop::state::{LiveApproval, SettingsSection};
+use spanbay_desktop::state::{
+    LiveApproval, SettingsSection, context_ref_cache_key, parse_at_query, search_spanbay_objects,
+};
 
+use crate::bridge::spawn_blocking_into;
 use crate::views::runs::WorkflowTab;
 
+use super::ChatView;
+
+const SIDEBAR_SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Sidebar mode in Chat (`Chats` list or `Trash`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChatSidebarMode {
@@ -164,5 +181,279 @@ impl ProviderChatMeta {
             .primary_protocol
             .is_none_or(|pr| pr == Protocol::OpenaiChat);
         is_chat_compat && self.preset_id.is_none() && self.reasoning_request.is_none()
+    }
+}
+
+/// Single-slot reload/debounce task handles and thread remeasure version state for [`ChatView`].
+pub(super) struct ChatTaskState {
+    pub catalog_task: Option<Task<()>>,
+    pub search_task: Option<Task<()>>,
+    pub search_debounce_task: Option<Task<()>>,
+    pub board_task: Option<Task<()>>,
+    pub review_diff_task: Option<Task<()>>,
+    pub toggles_version: u64,
+    pub last_measure_sig: (u64, TranscriptDensity),
+    pub last_has_live: bool,
+    pub last_live_thread_version: u64,
+}
+
+impl Default for ChatTaskState {
+    fn default() -> Self {
+        Self {
+            catalog_task: None,
+            search_task: None,
+            search_debounce_task: None,
+            board_task: None,
+            review_diff_task: None,
+            toggles_version: 0,
+            last_measure_sig: (0, TranscriptDensity::default()),
+            last_has_live: false,
+            last_live_thread_version: u64::MAX,
+        }
+    }
+}
+
+impl ChatTaskState {
+    pub(super) fn bump_toggles(&mut self) {
+        self.toggles_version = self.toggles_version.wrapping_add(1);
+    }
+}
+
+impl ChatView {
+    /// Debounced lightweight sidebar search: queries ONLY the session list + FTS message hits
+    /// (never reloading model catalogs, run board, workspaces, or scanning disk skills).
+    pub fn schedule_sidebar_search(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.catalog_filter_epoch = self.catalog_filter_epoch.wrapping_add(1);
+        let epoch = self.catalog_filter_epoch;
+        if immediate {
+            self.tasks.search_debounce_task = None;
+            self.search_sessions_only(epoch, cx);
+            return;
+        }
+        self.tasks.search_debounce_task =
+            Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+                cx.background_executor()
+                    .timer(SIDEBAR_SEARCH_DEBOUNCE)
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.catalog_filter_epoch != epoch {
+                        return;
+                    }
+                    this.tasks.search_debounce_task = None;
+                    this.search_sessions_only(epoch, cx);
+                });
+            }));
+    }
+
+    fn search_sessions_only(&mut self, filter_epoch: u64, cx: &mut Context<Self>) {
+        let include_archived = self.show_archived;
+        let query_raw = self.search_input.read(cx).value().trim().to_owned();
+        let query_check = query_raw.clone();
+        let query = (!query_raw.is_empty()).then_some(query_raw);
+        self.tasks.search_task = Some(spawn_blocking_into(
+            cx,
+            move |state| {
+                let hits = query
+                    .as_deref()
+                    .map(|q| agent_session_search_impl(state, q, None).unwrap_or_default())
+                    .unwrap_or_default();
+                let filter = AgentSessionFilter {
+                    include_archived,
+                    query,
+                    ..AgentSessionFilter::default()
+                };
+                let page = agent_session_list_impl(state, Some(filter), Some(50), None);
+                (page, hits)
+            },
+            move |this, (res, hits), cx| {
+                this.tasks.search_task = None;
+                if this.catalog_filter_epoch != filter_epoch
+                    || this.search_input.read(cx).value().trim() != query_check
+                {
+                    return;
+                }
+                this.search_hits = hits;
+                if let Ok(page) = res {
+                    this.sessions = page.sessions;
+                    this.sessions_next_cursor = page.next_cursor;
+                    this.sessions_loading_more = false;
+                }
+                cx.notify();
+            },
+        ));
+    }
+
+    /// Cancels any pending/in-flight debounced server-side `@` History/Chats search.
+    pub(super) fn cancel_object_search(&mut self) {
+        self.triggers.object_search_epoch = self.triggers.object_search_epoch.wrapping_add(1);
+        self.triggers.object_search_debounce_task = None;
+        self.triggers.object_search_task = None;
+        self.triggers.last_object_search = None;
+        if let Some(cache) = self.triggers.object_cache.as_mut() {
+            cache.clear_search_overlay();
+        }
+    }
+
+    /// Schedules a debounced server-side History / Chats search whenever the first-screen
+    /// 100/200 `@` snapshot was truncated and the user typed a non-empty query.
+    pub(super) fn schedule_object_search(&mut self, cx: &mut Context<Self>) {
+        let raw_query = self
+            .triggers
+            .active
+            .as_ref()
+            .filter(|a| a.kind == spanbay_desktop::state::TriggerKind::At)
+            .map(|a| parse_at_query(&a.query).search_query)
+            .unwrap_or_default();
+        let query = raw_query.trim().to_owned();
+        let cat_filter = self.triggers.cat_filter;
+        let (need_history, need_chats) = self
+            .triggers
+            .object_cache
+            .as_ref()
+            .map_or((false, false), |c| {
+                c.needs_server_search(cat_filter, &query)
+            });
+        if query.is_empty() || (!need_history && !need_chats) {
+            self.cancel_object_search();
+            return;
+        }
+        let key = (query.clone(), cat_filter);
+        if self.triggers.last_object_search.as_ref() == Some(&key) {
+            return;
+        }
+        self.triggers.last_object_search = Some(key);
+        self.triggers.object_search_epoch = self.triggers.object_search_epoch.wrapping_add(1);
+        let epoch = self.triggers.object_search_epoch;
+        let ws_id = self
+            .session
+            .as_ref()
+            .and_then(|s| s.spanbay_workspace_id.clone())
+            .or_else(|| self.active_workspace_id.clone());
+        let expected_sid = self.thread.session_id.clone();
+        let expected_ws = ws_id.clone();
+        let lang = crate::ui::active_language(cx);
+        self.triggers.object_search_task = None;
+        self.triggers.object_search_debounce_task =
+            Some(cx.spawn(async move |weak: WeakEntity<Self>, cx| {
+                cx.background_executor()
+                    .timer(SIDEBAR_SEARCH_DEBOUNCE)
+                    .await;
+                let _ = weak.update(cx, |this, cx| {
+                    if this.triggers.object_search_epoch != epoch
+                        || !this.triggers.is_open()
+                        || this.thread.session_id != expected_sid
+                    {
+                        return;
+                    }
+                    this.triggers.object_search_debounce_task = None;
+                    let sid_bg = expected_sid.clone();
+                    let ws_bg = ws_id.clone();
+                    let q_bg = query.clone();
+                    let cb_sid = expected_sid.clone();
+                    let cb_ws = expected_ws.clone();
+                    this.triggers.object_search_task = Some(spawn_blocking_into(
+                        cx,
+                        move |state| {
+                            search_spanbay_objects(
+                                state,
+                                ws_bg.as_deref(),
+                                &sid_bg,
+                                &q_bg,
+                                need_history,
+                                need_chats,
+                                lang,
+                            )
+                        },
+                        move |this, hits, cx| {
+                            let current_ws = this
+                                .session
+                                .as_ref()
+                                .and_then(|s| s.spanbay_workspace_id.as_deref())
+                                .or(this.active_workspace_id.as_deref());
+                            if this.triggers.object_search_epoch != epoch
+                                || !this.triggers.is_open()
+                                || this.thread.session_id != cb_sid
+                                || current_ws != cb_ws.as_deref()
+                            {
+                                return;
+                            }
+                            for items in hits.values() {
+                                for item in items {
+                                    if let Some(k) = item
+                                        .meta
+                                        .to_context_ref()
+                                        .and_then(|r| context_ref_cache_key(&r))
+                                    {
+                                        this.triggers.chip_meta_cache.insert(k, item.meta.clone());
+                                    }
+                                }
+                            }
+                            if let Some(cache) = this.triggers.object_cache.as_mut() {
+                                cache.set_search_overlay(hits);
+                            }
+                            this.rebuild_trigger_candidates(true, cx);
+                            cx.notify();
+                        },
+                    ));
+                });
+            }));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffLineKind {
+    Context,
+    Add,
+    Del,
+}
+
+/// Flattened row for virtualized diff rendering (pre-expanded tabs & shared strings).
+#[derive(Debug, Clone)]
+pub enum ReviewDiffRow {
+    HunkHeader {
+        hunk_ix: usize,
+        header: SharedString,
+    },
+    Line {
+        hunk_ix: usize,
+        line_ix: usize,
+        kind: DiffLineKind,
+        line_no: usize,
+        text: SharedString,
+    },
+    Omitted(usize),
+}
+
+#[derive(Clone)]
+pub struct CachedReviewDiff {
+    pub key: String,
+    pub rows: Arc<[ReviewDiffRow]>,
+    pub list_state: ListState,
+    pub binary: bool,
+}
+
+pub(super) struct SessionExtras {
+    pub(super) changes: Vec<FileChange>,
+    pub(super) processes: Vec<BackgroundProcess>,
+    pub(super) queue: Vec<QueuedTurn>,
+    pub(super) workspace_info: Option<WorkspaceInfo>,
+    pub(super) environments: Vec<EnvironmentDto>,
+    pub(super) skills: Vec<AgentSkill>,
+}
+
+pub(super) fn load_session_extras(state: &AppState, session: &AgentSession) -> SessionExtras {
+    let sid = session.id.as_str();
+    let dir = session.workspace_dir.as_deref();
+    SessionExtras {
+        changes: agent_changes_list_impl(state, sid).unwrap_or_default(),
+        processes: agent_process_list_impl(state, Some(sid)).unwrap_or_default(),
+        queue: agent_queue_list_impl(state, sid).unwrap_or_default(),
+        workspace_info: dir.and_then(|p| agent_workspace_info_impl(state, p).ok()),
+        environments: session
+            .spanbay_workspace_id
+            .clone()
+            .and_then(|wid| environment_list_impl(state, wid).ok())
+            .unwrap_or_default(),
+        skills: agent_skill_list_impl(state, dir).unwrap_or_default(),
     }
 }

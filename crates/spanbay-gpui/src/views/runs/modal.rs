@@ -23,7 +23,7 @@ use crate::ui::{
 };
 
 use super::changes::render_changes_tab;
-use super::graph::{build_modal_graph_layout, render_execution_graph};
+use super::graph::render_execution_graph;
 use super::modal_chrome::{
     render_modal_footer, render_modal_telemetry, render_modal_view_bar, render_processes_tray,
 };
@@ -68,11 +68,11 @@ pub struct WorkflowMonitorModal {
     pub node_recovery_input: Entity<InputState>,
     pub full_output_dialog: Option<(String, String)>,
     pub full_output_viewer: Entity<PayloadViewer>,
-    pub full_output_sig: Option<(String, usize)>,
+    pub full_output_sig: Option<(String, usize, usize)>,
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<WorkflowModalHandoff>>,
     pub(super) tick_task: Option<Task<()>>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) tasks: super::modal_io::ModalTaskState,
 }
 
 impl WorkflowMonitorModal {
@@ -118,7 +118,7 @@ impl WorkflowMonitorModal {
             status_msg: None,
             pending_handoff: Cell::new(None),
             tick_task: None,
-            _tasks: Vec::new(),
+            tasks: super::modal_io::ModalTaskState::default(),
         }
     }
 
@@ -153,6 +153,7 @@ impl WorkflowMonitorModal {
         self.open = true;
         self.session_id = session_id;
         self.full_output_dialog = None;
+        self.full_output_sig = None;
         self.status_msg = None;
         if session_changed || run_changed {
             self.run_id = focus_run_id;
@@ -163,6 +164,7 @@ impl WorkflowMonitorModal {
             self.user_cleared_selection = false;
             self.expanded_sections.clear();
             self.pinned_positions.clear();
+            self.tasks.invalidate_layout();
             self.drag_state = None;
             self.alignment_guides.clear();
         }
@@ -188,6 +190,7 @@ impl WorkflowMonitorModal {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.full_output_dialog = None;
+        self.full_output_sig = None;
         self.tick_task = None;
         cx.notify();
     }
@@ -199,6 +202,7 @@ impl WorkflowMonitorModal {
             return false;
         }
         if self.full_output_dialog.take().is_some() {
+            self.full_output_sig = None;
             cx.notify();
             return true;
         }
@@ -232,6 +236,7 @@ impl WorkflowMonitorModal {
         self.user_cleared_selection = false;
         self.expanded_sections.clear();
         self.pinned_positions.clear();
+        self.tasks.invalidate_layout();
         self.drag_state = None;
         self.alignment_guides.clear();
         self.load_topology(cx);
@@ -303,6 +308,7 @@ impl WorkflowMonitorModal {
         if !self.expanded_groups.remove(&group_id) {
             self.expanded_groups.insert(group_id);
         }
+        self.tasks.invalidate_layout();
         cx.notify();
     }
 
@@ -317,6 +323,7 @@ impl WorkflowMonitorModal {
                 self.expanded_groups.insert(id.clone());
             }
         }
+        self.tasks.invalidate_layout();
         cx.notify();
     }
 
@@ -346,6 +353,7 @@ impl WorkflowMonitorModal {
                 self.layout_policy.swimlanes = false;
             }
             self.pinned_positions.clear();
+            self.tasks.invalidate_layout();
             self.drag_state = None;
             self.alignment_guides.clear();
             cx.notify();
@@ -357,6 +365,7 @@ impl WorkflowMonitorModal {
             CrossAlignment::Start => CrossAlignment::Center,
             CrossAlignment::Center | CrossAlignment::Barycenter => CrossAlignment::Start,
         };
+        self.tasks.invalidate_layout();
         cx.notify();
     }
 
@@ -366,6 +375,7 @@ impl WorkflowMonitorModal {
             self.layout_policy.direction = LayoutDirection::LeftToRight;
         }
         self.pinned_positions.clear();
+        self.tasks.invalidate_layout();
         self.drag_state = None;
         self.alignment_guides.clear();
         cx.notify();
@@ -373,6 +383,7 @@ impl WorkflowMonitorModal {
 
     pub fn reset_pinned_layout(&mut self, cx: &mut Context<Self>) {
         self.pinned_positions.clear();
+        self.tasks.invalidate_layout();
         self.drag_state = None;
         self.alignment_guides.clear();
         cx.notify();
@@ -380,6 +391,7 @@ impl WorkflowMonitorModal {
 
     pub fn unpin_node(&mut self, node_id: &str, cx: &mut Context<Self>) {
         if self.pinned_positions.remove(node_id).is_some() {
+            self.tasks.invalidate_layout();
             cx.notify();
         }
     }
@@ -422,29 +434,24 @@ impl Render for WorkflowMonitorModal {
         let header = render_modal_header(self, cx);
         let footer = render_modal_footer(self, cx);
 
+        self.ensure_graph_layout_cache(cx);
         let body: AnyElement = if let Some(topo) = &self.topology {
             let (active_tab, is_auto) = self.effective_tab(topo);
             let graph_ok = is_graph_available(topo);
             let layout = (active_tab == WorkflowTab::Graph || self.selected_node_id.is_some())
-                .then(|| build_modal_graph_layout(self, topo, cx));
+                .then(|| self.tasks.cached_graph_layout.as_ref().map(|(_, l)| l))
+                .flatten();
 
-            let telemetry = render_modal_telemetry(self, topo, layout.as_ref(), cx);
+            let telemetry = render_modal_telemetry(self, topo, layout, cx);
             let proc_tray = self.show_processes.then(|| render_processes_tray(self, cx));
-            let view_bar = render_modal_view_bar(
-                self,
-                topo,
-                active_tab,
-                is_auto,
-                graph_ok,
-                layout.as_ref(),
-                cx,
-            );
+            let view_bar =
+                render_modal_view_bar(self, topo, active_tab, is_auto, graph_ok, layout, cx);
 
             let stage: AnyElement = if active_tab == WorkflowTab::Changes {
                 render_changes_tab(self, cx)
             } else {
                 let main_pane: AnyElement = match active_tab {
-                    WorkflowTab::Graph => match &layout {
+                    WorkflowTab::Graph => match layout {
                         Some(l) => render_execution_graph(self, l, cx),
                         None => render_steps_view(self, topo, cx),
                     },
@@ -476,9 +483,7 @@ impl Render for WorkflowMonitorModal {
                         .into_any_element(),
                     WorkflowTab::Changes => div().into_any_element(),
                 };
-                let inspector = layout
-                    .as_ref()
-                    .and_then(|l| render_node_inspector(self, topo, l, cx));
+                let inspector = layout.and_then(|l| render_node_inspector(self, topo, l, cx));
 
                 if let Some(insp_el) = inspector {
                     h_resizable("wf-modal-split")
@@ -544,10 +549,14 @@ impl Render for WorkflowMonitorModal {
             on_close,
         ));
 
-        if let Some((title, content)) = self.full_output_dialog.clone() {
-            let sig = (title.clone(), content.len());
-            if self.full_output_sig.as_ref() != Some(&sig) {
-                self.full_output_sig = Some(sig);
+        if let Some((title, content)) = self.full_output_dialog.as_ref() {
+            let content_ptr = content.as_ptr() as usize;
+            let changed = self.full_output_sig.as_ref().is_none_or(|(t, len, ptr)| {
+                t != title || *len != content.len() || *ptr != content_ptr
+            });
+            if changed {
+                let content = content.clone();
+                self.full_output_sig = Some((title.clone(), content.len(), content_ptr));
                 self.full_output_viewer.update(cx, |v, cx| {
                     v.set_text(content, None, window, cx);
                 });
@@ -567,7 +576,7 @@ impl Render for WorkflowMonitorModal {
                 .into_any_element();
             root = root.child(modal_dialog(
                 "wf-full-out-modal",
-                title,
+                title.as_str(),
                 820.0,
                 sub_body,
                 sub_foot,

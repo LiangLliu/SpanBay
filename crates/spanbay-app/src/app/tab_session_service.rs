@@ -325,9 +325,16 @@ pub fn tab_session_restore(
     session: &TabSession,
 ) -> Result<RestoredSession, AppError> {
     let workspace_id = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let mut saved_ids: Vec<String> = session
+        .tabs
+        .iter()
+        .filter_map(|entry| entry.request_id.clone())
+        .collect();
+    saved_ids.sort();
+    saved_ids.dedup();
     let requests = state
         .store()
-        .list_requests(workspace_id.as_str())
+        .get_requests_by_ids(workspace_id.as_str(), &saved_ids)
         .map_err(command_error)?;
     restore_tabs(session, &workspace_id, &requests)
 }

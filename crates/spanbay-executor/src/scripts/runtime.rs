@@ -30,7 +30,7 @@ use spanbay_model::{
 #[derive(Clone)]
 pub(super) struct HostState {
     pub(super) request: Request,
-    pub(super) response: Option<ExecutionResult>,
+    pub(super) response: Option<Arc<ExecutionResult>>,
     pub(super) ai: Option<AiScriptResult>,
     pub(super) environment: Option<Environment>,
     pub(super) cancel: Option<CancelToken>,
@@ -103,22 +103,31 @@ pub fn run_scripts(mut input: ScriptInput) -> ScriptOutput {
         .iter()
         .all(|script| script.source.trim().is_empty())
     {
-        return run_scripts_inline(input, &Mutex::new(String::new()));
+        return into_output_of(input);
     }
     let scripts = std::mem::take(&mut input.scripts);
     let first_label = scripts
         .first()
         .map(|script| script.label.clone())
         .unwrap_or_default();
+    let shared_response = input.response.take().map(Arc::new);
+    let fallback_response = shared_response.clone();
     let fallback = input.clone();
     input.scripts = scripts;
-    let failed = move |source: String, message: String| {
+    let make_failed = |mut fallback: ScriptInput,
+                       fallback_response: Option<Arc<ExecutionResult>>,
+                       source: String,
+                       message: String| {
+        fallback.response =
+            fallback_response.map(|arc| Arc::try_unwrap(arc).unwrap_or_else(|arc| (*arc).clone()));
         let mut output = into_output_of(fallback);
         output.error = Some(ScriptError { source, message });
         output
     };
     if STUCK_WORKERS.load(Ordering::Relaxed) >= MAX_STUCK_WORKERS {
-        return failed(
+        return make_failed(
+            fallback,
+            fallback_response,
             first_label,
             "Earlier scripts are still running after a timeout; restart SpanBay to stop them"
                 .to_owned(),
@@ -136,7 +145,7 @@ pub fn run_scripts(mut input: ScriptInput) -> ScriptOutput {
         std::thread::Builder::new()
             .name("spanbay-script".to_owned())
             .spawn(move || {
-                let _ = sender.send(run_scripts_inline(input, &current));
+                let _ = sender.send(run_scripts_inline(input, shared_response, &current));
                 if state
                     .compare_exchange(
                         WORKER_RUNNING,
@@ -157,16 +166,25 @@ pub fn run_scripts(mut input: ScriptInput) -> ScriptOutput {
             .clone()
     };
     if let Err(error) = spawned {
-        return failed(
+        return make_failed(
+            fallback,
+            fallback_response,
             source(),
             format!("could not start the script thread: {error}"),
         );
     }
     loop {
         let message = match receiver.recv_timeout(Duration::from_millis(25)) {
-            Ok(output) => return output,
+            Ok((mut output, resp_arc)) => {
+                drop(fallback_response);
+                output.response =
+                    resp_arc.map(|arc| Arc::try_unwrap(arc).unwrap_or_else(|arc| (*arc).clone()));
+                return output;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return failed(
+                return make_failed(
+                    fallback,
+                    fallback_response,
                     source(),
                     "The script engine stopped unexpectedly".to_owned(),
                 );
@@ -193,11 +211,14 @@ pub fn run_scripts(mut input: ScriptInput) -> ScriptOutput {
             .is_err()
         {
             STUCK_WORKERS.fetch_sub(1, Ordering::AcqRel);
-            if let Ok(output) = receiver.try_recv() {
+            if let Ok((mut output, resp_arc)) = receiver.try_recv() {
+                drop(fallback_response);
+                output.response =
+                    resp_arc.map(|arc| Arc::try_unwrap(arc).unwrap_or_else(|arc| (*arc).clone()));
                 return output;
             }
         }
-        return failed(source(), message);
+        return make_failed(fallback, fallback_response, source(), message);
     }
 }
 
@@ -224,11 +245,15 @@ fn into_output_of(input: ScriptInput) -> ScriptOutput {
 
 /// Runs the scripts of one phase on the current thread; `current` follows the label of the script
 /// that is running so an abandoned phase can name it.
-fn run_scripts_inline(input: ScriptInput, current: &Mutex<String>) -> ScriptOutput {
+fn run_scripts_inline(
+    input: ScriptInput,
+    response: Option<Arc<ExecutionResult>>,
+    current: &Mutex<String>,
+) -> (ScriptOutput, Option<Arc<ExecutionResult>>) {
     let deadline = Instant::now() + input.limits.wall_clock_limit;
     let mut state = HostState {
         request: input.request,
-        response: input.response,
+        response,
         ai: input.ai,
         environment: input.environment,
         cancel: input.cancel,
@@ -298,7 +323,10 @@ fn run_scripts_inline(input: ScriptInput, current: &Mutex<String>) -> ScriptOutp
 /// Turns the shared host into the final output. The thread-local reference is always released
 /// before this runs, so the unique-owner path is the normal one; a surviving reference is
 /// reported as a script error instead of panicking.
-fn into_output(host: SharedHost, error: Option<ScriptError>) -> ScriptOutput {
+fn into_output(
+    host: SharedHost,
+    error: Option<ScriptError>,
+) -> (ScriptOutput, Option<Arc<ExecutionResult>>) {
     let (host, error) = match Rc::try_unwrap(host) {
         Ok(cell) => (cell.into_inner(), error),
         Err(shared) => {
@@ -313,23 +341,26 @@ fn into_output(host: SharedHost, error: Option<ScriptError>) -> ScriptOutput {
         }
     };
 
-    ScriptOutput {
-        request: host.request,
-        response: host.response,
-        environment: host.environment,
-        collection_variables: host.collection_variables,
-        globals: host.globals,
-        mutations: host.mutations,
-        local: host.local,
-        tests: host.tests,
-        console: host.console,
-        error,
-        next_request: host.next_request,
-        confirmation_required: host.confirmation_required,
-        cookie_jar: host.cookie_jar,
-        cookie_writes: host.cookie_writes,
-        cookie_deletes: host.cookie_deletes,
-    }
+    (
+        ScriptOutput {
+            request: host.request,
+            response: None,
+            environment: host.environment,
+            collection_variables: host.collection_variables,
+            globals: host.globals,
+            mutations: host.mutations,
+            local: host.local,
+            tests: host.tests,
+            console: host.console,
+            error,
+            next_request: host.next_request,
+            confirmation_required: host.confirmation_required,
+            cookie_jar: host.cookie_jar,
+            cookie_writes: host.cookie_writes,
+            cookie_deletes: host.cookie_deletes,
+        },
+        host.response,
+    )
 }
 
 /// Marks text cut by [`cap_text`].

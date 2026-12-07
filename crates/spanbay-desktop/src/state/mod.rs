@@ -40,7 +40,7 @@ pub use composer_triggers_at::{
 };
 pub use composer_triggers_data::{
     CachedSpanBayObjects, SpanBayObjectItem, load_spanbay_objects_snapshot,
-    resolve_context_ref_metas,
+    resolve_context_ref_metas, search_spanbay_objects,
 };
 pub use flow_graph::{
     FLOW_CARD_ALERT_H, FLOW_CARD_H, FLOW_CARD_W, FLOW_COND_W, FLOW_JOIN_H, FLOW_JOIN_W,
@@ -68,6 +68,7 @@ pub use models_settings::{
 };
 pub use palette::{
     PaletteAction, PaletteCategory, PaletteDynamicItems, PaletteEngine, PaletteItem,
+    contains_ascii_case_insensitive, contains_case_insensitive,
 };
 pub use process_graph::{
     AlignmentGuide, CrossAlignment, DataFlowVisibility, GuideOrientation, LayoutDirection,

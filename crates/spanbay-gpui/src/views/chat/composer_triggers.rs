@@ -1,9 +1,6 @@
 //! Composer `/` and `@` trigger state machine, selection handlers,
 //! and off-UI-thread workspace file & SpanBay object search.
 
-use std::ops::Range;
-use std::time::Duration;
-
 use gpui_kit::{Context, Point, ScrollHandle, Window};
 use spanbay_desktop::core::app::{MAX_CONTEXTS_PER_MESSAGE, workspace_search_files_impl};
 use spanbay_desktop::state::{
@@ -11,6 +8,9 @@ use spanbay_desktop::state::{
     format_at_drill_in_token, is_trigger_left_boundary, load_spanbay_objects_snapshot,
     parse_at_query, parse_trigger_token, parse_trigger_token_allowing_trailing_space,
 };
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
@@ -28,6 +28,8 @@ const FILE_LOADING_DELAY: Duration = Duration::from_millis(200);
 const FILE_SEARCH_DEBOUNCE: Duration = Duration::from_millis(45);
 /// Workspace file search result cap per query.
 const FILE_SEARCH_LIMIT: u32 = 50;
+/// TTL before reusing cached `@` SpanBay object summaries across menu close/reopen.
+const OBJECT_CACHE_TTL: Duration = Duration::from_secs(15);
 
 impl ChatView {
     /// Returns the active session's non-empty bound workspace folder, if any.
@@ -61,18 +63,20 @@ impl ChatView {
         }
         let (text, cursor, token_ranges, has_selection) = {
             let state = self.composer.read(cx);
-            let text = state.value().to_string();
+            let raw_val = state.value();
             let cursor = state.cursor();
-            let ranges: Vec<Range<usize>> = state.tokens().iter().map(|s| s.range()).collect();
+            let token_count = state.tokens().len();
             let has_sel = textarea_has_selection(&self.composer, cx);
-            (text, cursor, ranges, has_sel)
+            let mut hasher = DefaultHasher::new();
+            raw_val.as_bytes().hash(&mut hasher);
+            let snapshot = (hasher.finish(), raw_val.len(), cursor, token_count, has_sel);
+            if !text_edited && self.triggers.last_observed == snapshot {
+                return;
+            }
+            self.triggers.last_observed = snapshot;
+            let ranges: Vec<Range<usize>> = state.tokens().iter().map(|s| s.range()).collect();
+            (raw_val.to_string(), cursor, ranges, has_sel)
         };
-        let snapshot = (text.clone(), cursor, token_ranges.len(), has_selection);
-        if !text_edited && self.triggers.last_observed == snapshot {
-            return;
-        }
-        self.triggers.last_observed = snapshot;
-
         // Keep Esc dismissal alive while the exact token at `start` is unchanged (e.g. after
         // appending `)` or moving the caret), and clear it only when the token text edits.
         if text_edited
@@ -133,16 +137,24 @@ impl ChatView {
             self.reset_trigger_scroll();
         }
         if tok.kind == TriggerKind::At {
-            if !was_open
-                || prev_kind != Some(TriggerKind::At)
-                || self.triggers.object_cache.is_none()
+            let cache_stale = self.triggers.object_cache.is_none()
+                || self
+                    .triggers
+                    .object_cache_loaded_at
+                    .is_some_and(|at| at.elapsed() >= OBJECT_CACHE_TTL);
+            if cache_stale
+                && (!was_open
+                    || prev_kind != Some(TriggerKind::At)
+                    || self.triggers.object_cache.is_none())
             {
                 self.load_spanbay_objects_async(cx);
             }
             self.schedule_workspace_file_search(&tok.query, cx);
+            self.schedule_object_search(cx);
         } else {
             self.cancel_file_search();
             self.cancel_object_load();
+            self.cancel_object_search();
         }
 
         self.rebuild_trigger_candidates(false, cx);
@@ -166,7 +178,8 @@ impl ChatView {
         self.triggers.file_results_dir_prefix = None;
         self.triggers.active_idx = None;
         self.reset_trigger_scroll();
-        self.invalidate_trigger_object_cache();
+        self.cancel_object_load();
+        self.cancel_object_search();
         self.cancel_file_search();
         cx.notify();
     }
@@ -185,13 +198,16 @@ impl ChatView {
         self.triggers.last_disambiguated_file_chip_ids.clear();
         self.triggers.pending_chip_meta_upgrade = false;
         self.triggers.pending_synthetic_chip_fold = false;
-        self.triggers.last_observed = (String::new(), 0, 0, false);
+        self.triggers.last_observed = (0, 0, 0, 0, false);
+        self.invalidate_trigger_object_cache();
     }
 
     /// Drops cached SpanBay objects and cancels any in-flight load (e.g. on workspace switch).
     pub fn invalidate_trigger_object_cache(&mut self) {
         self.triggers.object_cache = None;
+        self.triggers.object_cache_loaded_at = None;
         self.cancel_object_load();
+        self.cancel_object_search();
     }
 
     fn cancel_object_load(&mut self) {
@@ -213,6 +229,7 @@ impl ChatView {
     pub fn exit_category_filter(&mut self, cx: &mut Context<Self>) {
         if self.triggers.cat_filter.take().is_some() {
             self.reset_trigger_scroll();
+            self.schedule_object_search(cx);
             self.rebuild_trigger_candidates(false, cx);
             cx.notify();
         }
@@ -311,6 +328,7 @@ impl ChatView {
             TriggerRowAction::OpenCategory(group) => {
                 self.triggers.cat_filter = Some(group);
                 self.reset_trigger_scroll();
+                self.schedule_object_search(cx);
                 self.rebuild_trigger_candidates(false, cx);
                 cx.notify();
             }
@@ -559,6 +577,8 @@ impl ChatView {
                     }
                 }
                 this.triggers.object_cache = Some(cache);
+                this.triggers.object_cache_loaded_at = Some(Instant::now());
+                this.schedule_object_search(cx);
                 this.rebuild_trigger_candidates(true, cx);
                 cx.notify();
             },

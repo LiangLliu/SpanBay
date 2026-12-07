@@ -307,6 +307,7 @@ pub(crate) fn write_dir(
     include_secrets: bool,
     now_ms: i64,
     owned: &HashMap<String, String>,
+    known_on_disk: Option<&HashMap<String, String>>,
 ) -> Result<ExportOutcome, AppError> {
     if !dir.is_absolute() {
         return Err(AppError::validation(
@@ -325,13 +326,22 @@ pub(crate) fn write_dir(
 
     let mut written = 0_u32;
     let mut skipped_newer = Vec::new();
+    let mut owned_now = Vec::with_capacity(files.len());
     for (path, file) in &files {
         let target = dir.join(path);
-        let existing = read_existing(&target);
-        if existing.as_deref() == Some(file.bytes.as_slice()) {
+        let file_fp = fingerprint(&file.bytes);
+        let cached_match = known_on_disk.and_then(|map| map.get(path)) == Some(&file_fp);
+        let existing = if cached_match {
+            None
+        } else {
+            read_existing(&target)
+        };
+        let unchanged = cached_match || existing.as_deref() == Some(file.bytes.as_slice());
+        if unchanged {
             if include_secrets {
                 let _ = spanbay_base::platform::restrict_file_to_owner(&target);
             }
+            owned_now.push((path.clone(), file_fp));
             continue;
         }
         if let (Some(local), Some(on_disk)) = (
@@ -344,6 +354,7 @@ pub(crate) fn write_dir(
         }
         write_file(&target, &file.bytes, include_secrets)?;
         written += 1;
+        owned_now.push((path.clone(), file_fp));
     }
 
     let mut removed = 0_u32;
@@ -371,11 +382,6 @@ pub(crate) fn write_dir(
         }
     }
 
-    let owned_now = files
-        .iter()
-        .filter(|(path, _)| !skipped_newer.contains(path))
-        .map(|(path, file)| (path.clone(), fingerprint(&file.bytes)))
-        .collect();
     let listed: Vec<String> = files.into_keys().collect();
     let unchanged = previous
         .as_ref()

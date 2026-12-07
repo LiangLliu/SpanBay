@@ -5,7 +5,8 @@ use rusqlite::params;
 
 use spanbay_model::ai_request::RequestMode;
 use spanbay_model::hierarchy::{
-    CollectionSummary, FolderSummary, RequestSummary, URL_SUMMARY_MAX_CHARS, WorkspaceTree,
+    CollectionSummary, FolderSummary, RequestSummary, SidebarRequest, URL_SUMMARY_MAX_CHARS,
+    WorkspaceTree,
 };
 use spanbay_model::models::{CollectionId, FolderId, RequestId, WorkspaceId};
 
@@ -127,6 +128,45 @@ impl WorkspaceStore {
         Ok(requests)
     }
 
+    /// Reads just the fields shown or searched in the Requests sidebar, with full URLs.
+    pub fn list_request_sidebar_rows(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<SidebarRequest>, StorageError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, collection_id, folder_id, name, method, mode, url, agent_touched_ms
+             FROM requests WHERE workspace_id = ?1
+             ORDER BY position ASC, created_at ASC, id ASC",
+        )?;
+        let rows = statement.query_map(params![workspace_id.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+            ))
+        })?;
+        let mut requests = Vec::new();
+        for row in rows {
+            let (id, collection_id, folder_id, name, method, mode, url, agent_touched_ms) = row?;
+            requests.push(SidebarRequest {
+                method: http_method_from_storage(&id, &method)?,
+                mode: RequestMode::parse(&mode).unwrap_or_default(),
+                id,
+                collection_id,
+                folder_id,
+                name,
+                url,
+                agent_touched_ms,
+            });
+        }
+        Ok(requests)
+    }
+
     /// The requests of a collection that sit in a folder, paired with that folder: what a folder
     /// delete is about to unlink.
     pub fn folder_request_links(
@@ -160,17 +200,19 @@ impl WorkspaceStore {
         request_id: &RequestId,
         folder_id: &FolderId,
     ) -> Result<bool, StorageError> {
-        let changed = self.connection.execute(
-            "UPDATE requests SET folder_id = ?3,
-                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-             WHERE workspace_id = ?1 AND id = ?2 AND folder_id IS NULL
-               AND collection_id = (SELECT collection_id FROM folders WHERE id = ?3)",
-            params![
+        let changed = self
+            .connection
+            .prepare_cached(
+                "UPDATE requests SET folder_id = ?3,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE workspace_id = ?1 AND id = ?2 AND folder_id IS NULL
+                   AND collection_id = (SELECT collection_id FROM folders WHERE id = ?3)",
+            )?
+            .execute(params![
                 workspace_id.as_str(),
                 request_id.as_str(),
                 folder_id.as_str()
-            ],
-        )?;
+            ])?;
         Ok(changed > 0)
     }
 }

@@ -10,9 +10,9 @@ use spanbay_desktop::core::client_config::{ClientApp, SnippetClient};
 use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
-    Anchor, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary, btn_secondary,
-    card, diff_lines_preview, field_row, h_row, icon_xs, menu_divider, menu_option, palette,
-    popover, section_heading, select_pill, settings_sub_well, tab_bar_segmented, tab_item,
+    Anchor, Disableable as _, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary,
+    btn_secondary, card, diff_lines_preview, field_row, h_row, icon_xs, menu_divider, menu_option,
+    palette, popover, section_heading, select_pill, settings_sub_well, tab_bar_segmented, tab_item,
     text_input, to_hsla, toggle_switch, v_col,
 };
 
@@ -463,16 +463,13 @@ pub fn render_modal_footer(
                             "conn-restore-btn",
                             pr.prov_connect_sheet_body_restore_previous(),
                         )
+                        .disabled(sheet.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.restore_prev(cx))),
                     )
                     .child(
-                        btn_secondary("conn-verify-btn", pr.gwa_gateway_writer_test()).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if !this.busy {
-                                    this.run_verify(cx);
-                                }
-                            }),
-                        ),
+                        btn_secondary("conn-verify-btn", pr.gwa_gateway_writer_test())
+                            .disabled(sheet.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.run_verify(cx))),
                     )
                     .child(
                         btn_primary("conn-done-btn", pr.prov_connect_modal_done_btn())
@@ -493,8 +490,9 @@ pub fn render_modal_footer(
                                 pr.prov_connect_sheet_body_backup_write_config()
                             },
                         )
+                        .disabled(sheet.busy || sheet.available_models.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.busy && !this.available_models.is_empty() {
+                            if !this.available_models.is_empty() {
                                 this.apply_connect(cx);
                             }
                         })),
@@ -518,6 +516,7 @@ pub fn render_modal_footer(
                             "conn-mint-snip",
                             pr.prov_connect_sheet_body_mint_token_fill_snippets(),
                         )
+                        .disabled(sheet.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.mint_snippet_token(cx))),
                     );
             }

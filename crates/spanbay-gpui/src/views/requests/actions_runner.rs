@@ -13,7 +13,7 @@ use spanbay_desktop::core::model::events::RunnerEvent;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{runtime, subscribe_stream_into};
 use crate::ui::Tone;
 
 use super::RequestsView;
@@ -51,9 +51,9 @@ impl RequestsView {
             .requests
             .iter()
             .filter(|r| {
-                r.collection_id.as_ref().map(|c| c.as_str()) == Some(collection_id.as_str())
+                r.collection_id.as_deref() == Some(collection_id.as_str())
                     && match &folder_id {
-                        Some(fid) => r.folder_id.as_ref().map(|f| f.as_str()) == Some(fid.as_str()),
+                        Some(fid) => r.folder_id.as_deref() == Some(fid.as_str()),
                         None => true,
                     }
             })
@@ -137,10 +137,10 @@ impl RequestsView {
             }
             cx.notify();
         });
-        self._tasks.push(sub);
+        self.tab_stream_tasks.insert(tab_id.clone(), sub);
 
         let tid_r = tab_id.clone();
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move {
                 run_collection_impl(&state, input, Some(cancel_id), sink.as_ref()).await
@@ -193,7 +193,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 
@@ -322,7 +321,7 @@ impl RequestsView {
         let is_col = c.is_collection;
         let snapshot = c.clone();
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 if is_col {
@@ -396,7 +395,6 @@ impl RequestsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 

@@ -78,7 +78,8 @@ pub use identity::{
 };
 pub use key_models::{KeyModel, list_key_models, replace_key_models};
 pub use key_secrets::{
-    ResolvedKey, get_resolved_key, list_resolved_keys, reveal_key, set_key_management_token,
+    ResolvedKey, get_resolved_key, list_resolved_keys, list_resolved_keys_with_scopes, reveal_key,
+    set_key_management_token,
 };
 #[cfg(feature = "test-support")]
 pub use keys::set_key_enabled_at_for_test;
@@ -94,8 +95,8 @@ pub use ledger::{
     referenced_backups,
 };
 pub use log::{
-    LogWrite, PruneLimits, PruneReport, clear_log, count_log, get_log, insert_log, list_log,
-    log_id_for_request_id, new_request_id, prune_log, query_log_page,
+    LogWrite, PruneLimits, PruneReport, clear_log, count_log, get_log, insert_log,
+    insert_log_batch, list_log, log_id_for_request_id, new_request_id, prune_log, query_log_page,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use model_capabilities::set_model_capabilities_override;
@@ -125,7 +126,8 @@ pub use probe_runs::{
 #[cfg(test)]
 pub use provider_secrets::set_custom_balance;
 pub use provider_secrets::{
-    HeaderHints, provider_header_hints, resolve_provider_headers, resolved_custom_balance,
+    HeaderHints, provider_header_hints, resolve_provider_headers,
+    resolve_provider_headers_with_scopes, resolved_custom_balance,
 };
 #[cfg(feature = "test-support")]
 pub use provider_state::overwrite_provider_base_url_for_test;
@@ -141,7 +143,8 @@ pub use sniff_create::{
 pub use usage::{
     FailureCount, GatewayTodayOps, MINUTE_RETENTION_DAYS, UsageFailure, UsageLatency,
     failure_counts, prune_usage, today_gateway_ops, today_gateway_rows, upsert_rollup,
-    usage_failures, usage_latency, usage_latency_modes, usage_retention_preview, usage_rows,
+    upsert_rollup_batch, usage_failures, usage_latency, usage_latency_modes,
+    usage_retention_preview, usage_rows,
 };
 
 // `atomic` here is the AppError flavour (`crate::sqlite::atomic` needs E: From<rusqlite::Error>).

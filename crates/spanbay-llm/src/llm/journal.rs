@@ -143,7 +143,8 @@ pub(crate) struct FinalizedJournal {
     pub facts: Option<AttemptedCore>,
     pub serving: bool,
     pub usage: HubUsage,
-    pub generated: String,
+    /// Estimated output tokens tallied incrementally from generated text (`None` when empty).
+    pub generated_tokens: Option<u64>,
     pub timing: Option<TimingJson>,
     pub outcome: &'static str,
     pub protocol_out: Option<Protocol>,
@@ -160,7 +161,8 @@ pub(crate) struct JournalCore {
     last: Option<AttemptedCore>,
     skipped: SkippedAttribution,
     usage: HubUsage,
-    generated: String,
+    generated_tally: spanbay_model::tokens::Tally,
+    generated_bytes: usize,
     logged: bool,
 }
 
@@ -176,7 +178,8 @@ impl JournalCore {
             last: None,
             skipped: SkippedAttribution::None,
             usage: HubUsage::default(),
-            generated: String::new(),
+            generated_tally: spanbay_model::tokens::Tally::default(),
+            generated_bytes: 0,
             logged: false,
         }
     }
@@ -326,11 +329,11 @@ impl JournalCore {
     }
 
     pub(crate) fn generated(&mut self, text: &str) {
-        if self.generated.len() < crate::llm::hub::MAX_TEXT_BYTES {
-            self.generated.push_str(text);
+        if !text.is_empty() && self.generated_bytes < crate::llm::hub::MAX_TEXT_BYTES {
+            self.generated_tally.text(text);
+            self.generated_bytes = self.generated_bytes.saturating_add(text.len());
         }
     }
-
     pub(crate) fn add_usage(&mut self, usage: &HubUsage) {
         self.usage.merge(usage);
     }
@@ -480,12 +483,15 @@ impl JournalCore {
                 .and_then(|last| last.meta.upstream_request_id.clone()),
             ..RequestLogEntry::default()
         };
+        let generated_tokens = (self.generated_bytes > 0).then(|| self.generated_tally.tokens());
+        self.generated_tally = spanbay_model::tokens::Tally::default();
+        self.generated_bytes = 0;
         Some(FinalizedJournal {
             entry,
             facts,
             serving,
             usage: std::mem::take(&mut self.usage),
-            generated: std::mem::take(&mut self.generated),
+            generated_tokens,
             timing,
             outcome,
             protocol_out,

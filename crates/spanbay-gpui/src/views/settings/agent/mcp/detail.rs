@@ -2,7 +2,7 @@
 //! discovered tools with review banner & per-tool toggles, collapsible redacted logs, and delete.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    Context, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
 use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus, McpTrustState};
@@ -10,14 +10,15 @@ use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::AgentToolEntry;
 
 use crate::ui::{
-    Disableable as _, ScrollableElement as _, Tone, btn_danger_link, disclosure_row_btn, h_row,
-    inline_tag, mcp_btn_primary_sm, mcp_btn_warning_sm, mono_font_family, palette, text_tooltip,
+    Disableable as _, PaginationBar, Tone, btn_danger_link, h_row, inline_tag, mcp_btn_primary_sm,
+    mcp_btn_warning_sm, mono_font_family, page_slice, pagination_bar, palette, text_tooltip,
     to_hsla, toggle_switch_md, v_col,
 };
 
 use super::McpSettingsView;
 use super::form::{render_back_button, render_config_editor, render_mode_toggle};
 use super::list::review_tool_count;
+use super::logs::render_logs_card;
 
 pub(super) fn render_detail_page(
     view: &McpSettingsView,
@@ -345,9 +346,12 @@ fn render_tools_card(
         );
     }
 
+    const TOOLS_PAGE_SIZE: usize = 50;
     let shared = crate::ui::tr(cx).shared();
     let total = server_tools.len();
-    for (idx, tool) in server_tools.into_iter().enumerate() {
+    let (page_tools, clamped_page, _) = page_slice(&server_tools, view.tools_page, TOOLS_PAGE_SIZE);
+    for (local_idx, tool) in page_tools.iter().copied().enumerate() {
+        let idx = clamped_page * TOOLS_PAGE_SIZE + local_idx;
         let policy_key = tool.info.policy_key.clone().unwrap_or_default();
         let short_name = policy_key
             .strip_prefix(&prefix)
@@ -411,161 +415,43 @@ fn render_tools_card(
         if !enabled {
             row = row.opacity(0.58);
         }
-        if idx + 1 < total {
+        if local_idx + 1 < page_tools.len() {
             row = row
                 .border_b_1()
                 .border_color(to_hsla(p.line.composite_over(p.surface)));
         }
         card = card.child(row);
     }
-
-    card
-}
-
-fn render_logs_card(
-    view: &McpSettingsView,
-    sv: &AgentMcpServerView,
-    cx: &mut Context<McpSettingsView>,
-) -> gpui_kit::Div {
-    let p = palette(cx);
-    let s = crate::ui::tr(cx).settings();
-    let lines = view.logs.get(&sv.server.id);
-    let count = lines.map_or(0, Vec::len);
-    let sid_toggle = sv.server.id.clone();
-    let header_content = h_row()
-        .w_full()
-        .justify_between()
-        .gap(px(12.0))
-        .child(
-            h_row()
-                .gap(px(6.0))
-                .text_size(px(13.0))
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(to_hsla(p.ink))
-                .child(if view.logs_open { "▾" } else { "›" })
-                .child(s.mcp_logs_title()),
-        )
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(to_hsla(p.muted))
-                .child(s.mcp_logs_summary(count)),
+    if total > TOOLS_PAGE_SIZE {
+        let bar = PaginationBar {
+            id_prefix: "mcp-tools-pg",
+            page: clamped_page,
+            page_size: TOOLS_PAGE_SIZE,
+            total,
+            page_sizes: &[],
+            loading: false,
+            compact: false,
+        };
+        let pg = pagination_bar(
+            bar,
+            |this: &mut McpSettingsView, next_page, cx| {
+                this.tools_page = next_page;
+                cx.notify();
+            },
+            None::<fn(&mut McpSettingsView, usize, &mut Context<McpSettingsView>)>,
+            cx,
         );
-    let header = disclosure_row_btn("mcp-logs-header", view.logs_open, header_content, cx)
-        .px(px(18.0))
-        .py(px(13.0))
-        .on_click(cx.listener(move |this, _, _, cx| this.toggle_logs(sid_toggle.clone(), cx)));
-
-    let mut card = McpSettingsView::surface_card(cx).child(header);
-    if view.logs_open {
-        let content = match lines {
-            Some(ls) if !ls.is_empty() => {
-                let mut body = v_col()
-                    .id("mcp-logs-body")
-                    .w_full()
-                    .max_h(px(240.0))
-                    .overflow_y_scrollbar()
-                    .gap(px(3.0))
-                    .px(px(18.0))
-                    .pt(px(12.0))
-                    .pb(px(16.0))
-                    .bg(to_hsla(p.sunken))
-                    .border_t_1()
-                    .border_color(to_hsla(p.line.composite_over(p.sunken)))
-                    .font_family(mono_font_family(cx))
-                    .text_size(px(11.5))
-                    .line_height(relative(1.55))
-                    .text_color(to_hsla(p.ink));
-                for line in ls {
-                    body = body.child(render_log_line(line, cx));
-                }
-                body.into_any_element()
-            }
-            _ => div()
-                .w_full()
+        card = card.child(
+            div()
                 .px(px(18.0))
-                .pt(px(12.0))
-                .pb(px(16.0))
-                .bg(to_hsla(p.sunken))
+                .py(px(8.0))
+                .bg(to_hsla(p.pane))
                 .border_t_1()
-                .border_color(to_hsla(p.line.composite_over(p.sunken)))
-                .font_family(mono_font_family(cx))
-                .text_size(px(11.5))
-                .line_height(relative(1.55))
-                .text_color(to_hsla(p.muted))
-                .child(s.mcp_logs_empty())
-                .into_any_element(),
-        };
-        card = card.child(content);
+                .border_color(to_hsla(p.line.composite_over(p.surface)))
+                .child(pg),
+        );
     }
     card
-}
-
-fn render_log_line(line: &str, cx: &gpui_kit::App) -> gpui_kit::Div {
-    let p = palette(cx);
-    let trimmed = line.trim();
-    let (ts_opt, after_ts) = if let Some((first, rest)) = trimmed.split_once(' ')
-        && first.len() == 8
-        && first.as_bytes().get(2) == Some(&b':')
-        && first.as_bytes().get(5) == Some(&b':')
-    {
-        (Some(first), rest.trim_start())
-    } else {
-        (None, trimmed)
-    };
-    let (tag_opt, msg_text, tag_col) = if let Some((tag, rest)) = after_ts.split_once(' ')
-        && tag.starts_with('[')
-        && tag.ends_with(']')
-    {
-        let lower = rest.to_ascii_lowercase();
-        let col = if tag == "[spanbay]" {
-            if lower.contains("failed") || lower.contains("error") || lower.contains("enoent") {
-                to_hsla(p.bad)
-            } else if rest.contains("[REDACTED]") {
-                to_hsla(p.warn)
-            } else {
-                to_hsla(p.accent_ink)
-            }
-        } else {
-            to_hsla(p.warn)
-        };
-        (Some(tag), rest, col)
-    } else if after_ts.starts_with("[stderr]") || after_ts.starts_with("[spanbay]") {
-        let col = if after_ts == "[spanbay]" {
-            to_hsla(p.accent_ink)
-        } else {
-            to_hsla(p.warn)
-        };
-        (Some(after_ts), "", col)
-    } else {
-        (Some("[stderr]"), after_ts, to_hsla(p.warn))
-    };
-
-    let mut row = h_row().w_full().items_start().gap(px(8.0));
-    if let Some(ts) = ts_opt {
-        row = row.child(
-            div()
-                .flex_shrink_0()
-                .text_color(to_hsla(p.faint))
-                .child(ts.to_owned()),
-        );
-    }
-    if let Some(tag) = tag_opt {
-        row = row.child(
-            div()
-                .flex_shrink_0()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(tag_col)
-                .child(tag.to_owned()),
-        );
-    }
-    row.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .text_color(to_hsla(p.ink))
-            .child(msg_text.to_owned()),
-    )
 }
 
 fn render_danger_footer(

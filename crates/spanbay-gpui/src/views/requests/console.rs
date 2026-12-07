@@ -220,7 +220,7 @@ pub fn render_footer_bar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
         None => String::new(),
     };
 
-    let unresolved_count = view.active_unresolved_var_names(cx).len();
+    let unresolved_count = view.unresolved_count();
 
     h_row()
         .w_full()

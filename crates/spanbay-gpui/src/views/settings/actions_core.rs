@@ -1,7 +1,7 @@
 //! Settings mutations, validation helpers, live proxy/CA checks, and list chip mutations.
 
 use crate::app::actions::{UNBOUND_KEY, current_shortcut_os, spec_by_id};
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::bridge::runtime;
 use crate::ui::Tone;
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
@@ -57,7 +57,7 @@ impl SettingsView {
         patch: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| settings_update_impl(state, section, &patch),
             move |this, res, cx| {
@@ -85,7 +85,6 @@ impl SettingsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn reset_section(&mut self, section: CoreSection, cx: &mut Context<Self>) {
@@ -102,7 +101,7 @@ impl SettingsView {
             self.routing_ui.field_errors.clear();
             self.last_save_error = false;
         }
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| settings_reset_section_impl(state, section, keys),
             move |this, res, cx| match res {
@@ -127,13 +126,12 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
         self.routing_ui.field_errors.clear();
         self.last_save_error = false;
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             settings_reset_all_impl,
             move |this, res, cx| match res {
@@ -156,11 +154,10 @@ impl SettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_last_reset(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(cx, settings_undo_last_reset_impl, move |this, res, cx| {
+        self.run_blocking(cx, settings_undo_last_reset_impl, move |this, res, cx| {
             this.can_undo_reset_all = false;
             match res {
                 Ok(_) => {
@@ -179,7 +176,6 @@ impl SettingsView {
                 }
             }
         });
-        self._tasks.push(task);
     }
 
     // --------------------------------------------------------- numeric commits
@@ -384,7 +380,7 @@ impl SettingsView {
         self.proxy_testing = true;
         self.proxy_test_result = None;
         cx.notify();
-        let task = spawn_async_into(
+        self.run_async(
             cx,
             move |state| async move { network_proxy_test_impl(&state, &target_url).await },
             |this, res, cx| {
@@ -396,7 +392,6 @@ impl SettingsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn add_no_proxy_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -511,7 +506,7 @@ impl SettingsView {
         self.ca_testing = true;
         self.ca_test_result = None;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |_| network_ca_test_impl(&path),
             |this, res, cx| {
@@ -523,7 +518,6 @@ impl SettingsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     // --------------------------------------------------- Mock extra hosts

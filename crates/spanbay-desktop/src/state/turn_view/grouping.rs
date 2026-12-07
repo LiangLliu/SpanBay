@@ -26,6 +26,75 @@ use super::{
     TurnToolCallItem,
 };
 
+/// Pre-indexed lookup tables over persisted `audit_tool_calls` and `persisted_changes`,
+/// cached inside [`super::TurnViewCache`] across streaming ticks so tail rebuilds stay O(tail).
+#[derive(Debug, Clone, Default)]
+pub(super) struct TurnSideIndex {
+    /// `call_id` -> last index in `audit_tool_calls`.
+    audit_by_call: HashMap<String, usize>,
+    /// `call_id` -> first index in `persisted_changes` (matches `.iter().find(...)`).
+    first_change_by_call: HashMap<String, usize>,
+    /// `call_id` -> indices in `persisted_changes` (slice order, excluding `Applying`).
+    pub(super) changes_by_call: HashMap<String, Vec<usize>>,
+    /// `run_id` -> indices in `persisted_changes` (slice order, excluding `Applying`).
+    pub(super) changes_by_run: HashMap<String, Vec<usize>>,
+}
+
+impl TurnSideIndex {
+    pub(super) fn build(
+        audit_tool_calls: &[AgentToolCallRecord],
+        persisted_changes: &[FileChange],
+    ) -> Self {
+        let mut audit_by_call = HashMap::with_capacity(audit_tool_calls.len());
+        for (ix, rec) in audit_tool_calls.iter().enumerate() {
+            audit_by_call.insert(rec.call_id.clone(), ix);
+        }
+        let mut first_change_by_call = HashMap::with_capacity(persisted_changes.len());
+        let mut changes_by_call: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut changes_by_run: HashMap<String, Vec<usize>> = HashMap::new();
+        for (ix, fc) in persisted_changes.iter().enumerate() {
+            first_change_by_call.entry(fc.call_id.clone()).or_insert(ix);
+            if fc.status == spanbay_core::agent::model::FileChangeStatus::Applying {
+                continue;
+            }
+            changes_by_call
+                .entry(fc.call_id.clone())
+                .or_default()
+                .push(ix);
+            changes_by_run
+                .entry(fc.run_id.clone())
+                .or_default()
+                .push(ix);
+        }
+        Self {
+            audit_by_call,
+            first_change_by_call,
+            changes_by_call,
+            changes_by_run,
+        }
+    }
+
+    pub(super) fn audit<'a>(
+        &self,
+        audit_tool_calls: &'a [AgentToolCallRecord],
+        call_id: &str,
+    ) -> Option<&'a AgentToolCallRecord> {
+        self.audit_by_call
+            .get(call_id)
+            .and_then(|&ix| audit_tool_calls.get(ix))
+    }
+
+    fn first_change<'a>(
+        &self,
+        persisted_changes: &'a [FileChange],
+        call_id: &str,
+    ) -> Option<&'a FileChange> {
+        self.first_change_by_call
+            .get(call_id)
+            .and_then(|&ix| persisted_changes.get(ix))
+    }
+}
+
 /// Builds the full list of [`ThreadTurnEntry`] items from a [`ChatThreadState`] and its persisted side tables.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
@@ -68,17 +137,60 @@ pub fn build_thread_turn_entries_range(
     run_active: bool,
     density: TranscriptDensity,
 ) -> Vec<ThreadTurnEntry> {
+    let side = TurnSideIndex::build(audit_tool_calls, persisted_changes);
+    build_thread_turn_entries_range_indexed(
+        thread,
+        msg_range,
+        include_tail_live,
+        audit_tool_calls,
+        persisted_changes,
+        &side,
+        thinking_durations,
+        session_ws_id,
+        run_active,
+        density,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_thread_turn_entries_range_indexed(
+    thread: &ChatThreadState,
+    msg_range: std::ops::Range<usize>,
+    include_tail_live: bool,
+    audit_tool_calls: &[AgentToolCallRecord],
+    persisted_changes: &[FileChange],
+    side: &TurnSideIndex,
+    thinking_durations: &HashMap<String, u64>,
+    session_ws_id: Option<&str>,
+    run_active: bool,
+    density: TranscriptDensity,
+) -> Vec<ThreadTurnEntry> {
     let messages = &thread.messages;
     let range_start = msg_range.start.min(messages.len());
     let range_end = msg_range.end.min(messages.len());
     let slice_msgs = &messages[range_start..range_end];
 
-    let audit_map: HashMap<&str, &AgentToolCallRecord> = audit_tool_calls
-        .iter()
-        .map(|r| (r.call_id.as_str(), r))
-        .collect();
+    let live_calls_map: HashMap<&str, &LiveToolCall> = if thread.tool_calls.is_empty() {
+        HashMap::new()
+    } else {
+        let mut map = HashMap::with_capacity(thread.tool_calls.len());
+        for call in &thread.tool_calls {
+            map.entry(call.call_id.as_str()).or_insert(call);
+        }
+        map
+    };
+    let live_changes_map: HashMap<&str, &super::super::chat_reducer::LiveFileChange> =
+        if thread.file_changes.is_empty() {
+            HashMap::new()
+        } else {
+            let mut map = HashMap::with_capacity(thread.file_changes.len());
+            for fc in &thread.file_changes {
+                map.entry(fc.call_id.as_str()).or_insert(fc);
+            }
+            map
+        };
 
-    let saved_call_ids: HashSet<&str> = if include_tail_live {
+    let saved_call_ids: HashSet<&str> = if include_tail_live && !thread.tool_calls.is_empty() {
         slice_msgs
             .iter()
             .filter(|m| m.role == AgentRole::Assistant)
@@ -105,7 +217,6 @@ pub fn build_thread_turn_entries_range(
                 .tool_calls
                 .iter()
                 .any(|c| !saved_call_ids.contains(c.call_id.as_str())));
-
     let mut entries: Vec<ThreadTurnEntry> = Vec::new();
     let mut i = range_start;
 
@@ -148,8 +259,11 @@ pub fn build_thread_turn_entries_range(
                         user_seq,
                         attach_live,
                         &saved_call_ids,
-                        &audit_map,
+                        &live_calls_map,
+                        &live_changes_map,
+                        audit_tool_calls,
                         persisted_changes,
+                        side,
                         thinking_durations,
                         session_ws_id,
                         run_active,
@@ -174,8 +288,11 @@ pub fn build_thread_turn_entries_range(
                     None,
                     attach_live,
                     &saved_call_ids,
-                    &audit_map,
+                    &live_calls_map,
+                    &live_changes_map,
+                    audit_tool_calls,
                     persisted_changes,
+                    side,
                     thinking_durations,
                     session_ws_id,
                     run_active,
@@ -199,8 +316,11 @@ pub fn build_thread_turn_entries_range(
             None,
             true,
             &saved_call_ids,
-            &audit_map,
+            &live_calls_map,
+            &live_changes_map,
+            audit_tool_calls,
             persisted_changes,
+            side,
             thinking_durations,
             session_ws_id,
             run_active,
@@ -251,8 +371,11 @@ fn build_single_assistant_turn(
     user_seq: Option<i64>,
     attach_live: bool,
     saved_call_ids: &HashSet<&str>,
-    audit_map: &HashMap<&str, &AgentToolCallRecord>,
+    live_calls_map: &HashMap<&str, &LiveToolCall>,
+    live_changes_map: &HashMap<&str, &super::super::chat_reducer::LiveFileChange>,
+    audit_tool_calls: &[AgentToolCallRecord],
     persisted_changes: &[FileChange],
+    side: &TurnSideIndex,
     thinking_durations: &HashMap<String, u64>,
     session_ws_id: Option<&str>,
     run_active: bool,
@@ -462,7 +585,7 @@ fn build_single_assistant_turn(
                 let mut step_task_calls: Vec<LiveToolCall> = Vec::new();
                 for &(call_id, name, args) in &step_tool_calls {
                     all_turn_call_ids.push(call_id.to_owned());
-                    if let Some(a) = audit_map.get(call_id) {
+                    if let Some(a) = side.audit(audit_tool_calls, call_id) {
                         if let Some(s) = a.started_ms.or(a.requested_ms).or(a.decided_ms) {
                             min_call_start = Some(min_call_start.map_or(s, |c| c.min(s)));
                         }
@@ -477,7 +600,9 @@ fn build_single_assistant_turn(
                             name,
                             args,
                             &tool_results,
-                            audit_map,
+                            live_calls_map,
+                            audit_tool_calls,
+                            side,
                             run_active,
                         ));
                         totals.visible_tool_count += 1;
@@ -493,7 +618,13 @@ fn build_single_assistant_turn(
                     if name == "submit_plan" {
                         let result = tool_results.get(call_id).copied();
                         let status = resolve_plan_status(
-                            thread, msg, call_id, result, audit_map, run_active,
+                            thread,
+                            msg,
+                            call_id,
+                            result,
+                            audit_tool_calls,
+                            side,
+                            run_active,
                         );
                         let (actively_revising, next_user_text) =
                             compute_plan_revision_ctx(slice, rel_ix, msg, thread, run_active);
@@ -515,8 +646,11 @@ fn build_single_assistant_turn(
                         name,
                         args,
                         &tool_results,
-                        audit_map,
+                        live_calls_map,
+                        live_changes_map,
+                        audit_tool_calls,
                         persisted_changes,
+                        side,
                         session_ws_id,
                         run_active,
                     );
@@ -603,7 +737,7 @@ fn build_single_assistant_turn(
                     calls: std::mem::take(&mut live_tasks),
                 });
             }
-            let item = build_live_tool_item(thread, call, session_ws_id);
+            let item = build_live_tool_item(thread, call, live_changes_map, session_ws_id);
             if call.name == "todo_write" && !item.status.is_terminal_error() {
                 totals.hidden_todo_count += 1;
                 continue;
@@ -669,6 +803,7 @@ fn build_single_assistant_turn(
         &all_turn_call_ids,
         run_id.as_deref(),
         persisted_changes,
+        side,
         &thread.file_changes,
     );
     let untracked_paths = extract_untracked_paths(thread, attach_live);
@@ -719,15 +854,18 @@ fn build_saved_tool_item(
     name: &str,
     args: &str,
     tool_results: &HashMap<&str, (&[HubPart], bool)>,
-    audit_map: &HashMap<&str, &AgentToolCallRecord>,
+    live_calls_map: &HashMap<&str, &LiveToolCall>,
+    live_changes_map: &HashMap<&str, &super::super::chat_reducer::LiveFileChange>,
+    audit_tool_calls: &[AgentToolCallRecord],
     persisted_changes: &[FileChange],
+    side: &TurnSideIndex,
     session_ws_id: Option<&str>,
     run_active: bool,
 ) -> TurnToolCallItem {
-    let audit = audit_map.get(call_id).copied();
+    let audit = side.audit(audit_tool_calls, call_id);
     let live_meta = thread.live_tool_meta.get(call_id);
     let result = tool_results.get(call_id).copied();
-    let live_call = thread.tool_calls.iter().find(|c| c.call_id == call_id);
+    let live_call = live_calls_map.get(call_id).copied();
     let is_waiting_approval = run_active
         && thread
             .pending_approvals
@@ -764,20 +902,13 @@ fn build_saved_tool_item(
         .and_then(|a| a.exit_code)
         .or_else(|| live_meta.and_then(|m| m.exit_code));
     let spilled = audit.is_some_and(|a| a.truncated || a.spill_ref.is_some());
-    let matched_change = persisted_changes
-        .iter()
-        .find(|c| c.call_id == call_id)
+    let matched_change = side
+        .first_change(persisted_changes, call_id)
         .map(|c| (c.id.clone(), c.path.clone(), c.added, c.removed));
     let diff_stats = matched_change
         .as_ref()
         .map(|(_, _, a, r)| (*a, *r))
-        .or_else(|| {
-            thread
-                .file_changes
-                .iter()
-                .find(|c| c.call_id == call_id)
-                .map(|c| (c.added, c.removed))
-        });
+        .or_else(|| live_changes_map.get(call_id).map(|c| (c.added, c.removed)));
 
     let pres = format_tool_trace(
         name,
@@ -840,6 +971,7 @@ fn build_saved_tool_item(
 fn build_live_tool_item(
     thread: &ChatThreadState,
     call: &LiveToolCall,
+    live_changes_map: &HashMap<&str, &super::super::chat_reducer::LiveFileChange>,
     session_ws_id: Option<&str>,
 ) -> TurnToolCallItem {
     let is_waiting_approval = thread
@@ -852,11 +984,8 @@ fn build_live_tool_item(
         call.status
             .map_or(GraphNodeStatus::Running, map_tool_call_status)
     };
-    let live_diff = thread
-        .file_changes
-        .iter()
-        .find(|c| c.call_id == call.call_id)
-        .map(|c| (c.added, c.removed));
+    let live_change = live_changes_map.get(call.call_id.as_str()).copied();
+    let live_diff = live_change.map(|c| (c.added, c.removed));
     let out_text = (status != GraphNodeStatus::Running && !call.result_parts.is_empty())
         .then(|| extract_plain_text(&call.result_parts));
     let raw_result_first_line = out_text
@@ -876,12 +1005,8 @@ fn build_live_tool_item(
         false,
         live_diff,
     );
-    let change_ref = thread
-        .file_changes
-        .iter()
-        .find(|c| c.call_id == call.call_id)
-        .and_then(|c| c.change_id.as_ref().map(|id| (id.clone(), c.path.clone())));
-
+    let change_ref =
+        live_change.and_then(|c| c.change_id.as_ref().map(|id| (id.clone(), c.path.clone())));
     TurnToolCallItem {
         call_id: call.call_id.clone(),
         tool_name: call.name.clone(),
@@ -909,19 +1034,22 @@ fn build_live_tool_item(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_saved_task_call(
     thread: &ChatThreadState,
     call_id: &str,
     name: &str,
     args: &str,
     tool_results: &HashMap<&str, (&[HubPart], bool)>,
-    audit_map: &HashMap<&str, &AgentToolCallRecord>,
+    live_calls_map: &HashMap<&str, &LiveToolCall>,
+    audit_tool_calls: &[AgentToolCallRecord],
+    side: &TurnSideIndex,
     run_active: bool,
 ) -> LiveToolCall {
-    if let Some(live) = thread.tool_calls.iter().find(|c| c.call_id == call_id) {
+    if let Some(live) = live_calls_map.get(call_id).copied() {
         return live.clone();
     }
-    let audit = audit_map.get(call_id).copied();
+    let audit = side.audit(audit_tool_calls, call_id);
     let live_meta = thread.live_tool_meta.get(call_id);
     let result = tool_results.get(call_id).copied();
     let dur = audit
@@ -994,23 +1122,22 @@ fn resolve_plan_status(
     msg: &AgentMessage,
     call_id: &str,
     result: Option<(&[HubPart], bool)>,
-    audit_map: &HashMap<&str, &AgentToolCallRecord>,
+    audit_tool_calls: &[AgentToolCallRecord],
+    side: &TurnSideIndex,
     run_active: bool,
 ) -> GraphNodeStatus {
+    let audit = side.audit(audit_tool_calls, call_id);
     if run_active
         && (thread.open_gates.iter().any(|(_, g)| g.call_id == call_id)
             || thread.pending_tool_calls.contains(call_id))
     {
         GraphNodeStatus::Waiting
-    } else if result.is_some()
-        || audit_map.contains_key(call_id)
-        || thread.live_tool_meta.contains_key(call_id)
-    {
+    } else if result.is_some() || audit.is_some() || thread.live_tool_meta.contains_key(call_id) {
         let st = compute_saved_call_status(
             run_active,
             false,
             thread.live_tool_meta.get(call_id),
-            audit_map.get(call_id).copied(),
+            audit,
             result,
         );
         if st == GraphNodeStatus::Failed

@@ -316,21 +316,22 @@ pub fn render_variables_table_section(
         .child(table_header(&header_cols, cx));
 
     const VARS_PAGE_SIZE: usize = 50;
+    use spanbay_desktop::state::palette::contains_case_insensitive;
     let filtered: Vec<(usize, &EditableVarRow)> = rows
         .iter()
         .enumerate()
         .filter(|(_, row)| {
             q.is_empty()
-                || row.key.to_lowercase().contains(&q)
-                || row.note.to_lowercase().contains(&q)
+                || contains_case_insensitive(&row.key, &q)
+                || contains_case_insensitive(&row.note, &q)
                 || row
                     .value
                     .as_deref()
-                    .is_some_and(|v| v.to_lowercase().contains(&q))
+                    .is_some_and(|v| contains_case_insensitive(v, &q))
                 || row
                     .local_value
                     .as_deref()
-                    .is_some_and(|v| v.to_lowercase().contains(&q))
+                    .is_some_and(|v| contains_case_insensitive(v, &q))
         })
         .collect();
     let (page_rows, clamped_page, _) = page_slice(&filtered, view.vars_page, VARS_PAGE_SIZE);

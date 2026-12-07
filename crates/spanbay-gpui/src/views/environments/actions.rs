@@ -47,10 +47,15 @@ impl EnvironmentsView {
     }
 
     pub fn reload_environments(&mut self, ws_id: String, cx: &mut Context<Self>) {
+        let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| environment_list_impl(state, ws_id),
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.envs_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 match res {
                     Ok(envs) => {
                         this.environments = envs;
@@ -80,7 +85,7 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.envs_task = Some(task);
     }
 
     pub fn select_env(&mut self, id: String, cx: &mut Context<Self>) {
@@ -112,6 +117,7 @@ impl EnvironmentsView {
             });
         self.compare_target_id = target.clone();
         let include_globals = self.compare_include_globals;
+        let expected_ws = ws_id.clone();
         let eid_match = env_id.clone();
 
         let task = spawn_blocking_into(
@@ -138,7 +144,10 @@ impl EnvironmentsView {
                 Ok::<_, AppError>((resolved, unresolved, hosts, compare))
             },
             move |this, res, cx| {
-                if this.selected_env_id.as_deref() != Some(eid_match.as_str()) {
+                this.analysis_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str())
+                    || this.selected_env_id.as_deref() != Some(eid_match.as_str())
+                {
                     return;
                 }
                 if let Ok((resolved, unresolved, hosts, compare)) = res {
@@ -150,7 +159,7 @@ impl EnvironmentsView {
                 }
             },
         );
-        self._tasks.push(task);
+        self.analysis_task = Some(task);
     }
 
     pub fn open_create_env_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -215,7 +224,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         let n = self.environments.len() + 1;
         let name = custom_name.unwrap_or_else(|| format!("Environment {n}"));
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 let mut env = environment_new(&ws_id)?;
@@ -254,7 +263,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_env(&mut self, cx: &mut Context<Self>) {
@@ -291,7 +299,7 @@ impl EnvironmentsView {
             declared_hosts: Some(self.env_draft_hosts.clone()),
             base_revision: self.env_draft_revision.clone(),
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| environment_save_impl(state, input),
             move |this, res, cx| {
@@ -312,7 +320,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn duplicate_selected_env(&mut self, cx: &mut Context<Self>) {
@@ -321,7 +328,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| environment_duplicate_impl(state, ws_id, env_id),
             move |this, res, cx| {
@@ -342,7 +349,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_env(&mut self, id: String, name: String, cx: &mut Context<Self>) {
@@ -350,7 +356,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| environment_delete_impl(state, ws_id, id),
             move |this, res, cx| {
@@ -367,7 +373,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_delete_env(&mut self, cx: &mut Context<Self>) {
@@ -376,7 +381,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| environment_restore_impl(state, ws_id, token),
             move |this, res, cx| {
@@ -397,7 +402,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn copy_secret_variable(
@@ -409,7 +413,7 @@ impl EnvironmentsView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 environment_secret_copy_impl(state, &ws_id, env_id.as_deref(), &var_id, |secret| {
@@ -432,7 +436,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn export_env(
@@ -457,7 +460,7 @@ impl EnvironmentsView {
         }) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 let json = environment_export_impl(state, ws_id, id, include_secrets)?;
@@ -482,7 +485,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn import_env_from_editor(&mut self, cx: &mut Context<Self>) {
@@ -494,7 +496,7 @@ impl EnvironmentsView {
             return;
         }
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 environment_import_text_impl(state, ws_id, payload, ImportConflict::KeepBoth)
@@ -518,7 +520,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn load_import_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -532,11 +533,30 @@ impl EnvironmentsView {
         }) else {
             return;
         };
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            self.import_editor
-                .update(cx, |s, cx| s.set_value(text, window, cx));
-            cx.notify();
-        }
+        let win = window.window_handle();
+        self.run_blocking(
+            cx,
+            move |_| {
+                spanbay_desktop::core::app::import_export_service::read_capped(
+                    &path,
+                    spanbay_desktop::core::app::import_export_service::MAX_IMPORT_FILE_BYTES,
+                    "environment import file",
+                )
+            },
+            move |this, res, cx| match res {
+                Ok(text) => {
+                    let _ = win.update(cx, |_, window, cx| {
+                        this.import_editor
+                            .update(cx, |s, cx| s.set_value(text, window, cx));
+                    });
+                    cx.notify();
+                }
+                Err(e) => {
+                    this.status_msg = Some((Tone::Danger, e.to_string()));
+                    cx.notify();
+                }
+            },
+        );
     }
 }
 

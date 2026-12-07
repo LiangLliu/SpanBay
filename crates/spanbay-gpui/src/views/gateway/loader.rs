@@ -2,14 +2,15 @@
 //! for `GatewayView`.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, Window};
+use gpui_kit::{AppContext as _, Context, Task, WeakEntity, Window};
 use spanbay_desktop::core::app::{
-    ClientInspectDto, GatewayOverviewDto, GatewayRule, ManagedTool, ProviderModelView,
-    ProviderView, llm_client_detect_impl, llm_client_inspect_impl, llm_client_managed_list_impl,
-    llm_gateway_client_list_impl, llm_gateway_overview_impl, llm_gateway_rules_impl,
-    llm_model_list_view_impl, llm_provider_list_view_impl, llm_subscribe_impl, settings_get_impl,
-    storage_usage_impl,
+    ClientInspectDto, GatewayOverviewDto, GatewayRule, LogDetailDto, ManagedTool,
+    ProviderModelView, ProviderView, llm_client_detect_impl, llm_client_inspect_impl,
+    llm_client_managed_list_impl, llm_gateway_client_list_impl, llm_gateway_overview_impl,
+    llm_gateway_rules_impl, llm_model_list_view_impl, llm_provider_list_view_impl,
+    llm_subscribe_impl, settings_get_impl, storage_usage_impl,
 };
 use spanbay_desktop::core::client_config::{ClientApp, DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::events::LlmEvent;
@@ -20,8 +21,44 @@ use spanbay_desktop::streams::channel_sink;
 
 use super::GatewayView;
 use super::connect_sheet::{ConnectClientSheet, ConnectToolKind};
-use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{TaskBag, runtime, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::ModelPickerItem;
+
+/// Throttle interval for live gateway overview/traffic refreshes driven by `GatewayLogBatch`.
+const LIVE_REFRESH_INTERVAL: Duration = Duration::from_millis(1_500);
+
+/// Task slots and live-refresh throttling state for [`GatewayView`].
+pub(super) struct GatewayTaskState {
+    pub pending_open_detail: Option<LogDetailDto>,
+    pub rendered_since_live_refresh: bool,
+    pub live_dirty_while_hidden: bool,
+    pub live_needs_traffic: bool,
+    pub traffic_search_epoch: u64,
+    pub reload_all_task: Option<Task<()>>,
+    pub live_refresh_task: Option<Task<()>>,
+    pub traffic_page_task: Option<Task<()>>,
+    pub traffic_search_task: Option<Task<()>>,
+    pub drawer_load_task: Option<Task<()>>,
+    pub pending_tasks: TaskBag,
+}
+
+impl Default for GatewayTaskState {
+    fn default() -> Self {
+        Self {
+            pending_open_detail: None,
+            rendered_since_live_refresh: true,
+            live_dirty_while_hidden: false,
+            live_needs_traffic: false,
+            traffic_search_epoch: 0,
+            reload_all_task: None,
+            live_refresh_task: None,
+            traffic_page_task: None,
+            traffic_search_task: None,
+            drawer_load_task: None,
+            pending_tasks: TaskBag::default(),
+        }
+    }
+}
 
 struct GatewaySnapshot {
     providers: Vec<ProviderView>,
@@ -38,6 +75,33 @@ struct GatewaySnapshot {
 }
 
 impl GatewayView {
+    pub(super) fn track_blocking<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        on_done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.tasks.pending_tasks.spawn_blocking(cx, work, on_done);
+    }
+
+    pub(super) fn track_async<F, T, Build, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        build: Build,
+        on_done: Done,
+    ) where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+        Build: FnOnce(spanbay_desktop::core::app::AppState) -> F,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.tasks.pending_tasks.spawn_async(cx, build, on_done);
+    }
+
     pub fn ensure_llm_subscribed(&mut self, cx: &mut Context<Self>) {
         if self.llm_stream_task.is_some() {
             return;
@@ -45,7 +109,7 @@ impl GatewayView {
         let (sink, rx) = channel_sink::<Sequenced<LlmEvent>>();
         if llm_subscribe_impl(runtime(cx).state(), sink, None).is_ok() {
             self.llm_stream_task = Some(subscribe_stream_into(cx, rx, 16, |this, batch, cx| {
-                let mut need_overview = false;
+                let mut need_full_reload = false;
                 let mut incoming_gw_logs = 0u64;
                 for ev in batch {
                     match ev.event {
@@ -54,7 +118,6 @@ impl GatewayView {
                                 entries.iter().filter(|e| e.source == "gateway").count() as u64;
                             if gw_cnt > 0 {
                                 incoming_gw_logs = incoming_gw_logs.saturating_add(gw_cnt);
-                                need_overview = true;
                             }
                         }
                         LlmEvent::GatewayStatus { .. }
@@ -62,29 +125,76 @@ impl GatewayView {
                         | LlmEvent::ModelsChanged { .. }
                         | LlmEvent::ClientsChanged
                         | LlmEvent::Gap { .. } => {
-                            need_overview = true;
+                            need_full_reload = true;
                         }
                         _ => {}
                     }
                 }
-                if need_overview {
+                if need_full_reload {
                     this.reload_all(cx);
                 }
                 if incoming_gw_logs > 0 {
                     if this.traffic_page == 0 && !this.traffic_body_searching {
-                        this.reload_traffic_page(false, cx);
+                        this.tasks.live_needs_traffic = true;
                     } else {
                         this.traffic_pending_live =
                             this.traffic_pending_live.saturating_add(incoming_gw_logs);
                         cx.notify();
                     }
+                    this.schedule_live_refresh(true, cx);
                 }
             }));
         }
     }
 
+    /// Schedules a throttled lightweight refresh (overview + page-0 traffic only, skipping
+    /// filesystem client detection/inspection and storage usage scans). Suppressed while hidden
+    /// and re-armed as soon as the module renders again.
+    pub(super) fn schedule_live_refresh(&mut self, from_log_batch: bool, cx: &mut Context<Self>) {
+        if from_log_batch && !self.tasks.rendered_since_live_refresh {
+            self.tasks.live_dirty_while_hidden = true;
+            return;
+        }
+        if self.tasks.live_refresh_task.is_some() {
+            return;
+        }
+        let delay = if from_log_batch {
+            LIVE_REFRESH_INTERVAL
+        } else {
+            Duration::ZERO
+        };
+        self.tasks.live_refresh_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let rt = this.update(cx, |_, cx| runtime(cx)).ok();
+            let Some(rt) = rt else {
+                return;
+            };
+            let overview = rt
+                .run_state(|state| llm_gateway_overview_impl(state).ok())
+                .await
+                .ok()
+                .flatten();
+            let _ = this.update(cx, |this, cx| {
+                this.tasks.live_refresh_task = None;
+                if let Some(ov) = overview {
+                    this.overview = Some(ov);
+                }
+                this.tasks.rendered_since_live_refresh = false;
+                let refresh_traffic = std::mem::take(&mut this.tasks.live_needs_traffic);
+                if refresh_traffic && this.traffic_page == 0 && !this.traffic_body_searching {
+                    this.reload_traffic_page(false, cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.tasks.live_dirty_while_hidden = false;
+        self.tasks.reload_all_task = Some(spawn_blocking_into(
             cx,
             move |state| {
                 let det = llm_client_detect_impl().ok();
@@ -115,6 +225,7 @@ impl GatewayView {
                 }
             },
             |this, snap, cx| {
+                this.tasks.reload_all_task = None;
                 this.providers = snap.providers;
                 this.models = snap.models;
                 this.overview = snap.overview;
@@ -137,8 +248,7 @@ impl GatewayView {
                 this.captured_bodies = snap.captured_bodies;
                 cx.notify();
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn open_connect_sheet(

@@ -170,32 +170,31 @@ pub fn save_model(connection: &Connection, model: &ProviderModel) -> Result<(), 
         ..CapabilityState::default()
     })?;
     connection
-        .execute(
-            SAVE_MODEL_SQL,
-            params![
-                model.provider_id,
-                model_id,
-                model.source.as_str(),
-                role,
-                context.map(to_i64),
-                max_output.map(to_i64),
-                flag(model.vision),
-                flag(model.tools),
-                model.notes,
-                flag(model.enabled),
-                json_text(&model.capabilities)?,
-                enum_text(&model.presence)?,
-                model.first_seen_ms,
-                model.new_cleared_at_ms,
-                catalog_fact,
-                flag(context_declared),
-                flag(max_output_declared),
-                listed_context.map(to_i64),
-                listed_max_output.map(to_i64),
-                model.measured_context.map(to_i64),
-                model.listed_confirmed_at_ms,
-            ],
-        )
+        .prepare_cached(SAVE_MODEL_SQL)
+        .map_err(db)?
+        .execute(params![
+            model.provider_id,
+            model_id,
+            model.source.as_str(),
+            role,
+            context.map(to_i64),
+            max_output.map(to_i64),
+            flag(model.vision),
+            flag(model.tools),
+            model.notes,
+            flag(model.enabled),
+            json_text(&model.capabilities)?,
+            enum_text(&model.presence)?,
+            model.first_seen_ms,
+            model.new_cleared_at_ms,
+            catalog_fact,
+            flag(context_declared),
+            flag(max_output_declared),
+            listed_context.map(to_i64),
+            listed_max_output.map(to_i64),
+            model.measured_context.map(to_i64),
+            model.listed_confirmed_at_ms,
+        ])
         .map_err(db)?;
     Ok(())
 }

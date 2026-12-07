@@ -12,14 +12,12 @@ use gpui_kit::{
 use spanbay_desktop::core::model::settings::{
     SettingsSection as CoreSection, Theme as SettingsTheme,
 };
-use spanbay_desktop::theme::{
-    AccentChoice, AccentPreset, format_hex_rgb, resolve_palette, resolve_palette_with_accent,
-};
+use spanbay_desktop::theme::{AccentChoice, AccentPreset, format_hex_rgb};
 
 use crate::ui::{
-    UiIcon, btn_ghost, btn_secondary, choice_chip, h_row, icon_xs, meta_pill, mono_font_family,
-    palette, settings_section_padded, settings_sub_well, text_input_mono, text_tooltip, to_hsla,
-    v_col,
+    UiIcon, btn_ghost, btn_secondary, cached_base_palette, cached_preset_swatch_color, choice_chip,
+    h_row, icon_xs, meta_pill, mono_font_family, palette, settings_section_padded,
+    settings_sub_well, text_input_mono, text_tooltip, to_hsla, v_col,
 };
 
 use super::super::SettingsView;
@@ -103,10 +101,7 @@ fn render_mode_panel(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpu
     let p = palette(cx);
     let tr_set = crate::ui::tr(cx).settings();
     let active_mode = view.settings.appearance.theme;
-    let light_p =
-        resolve_palette_with_accent(view.theme_prefs.palette, view.theme_prefs.accent, false);
-    let dark_p =
-        resolve_palette_with_accent(view.theme_prefs.palette, view.theme_prefs.accent, true);
+    let (light_p, dark_p) = view.mode_preview_palettes();
 
     let mode_card = |id: &'static str,
                      mode: SettingsTheme,
@@ -335,7 +330,7 @@ fn render_accent_panel(
     let tr_set = crate::ui::tr(cx).settings();
     let tr_common = crate::ui::tr(cx).common();
     let active_accent = view.theme_prefs.accent;
-    let base_pal = resolve_palette(view.theme_prefs.palette, is_dark);
+    let base_pal = cached_base_palette(view.theme_prefs.palette, is_dark);
     let active_hex = format_hex_rgb(p.accent);
 
     let follow_btn = choice_chip(
@@ -351,7 +346,7 @@ fn render_accent_panel(
     let mut swatches = h_row().flex_wrap().gap(px(7.0)).child(follow_btn);
     for preset in AccentPreset::ALL {
         let selected = active_accent == AccentChoice::Preset(preset);
-        let sw_color = preset.swatch_color(is_dark);
+        let sw_color = cached_preset_swatch_color(preset, is_dark);
         let tip = accent_preset_name(preset, cx);
         swatches = swatches.child(
             div()
@@ -381,7 +376,7 @@ fn render_accent_panel(
         );
     }
 
-    let custom_swatch_bg = active_accent.preview_color(&base_pal);
+    let custom_swatch_bg = active_accent.preview_color(base_pal);
     let custom_row = h_row()
         .w_full()
         .gap(px(6.0))

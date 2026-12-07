@@ -2,12 +2,12 @@
 
 use std::cell::Cell;
 
-use gpui_kit::{Entity, Subscription, Task};
+use crate::ui::{InputState, PayloadViewer, Tone};
+use gpui_kit::{Context, Entity, Subscription, Task};
 use spanbay_desktop::core::app::{EnvironmentDto, UndoToken};
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::core::model::{ExecutionHistoryEntry, HistoryFilter, Request};
-
-use crate::ui::{InputState, PayloadViewer, Tone};
+use spanbay_desktop::state::models_settings::SearchDebounceState;
 
 /// Detail inspector sub-tabs for a selected history entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +100,7 @@ pub struct HistoryView {
     // Active server-side query filter
     pub filter: HistoryFilter,
     pub search_input: Entity<InputState>,
+    pub search_debounce: SearchDebounceState,
     pub loading: bool,
 
     // Selection & full record inspection
@@ -118,8 +119,14 @@ pub struct HistoryView {
     pub active_modal: Option<HistoryModal>,
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<HistoryHandoff>>,
+    pub(super) page_seq: u64,
+    pub(super) detail_seq: u64,
+    pub(super) debounce_task: Option<Task<()>>,
+    pub(super) page_task: Option<Task<()>>,
+    pub(super) detail_task: Option<Task<()>>,
+    pub(super) children_task: Option<Task<()>>,
     pub(super) _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl HistoryView {
@@ -129,5 +136,18 @@ impl HistoryView {
             let id = self.selected_id.as_deref()?;
             self.entries.iter().find(|e| e.id.as_str() == id)
         })
+    }
+
+    pub(super) fn run_blocking<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        self.pending_tasks.spawn_blocking(cx, work, done);
     }
 }

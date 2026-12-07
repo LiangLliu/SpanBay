@@ -147,6 +147,44 @@ fn proxy_masking_http_versions_tls_validation_host_scores_and_cache_keys_hold() 
     );
     assert_ne!(key(std::slice::from_ref(&base)), key(&[]));
     assert_eq!(key(std::slice::from_ref(&disabled)), key(&[]));
+    // Two distinct hosts with identical settings and no host-specific cert/proxy/guard share a key.
+    assert_eq!(
+        client_cache_key(
+            &cache_req,
+            &[],
+            "alpha.example.test",
+            443,
+            None,
+            &AuxiliaryNetwork::default(),
+        ),
+        client_cache_key(
+            &cache_req,
+            &[],
+            "beta.example.test",
+            8443,
+            None,
+            &AuxiliaryNetwork::default(),
+        )
+    );
+    // A client cert matching only `api.test` still produces distinct keys for matched vs unmatched hosts.
+    assert_ne!(
+        client_cache_key(
+            &cache_req,
+            std::slice::from_ref(&base),
+            "api.test",
+            443,
+            None,
+            &AuxiliaryNetwork::default(),
+        ),
+        client_cache_key(
+            &cache_req,
+            std::slice::from_ref(&base),
+            "other.test",
+            443,
+            None,
+            &AuxiliaryNetwork::default(),
+        )
+    );
 
     let pem = write_temp_file("ca.pem", b"first");
     let ca_cert = TlsCertificate {

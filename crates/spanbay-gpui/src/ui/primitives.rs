@@ -445,6 +445,19 @@ pub fn sync_editors_tab_size(editors: &[&Entity<EditorState>], spaces: u8, cx: &
         ed.update(cx, |e, cx| e.set_tab_size(tab, cx));
     }
 }
+
+/// Counts displayed lines from the Rope summary without materializing the editor text.
+/// Cache this value at text-update boundaries when a render path needs an O(1) read.
+#[must_use]
+pub fn editor_line_count(editor: &Entity<EditorState>, cx: &App) -> usize {
+    use gpui_kit::component::input::RopeExt as _;
+    let rope = editor.read(cx).text();
+    if rope.len() == 0 {
+        0
+    } else {
+        rope.lines_len() - usize::from(rope.get_byte(rope.len() - 1) == Some(b'\n'))
+    }
+}
 /// Validates a Markdown link URL against the core trust boundary (`http`, `https` with host, or
 /// `mailto` without `attach*` parameters); returns the normalized URL or `None`.
 #[must_use]
@@ -1155,5 +1168,40 @@ mod tests {
                 "unsafe URL must be rejected: {unsafe_url}"
             );
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui_kit::test]
+    fn editor_line_summary_tracks_programmatic_same_length_replacement(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext as _, Context, IntoElement, Render, Window, div};
+        struct Harness {
+            editor: gpui_kit::Entity<super::EditorState>,
+        }
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(gpui_kit::init);
+        let (harness, visual) = cx.add_window_view(|window, cx| Harness {
+            editor: cx.new(|cx| super::EditorState::new(window, cx)),
+        });
+        visual.update(|window, cx| {
+            let editor = harness.read(cx).editor.clone();
+            for (text, expected) in [
+                ("a\nb", 2),
+                ("ab\n", 1),
+                ("", 0),
+                ("甲乙\n丙", 2),
+                ("甲\r\n", 1),
+                ("😀", 1),
+                ("\n\n", 2),
+            ] {
+                editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                assert_eq!(super::editor_line_count(&editor, cx), expected, "{text:?}");
+            }
+        });
     }
 }

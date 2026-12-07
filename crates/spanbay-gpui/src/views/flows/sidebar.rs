@@ -22,8 +22,11 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
         .iter()
         .filter(|e| {
             q.is_empty()
-                || e.flow.name.to_lowercase().contains(&q)
-                || e.flow.description.to_lowercase().contains(&q)
+                || spanbay_desktop::state::palette::contains_case_insensitive(&e.flow.name, &q)
+                || spanbay_desktop::state::palette::contains_case_insensitive(
+                    &e.flow.description,
+                    &q,
+                )
         })
         .collect();
 

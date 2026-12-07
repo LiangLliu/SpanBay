@@ -124,13 +124,28 @@ fn profile_from_row(
     connection: &Connection,
     row: StoredProfile,
 ) -> Result<GlobalProfile, StorageError> {
+    let proxy_password = if !row.proxy_url.is_empty() && proxy_url::split(&row.proxy_url).is_masked
+    {
+        secrets::get(connection, &proxy_url::profile_secret(&row.id))?
+    } else {
+        None
+    };
+    let variables = load_profile_variables_on(connection, &row.id)?;
+    build_profile(row, proxy_password, variables)
+}
+
+fn build_profile(
+    row: StoredProfile,
+    proxy_password: Option<String>,
+    variables: Vec<EnvironmentVariable>,
+) -> Result<GlobalProfile, StorageError> {
     let mut profile = GlobalProfile::new(&row.id, &row.name)?;
     profile.color = EnvColor::from_stored(&row.color);
     profile.is_active = row.is_active;
     profile.proxy_mode = ProfileProxyMode::from_stored(&row.proxy_mode);
     profile.proxy_url = row.proxy_url;
     if !profile.proxy_url.is_empty()
-        && let Some(password) = secrets::get(connection, &proxy_url::profile_secret(&row.id))?
+        && let Some(password) = proxy_password
     {
         profile.proxy_url = proxy_url::restore(&profile.proxy_url, &password);
     }
@@ -142,7 +157,7 @@ fn profile_from_row(
     profile.ca_bundle_path = row.ca_bundle_path;
     profile.verify_tls = row.verify_tls;
     profile.position = row.position;
-    profile.variables = load_profile_variables_on(connection, &row.id)?;
+    profile.variables = variables;
     Ok(profile)
 }
 
@@ -178,7 +193,7 @@ pub fn save_app_global_variables_on(
     )?;
     connection.execute("DELETE FROM app_global_variables", [])?;
     let now = now_ms();
-    let mut insert = connection.prepare(INSERT_APP_GLOBAL_VARIABLE)?;
+    let mut insert = connection.prepare_cached(INSERT_APP_GLOBAL_VARIABLE)?;
     for (position, variable) in variables.iter().enumerate() {
         let stored_value = column_value(
             connection,
@@ -210,16 +225,61 @@ pub fn list_global_profiles_on(
     connection: &Connection,
 ) -> Result<Vec<GlobalProfile>, StorageError> {
     let rows = {
-        let mut statement = connection.prepare_cached(&format!(
-            "{SELECT_PROFILE} ORDER BY position ASC, name ASC, id ASC"
-        ))?;
+        let mut statement = connection.prepare_cached(
+            "SELECT p.id, p.name, p.color, p.is_active, p.proxy_mode, p.proxy_url,
+                    p.no_proxy_json, p.ca_bundle_path, p.verify_tls, p.position,
+                    sp.value_text
+             FROM global_profiles p
+             LEFT JOIN secrets sp
+               ON sp.secret_ref = CASE WHEN p.proxy_url <> '' THEN 'profile.' || p.id || '.proxy_password' ELSE NULL END
+             ORDER BY p.position ASC, p.name ASC, p.id ASC",
+        )?;
         statement
-            .query_map([], profile_row)?
+            .query_map([], |row| {
+                Ok((profile_row(row)?, row.get::<_, Option<String>>(10)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?
     };
-    rows.into_iter()
-        .map(|row| profile_from_row(connection, row))
-        .collect()
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut vars_by_profile: BTreeMap<String, Vec<EnvironmentVariable>> = BTreeMap::new();
+    {
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT v.profile_id, v.key, {VAR_VALUE}, v.local_value, v.is_secret, v.enabled, v.note, v.variable_id
+             FROM global_profile_variables v
+             LEFT JOIN secrets s
+               ON s.secret_ref = 'profile.' || v.profile_id || '.' || v.key
+             ORDER BY v.profile_id ASC, v.position ASC, v.key ASC"
+        ))?;
+        let var_rows = statement.query_map([], |row| {
+            let profile_id: String = row.get(0)?;
+            let stored = crate::storage::environments::StoredEnvironmentVariable {
+                key: row.get(1)?,
+                value: row.get(2)?,
+                local_value: row.get(3)?,
+                is_secret: row.get(4)?,
+                enabled: row.get(5)?,
+                note: row.get(6)?,
+                id: row.get(7)?,
+            };
+            Ok((profile_id, stored))
+        })?;
+        for var_row in var_rows {
+            let (profile_id, stored) = var_row?;
+            let domain_var = stored.into_domain(&profile_id)?;
+            vars_by_profile
+                .entry(profile_id)
+                .or_default()
+                .push(domain_var);
+        }
+    }
+    let mut profiles = Vec::with_capacity(rows.len());
+    for (row, proxy_password) in rows {
+        let variables = vars_by_profile.remove(&row.id).unwrap_or_default();
+        profiles.push(build_profile(row, proxy_password, variables)?);
+    }
+    Ok(profiles)
 }
 
 /// Loads one global profile by `id` on `connection`.
@@ -326,7 +386,7 @@ pub fn save_global_profile_on(
         params![id],
     )?;
 
-    let mut insert = connection.prepare(INSERT_PROFILE_VARIABLE)?;
+    let mut insert = connection.prepare_cached(INSERT_PROFILE_VARIABLE)?;
     for (position, variable) in profile.variables.iter().enumerate() {
         let stored_value = column_value(
             connection,

@@ -135,8 +135,10 @@ pub(super) fn render_settings_sidebar(
 ) -> gpui_kit::Div {
     let p = palette(cx);
     let lang = crate::ui::active_language(cx);
-    let query = view.search_input.read(cx).value().trim().to_lowercase();
-
+    let raw_q = view.search_input.read(cx).value();
+    let trimmed_q = raw_q.trim();
+    let q_lower = (!trimmed_q.is_ascii()).then(|| trimmed_q.to_lowercase());
+    let query = q_lower.as_deref().unwrap_or(trimmed_q);
     let mcp_attn = view
         .agent_view
         .as_ref()
@@ -154,7 +156,7 @@ pub(super) fn render_settings_sidebar(
     for group in SettingsGroup::ALL {
         let matching: Vec<SettingsSection> = SettingsSection::ALL
             .into_iter()
-            .filter(|s| s.group() == group && section_matches_query(*s, &query))
+            .filter(|s| s.group() == group && section_matches_query(*s, query))
             .collect();
         if matching.is_empty() {
             continue;

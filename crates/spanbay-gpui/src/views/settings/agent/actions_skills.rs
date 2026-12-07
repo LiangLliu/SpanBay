@@ -18,6 +18,9 @@ impl AgentSettingsView {
                 Ok(entries) => {
                     let count = entries.len();
                     this.skill_entries = entries;
+                    this.skills_page = this
+                        .skills_page
+                        .min(this.skill_entries.len().div_ceil(50).saturating_sub(1));
                     this.flash = Some((
                         Tone::Success,
                         crate::ui::tr(cx)
@@ -43,7 +46,7 @@ impl AgentSettingsView {
                 crate::ui::tr(cx).settings().skills_add_title(),
             )),
         });
-        let id = self.alloc_task_id();
+        let id = self.pending_tasks.alloc_id();
         let task = cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(dir) = paths.into_iter().next()
@@ -54,7 +57,7 @@ impl AgentSettingsView {
                 });
             }
             let _ = weak.update(cx, |this, _| {
-                this.pending_tasks.remove(&id);
+                this.pending_tasks.complete(id);
             });
         });
         self.pending_tasks.insert(id, task);
@@ -125,7 +128,7 @@ impl AgentSettingsView {
                     .actions_records_choose_a_folder_containing_skill(),
             )),
         });
-        let id = self.alloc_task_id();
+        let id = self.pending_tasks.alloc_id();
         let task = cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(dir) = paths.into_iter().next()
@@ -154,7 +157,7 @@ impl AgentSettingsView {
                 });
             }
             let _ = weak.update(cx, |this, _| {
-                this.pending_tasks.remove(&id);
+                this.pending_tasks.complete(id);
             });
         });
         self.pending_tasks.insert(id, task);

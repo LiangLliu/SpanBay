@@ -22,25 +22,31 @@ use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::actions::row_to_input;
-use super::state::{EditableVarRow, EnvironmentsView};
+use super::state::{EditableVarRow, EnvironmentsView, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn reload_globals(&mut self, ws_id: String, cx: &mut Context<Self>) {
+        let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| globals_get_impl(state, ws_id),
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.globals_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 if let Ok(dto) = res {
                     if !this.globals_dirty {
                         this.globals_draft =
                             dto.variables.iter().map(EditableVarRow::from).collect();
+                        this.refresh_dotenv_preview(VarEditTarget::WorkspaceGlobals, cx);
                     }
                     this.globals_dto = Some(dto);
                     cx.notify();
                 }
             },
         );
-        self._tasks.push(task);
+        self.globals_task = Some(task);
     }
 
     pub fn save_globals(&mut self, cx: &mut Context<Self>) {
@@ -53,7 +59,7 @@ impl EnvironmentsView {
             variables: self.globals_draft.iter().map(row_to_input).collect(),
             base_revision,
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| globals_save_impl(state, input),
             |this, res, cx| {
@@ -61,6 +67,7 @@ impl EnvironmentsView {
                     Ok(dto) => {
                         this.globals_draft =
                             dto.variables.iter().map(EditableVarRow::from).collect();
+                        this.refresh_dotenv_preview(VarEditTarget::WorkspaceGlobals, cx);
                         this.globals_dto = Some(dto);
                         this.globals_dirty = false;
                         this.status_msg = Some((
@@ -77,14 +84,18 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn reload_cookies(&mut self, ws_id: String, cx: &mut Context<Self>) {
+        let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| cookie_jar_list_impl(state, ws_id),
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.cookies_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 if let Ok(list) = res {
                     this.cookies = list;
                     if this
@@ -100,7 +111,7 @@ impl EnvironmentsView {
                 }
             },
         );
-        self._tasks.push(task);
+        self.cookies_task = Some(task);
     }
 
     pub fn save_cookie_value(&mut self, id: String, cx: &mut Context<Self>) {
@@ -109,7 +120,7 @@ impl EnvironmentsView {
         };
         let val = self.cookie_edit_val.read(cx).value().to_string();
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_update_value_impl(state, ws_id, id, val),
             move |this, res, cx| {
@@ -129,7 +140,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn update_cookie_flags(
@@ -144,7 +154,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| {
                 cookie_jar_update_flags_impl(state, ws_id, id, secure, http_only, same_site)
@@ -157,7 +167,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_cookie(&mut self, id: String, cx: &mut Context<Self>) {
@@ -171,7 +180,7 @@ impl EnvironmentsView {
             .cloned()
             .collect();
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_delete_many_impl(state, ws_id, vec![id]),
             move |this, res, cx| {
@@ -185,7 +194,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn clear_all_cookies(&mut self, cx: &mut Context<Self>) {
@@ -203,7 +211,7 @@ impl EnvironmentsView {
             .collect();
         let count = ids.len();
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_delete_many_impl(state, ws_id, ids),
             move |this, res, cx| {
@@ -224,7 +232,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_delete_cookies(&mut self, cx: &mut Context<Self>) {
@@ -233,7 +240,7 @@ impl EnvironmentsView {
         else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_restore_many_impl(state, entries),
             move |this, res, cx| {
@@ -253,7 +260,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_expired_cookies(&mut self, cx: &mut Context<Self>) {
@@ -261,7 +267,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_delete_expired_impl(state, ws_id),
             move |this, res, cx| {
@@ -280,7 +286,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn add_cookie_from_modal(
@@ -313,7 +318,7 @@ impl EnvironmentsView {
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.ck_value_input
             .update(cx, |s, cx| s.set_value("", window, cx));
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_import_impl(state, ws_id, line),
             move |this, res, cx| {
@@ -334,7 +339,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn import_cookies_file(&mut self, cx: &mut Context<Self>) {
@@ -350,7 +354,7 @@ impl EnvironmentsView {
             starting_dir: None,
         });
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_import_open_file_from_path_impl(state, ws_id, path),
             move |this, res, cx| {
@@ -370,7 +374,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn export_cookies_file(&mut self, cx: &mut Context<Self>) {
@@ -388,7 +391,7 @@ impl EnvironmentsView {
             }],
             starting_dir: None,
         });
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| cookie_jar_export_save_to_path_impl(state, ws_id, path),
             |this, res, cx| {
@@ -408,21 +411,25 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn reload_certificates(&mut self, ws_id: String, cx: &mut Context<Self>) {
+        let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| certificate_list_impl(state, ws_id),
-            |this, res, cx| {
+            move |this, res, cx| {
+                this.certs_task = None;
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 if let Ok(certs) = res {
                     this.certificates = certs;
                     cx.notify();
                 }
             },
         );
-        self._tasks.push(task);
+        self.certs_task = Some(task);
     }
 
     pub fn add_certificate(
@@ -460,7 +467,7 @@ impl EnvironmentsView {
         };
         self.cert_pass_input
             .update(cx, |s, cx| s.set_value("", window, cx));
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| certificate_save_impl(state, dto),
             move |this, res, cx| {
@@ -481,7 +488,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_certificate(&mut self, mut cert: TlsCertificateDto, cx: &mut Context<Self>) {
@@ -490,7 +496,7 @@ impl EnvironmentsView {
         };
         cert.enabled = !cert.enabled;
         cert.passphrase = None;
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| certificate_save_impl(state, cert),
             move |this, res, cx| {
@@ -501,7 +507,6 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_certificate(&mut self, cert_id: String, cx: &mut Context<Self>) {
@@ -509,7 +514,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        let task = spawn_blocking_into(
+        self.run_blocking(
             cx,
             move |state| certificate_delete_impl(state, ws_id, cert_id),
             move |this, res, cx| {
@@ -530,6 +535,5 @@ impl EnvironmentsView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }

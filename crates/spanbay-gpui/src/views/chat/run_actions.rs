@@ -143,19 +143,24 @@ impl ChatView {
     /// Refreshes the lightweight board snapshot used for sidebar `Needs you` badges and today's
     /// token/cost footer.
     pub fn load_board(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(cx, agent_board_impl, |this, res, cx| {
-            if let Ok(board) = res {
-                this.board = Some(board);
-                cx.notify();
-            }
-        });
-        self._tasks.push(task);
+        self.tasks.board_task = Some(spawn_blocking_into(
+            cx,
+            agent_board_impl,
+            |this, res, cx| {
+                this.tasks.board_task = None;
+                if let Ok(board) = res {
+                    this.board = Some(board);
+                    cx.notify();
+                }
+            },
+        ));
     }
 
     pub fn toggle_trace(&mut self, key: String, cx: &mut Context<Self>) {
         if !self.expanded_traces.remove(&key) {
             self.expanded_traces.insert(key);
         }
+        self.tasks.bump_toggles();
         cx.notify();
     }
 
@@ -165,9 +170,9 @@ impl ChatView {
         if !self.expanded_traces.remove(&key) {
             self.expanded_traces.insert(key);
         }
+        self.tasks.bump_toggles();
         cx.notify();
     }
-
     /// Returns true if the turn associated with `message_id` (user or assistant) has active
     /// (non-undone) file changes that can be reverted before retrying or editing.
     #[must_use]
@@ -200,6 +205,7 @@ impl ChatView {
         } else if !self.expanded_reasoning.remove(&key) {
             self.expanded_reasoning.insert(key);
         }
+        self.tasks.bump_toggles();
         cx.notify();
     }
 
@@ -224,6 +230,7 @@ impl ChatView {
                 self.expanded_reasoning.insert(k);
             }
         }
+        self.tasks.bump_toggles();
         cx.notify();
     }
     /// Ensures `self.environments` matches the currently bound (or active fallback) workspace.
@@ -443,4 +450,59 @@ pub(super) fn render_stop_marker(view: &ChatView, cx: &mut Context<ChatView>) ->
         .children(meta.map(|m| div().flex_shrink_0().text_xs().text_color(faint).child(m)))
         .children(review.map(|r| div().flex_shrink_0().child(r).into_any_element()))
         .into_any_element()
+}
+
+impl ChatView {
+    pub fn set_active_binding(
+        &mut self,
+        workspace_id: Option<String>,
+        env_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let ws_changed = self.active_workspace_id != workspace_id;
+        let env_changed = self.active_environment_id != env_id;
+        if !ws_changed && !env_changed {
+            return;
+        }
+        self.active_workspace_id = workspace_id;
+        self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
+        self.active_environment_id = env_id;
+        if ws_changed {
+            self.invalidate_trigger_object_cache();
+            self.refresh_catalog(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn set_active_workspace(&mut self, workspace_id: Option<String>, cx: &mut Context<Self>) {
+        if self.active_workspace_id == workspace_id {
+            return;
+        }
+        self.active_workspace_id = workspace_id;
+        self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
+        self.active_environment_id = None;
+        self.invalidate_trigger_object_cache();
+        self.refresh_catalog(cx);
+        cx.notify();
+    }
+
+    pub fn set_active_environment(&mut self, env_id: Option<String>, cx: &mut Context<Self>) {
+        if self.active_environment_id == env_id {
+            return;
+        }
+        self.active_environment_id = env_id;
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn pending_attention_count(&self) -> usize {
+        self.board.as_ref().map_or_else(
+            || {
+                self.thread.pending_approvals.len()
+                    + self.thread.open_gates.len()
+                    + usize::from(self.thread.cost_pause.is_some())
+            },
+            |b| b.needs_you.len(),
+        )
+    }
 }

@@ -385,16 +385,21 @@ impl ChatView {
                 let ms = ended.saturating_duration_since(started).as_millis() as u64;
                 if ms > 0 {
                     self.thinking_durations.insert(id.clone(), ms);
-                    self.turn_inputs_version = self.turn_inputs_version.wrapping_add(1);
+                    // Tail-only input: bump `thread.version` (not `turn_inputs_version`) so
+                    // `TurnViewCache` keeps older prefix turns cached during a multi-step tool loop.
+                    self.thread.version = self.thread.version.wrapping_add(1);
                 }
             }
             let plaintext = self
                 .thread
                 .messages
                 .iter()
-                .any(|m| m.id == id && reasoning::message_has_reasoning(m));
+                .rev()
+                .find(|m| m.id == id)
+                .is_some_and(reasoning::message_has_reasoning);
             if plaintext && !self.collapsed_live_reasoning {
                 self.expanded_reasoning.insert(format!("reason-{id}"));
+                self.tasks.bump_toggles();
             }
         }
         if let Some((title_sid, title)) = fx.title {
@@ -427,20 +432,40 @@ impl ChatView {
     /// Thinking timer from the live state: starts with reasoning (or an inline `<think>`), ends
     /// with the first visible text or tool call.
     fn track_thinking(&mut self) {
+        if self.thinking_started_at.is_some() && self.thinking_ended_at.is_some() {
+            return;
+        }
         let t = &self.thread;
-        let inline_think =
-            t.streaming_text.contains("<think>") || t.streaming_text.contains("<thinking>");
-        if self.thinking_started_at.is_none() && (!t.streaming_reasoning.is_empty() || inline_think)
-        {
-            self.thinking_started_at = Some(Instant::now());
+        if self.thinking_started_at.is_none() {
+            let has_reasoning = !t.streaming_reasoning.is_empty()
+                || (t.streaming_text.contains("<think")
+                    && (t.streaming_text.contains("<think>")
+                        || t.streaming_text.contains("<thinking>")));
+            if has_reasoning {
+                self.thinking_started_at = Some(Instant::now());
+            }
         }
         if self.thinking_started_at.is_some() && self.thinking_ended_at.is_none() {
-            let visible = !extract_inline_thinking(&t.streaming_text, true)
-                .1
-                .is_empty();
-            let has_unsaved_tool_call = !t.tool_calls.is_empty() && {
-                let saved_ids: HashSet<&str> = t
+            let visible = if t.streaming_text.is_empty() {
+                false
+            } else if !t.streaming_text.contains("<think") {
+                true
+            } else {
+                !extract_inline_thinking(&t.streaming_text, true)
+                    .1
+                    .is_empty()
+            };
+            if visible {
+                self.thinking_ended_at = Some(Instant::now());
+                return;
+            }
+            if !t.tool_calls.is_empty() {
+                let tail_start = t
                     .messages
+                    .iter()
+                    .rposition(spanbay_desktop::core::agent::model::AgentMessage::is_turn_boundary)
+                    .unwrap_or(0);
+                let saved_ids: HashSet<&str> = t.messages[tail_start..]
                     .iter()
                     .filter(|m| m.role == AgentRole::Assistant)
                     .flat_map(|m| m.parts.iter())
@@ -449,12 +474,12 @@ impl ChatView {
                         _ => None,
                     })
                     .collect();
-                t.tool_calls
+                if t.tool_calls
                     .iter()
                     .any(|c| !saved_ids.contains(c.call_id.as_str()))
-            };
-            if visible || has_unsaved_tool_call {
-                self.thinking_ended_at = Some(Instant::now());
+                {
+                    self.thinking_ended_at = Some(Instant::now());
+                }
             }
         }
     }

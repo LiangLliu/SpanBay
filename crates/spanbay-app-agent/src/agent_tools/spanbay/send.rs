@@ -678,7 +678,9 @@ fn body_json(prepared: &Prepared, result: &ExecutionResult, secrets: &[NamedSecr
         .iter()
         .find(|header| header.key.eq_ignore_ascii_case("content-type"))
         .map(|header| header.value.clone());
-    if result.body_base64.is_some() {
+    // Large (>1 MiB) non-UTF-8 responses skip base64 encoding in the executor and carry their
+    // bytes in `raw_body`, so classify either as binary rather than lossy text.
+    if result.body_base64.is_some() || result.raw_body.is_some() {
         return json!({"binary": true, "content_type": content_type, "size_bytes": result.body_size_bytes});
     }
     let size = result.body_size_bytes;

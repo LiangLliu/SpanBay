@@ -45,7 +45,7 @@ use crate::agent::tools::{
 };
 use crate::agent::tools::{ask_user, submit_plan};
 use crate::error::AppError;
-use crate::llm::hub::{HubMessage, HubPart, HubUsage};
+use crate::llm::hub::{HubDocumentSource, HubImage, HubMessage, HubPart, HubUsage};
 use crate::secrets::redact_secrets;
 use crate::settings::{Settings, ToolApproval};
 use crate::workspace::WorkspaceStore;
@@ -357,6 +357,10 @@ pub(super) struct ServiceHost {
     model: ModelInfo,
     needles: Vec<String>,
     tool_output_dir: Option<PathBuf>,
+    /// Pre-canonicalized app data directory and `$HOME`, computed once per run instead of on
+    /// every `plan_call`.
+    canonical_data_dir: Option<PathBuf>,
+    canonical_home: Option<PathBuf>,
     /// The run's top-level slot was handed to this host (it lives in the run, see
     /// [`ActiveRun::begin_wait`]) and goes when the host does.
     owns_slot: bool,
@@ -368,6 +372,10 @@ pub(super) struct ServiceHost {
     /// Hosts a `fetch_url` may reach without a card: named by the user, found by
     /// `web_search` or fetched with the user's approval during this run.
     seen_hosts: Mutex<SeenHosts>,
+    /// Highest message `seq` already scanned into `seen_hosts` (avoids re-scanning history from
+    /// message 0 on every step), and whether parent-session user messages were loaded once.
+    seen_seq_cursor: std::sync::atomic::AtomicI64,
+    seen_parent_loaded: std::sync::atomic::AtomicBool,
     /// A plan gate closed in a way that ends the run after this step (approved, timed out).
     end_requested: std::sync::atomic::AtomicBool,
     /// The folder listing taken before the run's first call that can change files outside the
@@ -395,6 +403,14 @@ impl ServiceHost {
             .state
             .data_dirs()
             .map(|dirs| dirs.root.join("tool-output"));
+        let canonical_data_dir = parts
+            .state
+            .data_dirs()
+            .map(|dirs| std::fs::canonicalize(&dirs.root).unwrap_or_else(|_| dirs.root.clone()));
+        let canonical_home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
         let owns_slot = parts.slot.is_some();
         if let Some(guard) = parts.slot {
             parts.run.hold_slot(guard);
@@ -411,10 +427,14 @@ impl ServiceHost {
             model: parts.model,
             needles: parts.needles,
             tool_output_dir,
+            canonical_data_dir,
+            canonical_home,
             clock: SystemClock,
             served_models: Mutex::default(),
             history_skills: Mutex::default(),
             seen_hosts: Mutex::default(),
+            seen_seq_cursor: std::sync::atomic::AtomicI64::new(i64::MIN),
+            seen_parent_loaded: std::sync::atomic::AtomicBool::new(false),
             end_requested: std::sync::atomic::AtomicBool::new(false),
             untracked: UntrackedWatch::default(),
         }
@@ -803,41 +823,65 @@ impl RunHost for ServiceHost {
     }
 
     async fn load_history(&self) -> Result<Vec<HistoryEntry>, AppError> {
+        let seen_cursor = self
+            .seen_seq_cursor
+            .load(std::sync::atomic::Ordering::Acquire);
+        let need_parent = self.session.parent_session_id.is_some()
+            && !self
+                .seen_parent_loaded
+                .load(std::sync::atomic::Ordering::Acquire);
         let (id, parent_id, skills) = (
             self.session.id.clone(),
-            self.session.parent_session_id.clone(),
+            need_parent
+                .then(|| self.session.parent_session_id.clone())
+                .flatten(),
             self.resolved().skills.clone(),
         );
-        let (messages, user_texts, parent_user_texts, used) = blocking(&self.state, move |state| {
-            let store = state.store();
-            let mut messages = store.list_model_history(&id).map_err(command_error)?;
-            // Collect user-authored text BEFORE `attach_skills` and excluding both structurally
-            // marked `meta.contexts` and legacy `<context ...>` blocks so mentioned external files
-            // or HTTP history can never inject trusted hosts into `seen_hosts`.
-            let user_texts: Vec<String> = messages
-                .iter()
-                .filter(|m| m.role == AgentRole::User && !m.meta.system)
-                .flat_map(|m| m.user_authored_texts().map(str::to_owned))
-                .collect();
-            let parent_user_texts: Vec<String> = match parent_id {
-                Some(pid) => store
-                    .list_model_history(&pid)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter(|m| m.role == AgentRole::User && !m.meta.system)
-                    .flat_map(|m| m.user_authored_texts().map(str::to_owned))
-                    .collect(),
-                None => Vec::new(),
-            };
-            let used = super::skill_delivery::attach_skills(&mut messages, &skills);
-            Ok::<_, AppError>((messages, user_texts, parent_user_texts, used))
-        })
-        .await??;
+        let (messages, user_texts, max_user_seq, parent_user_texts, used) =
+            blocking(&self.state, move |state| {
+                let store = state.store();
+                let mut messages = store.list_model_history(&id).map_err(command_error)?;
+                // Collect user-authored text BEFORE `attach_skills` and excluding both structurally
+                // marked `meta.contexts` and legacy `<context ...>` blocks so mentioned external
+                // files or HTTP history can never inject trusted hosts into `seen_hosts`.
+                // Only scan messages newer than `seen_cursor` (incremental across steps).
+                let mut max_seq = seen_cursor;
+                let mut user_texts: Vec<String> = Vec::new();
+                for m in &messages {
+                    if m.role == AgentRole::User && !m.meta.system && m.seq > seen_cursor {
+                        if m.seq > max_seq {
+                            max_seq = m.seq;
+                        }
+                        user_texts.extend(m.user_authored_texts().map(str::to_owned));
+                    }
+                }
+                let parent_user_texts: Vec<String> = match parent_id {
+                    Some(pid) => store
+                        .list_model_history(&pid)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter(|m| m.role == AgentRole::User && !m.meta.system)
+                        .flat_map(|m| m.user_authored_texts().map(str::to_owned))
+                        .collect(),
+                    None => Vec::new(),
+                };
+                let used = super::skill_delivery::attach_skills(&mut messages, &skills);
+                Ok::<_, AppError>((messages, user_texts, max_seq, parent_user_texts, used))
+            })
+            .await??;
         *self
             .history_skills
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = used;
-        {
+        if need_parent {
+            self.seen_parent_loaded
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        if max_user_seq > seen_cursor {
+            self.seen_seq_cursor
+                .store(max_user_seq, std::sync::atomic::Ordering::Release);
+        }
+        if !parent_user_texts.is_empty() || !user_texts.is_empty() {
             let mut seen = self
                 .seen_hosts
                 .lock()
@@ -891,6 +935,11 @@ impl RunHost for ServiceHost {
                     *part = image_note(part);
                 }
             }
+        }
+        // Fast path: if no part references an attachment, skip cloning the entire history and
+        // hopping onto the blocking pool.
+        if !messages_have_attachment_refs(&messages) {
+            return messages;
         }
         let fallback = messages.clone();
         blocking(&self.state, move |state| {
@@ -981,7 +1030,7 @@ impl RunHost for ServiceHost {
         let _ = blocking(&self.state, move |state| {
             state
                 .store()
-                .upsert_partial_assistant(&session, &run, &id, parts)
+                .upsert_partial_assistant_fast(&session, &run, &id, parts)
         })
         .await;
     }
@@ -1044,6 +1093,32 @@ impl RunHost for ServiceHost {
             state
                 .store()
                 .update_tool_result_part(&message_id, &call_id, &result)
+                .map(|_| ())
+                .map_err(command_error)
+        })
+        .await?
+    }
+
+    async fn save_tool_results(
+        &self,
+        tool_message_id: &str,
+        results: Vec<HubPart>,
+    ) -> Result<(), AppError> {
+        if results.is_empty() {
+            return Ok(());
+        }
+        let message_id = tool_message_id.to_owned();
+        blocking(&self.state, move |state| {
+            let mut updates: Vec<(&str, &HubPart)> = Vec::with_capacity(results.len());
+            for part in &results {
+                let HubPart::ToolResult { call_id, .. } = part else {
+                    return Err(AppError::internal("a tool result part was expected"));
+                };
+                updates.push((call_id.as_str(), part));
+            }
+            state
+                .store()
+                .update_tool_result_parts(&message_id, &updates)
                 .map(|_| ())
                 .map_err(command_error)
         })
@@ -1348,17 +1423,10 @@ impl RunHost for ServiceHost {
                 .map_err(command_error)?;
             let policies = store.list_tool_policy().map_err(command_error)?;
             let mode = session_mode_checked(&store, &session_id).map_err(command_error)?;
-            let data_dir = state.data_dirs().map(|dirs| {
-                std::fs::canonicalize(&dirs.root).unwrap_or_else(|_| dirs.root.clone())
-            });
-            let home = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from)
-                .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
-            Ok((rules, policies, mode, data_dir, home))
+            Ok((rules, policies, mode))
         })
         .await;
-        let (rules, policies, loaded_mode, data_dir, home) = match loaded {
+        let (rules, policies, loaded_mode) = match loaded {
             Ok(Ok(data)) => data,
             Ok(Err(error)) | Err(error) => {
                 spanbay_base::logging::log_line(
@@ -1380,6 +1448,8 @@ impl RunHost for ServiceHost {
                 };
             }
         };
+        let data_dir = self.canonical_data_dir.clone();
+        let home = self.canonical_home.clone();
         let mode = loaded_mode.unwrap_or(self.session.permission_mode);
         if call.name == crate::agent_tools::web::FETCH_URL {
             self.guard_fetch(&mut inspection, mode);
@@ -1901,6 +1971,25 @@ impl ServiceHost {
             )
         }
     }
+}
+
+fn parts_have_attachment_ref(parts: &[HubPart]) -> bool {
+    parts.iter().any(|part| match part {
+        HubPart::Image {
+            image: HubImage::AttachmentRef { .. },
+        } => true,
+        HubPart::Document { document } => {
+            matches!(document.source, HubDocumentSource::AttachmentRef { .. })
+        }
+        HubPart::ToolResult { content, .. } => parts_have_attachment_ref(content),
+        _ => false,
+    })
+}
+
+fn messages_have_attachment_refs(messages: &[HubMessage]) -> bool {
+    messages
+        .iter()
+        .any(|message| parts_have_attachment_ref(&message.content))
 }
 
 #[cfg(test)]

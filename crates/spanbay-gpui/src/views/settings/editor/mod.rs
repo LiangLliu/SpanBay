@@ -16,7 +16,8 @@ use spanbay_desktop::core::model::settings::IndentStyle;
 
 use crate::ui::{
     CodeEditorConfig, CodeEditorSurface, CodeLanguage, CodeSurfaceHeader, Tone, UiIcon, btn_ghost,
-    icon_xs, inline_tag, palette, sample_for, segmented_toggle, select_dropdown, to_hsla, v_col,
+    icon_xs, inline_tag, palette, sample_for, segmented_toggle, select_dropdown_lazy, to_hsla,
+    v_col,
 };
 
 use super::SettingsView;
@@ -138,10 +139,6 @@ pub fn render_preview_dock(
         cx,
     );
 
-    let all_opts: Vec<(SharedString, CodeLanguage)> = CodeLanguage::PREVIEW_ALL
-        .iter()
-        .map(|&l| (SharedString::from(l.label()), l))
-        .collect();
     let is_extra_lang = quick_idx == usize::MAX;
     let all_btn_lbl = if is_extra_lang {
         SharedString::from(view.editor_preview_lang.label())
@@ -149,12 +146,17 @@ pub fn render_preview_dock(
         SharedString::from(tr_set.editor_more_formats(CodeLanguage::PREVIEW_ALL.len()))
     };
     let ent_all = cx.entity().clone();
-    let all_picker = select_dropdown(
+    let all_picker = select_dropdown_lazy(
         "ed-prev-all-fmt",
         all_btn_lbl,
         is_extra_lang,
         156.0,
-        all_opts,
+        |_| {
+            CodeLanguage::PREVIEW_ALL
+                .iter()
+                .map(|&lang| (SharedString::from(lang.label()), lang))
+                .collect()
+        },
         view.editor_preview_lang,
         move |lang, window, cx| {
             ent_all.update(cx, |this, cx| {

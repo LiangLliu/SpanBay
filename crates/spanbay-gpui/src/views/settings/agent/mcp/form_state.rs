@@ -33,7 +33,9 @@ impl McpSettingsView {
         self.json_error = None;
         self.json_preview = None;
         self.test_error = None;
+        self.tools_page = 0;
         self.logs_open = false;
+        self.logs_page = 0;
         self.notify_parent(cx);
         cx.notify();
     }
@@ -65,7 +67,9 @@ impl McpSettingsView {
         {
             self.route = McpPageRoute::Detail(server_id.clone());
             self.edit_mode = McpEditMode::Form;
+            self.tools_page = 0;
             self.logs_open = false;
+            self.logs_page = 0;
             self.test_error = None;
             self.populate_form_from_server(&sv, window, cx);
             self.refresh_logs(server_id, cx);

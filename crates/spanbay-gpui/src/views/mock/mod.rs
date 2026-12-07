@@ -11,6 +11,7 @@ pub mod actions;
 pub mod actions_edit;
 pub mod actions_try;
 pub mod modals;
+mod route_list;
 pub mod sidebar;
 pub mod state;
 pub mod tab_extra;
@@ -26,7 +27,7 @@ use std::collections::HashMap;
 
 use gpui_kit::{
     AppContext as _, Context, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, Render, ScrollStrategy, SharedString, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::model::items::{MockRuleOperator, MockRuleTarget};
@@ -142,13 +143,19 @@ impl MockView {
                 }
             }));
         }
-        for filter_inp in [&search_input, &route_search_input] {
-            subs.push(cx.subscribe(filter_inp, |_, _, ev: &InputEvent, cx| {
+        subs.push(cx.subscribe(&search_input, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
+        subs.push(
+            cx.subscribe(&route_search_input, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
+                    this.route_scroll.scroll_to_item(0, ScrollStrategy::Top);
                     cx.notify();
                 }
-            }));
-        }
+            }),
+        );
         subs.push(
             cx.subscribe(&traffic_search_input, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -190,6 +197,7 @@ impl MockView {
             selected_log_id: None,
             traffic_filter: TrafficFilter::All,
             traffic_page: 0,
+            route_scroll: crate::ui::UniformListScrollHandle::default(),
             log_sub_id: None,
             log_stream_task: None,
             live_data: None,
@@ -242,7 +250,11 @@ impl MockView {
             syncing: false,
             pending_handoff: Cell::new(None),
             _subscriptions: subs,
-            _tasks: Vec::new(),
+            reload_task: None,
+            live_attach_task: None,
+            status_refresh_task: None,
+            live_data_task: None,
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         if let Some(ws) = workspace_id {
             view.reload(ws, cx);
@@ -255,6 +267,9 @@ impl MockView {
             return;
         }
         self.unsubscribe_logs(cx);
+        self.reload_task = None;
+        self.status_refresh_task = None;
+        self.live_data_task = None;
         self.workspace_id = workspace_id.clone();
         self.servers.clear();
         self.statuses.clear();
@@ -320,7 +335,7 @@ impl Render for MockView {
         let p = palette(cx);
 
         let left = sidebar::render_sidebar(self, cx);
-        let right = if let Some(srv) = self.draft.clone() {
+        let right = if let Some(srv) = &self.draft {
             let st = self.status_of(&srv.id).cloned();
             let running = st.as_ref().is_some_and(|s| s.running);
             let url = st

@@ -97,14 +97,18 @@ fn guard(
     docs: &[sync::Doc],
     settings: &Settings,
     ledger: &Ledger,
-) -> Result<(), AppError> {
-    if settings.sync.include_secrets && sync::classify(dir).risky {
+) -> Result<Option<HashMap<String, String>>, AppError> {
+    if settings.sync.include_secrets && sync::classify_location(dir).risky {
         return Err(AppError::validation(
             "auto-export does not write secrets into a git or cloud-synced folder: turn off \"Include secrets\" or export by hand",
         ));
     }
     match sync::read_dir(dir) {
         Ok(incoming) => {
+            let known_on_disk = incoming
+                .iter()
+                .filter_map(|doc| Some((doc.file.clone()?, doc.fingerprint.clone()?)))
+                .collect();
             let (items, _) = sync::compare(docs, incoming, settings, &[], &ledger.seen);
             let deleted = items
                 .iter()
@@ -120,9 +124,9 @@ fn guard(
                     "incoming changes pending ({changed} changed, {deleted} deleted in the folder): preview and import first"
                 )));
             }
-            Ok(())
+            Ok(Some(known_on_disk))
         }
-        Err(AppError::NotFound { .. }) => Ok(()),
+        Err(AppError::NotFound { .. }) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -137,19 +141,25 @@ fn export_docs(
     guarded: bool,
 ) -> Result<SyncExportResult, AppError> {
     let ledger = access.with_store(|store| Ledger::load(store, dir))?;
-    if guarded {
-        guard(dir, docs, settings, &ledger)?;
-    }
+    let known_on_disk = if guarded {
+        guard(dir, docs, settings, &ledger)?
+    } else {
+        None
+    };
     let exported = sync::write_dir(
         dir,
         docs,
         settings.sync.include_secrets,
         current_time_ms(),
         &ledger.files,
+        known_on_disk.as_ref(),
     )?;
     access.with_store(|store| {
-        remember(store, dir, &exported)?;
-        sync::replace_seen(store, dir, &exported_entities(docs))
+        // Reload live ledger state under the store lock so concurrent auto-export/import writes
+        // during `write_dir` are never lost or orphaned by stale-snapshot diffing.
+        let current = Ledger::load(store, dir)?;
+        remember(store, dir, &exported, &current.files)?;
+        sync::replace_seen_from(store, dir, &current.seen, &exported_entities(docs))
     })?;
     Ok(exported.result)
 }
@@ -224,13 +234,19 @@ fn remember(
     store: &WorkspaceStore,
     dir: &Path,
     exported: &sync::ExportOutcome,
+    prior_files: &HashMap<String, String>,
 ) -> Result<(), AppError> {
+    let changed: Vec<_> = exported
+        .owned
+        .iter()
+        .filter(|(path, fingerprint)| prior_files.get(path) != Some(fingerprint))
+        .cloned()
+        .collect();
+    if changed.is_empty() && exported.forgotten.is_empty() {
+        return Ok(());
+    }
     store
-        .update_sync_export_files(
-            &dir.display().to_string(),
-            &exported.owned,
-            &exported.forgotten,
-        )
+        .update_sync_export_files(&dir.display().to_string(), &changed, &exported.forgotten)
         .map_err(command_error)
 }
 
@@ -240,20 +256,28 @@ fn remember(
 /// deletions this machine has not imported. The outcome is kept in the ledger, so the status
 /// line and the attention list still show a stopped auto-export after a restart. Returns
 /// whether it exported.
+#[cfg(test)]
 pub(crate) fn auto_export_job(
     db_path: &Path,
     managed_skills_dir: Option<&Path>,
 ) -> Result<bool, AppError> {
     let store = WorkspaceStore::open(db_path).map_err(command_error)?;
+    auto_export_on_store(&store, managed_skills_dir)
+}
+
+pub(crate) fn auto_export_on_store(
+    store: &WorkspaceStore,
+    managed_skills_dir: Option<&Path>,
+) -> Result<bool, AppError> {
     let settings = Settings::from_rows(&store.list_app_settings().map_err(command_error)?);
     if !settings.sync.auto_export || settings.sync.directory.is_empty() {
         return Ok(false);
     }
     let dir = Path::new(&settings.sync.directory);
     let skills = discover(&settings, managed_skills_dir, None, false);
-    let outcome = sync::collect_local(&store, &settings, &skills)
-        .and_then(|docs| export_docs(&store, dir, &docs, &settings, true));
-    record_outcome(&store, dir, &outcome);
+    let outcome = sync::collect_local(store, &settings, &skills)
+        .and_then(|docs| export_docs(store, dir, &docs, &settings, true));
+    record_outcome(store, dir, &outcome);
     outcome.map(|_| true)
 }
 
@@ -455,11 +479,12 @@ pub fn sync_import_impl(
         .filter(|(file, _)| !vetoed.contains(file))
         .collect();
     state.with_store(|store| -> Result<(), AppError> {
+        let current = Ledger::load(store, &directory)?;
         sync::acknowledge_files(store, &directory, &files)?;
-        sync::replace_seen(store, &directory, &seen)?;
+        sync::replace_seen_from(store, &directory, &current.seen, &seen)?;
         // A stop for pending changes is resolved by importing them; the next export says
         // whether anything is still pending.
-        if let Some(mut status) = ledger.status.clone()
+        if let Some(mut status) = current.status
             && status.last_error_kind == Some(SyncErrorKind::PendingIncoming)
         {
             status.last_error = None;
@@ -686,5 +711,73 @@ mod folder_tests {
             remove_secrets_from_folder_impl(&state),
             Err(AppError::Validation { .. })
         ));
+    }
+
+    #[test]
+    fn export_reloads_live_ledger_before_writing_back() {
+        use std::cell::Cell;
+
+        struct InterleavingAccess<'a> {
+            state: &'a AppState,
+            dir: &'a Path,
+            ws_file: String,
+            calls: Cell<usize>,
+        }
+        impl StoreAccess for InterleavingAccess<'_> {
+            fn with_store<T>(&self, f: impl FnOnce(&WorkspaceStore) -> T) -> T {
+                let call = self.calls.get();
+                self.calls.set(call + 1);
+                let store = self.state.store();
+                if call == 1 {
+                    // Simulate another writer mutating the ledger during `write_dir`.
+                    store
+                        .update_sync_export_files(
+                            &self.dir.display().to_string(),
+                            &[("#entity:workspace:ws-ghost".to_owned(), String::new())],
+                            std::slice::from_ref(&self.ws_file),
+                        )
+                        .expect("interleaved ledger write");
+                }
+                f(&store)
+            }
+        }
+
+        let dir = TempDir::new();
+        let sync_dir = dir.path().join("sync");
+        let state = AppState::open_in_memory().expect("state opens");
+        state
+            .store()
+            .save_workspace(&crate::workspace::Workspace::new("ws1", "One").expect("ws"))
+            .expect("save ws");
+        let settings = state.settings();
+        let docs = snapshot(&state, &settings).expect("snapshot");
+        export_docs(&state, &sync_dir, &docs, &settings, false).expect("initial export");
+        let ws_file = Ledger::load(&state.store(), &sync_dir)
+            .expect("initial ledger")
+            .files
+            .keys()
+            .find(|path| path.ends_with("/workspace.json"))
+            .expect("workspace file in ledger")
+            .clone();
+
+        let access = InterleavingAccess {
+            state: &state,
+            dir: &sync_dir,
+            ws_file: ws_file.clone(),
+            calls: Cell::new(0),
+        };
+        export_docs(&access, &sync_dir, &docs, &settings, false).expect("second export");
+
+        let final_ledger = Ledger::load(&state.store(), &sync_dir).expect("ledger");
+        assert!(
+            final_ledger.files.contains_key(&ws_file),
+            "reloaded ledger must restore file fingerprint deleted mid-export"
+        );
+        assert!(
+            !final_ledger
+                .seen
+                .contains(&(SyncKind::Workspace, "ws-ghost".to_owned())),
+            "reloaded ledger must prune entity inserted mid-export"
+        );
     }
 }

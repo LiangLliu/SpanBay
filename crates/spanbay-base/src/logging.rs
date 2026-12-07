@@ -429,7 +429,9 @@ mod tests {
             !text.contains("key-1234567") && !text.contains("ghijkl.mnopqr"),
             "{text}"
         );
+        log_line(LogLevel::Info, "test", "buffered before close");
         drop(guard);
+        assert!(read(&log_path).contains("buffered before close"));
         let size = read(&log_path).len();
         log_line(LogLevel::Info, "test", "after close");
         assert_eq!(read(&log_path).len(), size);

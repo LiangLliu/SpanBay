@@ -20,6 +20,7 @@ use crate::workspace::{
 };
 
 use super::execution_service::{
+    blocking, execution_scopes_context, execution_scopes_context_for,
     refuse_unreviewed_agent_requests, refuse_unreviewed_agent_step, response_cookie_entries,
     run_pipeline,
 };
@@ -90,6 +91,11 @@ pub fn flow_save_impl(state: &AppState, mut flow: Flow) -> Result<Flow, AppError
     Ok(flow)
 }
 
+/// Saves a flow without blocking an async runtime worker.
+pub async fn flow_save_async_impl(state: &AppState, flow: Flow) -> Result<Flow, AppError> {
+    blocking(state, move |state| flow_save_impl(state, flow)).await
+}
+
 /// Deletes a flow, failing with not-found if it is absent from the workspace.
 pub fn flow_delete_impl(
     state: &AppState,
@@ -144,31 +150,45 @@ pub async fn flow_run_impl(
     let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
 
     let (flow, requests, environment) = {
-        let store = state.store();
-        let flow = store
-            .get_flow(&flow_id)
-            .map_err(command_error)?
-            .ok_or_else(|| AppError::not_found(format!("flow {flow_id} not found")))?;
-        if flow.workspace_id != workspace_id {
-            return Err(AppError::not_found(format!("flow {flow_id} not found")));
-        }
+        let flow_id = flow_id.clone();
+        let workspace_id = workspace_id.clone();
+        let env_id = environment_id.clone();
+        blocking(state, move |state| {
+            let store = state.store();
+            let flow = store
+                .get_flow(&flow_id)
+                .map_err(command_error)?
+                .ok_or_else(|| AppError::not_found(format!("flow {flow_id} not found")))?;
+            if flow.workspace_id != workspace_id {
+                return Err(AppError::not_found(format!("flow {flow_id} not found")));
+            }
 
-        let requests = store
-            .list_requests(workspace_id.as_str())
-            .map_err(command_error)?
-            .into_iter()
-            .map(|request| (request.id.as_str().to_owned(), request))
-            .collect::<HashMap<_, _>>();
-        // Fail fast on an unknown environment or one from another workspace.
-        let context = execution_context_for(
-            &store,
-            workspace_id.as_str(),
-            None,
-            None,
-            environment_id.as_deref(),
-        )?;
+            let mut step_request_ids: Vec<String> = flow
+                .steps
+                .iter()
+                .map(|step| step.request_id.trim().to_owned())
+                .filter(|id| !id.is_empty())
+                .collect();
+            step_request_ids.sort();
+            step_request_ids.dedup();
+            let requests = store
+                .get_requests_by_ids(workspace_id.as_str(), &step_request_ids)
+                .map_err(command_error)?
+                .into_iter()
+                .map(|request| (request.id.as_str().to_owned(), request))
+                .collect::<HashMap<_, _>>();
+            // Fail fast on an unknown environment or one from another workspace.
+            let context = execution_scopes_context_for(
+                &store,
+                workspace_id.as_str(),
+                None,
+                None,
+                env_id.as_deref(),
+            )?;
 
-        (flow, requests, context.environment)
+            Ok((flow, requests, context.environment))
+        })
+        .await?
     };
 
     let input = FlowRunInput {
@@ -222,32 +242,48 @@ pub async fn flow_run_impl(
     // The run's own cookies: never stored, gone with the run.
     let run_jar: Mutex<Vec<CookieJarEntry>> = Mutex::new(Vec::new());
     let (run_jar, cookie_session) = (&run_jar, input.cookie_session);
-    let condition_scopes = |request: Option<Request>, variables: Vec<EnvironmentVariable>| async move {
-        // An unresolvable context (e.g. the environment was deleted mid-run) leaves only the flow
-        // variables; the step itself then reports the real error.
-        flow_step_context(
-            state,
-            workspace_key,
-            request.as_ref(),
-            environment_id,
-            variables.clone(),
-        )
-        .map(|context| context.scopes())
-        .unwrap_or_else(|_| VariableScopes::new().with_local_vars(variables))
+    let condition_scopes = |request: Option<Request>, variables: Vec<EnvironmentVariable>| {
+        let ws = workspace_key.to_owned();
+        let env = environment_id.map(str::to_owned);
+        async move {
+            // An unresolvable context (e.g. the environment was deleted mid-run) leaves only the flow
+            // variables; the step itself then reports the real error.
+            let vars_fallback = variables.clone();
+            blocking(state, move |state| {
+                flow_step_context(
+                    state,
+                    &ws,
+                    request.as_ref(),
+                    env.as_deref(),
+                    variables,
+                    false,
+                )
+                .map(|context| context.scopes())
+            })
+            .await
+            .unwrap_or_else(|_| VariableScopes::new().with_local_vars(vars_fallback))
+        }
     };
     let execute_step = |request: Request, variables: Vec<EnvironmentVariable>| {
         let origin = origin.clone();
+        let ws = workspace_key.to_owned();
+        let env = environment_id.map(str::to_owned);
         async move {
-            let mut context = flow_step_context(
-                state,
-                workspace_key,
-                Some(&request),
-                environment_id,
-                variables,
-            )?;
-            // The pre-run review saw the saved request with the environment only; the step sends
-            // its overrides with the flow's variables, which earlier responses may have set.
-            refuse_unreviewed_agent_step(state, &request, &context)?;
+            let req_for_ctx = request.clone();
+            let mut context = blocking(state, move |state| {
+                let context = flow_step_context(
+                    state,
+                    &ws,
+                    Some(&req_for_ctx),
+                    env.as_deref(),
+                    variables,
+                    true,
+                )?;
+                // its overrides with the flow's variables, which earlier responses may have set.
+                refuse_unreviewed_agent_step(state, &req_for_ctx, &context)?;
+                Ok(context)
+            })
+            .await?;
             let captures = cookie_session && request.network_options.send_cookies;
             if captures {
                 let run_cookies = run_jar
@@ -314,7 +350,7 @@ pub async fn flow_run_impl(
         )
         .await;
         result.environment_id = environment_id.map(str::to_owned);
-        store_run_summary(state, workspace_key, &result);
+        store_run_summary(state, workspace_key, &result).await;
         if live {
             let _ = sender.send(FlowEvent::run_finished(&result));
         }
@@ -373,33 +409,49 @@ fn merge_cookies(jar: &mut Vec<CookieJarEntry>, entries: Vec<CookieJarEntry>) {
 
 /// Stores the finished run in `flow_runs`. A failure is reported, not returned: the live result
 /// the caller already waited for is worth more than the stored summary (same rule as history).
-fn store_run_summary(state: &AppState, workspace_id: &str, result: &FlowRunResult) {
+async fn store_run_summary(state: &AppState, workspace_id: &str, result: &FlowRunResult) {
     let summary = summarize_run(result, current_time_ms());
-    if let Err(error) = state.store().save_flow_run(workspace_id, &summary) {
+    let workspace_id = workspace_id.to_owned();
+    let run_id = result.run_id.clone();
+    let saved = blocking(state, move |state| {
+        state
+            .store()
+            .save_flow_run(&workspace_id, &summary)
+            .map_err(command_error)
+    })
+    .await;
+    if let Err(error) = saved {
         crate::logging::log_line(
             crate::logging::LogLevel::Error,
             "flow.history",
-            &format!("failed to save flow run {}: {error}", result.run_id),
+            &format!("failed to save flow run {run_id}: {error}"),
         );
     }
 }
 
 /// Builds the execution context of one flow step (or of its condition): the request's
-/// collection, folders, environment, globals and certificates, with the flow variables as the
-/// narrowest (local) scope, secret ones flagged. Without a request only the workspace-level
-/// scopes apply.
+/// collection, folders, environment and globals (plus cookies and certificates when
+/// `include_transport` is true), with the flow variables as the narrowest (local) scope and
+/// secret ones flagged. Without a request only the workspace-level scopes apply.
 fn flow_step_context(
     state: &AppState,
     workspace_id: &str,
     request: Option<&Request>,
     environment_id: Option<&str>,
     variables: Vec<EnvironmentVariable>,
+    include_transport: bool,
 ) -> Result<ExecutionContext, AppError> {
     let mut context = {
         let store = state.store();
-        match request {
-            Some(request) => execution_context(&store, request, environment_id)?,
-            None => execution_context_for(&store, workspace_id, None, None, environment_id)?,
+        match (request, include_transport) {
+            (Some(request), true) => execution_context(&store, request, environment_id)?,
+            (None, true) => {
+                execution_context_for(&store, workspace_id, None, None, environment_id)?
+            }
+            (Some(request), false) => execution_scopes_context(&store, request, environment_id)?,
+            (None, false) => {
+                execution_scopes_context_for(&store, workspace_id, None, None, environment_id)?
+            }
         }
     };
     context.local_secrets = variables

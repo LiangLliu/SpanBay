@@ -17,21 +17,21 @@ use gpui_kit::component::{
     text::{TextView, TextViewStyle},
     theme::Theme,
 };
+use std::cell::RefCell;
+use std::sync::Arc;
+
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StyleRefinement, Styled as _,
-    Subscription, Window, div, px, relative,
-};
-use spanbay_desktop::core::app::{
-    BodySource, response_filter_jsonpath_impl, response_format_body_impl,
+    Subscription, Task, Window, div, px, relative,
 };
 use spanbay_desktop::core::response_viewer::{
     ALL_RESPONSE_FORMATS, JsonPathFilterOutcomeDto, ResponseBodyFormat, detect_response_format,
-    format_label, format_response_body_with_indent,
+    filter_response_jsonpath, format_label, format_response_body_with_indent,
 };
 use spanbay_desktop::services::clipboard;
 
-use crate::bridge::runtime;
+use crate::bridge::{runtime, spawn_blocking_into};
 
 use super::code_editor::{
     CodeEditorSurface, CodeLanguage, code_editor_config, new_code_editor_state,
@@ -52,6 +52,162 @@ const DEFAULT_COMPACT_PREVIEW_CHARS: usize = 24_000;
 /// Maximum byte length to run inline synchronous pretty-printing in [`payload_block`].
 const COMPACT_FORMAT_CAP: usize = 256 * 1024;
 
+/// Bound retained payloads even when several inspectors display large bodies.
+const PAYLOAD_BLOCK_CACHE_CAPACITY: usize = 32;
+const PAYLOAD_BLOCK_CACHE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, PartialEq, Eq)]
+struct PayloadBlockCacheKey {
+    raw_len: usize,
+    content_type: Option<String>,
+    format_override: Option<ResponseBodyFormat>,
+    language_override: Option<CodeLanguage>,
+    pretty: bool,
+    max_preview_chars: usize,
+    indent_unit: String,
+}
+
+#[derive(Clone)]
+struct PayloadBlockCached {
+    fmt: ResponseBodyFormat,
+    is_diff: bool,
+    fenced: SharedString,
+    line_count: usize,
+    truncated: bool,
+    display_bytes_len: usize,
+    copy_raw: SharedString,
+}
+
+thread_local! {
+    static PAYLOAD_BLOCK_CACHE: RefCell<Vec<(PayloadBlockCacheKey, PayloadBlockCached)>> =
+        RefCell::new(Vec::with_capacity(PAYLOAD_BLOCK_CACHE_CAPACITY));
+}
+
+fn make_payload_block_key(
+    raw: &str,
+    opts: &PayloadBlockOptions<'_>,
+    indent_unit: String,
+) -> PayloadBlockCacheKey {
+    PayloadBlockCacheKey {
+        raw_len: raw.len(),
+        content_type: opts.content_type.map(str::to_owned),
+        format_override: opts.format_override,
+        language_override: opts.language_override,
+        pretty: opts.pretty,
+        max_preview_chars: opts.max_preview_chars,
+        indent_unit,
+    }
+}
+
+fn truncate_chars_in_place(text: &mut String, max_chars: usize) -> bool {
+    if text.len() <= max_chars {
+        return false;
+    }
+    if let Some((byte_idx, _)) = text.char_indices().nth(max_chars) {
+        text.truncate(byte_idx);
+        true
+    } else {
+        false
+    }
+}
+
+fn resolve_payload_block_cached(
+    raw: &str,
+    opts: &PayloadBlockOptions<'_>,
+    indent_unit: String,
+) -> PayloadBlockCached {
+    if let Some(hit) = PAYLOAD_BLOCK_CACHE.with(|cache| {
+        let mut list = cache.borrow_mut();
+        if let Some(pos) = list.iter().position(|(k, value)| {
+            k.raw_len == raw.len()
+                && k.content_type.as_deref() == opts.content_type
+                && k.format_override == opts.format_override
+                && k.language_override == opts.language_override
+                && k.pretty == opts.pretty
+                && k.max_preview_chars == opts.max_preview_chars
+                && k.indent_unit == indent_unit
+                && value.copy_raw.as_str() == raw
+        }) {
+            let entry = list.remove(pos);
+            let val = entry.1.clone();
+            list.push(entry);
+            Some(val)
+        } else {
+            None
+        }
+    }) {
+        return hit;
+    }
+    let key = make_payload_block_key(raw, opts, indent_unit);
+
+    let fmt = key
+        .format_override
+        .unwrap_or_else(|| detect_response_format(opts.content_type, raw));
+    let is_diff = key.language_override == Some(CodeLanguage::Diff)
+        || (key.language_override.is_none()
+            && fmt == ResponseBodyFormat::Text
+            && looks_like_diff(raw));
+    let fence_lang = if let Some(lang) = key.language_override {
+        lang.highlighter_name()
+    } else if is_diff {
+        CodeLanguage::Diff.highlighter_name()
+    } else {
+        CodeLanguage::from_response_format(fmt).highlighter_name()
+    };
+
+    let (display_text, truncated) = if key.language_override.is_none()
+        && key.pretty
+        && fmt != ResponseBodyFormat::Text
+        && raw.len() <= COMPACT_FORMAT_CAP
+    {
+        let mut text =
+            format_response_body_with_indent(raw, fmt, COMPACT_FORMAT_CAP, &key.indent_unit).text;
+        let truncated = truncate_chars_in_place(&mut text, key.max_preview_chars);
+        (text, truncated)
+    } else if raw.len() > key.max_preview_chars {
+        match raw.char_indices().nth(key.max_preview_chars) {
+            Some((end, _)) => (raw[..end].to_owned(), true),
+            None => (raw.to_owned(), false),
+        }
+    } else {
+        (raw.to_owned(), false)
+    };
+    let display_bytes_len = display_text.len();
+    let line_count = display_text
+        .lines()
+        .count()
+        .max(usize::from(!display_text.is_empty()));
+    let fenced = SharedString::from(fence_code(display_text.trim_end_matches('\n'), fence_lang));
+    let copy_raw = SharedString::from(raw.to_owned());
+
+    let built = PayloadBlockCached {
+        fmt,
+        is_diff,
+        fenced,
+        line_count,
+        truncated,
+        display_bytes_len,
+        copy_raw,
+    };
+    let entry_bytes = built.copy_raw.len().saturating_add(built.fenced.len());
+    PAYLOAD_BLOCK_CACHE.with(|cache| {
+        let mut list = cache.borrow_mut();
+        let mut used: usize = list
+            .iter()
+            .map(|(_, value)| value.copy_raw.len() + value.fenced.len())
+            .sum();
+        // Retain one oversized preview so its Copy buffer is not rebuilt on every frame.
+        while !list.is_empty()
+            && (list.len() >= PAYLOAD_BLOCK_CACHE_CAPACITY
+                || used.saturating_add(entry_bytes) > PAYLOAD_BLOCK_CACHE_BYTES)
+        {
+            let (_, evicted) = list.remove(0);
+            used -= evicted.copy_raw.len() + evicted.fenced.len();
+        }
+        list.push((key, built.clone()));
+    });
+    built
+}
 /// Maps a [`ResponseBodyFormat`] to a compiled Tree-sitter language identifier in `gpui-kit`.
 #[must_use]
 pub fn highlighter_for_format(format: ResponseBodyFormat) -> &'static str {
@@ -115,61 +271,30 @@ pub fn payload_block(
     let cfg = code_editor_config(cx);
     let ex = super::i18n::tr(cx).exchange();
 
-    let fmt = opts
-        .format_override
-        .unwrap_or_else(|| detect_response_format(opts.content_type, raw));
-    let is_diff = opts.language_override == Some(CodeLanguage::Diff)
-        || (opts.language_override.is_none()
-            && fmt == ResponseBodyFormat::Text
-            && looks_like_diff(raw));
-
-    let indent_unit = cfg.indent_unit();
-    let formatted = if opts.language_override.is_none()
-        && opts.pretty
-        && fmt != ResponseBodyFormat::Text
-        && raw.len() <= COMPACT_FORMAT_CAP
-    {
-        format_response_body_with_indent(raw, fmt, COMPACT_FORMAT_CAP, &indent_unit).text
-    } else {
-        raw.to_owned()
-    };
-
-    let total_chars = formatted.chars().count();
-    let truncated = total_chars > opts.max_preview_chars;
-    let display_text: String = if truncated {
-        formatted.chars().take(opts.max_preview_chars).collect()
-    } else {
-        formatted
-    };
-
-    let line_count = display_text
-        .lines()
-        .count()
-        .max(usize::from(!display_text.is_empty()));
-    let meta_str = ex.payload_lines_size(line_count, super::data::format_bytes(raw.len() as u64));
-    let (fmt_badge_label, fmt_tone, fence_lang) = if let Some(lang) = opts.language_override {
+    let cached = resolve_payload_block_cached(raw, &opts, cfg.indent_unit());
+    let fmt = cached.fmt;
+    let is_diff = cached.is_diff;
+    let meta_str = ex.payload_lines_size(
+        cached.line_count,
+        super::data::format_bytes(raw.len() as u64),
+    );
+    let (fmt_badge_label, fmt_tone) = if let Some(lang) = opts.language_override {
         let tone = if lang == CodeLanguage::Plain {
             Tone::Neutral
         } else {
             Tone::Accent
         };
-        (lang.label(), tone, lang.highlighter_name())
+        (lang.label(), tone)
     } else if is_diff {
-        ("Diff", Tone::Accent, CodeLanguage::Diff.highlighter_name())
+        ("Diff", Tone::Accent)
     } else {
         let tone = if fmt != ResponseBodyFormat::Text {
             Tone::Accent
         } else {
             Tone::Neutral
         };
-        (
-            format_label(fmt),
-            tone,
-            CodeLanguage::from_response_format(fmt).highlighter_name(),
-        )
+        (format_label(fmt), tone)
     };
-    let fenced = fence_code(display_text.trim_end_matches('\n'), fence_lang);
-
     let mut code_style = StyleRefinement {
         background: Some(to_hsla(p.sunken).into()),
         ..Default::default()
@@ -178,7 +303,7 @@ pub fn payload_block(
     let mut tv_style = TextViewStyle::default().code_block(code_style);
     tv_style.highlight_theme = Theme::global(cx).highlight_theme.clone();
     tv_style.is_dark = p.is_dark;
-    let tv = TextView::markdown(SharedString::from(format!("{id_str}-tv")), fenced)
+    let tv = TextView::markdown(SharedString::from(format!("{id_str}-tv")), cached.fenced)
         .selectable(true)
         .style(tv_style);
 
@@ -191,7 +316,7 @@ pub fn payload_block(
         .overflow_hidden();
 
     if opts.show_header {
-        let copy_raw = raw.to_owned();
+        let copy_raw = cached.copy_raw.clone();
         let mut header = h_row()
             .w_full()
             .justify_between()
@@ -262,7 +387,7 @@ pub fn payload_block(
     };
     root = root.child(body_el);
 
-    if truncated {
+    if cached.truncated {
         root = root.child(
             div()
                 .w_full()
@@ -274,7 +399,7 @@ pub fn payload_block(
                 .text_size(px(11.0))
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(ex.payload_truncated_preview(
-                    super::data::format_bytes(display_text.len() as u64),
+                    super::data::format_bytes(cached.display_bytes_len as u64),
                     super::data::format_bytes(raw.len() as u64),
                 ))),
         );
@@ -372,22 +497,24 @@ pub struct PayloadViewer {
     id_prefix: &'static str,
     editor: Entity<EditorState>,
     filter_input: Entity<InputState>,
-    source: BodySource,
+    raw: Arc<String>,
     raw_bytes_len: usize,
-    raw_fallback: String,
+    displayed_line_count: usize,
     format: ResponseBodyFormat,
     pretty: bool,
     soft_wrap_override: Option<bool>,
-    formatted_cache: Option<String>,
+    formatted_cache: Option<SharedString>,
     filter_result: Option<(bool, String)>,
     copied_flash: bool,
     show_filter: bool,
+    formatting_in_flight: bool,
+    task_generation: u64,
+    processing_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
 impl PayloadViewer {
-    /// Creates a new empty [`PayloadViewer`] ready to receive payloads via [`Self::set_text`] or
-    /// [`Self::set_payload`].
+    /// Creates an empty viewer.
     pub fn new(
         id_prefix: &'static str,
         show_filter: bool,
@@ -410,9 +537,9 @@ impl PayloadViewer {
             id_prefix,
             editor,
             filter_input,
-            source: BodySource::Text(String::new()),
+            raw: Arc::new(String::new()),
             raw_bytes_len: 0,
-            raw_fallback: String::new(),
+            displayed_line_count: 0,
             format: ResponseBodyFormat::Text,
             pretty: true,
             soft_wrap_override: None,
@@ -420,6 +547,9 @@ impl PayloadViewer {
             filter_result: None,
             copied_flash: false,
             show_filter,
+            formatting_in_flight: false,
+            task_generation: 0,
+            processing_task: None,
             _subs: vec![sub],
         }
     }
@@ -443,8 +573,7 @@ impl PayloadViewer {
         let text = raw.into();
         let fmt = detect_response_format(content_type, &text);
         self.raw_bytes_len = text.len();
-        self.raw_fallback = text.clone();
-        self.source = BodySource::Text(text);
+        self.raw = Arc::new(text);
         self.format = fmt;
         self.pretty = true;
         self.copied_flash = false;
@@ -458,6 +587,12 @@ impl PayloadViewer {
     #[must_use]
     pub fn displayed_text(&self, cx: &App) -> String {
         self.editor.read(cx).value().to_string()
+    }
+
+    /// Number of lines in the published editor text, computed when the text changes.
+    #[must_use]
+    pub const fn line_count(&self) -> usize {
+        self.displayed_line_count
     }
 
     /// Currently active [`ResponseBodyFormat`].
@@ -512,68 +647,201 @@ impl PayloadViewer {
             self.sync_editor(window, cx);
             return;
         }
+        self.processing_task = None;
+        self.task_generation = self.task_generation.wrapping_add(1);
+        let generation = self.task_generation;
+        let cap = runtime(cx).state().settings().data.response_body_cap();
+        let raw = Arc::clone(&self.raw);
+        let win = window.window_handle();
         if expr.starts_with('$') {
-            match response_filter_jsonpath_impl(runtime(cx).state(), self.source.clone(), &expr) {
-                Ok(JsonPathFilterOutcomeDto::Filtered { text, mode }) => {
-                    self.filter_result = Some((true, mode));
-                    self.editor.update(cx, |e, cx| {
-                        e.set_highlighter("json", cx);
-                        e.set_value(text, window, cx);
-                    });
-                }
-                Ok(JsonPathFilterOutcomeDto::Error { message }) => {
-                    self.filter_result = Some((false, message));
-                }
-                Err(err) => {
-                    self.filter_result = Some((false, err.message().to_owned()));
-                }
+            let work = move || {
+                let result = filter_response_jsonpath(&raw, &expr, cap);
+                let lines = match &result {
+                    JsonPathFilterOutcomeDto::Filtered { text, .. } => text.lines().count(),
+                    JsonPathFilterOutcomeDto::Error { .. } => 0,
+                };
+                (result, lines)
+            };
+            if self.raw_bytes_len <= COMPACT_FORMAT_CAP {
+                self.apply_jsonpath_result(work(), window, cx);
+            } else {
+                self.processing_task = Some(spawn_blocking_into(
+                    cx,
+                    move |_| work(),
+                    move |this, result, cx| {
+                        this.processing_task = None;
+                        if this.task_generation != generation {
+                            return;
+                        }
+                        let weak = cx.entity().downgrade();
+                        cx.defer(move |cx| {
+                            let _ = win.update(cx, |_, window, cx| {
+                                if let Some(view) = weak.upgrade() {
+                                    view.update(cx, |this, cx| {
+                                        if this.task_generation == generation {
+                                            this.apply_jsonpath_result(result, window, cx);
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                            });
+                        });
+                    },
+                ));
             }
         } else {
-            let base = self
-                .formatted_cache
-                .as_deref()
-                .unwrap_or(&self.raw_fallback);
-            let q = expr.to_lowercase();
-            let matched: Vec<&str> = base
-                .lines()
-                .filter(|ln| ln.to_lowercase().contains(&q))
-                .collect();
-            let mode = super::i18n::tr(cx)
-                .requests()
-                .act_lines_matched(matched.len());
-            self.filter_result = Some((true, mode));
-            let out = matched.join("\n");
-            self.editor.update(cx, |e, cx| e.set_value(out, window, cx));
+            let cached = self.formatted_cache.clone();
+            let format = self.format;
+            let pretty = self.pretty;
+            let indent = code_editor_config(cx).indent_unit();
+            let work = move || {
+                let base = cached.unwrap_or_else(|| {
+                    format_payload_text(&raw, format, pretty, cap, &indent).into()
+                });
+                let (text, count) = filter_payload_lines(&base, &expr);
+                (base, text, count)
+            };
+            if self.raw_bytes_len <= COMPACT_FORMAT_CAP {
+                self.apply_lines_result(work(), window, cx);
+            } else {
+                self.processing_task = Some(spawn_blocking_into(
+                    cx,
+                    move |_| work(),
+                    move |this, result, cx| {
+                        this.processing_task = None;
+                        if this.task_generation != generation {
+                            return;
+                        }
+                        let weak = cx.entity().downgrade();
+                        cx.defer(move |cx| {
+                            let _ = win.update(cx, |_, window, cx| {
+                                if let Some(view) = weak.upgrade() {
+                                    view.update(cx, |this, cx| {
+                                        if this.task_generation == generation {
+                                            this.apply_lines_result(result, window, cx);
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                            });
+                        });
+                    },
+                ));
+            }
         }
         cx.notify();
     }
 
-    fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = if !self.pretty || self.format == ResponseBodyFormat::Text {
-            self.formatted_cache = None;
-            self.raw_fallback.clone()
-        } else {
-            match response_format_body_impl(runtime(cx).state(), self.source.clone(), self.format) {
-                Ok(dto) => {
-                    self.formatted_cache = Some(dto.text.clone());
-                    dto.text
-                }
-                Err(_) => {
-                    self.formatted_cache = None;
-                    self.raw_fallback.clone()
+    fn apply_jsonpath_result(
+        &mut self,
+        (result, lines): (JsonPathFilterOutcomeDto, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            JsonPathFilterOutcomeDto::Filtered { text, mode } => {
+                self.formatting_in_flight = false;
+                self.filter_result = Some((true, mode));
+                self.displayed_line_count = lines;
+                self.editor.update(cx, |e, cx| {
+                    e.set_highlighter("json", cx);
+                    e.set_value(text, window, cx);
+                });
+            }
+            JsonPathFilterOutcomeDto::Error { message } => {
+                self.filter_result = Some((false, message));
+                if self.formatting_in_flight {
+                    // Filtering cancelled the in-flight initial format while the editor was blank;
+                    // resume formatting so the user still sees the payload alongside the error.
+                    self.sync_editor(window, cx);
                 }
             }
-        };
-        let hl = if !self.pretty && self.format == ResponseBodyFormat::Text {
-            "plain"
-        } else {
-            highlighter_for_format(self.format)
-        };
+        }
+    }
+
+    fn apply_lines_result(
+        &mut self,
+        (base, text, count): (SharedString, String, usize),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.formatting_in_flight = false;
+        self.formatted_cache = Some(base);
+        self.displayed_line_count = count;
+        self.filter_result = Some((
+            true,
+            super::i18n::tr(cx).requests().act_lines_matched(count),
+        ));
+        self.editor
+            .update(cx, |e, cx| e.set_value(text, window, cx));
+    }
+
+    fn apply_formatted_text(
+        &mut self,
+        (text, lines): (String, usize),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let text = SharedString::from(text);
+        self.formatting_in_flight = false;
+        self.displayed_line_count = lines;
+        self.formatted_cache =
+            (self.pretty && self.format != ResponseBodyFormat::Text).then(|| text.clone());
+        let highlighter = highlighter_for_format(self.format);
         self.editor.update(cx, |e, cx| {
-            e.set_highlighter(hl, cx);
+            e.set_highlighter(highlighter, cx);
             e.set_value(text, window, cx);
         });
-        cx.notify();
+    }
+
+    fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.processing_task = None;
+        self.formatted_cache = None;
+        self.task_generation = self.task_generation.wrapping_add(1);
+        let generation = self.task_generation;
+        let raw = Arc::clone(&self.raw);
+        let format = self.format;
+        let pretty = self.pretty;
+        let cap = runtime(cx).state().settings().data.response_body_cap();
+        let indent = code_editor_config(cx).indent_unit();
+        let work = move || {
+            let text = format_payload_text(&raw, format, pretty, cap, &indent);
+            let lines = text.lines().count();
+            (text, lines)
+        };
+        if self.raw_bytes_len <= COMPACT_FORMAT_CAP {
+            self.apply_formatted_text(work(), window, cx);
+            cx.notify();
+        } else {
+            self.formatting_in_flight = true;
+            self.editor.update(cx, |e, cx| e.set_value("", window, cx));
+            self.displayed_line_count = 0;
+            let win = window.window_handle();
+            self.processing_task = Some(spawn_blocking_into(
+                cx,
+                move |_| work(),
+                move |this, text, cx| {
+                    this.processing_task = None;
+                    if this.task_generation != generation {
+                        return;
+                    }
+                    let weak = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        let _ = win.update(cx, |_, window, cx| {
+                            if let Some(view) = weak.upgrade() {
+                                view.update(cx, |this, cx| {
+                                    if this.task_generation == generation {
+                                        this.apply_formatted_text(text, window, cx);
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        });
+                    });
+                },
+            ));
+            cx.notify();
+        }
     }
 }
 
@@ -585,9 +853,8 @@ impl Render for PayloadViewer {
         let ent_fmt = cx.entity().clone();
         let ent_wr = cx.entity().clone();
         let cur_fmt = self.format;
-        let line_count = self.editor.read(cx).value().lines().count();
         let meta = ex.payload_lines_size(
-            line_count,
+            self.displayed_line_count,
             super::data::format_bytes(self.raw_bytes_len as u64),
         );
 
@@ -723,4 +990,238 @@ fn fence_code(text: &str, lang: &str) -> String {
         fence.push('`');
     }
     format!("{fence}{lang}\n{text}\n{fence}")
+}
+
+fn format_payload_text(
+    raw: &str,
+    format: ResponseBodyFormat,
+    pretty: bool,
+    cap: usize,
+    indent: &str,
+) -> String {
+    if pretty && format != ResponseBodyFormat::Text {
+        format_response_body_with_indent(raw, format, cap, indent).text
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn filter_payload_lines(base: &str, query: &str) -> (String, usize) {
+    let mut text = String::new();
+    let mut count = 0;
+    for line in base
+        .lines()
+        .filter(|line| super::contains_case_insensitive(line, query))
+    {
+        if count > 0 {
+            text.push('\n');
+        }
+        text.push_str(line);
+        count += 1;
+    }
+    (text, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payload_cache_tracks_content_options_and_unicode_boundaries() {
+        let opts = PayloadBlockOptions {
+            pretty: false,
+            max_preview_chars: 3,
+            ..PayloadBlockOptions::default()
+        };
+        let first = resolve_payload_block_cached("甲乙丙丁", &opts, "  ".into());
+        let changed = resolve_payload_block_cached("甲乙新丁", &opts, "  ".into());
+        assert!(first.truncated);
+        assert!(first.fenced.contains("甲乙丙"));
+        assert!(!first.fenced.contains('丁'));
+        assert!(changed.fenced.contains("甲乙新"));
+        assert_eq!(changed.copy_raw.as_str(), "甲乙新丁");
+
+        let full = PayloadBlockOptions {
+            pretty: false,
+            max_preview_chars: 4,
+            ..PayloadBlockOptions::default()
+        };
+        let untruncated = resolve_payload_block_cached("甲乙丙丁", &full, "  ".into());
+        assert!(!untruncated.truncated);
+        assert!(untruncated.fenced.contains("甲乙丙丁"));
+    }
+
+    #[test]
+    fn payload_cache_invalidates_format_indentation_and_highlighter() {
+        let raw = r#"{"orders":[{"id":7}]}"#;
+        let opts = PayloadBlockOptions::default();
+        let pretty = resolve_payload_block_cached(raw, &opts, "  ".into());
+        let repeat = resolve_payload_block_cached(raw, &opts, "  ".into());
+        assert_eq!(pretty.fenced.as_ptr(), repeat.fenced.as_ptr());
+
+        let raw_opts = PayloadBlockOptions {
+            pretty: false,
+            ..PayloadBlockOptions::default()
+        };
+        let compact = resolve_payload_block_cached(raw, &raw_opts, "  ".into());
+        assert!(pretty.fenced.contains("\n  \"orders\""));
+        assert!(compact.fenced.contains(raw));
+        assert!(!compact.fenced.contains("\n  \"orders\""));
+
+        let tabs = resolve_payload_block_cached(raw, &opts, "\t".into());
+        assert!(tabs.fenced.contains("\n\t\"orders\""));
+
+        let text_opts = PayloadBlockOptions {
+            format_override: Some(ResponseBodyFormat::Text),
+            ..PayloadBlockOptions::default()
+        };
+        let plain = resolve_payload_block_cached(raw, &text_opts, "  ".into());
+        assert_eq!(plain.fmt, ResponseBodyFormat::Text);
+        assert!(plain.fenced.contains(raw));
+        assert!(!plain.fenced.starts_with("```json\n"));
+        let diff_opts = PayloadBlockOptions {
+            language_override: Some(CodeLanguage::Diff),
+            ..PayloadBlockOptions::default()
+        };
+        let diff = resolve_payload_block_cached(raw, &diff_opts, "  ".into());
+        assert!(diff.fenced.contains("```diff\n"));
+
+        let yaml_opts = PayloadBlockOptions {
+            content_type: Some("application/yaml"),
+            pretty: false,
+            ..PayloadBlockOptions::default()
+        };
+        let json_opts = PayloadBlockOptions {
+            content_type: Some("application/json"),
+            pretty: false,
+            ..PayloadBlockOptions::default()
+        };
+        let yaml = resolve_payload_block_cached("status: ready", &yaml_opts, "  ".into());
+        let json = resolve_payload_block_cached("status: ready", &json_opts, "  ".into());
+        assert!(yaml.fenced.contains("```yaml\n"));
+        assert!(json.fenced.contains("```json\n"));
+    }
+
+    #[test]
+    fn oversized_payload_retains_the_full_copy_buffer_across_frames() {
+        let raw = "x".repeat(PAYLOAD_BLOCK_CACHE_BYTES + 1);
+        let opts = PayloadBlockOptions {
+            pretty: false,
+            ..PayloadBlockOptions::default()
+        };
+        let first = resolve_payload_block_cached(&raw, &opts, "  ".into());
+        let next = resolve_payload_block_cached(&raw, &opts, "  ".into());
+        assert!(next.truncated);
+        assert_eq!(next.copy_raw.as_str(), raw);
+        assert_eq!(first.copy_raw.as_ptr(), next.copy_raw.as_ptr());
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui_kit::test]
+    fn published_line_count_tracks_replacement_filter_reset_and_error(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::bridge::CoreBridge;
+        use spanbay_desktop::runtime::DesktopRuntime;
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("memory runtime"));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            crate::ui::apply_palette(
+                spanbay_desktop::theme::PaletteId::Slate,
+                false,
+                &rt.state().settings().appearance,
+                cx,
+            );
+        });
+        let (viewer, visual) = cx.add_window_view(|window, cx| {
+            PayloadViewer::new("line-count-viewer", true, window, cx)
+        });
+        visual.update(|window, cx| {
+            viewer.update(cx, |view, cx| {
+                view.set_text("alpha\nbeta", Some("text/plain"), window, cx);
+                assert_eq!(view.line_count(), 2);
+                view.filter_input
+                    .update(cx, |i, cx| i.set_value("beta", window, cx));
+                view.apply_filter(window, cx);
+                assert_eq!(view.displayed_text(cx), "beta");
+                assert_eq!(view.line_count(), 1);
+                view.filter_input
+                    .update(cx, |i, cx| i.set_value("", window, cx));
+                view.apply_filter(window, cx);
+                assert_eq!(view.line_count(), 2);
+                view.set_text("alphabeta\n", Some("text/plain"), window, cx);
+                assert_eq!(view.line_count(), 1);
+                view.set_text(r#"{"orders":[1,2]}"#, Some("application/json"), window, cx);
+                assert!(view.line_count() > 1);
+                view.filter_input
+                    .update(cx, |i, cx| i.set_value("$.orders[0]", window, cx));
+                view.apply_filter(window, cx);
+                assert_eq!(view.displayed_text(cx), "1");
+                assert_eq!(view.line_count(), 1);
+                view.filter_input
+                    .update(cx, |i, cx| i.set_value("$[", window, cx));
+                view.apply_filter(window, cx);
+                assert_eq!(view.displayed_text(cx), "1");
+                assert_eq!(view.line_count(), 1);
+            });
+        });
+        rt.shutdown_blocking();
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui_kit::test]
+    fn large_payload_invalid_jsonpath_resumes_formatting_without_blank_editor(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::bridge::CoreBridge;
+        use spanbay_desktop::runtime::DesktopRuntime;
+        use std::time::Duration;
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("memory runtime"));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            crate::ui::apply_palette(
+                spanbay_desktop::theme::PaletteId::Slate,
+                false,
+                &rt.state().settings().appearance,
+                cx,
+            );
+        });
+        let (viewer, visual) = cx.add_window_view(|window, cx| {
+            PayloadViewer::new("large-payload-viewer", true, window, cx)
+        });
+        let big = format!(r#"{{"pad":"{}"}}"#, "a".repeat(COMPACT_FORMAT_CAP + 1024));
+        visual.update(|window, cx| {
+            viewer.update(cx, |view, cx| {
+                view.set_text(big, Some("application/json"), window, cx);
+                assert!(view.formatting_in_flight);
+                view.filter_input
+                    .update(cx, |i, cx| i.set_value("$[", window, cx));
+                view.apply_filter(window, cx);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            let ready = visual.update(|_, cx| {
+                let v = viewer.read(cx);
+                v.line_count() > 0 && v.filter_result.as_ref().is_some_and(|(ok, _)| !ok)
+            });
+            if ready {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        visual.update(|_, cx| {
+            let v = viewer.read(cx);
+            assert!(v.filter_result.as_ref().is_some_and(|(ok, _)| !ok));
+            assert!(
+                v.line_count() > 0,
+                "editor must not stay blank after invalid JSONPath"
+            );
+            assert!(v.displayed_text(cx).contains("\"pad\""));
+        });
+        rt.shutdown_blocking();
+    }
 }

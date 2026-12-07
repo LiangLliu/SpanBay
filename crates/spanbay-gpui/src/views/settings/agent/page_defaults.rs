@@ -48,9 +48,10 @@ pub(super) fn render_defaults(
         && matches!(&ag.default_target, Some(AgentTarget::Pinned { .. }))
         && active_ref
             .as_ref()
-            .is_some_and(|r| !view.model_choices.iter().any(|c| c.id_ref() == *r)))
+            .is_some_and(|r| !view.model_choices.iter().any(|c| c.id_ref() == r.as_str())))
     .then(|| s.actions_err_model_unavailable());
 
+    let ent_loader = cx.entity().clone();
     let ent_model = cx.entity().clone();
     let default_model_picker = model_picker_popover(
         "agent-default-model-pop",
@@ -60,7 +61,14 @@ pub(super) fn render_defaults(
         Some(SharedString::from(
             s.page_defaults_last_used_follow_latest_choice(),
         )),
-        view.model_choices.clone(),
+        move |app| {
+            ent_loader
+                .read(app)
+                .model_choices
+                .iter()
+                .map(super::widgets::ModelChoice::to_picker_item)
+                .collect()
+        },
         &view.model_picker,
         move |picked, cx| {
             let target_json = match picked {

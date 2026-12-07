@@ -33,6 +33,33 @@ pub(super) const LIST_REQUESTS: &str = concat!(
     " FROM requests WHERE workspace_id = ?1 ORDER BY position ASC, created_at ASC, id ASC"
 );
 
+/// Every request of one collection in `workspace_id` (`?1`), directly or via its folders (`?2`).
+pub(super) const LIST_REQUESTS_BY_COLLECTION: &str = concat!(
+    "SELECT ",
+    request_columns!(),
+    " FROM requests WHERE workspace_id = ?1 \
+      AND (collection_id = ?2 \
+           OR (collection_id IS NULL \
+               AND folder_id IN (SELECT id FROM folders WHERE collection_id = ?2))) \
+    ORDER BY position ASC, created_at ASC, id ASC"
+);
+
+/// Workspace (`?1`) requests sitting inside any folder in JSON array `?2`.
+pub(super) const LIST_REQUESTS_BY_FOLDERS: &str = concat!(
+    "SELECT ",
+    request_columns!(),
+    " FROM requests WHERE workspace_id = ?1 AND folder_id IN (SELECT value FROM json_each(?2)) \
+    ORDER BY position ASC, created_at ASC, id ASC"
+);
+
+/// Workspace (`?1`) requests whose ids appear in JSON array `?2`.
+pub(super) const SELECT_REQUESTS_BY_IDS: &str = concat!(
+    "SELECT ",
+    request_columns!(),
+    " FROM requests WHERE workspace_id = ?1 AND id IN (SELECT value FROM json_each(?2)) \
+    ORDER BY position ASC, created_at ASC, id ASC"
+);
+
 pub(super) fn stored_request_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRequest> {
     Ok(StoredRequest {
         id: row.get(0)?,

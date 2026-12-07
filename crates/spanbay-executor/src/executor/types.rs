@@ -392,7 +392,7 @@ pub struct ExecutionResult {
     /// The body as text (lossy for non-UTF-8); only a preview when `body_handle` is set.
     pub body_text: String,
     pub body_size_bytes: usize,
-    /// The captured bytes, for the shell-facing layer to store; never serialized.
+    /// Original bytes when text cannot reproduce them; UTF-8 bodies stay in `body_text`. Never serialized.
     #[serde(skip)]
     pub raw_body: Option<bytes::Bytes>,
     /// Handle of the full body in [`spanbay_response::bodies::BodyStore`] when it was too large to return

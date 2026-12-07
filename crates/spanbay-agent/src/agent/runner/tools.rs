@@ -277,8 +277,29 @@ impl<H: RunHost> CallRun<'_, H> {
             }
         }))
         .await;
+        if batch.len() <= 1 {
+            for ((call, plan), settled) in batch.iter().zip(settled) {
+                self.finish(call, plan, settled).await?;
+            }
+            return Ok(());
+        }
+        let mut prepared = Vec::with_capacity(batch.len());
+        let mut result_parts = Vec::with_capacity(batch.len());
         for ((call, plan), settled) in batch.iter().zip(settled) {
-            self.finish(call, plan, settled).await?;
+            let prepped = self.prepare_finish(call, plan, settled).await;
+            result_parts.push(HubPart::ToolResult {
+                call_id: call.id.clone(),
+                name: Some(call.name.clone()),
+                content: prepped.parts.clone(),
+                is_error: prepped.is_error,
+            });
+            prepared.push((call, plan, prepped));
+        }
+        self.host
+            .save_tool_results(self.tool_message_id, result_parts)
+            .await?;
+        for (call, plan, prepped) in prepared {
+            self.publish_finish(call, plan, prepped).await;
         }
         Ok(())
     }
@@ -496,13 +517,13 @@ impl<H: RunHost> CallRun<'_, H> {
         (cap_text_parts(parts, cap), kept)
     }
 
-    /// Stores the result of a call and publishes it.
-    async fn finish(
+    /// Prepares capped, enveloped, progress-probed tool output before persistence.
+    async fn prepare_finish(
         &self,
         call: &ToolCall,
-        plan: &ToolPlan,
+        _plan: &ToolPlan,
         settled: Settled,
-    ) -> Result<(), AppError> {
+    ) -> PreparedFinish {
         let ended_ms = now_ms();
         let (parts, kept) = self.cap_result(call, settled.parts, settled.cap).await;
         let observed = text_of(&parts);
@@ -549,46 +570,92 @@ impl<H: RunHost> CallRun<'_, H> {
         let duration_ms = settled
             .started_ms
             .map_or(0, |started| u64::try_from(ended_ms - started).unwrap_or(0));
+        PreparedFinish {
+            parts,
+            is_error: settled.is_error,
+            status: settled.status,
+            arguments: settled.arguments,
+            decided_by: settled.decided_by,
+            decision: settled.decision,
+            decided_ms: settled.decided_ms,
+            started_ms: settled.started_ms,
+            ended_ms,
+            kept,
+            exit_code: settled.exit_code,
+            meta: settled.meta,
+            duration_ms,
+        }
+    }
+
+    /// Records the audit row and emits `ToolResult` after persistence.
+    async fn publish_finish(&self, call: &ToolCall, plan: &ToolPlan, prepped: PreparedFinish) {
+        self.host
+            .record_call(CallAudit {
+                call_id: call.id.clone(),
+                name: call.name.clone(),
+                class: plan.class,
+                state: state_of(prepped.status),
+                arguments: prepped.arguments,
+                risk: plan.risk,
+                message_id: self.assistant_id.to_owned(),
+                decided_by: prepped.decided_by,
+                decision: prepped.decision,
+                decided_ms: prepped.decided_ms,
+                started_ms: prepped.started_ms,
+                ended_ms: Some(prepped.ended_ms),
+                output_bytes: prepped.kept.output_bytes,
+                truncated: prepped.kept.truncated,
+                spill_ref: prepped.kept.spill_ref,
+                exit_code: prepped.exit_code,
+            })
+            .await;
+        self.host.emit(AgentEvent::ToolResult {
+            call_id: call.id.clone(),
+            name: call.name.clone(),
+            status: prepped.status,
+            parts: prepped.parts,
+            duration_ms: prepped.duration_ms,
+            meta: prepped.meta,
+            exit_code: prepped.exit_code,
+        });
+    }
+
+    /// Stores the result of a call and publishes it.
+    async fn finish(
+        &self,
+        call: &ToolCall,
+        plan: &ToolPlan,
+        settled: Settled,
+    ) -> Result<(), AppError> {
+        let prepped = self.prepare_finish(call, plan, settled).await;
         self.host
             .save_tool_result(
                 self.tool_message_id,
                 HubPart::ToolResult {
                     call_id: call.id.clone(),
                     name: Some(call.name.clone()),
-                    content: parts.clone(),
-                    is_error: settled.is_error,
+                    content: prepped.parts.clone(),
+                    is_error: prepped.is_error,
                 },
             )
             .await?;
-        self.host
-            .record_call(CallAudit {
-                call_id: call.id.clone(),
-                name: call.name.clone(),
-                class: plan.class,
-                state: state_of(settled.status),
-                arguments: settled.arguments,
-                risk: plan.risk,
-                message_id: self.assistant_id.to_owned(),
-                decided_by: settled.decided_by,
-                decision: settled.decision,
-                decided_ms: settled.decided_ms,
-                started_ms: settled.started_ms,
-                ended_ms: Some(ended_ms),
-                output_bytes: kept.output_bytes,
-                truncated: kept.truncated,
-                spill_ref: kept.spill_ref,
-                exit_code: settled.exit_code,
-            })
-            .await;
-        self.host.emit(AgentEvent::ToolResult {
-            call_id: call.id.clone(),
-            name: call.name.clone(),
-            status: settled.status,
-            parts,
-            duration_ms,
-            meta: settled.meta,
-            exit_code: settled.exit_code,
-        });
+        self.publish_finish(call, plan, prepped).await;
         Ok(())
     }
+}
+
+struct PreparedFinish {
+    parts: Vec<HubPart>,
+    is_error: bool,
+    status: ToolCallStatus,
+    arguments: String,
+    decided_by: Option<String>,
+    decision: Option<&'static str>,
+    decided_ms: Option<i64>,
+    started_ms: Option<i64>,
+    ended_ms: i64,
+    kept: Kept,
+    exit_code: Option<i32>,
+    meta: Option<crate::agent::tools::ToolResultMeta>,
+    duration_ms: u64,
 }

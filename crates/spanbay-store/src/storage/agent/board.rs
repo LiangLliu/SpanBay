@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use rusqlite::params;
 
-use spanbay_model::agent::{CurrencyCost, CurrencyTotal};
+use spanbay_model::agent::{AgentTodoItem, AgentTodoStatus, CurrencyCost, CurrencyTotal};
 use spanbay_model::hub::HubPart;
 
 use super::super::{StorageError, WorkspaceStore};
@@ -67,6 +67,16 @@ pub struct SubagentStatusCounts {
     pub cancelled: u32,
 }
 
+/// Lightweight session metadata needed to render a run board card or history item.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionBoardMeta {
+    pub title: String,
+    pub workspace_dir: Option<String>,
+    pub plan_done: u32,
+    pub plan_total: u32,
+    pub has_task_graph: bool,
+}
+
 /// First non-empty line of the text parts in `parts_json`, cut to `max_chars`.
 fn first_line_of(parts_json: &str, max_chars: usize) -> Option<String> {
     let parts: Vec<HubPart> = serde_json::from_str(parts_json).ok()?;
@@ -86,6 +96,9 @@ impl WorkspaceStore {
         &self,
         run_ids: &[String],
     ) -> Result<HashMap<String, RunExtras>, StorageError> {
+        if run_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
         let mut statement = self.connection.prepare_cached(
             "SELECT id, seen_at_ms, approval_timed_out, cost_currency, awake_ms
              FROM agent_runs WHERE id IN (SELECT value FROM json_each(?1))",
@@ -272,22 +285,116 @@ impl WorkspaceStore {
         Ok(map)
     }
 
+    /// Batch-loads lightweight title/folder/plan counts for `session_ids`.
+    pub fn agent_session_board_meta(
+        &self,
+        session_ids: &[String],
+    ) -> Result<HashMap<String, SessionBoardMeta>, StorageError> {
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, title, workspace_dir, todos_json FROM agent_sessions
+             WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = statement.query_map(params![serde_json::to_string(session_ids)?], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut map = HashMap::with_capacity(session_ids.len());
+        for row in rows {
+            let (id, title, workspace_dir, todos_json) = row?;
+            let (plan_done, plan_total, has_task_graph) = if todos_json == "[]" {
+                (0, 0, false)
+            } else if let Ok(todos) = serde_json::from_str::<Vec<AgentTodoItem>>(&todos_json) {
+                let mut done: u32 = 0;
+                let mut total: u32 = 0;
+                let mut graph = false;
+                for todo in &todos {
+                    graph |= todo.has_graph_metadata();
+                    if todo.status != AgentTodoStatus::Cancelled {
+                        total = total.saturating_add(1);
+                        if todo.status == AgentTodoStatus::Completed {
+                            done = done.saturating_add(1);
+                        }
+                    }
+                }
+                (done, total, graph)
+            } else {
+                (0, 0, false)
+            };
+            map.insert(
+                id,
+                SessionBoardMeta {
+                    title,
+                    workspace_dir,
+                    plan_done,
+                    plan_total,
+                    has_task_graph,
+                },
+            );
+        }
+        Ok(map)
+    }
+
     /// The pending (or conflicting) file changes of `run_id` and of its sub-agents.
     pub fn agent_pending_changes(&self, run_id: &str) -> Result<PendingChanges, StorageError> {
-        Ok(self.connection.query_row(
+        let mut statement = self.connection.prepare_cached(
             "SELECT COUNT(DISTINCT path), COALESCE(SUM(added), 0), COALESCE(SUM(removed), 0)
              FROM agent_file_changes
              WHERE status IN ('pending', 'conflict')
                AND (run_id = ?1 OR run_id IN (SELECT id FROM agent_runs WHERE parent_run_id = ?1))",
-            params![run_id],
-            |row| {
-                Ok(PendingChanges {
-                    files: to_u32(row.get(0)?),
-                    added: to_u32(row.get(1)?),
-                    removed: to_u32(row.get(2)?),
-                })
-            },
-        )?)
+        )?;
+        Ok(statement.query_row(params![run_id], |row| {
+            Ok(PendingChanges {
+                files: to_u32(row.get(0)?),
+                added: to_u32(row.get(1)?),
+                removed: to_u32(row.get(2)?),
+            })
+        })?)
+    }
+
+    /// Batched pending/conflict file changes for each top-level run in `run_ids` (including its
+    /// sub-agents); runs with no pending changes are omitted.
+    pub fn agent_pending_changes_batch(
+        &self,
+        run_ids: &[String],
+    ) -> Result<HashMap<String, PendingChanges>, StorageError> {
+        if run_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut statement = self.connection.prepare_cached(
+            "WITH scope AS (
+                 SELECT value AS run_id, value AS top_id FROM json_each(?1)
+                 UNION
+                 SELECT id AS run_id, parent_run_id AS top_id
+                 FROM agent_runs
+                 WHERE parent_run_id IN (SELECT value FROM json_each(?1))
+             )
+             SELECT scope.top_id,
+                    COUNT(DISTINCT fc.path),
+                    COALESCE(SUM(fc.added), 0),
+                    COALESCE(SUM(fc.removed), 0)
+             FROM scope
+             JOIN agent_file_changes fc ON fc.run_id = scope.run_id
+             WHERE fc.status IN ('pending', 'conflict')
+             GROUP BY scope.top_id",
+        )?;
+        let rows = statement.query_map(params![serde_json::to_string(run_ids)?], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                PendingChanges {
+                    files: to_u32(row.get(1)?),
+                    added: to_u32(row.get(2)?),
+                    removed: to_u32(row.get(3)?),
+                },
+            ))
+        })?;
+        rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
     /// The first line of the run's latest assistant answer that has text, cut to `max_chars`.
@@ -308,6 +415,35 @@ impl WorkspaceStore {
             }
         }
         Ok(None)
+    }
+
+    /// Batched latest assistant answer preview for each run in `run_ids`. Uses a single cached
+    /// prepared statement with reverse-index seek on `idx_agent_messages_run(run_id, seq)` so
+    /// long runs read O(1) rows instead of sorting all assistant messages in a window function.
+    pub fn agent_run_last_answers(
+        &self,
+        run_ids: &[String],
+        max_chars: usize,
+    ) -> Result<HashMap<String, String>, StorageError> {
+        if run_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut statement = self.connection.prepare_cached(
+            "SELECT parts_json FROM agent_messages
+             WHERE run_id = ?1 AND role = 'assistant' AND partial = 0
+             ORDER BY seq DESC LIMIT 5",
+        )?;
+        let mut out = HashMap::with_capacity(run_ids.len());
+        for run_id in run_ids {
+            let rows = statement.query_map(params![run_id], |row| row.get::<_, String>(0))?;
+            for parts in rows {
+                if let Some(line) = first_line_of(&parts?, max_chars) {
+                    out.insert(run_id.clone(), line);
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Cost of the runs started at or after `since_ms`, per currency (a run without a recorded
@@ -365,5 +501,191 @@ mod tests {
         );
         assert_eq!(first_line_of(&parts, 4).as_deref(), Some("Done"));
         assert_eq!(first_line_of("[]", 10), None);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn batched_board_and_message_queries_match_single_row_queries() {
+        use spanbay_model::agent::{
+            AgentMessage, AgentMessageMeta, AgentRole, AgentRunKind, AgentRunStatus,
+            AgentRunSummary,
+        };
+        use spanbay_model::hub::HubUsage;
+
+        let store = WorkspaceStore::open_in_memory().unwrap();
+        store
+            .connection()
+            .execute_batch(
+                "INSERT INTO agent_sessions (id, title, workspace_dir, permission_mode, updated_at_ms, created_at_ms)
+                 VALUES ('s-1', 'Board test', '/tmp/ws', 'ask', 1000, 1000);",
+            )
+            .unwrap();
+        let run = AgentRunSummary {
+            run_id: "r-1".into(),
+            session_id: "s-1".into(),
+            parent_run_id: None,
+            parent_call_id: None,
+            kind: AgentRunKind::Main,
+            role: None,
+            status: AgentRunStatus::Completed,
+            model_label: "m".into(),
+            target: None,
+            iterations: 1,
+            usage: HubUsage::default(),
+            cost_micro_usd: 0,
+            cost_currency: None,
+            started_at_ms: 1_000,
+            finished_at_ms: Some(2_000),
+            last_event_ms: Some(2_000),
+            last_step: None,
+            stop_reason: None,
+            error_kind: None,
+            error: None,
+            failure: None,
+            last_seq: 0,
+            cap_inapplicable: None,
+            status_detail: None,
+        };
+        store.insert_agent_run(&run).unwrap();
+        let child = AgentRunSummary {
+            run_id: "r-child".into(),
+            parent_run_id: Some("r-1".into()),
+            kind: AgentRunKind::Subagent,
+            ..run.clone()
+        };
+        store.insert_agent_run(&child).unwrap();
+        store
+            .connection()
+            .execute_batch(
+                "INSERT INTO agent_file_changes (id, session_id, run_id, call_id, folder, path, kind, status, added, removed, created_ms)
+                 VALUES ('fc-1', 's-1', 'r-child', 'c-1', '/tmp/ws', 'src/lib.rs', 'edit', 'pending', 7, 2, 1500);",
+            )
+            .unwrap();
+        let _ = store
+            .append_agent_message(&AgentMessage {
+                id: "m-u".into(),
+                session_id: "s-1".into(),
+                seq: 0,
+                role: AgentRole::User,
+                parts: vec![HubPart::text("Fix bug")],
+                usage: None,
+                model: None,
+                error: None,
+                run_id: None,
+                parent_id: None,
+                branch_index: 0,
+                partial: false,
+                cost_micro_usd: 0,
+                cost_currency: None,
+                meta: AgentMessageMeta::default(),
+                branch_siblings: Vec::new(),
+                attachments: Vec::new(),
+                created_at_ms: 1_000,
+            })
+            .unwrap();
+        let (_, tool_msg) = store
+            .append_assistant_with_pending_results(
+                &AgentMessage {
+                    id: "m-a".into(),
+                    session_id: "s-1".into(),
+                    seq: 0,
+                    role: AgentRole::Assistant,
+                    parts: vec![
+                        HubPart::text("Working on it"),
+                        HubPart::ToolCall {
+                            id: "tc-1".into(),
+                            name: "read_file".into(),
+                            arguments: "{}".into(),
+                            signature: None,
+                            origin: None,
+                        },
+                        HubPart::ToolCall {
+                            id: "tc-2".into(),
+                            name: "grep".into(),
+                            arguments: "{}".into(),
+                            signature: None,
+                            origin: None,
+                        },
+                    ],
+                    usage: None,
+                    model: Some("m".into()),
+                    error: None,
+                    run_id: Some("r-1".into()),
+                    parent_id: None,
+                    branch_index: 0,
+                    partial: false,
+                    cost_micro_usd: 0,
+                    cost_currency: None,
+                    meta: AgentMessageMeta::default(),
+                    branch_siblings: Vec::new(),
+                    attachments: Vec::new(),
+                    created_at_ms: 1_100,
+                },
+                &AgentMessage {
+                    id: "m-t".into(),
+                    session_id: "s-1".into(),
+                    seq: 0,
+                    role: AgentRole::Tool,
+                    parts: Vec::new(),
+                    usage: None,
+                    model: None,
+                    error: None,
+                    run_id: Some("r-1".into()),
+                    parent_id: None,
+                    branch_index: 0,
+                    partial: false,
+                    cost_micro_usd: 0,
+                    cost_currency: None,
+                    meta: AgentMessageMeta::default(),
+                    branch_siblings: Vec::new(),
+                    attachments: Vec::new(),
+                    created_at_ms: 1_101,
+                },
+            )
+            .unwrap();
+        let r1 = HubPart::ToolResult {
+            call_id: "tc-1".into(),
+            name: Some("read_file".into()),
+            content: vec![HubPart::text("ok-1")],
+            is_error: false,
+        };
+        let r2 = HubPart::ToolResult {
+            call_id: "tc-2".into(),
+            name: Some("grep".into()),
+            content: vec![HubPart::text("ok-2")],
+            is_error: false,
+        };
+        assert_eq!(
+            store
+                .update_tool_result_parts(&tool_msg.id, &[("tc-1", &r1), ("tc-2", &r2)])
+                .unwrap(),
+            2
+        );
+
+        let ids = vec!["r-1".to_owned()];
+        assert_eq!(
+            store
+                .agent_pending_changes_batch(&ids)
+                .unwrap()
+                .get("r-1")
+                .copied(),
+            Some(store.agent_pending_changes("r-1").unwrap())
+        );
+        assert_eq!(
+            store
+                .agent_run_last_answers(&ids, 100)
+                .unwrap()
+                .get("r-1")
+                .cloned(),
+            store.agent_run_last_answer("r-1", 100).unwrap()
+        );
+        let meta = store.agent_session_board_meta(&["s-1".to_owned()]).unwrap();
+        assert_eq!(meta["s-1"].title, "Board test");
+        assert_eq!(meta["s-1"].workspace_dir.as_deref(), Some("/tmp/ws"));
+        let scoped = store
+            .list_run_messages_with_prompt("s-1", "r-1", 1_000)
+            .unwrap();
+        assert_eq!(scoped.len(), 3);
+        assert_eq!(scoped[0].id, "m-u");
     }
 }

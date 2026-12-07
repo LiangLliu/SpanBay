@@ -80,6 +80,9 @@ pub struct LlmRuntime {
     tz: TzOffset,
     clients: Mutex<Option<CachedClients>>,
     price_book: Mutex<Option<CachedPriceBook>>,
+    /// Singleflight locks merging concurrent async cache misses after `touch()`.
+    snapshot_flight: tokio::sync::Mutex<()>,
+    clients_flight: tokio::sync::Mutex<()>,
     /// The request-log writer, started on first use (see [`LlmRuntime::log`]).
     log: Mutex<Option<Arc<LogQueue>>>,
     /// State of the use cases that outlives a call (sniff reports, balance throttle, probe run).
@@ -125,6 +128,8 @@ impl LlmRuntime {
             tz: TzOffset::new(),
             clients: Mutex::new(None),
             price_book: Mutex::new(None),
+            snapshot_flight: tokio::sync::Mutex::new(()),
+            clients_flight: tokio::sync::Mutex::new(()),
             log: Mutex::new(None),
         })
     }
@@ -330,6 +335,10 @@ impl LlmRuntime {
         if let Some(snapshot) = self.cached_snapshot() {
             return Ok(snapshot);
         }
+        let _flight = self.snapshot_flight.lock().await;
+        if let Some(snapshot) = self.cached_snapshot() {
+            return Ok(snapshot);
+        }
         let this = Arc::clone(self);
         tokio::task::spawn_blocking(move || this.snapshot_blocking())
             .await
@@ -373,6 +382,10 @@ impl LlmRuntime {
     /// # Errors
     /// As [`LlmRuntime::client_hashes_blocking`], or [`AppError::Internal`] if the task panicked.
     pub async fn client_hashes(self: &Arc<Self>) -> Result<Arc<Vec<ClientHashEntry>>, AppError> {
+        if let Some(entries) = self.cached_clients() {
+            return Ok(entries);
+        }
+        let _flight = self.clients_flight.lock().await;
         if let Some(entries) = self.cached_clients() {
             return Ok(entries);
         }
@@ -461,7 +474,7 @@ pub fn circuit_config(settings: &AiGatewaySettings) -> CircuitConfig {
 /// # Errors
 /// [`AppError::Database`] on SQLite failure.
 pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppError> {
-    let global_scopes = spanbay_store::storage::resolve_global_scopes_on(connection)?;
+    let mut global_scopes = None;
     let mut providers: std::collections::HashMap<String, store::Provider> =
         std::collections::HashMap::new();
     let mut headers = ProviderHeaders::default();
@@ -469,9 +482,31 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
         let resolved_headers = if raw_provider.quirks.extra_headers.is_empty() {
             None
         } else {
-            Some(store::resolve_provider_headers(connection, &raw_provider))
+            Some(store::resolve_provider_headers_with_scopes(
+                connection,
+                &raw_provider,
+                &mut global_scopes,
+            ))
         };
-        match store::resolve_provider_with_scopes(&raw_provider, &global_scopes) {
+        let needs_provider_scopes =
+            spanbay_model::variables::contains_global_ref(&raw_provider.base_url)
+                || spanbay_model::variables::contains_global_ref(&raw_provider.proxy_url)
+                || raw_provider
+                    .custom_balance
+                    .as_ref()
+                    .is_some_and(|cb| spanbay_model::variables::contains_global_ref(&cb.url));
+        let resolved_provider = if needs_provider_scopes {
+            let scopes = match global_scopes.as_ref() {
+                Some(s) => s,
+                None => global_scopes.insert(spanbay_store::storage::resolve_global_scopes_on(
+                    connection,
+                )?),
+            };
+            store::resolve_provider_with_scopes(&raw_provider, scopes)
+        } else {
+            Ok(raw_provider.clone())
+        };
+        match resolved_provider {
             Ok(provider) => {
                 if let Some(res) = resolved_headers {
                     headers.insert(&provider.id, res);
@@ -490,8 +525,7 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
         std::collections::HashMap::new();
     let mut key_provider: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    for key in store::list_resolved_keys(connection)? {
-        // Disabled keys still say which models some key of the provider lists.
+    for key in store::list_resolved_keys_with_scopes(connection, &mut global_scopes)? {
         key_provider.insert(key.key.id.clone(), key.key.provider_id.clone());
         if key.key.enabled {
             keys.entry(key.key.provider_id.clone())
@@ -511,7 +545,7 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
     let models = store::list_models(connection, None)?;
     let key_scopes = KeyScopes::new(store::list_key_models(connection, None)?, &key_provider)
         .with_confirmed(&models);
-    Ok(RoutingSnapshot {
+    let mut snapshot = RoutingSnapshot {
         providers,
         keys,
         models,
@@ -525,7 +559,10 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
             .collect(),
         headers,
         key_scopes,
-    })
+        indexes: Default::default(),
+    };
+    snapshot.rebuild_indexes();
+    Ok(snapshot)
 }
 
 #[cfg(test)]

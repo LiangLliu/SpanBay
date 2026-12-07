@@ -8,6 +8,7 @@ pub mod handoffs;
 pub mod module_host;
 pub mod palette;
 pub mod quit_guard;
+mod running_work;
 pub mod shortcuts;
 pub mod shortcuts_dispatch;
 pub mod shortcuts_overlay;
@@ -38,7 +39,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::app::actions::bind_keys_and_menus;
-use crate::bridge::{runtime, subscribe_stream_into};
+use crate::bridge::{TaskBag, runtime, subscribe_stream_into};
 use crate::platform::{GpuiHostWindow, HostCommand};
 use crate::ui::{
     InputState, apply_language, apply_theme, h_row, palette as active_palette, resolve_is_dark,
@@ -81,7 +82,12 @@ pub struct AppShell {
     pub(crate) allow_close: Arc<AtomicBool>,
     pub(crate) quit_confirm: Option<quit_guard::QuitConfirmState>,
     _subscriptions: Vec<Subscription>,
-    pub(crate) _tasks: Vec<Task<()>>,
+    pub(crate) _stream_tasks: Vec<Task<()>>,
+    pub(crate) prov_status_task: Option<Task<()>>,
+    pub(crate) running_work_task: Option<Task<()>>,
+    pub(crate) global_context_task: Option<Task<()>>,
+    pub(crate) palette_load_task: Option<Task<()>>,
+    pub(crate) pending_tasks: TaskBag,
 }
 
 impl AppShell {
@@ -91,13 +97,22 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::with_initial_ui(host_commands, host_window, None, window, cx)
+    }
+
+    pub fn with_initial_ui(
+        host_commands: StreamReceiver<HostCommand>,
+        host_window: Arc<GpuiHostWindow>,
+        initial_ui: Option<UiLocalState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let rt = runtime(cx);
         let settings = settings_get_impl(rt.state());
         let workspaces = workspace_list_impl(rt.state()).unwrap_or_default();
-        let local_ui = rt.load_ui_state();
+        let local_ui = initial_ui.unwrap_or_else(|| rt.load_ui_state());
         apply_language(resolve_language(settings.general.language), cx);
         let state = ShellState::new(&local_ui, settings, workspaces);
-
         let initial_custom_proxy = {
             let raw = state.settings.network.proxy_url.trim();
             if raw.is_empty() || raw.eq_ignore_ascii_case(proxy_url::DIRECT) {
@@ -333,7 +348,12 @@ impl AppShell {
             allow_close: Arc::new(AtomicBool::new(false)),
             quit_confirm: None,
             _subscriptions: vec![act_sub, app_sub, pal_sub, sc_ov_sub, io_sub, wf_sub],
-            _tasks: tasks,
+            _stream_tasks: tasks,
+            prov_status_task: None,
+            running_work_task: None,
+            global_context_task: None,
+            palette_load_task: None,
+            pending_tasks: TaskBag::default(),
         };
         shell.refresh_running_work(cx);
         shell

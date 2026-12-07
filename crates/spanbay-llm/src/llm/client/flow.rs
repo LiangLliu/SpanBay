@@ -24,7 +24,9 @@ use spanbay_base::error::AppError;
 
 use super::attempts::{Run, Spent};
 use super::journal::{Ended, Journal};
-use super::{ChatError, ChatErrorKind, ChatTarget, HealthGuard, Reshape, send_once, shape_for};
+use super::{
+    ChatError, ChatErrorKind, ChatTarget, HealthGuard, Reshape, ReshapeNeeded, send_once, shape_for,
+};
 
 /// No SSE event for this long ends the stream with an idle stall (the setting `idle_timeout_s`
 /// may only make it shorter): 90 s, matching the agent's normative `STALL_TIMEOUT` so deep
@@ -51,8 +53,9 @@ enum State {
         runtime: Arc<LlmRuntime>,
         tag: super::CallTag,
         target: ChatTarget,
-        request: HubRequest,
+        request: Arc<HubRequest>,
         reshape: Option<Reshape>,
+        reshape_needed: Option<ReshapeNeeded>,
         cancel: Option<CancelToken>,
     },
     Flowing(Flow),
@@ -66,8 +69,9 @@ pub(super) fn events(
     runtime: Arc<LlmRuntime>,
     tag: super::CallTag,
     target: ChatTarget,
-    request: HubRequest,
+    request: Arc<HubRequest>,
     reshape: Option<Reshape>,
+    reshape_needed: Option<ReshapeNeeded>,
     cancel: Option<CancelToken>,
 ) -> BoxStream<'static, Item> {
     stream::unfold(
@@ -77,6 +81,7 @@ pub(super) fn events(
             target,
             request,
             reshape,
+            reshape_needed,
             cancel,
         },
         step,
@@ -106,8 +111,19 @@ async fn step(state: State) -> Option<(Item, State)> {
             target,
             request,
             reshape,
+            reshape_needed,
             cancel,
-        } => match open(&runtime, &tag, &target, &request, reshape.as_ref(), cancel).await {
+        } => match open(
+            &runtime,
+            &tag,
+            &target,
+            &request,
+            reshape.as_ref(),
+            reshape_needed.as_ref(),
+            cancel,
+        )
+        .await
+        {
             Ok(flow) => Box::pin(step(State::Flowing(flow))).await,
             Err(error) => Some((Err(error), State::Done)),
         },
@@ -239,6 +255,7 @@ async fn open(
     target: &ChatTarget,
     original: &HubRequest,
     reshape: Option<&Reshape>,
+    reshape_needed: Option<&ReshapeNeeded>,
     cancel: Option<CancelToken>,
 ) -> Result<Flow, ChatError> {
     let mut run = Run::begin(
@@ -256,10 +273,23 @@ async fn open(
     while let Some(attempt) = run.next().await? {
         let uncached = original.cache.is_some()
             && super::recover::cache_refused(runtime, &attempt.target.provider_id);
-        let shaped = (reshape.is_some() || uncached).then(|| {
+        let facts = reshape.map(|_| run.facts(&attempt.target));
+        let need_reshape = match (reshape, &facts) {
+            (Some(_), Some(facts)) => {
+                let drop_images = facts
+                    .capabilities
+                    .known_absent(crate::llm::capabilities::Capability::Vision)
+                    && super::reshape::has_any_image(original);
+                drop_images || reshape_needed.is_none_or(|check| check(facts, original))
+            }
+            _ => false,
+        };
+        let shaped = (need_reshape || uncached).then(|| {
             let mut shaped = original.clone();
-            if let Some(reshape) = reshape {
-                shape_for(reshape, &run.facts(&attempt.target), &mut shaped);
+            if let (Some(reshape), Some(facts)) = (reshape, &facts)
+                && need_reshape
+            {
+                shape_for(reshape, facts, &mut shaped);
             }
             if uncached {
                 shaped.cache = None;

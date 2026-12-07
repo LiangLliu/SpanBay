@@ -25,7 +25,7 @@ impl AgentSettingsView {
                     .actions_records_choose_a_project_folder_to(),
             )),
         });
-        let id = self.alloc_task_id();
+        let id = self.pending_tasks.alloc_id();
         let task = cx.spawn(async move |weak, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(dir) = paths.into_iter().next()
@@ -34,7 +34,7 @@ impl AgentSettingsView {
                 let _ = weak.update(cx, |this, cx| this.trust_folder(path_str, cx));
             }
             let _ = weak.update(cx, |this, _| {
-                this.pending_tasks.remove(&id);
+                this.pending_tasks.complete(id);
             });
         });
         self.pending_tasks.insert(id, task);

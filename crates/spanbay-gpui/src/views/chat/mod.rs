@@ -101,7 +101,7 @@ pub struct ChatView {
     pub(super) catalog_filter_epoch: u64,
     pub turn_inputs_version: u64,
     pub(super) tool_output_loading_more: bool,
-    pub(super) last_expanded_reasoning: HashSet<String>,
+    tasks: types::ChatTaskState,
     pub(super) pending_placeholder_reset: bool,
     pub board: Option<AgentBoard>,
     pub latest_session_run_id: Option<String>,
@@ -233,10 +233,10 @@ impl ChatView {
         let composer_obs = cx.observe_in(&composer, window, |this, _, window, cx| {
             this.sync_composer_trigger(false, window, cx);
         });
-        let search_sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                this.refresh_catalog(cx);
-            }
+        let search_sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| match ev {
+            InputEvent::Change => this.schedule_sidebar_search(false, cx),
+            InputEvent::PressEnter { .. } => this.schedule_sidebar_search(true, cx),
+            _ => {}
         });
         let model_picker_obs = cx.observe(&model_picker, |_, _, cx| cx.notify());
         let question_other_sub = cx.subscribe_in(
@@ -347,7 +347,7 @@ impl ChatView {
             catalog_filter_epoch: 0,
             turn_inputs_version: 0,
             tool_output_loading_more: false,
-            last_expanded_reasoning: HashSet::new(),
+            tasks: types::ChatTaskState::default(),
             pending_placeholder_reset: false,
             board: None,
             latest_session_run_id: None,

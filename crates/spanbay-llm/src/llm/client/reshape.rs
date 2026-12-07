@@ -29,6 +29,10 @@ pub struct TargetFacts {
 /// A caller's adaptation of its request to the target of one attempt.
 pub type Reshape = Arc<dyn Fn(&TargetFacts, &mut HubRequest) + Send + Sync>;
 
+/// Optional cheap predicate saying whether [`Reshape`] would modify `request` for `facts`;
+/// when it returns `false` and no images need dropping, `flow` skips cloning the whole `HubRequest`.
+pub type ReshapeNeeded = Arc<dyn Fn(&TargetFacts, &HubRequest) -> bool + Send + Sync>;
+
 impl TargetFacts {
     /// The facts of `target` in `snapshot`; a model that is not stored has unknown facts.
     pub(super) fn of(snapshot: &RoutingSnapshot, target: &Target) -> Self {
@@ -72,4 +76,20 @@ fn drop_images(parts: &mut [HubPart], note: &str) {
             _ => {}
         }
     }
+}
+
+/// Whether `request` contains any `HubPart::Image` (including inside tool results).
+pub(super) fn has_any_image(request: &HubRequest) -> bool {
+    request
+        .messages
+        .iter()
+        .any(|message| parts_have_image(&message.content))
+}
+
+fn parts_have_image(parts: &[HubPart]) -> bool {
+    parts.iter().any(|part| match part {
+        HubPart::Image { .. } => true,
+        HubPart::ToolResult { content, .. } => parts_have_image(content),
+        _ => false,
+    })
 }

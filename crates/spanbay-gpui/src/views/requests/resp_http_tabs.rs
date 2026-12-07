@@ -26,7 +26,7 @@ pub(super) fn render_resp_body(
     let has_filter = filter_status.is_some();
     let cur_fmt = tab.http_format;
     let cur_pretty = tab.http_pretty;
-    let line_count = view.response_editor.read(cx).value().lines().count();
+    let line_count = view.response_line_count;
 
     v_col()
         .size_full()

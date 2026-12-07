@@ -62,8 +62,11 @@ pub struct RunsView {
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<RunsHandoff>>,
     tick_task: Option<Task<()>>,
+    board_task: Option<Task<()>>,
+    history_task: Option<Task<()>>,
+    processes_task: Option<Task<()>>,
+    pending_tasks: crate::bridge::TaskBag,
     _subscriptions: Vec<Subscription>,
-    _tasks: Vec<Task<()>>,
 }
 
 impl RunsView {
@@ -88,8 +91,11 @@ impl RunsView {
             status_msg: None,
             pending_handoff: Cell::new(None),
             tick_task: None,
+            board_task: None,
+            history_task: None,
+            processes_task: None,
+            pending_tasks: crate::bridge::TaskBag::default(),
             _subscriptions: vec![search_sub],
-            _tasks: Vec::new(),
         };
         view.reload_all(cx);
         view
@@ -146,57 +152,60 @@ impl RunsView {
     }
 
     pub fn load_board(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(cx, agent_board_impl, |this, res, cx| {
-            if let Ok(board) = res {
-                let any_active = !board.running.is_empty()
-                    || board.needs_you.iter().any(|r| r.run.status.is_active());
-                this.board = Some(board);
-                if any_active {
-                    this.start_refresh_ticker(cx);
-                } else {
-                    this.tick_task = None;
+        self.board_task = Some(spawn_blocking_into(
+            cx,
+            agent_board_impl,
+            |this, res, cx| {
+                this.board_task = None;
+                if let Ok(board) = res {
+                    let any_active = !board.running.is_empty()
+                        || board.needs_you.iter().any(|r| r.run.status.is_active());
+                    this.board = Some(board);
+                    if any_active {
+                        this.start_refresh_ticker(cx);
+                    } else {
+                        this.tick_task = None;
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
-        });
-        self._tasks.push(task);
+            },
+        ));
     }
 
     pub fn load_history(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.history_task = Some(spawn_blocking_into(
             cx,
             |state| agent_all_runs_history_impl(state, Some(80)),
             |this, res, cx| {
+                this.history_task = None;
                 if let Ok(items) = res {
                     this.all_history = items;
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn load_processes(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.processes_task = Some(spawn_blocking_into(
             cx,
             |state| agent_process_list_impl(state, None),
             |this, res, cx| {
+                this.processes_task = None;
                 if let Ok(list) = res {
                     this.processes = list;
                     cx.notify();
                 }
             },
-        );
-        self._tasks.push(task);
+        ));
     }
 
     pub fn stop_run_by_id(&mut self, run_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_run_stop_impl(state, &run_id),
             |this, _, cx| this.reload_all(cx),
         );
-        self._tasks.push(task);
     }
 
     pub fn request_stop_all_runs(&mut self, cx: &mut Context<Self>) {
@@ -223,15 +232,15 @@ impl RunsView {
 
     pub fn confirm_stop_all_runs(&mut self, cx: &mut Context<Self>) {
         self.stop_all_confirm = None;
-        let task = spawn_blocking_into(cx, agent_run_stop_all_impl, |this, _, cx| {
-            this.reload_all(cx);
-        });
-        self._tasks.push(task);
+        self.pending_tasks
+            .spawn_blocking(cx, agent_run_stop_all_impl, |this, _, cx| {
+                this.reload_all(cx)
+            });
         cx.notify();
     }
 
     pub fn kill_process(&mut self, proc_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_process_kill_impl(state, &proc_id),
             |this, _, cx| {
@@ -239,7 +248,6 @@ impl RunsView {
                 this.load_board(cx);
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn open_workflow_modal(

@@ -16,7 +16,7 @@ use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{TaskBag, runtime, subscribe_stream_into};
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, WindowExt as _, alert_banner, badge, btn_danger,
     btn_ghost, btn_icon, btn_primary, btn_secondary, card, h_row, icon_xs, meta_pill, palette,
@@ -138,7 +138,8 @@ pub struct CallDetailSheet {
     confirm_redacted_replay: Option<ReplayMode>,
     status_note: Option<(Tone, String)>,
     pending_close: bool,
-    _tasks: Vec<Task<()>>,
+    replay_task: Option<Task<()>>,
+    pending_tasks: TaskBag,
 }
 
 impl CallDetailSheet {
@@ -160,7 +161,8 @@ impl CallDetailSheet {
             confirm_redacted_replay: None,
             status_note: None,
             pending_close: false,
-            _tasks: Vec::new(),
+            replay_task: None,
+            pending_tasks: TaskBag::default(),
         }
     }
 
@@ -197,7 +199,7 @@ impl CallDetailSheet {
                     }
                     cx.notify();
                 });
-                self._tasks.push(task);
+                self.replay_task = Some(task);
             }
             Err(e) => {
                 self.status_note = Some((Tone::Danger, e.message().to_owned()));
@@ -207,20 +209,27 @@ impl CallDetailSheet {
     }
 
     fn copy_curl(&mut self, kind: CurlKind, cx: &mut Context<Self>) {
-        match llm_log_curl_impl(runtime(cx).state(), self.detail.entry.id, kind) {
-            Ok(out) => {
-                let _ = clipboard::set_text(&out.text);
-                self.status_note = Some((
-                    Tone::Success,
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_copied_redacted_curl()
-                        .to_owned(),
-                ));
-            }
-            Err(e) => self.status_note = Some((Tone::Danger, e.message().to_owned())),
-        }
-        cx.notify();
+        let id = self.detail.entry.id;
+        self.pending_tasks.spawn_blocking(
+            cx,
+            move |state| llm_log_curl_impl(state, id, kind),
+            |this, res, cx| {
+                match res {
+                    Ok(out) => {
+                        let _ = clipboard::set_text(&out.text);
+                        this.status_note = Some((
+                            Tone::Success,
+                            crate::ui::Tr(this.lang)
+                                .usage()
+                                .usage_call_drawer_copied_redacted_curl()
+                                .to_owned(),
+                        ));
+                    }
+                    Err(e) => this.status_note = Some((Tone::Danger, e.message().to_owned())),
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
@@ -229,25 +238,31 @@ impl CallDetailSheet {
             include_bodies_of: Some(self.detail.entry.id),
             language: Some(self.lang),
         };
-        match llm_diagnostics_bundle_impl(runtime(cx).state(), input) {
-            Ok(bundle) => {
-                let _ = clipboard::set_text(&bundle);
-                self.status_note = Some((
-                    Tone::Success,
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_copied_diagnostics_bundle()
-                        .to_owned(),
-                ));
-            }
-            Err(e) => self.status_note = Some((Tone::Danger, e.message().to_owned())),
-        }
-        cx.notify();
+        self.pending_tasks.spawn_blocking(
+            cx,
+            move |state| llm_diagnostics_bundle_impl(state, input),
+            |this, res, cx| {
+                match res {
+                    Ok(bundle) => {
+                        let _ = clipboard::set_text(&bundle);
+                        this.status_note = Some((
+                            Tone::Success,
+                            crate::ui::Tr(this.lang)
+                                .usage()
+                                .usage_call_drawer_copied_diagnostics_bundle()
+                                .to_owned(),
+                        ));
+                    }
+                    Err(e) => this.status_note = Some((Tone::Danger, e.message().to_owned())),
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn delete_capture(&mut self, cx: &mut Context<Self>) {
         let id = self.detail.entry.id;
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 llm_log_delete_capture_impl(state, id)?;
@@ -271,23 +286,25 @@ impl CallDetailSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     fn open_in_requests(&mut self, cx: &mut Context<Self>) {
-        match llm_log_open_in_api_client_impl(runtime(cx).state(), self.detail.entry.id) {
-            Ok(draft) => {
-                self.host.open_in_requests(draft, cx);
-                self.pending_close = true;
+        let id = self.detail.entry.id;
+        self.pending_tasks.spawn_blocking(
+            cx,
+            move |state| llm_log_open_in_api_client_impl(state, id),
+            |this, res, cx| {
+                match res {
+                    Ok(draft) => {
+                        this.host.open_in_requests(draft, cx);
+                        this.pending_close = true;
+                    }
+                    Err(e) => this.status_note = Some((Tone::Danger, e.message().to_owned())),
+                }
                 cx.notify();
-            }
-            Err(e) => {
-                self.status_note = Some((Tone::Danger, e.message().to_owned()));
-                cx.notify();
-            }
-        }
+            },
+        );
     }
-
     fn ask_agent(&mut self, cx: &mut Context<Self>) {
         let e = &self.detail.entry;
         let reply_preview = self

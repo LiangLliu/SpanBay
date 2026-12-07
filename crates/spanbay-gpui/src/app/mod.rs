@@ -150,7 +150,7 @@ pub fn run() {
         let host_for_window = Arc::clone(&host_window);
         let win_ref_for_open = Rc::clone(&main_window_ref);
 
-        let open_res = gpui_kit::open_window(options, cx, move |window, cx| {
+        let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
             // Sync system dark-mode appearance once the window exists.
             let sys_dark = matches!(
                 window.appearance(),
@@ -166,8 +166,15 @@ pub fn run() {
             );
             sync_window_scale(&initial_settings.appearance, window);
 
-            let shell =
-                cx.new(|cx| AppShell::new(host_cmd_rx, Arc::clone(&host_for_window), window, cx));
+            let shell = cx.new(|cx| {
+                AppShell::with_initial_ui(
+                    host_cmd_rx,
+                    Arc::clone(&host_for_window),
+                    Some(initial_ui),
+                    window,
+                    cx,
+                )
+            });
             let weak_shell = shell.downgrade();
             let close_flag = shell.read(cx).allow_close_flag();
             *win_ref_for_open.borrow_mut() = Some((window.window_handle(), weak_shell.clone()));
@@ -188,32 +195,37 @@ pub fn run() {
             wrap_root(shell, window, cx)
         });
 
-        if let Err(error) = open_res {
-            log_line(
-                LogLevel::Error,
-                "startup",
-                &format!("failed to open main window: {error:#}"),
-            );
-            // Exit immediately rather than calling `cx.quit()`: on Linux `calloop::EventLoop::run`
-            // clears its stop signal when entering the loop after `on_finish_launching` returns,
-            // which would otherwise leave a windowless process hanging forever.
-            app_runtime.shutdown_blocking();
-            std::process::exit(1);
-        }
+        cx.spawn(async move |cx| {
+            if let Err(error) = open_task.await {
+                log_line(
+                    LogLevel::Error,
+                    "startup",
+                    &format!("failed to open main window: {error:#}"),
+                );
+                // Exit immediately rather than calling `cx.quit()`: on Linux
+                // `calloop::EventLoop::run` can ignore a quit requested during early startup,
+                // and a failed main window should terminate cleanly with a non-zero exit code.
+                app_runtime.shutdown_blocking();
+                std::process::exit(1);
+            }
 
-        // Start OS background services after window creation.
-        let dock = create_host_dock(&app_runtime, cx);
-        start_dock(&app_runtime, Arc::clone(&host_window) as _, dock);
-        start_notifications(
-            &app_runtime,
-            Arc::clone(&host_window) as _,
-            BUNDLE_IDENTIFIER,
-        );
-        start_termination_signals(&app_runtime, Arc::clone(&host_window) as _);
+            // Start OS background services after the main window exists.
+            cx.update(|cx| {
+                let dock = create_host_dock(&app_runtime, cx);
+                start_dock(&app_runtime, Arc::clone(&host_window) as _, dock);
+                start_notifications(
+                    &app_runtime,
+                    Arc::clone(&host_window) as _,
+                    BUNDLE_IDENTIFIER,
+                );
+                start_termination_signals(&app_runtime, Arc::clone(&host_window) as _);
 
-        #[cfg(target_os = "macos")]
-        crate::platform::tray_macos::start(&app_runtime, Arc::clone(&host_window) as _, cx);
+                #[cfg(target_os = "macos")]
+                crate::platform::tray_macos::start(&app_runtime, Arc::clone(&host_window) as _, cx);
 
-        cx.activate(true);
+                cx.activate(true);
+            });
+        })
+        .detach();
     });
 }

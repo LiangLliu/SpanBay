@@ -21,9 +21,6 @@ pub mod rules;
 pub mod traffic;
 pub mod traffic_actions;
 
-use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
-
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
@@ -38,6 +35,8 @@ use spanbay_desktop::core::llm::store::{GatewayClient, ModelRef, RequestLogEntry
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::state::SettingsSection;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 
 use crate::bridge::runtime;
 use crate::ui::{
@@ -155,8 +154,8 @@ pub struct GatewayView {
     pub pending_handoff: Cell<Option<GatewayHandoff>>,
     pub(super) pending_gw_inputs_sync: Option<(String, String)>,
     pub(super) llm_stream_task: Option<Task<()>>,
+    tasks: loader::GatewayTaskState,
     pub(super) _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
 }
 
 impl GatewayView {
@@ -188,11 +187,14 @@ impl GatewayView {
         let model_picker = cx.new(|cx| ModelPickerState::new(window, cx));
         let model_picker_obs = cx.observe(&model_picker, |_, _, cx| cx.notify());
         let traffic_search_input = mk(pr.prov_gateway_traffic_search_placeholder(), "", window, cx);
-        let tf_sub = cx.subscribe(&traffic_search_input, |this, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                this.handle_traffic_search_changed(cx);
-            }
-        });
+        let tf_sub = cx.subscribe(
+            &traffic_search_input,
+            |this, _, ev: &InputEvent, cx| match ev {
+                InputEvent::Change => this.handle_traffic_search_changed(false, cx),
+                InputEvent::PressEnter { .. } => this.handle_traffic_search_changed(true, cx),
+                _ => {}
+            },
+        );
         let tok_sub = cx.subscribe_in(
             &new_client_name_input,
             window,
@@ -249,8 +251,8 @@ impl GatewayView {
             pending_handoff: Cell::new(None),
             pending_gw_inputs_sync: None,
             llm_stream_task: None,
+            tasks: loader::GatewayTaskState::default(),
             _subscriptions: vec![tf_sub, tok_sub, model_picker_obs],
-            _tasks: Vec::new(),
         };
         view.ensure_llm_subscribed(cx);
         view.reload_all(cx);
@@ -338,13 +340,20 @@ impl GatewayView {
 
 impl Render for GatewayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tasks.rendered_since_live_refresh = true;
+        if self.tasks.live_dirty_while_hidden {
+            self.tasks.live_dirty_while_hidden = false;
+            self.schedule_live_refresh(false, cx);
+        }
+        if let Some(detail) = self.tasks.pending_open_detail.take() {
+            self.present_traffic_call_drawer(detail, window, cx);
+        }
         if let Some((port_s, hosts_s)) = self.pending_gw_inputs_sync.take() {
             self.gw_port_input
                 .update(cx, |i, cx| i.set_value(port_s, window, cx));
             self.gw_extra_hosts_input
                 .update(cx, |i, cx| i.set_value(hosts_s, window, cx));
         }
-
         let p = palette(cx);
         let pr = crate::ui::tr(cx).providers();
         let gw_running = self.overview.as_ref().is_some_and(|o| o.status.running);

@@ -1,7 +1,11 @@
 //! Tab enums and public model re-exports for `RequestsView`.
 
-use spanbay_desktop::core::model::{AuthConfig, HttpMethod, RequestBody};
+use std::collections::HashMap;
+
+use spanbay_desktop::core::model::ai_request::RequestMode;
+use spanbay_desktop::core::model::{AuthConfig, Folder, HttpMethod, RequestBody, SidebarRequest};
 pub use spanbay_desktop::core::response_viewer::ALL_RESPONSE_FORMATS;
+use spanbay_desktop::state::palette::contains_case_insensitive;
 
 pub use super::model_ai::*;
 pub use super::model_tabs::*;
@@ -336,5 +340,99 @@ impl NewMenuEntry {
             Self::Collection => 3,
             Self::Folder => 4,
         }
+    }
+}
+
+/// Pre-indexed sidebar hierarchy (`collection -> root folders / requests`, `folder -> child
+/// folders / requests`, unfiled buckets, and agent-modified count) so `render_sidebar` never
+/// performs O(C·R) or O(F·(F+R)) linear scans per frame.
+#[derive(Debug, Clone, Default)]
+pub struct SidebarTreeIndex {
+    pub requests_by_collection: HashMap<String, Vec<usize>>,
+    pub root_requests_by_collection: HashMap<String, Vec<usize>>,
+    pub requests_by_folder: HashMap<String, Vec<usize>>,
+    pub root_folders_by_collection: HashMap<String, Vec<usize>>,
+    pub child_folders_by_parent: HashMap<String, Vec<usize>>,
+    pub unfiled_http: Vec<usize>,
+    pub unfiled_ai: Vec<usize>,
+    pub agent_touched_count: usize,
+}
+
+impl SidebarTreeIndex {
+    #[must_use]
+    pub fn rebuild(folders: &[Folder], requests: &[SidebarRequest]) -> Self {
+        let mut idx = Self::default();
+        for (fi, folder) in folders.iter().enumerate() {
+            if let Some(parent) = &folder.parent_folder_id {
+                idx.child_folders_by_parent
+                    .entry(parent.as_str().to_owned())
+                    .or_default()
+                    .push(fi);
+            } else {
+                idx.root_folders_by_collection
+                    .entry(folder.collection_id.as_str().to_owned())
+                    .or_default()
+                    .push(fi);
+            }
+        }
+        for (ri, req) in requests.iter().enumerate() {
+            if req.agent_touched_ms.is_some() {
+                idx.agent_touched_count += 1;
+            }
+            if let Some(cid) = &req.collection_id {
+                idx.requests_by_collection
+                    .entry(cid.as_str().to_owned())
+                    .or_default()
+                    .push(ri);
+                if let Some(fid) = &req.folder_id {
+                    idx.requests_by_folder
+                        .entry(fid.as_str().to_owned())
+                        .or_default()
+                        .push(ri);
+                } else {
+                    idx.root_requests_by_collection
+                        .entry(cid.as_str().to_owned())
+                        .or_default()
+                        .push(ri);
+                }
+            } else if req.mode == RequestMode::AiApi {
+                idx.unfiled_ai.push(ri);
+            } else {
+                idx.unfiled_http.push(ri);
+            }
+        }
+        idx
+    }
+}
+
+#[must_use]
+pub fn matches_sidebar_request(
+    req: &SidebarRequest,
+    query_lower: &str,
+    agent_touched_only: bool,
+) -> bool {
+    if agent_touched_only && req.agent_touched_ms.is_none() {
+        return false;
+    }
+    if query_lower.is_empty() {
+        return true;
+    }
+    contains_case_insensitive(&req.name, query_lower)
+        || contains_case_insensitive(&req.url, query_lower)
+        || contains_case_insensitive(method_str(req.method), query_lower)
+}
+
+#[cfg(test)]
+mod sidebar_search_tests {
+    #[test]
+    fn sidebar_search_handles_unicode_lowercase_expansion() {
+        let request =
+            spanbay_desktop::core::model::Request::new("r", "ws", "İ", "https://example.test")
+                .unwrap();
+        assert!(super::matches_sidebar_request(
+            &(&request).into(),
+            &"İ".to_lowercase(),
+            false
+        ));
     }
 }

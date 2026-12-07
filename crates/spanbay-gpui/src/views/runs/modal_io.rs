@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::{Context, WeakEntity, Window};
+use gpui_kit::{App, Context, Task, WeakEntity, Window};
 use spanbay_desktop::core::agent::model::{FileChangeStatus, NodeRecoveryAction};
 use spanbay_desktop::core::app::{
     agent_change_diff_impl, agent_change_keep_impl, agent_change_net_diff_impl,
@@ -11,20 +11,75 @@ use spanbay_desktop::core::app::{
     agent_session_latest_topology_impl, agent_session_run_history_impl,
     agent_task_node_recover_impl, agent_tool_output_read_impl,
 };
+use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::state::ExecutionGraphLayout;
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
+use crate::bridge::{TaskBag, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::graph::build_modal_graph_layout;
 use super::modal::WorkflowMonitorModal;
+use super::types::WorkflowTab;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct GraphLayoutCacheKey {
+    layout_version: u64,
+    lang: Language,
+}
+
+/// Single-slot task handles and cached execution-graph layout for [`WorkflowMonitorModal`].
+#[derive(Default)]
+pub(super) struct ModalTaskState {
+    pub topology_task: Option<Task<()>>,
+    pub history_task: Option<Task<()>>,
+    pub changes_task: Option<Task<()>>,
+    pub processes_task: Option<Task<()>>,
+    pub change_diff_task: Option<Task<()>>,
+    pub pending_tasks: TaskBag,
+    pub layout_version: u64,
+    pub cached_graph_layout: Option<(GraphLayoutCacheKey, ExecutionGraphLayout)>,
+}
+
+impl ModalTaskState {
+    pub(super) fn invalidate_layout(&mut self) {
+        self.layout_version = self.layout_version.wrapping_add(1);
+        self.cached_graph_layout = None;
+    }
+}
 impl WorkflowMonitorModal {
+    /// Rebuilds the cached `ExecutionGraphLayout` only when topology, policy, pinned positions,
+    /// expanded groups, or language changed and the graph or inspector actually needs it.
+    pub(super) fn ensure_graph_layout_cache(&mut self, cx: &App) {
+        let Some(topo) = &self.topology else {
+            self.tasks.cached_graph_layout = None;
+            return;
+        };
+        let (active_tab, _) = self.effective_tab(topo);
+        if active_tab != WorkflowTab::Graph && self.selected_node_id.is_none() {
+            return;
+        }
+        let key = GraphLayoutCacheKey {
+            layout_version: self.tasks.layout_version,
+            lang: crate::ui::active_language(cx),
+        };
+        if self
+            .tasks
+            .cached_graph_layout
+            .as_ref()
+            .is_some_and(|(k, _)| *k == key)
+        {
+            return;
+        }
+        let layout = build_modal_graph_layout(self, topo, cx);
+        self.tasks.cached_graph_layout = Some((key, layout));
+    }
+
     pub fn open_full_tool_output(&mut self, call_id: String, name: String, cx: &mut Context<Self>) {
         let sid = self.session_id.clone();
         if sid.is_empty() {
             return;
         }
-        let task = spawn_blocking_into(
+        self.tasks.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_tool_output_read_impl(state, &sid, &call_id, 0, 32_768),
             move |this, res, cx| match res {
@@ -40,7 +95,6 @@ impl WorkflowMonitorModal {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn open_text_dialog(&mut self, title: String, content: String, cx: &mut Context<Self>) {
@@ -49,12 +103,11 @@ impl WorkflowMonitorModal {
     }
 
     pub fn stop_run_by_id(&mut self, run_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.tasks.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_run_stop_impl(state, &run_id),
             |this, _, cx| this.reload_all(cx),
         );
-        self._tasks.push(task);
     }
 
     pub fn recover_task_node(
@@ -72,7 +125,7 @@ impl WorkflowMonitorModal {
         let guidance_opt = (!guidance.is_empty()).then_some(guidance);
         self.node_recovery_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        let task = spawn_async_into(
+        self.tasks.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 agent_task_node_recover_impl(&state, &sid, &node_id, action, guidance_opt).await
@@ -90,7 +143,6 @@ impl WorkflowMonitorModal {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn select_change(&mut self, change_id: String, cx: &mut Context<Self>) {
@@ -143,12 +195,12 @@ impl WorkflowMonitorModal {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.tasks.change_diff_task = Some(task);
         cx.notify();
     }
 
     pub fn keep_changes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.tasks.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_change_keep_impl(state, &ids),
             |this, res, cx| match res {
@@ -159,11 +211,10 @@ impl WorkflowMonitorModal {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_change(&mut self, change_id: String, force: bool, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.tasks.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_change_undo_impl(state, &[change_id], force),
             |this, res, cx| match res {
@@ -185,16 +236,14 @@ impl WorkflowMonitorModal {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn kill_process(&mut self, proc_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.tasks.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_process_kill_impl(state, &proc_id),
             |this, _, cx| this.load_processes(cx),
         );
-        self._tasks.push(task);
     }
 
     pub fn load_topology(&mut self, cx: &mut Context<Self>) {
@@ -239,6 +288,7 @@ impl WorkflowMonitorModal {
                             this.selected_node_id = layout.default_focus_node_id();
                         }
                         this.topology = Some(topo);
+                        this.tasks.invalidate_layout();
                         this.topology_loaded = true;
                         this.topology_error = None;
                         if is_active && this.open {
@@ -249,6 +299,7 @@ impl WorkflowMonitorModal {
                     }
                     Ok(None) => {
                         this.topology = None;
+                        this.tasks.invalidate_layout();
                         this.topology_loaded = true;
                         this.topology_error = None;
                         this.tick_task = None;
@@ -265,7 +316,7 @@ impl WorkflowMonitorModal {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.tasks.topology_task = Some(task);
     }
 
     pub(super) fn load_session_history(&mut self, cx: &mut Context<Self>) {
@@ -284,7 +335,7 @@ impl WorkflowMonitorModal {
                 }
             },
         );
-        self._tasks.push(task);
+        self.tasks.history_task = Some(task);
     }
 
     pub(super) fn load_changes(&mut self, cx: &mut Context<Self>) {
@@ -298,6 +349,14 @@ impl WorkflowMonitorModal {
                     return;
                 }
                 if let Ok(list) = res {
+                    let unchanged = this.changes == list;
+                    if unchanged
+                        && (this.selected_change_diff.is_some()
+                            || this.selected_change_diff_err.is_some()
+                            || list.is_empty())
+                    {
+                        return;
+                    }
                     let first_id = list.first().map(|c| c.id.clone());
                     this.changes = list;
                     if let Some(sel) = this.selected_change_id.clone() {
@@ -319,7 +378,7 @@ impl WorkflowMonitorModal {
                 }
             },
         );
-        self._tasks.push(task);
+        self.tasks.changes_task = Some(task);
     }
 
     pub(super) fn load_processes(&mut self, cx: &mut Context<Self>) {
@@ -338,7 +397,7 @@ impl WorkflowMonitorModal {
                 }
             },
         );
-        self._tasks.push(task);
+        self.tasks.processes_task = Some(task);
     }
 
     fn start_live_ticker(&mut self, cx: &mut Context<Self>) {

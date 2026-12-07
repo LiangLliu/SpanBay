@@ -856,6 +856,8 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
             row("base_url", Some("https://env"), false),
             row("token", Some(SECRET), true),
             row("empty_secret", Some(""), true),
+            row("global.foo", Some("local"), false),
+            row("global.missing", Some("local"), false),
             EnvironmentVariableInput {
                 enabled: false,
                 ..row("page", Some("10"), false)
@@ -876,6 +878,12 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
         },
     )
     .unwrap();
+    let mut vault_var = EnvironmentVariable::plain("foo", "vault").unwrap();
+    vault_var.id = "vault-foo".into();
+    state
+        .store()
+        .save_app_global_variables(&[vault_var])
+        .unwrap();
 
     let rows = crate::app::environment_resolved_list_impl(
         &state,
@@ -905,6 +913,17 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
     assert!(empty.is_secret && !empty.layers[0].has_value);
     assert_eq!(by("token").source, S::Environment);
     assert!(by("token").is_secret && by("token").value.is_none());
+    assert_eq!(
+        (by("global.foo").source, by("global.foo").value.as_deref()),
+        (S::AppGlobal, Some("vault"))
+    );
+    assert_eq!(
+        (
+            by("global.missing").source,
+            by("global.missing").value.as_deref()
+        ),
+        (S::Unresolved, None)
+    );
     let wire = serde_json::to_string(&rows).unwrap();
     assert!(
         !wire.contains(SECRET),

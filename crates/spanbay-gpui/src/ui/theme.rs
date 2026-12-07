@@ -2,18 +2,16 @@
 //!
 //! This module lives inside `src/ui/` — the sole boundary permitted to touch `gpui_kit::component`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{App, Global, Hsla, SharedString, Window, hsla, px};
 use spanbay_desktop::core::model::settings::{
     AppearanceSettings, Density, EditorSettings, Theme as SettingsTheme,
 };
-#[cfg(any(test, feature = "test-support"))]
-use spanbay_desktop::theme::PaletteId;
 use spanbay_desktop::theme::{
-    ResolvedPalette, ResolvedSyntaxPalette, RgbaColor, ThemePreferences,
-    resolve_palette_with_accent, resolve_syntax_palette,
+    AccentPreset, PaletteId, ResolvedPalette, ResolvedSyntaxPalette, RgbaColor, SyntaxThemeId,
+    ThemePreferences, resolve_palette, resolve_palette_with_accent, resolve_syntax_palette,
 };
 
 use super::code_editor::update_code_prefs;
@@ -26,12 +24,75 @@ use super::syntax_theme::build_highlight_theme;
 struct SpanBayPalette {
     pub colors: Arc<ResolvedPalette>,
     pub syntax: ResolvedSyntaxPalette,
+    syntax_previews:
+        std::cell::RefCell<std::collections::HashMap<SyntaxThemeId, ResolvedSyntaxPalette>>,
     pub prefs: ThemePreferences,
     pub density: Density,
     pub mono_font_size: u8,
 }
 
 impl Global for SpanBayPalette {}
+
+static BASE_PALETTES: LazyLock<[ResolvedPalette; 8]> = LazyLock::new(|| {
+    [
+        resolve_palette(PaletteId::Slate, false),
+        resolve_palette(PaletteId::Slate, true),
+        resolve_palette(PaletteId::Sage, false),
+        resolve_palette(PaletteId::Sage, true),
+        resolve_palette(PaletteId::Amber, false),
+        resolve_palette(PaletteId::Amber, true),
+        resolve_palette(PaletteId::Graphite, false),
+        resolve_palette(PaletteId::Graphite, true),
+    ]
+});
+
+static PRESET_SWATCHES: LazyLock<[[RgbaColor; 2]; 8]> =
+    LazyLock::new(|| AccentPreset::ALL.map(|p| [p.swatch_color(false), p.swatch_color(true)]));
+
+/// Returns a pre-resolved static reference to one of the 8 base SpanBay surface palettes
+/// (`4 PaletteId × light/dark`) in $O(1)$ without per-frame JSON `HashMap` lookups.
+#[inline]
+#[must_use]
+pub fn cached_base_palette(palette_id: PaletteId, is_dark: bool) -> &'static ResolvedPalette {
+    let idx = match palette_id {
+        PaletteId::Slate => 0,
+        PaletteId::Sage => 2,
+        PaletteId::Amber => 4,
+        PaletteId::Graphite => 6,
+    } + usize::from(is_dark);
+    &BASE_PALETTES[idx]
+}
+
+/// Returns the pre-computed sRGB swatch color for `preset` in light or dark mode in $O(1)$ without
+/// per-frame OKLCH gamut binary search.
+#[inline]
+#[must_use]
+pub fn cached_preset_swatch_color(preset: AccentPreset, is_dark: bool) -> RgbaColor {
+    let idx = match preset {
+        AccentPreset::Indigo => 0,
+        AccentPreset::Ocean => 1,
+        AccentPreset::Teal => 2,
+        AccentPreset::Emerald => 3,
+        AccentPreset::Amber => 4,
+        AccentPreset::Coral => 5,
+        AccentPreset::Rose => 6,
+        AccentPreset::Violet => 7,
+    };
+    PRESET_SWATCHES[idx][usize::from(is_dark)]
+}
+
+/// Resolves a syntax preview only once for the active theme, and only when a preview is requested.
+#[must_use]
+pub fn cached_syntax_preview(id: SyntaxThemeId, cx: &App) -> ResolvedSyntaxPalette {
+    let Some(theme) = cx.try_global::<SpanBayPalette>() else {
+        return resolve_syntax_palette(id, &palette(cx));
+    };
+    *theme
+        .syntax_previews
+        .borrow_mut()
+        .entry(id)
+        .or_insert_with(|| resolve_syntax_palette(id, &theme.colors))
+}
 
 /// Converts a framework-agnostic [`RgbaColor`] to GPUI [`Hsla`].
 #[must_use]
@@ -167,6 +228,7 @@ pub fn apply_theme(
     cx.set_global(SpanBayPalette {
         colors: Arc::new(resolved.clone()),
         syntax,
+        syntax_previews: std::cell::RefCell::new(std::collections::HashMap::new()),
         prefs,
         density: appearance.density,
         mono_font_size: appearance.mono_font_size,
@@ -392,4 +454,24 @@ pub fn apply_theme(
         c.magenta = to_hsla(resolved.env_purple);
         c.magenta_light = soft_base_hue(resolved.env_purple, &resolved);
     });
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn syntax_preview_changes_when_the_active_theme_is_replaced(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let appearance = AppearanceSettings::default();
+            apply_palette(PaletteId::Slate, false, &appearance, cx);
+            let light = cached_syntax_preview(SyntaxThemeId::FollowPalette, cx);
+            apply_palette(PaletteId::Amber, true, &appearance, cx);
+            let dark = cached_syntax_preview(SyntaxThemeId::FollowPalette, cx);
+            assert!(!light.is_dark);
+            assert!(dark.is_dark);
+            assert_ne!(light.key, dark.key);
+        });
+    }
 }

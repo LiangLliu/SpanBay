@@ -89,13 +89,18 @@ pub struct ComposerTriggersState {
     pub loading_timer_task: Option<Task<()>>,
     pub search_task: Option<Task<()>>,
     pub object_cache: Option<CachedSpanBayObjects>,
+    pub object_cache_loaded_at: Option<std::time::Instant>,
     pub objects_epoch: u64,
     pub objects_task: Option<Task<()>>,
+    pub object_search_epoch: u64,
+    pub object_search_debounce_task: Option<Task<()>>,
+    pub object_search_task: Option<Task<()>>,
+    pub last_object_search: Option<(String, Option<SpanBayObjectGroup>)>,
     pub allow_empty_slash_before_space: bool,
     /// `true` once the user moves selection via keyboard/hover so async updates preserve their pick.
     pub selection_pinned_by_user: bool,
-    pub last_observed: (String, usize, usize, bool),
-    /// Non-chip `ContextRef` variants preserved losslessly while editing a queued turn.
+    /// `(text_hash, text_len, cursor, token_count, has_selection)` for zero-alloc change checks.
+    pub last_observed: (u64, usize, usize, usize, bool),
     pub editing_queue_preserved_contexts: Vec<ContextRef>,
     /// Non-text `HubPart`s (images/PDFs) preserved losslessly while editing a queued turn.
     pub editing_queue_preserved_parts: Vec<HubPart>,

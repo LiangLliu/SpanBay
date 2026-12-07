@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use serde_json::Value;
@@ -21,11 +22,13 @@ const MAX_CRUD_ITEMS: usize = 10_000;
 /// refused with `413`.
 const MAX_CRUD_BYTES: usize = 16 * 1024 * 1024;
 
+pub(super) type BucketSnapshot = Arc<HashMap<String, Arc<Value>>>;
+
 /// The live data buckets of a server, with the serialized size of each one that CRUD wrote to
 /// kept by delta, so a write does not re-serialize a bucket of up to [`MAX_CRUD_BYTES`].
 #[derive(Debug, Default)]
 pub(super) struct LiveBuckets {
-    values: HashMap<String, Value>,
+    values: BucketSnapshot,
     /// Serialized bytes of a bucket, measured on its first CRUD access after it was (re)seeded.
     bytes: HashMap<String, usize>,
 }
@@ -34,14 +37,19 @@ impl LiveBuckets {
     /// Buckets holding `values`.
     pub(super) fn new(values: HashMap<String, Value>) -> Self {
         Self {
-            values,
+            values: Arc::new(
+                values
+                    .into_iter()
+                    .map(|(id, value)| (id, Arc::new(value)))
+                    .collect(),
+            ),
             bytes: HashMap::new(),
         }
     }
 
     /// The contents of bucket `id`.
     pub(super) fn get(&self, id: &str) -> Option<&Value> {
-        self.values.get(id)
+        self.values.get(id).map(Arc::as_ref)
     }
 
     /// Whether bucket `id` exists.
@@ -52,27 +60,28 @@ impl LiveBuckets {
     /// Seeds bucket `id` with `value`, forgetting its measured size.
     pub(super) fn insert(&mut self, id: String, value: Value) {
         self.bytes.remove(&id);
-        self.values.insert(id, value);
+        Arc::make_mut(&mut self.values).insert(id, Arc::new(value));
     }
 
     /// Keeps the buckets whose id `keep` accepts.
     pub(super) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        self.values.retain(|id, _| keep(id));
+        Arc::make_mut(&mut self.values).retain(|id, _| keep(id));
         self.bytes.retain(|id, _| keep(id));
     }
 
-    /// A copy of every bucket's contents keyed by id.
-    pub(super) fn snapshot(&self) -> HashMap<String, Value> {
-        self.values.clone()
+    /// A consistent shared snapshot; mutable access copies only the bucket it touches.
+    pub(super) fn snapshot(&self) -> BucketSnapshot {
+        Arc::clone(&self.values)
     }
 
     /// Bucket `id` with its serialized size, measured now when this is the first access.
     fn tracked(&mut self, id: &str) -> Option<(&mut Value, &mut usize)> {
-        let value = self.values.get_mut(id)?;
+        let value = Arc::make_mut(&mut self.values).get_mut(id)?;
         if !self.bytes.contains_key(id) {
-            self.bytes.insert(id.to_owned(), serialized_len(&*value));
+            self.bytes
+                .insert(id.to_owned(), serialized_len(value.as_ref()));
         }
-        Some((value, self.bytes.get_mut(id)?))
+        Some((Arc::make_mut(value), self.bytes.get_mut(id)?))
     }
 }
 
@@ -151,7 +160,7 @@ pub(super) fn crud_reply(
     match (request.method.as_str(), item_id) {
         ("GET", None) => {
             let filtered = filter_crud_items(items, &request.query);
-            MockReply::json(200, &Value::Array(filtered), route_id)
+            MockReply::json(200, &filtered, route_id)
         }
         ("GET", Some(id)) => match find_crud_item(items, id_key, id) {
             Some(index) => MockReply::json(200, &items[index], route_id),
@@ -256,7 +265,7 @@ fn find_crud_item(items: &[Value], id_key: &str, id: &str) -> Option<usize> {
 }
 
 /// Applies the `?key=value` filters and `?_limit=N` of a CRUD collection read.
-fn filter_crud_items(items: &[Value], query: &str) -> Vec<Value> {
+fn filter_crud_items<'a>(items: &'a [Value], query: &str) -> Vec<&'a Value> {
     let mut limit = None;
     let mut filters: Vec<(String, String)> = Vec::new();
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
@@ -267,7 +276,7 @@ fn filter_crud_items(items: &[Value], query: &str) -> Vec<Value> {
         }
     }
 
-    let mut filtered: Vec<Value> = items
+    items
         .iter()
         .filter(|item| {
             filters.iter().all(|(key, expected)| {
@@ -276,13 +285,8 @@ fn filter_crud_items(items: &[Value], query: &str) -> Vec<Value> {
                     .is_some_and(|actual| &actual == expected)
             })
         })
-        .cloned()
-        .collect();
-    if let Some(limit) = limit {
-        filtered.truncate(limit);
-    }
-
-    filtered
+        .take(limit.unwrap_or(usize::MAX))
+        .collect()
 }
 
 /// The `413` reply for a write that would push a bucket past [`MAX_CRUD_BYTES`].
@@ -342,5 +346,23 @@ pub(super) fn next_crud_id(state: &ServerState, items: &[Value], id_key: &str) -
         if !taken.contains(&candidate) {
             return Value::String(candidate);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bucket_mutation_preserves_in_flight_template_snapshot() {
+        let mut buckets = LiveBuckets::new(HashMap::from([(
+            "users".into(),
+            serde_json::json!([{"id": 1, "name": "Ada"}]),
+        )]));
+        let before = buckets.snapshot();
+        let (users, _) = buckets.tracked("users").unwrap();
+        users[0]["name"] = Value::String("Lin".into());
+        assert_eq!(before["users"][0]["name"], "Ada");
+        assert_eq!(buckets.get("users").unwrap()[0]["name"], "Lin");
     }
 }

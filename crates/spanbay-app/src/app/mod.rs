@@ -191,7 +191,7 @@ pub use workspace_service::{
     folder_revision, folder_save_checked_impl, folder_save_impl, globals_get_impl,
     globals_save_impl, request_list_impl, request_move_impl, request_revision,
     request_save_checked_impl, request_save_impl, workspace_create_impl, workspace_delete_impl,
-    workspace_list_impl, workspace_touch_impl,
+    workspace_item_counts_impl, workspace_list_impl, workspace_touch_impl,
 };
 
 // Cross-module helpers the services share through `super::`.
@@ -205,7 +205,6 @@ pub(crate) use history_cookies_service::{
     clear_stale_history_refs, cookie_jar_timestamp, execution_history_id,
     execution_history_timestamp, new_run_id,
 };
-pub(crate) use import_export_service::request_belongs_to_collection;
 pub(crate) use workspace_service::request_from_input;
 
 /// The whole SpanBay application: one SQLite store, the running mock servers, the secrets and
@@ -345,8 +344,8 @@ impl AppState {
         })))
     }
 
-    /// The cheap part of the start: prepares the data directory, marks agent runs a previous
-    /// process left active as interrupted and drops transport secrets whose owner is gone. It does no file scan and no network, so the
+    /// The cheap part of the start: prepares the data directory and marks agent runs a previous
+    /// process left active as interrupted. It does no file scan and no network, so the
     /// window can paint right after it; everything else is [`AppState::bootstrap_ai`]. Call once,
     /// right after opening, and only while this process holds the data directory's
     /// [`DataDirLock`]: the recovery treats every unfinished run as a previous process's.
@@ -364,9 +363,6 @@ impl AppState {
         let store = self.store();
         store
             .interrupt_unfinished_agent_runs(now)
-            .map_err(command_error)?;
-        store
-            .prune_orphan_transport_secrets()
             .map_err(command_error)?;
         // Full access lasts until the app restarts.
         store.end_full_access().map_err(command_error)?;

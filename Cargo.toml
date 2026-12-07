@@ -59,7 +59,7 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 globset = "0.4"
-gpui-kit = { version = "0.12.0", default-features = false, features = [
+gpui-kit = { version = "0.13", default-features = false, features = [
     "gpui-pre",
     "component",
     "assets",
@@ -86,7 +86,7 @@ http-body-util = "0.1"
 httpdate = "1.0.3"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-if-addrs = "0.15"
+if-addrs = "0.16"
 ignore = "0.4"
 # Client config writers edit JSONC (comments, trailing commas) in place, keeping key order and comments.
 jsonc-parser = { version = "0.34", default-features = false, features = ["cst", "serde"] }
@@ -112,7 +112,7 @@ reqwest = { version = "0.13.5", features = ["gzip", "brotli", "deflate", "zstd",
 rusqlite = { version = "0.43.0", features = ["bundled", "functions"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
-serde-saphyr = { version = "2.1.1", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize"] }
 # CryptoJS.SHA1 / HmacSHA1 in scripts; already in the graph through p12-keystore.
 sha1 = "0.11.0"
 sha2 = "0.11.1"

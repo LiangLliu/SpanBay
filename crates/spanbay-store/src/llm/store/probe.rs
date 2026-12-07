@@ -106,32 +106,31 @@ fn failure_text(result: &ProbeResult) -> Option<&'static str> {
 /// [`AppError::Database`] on SQLite failure (an unknown key violates the foreign key).
 pub fn save_probe_result(connection: &Connection, result: &ProbeResult) -> Result<(), AppError> {
     connection
-        .execute(
-            &format!(
-                "INSERT OR REPLACE INTO llm_probe_results ({RESULT_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
-            ),
-            params![
-                result.key_id,
-                result.model_id,
-                result.endpoint,
-                result.test,
-                flag(result.ok),
-                result.status.map(i64::from),
-                result.latency_ms.map(to_i64),
-                result.ttft_ms.map(to_i64),
-                result.tps,
-                result.input_tokens.map(to_i64),
-                result.output_tokens.map(to_i64),
-                failure_text(result),
-                result.message,
-                detail_text(result)?,
-                result.checked_at_ms,
-                result.run_id,
-                status_word_of(result),
-                result.skip_reason,
-            ],
-        )
+        .prepare_cached(&format!(
+            "INSERT OR REPLACE INTO llm_probe_results ({RESULT_COLUMNS}) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+        ))
+        .map_err(db)?
+        .execute(params![
+            result.key_id,
+            result.model_id,
+            result.endpoint,
+            result.test,
+            flag(result.ok),
+            result.status.map(i64::from),
+            result.latency_ms.map(to_i64),
+            result.ttft_ms.map(to_i64),
+            result.tps,
+            result.input_tokens.map(to_i64),
+            result.output_tokens.map(to_i64),
+            failure_text(result),
+            result.message,
+            detail_text(result)?,
+            result.checked_at_ms,
+            result.run_id,
+            status_word_of(result),
+            result.skip_reason,
+        ])
         .map_err(db)?;
     Ok(())
 }
@@ -178,12 +177,17 @@ fn cell_row(run_id: &str, cell: &CellRecord, now_ms: i64) -> Result<ProbeResult,
 /// Keeps the newest [`HISTORY_RUNS_PER_PAIR`] runs of one key and model pair.
 fn prune_history(connection: &Connection, key_id: &str, model_id: &str) -> Result<(), AppError> {
     connection
-        .execute(
+        .prepare_cached(
             "DELETE FROM llm_probe_history WHERE key_id = ?1 AND model_id = ?2 AND run_id NOT IN ( \
                  SELECT run_id FROM llm_probe_history WHERE key_id = ?1 AND model_id = ?2 \
                  GROUP BY run_id ORDER BY MAX(id) DESC LIMIT ?3)",
-            params![key_id, model_id, i64_from_usize(HISTORY_RUNS_PER_PAIR)],
         )
+        .map_err(db)?
+        .execute(params![
+            key_id,
+            model_id,
+            i64_from_usize(HISTORY_RUNS_PER_PAIR)
+        ])
         .map_err(db)?;
     Ok(())
 }
@@ -241,11 +245,12 @@ fn delete_superseded(
     test: ProbeTest,
 ) -> Result<(), AppError> {
     connection
-        .execute(
+        .prepare_cached(
             "DELETE FROM llm_probe_results \
              WHERE key_id = ?1 AND model_id = ?2 AND test = ?3 AND endpoint <> ?4",
-            params![row.key_id, row.model_id, row.test, row.endpoint],
         )
+        .map_err(db)?
+        .execute(params![row.key_id, row.model_id, row.test, row.endpoint])
         .map_err(db)?;
     let chat_family = match test {
         ProbeTest::Decision => Some(DROP_CHAT_FAMILY_FOR_DECISION_SQL),
@@ -254,7 +259,9 @@ fn delete_superseded(
     };
     if let Some(sql) = chat_family {
         connection
-            .execute(sql, params![row.key_id, row.model_id])
+            .prepare_cached(sql)
+            .map_err(db)?
+            .execute(params![row.key_id, row.model_id])
             .map_err(db)?;
     }
     Ok(())
@@ -267,34 +274,35 @@ fn insert_history(
     row: &ProbeResult,
 ) -> Result<(), AppError> {
     connection
-        .execute(
+        .prepare_cached(
             "INSERT INTO llm_probe_history (run_id, key_id, model_id, endpoint, test, ok, status, \
                  latency_ms, ttft_ms, tps, input_tokens, output_tokens, failure_kind, message, \
                  detail_json, checked_at_ms, status_word, skip_reason) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-            params![
-                run_id,
-                row.key_id,
-                row.model_id,
-                row.endpoint,
-                row.test,
-                flag(row.ok),
-                row.status.map(i64::from),
-                // `llm_probe_history.latency_ms` is NOT NULL (unlike the latest table): a result
-                // without one stores 0.
-                to_i64(row.latency_ms.unwrap_or(0)),
-                row.ttft_ms.map(to_i64),
-                row.tps,
-                row.input_tokens.map(to_i64),
-                row.output_tokens.map(to_i64),
-                failure_text(row),
-                row.message,
-                detail_text(row)?,
-                row.checked_at_ms,
-                row.status_word,
-                row.skip_reason,
-            ],
         )
+        .map_err(db)?
+        .execute(params![
+            run_id,
+            row.key_id,
+            row.model_id,
+            row.endpoint,
+            row.test,
+            flag(row.ok),
+            row.status.map(i64::from),
+            // `llm_probe_history.latency_ms` is NOT NULL (unlike the latest table): a result
+            // without one stores 0.
+            to_i64(row.latency_ms.unwrap_or(0)),
+            row.ttft_ms.map(to_i64),
+            row.tps,
+            row.input_tokens.map(to_i64),
+            row.output_tokens.map(to_i64),
+            failure_text(row),
+            row.message,
+            detail_text(row)?,
+            row.checked_at_ms,
+            row.status_word,
+            row.skip_reason,
+        ])
         .map_err(db)?;
     Ok(())
 }
