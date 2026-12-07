@@ -335,6 +335,7 @@
     if (wirePop) wirePop.hidden = true;
     ov()?.closeAllPopovers();
     window.PD.McpUi?.onSettingsNavigate?.();
+    window.PD.ModelsUi?.onSettingsNavigate?.();
   }
   function leaveSettings() {
     if (state.module === "settings") setModule(state.prevModule || "requests");
@@ -366,7 +367,8 @@
     skills: "ai/skills",
     routing: "ai/routing",
     catalog: "ai/catalog",
-    usage: "ai/usage",
+    usage: "data",
+    "ai/usage": "data",
   };
 
   function setSettingsPage(pageId) {
@@ -394,12 +396,13 @@
       dynEl.hidden = isStatic;
       if (!isStatic) {
         const sub = info.sub || "更改即时自动保存；仅标注「仅这台电脑」的项目不会随同步文件夹导出。";
-        const hero = (def === "about" || def === "ai/mcp") ? "" : `<div class="set-page-hero"><h2 class="set-page-title">${info.title}</h2><p class="set-page-sub">${sub}</p></div>`;
+        const hero = (def === "about" || def === "ai/mcp" || def === "ai/catalog") ? "" : `<div class="set-page-hero"><h2 class="set-page-title">${info.title}</h2><p class="set-page-sub">${sub}</p></div>`;
         dynEl.innerHTML = `${hero}${info.html()}`;
         if (def === "shortcuts") window.PD?.Shortcuts?.renderSettingsInto?.(byId("sc-settings-root"));
       }
     }
     window.PD.McpUi?.onSettingsNavigate?.();
+    window.PD.ModelsUi?.onSettingsNavigate?.();
   }
 
   function setReqMode(mode, clickedEl) {
@@ -843,24 +846,7 @@
     });
   });
 
-  const catalogUi = { unlistedProv: "", unlistedStatus: "all", savedMult: "0.5", savedCurr: "CNY" };
-
-  function filterUnlistedRows() {
-    const q = (byId("cat-unlisted-search")?.value || "").trim().toLowerCase();
-    let shown = 0;
-    document.querySelectorAll("#unlisted-rows tr").forEach((tr) => {
-      const okProv = !catalogUi.unlistedProv || tr.dataset.prov === catalogUi.unlistedProv;
-      const okStatus = catalogUi.unlistedStatus === "all"
-        || (catalogUi.unlistedStatus === "unpriced" && tr.dataset.priced === "0")
-        || (catalogUi.unlistedStatus === "priced" && tr.dataset.priced === "1");
-      const okQ = !q || tr.textContent.toLowerCase().includes(q);
-      const vis = okProv && okStatus && okQ;
-      tr.hidden = !vis;
-      if (vis) shown++;
-    });
-    const pg = document.querySelector('[data-pg-bar="cat-unlisted"] .pg-summary');
-    if (pg) pg.textContent = shown ? `显示第 1–${shown} 条，共 ${shown} 条` : "共 0 条";
-  }
+  const catalogUi = { savedMult: "0.5", savedCurr: "CNY" };
 
   function updateProviderPricingFormula() {
     const basisBtn = byId("prov-pricing-basis-btn");
@@ -890,11 +876,9 @@
   }
 
   window.PD.catalogUi = catalogUi;
-  window.PD.filterUnlistedRows = filterUnlistedRows;
   window.PD.updateProviderPricingFormula = updateProviderPricingFormula;
 
   document.addEventListener("input", (e) => {
-    if (e.target?.dataset?.filterUnlisted) { filterUnlistedRows(); return; }
     if (e.target?.id === "prov-relay-mult") { updateProviderPricingFormula(); return; }
     const sel = e.target?.dataset?.filterRows;
     if (sel) {
@@ -1395,28 +1379,6 @@
       return;
     }
 
-    const catTab = e.target.closest("[data-cat-tab]");
-    if (catTab) {
-      const which = catTab.dataset.catTab;
-      catTab.parentElement?.querySelectorAll("[data-cat-tab]").forEach((b) => b.classList.toggle("active", b === catTab));
-      if (byId("cat-pane-catalog")) byId("cat-pane-catalog").hidden = which !== "catalog";
-      if (byId("cat-pane-unlisted")) byId("cat-pane-unlisted").hidden = which !== "unlisted";
-      const fn = byId("cat-tab-footnote");
-      if (fn) {
-        fn.textContent = which === "unlisted"
-          ? "显示已启用但尚未匹配到目录的模型（本地免费服务商自动排除）；指认目录模型后将自动归入「目录价格」。"
-          : "价格按每百万 token 计（不跨币种换算）；点击任意行编辑默认价、查看分发商报价或设置服务商覆盖。";
-      }
-      return;
-    }
-
-    const unlStatus = e.target.closest("[data-unlisted-status]");
-    if (unlStatus) {
-      catalogUi.unlistedStatus = unlStatus.dataset.unlistedStatus || "all";
-      unlStatus.closest("[data-unlisted-status-group]")?.querySelectorAll("[data-unlisted-status]").forEach((b) => b.classList.toggle("tag-accent", b === unlStatus));
-      filterUnlistedRows();
-      return;
-    }
 
     const pgCtrl = e.target.closest("[data-pg-btn], [data-pg-size]");
     if (pgCtrl) {
@@ -1467,6 +1429,7 @@
       if (t.dataset.subView === "ai" || t.dataset.subView === "http") setReqMode(t.dataset.subView);
       if (t.dataset.subView === "relay" || t.dataset.subView === "gateway") setProvView(t.dataset.subView);
       if (t.dataset.setPage) setSettingsPage(t.dataset.setPage);
+      if (t.dataset.modelsState) window.PD.ModelsUi?.applyState?.(t.dataset.modelsState);
       if (t.dataset.envTab) {
         if (t.dataset.envTab === "global-profiles") setProfilePick(state.selectedProfileId);
         else setEnvTab(t.dataset.envTab);
@@ -1489,6 +1452,11 @@
       return;
     }
 
+    if (t.dataset.cbToggleAdv) {
+      window.PD.routingCbAdvOpen = !window.PD.routingCbAdvOpen;
+      setSettingsPage("ai/routing");
+      return;
+    }
     if (t.dataset.setPage) { setSettingsPage(t.dataset.setPage); return; }
     if (t.dataset.reqMode) { setReqMode(t.dataset.reqMode, t); return; }
     if (t.dataset.provView) { setProvView(t.dataset.provView, t); return; }
@@ -1809,6 +1777,7 @@
         stage.classList.toggle("frameless", state.frameless);
         protoBar.hidden = state.frameless;
         window.PD.McpUi?.onSettingsNavigate?.();
+        window.PD.ModelsUi?.onSettingsNavigate?.();
         break;
       case "toggle-switch":
         t.classList.toggle("on");
@@ -1816,6 +1785,21 @@
         break;
       case "seg-pick":
         t.parentElement?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === t));
+        if (t.dataset.routingRetry !== undefined) {
+          window.PD.routingRetryPreset = t.dataset.routingRetry;
+          const row = byId("routing-retry-custom-row");
+          if (row) row.hidden = t.dataset.routingRetry !== "custom";
+        }
+        if (t.dataset.cbPreset !== undefined) {
+          window.PD.routingCbPreset = t.dataset.cbPreset;
+          if (t.dataset.cbPreset === "custom") window.PD.routingCbAdvOpen = true;
+          setSettingsPage("ai/routing");
+        }
+        if (t.dataset.usageCapture) {
+          window.PD.usageCaptureMode = t.dataset.usageCapture;
+          const warn = byId("usage-capture-all-warn");
+          if (warn) warn.hidden = t.dataset.usageCapture !== "all";
+        }
         break;
       case "approve-gate":
       case "deny-gate": {
@@ -1933,7 +1917,7 @@
       if (!cmdModal.hidden) { toggleCmd(false); return; }
       if (wirePop && !wirePop.hidden) { wirePop.hidden = true; return; }
       if (state.module === "settings" && !hasModalOverlay()) { leaveSettings(); return; }
-      if (state.frameless) { state.frameless = false; stage.classList.remove("frameless"); protoBar.hidden = false; window.PD.McpUi?.onSettingsNavigate?.(); }
+      if (state.frameless) { state.frameless = false; stage.classList.remove("frameless"); protoBar.hidden = false; window.PD.McpUi?.onSettingsNavigate?.(); window.PD.ModelsUi?.onSettingsNavigate?.(); }
       return;
     }
 
@@ -2099,6 +2083,7 @@
     }
     applyTheme();
     if (!opts.skipSync) {
+      window.PD.ModelsUi?.setLang?.(eff);
       window.PD?.Shortcuts?.syncAllHints?.();
       const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
       if (openDlg?.dataset?.dialogId) ov()?.openDialog?.(openDlg.dataset.dialogId);
@@ -2119,6 +2104,7 @@
   setSettingsPage(state.setPage);
   renderUnifiedCodePreview();
   window.PD.McpUi?.applyDeepLink?.(q.get("mcp"), q.get("lang"));
+  window.PD.ModelsUi?.applyDeepLink?.(q.get("models"), q.get("lang"));
   renderFlowsWorkbench();
   window.PD?.Shortcuts?.syncAllHints?.();
 
@@ -2132,6 +2118,7 @@
     const anchor = document.querySelector(`[data-popover="${pId}"]`);
     if (anchor) ov()?.openPopover?.(pId, anchor);
   }
+  if (q.get("picker")) window.PD.ModelPicker?.openDeepLink?.(q.get("picker"));
   const ovParam = q.get("overlay");
   if (ovParam === "shortcuts") window.PD?.Shortcuts?.toggleCheatsheet?.(true);
   else if (ovParam === "palette") toggleCmd(true);

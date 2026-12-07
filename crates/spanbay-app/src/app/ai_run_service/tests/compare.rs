@@ -18,7 +18,8 @@ use crate::error::AppError;
 use crate::events::NoEvents;
 use crate::llm::ai_run::{AiResultDto, AiRunStatus};
 use crate::llm::gateway::tests::{Fake, Reply, Step, canned_json};
-use crate::llm::usage::{Cost, PriceOverride, PriceSource};
+use crate::llm::model_catalog::{ModelPricing, PricingMode};
+use crate::llm::usage::{Cost, PriceSource};
 use crate::llm::wire::{AuthStyle, Protocol};
 use crate::workspace::ai_request::CompareModel;
 
@@ -575,17 +576,12 @@ fn fastest_and_cheapest_are_tagged_only_among_two_or_more_done_rows() {
     );
 }
 
-fn override_price(provider: &str, model: &str) -> PriceOverride {
-    PriceOverride {
-        provider_id: provider.to_owned(),
-        model_id: model.to_owned(),
-        input_per_mtok: 1.0,
-        output_per_mtok: 2.0,
-        cache_read_per_mtok: None,
-        cache_write_per_mtok: None,
-        reasoning_per_mtok: None,
-        currency: "USD".to_owned(),
-        updated_at_ms: 0,
+fn override_price(provider: &str, model: &str) -> ModelPricing {
+    ModelPricing {
+        mode: PricingMode::Custom,
+        input_per_mtok: Some(1.0),
+        output_per_mtok: Some(2.0),
+        ..ModelPricing::dynamic(provider, model)
     }
 }
 

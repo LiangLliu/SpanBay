@@ -2,15 +2,15 @@
 //! (`docs/design/prototype/js/data-settings.js` & `styles/modules.css`).
 
 use crate::ui::{
-    Anchor, InputState, Popover, ScrollableElement as _, Tone, UiIcon, alert_banner, btn_danger,
-    btn_ghost, btn_icon, btn_primary, btn_secondary, dismissible_banner, h_row, icon_xs,
-    menu_option, number_field, palette, popover, search_input, select_pill, setting_row,
-    setting_row_with_error, settings_section, settings_section_flush, settings_section_padded,
-    settings_sub_well, spinner_xs, to_hsla, v_col,
+    Anchor, InputState, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerSpecial,
+    ModelPickerState, Popover, Tone, UiIcon, alert_banner, btn_danger, btn_ghost, btn_icon,
+    btn_primary, btn_secondary, dismissible_banner, h_row, number_field, palette, select_pill,
+    setting_row, setting_row_with_error, settings_section, settings_section_flush,
+    settings_section_padded, settings_sub_well, spinner_xs, to_hsla, v_col,
 };
 use gpui_kit::{
-    App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, px,
+    App, ClickEvent, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Window, div, px,
 };
 use spanbay_desktop::core::app::ProviderView;
 use spanbay_desktop::core::llm::store::ProviderModel;
@@ -25,6 +25,10 @@ pub struct ModelChoice {
     pub provider_id: String,
     pub provider_name: String,
     pub model_id: String,
+    pub context_tokens: Option<u64>,
+    pub reasoning: bool,
+    pub tools: bool,
+    pub vision: bool,
 }
 
 impl ModelChoice {
@@ -38,6 +42,20 @@ impl ModelChoice {
     #[must_use]
     pub fn display(&self) -> String {
         format!("{} / {}", self.provider_name, self.model_id)
+    }
+
+    #[must_use]
+    pub fn to_picker_item(&self) -> ModelPickerItem {
+        ModelPickerItem {
+            id: self.id_ref(),
+            provider_id: self.provider_id.clone(),
+            provider_name: self.provider_name.clone(),
+            model_id: self.model_id.clone(),
+            context_tokens: self.context_tokens,
+            reasoning: self.reasoning,
+            tools: self.tools,
+            vision: self.vision,
+        }
     }
 }
 
@@ -62,6 +80,10 @@ pub fn collect_model_choices(
                 provider_id: p.id.clone(),
                 provider_name: p.name.clone(),
                 model_id: m.model_id.clone(),
+                context_tokens: m.context,
+                reasoning: m.capabilities.reasoning.supported,
+                tools: m.tools || m.capabilities.tools.supported,
+                vision: m.vision || m.capabilities.vision.supported,
             });
         }
     }
@@ -197,7 +219,7 @@ pub fn render_load_state_card(
     section_card_padded(title, right, body, cx)
 }
 
-/// Searchable scrollable model picker popover (`provider / model`) with optional clear/auto row.
+/// Searchable, keyboard-navigable, provider-grouped model picker popover with optional clear row.
 #[allow(clippy::too_many_arguments)]
 pub fn model_picker_popover(
     pop_id: impl Into<SharedString>,
@@ -206,141 +228,46 @@ pub fn model_picker_popover(
     active_ref: Option<String>,
     clear_option: Option<SharedString>,
     choices: Vec<ModelChoice>,
-    search_input_ent: &Entity<InputState>,
+    picker_state: &Entity<ModelPickerState>,
     on_pick: impl Fn(Option<ModelChoice>, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Popover {
-    let pop_id_s: SharedString = pop_id.into();
-    let btn_id_s: SharedString = btn_id.into();
     let active = active_ref.is_some();
-    let search_open = search_input_ent.clone();
-    let search_content = search_input_ent.clone();
-
-    popover(pop_id_s.clone())
-        .anchor(Anchor::TopRight)
-        .trigger(select_pill(btn_id_s, trigger_label, active, cx))
-        .on_open_change(move |open, window, cx| {
-            if *open {
-                search_open.update(cx, |i, cx| {
-                    i.set_value("", window, cx);
-                    i.focus(window, cx);
-                });
-            }
-        })
-        .content(move |_, _, pop_cx| {
-            let pop_p = palette(pop_cx);
-            let s_pop = crate::ui::tr(pop_cx).settings();
-            let q = search_content
-                .read(pop_cx)
-                .value()
-                .trim()
-                .to_ascii_lowercase();
-            let filtered: Vec<&ModelChoice> = choices
-                .iter()
-                .filter(|c| {
-                    q.is_empty()
-                        || c.model_id.to_ascii_lowercase().contains(&q)
-                        || c.provider_name.to_ascii_lowercase().contains(&q)
-                })
-                .collect();
-            let extra = usize::from(clear_option.is_some());
-            let rows_n = (filtered.len() + extra).max(1);
-            let list_h = ((rows_n as f32) * 30.0 + 12.0).clamp(56.0, 280.0);
-            let mut list = v_col().w(px(300.0)).gap(px(2.0)).p(px(4.0));
-
-            if let Some(clear_lbl) = &clear_option {
-                let selected = active_ref.is_none();
-                let on_pick_c = on_pick.clone();
-                let pop_h = pop_cx.entity().clone();
-                list = list.child(
-                    menu_option(
-                        SharedString::from(format!("{pop_id_s}-clear")),
-                        selected,
-                        pop_cx,
-                        move |_, window, cx| {
-                            on_pick_c(None, cx);
-                            pop_h.update(cx, |st, cx| st.dismiss(window, cx));
-                        },
-                    )
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(to_hsla(pop_p.muted))
-                            .child(clear_lbl.clone()),
-                    )
-                    .children(selected.then(|| {
-                        div()
-                            .text_color(to_hsla(pop_p.accent))
-                            .child(icon_xs(UiIcon::Check))
-                    })),
-                );
-            }
-
-            if choices.is_empty() {
-                list = list.child(
-                    div()
-                        .p(px(10.0))
-                        .text_xs()
-                        .text_color(to_hsla(pop_p.muted))
-                        .child(s_pop.widgets_no_enabled_models_add_a()),
-                );
-            } else if filtered.is_empty() {
-                list = list.child(
-                    div()
-                        .p(px(10.0))
-                        .text_xs()
-                        .text_color(to_hsla(pop_p.muted))
-                        .child(s_pop.widgets_no_matching_models()),
-                );
-            } else {
-                for (i, choice) in filtered.into_iter().enumerate() {
-                    let id_ref = choice.id_ref();
-                    let selected = active_ref.as_deref() == Some(id_ref.as_str());
-                    let choice_c = choice.clone();
-                    let on_pick_c = on_pick.clone();
-                    let pop_h = pop_cx.entity().clone();
-                    list = list.child(
-                        menu_option(
-                            SharedString::from(format!("{pop_id_s}-opt-{i}")),
-                            selected,
-                            pop_cx,
-                            move |_, window, cx| {
-                                on_pick_c(Some(choice_c.clone()), cx);
-                                pop_h.update(cx, |st, cx| st.dismiss(window, cx));
-                            },
-                        )
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .child(SharedString::from(choice.display())),
-                        )
-                        .children(selected.then(|| {
-                            div()
-                                .text_color(to_hsla(pop_p.accent))
-                                .child(icon_xs(UiIcon::Check))
-                        })),
-                    );
-                }
-            }
-
-            v_col()
-                .w(px(308.0))
-                .gap(px(6.0))
-                .child(search_input(&search_content, pop_cx))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("{pop_id_s}-scroll")))
-                        .w_full()
-                        .h(px(list_h))
-                        .overflow_y_scrollbar()
-                        .child(list),
-                )
-        })
+    let mut cfg = ModelPickerConfig::new_lazy(pop_id, move |_| {
+        choices.iter().map(ModelChoice::to_picker_item).collect()
+    });
+    cfg.anchor = Anchor::TopRight;
+    cfg.active_id = active_ref;
+    cfg.empty_message = Some(SharedString::from(
+        crate::ui::tr(cx)
+            .settings()
+            .widgets_no_enabled_models_add_a(),
+    ));
+    if let Some(clear_lbl) = clear_option {
+        cfg.special_options
+            .push(ModelPickerSpecial::new("__clear__", clear_lbl));
+    }
+    crate::ui::model_picker_popover(
+        cfg,
+        select_pill(btn_id.into(), trigger_label, active, cx),
+        picker_state,
+        move |choice, _window, cx| match choice {
+            ModelPickerChoice::Special(_) => on_pick(None, cx),
+            ModelPickerChoice::Model(m) => on_pick(
+                Some(ModelChoice {
+                    provider_id: m.provider_id,
+                    provider_name: m.provider_name,
+                    model_id: m.model_id,
+                    context_tokens: m.context_tokens,
+                    reasoning: m.reasoning,
+                    tools: m.tools,
+                    vision: m.vision,
+                }),
+                cx,
+            ),
+        },
+        cx,
+    )
 }
 
 /// Reusable ordered fallback chain chip list + `+ Add fallback` scrollable model picker popover.
@@ -400,7 +327,7 @@ pub fn render_fallback_chain(
             None,
             None,
             remaining,
-            &view.model_search_input,
+            &view.model_picker,
             move |picked, cx| {
                 if let Some(c) = picked {
                     let id_ref = c.id_ref();

@@ -32,7 +32,7 @@ pub use day::{
     local_midnight_ms,
 };
 pub(crate) use price::default_currency;
-pub use price::{Price, PriceOverride, PriceSource};
+pub use price::{Price, PriceSource};
 pub use query::{DEFAULT_SOURCES, UsageGroup, UsageLatencyMode, UsageQuery, UsageSource};
 pub use rollup::{
     RequestOutcome, RollupDelta, RollupInput, RollupRow, delta_for, request_succeeded,

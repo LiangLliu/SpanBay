@@ -6,22 +6,25 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::agent::mcp::McpTransportConfig;
 use crate::agent::model::AgentMcpServer;
 use crate::agent::skills::SkillInfo;
 use crate::app::settings_service::local_only_fields;
 use crate::error::AppError;
+use crate::llm::catalog;
 use crate::llm::store::{self, KeyStrategy, Provider, ProviderModel};
 use crate::settings::{Settings, SettingsSection, remove_path};
 use crate::workspace::models::{
     Collection, Environment, EnvironmentVariable, Folder, GlobalProfile, Request, Workspace,
 };
 use crate::workspace::{Flow, MockServer, WorkspaceStore};
+use spanbay_model::model_catalog::{
+    MAX_ID_CHARS, ModelAlias, ModelPricing, ProviderPricing, UNLISTED_PREFIX, UserModelInput,
+};
 
 use super::SyncKind;
-
 /// One skill reference: the name, where it was found and its enabled flag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SkillRef {
@@ -114,14 +117,19 @@ pub(super) struct ProviderBody {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct LegacyAlias {
-    pub(super) id: String,
-    pub(super) name: String,
+pub(super) struct CustomModelsBody {
+    #[serde(default)]
+    pub(super) models: Vec<UserModelInput>,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct AliasBody {
-    pub(super) alias: LegacyAlias,
+pub(super) struct PricingBody {
+    #[serde(default)]
+    pub(super) model_pricing: Vec<ModelPricing>,
+    #[serde(default)]
+    pub(super) provider_pricing: Vec<ProviderPricing>,
+    #[serde(default)]
+    pub(super) model_aliases: Vec<ModelAlias>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -301,10 +309,131 @@ impl Doc {
                 }
                 doc(&parsed.provider.id, &parsed.provider.name, None, body)
             }
-            SyncKind::LlmAlias => {
-                let (parsed, body) = typed::<AliasBody>(raw)?;
-                blank("alias id", &parsed.alias.id)?;
-                doc(&parsed.alias.id, &parsed.alias.name, None, body)
+            SyncKind::LlmCustomModels => {
+                let parsed: CustomModelsBody =
+                    serde_json::from_value(raw).map_err(|error| error.to_string())?;
+                let mut models = Vec::with_capacity(parsed.models.len());
+                let mut seen = HashSet::with_capacity(parsed.models.len());
+                for item in parsed.models {
+                    let valid = item
+                        .validated()
+                        .map_err(|error| error.message().to_owned())?;
+                    if valid.family.chars().any(char::is_control)
+                        || valid.model_id.chars().any(char::is_control)
+                        || valid.name.chars().any(char::is_control)
+                    {
+                        return Err(
+                            "custom model fields must not contain control characters".to_owned()
+                        );
+                    }
+                    if !seen.insert((valid.family.clone(), valid.model_id.clone())) {
+                        return Err(format!(
+                            "duplicate custom model {}/{}",
+                            valid.family, valid.model_id
+                        ));
+                    }
+                    models.push(valid);
+                }
+                models.sort_by(|a, b| (&a.family, &a.model_id).cmp(&(&b.family, &b.model_id)));
+                let body = serde_json::to_value(&CustomModelsBody { models })
+                    .map_err(|error| error.to_string())?;
+                doc("custom_models", "custom models", None, body)
+            }
+            SyncKind::LlmPricing => {
+                let check_id = |label: &str, value: &str| -> Result<String, String> {
+                    let trimmed = value.trim();
+                    if trimmed.is_empty()
+                        || trimmed.chars().count() > MAX_ID_CHARS
+                        || trimmed.chars().any(char::is_control)
+                    {
+                        return Err(format!(
+                            "{label} must be 1 to {MAX_ID_CHARS} printable characters"
+                        ));
+                    }
+                    Ok(trimmed.to_owned())
+                };
+                let parsed: PricingBody =
+                    serde_json::from_value(raw).map_err(|error| error.to_string())?;
+
+                let mut model_pricing = Vec::with_capacity(parsed.model_pricing.len());
+                let mut seen_pricing = HashSet::with_capacity(parsed.model_pricing.len());
+                for item in parsed.model_pricing {
+                    let mut valid = item
+                        .validated()
+                        .map_err(|error| error.message().to_owned())?;
+                    if valid.provider_id.chars().count() > MAX_ID_CHARS
+                        || valid.provider_id.chars().any(char::is_control)
+                        || valid.model_id.chars().any(char::is_control)
+                    {
+                        return Err(
+                            "pricing row ids must be valid printable identifiers".to_owned()
+                        );
+                    }
+                    if let Some(family) = valid.catalog_family.as_deref() {
+                        valid.catalog_family = Some(check_id("catalog family", family)?);
+                    }
+                    if !seen_pricing.insert((valid.provider_id.clone(), valid.model_id.clone())) {
+                        return Err(format!(
+                            "duplicate model pricing row ({}, {})",
+                            valid.provider_id, valid.model_id
+                        ));
+                    }
+                    model_pricing.push(valid);
+                }
+                model_pricing.sort_by(|a, b| {
+                    (&a.provider_id, &a.model_id).cmp(&(&b.provider_id, &b.model_id))
+                });
+
+                let mut provider_pricing = Vec::with_capacity(parsed.provider_pricing.len());
+                let mut seen_bases = HashSet::with_capacity(parsed.provider_pricing.len());
+                for item in parsed.provider_pricing {
+                    let provider_id = check_id("provider id", &item.provider_id)?;
+                    let catalog_family = check_id("catalog family", &item.catalog_family)?;
+                    if !seen_bases.insert(provider_id.clone()) {
+                        return Err(format!(
+                            "duplicate provider pricing basis for {provider_id}"
+                        ));
+                    }
+                    provider_pricing.push(ProviderPricing {
+                        provider_id,
+                        catalog_family,
+                        updated_at_ms: item.updated_at_ms,
+                    });
+                }
+                provider_pricing.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
+
+                let mut model_aliases = Vec::with_capacity(parsed.model_aliases.len());
+                let mut seen_aliases = HashSet::with_capacity(parsed.model_aliases.len());
+                for item in parsed.model_aliases {
+                    let provider_id = check_id("provider id", &item.provider_id)?;
+                    let model_id = check_id("model id", &item.model_id)?;
+                    let model_key = check_id("model key", &item.model_key)?;
+                    if model_key.starts_with(UNLISTED_PREFIX) {
+                        return Err(format!(
+                            "alias target {model_key} must be a catalog model key"
+                        ));
+                    }
+                    if !seen_aliases.insert((provider_id.clone(), model_id.clone())) {
+                        return Err(format!("duplicate model alias ({provider_id}, {model_id})"));
+                    }
+                    model_aliases.push(ModelAlias {
+                        provider_id,
+                        model_id,
+                        model_key,
+                        updated_at_ms: item.updated_at_ms,
+                    });
+                }
+                model_aliases.sort_by(|a, b| {
+                    (&a.provider_id, &a.model_id).cmp(&(&b.provider_id, &b.model_id))
+                });
+
+                let body = serde_json::to_value(&PricingBody {
+                    model_pricing,
+                    provider_pricing,
+                    model_aliases,
+                })
+                .map_err(|error| error.to_string())?;
+                doc("pricing", "model pricing", None, body)
             }
             SyncKind::McpServer => {
                 let (parsed, mut body) = typed::<McpBody>(raw)?;
@@ -588,6 +717,41 @@ pub(crate) fn collect_local(
         )?;
         set_provider_proxy_url(&mut doc.body, proxy_url);
         docs.push(doc);
+    }
+    let user_models = catalog::list_user_models(connection)?;
+    if !user_models.is_empty() {
+        let updated = user_models
+            .iter()
+            .map(|(_, ts)| *ts)
+            .filter(|&ts| ts > 0)
+            .max();
+        let models: Vec<UserModelInput> = user_models.into_iter().map(|(m, _)| m).collect();
+        docs.push(Doc::local(
+            SyncKind::LlmCustomModels,
+            &CustomModelsBody { models },
+            updated,
+        )?);
+    }
+    let model_pricing = store::list_pricing(connection, None)?;
+    let provider_pricing = store::list_provider_pricing(connection)?;
+    let model_aliases = store::list_aliases(connection)?;
+    if !model_pricing.is_empty() || !provider_pricing.is_empty() || !model_aliases.is_empty() {
+        let updated = model_pricing
+            .iter()
+            .map(|row| row.updated_at_ms)
+            .chain(provider_pricing.iter().map(|row| row.updated_at_ms))
+            .chain(model_aliases.iter().map(|row| row.updated_at_ms))
+            .filter(|&ts| ts > 0)
+            .max();
+        docs.push(Doc::local(
+            SyncKind::LlmPricing,
+            &PricingBody {
+                model_pricing,
+                provider_pricing,
+                model_aliases,
+            },
+            updated,
+        )?);
     }
     for mut server in store.list_agent_mcp_servers().map_err(storage)? {
         unmask_mcp_transport(store, &server.id, &mut server.transport);

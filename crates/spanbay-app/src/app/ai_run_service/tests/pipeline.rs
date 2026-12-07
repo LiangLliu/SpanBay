@@ -9,7 +9,7 @@ use crate::app::{
     request_execute_draft_impl, run_collection_impl,
 };
 use crate::events::NoEvents;
-use crate::llm::usage::PriceOverride;
+use crate::llm::model_catalog::{ModelPricing, PricingMode};
 use crate::llm::wire::Protocol;
 use crate::workspace::models::{AiStepSummary, HistoryCheckSummary, HistoryEntryId};
 use crate::workspace::{Assertion, Collection, Flow, FlowStep, Request, WorkspaceId};
@@ -121,17 +121,12 @@ async fn through_draft(fx: &Fx, request: &Request) -> Seen {
     }
 }
 
-fn price(provider: &str) -> PriceOverride {
-    PriceOverride {
-        provider_id: provider.to_owned(),
-        model_id: "m".to_owned(),
-        input_per_mtok: 1.0,
-        output_per_mtok: 2.0,
-        cache_read_per_mtok: None,
-        cache_write_per_mtok: None,
-        reasoning_per_mtok: None,
-        currency: "USD".to_owned(),
-        updated_at_ms: 0,
+fn price(provider: &str) -> ModelPricing {
+    ModelPricing {
+        mode: PricingMode::Custom,
+        input_per_mtok: Some(1.0),
+        output_per_mtok: Some(2.0),
+        ..ModelPricing::dynamic(provider, "m")
     }
 }
 

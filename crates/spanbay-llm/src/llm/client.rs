@@ -81,7 +81,7 @@ pub enum ChatErrorKind {
     Refusal,
     /// 401 or 403 and no other key or target was left.
     KeyRejected,
-    /// No content event for 30 s (or `idle_timeout_s` when shorter).
+    /// No content event for 90 s (or `idle_timeout_s` when shorter).
     IdleStall,
     /// The caller cancelled.
     Cancelled,

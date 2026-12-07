@@ -24,7 +24,7 @@ use crate::agent::model::{
 use crate::agent::permissions::PermissionAction;
 use crate::events::{EventSink, Sequenced};
 use crate::llm::hub::text_of;
-use crate::llm::usage::PriceOverride;
+use crate::llm::model_catalog::{ModelPricing, PricingMode};
 use crate::settings::ToolApproval;
 
 use super::super::{
@@ -579,18 +579,13 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
     world
         .state
         .with_llm_connection(|c| {
-            crate::llm::store::save_price_override(
+            crate::llm::store::save_pricing(
                 c,
-                PriceOverride {
-                    provider_id: "fake".into(),
-                    model_id: super::upstream::MODEL.into(),
-                    input_per_mtok: 1_000_000.0,
-                    output_per_mtok: 1_000_000.0,
-                    cache_read_per_mtok: None,
-                    cache_write_per_mtok: None,
-                    reasoning_per_mtok: None,
-                    currency: "USD".into(),
-                    updated_at_ms: 0,
+                ModelPricing {
+                    mode: PricingMode::Custom,
+                    input_per_mtok: Some(1_000_000.0),
+                    output_per_mtok: Some(1_000_000.0),
+                    ..ModelPricing::dynamic("fake", super::upstream::MODEL)
                 },
                 crate::app::current_time_ms(),
             )

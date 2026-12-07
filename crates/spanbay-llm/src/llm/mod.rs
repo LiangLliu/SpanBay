@@ -21,6 +21,7 @@ pub mod failover;
 pub mod gateway;
 pub(crate) mod journal;
 pub mod key_book;
+pub mod price_book;
 pub mod probe;
 pub mod router;
 pub mod runtime;

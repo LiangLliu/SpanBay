@@ -8,9 +8,9 @@ use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
-    Anchor, ScrollableElement as _, UiIcon, btn_ghost, h_row, icon_xs, menu_option,
-    mono_font_family, palette, pill_btn, popover, search_input, section_heading, segmented_toggle,
-    to_hsla, toggle_switch, v_col,
+    Anchor, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, UiIcon, btn_ghost, h_row,
+    icon_xs, menu_option, model_picker_popover_with_footer, palette, pill_btn, popover,
+    section_heading, segmented_toggle, to_hsla, toggle_switch, v_col,
 };
 
 use super::ChatView;
@@ -206,137 +206,84 @@ pub fn render_model_popover(
     highlight_missing: bool,
     cx: &mut Context<ChatView>,
 ) -> impl IntoElement {
-    let models = view.available_models.clone();
-    let current_target = view.session.as_ref().and_then(|s| s.target.clone());
+    let chat_for_items = cx.entity().clone();
+    let active_id = view
+        .session
+        .as_ref()
+        .and_then(|s| match s.target.as_ref()? {
+            spanbay_desktop::core::agent::model::AgentTarget::Pinned {
+                provider_id, model, ..
+            } => Some(format!("{provider_id}/{model}")),
+            spanbay_desktop::core::agent::model::AgentTarget::Named { name } => Some(name.clone()),
+        });
     let effort = view.session.as_ref().and_then(|s| s.reasoning_effort);
     let web_on = view.session.as_ref().is_some_and(|s| s.web_enabled);
     let missing_reasoning_quirk = view.active_provider_missing_reasoning_quirk();
     let chat_ref = cx.entity().clone();
-    let search_ent = view.model_search_input.clone();
     let effort_lbl = effort_trigger_label(effort, cx);
     let mut trigger_text = format!("{model_label} · {effort_lbl}");
     if web_on {
         trigger_text.push_str(" · ");
         trigger_text.push_str(crate::ui::tr(cx).chat().composer_web());
     }
+    let ch = crate::ui::tr(cx).chat();
+    let mut cfg = ModelPickerConfig::new_lazy("chat-model-popover", move |cx| {
+        chat_for_items
+            .read(cx)
+            .available_models
+            .iter()
+            .filter(|m| m.enabled)
+            .map(|m| ModelPickerItem {
+                id: format!("{}/{}", m.provider_id, m.model_id),
+                provider_id: m.provider_id.clone(),
+                provider_name: m.provider_name.clone(),
+                model_id: m.model_id.clone(),
+                context_tokens: m.context_tokens,
+                reasoning: m.reasoning,
+                tools: m.tools,
+                vision: m.vision,
+            })
+            .collect()
+    });
+    cfg.anchor = Anchor::BottomRight;
+    cfg.width_px = 380.0;
+    cfg.max_list_height_px = 256.0;
+    cfg.heading = Some(SharedString::from(ch.composer_popovers_select_model()));
+    cfg.empty_message = Some(SharedString::from(
+        ch.composer_popovers_no_matching_models_add_one(),
+    ));
+    cfg.active_id = active_id;
 
-    popover("chat-model-popover")
-        .anchor(Anchor::BottomRight)
-        .trigger(
-            pill_btn(
-                "chat-model-trigger",
-                SharedString::from(trigger_text),
-                Some(if highlight_missing {
-                    UiIcon::Warning
-                } else {
-                    UiIcon::Sparkles
-                }),
-                highlight_missing,
-            )
-            .max_w(px(340.0)),
-        )
-        .content(move |_st, _window, pop_cx| {
+    let trigger = pill_btn(
+        "chat-model-trigger",
+        SharedString::from(trigger_text),
+        Some(if highlight_missing {
+            UiIcon::Warning
+        } else {
+            UiIcon::Sparkles
+        }),
+        highlight_missing,
+    )
+    .max_w(px(340.0));
+
+    let chat_pick = chat_ref.clone();
+    model_picker_popover_with_footer(
+        cfg,
+        trigger,
+        &view.model_picker,
+        move |choice, _window, cx| {
+            if let ModelPickerChoice::Model(item) = choice {
+                let target = spanbay_desktop::core::agent::model::AgentTarget::Pinned {
+                    provider_id: item.provider_id,
+                    key_id: None,
+                    model: item.model_id,
+                };
+                chat_pick.update(cx, |this, cx| this.select_model(target, cx));
+            }
+        },
+        move |_window, pop_cx| {
             let pop_p = palette(pop_cx);
             let pch = crate::ui::tr(pop_cx).chat();
-            let q = search_ent.read(pop_cx).value().trim().to_ascii_lowercase();
-            let filtered: Vec<_> = models
-                .iter()
-                .filter(|m| {
-                    q.is_empty()
-                        || m.model_id.to_ascii_lowercase().contains(&q)
-                        || m.provider_name.to_ascii_lowercase().contains(&q)
-                })
-                .collect();
-
-            let header = v_col()
-                .gap(px(6.0))
-                .px(px(6.0))
-                .pb(px(6.0))
-                .border_b_1()
-                .border_color(to_hsla(pop_p.line.composite_over(pop_p.surface)))
-                .child(section_heading(
-                    pch.composer_popovers_select_model(),
-                    pop_cx,
-                ))
-                .child(search_input(&search_ent, pop_cx));
-
-            let body: gpui_kit::AnyElement = if filtered.is_empty() {
-                div()
-                    .px(px(8.0))
-                    .py(px(12.0))
-                    .text_xs()
-                    .text_color(to_hsla(pop_p.muted))
-                    .child(pch.composer_popovers_no_matching_models_add_one())
-                    .into_any_element()
-            } else {
-                let scroll_h = ((filtered.len() as f32) * 32.0 + 8.0).clamp(64.0, 240.0);
-                let mut rows = v_col().w_full().gap(px(2.0)).py(px(4.0));
-                for (i, m) in filtered.iter().enumerate() {
-                    let target = m.target();
-                    let selected = current_target.as_ref() == Some(&target);
-                    let entity = chat_ref.clone();
-                    let pop_handle = pop_cx.entity().clone();
-                    rows = rows.child(
-                        menu_option(
-                            SharedString::from(format!("model-opt-{i}")),
-                            selected,
-                            pop_cx,
-                            move |_, window, cx| {
-                                let t = target.clone();
-                                entity.update(cx, |this, cx| this.select_model(t, cx));
-                                pop_handle.update(cx, |st, cx| st.dismiss(window, cx));
-                            },
-                        )
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(
-                            h_row()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_xs()
-                                        .text_color(to_hsla(pop_p.muted))
-                                        .child(SharedString::from(format!(
-                                            "{} /",
-                                            m.provider_name
-                                        ))),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(mono_font_family(pop_cx))
-                                        .text_xs()
-                                        .font_weight(if selected {
-                                            gpui_kit::FontWeight::SEMIBOLD
-                                        } else {
-                                            gpui_kit::FontWeight::MEDIUM
-                                        })
-                                        .text_color(to_hsla(pop_p.ink))
-                                        .truncate()
-                                        .child(SharedString::from(m.model_id.clone())),
-                                ),
-                        )
-                        .children(selected.then(|| {
-                            div()
-                                .flex_shrink_0()
-                                .text_color(to_hsla(pop_p.accent_ink))
-                                .child(icon_xs(UiIcon::Check))
-                        })),
-                    );
-                }
-                div()
-                    .w_full()
-                    .h(px(scroll_h))
-                    .overflow_y_scrollbar()
-                    .id("chat-model-pop-scroll")
-                    .child(rows)
-                    .into_any_element()
-            };
-
             let effort_opts: [(Option<ReasoningEffort>, &str); 6] = [
                 (None, pch.composer_popovers_auto_model_default()),
                 (
@@ -368,13 +315,14 @@ pub fn render_model_popover(
                 pop_cx,
             );
             let ent_web = chat_ref.clone();
-            let footer = v_col()
+            v_col()
                 .w_full()
                 .gap(px(8.0))
                 .pt(px(8.0))
+                .pb(px(4.0))
                 .px(px(6.0))
                 .border_t_1()
-                .border_color(to_hsla(pop_p.line.composite_over(pop_p.surface)))
+                .border_color(to_hsla(pop_p.line.composite_over(pop_p.overlay)))
                 .child(effort_row)
                 .children(missing_reasoning_quirk.then(|| {
                     div()
@@ -406,13 +354,9 @@ pub fn render_model_popover(
                                 ent_web.update(cx, |this, cx| this.toggle_web_enabled(cx));
                             },
                         )),
-                );
-
-            v_col()
-                .w(px(380.0))
-                .gap(px(2.0))
-                .child(header)
-                .child(body)
-                .child(footer)
-        })
+                )
+                .into_any_element()
+        },
+        cx,
+    )
 }

@@ -76,13 +76,31 @@ fn every_numeric_bound_is_the_edge_of_what_the_validator_accepts() {
     let mut probed = 0;
     for field in numeric {
         let (min, max) = (field.min.expect("min"), field.max.expect("max"));
-        let base = Settings::default();
-        accepts(&field.id, &base, json!(min));
-        accepts(&field.id, &base, json!(max));
-        rejects(&field.id, &base, json!(min - 1));
-        rejects(&field.id, &base, json!(max + 1));
+        let mut base_min = Settings::default();
+        for other in &registry.fields {
+            if other
+                .cross
+                .iter()
+                .any(|r| r.rule == CrossRuleKind::Le && r.other == field.id)
+            {
+                base_min = set(&base_min, &other.id, json!(other.min.expect("min")))
+                    .expect("lower le peer");
+            }
+        }
+        let mut base_max = Settings::default();
+        for rule in &field.cross {
+            if rule.rule == CrossRuleKind::Le {
+                let other = registry_field(&registry, &rule.other);
+                base_max = set(&base_max, &other.id, json!(other.max.expect("max")))
+                    .expect("raise le peer");
+            }
+        }
+        accepts(&field.id, &base_min, json!(min));
+        accepts(&field.id, &base_max, json!(max));
+        rejects(&field.id, &base_min, json!(min - 1));
+        rejects(&field.id, &base_max, json!(max + 1));
         if let Some(off) = field.off {
-            accepts(&field.id, &base, json!(off));
+            accepts(&field.id, &base_min, json!(off));
             assert!(off < min, "{}: `off` lies below `min`", field.id);
         }
         probed += 1;
@@ -217,7 +235,7 @@ fn cross_rules_are_enforced_by_the_settings() {
             }
         }
     }
-    assert_eq!(checked, 2, "ne in both directions");
+    assert_eq!(checked, 3, "port ne in both directions + circuit_open_s le");
 }
 
 #[test]

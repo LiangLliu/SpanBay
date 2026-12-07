@@ -43,8 +43,8 @@ use std::time::Instant;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, TextareaState, Tone, h_resizable, palette, resizable_panel,
-    textarea_is_composing, to_hsla, v_col,
+    InputEvent, InputState, ModelPickerState, TextareaState, Tone, h_resizable, palette,
+    resizable_panel, textarea_is_composing, to_hsla, v_col,
 };
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, FollowMode, IntoElement,
@@ -107,7 +107,7 @@ pub struct ChatView {
     pub latest_session_run_id: Option<String>,
     pub plan_gate_show_markdown: HashSet<String>,
     pub search_input: Entity<InputState>,
-    pub model_search_input: Entity<InputState>,
+    pub model_picker: Entity<ModelPickerState>,
     pub question_other_input: Entity<InputState>,
     pub question_other_inputs: HashMap<String, Entity<InputState>>,
     pub modal_input: Entity<InputState>,
@@ -201,8 +201,7 @@ impl ChatView {
         let drafts = rt.load_chat_drafts();
         let ch = crate::ui::tr(cx).chat();
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(ch.ph_search()));
-        let model_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(ch.ph_filter_models()));
+        let model_picker = cx.new(|cx| ModelPickerState::new(window, cx));
         let question_other_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(ch.ph_custom_answer()));
         let modal_input = cx.new(|cx| InputState::new(window, cx).placeholder(ch.ph_title()));
@@ -239,11 +238,7 @@ impl ChatView {
                 this.refresh_catalog(cx);
             }
         });
-        let model_search_sub = cx.subscribe(&model_search_input, |_, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let model_picker_obs = cx.observe(&model_picker, |_, _, cx| cx.notify());
         let question_other_sub = cx.subscribe_in(
             &question_other_input,
             window,
@@ -358,7 +353,7 @@ impl ChatView {
             latest_session_run_id: None,
             plan_gate_show_markdown: HashSet::new(),
             search_input,
-            model_search_input,
+            model_picker,
             question_other_input,
             question_other_inputs: HashMap::new(),
             modal_input,
@@ -430,7 +425,7 @@ impl ChatView {
                 enter_sub,
                 composer_obs,
                 search_sub,
-                model_search_sub,
+                model_picker_obs,
                 question_other_sub,
                 deny_sub,
                 rv_comment_sub,

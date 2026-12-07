@@ -53,6 +53,10 @@ pub(super) fn load_model_options(
             provider_name: pname,
             model_id: m.model_id,
             enabled,
+            context_tokens: m.context,
+            reasoning: m.capabilities.reasoning.supported,
+            tools: m.tools || m.capabilities.tools.supported,
+            vision: m.vision || m.capabilities.vision.supported,
         });
     }
     opts.sort_by_key(|m| !m.enabled);

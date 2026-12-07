@@ -127,9 +127,16 @@ fn the_list_pages_and_clamps_the_page_size() {
         (
             vec!["alpha/alpha-bare".to_owned(), "mine/m-1".to_owned()],
             10,
-            3
+            0
         )
     );
+    // Past-the-end offset still reports accurate total via fallback count.
+    let past_end = query(&|q| {
+        q.offset = Some(50);
+        q.limit = Some(5);
+    });
+    assert_eq!((past_end.rows.len(), past_end.total), (0, 10));
+    assert_eq!(list_catalog_families(&c).unwrap().len(), 3);
     assert_eq!(query(&|q| q.limit = Some(0)).rows.len(), 1);
     assert_eq!(query(&|q| q.limit = Some(100_000)).rows.len(), 10);
 }
@@ -216,7 +223,7 @@ fn listed_rows_carry_their_default_catalog_price() {
     ] {
         let page = query(&c, &NONE_IN_USE, &|q| q.family = Some(family.into()));
         let listed = page.rows.iter().find(|r| r.model_key == key).unwrap();
-        let single = model_row(&c, key, 0).unwrap().unwrap();
+        let single = model_row(&c, key, 0, None).unwrap().unwrap();
         for row in [listed, &single] {
             assert_eq!(row.price_basis, Some(basis), "{key}");
             let referenced = basis == DefaultBasis::Reference;
@@ -228,7 +235,7 @@ fn listed_rows_carry_their_default_catalog_price() {
             assert_eq!(!row.reference_from.is_empty(), referenced, "{key}");
         }
     }
-    assert_eq!(model_row(&c, "nobody/none", 0).unwrap(), None);
+    assert_eq!(model_row(&c, "nobody/none", 0, None).unwrap(), None);
 }
 
 #[test]
@@ -299,4 +306,173 @@ fn deleting_removes_only_a_user_model() {
     assert!(delete_user_model(&c, "mine", "m-1").unwrap());
     assert!(!delete_user_model(&c, "mine", "m-1").unwrap());
     assert_eq!(lookup_record(&c, "m-1").unwrap(), None);
+}
+
+#[test]
+fn deleting_user_model_cleans_associated_pricing_and_aliases_without_touching_synced() {
+    use crate::llm::store::{list_pricing, save_alias, save_pricing};
+    use spanbay_model::model_catalog::{ModelAlias, ModelPricing, ResolveMatch};
+
+    let c = listed_conn();
+    let user_key = "user:mine/m-1";
+    // Global override on the user model, alias from a provider model to it, provider override on
+    // that aliased id, plus an unrelated global override on a synced model.
+    save_pricing(
+        &c,
+        ModelPricing {
+            mode: PricingMode::Custom,
+            input_per_mtok: Some(1.0),
+            output_per_mtok: Some(2.0),
+            ..ModelPricing::dynamic("", user_key)
+        },
+        10,
+    )
+    .unwrap();
+    save_alias(
+        &c,
+        ModelAlias {
+            provider_id: "p1".into(),
+            model_id: "relay-m1".into(),
+            model_key: user_key.into(),
+            updated_at_ms: 0,
+        },
+        11,
+    )
+    .unwrap();
+    save_pricing(
+        &c,
+        ModelPricing {
+            mode: PricingMode::Custom,
+            input_per_mtok: Some(3.0),
+            output_per_mtok: Some(6.0),
+            ..ModelPricing::dynamic("p1", "relay-m1")
+        },
+        12,
+    )
+    .unwrap();
+    save_pricing(
+        &c,
+        ModelPricing {
+            mode: PricingMode::Custom,
+            input_per_mtok: Some(9.0),
+            output_per_mtok: Some(18.0),
+            ..ModelPricing::dynamic("", "alpha/alpha-pro")
+        },
+        13,
+    )
+    .unwrap();
+
+    assert!(delete_user_model(&c, "mine", "m-1").unwrap());
+    assert_eq!(lookup_record(&c, "m-1").unwrap(), None);
+    // Alias is gone: provider model resolves back to unlisted instead of a dead `user:` key.
+    let resolved = resolve(&c, Some("p1"), "relay-m1").unwrap();
+    assert_eq!(
+        (resolved.model_key.as_str(), resolved.matched),
+        ("id:relay-m1", ResolveMatch::None)
+    );
+    // Both global and provider-scoped pricing rows for the deleted user model are gone;
+    // the synced model's pricing stays untouched.
+    let remaining = list_pricing(&c, None).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(
+        (
+            remaining[0].provider_id.as_str(),
+            remaining[0].model_id.as_str()
+        ),
+        ("", "alpha/alpha-pro")
+    );
+}
+
+#[test]
+fn listed_and_single_rows_stamp_selected_dynamic_catalog_family_with_fallback() {
+    use crate::llm::store::save_pricing;
+    use spanbay_model::model_catalog::ModelPricing;
+
+    let c = conn();
+    apply_sync(
+        &c,
+        &[
+            ModelRecord {
+                input_per_mtok: Some(3.0),
+                output_per_mtok: Some(15.0),
+                cache_read_per_mtok: Some(0.30),
+                cache_write_per_mtok: Some(3.75),
+                ..record("anthropic", "claude-sonnet-4-5")
+            },
+            ModelRecord {
+                canonical_id: "anthropic/claude-sonnet-4-5".into(),
+                input_per_mtok: Some(3.3),
+                output_per_mtok: Some(16.5),
+                cache_read_per_mtok: Some(0.33),
+                cache_write_per_mtok: None,
+                ..record("openrouter", "anthropic/claude-sonnet-4.5")
+            },
+        ],
+        1,
+        1,
+    )
+    .unwrap();
+
+    let key = "anthropic/claude-sonnet-4-5";
+    save_pricing(
+        &c,
+        ModelPricing {
+            catalog_family: Some("openrouter".into()),
+            ..ModelPricing::dynamic("", key)
+        },
+        10,
+    )
+    .unwrap();
+
+    let page = list_page(&c, &ModelCatalogQuery::default(), &NONE_IN_USE).unwrap();
+    let listed = page.rows.iter().find(|r| r.model_key == key).unwrap();
+    let single = model_row(&c, key, 0, None).unwrap().unwrap();
+    for row in [listed, &single] {
+        assert_eq!(row.input_per_mtok, Some(3.3));
+        assert_eq!(row.output_per_mtok, Some(16.5));
+        assert_eq!(row.cache_read_per_mtok, Some(0.33));
+        assert_eq!(row.cache_write_per_mtok, None);
+        assert_eq!(row.basis_family.as_deref(), Some("openrouter"));
+        assert_eq!(row.basis_family_name.as_deref(), Some("OPENROUTER"));
+    }
+
+    // When the chosen distributor no longer lists the model, fall back to the default offer.
+    save_pricing(
+        &c,
+        ModelPricing {
+            catalog_family: Some("retired-distributor".into()),
+            ..ModelPricing::dynamic("", key)
+        },
+        11,
+    )
+    .unwrap();
+    let page_fb = list_page(&c, &ModelCatalogQuery::default(), &NONE_IN_USE).unwrap();
+    let listed_fb = page_fb.rows.iter().find(|r| r.model_key == key).unwrap();
+    let single_fb = model_row(&c, key, 0, None).unwrap().unwrap();
+    for row in [listed_fb, &single_fb] {
+        assert_eq!(row.input_per_mtok, Some(3.0));
+        assert_eq!(row.output_per_mtok, Some(15.0));
+        assert_eq!(row.cache_write_per_mtok, Some(3.75));
+        assert_eq!(row.price_basis, Some(DefaultBasis::Official));
+        assert_eq!(row.basis_family.as_deref(), Some("anthropic"));
+    }
+}
+
+#[test]
+fn batch_offers_match_per_row_offers_of_for_every_key() {
+    let c = listed_conn();
+    let page = list_page(&c, &ModelCatalogQuery::default(), &used()).unwrap();
+    let keys: Vec<&str> = page.rows.iter().map(|r| r.model_key.as_str()).collect();
+    assert!(keys.len() >= 10);
+    assert!(offers_of_many(&c, &[]).unwrap().is_empty());
+
+    let batched = offers_of_many(&c, &keys).unwrap();
+    for key in &keys {
+        let single = offers_of(&c, key).unwrap();
+        assert_eq!(
+            batched.get(*key),
+            Some(&single),
+            "offers_of_many diverged from offers_of for {key}"
+        );
+    }
 }

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="./styles/overlays.css" />
   <link rel="stylesheet" href="./styles/chat-states.css" />
   <link rel="stylesheet" href="./styles/mcp.css" />
+  <link rel="stylesheet" href="./styles/models.css" />
 </head>
 <body>
   <!-- ── Prototype Review Bar (outside the app window) ── -->
@@ -379,10 +380,10 @@
                 <div class="url-strip" style="flex-wrap:wrap;row-gap:6px">
                   <div class="url-field">
                     <button class="url-method" data-popover="ai-protocol"><span id="req-ai-proto-label" class="fw-600 fs-xs">Chat Completions</span><span class="text-faint fs-2xs">▾</span></button>
-                    <div class="url-text row-center clickable" data-popover="chat-model">
-                      <span class="tag">D DeepSeek</span>
+                    <div class="url-text row-center clickable" data-model-picker="requests">
+                      <span id="req-ai-prov-tag" class="tag">DeepSeek</span>
                       <span class="text-faint">/</span>
-                      <b class="mono fs-xs">deepseek-v4-flash</b>
+                      <b id="req-ai-model-id" class="mono fs-xs">deepseek-v4-flash</b>
                       <span class="ml-auto fs-2xs text-ok">● 密钥由核心注入</span>
                     </div>
                   </div>
@@ -1353,14 +1354,14 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                   <!-- Side Column (296px): BalanceCard + HealthCard + RecentCalls -->
                   <aside class="prov-side-col">
                     <div class="card-panel">
-                      <div class="card-panel-head"><span>账户余额</span><button class="btn btn-sm btn-ghost" data-toast="已刷新 relay.acme.dev 余额：$12.40 USD">刷新 ↻</button></div>
+                      <div class="card-panel-head"><span>账户余额</span><div class="row-center" style="gap:4px"><button class="select-pill" style="height:24px;padding:0 8px" data-toast="后台余额自动刷新：手动">手动 ▾</button><button class="btn btn-sm btn-ghost" data-toast="已刷新 relay.acme.dev 余额：$12.40 USD">刷新 ↻</button></div></div>
                       <div class="kpi-val">$12.40 <span class="fs-xs text-muted" style="font-weight:500">USD</span></div>
                       <div class="prog-track" style="max-width:none;height:6px"><div class="prog-fill" style="width:25%"></div></div>
                       <div class="fs-2xs text-muted">总额度 $50.00 · 已用 $37.60 · 来源 <code>/api/status</code></div>
                     </div>
 
                     <div class="card-panel">
-                      <div class="card-panel-head"><span>健康与熔断状态</span><span class="tag tag-warn">需关注</span></div>
+                      <div class="card-panel-head"><span>健康与熔断状态</span><div class="row-center" style="gap:6px"><button class="btn btn-sm btn-ghost" data-nav-to="settings" data-set-page="ai/routing">熔断阈值 ↗</button><span class="tag tag-warn">需关注</span></div></div>
                       <div class="fs-xs"><b>32 / 34</b> 个已启用模型探针正常</div>
                       <div class="col-stack-sm fs-2xs">
                         <div class="list-row" style="background:var(--bad-soft);border-color:var(--bad-border);padding:5px 8px">
@@ -1623,15 +1624,18 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                   </div>
                 </div>
                 <div class="row-between fs-2xs text-muted">
-                  <span>调用日志保留全部请求（含网关路由前拒绝）；用量统计仅计已路由至服务商的调用</span>
-                  <button class="text-accent" data-nav-to="settings" data-set-page="ai/usage">日志保留策略：90 天 ↗</button>
+                  <span>调用日志固定保留 30天 / 5,000条（含网关路由前拒绝）；捕获正文上限 7天 / 200 MiB</span>
+                  <div class="row-center" style="gap:10px">
+                    <button class="text-accent" data-nav-to="gateway" data-tab-jump="gw-main:access">网关正文捕获 ↗</button>
+                    <button class="text-accent" data-nav-to="settings" data-set-page="data">用量保留期 ↗</button>
+                  </div>
                 </div>
               </div>
             </div>
           </section>
 
           <!-- ================================================================ -->
-          <!-- MODULE 9: SETTINGS (Complete 5 Groups / 21 Real Pages)           -->
+          <!-- MODULE 9: SETTINGS (Complete 5 Groups / 20 Real Pages)           -->
           <!-- ================================================================ -->
           <section class="module-view" data-module="settings">
             <div class="pane">
@@ -1669,9 +1673,8 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <button class="list-row" data-set-page="ai/skills"><span class="list-row-title">技能</span></button>
 
                 <div class="list-group-head" data-set-group="ai"><span>模型</span></div>
-                <button class="list-row" data-set-page="ai/routing"><span class="list-row-title">重试与故障转移</span></button>
                 <button class="list-row" data-set-page="ai/catalog"><span class="list-row-title">模型与价格</span></button>
-                <button class="list-row" data-set-page="ai/usage"><span class="list-row-title">用量统计</span></button>
+                <button class="list-row" data-set-page="ai/routing"><span class="list-row-title">调用与容错</span></button>
 
                 <div class="list-group-head" data-set-group="system"><span>系统</span></div>
                 <button class="list-row" data-set-page="advanced"><span class="list-row-title">高级</span></button>
@@ -2171,6 +2174,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
   <script src="./js/data-overlays.js"></script>
   <script src="./js/overlays.js"></script>
   <script src="./js/mcp-redesign.js"></script>
+  <script src="./js/models-redesign.js"></script>
   <script src="./js/app.js"></script>
   <script src="./js/data-chat-states.js"></script>
   <script src="./js/chat-triggers.js"></script>

@@ -9,7 +9,8 @@ use spanbay_desktop::core::model::settings::{
     Language, SettingsSection as CoreSettingsSection, Theme as SettingsTheme,
 };
 use spanbay_desktop::core::proxy_url;
-use spanbay_desktop::state::{NavModule, ToastKind};
+use spanbay_desktop::state::{NavModule, SettingsSection, ToastKind};
+use spanbay_desktop::theme::ThemePreferences;
 
 use super::AppShell;
 use super::module_host::ModuleHost;
@@ -18,9 +19,22 @@ use crate::ui::{
     InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette,
     resolve_language, tr,
 };
+use crate::views::gateway::GatewayTab;
 use crate::views::runs::WorkflowTab;
+use crate::views::settings::catalog::CatalogTab;
 
 impl ModuleHost {
+    /// Polls settings view for theme-preference, back-button, or cross-module jump signals.
+    pub fn poll_settings_signals<V: 'static>(
+        &self,
+        cx: &Context<V>,
+    ) -> (Option<ThemePreferences>, bool) {
+        let Some(v) = &self.settings else {
+            return (None, false);
+        };
+        let s = v.read(cx);
+        (s.take_pending_theme_prefs(), s.take_pending_back())
+    }
     pub fn refresh_after_context_change<V: 'static>(
         &mut self,
         envs_changed: bool,
@@ -55,6 +69,40 @@ impl ModuleHost {
 }
 
 impl AppShell {
+    pub fn open_gateway_tab(
+        &mut self,
+        tab: GatewayTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(NavModule::Gateway, cx);
+        let gw = self.modules.ensure_gateway(window, cx);
+        gw.update(cx, |g, cx| g.set_tab(tab, cx));
+    }
+
+    pub fn open_settings_catalog(
+        &mut self,
+        tab: CatalogTab,
+        query: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_inactive_module_popovers(NavModule::Settings, cx);
+        self.state.active_settings_section = SettingsSection::Catalog;
+        let prefs = self.state.theme_prefs();
+        if let Some(settings) = &self.modules.settings {
+            settings.update(cx, |s, cx| s.open_catalog_target(tab, query, window, cx));
+        } else {
+            let settings =
+                self.modules
+                    .ensure_settings(SettingsSection::Catalog, prefs, window, cx);
+            settings.update(cx, |s, cx| s.open_catalog_target(tab, query, window, cx));
+        }
+        self.state.navigate(NavModule::Settings);
+        self.persist_local(cx);
+        cx.notify();
+    }
+
     pub fn switch_workspace(&mut self, id: String, cx: &mut Context<Self>) {
         let remembered_env = self.local_ui.active_environment_for(&id);
         self.state.active_workspace_id = Some(id.clone());

@@ -52,7 +52,7 @@
   "usage.call_drawer_tabs.upstream_request_body": "Upstream Request Body",
   "usage.call_drawer_tabs.upstream_url": "Upstream URL",
   "usage.calls.adjust_filters_above_or_send": "Adjust filters above or send AI calls through Gateway, Chat, or Requests.",
-  "usage.calls.call_logs_keep_every_request": "Call logs keep every request (incl. pre-route rejections); click any row to inspect details.",
+  "usage.calls.call_logs_keep_every_request": "Call logs cap at {log_days} days / {log_rows} rows · captured bodies at {cap_days} days / {cap_mb} MiB · click any row to inspect.",
   "usage.calls.clear_captures_kb": "Clear Captures ({bytes} KB)",
   "usage.calls.clear_logs": "Clear Logs…",
   "usage.calls.failover": "Failover",
@@ -60,7 +60,6 @@
   "usage.calls.model_route": "Model & Route",
   "usage.calls.new_logs_jump": "{count} new log(s) · Back to page 1",
   "usage.calls.no_matching_call_logs": "No matching call logs",
-  "usage.calls.retention_d": "Retention: {retention_days}d ↗",
   "usage.calls.search_placeholder": "Filter: is:failed source:gateway model:deepseek body:<keyword>…",
   "usage.calls.source_client": "Source / Client",
   "usage.calls.ttft_total": "TTFT / Total",
@@ -100,7 +99,7 @@
   "usage.overview.gateway_client": "Gateway Client",
   "usage.overview.in_out_cache": "In {input_tokens} · Out {output_tokens} · Cache {cached_tokens}",
   "usage.overview.key_all": "Key All",
-  "usage.overview.model_s_unpriced": "{unpriced} model(s) unpriced",
+  "usage.overview.model_s_unpriced": "{unpriced} model(s) unpriced ↗",
   "usage.overview.no_latency_samples": "No latency samples",
   "usage.overview.provider_key": "Provider Key",
   "usage.overview.range": "Range",
@@ -140,5 +139,8 @@
   "usage.usage.permanently_delete_matching_call_log": "Permanently delete {count} matching call log(s) and captures? This cannot be undone.",
   "usage.usage.updated": "Updated {updated_at_ms}",
   "usage.vocab.source.agent": "Chat",
-  "usage.vocab.source.gateway": "Gateway"
+  "usage.vocab.source.gateway": "Gateway",
+  "usage.calls.capture_settings_link": "Gateway payload capture ↗",
+  "usage.calls.active_filters": "Active filters:",
+  "usage.calls.clear_filters": "Clear filters"
 }

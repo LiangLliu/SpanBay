@@ -180,96 +180,90 @@ pub(super) fn subscribe_core_inputs(
         |n| serde_json::json!({ "history_retention": n })
     );
 
-    // Routing & Failover › Gateway Retries, Timeouts, Circuit Breaker & Probing
-    sub_u64!(
+    // Calls & Failover › Shared Retries, Streaming Timeouts & Circuit Breaker (inline errors)
+    macro_rules! sub_routing_u64 {
+        ($field:expr, $key:expr, $cur:expr, $min:expr, $max:expr, $patch:expr) => {
+            subs.push(cx.subscribe(&$field, |this, ent, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    if this.routing_ui.field_errors.remove($key).is_some() {
+                        this.last_save_error = !this.routing_ui.field_errors.is_empty();
+                        cx.notify();
+                    }
+                    return;
+                }
+                if !matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    return;
+                }
+                let raw = ent.read(cx).value().to_string();
+                let current: u64 = ($cur)(this);
+                if raw.trim().parse::<u64>().ok() == Some(current) {
+                    if this.routing_ui.field_errors.remove($key).is_some() {
+                        this.last_save_error = !this.routing_ui.field_errors.is_empty();
+                        cx.notify();
+                    }
+                    return;
+                }
+                this.commit_routing_u64($key, &raw, $min, $max, $patch, cx);
+            }));
+        };
+    }
+
+    sub_routing_u64!(
         inputs.gw_max_retries,
+        "gateway.max_retries",
         |s: &SettingsView| u64::from(s.settings.ai.gateway.max_retries),
         0,
         10,
-        CoreSection::Ai,
         |n| serde_json::json!({ "gateway": { "max_retries": n } })
     );
-    sub_u64!(
+    sub_routing_u64!(
         inputs.gw_first_byte_s,
+        "gateway.first_byte_timeout_s",
         |s: &SettingsView| u64::from(s.settings.ai.gateway.first_byte_timeout_s),
         1,
         600,
-        CoreSection::Ai,
         |n| serde_json::json!({ "gateway": { "first_byte_timeout_s": n } })
     );
-    sub_u64!(
+    sub_routing_u64!(
         inputs.gw_idle_s,
+        "gateway.idle_timeout_s",
         |s: &SettingsView| u64::from(s.settings.ai.gateway.idle_timeout_s),
         1,
         3_600,
-        CoreSection::Ai,
         |n| serde_json::json!({ "gateway": { "idle_timeout_s": n } })
     );
-    sub_u64!(
+    sub_routing_u64!(
         inputs.gw_cb_threshold,
+        "gateway.circuit_failure_threshold",
         |s: &SettingsView| u64::from(s.settings.ai.gateway.circuit_failure_threshold),
         1,
         100,
-        CoreSection::Ai,
         |n| serde_json::json!({ "gateway": { "circuit_failure_threshold": n } })
     );
-    sub_u64!(
+    sub_routing_u64!(
         inputs.gw_cb_window_s,
+        "gateway.circuit_window_s",
         |s: &SettingsView| u64::from(s.settings.ai.gateway.circuit_window_s),
         1,
         3_600,
-        CoreSection::Ai,
         |n| serde_json::json!({ "gateway": { "circuit_window_s": n } })
     );
-    sub_u64!(
+    sub_routing_u64!(
         inputs.gw_cb_open_s,
+        "gateway.circuit_open_s",
         |s: &SettingsView| u64::from(s.settings.ai.gateway.circuit_open_s),
         5,
         3_600,
-        CoreSection::Ai,
         |n| serde_json::json!({ "gateway": { "circuit_open_s": n } })
     );
-    sub_u64!(
+    sub_routing_u64!(
         inputs.gw_cb_open_max_s,
+        "gateway.circuit_open_max_s",
         |s: &SettingsView| u64::from(s.settings.ai.gateway.circuit_open_max_s),
         5,
         86_400,
-        CoreSection::Ai,
         |n| serde_json::json!({ "gateway": { "circuit_open_max_s": n } })
     );
-    sub_u64!(
-        inputs.prov_probe_concurrency,
-        |s: &SettingsView| u64::from(s.settings.ai.providers.probe_concurrency),
-        1,
-        16,
-        CoreSection::Ai,
-        |n| serde_json::json!({ "providers": { "probe_concurrency": n } })
-    );
-    sub_u64!(
-        inputs.prov_probe_timeout_s,
-        |s: &SettingsView| u64::from(s.settings.ai.providers.probe_timeout_s),
-        5,
-        300,
-        CoreSection::Ai,
-        |n| serde_json::json!({ "providers": { "probe_timeout_s": n } })
-    );
-    subs.push(cx.subscribe(
-        &inputs.prov_test_prompt,
-        |this, ent, ev: &InputEvent, cx| {
-            if !matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                return;
-            }
-            let prompt = ent.read(cx).value().to_string();
-            if prompt == this.settings.ai.providers.default_test_prompt {
-                return;
-            }
-            this.patch_section(
-                CoreSection::Ai,
-                serde_json::json!({ "providers": { "default_test_prompt": prompt } }),
-                cx,
-            );
-        },
-    ));
 
     // Advanced › Script Sandbox & Console/Test Budgets
     sub_u64!(
@@ -408,9 +402,15 @@ impl SettingsView {
             SettingsSection::Mock => self.reset_section(CoreSection::Mock, cx),
             SettingsSection::Data => {
                 self.chat_retention_preview = None;
+                self.usage_retention_preview = None;
                 self.reset_keys(
                     CoreSection::Data,
                     keys(&["history_retention", "chat_retention_days"]),
+                    cx,
+                );
+                self.reset_keys(
+                    CoreSection::Ai,
+                    keys(&["providers.usage_retention_days"]),
                     cx,
                 );
             }
@@ -480,6 +480,10 @@ impl SettingsView {
                 self.reset_keys(CoreSection::Ai, keys(&["agent.skill_dirs"]), cx);
             }
             SettingsSection::Routing => {
+                self.routing_ui.field_errors.clear();
+                self.routing_ui.retry_custom_open = false;
+                self.routing_ui.fb_custom_open = false;
+                self.routing_ui.idle_custom_open = false;
                 self.reset_keys(
                     CoreSection::Ai,
                     keys(&[
@@ -490,19 +494,6 @@ impl SettingsView {
                         "gateway.circuit_window_s",
                         "gateway.circuit_open_s",
                         "gateway.circuit_open_max_s",
-                        "providers.probe_concurrency",
-                        "providers.probe_timeout_s",
-                        "providers.default_test_prompt",
-                    ]),
-                    cx,
-                );
-            }
-            SettingsSection::Usage => {
-                self.reset_keys(
-                    CoreSection::Ai,
-                    keys(&[
-                        "providers.usage_retention_days",
-                        "providers.balance_refresh_min",
                     ]),
                     cx,
                 );

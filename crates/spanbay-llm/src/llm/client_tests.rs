@@ -1203,18 +1203,13 @@ async fn a_stopped_stream_is_billed_with_estimated_output() {
     let h = Harness::build(|_| {});
     let stall = Fake::always(Reply::Sse(partial_chat_stream())).await;
     h.add_provider("p", stall.port, &[Protocol::OpenaiChat], &["kp"], &["mp"]);
-    crate::llm::store::save_price_override(
+    crate::llm::store::save_pricing(
         &h.db,
-        crate::llm::usage::PriceOverride {
-            provider_id: "p".into(),
-            model_id: "mp".into(),
-            input_per_mtok: 1.0,
-            output_per_mtok: 1_000.0,
-            cache_read_per_mtok: None,
-            cache_write_per_mtok: None,
-            reasoning_per_mtok: None,
-            currency: "USD".into(),
-            updated_at_ms: 0,
+        crate::llm::model_catalog::ModelPricing {
+            mode: crate::llm::model_catalog::PricingMode::Custom,
+            input_per_mtok: Some(1.0),
+            output_per_mtok: Some(1_000.0),
+            ..crate::llm::model_catalog::ModelPricing::dynamic("p", "mp")
         },
         1,
     )

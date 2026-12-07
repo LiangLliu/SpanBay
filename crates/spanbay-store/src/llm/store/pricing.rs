@@ -2,29 +2,29 @@
 //!
 //! CRUD over `model_pricing` rows (`provider_id` empty = every provider; `model_key` is the model
 //! the row's id resolves to) and `provider_pricing` (a provider following a models.dev provider's
-//! catalog prices); the legacy per-provider override view of the `custom` rows
-//! (`llm_price_override_*`, `AiConfig.price_overrides`); and [`effective_price`]/[`resolve_price`].
+//! catalog prices); and [`effective_price`]/[`resolve_price`].
 //! `model_alias` rows are in `aliases`; the bulk reads for price views assembled outside the store
 //! ([`load_price_book_snapshot`], [`model_detail_catalog`]) are in `snapshot`.
 
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{db, get_provider};
-use crate::llm::catalog::{self, PRICING_COLUMNS, pricing_from_row};
+use super::{atomic, db, get_provider};
+use crate::llm::catalog::{self, PRICING_COLUMNS, pricing_from_row, rekey_pricing};
 use crate::llm::usage::{
-    Price, PriceOverride, PriceResolution, Priced, PricingRows, UnknownReason, apply_relay, decide,
+    Price, PriceResolution, Priced, PricingRows, UnknownReason, apply_relay, decide,
     is_free_provider, official_family, preset_family,
 };
 use spanbay_base::error::AppError;
-use spanbay_model::model_catalog::{ModelPricing, PricingMode, ProviderPricing};
+use spanbay_model::model_catalog::{
+    MAX_ID_CHARS, ModelAlias, ModelPricing, PricingMode, ProviderPricing, UNLISTED_PREFIX,
+};
 
 mod aliases;
 mod snapshot;
 
-pub(crate) use aliases::list_aliases;
-pub use aliases::{delete_alias, save_alias};
+pub use aliases::{delete_alias, list_aliases, save_alias, save_alias_clearing_pricing};
 pub use snapshot::{
     ModelDetailCatalog, PriceBookSnapshot, load_price_book_snapshot, model_detail_catalog,
 };
@@ -237,45 +237,11 @@ pub fn delete_pricing(
     Ok(deleted > 0)
 }
 
-/// Every provider-scoped `custom` row as a legacy override, keyed by `(provider_id, model_id)`.
-///
-/// # Errors
-/// [`AppError::Database`] on `SQLite` failure.
-pub fn price_overrides(
-    connection: &Connection,
-) -> Result<BTreeMap<(String, String), PriceOverride>, AppError> {
-    Ok(list_pricing(connection, None)?
-        .iter()
-        .filter_map(PriceOverride::from_pricing)
-        .map(|price| ((price.provider_id.clone(), price.model_id.clone()), price))
-        .collect())
-}
-
-/// Saves (inserts or replaces) the `custom` row of one model of one provider after
-/// [`PriceOverride::validated`], stamped `now_ms`. Returns the stored value.
-///
-/// # Errors
-/// [`AppError::Validation`] for a bad price, currency or id, [`AppError::Database`] on `SQLite`
-/// failure.
-#[cfg(any(test, feature = "test-support"))]
-pub fn save_price_override(
-    connection: &Connection,
-    price: PriceOverride,
-    now_ms: i64,
-) -> Result<PriceOverride, AppError> {
-    let mut price = price.validated()?;
-    price.updated_at_ms = now_ms;
-    save_pricing(connection, price.to_pricing(), now_ms)?;
-    Ok(price)
-}
-
 /// Every provider that follows a catalog family's prices.
 ///
 /// # Errors
 /// [`AppError::Database`] on `SQLite` failure.
-pub(crate) fn list_provider_pricing(
-    connection: &Connection,
-) -> Result<Vec<ProviderPricing>, AppError> {
+pub fn list_provider_pricing(connection: &Connection) -> Result<Vec<ProviderPricing>, AppError> {
     let mut statement = connection
         .prepare_cached(
             "SELECT provider_id, catalog_family, updated_at_ms FROM provider_pricing \
@@ -410,3 +376,184 @@ pub fn effective_price(
 
 #[cfg(test)]
 mod tests;
+
+fn check_sync_id(label: &str, value: &str) -> Result<String, AppError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_ID_CHARS
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(AppError::validation(format!(
+            "{label} must be 1 to {MAX_ID_CHARS} printable characters"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Atomically replaces `model_alias`, `provider_pricing`, and `model_pricing` from a validated
+/// folder-sync document. Entries referencing a `provider_id` that does not exist locally are
+/// skipped with a warning note instead of failing the import; any structurally invalid or
+/// duplicate entry fails the whole transaction before any write occurs.
+///
+/// # Errors
+/// [`AppError::Validation`] for invalid or duplicate entries, [`AppError::Database`] on `SQLite`
+/// failure.
+pub fn replace_pricing_from_sync(
+    connection: &Connection,
+    model_pricing: &[ModelPricing],
+    provider_pricing: &[ProviderPricing],
+    model_aliases: &[ModelAlias],
+    now_ms: i64,
+) -> Result<Vec<String>, AppError> {
+    let mut valid_pricing: Vec<ModelPricing> = Vec::with_capacity(model_pricing.len());
+    let mut seen_pricing: HashSet<(String, String)> = HashSet::with_capacity(model_pricing.len());
+    for row in model_pricing {
+        let mut p = row.clone().validated()?;
+        if p.provider_id.chars().count() > MAX_ID_CHARS
+            || p.provider_id.chars().any(char::is_control)
+            || p.model_id.chars().any(char::is_control)
+        {
+            return Err(AppError::validation(
+                "pricing row ids must be valid printable identifiers",
+            ));
+        }
+        if let Some(family) = p.catalog_family.as_deref() {
+            p.catalog_family = Some(check_sync_id("Catalog family", family)?);
+        }
+        if !seen_pricing.insert((p.provider_id.clone(), p.model_id.clone())) {
+            return Err(AppError::validation(format!(
+                "duplicate pricing row ({}, {})",
+                p.provider_id, p.model_id
+            )));
+        }
+        valid_pricing.push(p);
+    }
+
+    let mut valid_bases: Vec<ProviderPricing> = Vec::with_capacity(provider_pricing.len());
+    let mut seen_bases: HashSet<String> = HashSet::with_capacity(provider_pricing.len());
+    for basis in provider_pricing {
+        let provider_id = check_sync_id("Provider", &basis.provider_id)?;
+        let catalog_family = check_sync_id("Catalog family", &basis.catalog_family)?;
+        if !seen_bases.insert(provider_id.clone()) {
+            return Err(AppError::validation(format!(
+                "duplicate provider pricing basis for {provider_id}"
+            )));
+        }
+        valid_bases.push(ProviderPricing {
+            provider_id,
+            catalog_family,
+            updated_at_ms: basis.updated_at_ms,
+        });
+    }
+
+    let mut valid_aliases: Vec<ModelAlias> = Vec::with_capacity(model_aliases.len());
+    let mut seen_aliases: HashSet<(String, String)> = HashSet::with_capacity(model_aliases.len());
+    for alias in model_aliases {
+        let provider_id = check_sync_id("Provider", &alias.provider_id)?;
+        let model_id = check_sync_id("Model id", &alias.model_id)?;
+        let model_key = check_sync_id("Model key", &alias.model_key)?;
+        if model_key.starts_with(UNLISTED_PREFIX) {
+            return Err(AppError::validation(format!(
+                "alias target {model_key} must be a catalog model key"
+            )));
+        }
+        if !seen_aliases.insert((provider_id.clone(), model_id.clone())) {
+            return Err(AppError::validation(format!(
+                "duplicate model alias ({provider_id}, {model_id})"
+            )));
+        }
+        valid_aliases.push(ModelAlias {
+            provider_id,
+            model_id,
+            model_key,
+            updated_at_ms: alias.updated_at_ms,
+        });
+    }
+
+    let stamped = |ms: i64| if ms > 0 { ms } else { now_ms };
+    atomic(connection, |tx| {
+        let known_providers: HashSet<String> = {
+            let mut stmt = tx
+                .prepare_cached("SELECT id FROM llm_providers")
+                .map_err(db)?;
+            stmt.query_map([], |row| row.get(0))
+                .and_then(Iterator::collect)
+                .map_err(db)?
+        };
+        tx.execute("DELETE FROM model_alias", []).map_err(db)?;
+        tx.execute("DELETE FROM provider_pricing", []).map_err(db)?;
+        tx.execute("DELETE FROM model_pricing", []).map_err(db)?;
+
+        let mut notes = Vec::new();
+        for alias in valid_aliases {
+            if !known_providers.contains(&alias.provider_id) {
+                notes.push(format!(
+                    "Model alias {}/{} skipped: provider {} is not configured locally",
+                    alias.provider_id, alias.model_id, alias.provider_id
+                ));
+                continue;
+            }
+            tx.prepare_cached(
+                "INSERT INTO model_alias (provider_id, model_id, model_key, updated_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .and_then(|mut stmt| {
+                stmt.execute(params![
+                    alias.provider_id,
+                    alias.model_id,
+                    alias.model_key,
+                    stamped(alias.updated_at_ms),
+                ])
+            })
+            .map_err(db)?;
+        }
+        for basis in valid_bases {
+            if !known_providers.contains(&basis.provider_id) {
+                notes.push(format!(
+                    "Provider pricing basis for {} skipped: provider is not configured locally",
+                    basis.provider_id
+                ));
+                continue;
+            }
+            tx.prepare_cached(
+                "INSERT INTO provider_pricing (provider_id, catalog_family, updated_at_ms) \
+                 VALUES (?1, ?2, ?3)",
+            )
+            .and_then(|mut stmt| {
+                stmt.execute(params![
+                    basis.provider_id,
+                    basis.catalog_family,
+                    stamped(basis.updated_at_ms),
+                ])
+            })
+            .map_err(db)?;
+        }
+        for row in valid_pricing {
+            if !row.provider_id.is_empty() && !known_providers.contains(&row.provider_id) {
+                notes.push(format!(
+                    "Model pricing {}/{} skipped: provider {} is not configured locally",
+                    row.provider_id, row.model_id, row.provider_id
+                ));
+                continue;
+            }
+            let stamp = stamped(row.updated_at_ms);
+            save_pricing(tx, row, stamp)?;
+        }
+        rekey_pricing(tx).map_err(db)?;
+        Ok(notes)
+    })
+}
+
+/// Removes all `model_alias`, `provider_pricing`, and `model_pricing` rows in one transaction
+/// (used when a sync removal deletes `llm/pricing.json`).
+///
+/// # Errors
+/// [`AppError::Database`] on `SQLite` failure.
+pub fn clear_pricing_from_sync(connection: &Connection) -> Result<(), AppError> {
+    atomic(connection, |tx| {
+        tx.execute("DELETE FROM model_alias", []).map_err(db)?;
+        tx.execute("DELETE FROM provider_pricing", []).map_err(db)?;
+        tx.execute("DELETE FROM model_pricing", []).map_err(db)?;
+        Ok(())
+    })
+}

@@ -798,7 +798,10 @@ fn slots(kind: SyncKind, body: &mut Value) -> Slots<'_> {
             }
         }
         SyncKind::Flow => flow_slots(body, &mut out),
-        SyncKind::Workspace | SyncKind::LlmAlias | SyncKind::Skills => {}
+        SyncKind::Workspace
+        | SyncKind::LlmCustomModels
+        | SyncKind::LlmPricing
+        | SyncKind::Skills => {}
     }
     out
 }

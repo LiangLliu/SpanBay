@@ -6,6 +6,7 @@
 //! with the sniffer's tolerant parser; it never adds, enables or deletes a row.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
@@ -412,7 +413,8 @@ pub(crate) async fn llm_models_refresh_in(
 ) -> Result<ModelDrift, AppError> {
     let guard = state.cancellations.register(cancel_token.as_deref())?;
     let (provider_id_owned, key_id_owned) = (provider_id.to_owned(), key_id.map(str::to_owned));
-    let (provider, endpoint, keys, extra_headers, index) =
+    let llm = Arc::clone(&state.llm);
+    let (provider, endpoint, keys, extra_headers, book) =
         with_db_blocking(state, move |connection| {
             let provider_id = provider_id_owned.as_str();
             let key_id = key_id_owned.as_deref();
@@ -455,7 +457,7 @@ pub(crate) async fn llm_models_refresh_in(
                 endpoint,
                 keys,
                 headers,
-                CatalogIndex::load(connection)?,
+                llm.price_book_with(connection)?,
             ))
         })
         .await?;
@@ -466,7 +468,7 @@ pub(crate) async fn llm_models_refresh_in(
         provider: &provider,
         base: models_url(&provider.base_url, &endpoint),
         quirks,
-        index: &index,
+        index: book.catalog_index(),
     };
     let mut fresh: Vec<(Option<String>, KeyList)> = Vec::new();
     let mut failures: Vec<KeyListFailure> = Vec::new();

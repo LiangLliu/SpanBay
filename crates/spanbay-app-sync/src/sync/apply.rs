@@ -21,6 +21,7 @@ use crate::app::{
     AppState, current_time_ms, ensure_workspace_exists, environment_delete_discarding_secrets,
     flow_delete_impl, mock_server_delete_impl, workspace_delete_impl,
 };
+use crate::llm::catalog;
 use crate::llm::events::LlmEvent;
 use crate::llm::store;
 use crate::workspace::ai_request::{AiTarget, Relink, RequestMode, relink_provider};
@@ -34,9 +35,9 @@ use spanbay_workbench::mock::file_body_paths;
 
 use super::diff::{Item, mock_proxy_target, refused_fields};
 use super::docs::{
-    AliasBody, AppGlobalsBody, CollectionBody, Doc, EnvironmentBody, FlowBody, GlobalProfileBody,
-    GlobalsBody, LooseBody, McpBody, MockBody, ProviderBody, SkillsBody, WorkspaceBody,
-    syncable_section,
+    AppGlobalsBody, CollectionBody, CustomModelsBody, Doc, EnvironmentBody, FlowBody,
+    GlobalProfileBody, GlobalsBody, LooseBody, McpBody, MockBody, PricingBody, ProviderBody,
+    SkillsBody, WorkspaceBody, syncable_section,
 };
 use super::{
     EntityId, SyncChange, SyncChoice, SyncImportOptions, SyncImportResult, SyncKind, SyncSkipped,
@@ -561,14 +562,38 @@ fn put(
             state.llm.emit(LlmEvent::ModelsChanged { provider_id });
             Ok(())
         }
-        SyncKind::LlmAlias => {
-            // An export from before model routing: aliases are gone, their chains are not
-            // reconstructed from files.
-            let body: AliasBody = parse(doc)?;
-            notes.push(format!(
-                "Old alias {} was not imported: aliases were replaced by model fallbacks.",
-                body.alias.name
-            ));
+        SyncKind::LlmCustomModels => {
+            let body: CustomModelsBody = parse(doc)?;
+            let stamp = doc
+                .updated_at_ms
+                .filter(|&ms| ms > 0)
+                .unwrap_or_else(current_time_ms);
+            {
+                let store = state.store();
+                catalog::replace_user_models(store.connection(), &body.models, stamp)
+                    .map_err(|e| text(e.message()))?;
+            }
+            state.llm.touch();
+            state.llm.emit(LlmEvent::CatalogChanged);
+            Ok(())
+        }
+        SyncKind::LlmPricing => {
+            let body: PricingBody = parse(doc)?;
+            let now = current_time_ms();
+            let skipped_notes = {
+                let store = state.store();
+                store::replace_pricing_from_sync(
+                    store.connection(),
+                    &body.model_pricing,
+                    &body.provider_pricing,
+                    &body.model_aliases,
+                    now,
+                )
+                .map_err(|e| text(e.message()))?
+            };
+            notes.extend(skipped_notes);
+            state.llm.touch();
+            state.llm.emit(LlmEvent::CatalogChanged);
             Ok(())
         }
         SyncKind::McpServer => {
@@ -703,8 +728,28 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
         SyncKind::Mock => done(mock_server_delete_impl(state, workspace, local.key.clone())),
         SyncKind::Flow => done(flow_delete_impl(state, workspace, local.key.clone())),
         SyncKind::LlmProvider => done(llm_provider_delete_impl(state, &local.key)),
-        // No local alias exists any more.
-        SyncKind::LlmAlias => Ok(()),
+        SyncKind::LlmCustomModels => {
+            let deleted = {
+                let store = state.store();
+                catalog::delete_all_user_models(store.connection())
+                    .map_err(|e| text(e.message()))?
+            };
+            if deleted > 0 {
+                state.llm.touch();
+                state.llm.emit(LlmEvent::CatalogChanged);
+            }
+            Ok(())
+        }
+        SyncKind::LlmPricing => {
+            {
+                let store = state.store();
+                store::clear_pricing_from_sync(store.connection())
+                    .map_err(|e| text(e.message()))?;
+            }
+            state.llm.touch();
+            state.llm.emit(LlmEvent::CatalogChanged);
+            Ok(())
+        }
         SyncKind::McpServer => {
             let body: McpBody = parse(local)?;
             done(agent_mcp_server_delete_impl(state, &body.server.id).map(drop))

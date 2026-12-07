@@ -314,6 +314,7 @@ struct PriceCache {
 impl PriceCache {
     fn lookup(
         &mut self,
+        llm: &LlmRuntime,
         connection: &DbConnection,
         version: u64,
         provider: &str,
@@ -327,8 +328,14 @@ impl PriceCache {
         if let Some(price) = self.prices.get(&key) {
             return Some(price.clone());
         }
-        // A failed read is not cached: the next row tries again.
-        let price = store::resolve_price(connection, provider, model).ok()?;
+        // Reuse the runtime's warm PriceBook when already cached for this version (zero SQL);
+        // fall back to a targeted lookup when cold so headless gateways don't load the whole book.
+        let price = if let Some(book) = llm.cached_price_book() {
+            book.resolve_price(provider, model)
+        } else {
+            // A failed read is not cached: the next row tries again.
+            store::resolve_price(connection, provider, model).ok()?
+        };
         self.prices.insert(key, price.clone());
         Some(price)
     }
@@ -471,6 +478,7 @@ impl Writer {
             }
             let delta = priced_delta(
                 &mut self.prices,
+                &llm,
                 connection,
                 version,
                 tz_offset_minutes,
@@ -656,6 +664,7 @@ impl Writer {
             let delta = counts_in_usage(&entry).then(|| {
                 priced_delta(
                     &mut self.prices,
+                    &llm,
                     connection,
                     version,
                     tz_offset_minutes,
@@ -723,6 +732,7 @@ fn counts_in_usage(entry: &RequestLogEntry) -> bool {
 /// Prices `entry` (its cost columns and `price_source`, C-$5) and returns its rollup delta.
 fn priced_delta(
     prices: &mut PriceCache,
+    llm: &LlmRuntime,
     connection: &DbConnection,
     version: u64,
     tz_offset_minutes: i16,
@@ -733,7 +743,7 @@ fn priced_delta(
         .provider_id
         .as_deref()
         .zip(entry.upstream_model.as_deref())
-        .and_then(|(provider, model)| prices.lookup(connection, version, provider, model))
+        .and_then(|(provider, model)| prices.lookup(llm, connection, version, provider, model))
         .unwrap_or_default();
     store::book_entry(entry, &resolution, usage, tz_offset_minutes)
 }

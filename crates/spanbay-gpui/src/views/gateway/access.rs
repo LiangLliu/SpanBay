@@ -1,45 +1,26 @@
 //! Gateway Access Control tab matching `docs/design/prototype/js/data-subtabs.js`:
 //! inset-grouped `settings_section` + `setting_row` boundary card (port, autostart, token auth,
-//! LAN bind, extra allowed Hosts, capture mode) and runtime Host / circuit controls card.
+//! LAN bind, extra allowed Hosts) and runtime Host / circuit controls card.
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::model::CaptureMode;
-
-use crate::ui::{
-    Tone, alert_banner, badge, btn_danger, btn_ghost, btn_secondary, h_row, number_field, palette,
-    setting_row, settings_section, tab_bar_segmented, tab_item, text_input, to_hsla, toggle_switch,
-    v_col,
+use spanbay_desktop::core::model::settings::limits::{
+    CAPTURE_MAX_BYTES, CAPTURE_MAX_DAYS, CaptureMode, LOG_MAX_DAYS, LOG_MAX_ROWS,
 };
+use spanbay_desktop::state::SettingsSection;
 
-use super::GatewayView;
+use super::{GatewayHandoff, GatewayView};
+use crate::ui::{
+    Disableable as _, Tone, alert_banner, badge, btn_danger, btn_ghost, btn_secondary, h_row,
+    number_field, palette, setting_row, settings_section, tab_bar_segmented, tab_item, text_input,
+    to_hsla, toggle_switch, v_col,
+};
+use crate::views::settings::state_inputs::format_bytes;
 
 pub fn render_access_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> gpui_kit::Div {
     let p = palette(cx);
     let gw = &view.gateway_settings;
-    let ent = cx.entity().clone();
     let pr = crate::ui::tr(cx).providers();
     let cm = crate::ui::tr(cx).common();
-
-    let cap_idx = match gw.capture_mode {
-        CaptureMode::Off => 0,
-        CaptureMode::ErrorsOnly => 1,
-        CaptureMode::All => 2,
-    };
-    let capture_seg = tab_bar_segmented("gw-capture-mode")
-        .selected_index(cap_idx)
-        .child(tab_item(pr.bench_compare_off()))
-        .child(tab_item(pr.gwa_opt_ai_gateway_capture_mode_errors_only()))
-        .child(tab_item(pr.models_filter_all()))
-        .on_click(move |idx, _, cx| {
-            let mode = match *idx {
-                1 => "errors_only",
-                2 => "all",
-                _ => "off",
-            };
-            ent.update(cx, |this, cx| {
-                this.patch_gateway_setting(serde_json::json!({ "capture_mode": mode }), false, cx);
-            });
-        });
 
     let desc = |s: &'static str| Some(SharedString::from(s));
     let mode_badge = badge(
@@ -227,13 +208,6 @@ pub fn render_access_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> g
                 },
             )),
             cx,
-        ))
-        .child(setting_row(
-            pr.prov_gateway_access_request_body_capture(),
-            None,
-            desc(pr.prov_gwa_desc_capture_mode()),
-            capture_seg,
-            cx,
         ));
 
     let mut runtime_rows = v_col().w_full();
@@ -269,13 +243,123 @@ pub fn render_access_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> g
         pr.prov_gateway_access_reset_all_circuits(),
         None,
         desc(pr.prov_gateway_access_manually_clear_all_open_circuit()),
-        btn_danger(
-            "gw-reset-circuits",
-            pr.prov_gateway_access_reset_all_circuits(),
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.reset_all_circuits(cx))),
+        h_row()
+            .gap(px(6.0))
+            .child(
+                btn_ghost("gw-cb-thresholds", pr.prov_detail_side_circuit_thresholds()).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.pending_handoff
+                            .set(Some(GatewayHandoff::OpenSettings(SettingsSection::Routing)));
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                btn_danger(
+                    "gw-reset-circuits",
+                    pr.prov_gateway_access_reset_all_circuits(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.reset_all_circuits(cx))),
+            ),
         cx,
     ));
+
+    let s = crate::ui::tr(cx).settings();
+    let cap_max_days = i64::from(CAPTURE_MAX_DAYS);
+    let cap_max_mb = (CAPTURE_MAX_BYTES / (1024 * 1024)) as i64;
+    let log_max_days = i64::from(LOG_MAX_DAYS);
+    let log_max_rows = i64::from(LOG_MAX_ROWS);
+    let (cap_count, cap_bytes) = view.captured_bodies;
+
+    let cap_idx = match gw.capture_mode {
+        CaptureMode::Off => 0,
+        CaptureMode::ErrorsOnly => 1,
+        CaptureMode::All => 2,
+    };
+    let ent_cap = cx.entity().clone();
+    let capture_seg = tab_bar_segmented("gw-capture-mode")
+        .selected_index(cap_idx)
+        .child(tab_item(s.notify_off()))
+        .child(tab_item(s.page_usage_errors_only()))
+        .child(tab_item(s.page_usage_all_requests()))
+        .on_click(move |idx, _, cx| {
+            let mode = match *idx {
+                1 => "errors_only",
+                2 => "all",
+                _ => "off",
+            };
+            ent_cap.update(cx, |this, cx| {
+                this.patch_gateway_setting(serde_json::json!({ "capture_mode": mode }), false, cx);
+            });
+        });
+
+    let clear_cap_ctrl = if view.confirm_clear_captures {
+        h_row()
+            .gap(px(6.0))
+            .child(
+                btn_ghost("gw-clear-cap-cancel", cm.cancel()).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.confirm_clear_captures = false;
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                btn_danger("gw-clear-cap-confirm", s.modals_clear_bodies())
+                    .disabled(view.clearing_captures)
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_captured_bodies(cx))),
+            )
+            .into_any_element()
+    } else {
+        btn_secondary("gw-clear-captures", s.page_usage_clear_captures_btn())
+            .disabled(cap_count == 0 || view.clearing_captures)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_clear_captures = true;
+                cx.notify();
+            }))
+            .into_any_element()
+    };
+
+    let mut capture_sec = v_col().w_full().gap(px(10.0)).child(settings_section(
+        s.page_usage_payload_capture(),
+        None,
+        v_col()
+            .w_full()
+            .child(setting_row(
+                s.page_usage_capture_mode(),
+                None,
+                Some(SharedString::from(s.page_usage_capture_mode_desc(
+                    cap_max_days,
+                    cap_max_mb,
+                    log_max_days,
+                    log_max_rows,
+                ))),
+                capture_seg,
+                cx,
+            ))
+            .child(setting_row(
+                s.page_usage_stored_captures(),
+                None,
+                Some(SharedString::from(s.page_usage_stored_captures_desc(
+                    cap_count,
+                    format_bytes(cap_bytes),
+                    cap_max_days,
+                    cap_max_mb,
+                ))),
+                clear_cap_ctrl,
+                cx,
+            )),
+        cx,
+    ));
+
+    if gw.capture_mode == CaptureMode::All {
+        capture_sec = capture_sec.child(alert_banner(
+            Tone::Warning,
+            s.page_usage_all_requests_stores_full_prompts(cap_max_days, cap_max_mb),
+            None,
+            cx,
+        ));
+    }
 
     v_col()
         .w_full()
@@ -286,6 +370,7 @@ pub fn render_access_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> g
             boundary_rows,
             cx,
         ))
+        .child(capture_sec)
         .child(settings_section(
             pr.prov_gateway_access_accepted_host_names_runtime(),
             None,

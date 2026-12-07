@@ -4,18 +4,20 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::state::SettingsSection;
+use spanbay_desktop::core::model::settings::limits::{
+    CAPTURE_MAX_BYTES, CAPTURE_MAX_DAYS, LOG_MAX_DAYS, LOG_MAX_ROWS,
+};
 use spanbay_desktop::time::format_local_time;
 
 use crate::ui::{
     DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost,
-    btn_secondary, card, data_row, empty_state, h_row, icon_xs, pagination_bar, palette,
-    search_input, segmented_toggle, table_header, to_hsla, v_col,
+    btn_secondary, card, data_row, empty_state, h_row, icon_xs, inline_tag, pagination_bar,
+    palette, search_input, segmented_toggle, table_header, to_hsla, v_col,
 };
 
 use super::state::{
-    CallsQuickFilter, UsageHandoff, UsageModal, UsageView, fmt_compact, fmt_cost_micro,
-    fmt_latency, is_failed_over, source_label,
+    CallsQuickFilter, RangePreset, UsageHandoff, UsageModal, UsageView, fmt_compact,
+    fmt_cost_micro, fmt_latency, is_failed_over, source_label,
 };
 
 pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement {
@@ -294,30 +296,77 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
             ))
     });
 
+    let u_tr = crate::ui::Tr(view.lang).usage();
+    let mut active_filter_tags: Vec<String> = Vec::new();
+    if view.range != RangePreset::Day7 {
+        active_filter_tags.push(view.range.short_label(view.lang).to_owned());
+    }
+    if let Some(src) = view.filter_source {
+        active_filter_tags.push(source_label(src.as_str(), view.lang).to_owned());
+    }
+    if let Some(cid) = &view.filter_client_id {
+        active_filter_tags.push(format!(
+            "{}: {}",
+            u_tr.usage_dim_client(),
+            view.client_name(cid)
+        ));
+    }
+    if let Some(kid) = &view.filter_key_id {
+        active_filter_tags.push(format!("{}: {}", u_tr.usage_dim_key(), view.key_name(kid)));
+    }
+    if let Some(mid) = &view.filter_model {
+        active_filter_tags.push(format!("{}: {mid}", u_tr.usage_dim_model()));
+    }
+    let inherited_filters_bar = (!active_filter_tags.is_empty()).then(|| {
+        let mut row = h_row().w_full().gap(px(6.0)).flex_wrap().child(
+            div()
+                .text_xs()
+                .text_color(to_hsla(p.muted))
+                .child(u_tr.usage_calls_active_filters()),
+        );
+        for tag in active_filter_tags {
+            row = row.child(inline_tag(tag, Tone::Accent, cx));
+        }
+        row.child(
+            btn_ghost("usage-calls-clear-flt", u_tr.usage_calls_clear_filters()).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.range = RangePreset::Day7;
+                    this.filter_source = None;
+                    this.filter_client_id = None;
+                    this.filter_key_id = None;
+                    this.filter_model = None;
+                    this.reload_all(cx);
+                }),
+            ),
+        )
+    });
+
     let footer_bar = h_row()
         .w_full()
         .justify_between()
+        .gap(px(8.0))
         .pt(px(4.0))
         .child(
             div()
                 .text_size(px(11.0))
                 .text_color(to_hsla(p.muted))
-                .child(
-                    crate::ui::Tr(view.lang)
-                        .usage()
-                        .usage_calls_call_logs_keep_every_request(),
-                ),
+                .child(SharedString::from(
+                    u_tr.usage_calls_call_logs_keep_every_request(
+                        LOG_MAX_DAYS,
+                        LOG_MAX_ROWS,
+                        CAPTURE_MAX_DAYS,
+                        CAPTURE_MAX_BYTES / (1024 * 1024),
+                    ),
+                )),
         )
         .child(
             btn_ghost(
                 "usage-go-retention",
-                crate::ui::tr(cx)
-                    .usage()
-                    .usage_calls_retention_d(view.retention_days),
+                u_tr.usage_calls_capture_settings_link(),
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.pending_handoff
-                    .set(Some(UsageHandoff::OpenSettings(SettingsSection::Usage)));
+                    .set(Some(UsageHandoff::OpenGatewayAccess));
                 cx.notify();
             })),
         );
@@ -333,6 +382,7 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
         .p(px(18.0))
         .gap(px(12.0))
         .child(filter_bar)
+        .children(inherited_filters_bar)
         .children(new_logs_banner)
         .child(table_card)
         .child(footer_bar);

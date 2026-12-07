@@ -1,32 +1,8 @@
-//! Price overrides, stored pricing rows and the end-to-end resolution of a price.
+//! Stored pricing rows and the end-to-end resolution of a price.
 
 use super::price;
-use crate::llm::usage::{Offer, Price, PriceOverride, PriceSource, PricingRows, decide};
-use spanbay_model::model_catalog::{
-    MAX_PRICE_PER_MTOK, ModelPricing, ModelRecord, PricingMode, normalize_currency,
-};
-
-fn override_row() -> PriceOverride {
-    PriceOverride {
-        provider_id: "deepseek".to_owned(),
-        model_id: "deepseek-chat".to_owned(),
-        input_per_mtok: 2.0,
-        output_per_mtok: 8.0,
-        cache_read_per_mtok: Some(0.5),
-        cache_write_per_mtok: None,
-        reasoning_per_mtok: None,
-        currency: "CNY".to_owned(),
-        updated_at_ms: 1,
-    }
-}
-
-/// `override_row` with a currency that needs normalising, validated.
-fn normalised_override() -> PriceOverride {
-    let mut row = override_row();
-    row.currency = " cny ".to_owned();
-    row.validated().unwrap()
-}
-
+use crate::llm::usage::{Offer, Price, PriceSource, PricingRows, decide};
+use spanbay_model::model_catalog::{ModelPricing, ModelRecord, PricingMode, normalize_currency};
 fn catalog(input: Option<f64>, output: Option<f64>) -> ModelRecord {
     ModelRecord {
         family: "f".to_owned(),
@@ -89,64 +65,11 @@ fn resolved(
 }
 
 #[test]
-fn override_validation_normalises_the_currency_and_accepts_zero_prices() {
-    let row = normalised_override();
-    assert_eq!(row.currency, "CNY");
-    assert!(row.validate().is_ok());
-
-    let mut zero = override_row();
-    zero.input_per_mtok = 0.0;
-    zero.output_per_mtok = 0.0;
-    assert!(zero.validated().is_ok());
-
-    let mut lower = override_row();
-    lower.currency = "cny".to_owned();
-    assert!(lower.validate().is_err());
-}
-
-#[test]
-fn override_validation_rejects_each_bad_field() {
-    let edits: [fn(&mut PriceOverride); 13] = [
-        |r| r.input_per_mtok = -0.01,
-        |r| r.output_per_mtok = f64::NAN,
-        |r| r.input_per_mtok = f64::INFINITY,
-        |r| r.output_per_mtok = MAX_PRICE_PER_MTOK + 1.0,
-        |r| r.cache_read_per_mtok = Some(-1.0),
-        |r| r.cache_write_per_mtok = Some(f64::NAN),
-        |r| r.reasoning_per_mtok = Some(f64::INFINITY),
-        |r| r.currency = "US".to_owned(),
-        |r| r.currency = "US1".to_owned(),
-        |r| r.currency = "USDT".to_owned(),
-        |r| r.currency = String::new(),
-        |r| r.provider_id = " ".to_owned(),
-        |r| r.model_id = String::new(),
-    ];
-    for edit in edits {
-        let mut r = override_row();
-        edit(&mut r);
-        assert!(r.validated().is_err());
-    }
-}
-
-#[test]
 fn currencies_normalise_to_upper_case_iso_codes() {
     assert_eq!(normalize_currency("eur").unwrap(), "EUR");
     for bad in ["€", "EU", "EU R", "XYZ"] {
         assert!(normalize_currency(bad).is_err());
     }
-}
-
-#[test]
-fn an_override_is_a_provider_scoped_custom_row() {
-    let row = normalised_override();
-    let as_pricing = row.to_pricing();
-    assert_eq!(PriceOverride::from_pricing(&as_pricing), Some(row));
-    assert_eq!(PriceOverride::from_pricing(&custom("", 1.0)), None);
-    assert_eq!(PriceOverride::from_pricing(&fixed("p", 1.0)), None);
-    assert_eq!(
-        PriceOverride::from_pricing(&ModelPricing::dynamic("p", "m")),
-        None
-    );
 }
 
 #[test]

@@ -716,6 +716,11 @@ impl AiGatewaySettings {
             5,
             86_400,
         )?;
+        if self.circuit_open_s > self.circuit_open_max_s {
+            return Err(AppError::validation(
+                "ai.gateway.circuit_open_s must be <= ai.gateway.circuit_open_max_s",
+            ));
+        }
         string_list(
             "ai.gateway.extra_allowed_hosts",
             &self.extra_allowed_hosts,

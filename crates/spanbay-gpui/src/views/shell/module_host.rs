@@ -498,19 +498,19 @@ impl ModuleHost {
         });
     }
 
-    /// Polls settings view for theme-preference, back-button, or cross-module jump signals.
-    pub fn poll_settings_signals<V: 'static>(
-        &self,
-        cx: &Context<V>,
-    ) -> (Option<ThemePreferences>, bool, Option<NavModule>) {
-        let Some(v) = &self.settings else {
-            return (None, false, None);
-        };
-        let s = v.read(cx);
-        (
-            s.take_pending_theme_prefs(),
-            s.take_pending_back(),
-            s.take_pending_navigate(),
+    pub(super) fn ensure_settings<V: 'static>(
+        &mut self,
+        settings_section: SettingsSection,
+        theme_prefs: ThemePreferences,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Entity<SettingsView> {
+        ensure_watched(
+            &mut self.settings,
+            &mut self._subscriptions,
+            |cx| SettingsView::new(settings_section, theme_prefs, window, cx),
+            SettingsView::has_pending_shell_signal,
+            cx,
         )
     }
 
@@ -570,14 +570,9 @@ impl ModuleHost {
             NavModule::Providers => self.ensure_providers(window, cx).into_any_element(),
             NavModule::Gateway => self.ensure_gateway(window, cx).into_any_element(),
             NavModule::Usage => self.ensure_usage(window, cx).into_any_element(),
-            NavModule::Settings => ensure_watched(
-                &mut self.settings,
-                &mut self._subscriptions,
-                |cx| SettingsView::new(settings_section, theme_prefs, window, cx),
-                SettingsView::has_pending_shell_signal,
-                cx,
-            )
-            .into_any_element(),
+            NavModule::Settings => self
+                .ensure_settings(settings_section, theme_prefs, window, cx)
+                .into_any_element(),
         }
     }
 }

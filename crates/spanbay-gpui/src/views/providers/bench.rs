@@ -10,7 +10,7 @@ use spanbay_desktop::core::app::{
     ProbeExportFormat, ProbeItem, ProbeRunInput, ProbeSummary, llm_key_list_impl,
     llm_model_list_impl, llm_probe_apply_impl, llm_probe_apply_preview_impl,
     llm_probe_apply_undo_impl, llm_probe_estimate_impl, llm_probe_export_impl,
-    llm_probe_results_impl, llm_probe_run_impl, llm_provider_list_impl,
+    llm_probe_results_impl, llm_probe_run_impl, llm_provider_list_impl, settings_get_impl,
 };
 use spanbay_desktop::core::llm::probe::plan::{CheckSelection, CheckSet};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
@@ -40,12 +40,15 @@ pub struct BenchView {
     pub(super) selected_provider_id: Option<String>,
     pub(super) selected_key_id: Option<String>,
     pub(super) check_set: CheckSet,
-    pub(super) concurrency: u8,
+    pub(crate) concurrency: u8,
     pub(super) include_disabled: bool,
     pub(super) filter: BenchFilter,
     pub(super) bench_page: usize,
     pub(super) bench_page_size: usize,
     pub(super) search_input: Entity<InputState>,
+    pub(crate) probe_timeout_input: Entity<InputState>,
+    pub(crate) probe_prompt_input: Entity<InputState>,
+    pub(super) probe_options_error: Option<String>,
     pub(super) selected_models: BTreeSet<String>,
     /// `(model_id, test_name) -> ProbeCellDto` for the active or loaded run.
     pub(super) cells: BTreeMap<(String, String), ProbeCellDto>,
@@ -63,7 +66,7 @@ pub struct BenchView {
     pub(super) flash: Option<(Tone, String)>,
     _subscriptions: Vec<Subscription>,
     _stream_task: Option<Task<()>>,
-    _tasks: Vec<Task<()>>,
+    pub(super) _tasks: Vec<Task<()>>,
 }
 
 impl BenchView {
@@ -74,6 +77,18 @@ impl BenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let prov_cfg = settings_get_impl(runtime(cx).state()).ai.providers;
+        let init_conc = prov_cfg.probe_concurrency.clamp(1, 2);
+        let probe_timeout_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(prov_cfg.probe_timeout_s.to_string())
+                .placeholder("30")
+        });
+        let probe_prompt_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(prov_cfg.default_test_prompt.clone())
+                .placeholder("Reply with the single word: pong")
+        });
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(crate::ui::tr(cx).providers().prov_bench_search_models())
@@ -92,12 +107,15 @@ impl BenchView {
             selected_provider_id: initial_provider,
             selected_key_id: None,
             check_set: CheckSet::Quick,
-            concurrency: 4,
+            concurrency: init_conc,
             include_disabled: false,
             filter: BenchFilter::All,
             bench_page: 0,
             bench_page_size: 50,
             search_input,
+            probe_timeout_input,
+            probe_prompt_input,
+            probe_options_error: None,
             selected_models: initial_models.into_iter().collect(),
             cells: BTreeMap::new(),
             estimate: None,

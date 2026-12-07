@@ -567,15 +567,17 @@ window.PD = window.PD || {};
             <table class="kv-table">
               <thead><tr><th style="width:74px">时间</th><th style="width:136px">客户端</th><th>模型与路由</th><th style="width:88px">协议模式</th><th style="width:110px">状态</th><th style="width:108px">TTFT / 总耗时</th></tr></thead>
               <tbody>
-                <tr class="clickable" data-drawer="call-detail"><td class="mono text-muted">14:32:04</td><td><b>Claude Code</b></td><td class="mono">DeepSeek/v4-pro</td><td><span class="tag tag-accent">转码</span></td><td><span class="tag tag-ok">200</span></td><td class="mono">388ms / 1.4s</td></tr>
-                <tr class="clickable" data-drawer="call-detail"><td class="mono text-muted">14:29:51</td><td><b>Codex CLI</b></td><td class="mono">DeepSeek/v4-pro → kimi-k2.6</td><td><span class="tag">直通</span></td><td><span class="tag tag-warn">200 · 故障转移</span></td><td class="mono">612ms / 2.1s</td></tr>
-                <tr class="clickable" data-drawer="call-detail"><td class="mono text-muted">14:27:19</td><td class="text-muted">匿名客户端 · 127.0.0.1</td><td class="mono">gpt-6.1</td><td><span class="tag tag-bad">已拦截</span></td><td><span class="tag tag-bad">401</span></td><td class="mono">— / 1ms</td></tr>
+                <tr class="clickable" data-drawer="usage-call"><td class="mono text-muted">14:32:04</td><td><b>Claude Code</b></td><td class="mono">DeepSeek/v4-pro</td><td><span class="tag tag-accent">转码</span></td><td><span class="tag tag-ok">200</span></td><td class="mono">388ms / 1.4s</td></tr>
+                <tr class="clickable" data-drawer="usage-call"><td class="mono text-muted">14:29:51</td><td><b>Codex CLI</b></td><td class="mono">DeepSeek/v4-pro → kimi-k2.6</td><td><span class="tag">直通</span></td><td><span class="tag tag-warn">200 · 故障转移</span></td><td class="mono">612ms / 2.1s</td></tr>
+                <tr class="clickable" data-drawer="usage-call"><td class="mono text-muted">14:27:19</td><td class="text-muted">匿名客户端 · 127.0.0.1</td><td class="mono">gpt-6.1</td><td><span class="tag tag-bad">已拦截</span></td><td><span class="tag tag-bad">401</span></td><td class="mono">— / 1ms</td></tr>
               </tbody>
             </table>
           </div>
           <div class="row-between"><span class="fs-2xs text-muted">仅展示本地网关代理流量（含 401/403/429 路由前拦截）· 点击任意行查看抓包详情、重放或复制 cURL</span><button class="text-accent fs-xs" data-nav-to="usage">查看网关费用统计 ↗</button></div>
         </div>`,
-      access: () => `
+      access: () => {
+        const cap = window.PD.usageCaptureMode || "errors_only";
+        return `
         <div class="gw-body">
           <div class="card-panel">
             <div class="card-panel-head"><span>服务与安全边界</span><span class="tag tag-ok">严格本机模式</span></div>
@@ -584,24 +586,38 @@ window.PD = window.PD || {};
             ${row("在局域网提供服务 (0.0.0.0)", "仅在信任内网临时共享时开启（需要至少一个有效客户端令牌）。", sw(false))}
             ${row("额外允许的 Host 名", "逗号分隔，用于 Docker / devcontainer 或隧道（如 host.docker.internal）。", `<span class="tag mono">localhost, 127.0.0.1</span>`)}
             ${row("启动时自动开启网关", "SpanBay 打开时自动启动网关。", sw(true))}
-            ${row("请求体调试捕获", "决定哪些网关交互保留请求与响应体供日志排障。", `<div class="seg"><button data-action="seg-pick">关闭</button><button class="active" data-action="seg-pick">仅出错时</button><button data-action="seg-pick">全部</button></div>`)}
           </div>
+          <div class="card-panel">
+            <div class="card-panel-head"><span>请求与响应正文捕获</span><span class="tag">上限 7天 / 200 MiB</span></div>
+            ${row(
+              "捕获模式",
+              "仅作用于本地网关转发流量，保存脱敏后的请求与响应正文供「用量与日志」排障、重放与复制 cURL（自动滚动清理；AI 运行由各标签页单独控制，对话与测试台不写入正文捕获）。",
+              `<div class="seg" id="usage-capture-seg"><button type="button" class="${cap === "off" ? "active" : ""}" data-action="seg-pick" data-usage-capture="off">关闭</button><button type="button" class="${cap === "errors_only" ? "active" : ""}" data-action="seg-pick" data-usage-capture="errors_only">仅错误</button><button type="button" class="${cap === "all" ? "active" : ""}" data-action="seg-pick" data-usage-capture="all">全部</button></div>`
+            )}
+            ${row(
+              "已捕获正文",
+              "当前已存 18 条（1.4 MiB），清空不影响用量统计与调用日志元数据。",
+              `<button type="button" class="btn btn-sm" data-toast="已清空本地捕获正文（释放 1.4 MiB）">清空已捕获正文…</button>`
+            )}
+          </div>
+          <div id="usage-capture-all-warn" class="alert-bar warn"${cap === "all" ? "" : " hidden"}><span class="dot dot-warn"></span><span class="flex-1">「全部」会把所有本地网关请求的完整提示词与响应存入本地数据库（上限 7天 / 200 MiB），请留意敏感上下文。</span></div>
           <div class="card-panel">
             <div class="card-panel-head"><span>当前接受的 Host 名称与运行控制</span></div>
             ${row("本机回环（始终接受）", "防重绑定策略：不发送 CORS 头，未知 Host 或 Origin 请求一律返回 403。", `<span class="mono fs-xs">127.0.0.1, localhost, [::1]</span>`)}
-            ${row("重置全部熔断器", "当上游故障恢复后，可手动清空所有服务商与模型的熔断器状态。", `<button class="btn btn-sm btn-danger" data-toast="已重置全部熔断器">重置全部熔断器</button>`)}
+            ${row("重置全部熔断器", "当上游故障恢复后，可手动清空所有服务商与模型的熔断器状态。", `<div class="row-center" style="gap:6px"><button class="btn btn-sm btn-ghost" data-nav-to="settings" data-set-page="ai/routing">熔断阈值 ↗</button><button class="btn btn-sm btn-danger" data-toast="已重置全部熔断器">重置全部熔断器</button></div>`)}
           </div>
-        </div>`,
+        </div>`;
+      },
       rules: () => `
         <div class="gw-body">
           <div class="card-panel">
-            <div class="card-panel-head"><span>网关备用规则（首个内容事件后绝不切换）</span><div class="row-center"><button class="btn btn-sm btn-ghost" data-nav-to="settings" data-set-page="ai/routing">重试与熔断参数 ↗</button><button class="btn btn-sm btn-primary" data-toast="已新增网关备用规则草稿">+ 添加规则</button></div></div>
+            <div class="card-panel-head"><span>网关备用规则（首个内容事件后绝不切换）</span><div class="row-center"><button class="btn btn-sm btn-ghost" data-nav-to="settings" data-set-page="ai/routing">重试与熔断参数 ↗</button><button type="button" class="btn btn-sm btn-primary" data-model-picker="gateway-rule">+ 添加规则 ▾</button></div></div>
             <table class="kv-table">
               <thead><tr><th>主模型</th><th>有序备用链</th><th style="width:90px">状态</th><th style="width:72px">今日命中</th><th style="width:140px">操作</th></tr></thead>
               <tbody>
-                <tr><td class="mono"><b>DeepSeek/deepseek-v4-pro</b></td><td><span class="tag mono">Moonshot/kimi-k2.6</span> → <span class="tag mono">Anthropic/claude-sonnet-5-5</span></td><td><span class="tag tag-ok">生效</span></td><td class="mono">214</td><td><button class="btn btn-sm btn-ghost" data-toast="预览路由顺序">预览</button> <button class="btn btn-sm" data-toast="编辑备用链">编辑</button></td></tr>
-                <tr><td class="mono"><b>Anthropic/claude-sonnet-5-5</b></td><td><span class="tag mono">OpenAI/gpt-6.1</span></td><td><span class="tag tag-ok">生效</span></td><td class="mono">78</td><td><button class="btn btn-sm btn-ghost" data-toast="预览路由顺序">预览</button> <button class="btn btn-sm" data-toast="编辑备用链">编辑</button></td></tr>
-                <tr><td class="mono"><b>DeepSeek/deepseek-v4-flash</b></td><td><span class="tag mono">Moonshot/kimi-k2.6</span> → <span class="tag mono">Ollama/qwen3-coder:30b</span></td><td><span class="tag tag-ok">生效</span></td><td class="mono">104</td><td><button class="btn btn-sm btn-ghost" data-toast="预览路由顺序">预览</button> <button class="btn btn-sm" data-toast="编辑备用链">编辑</button></td></tr>
+                <tr><td class="mono"><b>DeepSeek/deepseek-v4-pro</b></td><td><span class="tag mono">Moonshot/kimi-k2.6</span> → <span class="tag mono">Anthropic/claude-sonnet-5-5</span></td><td><span class="tag tag-ok">生效</span></td><td class="mono">214</td><td><button class="btn btn-sm btn-ghost" data-toast="预览路由顺序">预览</button> <button type="button" class="btn btn-sm" data-model-picker="gateway-rule">编辑</button></td></tr>
+                <tr><td class="mono"><b>Anthropic/claude-sonnet-5-5</b></td><td><span class="tag mono">OpenAI/gpt-6.1</span></td><td><span class="tag tag-ok">生效</span></td><td class="mono">78</td><td><button class="btn btn-sm btn-ghost" data-toast="预览路由顺序">预览</button> <button type="button" class="btn btn-sm" data-model-picker="gateway-rule">编辑</button></td></tr>
+                <tr><td class="mono"><b>DeepSeek/deepseek-v4-flash</b></td><td><span class="tag mono">Moonshot/kimi-k2.6</span> → <span class="tag mono">Ollama/qwen3-coder:30b</span></td><td><span class="tag tag-ok">生效</span></td><td class="mono">104</td><td><button class="btn btn-sm btn-ghost" data-toast="预览路由顺序">预览</button> <button type="button" class="btn btn-sm" data-model-picker="gateway-rule">编辑</button></td></tr>
               </tbody>
             </table>
           </div>
@@ -640,7 +656,7 @@ window.PD = window.PD || {};
                 <tr><td class="mono">deepseek-v4-pro <span class="tag" style="height:17px">推理</span> <span class="tag" style="height:17px">工具</span></td><td class="mono">128K / 16K</td><td class="mono text-right">¥1.00 / ¥4.00</td><td class="text-right"><span class="tag tag-ok">412 ms</span></td><td class="text-right">${sw(true)}</td></tr>
                 <tr><td class="mono">claude-sonnet-5-5 <span class="tag" style="height:17px">推理</span> <span class="tag" style="height:17px">视觉</span></td><td class="mono">200K / 64K</td><td class="mono text-right">¥1.50 / ¥7.50</td><td class="text-right"><span class="tag tag-ok">690 ms</span></td><td class="text-right">${sw(true)}</td></tr>
                 <tr><td class="mono">gemini-3.2-pro</td><td class="mono">1M / 64K</td><td class="mono text-right">¥0.62 / ¥5.00</td><td class="text-right"><span class="tag tag-bad">403 无权限</span></td><td class="text-right">${sw(true)}</td></tr>
-                <tr><td class="mono">gemini-4-neon <span class="tag tag-accent" style="height:17px">新增</span></td><td class="mono">—</td><td class="text-right"><span class="tag tag-warn">未定价</span></td><td class="text-right"><span class="tag tag-warn">超时</span></td><td class="text-right">${sw(true)}</td></tr>
+                <tr><td class="mono">gemini-4-neon <span class="tag tag-accent" style="height:17px">新增</span></td><td class="mono">—</td><td class="text-right"><button type="button" class="tag tag-warn" data-nav-to="settings" data-set-page="ai/catalog" data-models-state="unpriced">未定价 ↗</button></td><td class="text-right"><span class="tag tag-warn">超时</span></td><td class="text-right">${sw(true)}</td></tr>
               </tbody>
             </table>
             <div class="pg-bar" data-pg-bar="prov-models" data-pg-total="38" data-pg-size="50" data-pg-page="1">

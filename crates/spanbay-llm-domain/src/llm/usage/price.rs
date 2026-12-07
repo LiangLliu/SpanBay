@@ -1,18 +1,13 @@
-//! Model prices: the effective [`Price`] of a model, where it came from, and the legacy
-//! per-provider [`PriceOverride`] view of a `model_pricing` row.
+//! Model prices: the effective [`Price`] of a model and where it came from.
 //!
 //! Prices are per million tokens in a named currency, or per successful call. What a price costs
 //! is in `cost`; which price applies is in `basis`.
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_base::error::AppError;
 #[cfg(test)]
 use spanbay_model::model_catalog::ModelRecord;
-use spanbay_model::model_catalog::{
-    DEFAULT_CURRENCY, ModelPricing, PricingMode, check_price, normalize_currency,
-};
-
+use spanbay_model::model_catalog::{DEFAULT_CURRENCY, ModelPricing, PricingMode};
 /// Where an effective price came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -111,118 +106,7 @@ impl Price {
     }
 }
 
-/// A user-set per-token price for one model of one provider: the legacy view
-/// (`llm_price_override_*`, `AiConfig.price_overrides`) of a provider-scoped `custom` row of
-/// `model_pricing`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PriceOverride {
-    /// Provider the override applies to.
-    pub provider_id: String,
-    /// Model id as the provider names it.
-    pub model_id: String,
-    /// Per million uncached input tokens.
-    pub input_per_mtok: f64,
-    /// Per million output tokens.
-    pub output_per_mtok: f64,
-    /// Per million cache-read input tokens.
-    #[serde(default)]
-    pub cache_read_per_mtok: Option<f64>,
-    /// Per million cache-write input tokens.
-    #[serde(default)]
-    pub cache_write_per_mtok: Option<f64>,
-    /// Per million reasoning tokens.
-    #[serde(default)]
-    pub reasoning_per_mtok: Option<f64>,
-    /// ISO 4217 code; defaults to USD.
-    #[serde(default = "default_currency")]
-    pub currency: String,
-    /// When the override was saved, Unix ms.
-    #[serde(default)]
-    pub updated_at_ms: i64,
-}
-
 /// The serde default of a currency field: [`DEFAULT_CURRENCY`].
 pub(crate) fn default_currency() -> String {
     DEFAULT_CURRENCY.to_owned()
-}
-
-impl PriceOverride {
-    /// Checks the override as stored: ids present, every price finite and within
-    /// `0..=`[`MAX_PRICE_PER_MTOK`], currency already three upper-case letters.
-    ///
-    /// [`MAX_PRICE_PER_MTOK`]: spanbay_model::model_catalog::MAX_PRICE_PER_MTOK
-    ///
-    /// # Errors
-    /// [`AppError::validation`] naming the first problem.
-    pub fn validate(&self) -> Result<(), AppError> {
-        if self.provider_id.trim().is_empty() || self.model_id.trim().is_empty() {
-            return Err(AppError::validation(
-                "A price override needs a provider and a model",
-            ));
-        }
-        check_price("Input", self.input_per_mtok)?;
-        check_price("Output", self.output_per_mtok)?;
-        for (label, value) in [
-            ("Cache read", self.cache_read_per_mtok),
-            ("Cache write", self.cache_write_per_mtok),
-            ("Reasoning", self.reasoning_per_mtok),
-        ] {
-            if let Some(value) = value {
-                check_price(label, value)?;
-            }
-        }
-        if normalize_currency(&self.currency)? == self.currency {
-            Ok(())
-        } else {
-            Err(AppError::validation("Currency must be upper case"))
-        }
-    }
-
-    /// Normalises the currency (trim, upper case), then [`PriceOverride::validate`]s.
-    ///
-    /// # Errors
-    /// [`AppError::validation`] as [`PriceOverride::validate`] and [`normalize_currency`].
-    pub fn validated(mut self) -> Result<Self, AppError> {
-        self.currency = normalize_currency(&self.currency)?;
-        self.validate()?;
-        Ok(self)
-    }
-
-    /// The `model_pricing` row this override is.
-    #[must_use]
-    pub fn to_pricing(&self) -> ModelPricing {
-        ModelPricing {
-            provider_id: self.provider_id.clone(),
-            model_id: self.model_id.clone(),
-            mode: PricingMode::Custom,
-            per_call: None,
-            input_per_mtok: Some(self.input_per_mtok),
-            output_per_mtok: Some(self.output_per_mtok),
-            cache_read_per_mtok: self.cache_read_per_mtok,
-            cache_write_per_mtok: self.cache_write_per_mtok,
-            reasoning_per_mtok: self.reasoning_per_mtok,
-            currency: self.currency.clone(),
-            updated_at_ms: self.updated_at_ms,
-            catalog_family: None,
-        }
-    }
-
-    /// The override a provider-scoped `custom` row states; `None` for any other row.
-    #[must_use]
-    pub fn from_pricing(pricing: &ModelPricing) -> Option<Self> {
-        if pricing.mode != PricingMode::Custom || pricing.provider_id.is_empty() {
-            return None;
-        }
-        Some(Self {
-            provider_id: pricing.provider_id.clone(),
-            model_id: pricing.model_id.clone(),
-            input_per_mtok: pricing.input_per_mtok?,
-            output_per_mtok: pricing.output_per_mtok?,
-            cache_read_per_mtok: pricing.cache_read_per_mtok,
-            cache_write_per_mtok: pricing.cache_write_per_mtok,
-            reasoning_per_mtok: pricing.reasoning_per_mtok,
-            currency: pricing.currency.clone(),
-            updated_at_ms: pricing.updated_at_ms,
-        })
-    }
 }

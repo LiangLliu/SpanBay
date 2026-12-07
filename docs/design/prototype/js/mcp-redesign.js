@@ -198,7 +198,7 @@ window.PD = window.PD || {};
     "ai/agent": "Defaults", "ai/personalization": "Personalization", "ai/memory": "Project & trust",
     "ai/subagents": "Subagents", "ai/tools": "Tools", "ai/permissions": "Permissions",
     "ai/mcp": "MCP servers", "ai/skills": "Skills",
-    "ai/routing": "Retry & failover", "ai/catalog": "Models & pricing", "ai/usage": "Usage",
+    "ai/routing": "Retry & failover", "ai/catalog": "Models & pricing",
     advanced: "Advanced", about: "About",
   };
   const SETTINGS_GROUP_EN = {

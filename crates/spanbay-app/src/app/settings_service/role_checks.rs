@@ -2,9 +2,12 @@
 //! settings. Extracted here so `settings_service` validates settings patches against routing and
 //! catalog state without depending on `agent_service`.
 
+use std::sync::Arc;
+
 use crate::agent::model::SubagentRole;
 use crate::llm::capabilities::Capability;
 use crate::llm::catalog::CatalogIndex;
+use crate::llm::price_book::PriceBook;
 use crate::llm::router::{CallKind, RoutingSnapshot};
 use crate::llm::runtime::build_snapshot;
 use crate::llm::store::ModelRef;
@@ -24,10 +27,13 @@ pub fn role_kind_of(
 }
 
 /// Loads routing snapshot and catalog index for role and fallback checks (also on in-memory stores).
-pub fn load_routing_facts(state: &AppState) -> Result<(RoutingSnapshot, CatalogIndex), AppError> {
+pub fn load_routing_facts(state: &AppState) -> Result<(RoutingSnapshot, Arc<PriceBook>), AppError> {
     let store = state.store();
     let connection = store.connection();
-    Ok((build_snapshot(connection)?, CatalogIndex::load(connection)?))
+    Ok((
+        build_snapshot(connection)?,
+        state.llm.price_book_with(connection)?,
+    ))
 }
 
 /// Checks each newly selected role model in `next` against the routing facts: the model must
@@ -48,14 +54,15 @@ pub(super) fn check_role_models(
     if changed.is_empty() {
         return Ok(());
     }
-    let (snapshot, catalog) = load_routing_facts(state)?;
+    let (snapshot, book) = load_routing_facts(state)?;
+    let catalog = book.catalog_index();
     for (role, reference) in changed {
         let field = format!("ai.agent.role_models.{}", role.as_str());
         let model = snapshot.resolve_ref(reference).ok_or_else(|| {
             AppError::validation(format!("{field}: model {reference} does not exist"))
         })?;
         let shown = snapshot.display_ref(&model.provider_id, &model.model);
-        if role_kind_of(&snapshot, &catalog, &model) != Some(CallKind::Chat) {
+        if role_kind_of(&snapshot, catalog, &model) != Some(CallKind::Chat) {
             return Err(AppError::validation(format!(
                 "{field}: {shown} is not a chat model"
             )));
@@ -100,7 +107,8 @@ pub(super) fn check_agent_fallbacks(
     if changed.iter().all(|(_, chain)| chain.is_empty()) {
         return Ok(());
     }
-    let (snapshot, catalog) = load_routing_facts(state)?;
+    let (snapshot, book) = load_routing_facts(state)?;
+    let catalog = book.catalog_index();
     for (site, chain) in changed {
         let field = format!("ai.agent.fallbacks.{site}");
         for reference in chain {
@@ -110,7 +118,7 @@ pub(super) fn check_agent_fallbacks(
                 .ok_or_else(|| {
                     AppError::validation(format!("{field}: model {reference} does not exist"))
                 })?;
-            if role_kind_of(&snapshot, &catalog, &model) != Some(CallKind::Chat) {
+            if role_kind_of(&snapshot, catalog, &model) != Some(CallKind::Chat) {
                 let shown = snapshot.display_ref(&model.provider_id, &model.model);
                 return Err(AppError::validation(format!(
                     "{field}: {shown} is not a chat model"

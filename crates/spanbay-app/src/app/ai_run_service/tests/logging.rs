@@ -9,7 +9,8 @@ use super::support::{Fx, WS, body_for, pong, upstream};
 use crate::app::history_get_impl;
 use crate::llm::ai_run::{AiRunStatus, CostNoteCode};
 use crate::llm::gateway::tests::{Fake, Reply};
-use crate::llm::usage::{PriceOverride, PriceSource};
+use crate::llm::model_catalog::{ModelPricing, PricingMode};
+use crate::llm::usage::PriceSource;
 use crate::llm::wire::Protocol;
 use crate::workspace::ai_request::RequestMode;
 use crate::workspace::models::HistoryOriginRef;
@@ -29,17 +30,12 @@ async fn streamed_fixture() -> (Fx, Fake, String) {
     (fx, fake, provider)
 }
 
-fn price(provider: &str) -> PriceOverride {
-    PriceOverride {
-        provider_id: provider.to_owned(),
-        model_id: "m".to_owned(),
-        input_per_mtok: 1.0,
-        output_per_mtok: 2.0,
-        cache_read_per_mtok: None,
-        cache_write_per_mtok: None,
-        reasoning_per_mtok: None,
-        currency: "USD".to_owned(),
-        updated_at_ms: 0,
+fn price(provider: &str) -> ModelPricing {
+    ModelPricing {
+        mode: PricingMode::Custom,
+        input_per_mtok: Some(1.0),
+        output_per_mtok: Some(2.0),
+        ..ModelPricing::dynamic(provider, "m")
     }
 }
 

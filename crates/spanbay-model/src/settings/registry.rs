@@ -304,7 +304,9 @@ const TABLE: &[Row] = &[
     Row::new("ai.gateway.idle_timeout_s", RegistryKind::DurationS).range(1, 3_600),
     int("ai.gateway.circuit_failure_threshold", 1, 100),
     Row::new("ai.gateway.circuit_window_s", RegistryKind::DurationS).range(1, 3_600),
-    Row::new("ai.gateway.circuit_open_s", RegistryKind::DurationS).range(5, 3_600),
+    Row::new("ai.gateway.circuit_open_s", RegistryKind::DurationS)
+        .range(5, 3_600)
+        .cross(&[("ai.gateway.circuit_open_max_s", CrossRuleKind::Le)]),
     Row::new("ai.gateway.circuit_open_max_s", RegistryKind::DurationS).range(5, 86_400),
     choice("ai.gateway.capture_mode", &["off", "errors_only", "all"]),
     flag("ai.providers.catalog_auto_refresh"),

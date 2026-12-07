@@ -8,7 +8,9 @@ use super::{KEYED_ALL, KeyedPricing, list_aliases, list_provider_pricing, read_k
 use crate::llm::catalog::{self, CatalogIndex, ModelOffers};
 use crate::llm::store::{Provider, list_models, list_providers};
 use spanbay_base::error::AppError;
-use spanbay_model::model_catalog::{ModelCatalogQuery, ModelCatalogRow, UNLISTED_PREFIX};
+use spanbay_model::model_catalog::{
+    ModelCatalogFamily, ModelCatalogQuery, ModelCatalogRow, UNLISTED_PREFIX,
+};
 
 /// Most offer rows a model detail view lists.
 const DETAIL_OFFER_LIMIT: u32 = 500;
@@ -23,6 +25,10 @@ pub struct PriceBookSnapshot {
     pub offers: HashMap<String, ModelOffers>,
     /// The model of every catalog row: `(family, model_id) -> model_key`.
     pub key_of: HashMap<(String, String), String>,
+    /// Every catalog family with its row count, sorted by display name then id.
+    pub families: Vec<ModelCatalogFamily>,
+    /// Every catalog publisher with its model count (labs first).
+    pub publishers: Vec<ModelCatalogFamily>,
     /// Every pricing row, ordered by provider then model, those never keyed included.
     pub pricing: Vec<KeyedPricing>,
     /// The catalog family each provider follows: `provider_id -> family`.
@@ -40,11 +46,13 @@ pub struct PriceBookSnapshot {
 /// # Errors
 /// [`AppError::Database`] on `SQLite` failure.
 pub fn load_price_book_snapshot(connection: &Connection) -> Result<PriceBookSnapshot, AppError> {
-    let (offers, key_of) = catalog::all_offers(connection)?;
+    let catalog = catalog::load_index_and_offers(connection)?;
     Ok(PriceBookSnapshot {
-        index: CatalogIndex::load(connection)?,
-        offers,
-        key_of,
+        index: catalog.index,
+        offers: catalog.offers,
+        key_of: catalog.key_of,
+        families: catalog.families,
+        publishers: catalog.publishers,
         pricing: read_keyed(connection, KEYED_ALL, &[])?,
         bases: list_provider_pricing(connection)?
             .into_iter()
@@ -78,6 +86,7 @@ pub fn model_detail_catalog(
     connection: &Connection,
     model_key: &str,
     in_use: u32,
+    cached_offers: Option<&ModelOffers>,
 ) -> Result<ModelDetailCatalog, AppError> {
     let offers = if model_key.starts_with(UNLISTED_PREFIX) {
         Vec::new()
@@ -94,7 +103,7 @@ pub fn model_detail_catalog(
         .rows
     };
     Ok(ModelDetailCatalog {
-        row: catalog::model_row(connection, model_key, in_use)?,
+        row: catalog::model_row(connection, model_key, in_use, cached_offers)?,
         offers,
     })
 }

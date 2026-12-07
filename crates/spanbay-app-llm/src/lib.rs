@@ -36,7 +36,6 @@ mod model_catalog;
 mod models;
 mod models_drift;
 mod overview;
-mod price_book;
 mod probe;
 mod provider_draft;
 mod provider_view;
@@ -90,6 +89,10 @@ pub use impact::{
     GatewayRule, Impact, ImpactClient, RoutePreview, RoutePreviewItem, llm_gateway_rules_impl,
     llm_provider_impact_impl, llm_provider_mark_reviewed_impl, llm_route_preview_impl,
 };
+pub use llm::price_book::{
+    EffectivePriceState, EffectivePriceView, ModelPriceDetail, ProviderModelPrice,
+    ProviderPricingView, UnlistedModel,
+};
 pub use logs::{
     Availability, DiagnosticsBundleInput, LogDetailDto, ReplayStarted, llm_log_capture_stats_impl,
     llm_log_clear_impl, llm_log_count_impl, llm_log_curl_impl, llm_log_delete_capture_impl,
@@ -98,11 +101,12 @@ pub use logs::{
     llm_log_replay_cancel_impl, llm_log_replay_impl, llm_log_search_bodies_impl,
 };
 pub use model_catalog::{
-    llm_model_alias_save_impl, llm_model_catalog_config_save_impl, llm_model_catalog_list_impl,
-    llm_model_catalog_status_impl, llm_model_catalog_sync_impl, llm_model_catalog_user_delete_impl,
-    llm_model_catalog_user_save_impl, llm_model_price_detail_impl, llm_model_pricing_delete_impl,
-    llm_model_pricing_save_impl, llm_model_unlisted_impl, llm_provider_pricing_list_impl,
-    llm_provider_pricing_save_impl,
+    llm_catalog_families_impl, llm_model_alias_delete_impl, llm_model_alias_save_impl,
+    llm_model_catalog_config_save_impl, llm_model_catalog_list_impl, llm_model_catalog_status_impl,
+    llm_model_catalog_sync_impl, llm_model_catalog_user_delete_impl,
+    llm_model_catalog_user_save_impl, llm_model_catalog_user_save_with_pricing_impl,
+    llm_model_price_detail_impl, llm_model_pricing_delete_impl, llm_model_pricing_save_impl,
+    llm_model_unlisted_impl, llm_provider_pricing_list_impl, llm_provider_pricing_save_impl,
 };
 pub use models::{
     llm_models_drift_ack_impl, llm_models_refresh_impl, llm_models_set_enabled_impl,
@@ -110,10 +114,6 @@ pub use models::{
 };
 pub use models_drift::{DriftApplyReport, llm_models_drift_apply_impl};
 pub use overview::{BaseUrlRow, ClientRow, EndpointRow, GatewayOverviewDto, HostNames};
-pub use price_book::{
-    EffectivePriceState, EffectivePriceView, ModelPriceDetail, ProviderModelPrice,
-    ProviderPricingView, UnlistedModel,
-};
 pub use probe::{
     ApplyReportDto, ExportFile, ProbeApplyPreviewDto, ProbeCellDto, ProbeEstimateDto, ProbeEvent,
     ProbeExportFilter, ProbeExportFormat, ProbeItem, ProbeRunInput, ProbeSummary, RecoveredRun,
@@ -148,8 +148,8 @@ pub use status::{
     llm_provider_status_list_impl, llm_status_recompute_impl,
 };
 pub use usage::{
-    UsageRetentionPreview, llm_price_override_list_impl, llm_usage_failures_impl,
-    llm_usage_latency_impl, llm_usage_latency_modes_impl, llm_usage_retention_preview_impl,
+    UsageRetentionPreview, llm_usage_failures_impl, llm_usage_latency_impl,
+    llm_usage_latency_modes_impl, llm_usage_prune_now_impl, llm_usage_retention_preview_impl,
     llm_usage_set_tz_offset_impl, llm_usage_summary_impl,
 };
 

@@ -68,11 +68,11 @@ impl CatalogIndex {
                 .query_map([], row_record)?
                 .collect()
         };
-        Ok(Self::new(read().map_err(db_error)?))
+        Ok(Self::from_records(read().map_err(db_error)?))
     }
 
     /// Indexes `records`, in any order.
-    fn new(records: Vec<ModelRecord>) -> Self {
+    pub(super) fn from_records(records: Vec<ModelRecord>) -> Self {
         let by_tie = |a: &ModelRecord, b: &ModelRecord| tie_key(a).cmp(&tie_key(b));
         let by_tie_then_id = |a: &ModelRecord, b: &ModelRecord| {
             by_tie(a, b).then_with(|| a.model_id.cmp(&b.model_id))

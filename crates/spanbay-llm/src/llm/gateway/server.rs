@@ -84,9 +84,8 @@ pub(super) enum Control {
     Abort,
 }
 
-/// The failover settings the gateway started with: a change of the Failover group applies after
-/// a restart only, so the request path reads these, never the live
-/// settings.
+/// Failover parameters derived live from `ai.gateway` settings on each incoming request so
+/// changes in Settings › Models › Calls & Failover apply immediately without restarting.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Failover {
     pub(super) circuit: CircuitConfig,
@@ -104,7 +103,6 @@ pub(super) struct Shared {
     /// Listening on all interfaces: the Host guard also accepts the machine's LAN names.
     pub(super) lan: bool,
     pub(super) limits: Limits,
-    pub(super) failover: Failover,
     pub(super) requests: AtomicU64,
     pub(super) in_flight: AtomicU64,
     pub(super) open_connections: AtomicU64,
@@ -127,6 +125,19 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    /// Reads live failover, timeout, and circuit-breaker parameters from `LlmRuntime`.
+    #[must_use]
+    pub(super) fn failover(&self) -> Failover {
+        let settings = self.llm.settings();
+        let gateway = &settings.ai.gateway;
+        Failover {
+            circuit: circuit_config(gateway),
+            max_attempts: usize::from(gateway.max_retries) + 1,
+            first_byte: Duration::from_secs(u64::from(gateway.first_byte_timeout_s)),
+            idle: Duration::from_secs(u64::from(gateway.idle_timeout_s)),
+        }
+    }
+
     /// Builds the state over the runtime's log writer (started on first use).
     pub(super) fn new(
         llm: Arc<LlmRuntime>,
@@ -135,14 +146,6 @@ impl Shared {
         limits: Limits,
         lan_names: Arc<LanNames>,
     ) -> Result<Self, AppError> {
-        let settings = llm.settings();
-        let gateway = &settings.ai.gateway;
-        let failover = Failover {
-            circuit: circuit_config(gateway),
-            max_attempts: usize::from(gateway.max_retries) + 1,
-            first_byte: Duration::from_secs(u64::from(gateway.first_byte_timeout_s)),
-            idle: Duration::from_secs(u64::from(gateway.idle_timeout_s)),
-        };
         let log = llm.log_with(limits.log_queue)?;
         let seen_tokens = Arc::clone(log.seen());
         Ok(Self {
@@ -150,7 +153,6 @@ impl Shared {
             port,
             lan,
             limits,
-            failover,
             requests: AtomicU64::new(0),
             in_flight: AtomicU64::new(0),
             open_connections: AtomicU64::new(0),

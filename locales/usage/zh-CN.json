@@ -52,7 +52,7 @@
   "usage.call_drawer_tabs.upstream_request_body": "上游请求正文",
   "usage.call_drawer_tabs.upstream_url": "上游 URL",
   "usage.calls.adjust_filters_above_or_send": "调整上方搜索或筛选条件，或通过网关、对话与 AI 请求发起新的调用。",
-  "usage.calls.call_logs_keep_every_request": "调用日志保留全部请求（含网关路由前拒绝）；用量统计仅计已路由至服务商的调用 · 点击任意行查看详情抽屉",
+  "usage.calls.call_logs_keep_every_request": "调用日志固定保留 {log_days}天 / {log_rows}条 · 捕获正文上限 {cap_days}天 / {cap_mb} MiB · 点击任意行查看详情",
   "usage.calls.clear_captures_kb": "清理捕获 ({bytes} KB)",
   "usage.calls.clear_logs": "清空日志…",
   "usage.calls.failover": "故障转移",
@@ -60,7 +60,6 @@
   "usage.calls.model_route": "模型与路由",
   "usage.calls.new_logs_jump": "有 {count}条新日志 · 返回第 1 页",
   "usage.calls.no_matching_call_logs": "没有匹配的调用日志",
-  "usage.calls.retention_d": "日志保留策略：{retention_days}天 ↗",
   "usage.calls.search_placeholder": "筛选：is:failed source:gateway model:deepseek body:<关键词>…",
   "usage.calls.source_client": "来源 / 客户端",
   "usage.calls.ttft_total": "首字 / 总耗时",
@@ -100,7 +99,7 @@
   "usage.overview.gateway_client": "按网关客户端",
   "usage.overview.in_out_cache": "输入 {input_tokens} · 输出 {output_tokens} · 缓存 {cached_tokens}",
   "usage.overview.key_all": "密钥 全部",
-  "usage.overview.model_s_unpriced": "{unpriced}个模型未设置单价",
+  "usage.overview.model_s_unpriced": "{unpriced}个模型未设置单价 ↗",
   "usage.overview.no_latency_samples": "暂无耗时样本",
   "usage.overview.provider_key": "按服务商密钥",
   "usage.overview.range": "时间范围",
@@ -140,5 +139,8 @@
   "usage.usage.permanently_delete_matching_call_log": "确定永久删除当前筛选范围内的 {count}条调用日志及其捕获正文吗？此操作无法撤销。",
   "usage.usage.updated": "更新于 {updated_at_ms}",
   "usage.vocab.source.agent": "对话",
-  "usage.vocab.source.gateway": "网关"
+  "usage.vocab.source.gateway": "网关",
+  "usage.calls.capture_settings_link": "网关正文捕获 ↗",
+  "usage.calls.active_filters": "当前生效筛选：",
+  "usage.calls.clear_filters": "清除筛选"
 }

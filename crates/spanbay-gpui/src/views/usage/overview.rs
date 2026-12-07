@@ -3,19 +3,20 @@
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::time::format_local_date;
 
 use crate::ui::{
-    Anchor, ScrollableElement as _, UiIcon, btn_ghost, h_row, icon_xs, kpi_card, menu_option,
+    Anchor, ScrollableElement as _, UiIcon, btn_ghost, card, h_row, icon_xs, kpi_card, menu_option,
     palette, popover, popover_header, select_pill, to_hsla, v_col,
 };
+use crate::views::settings::catalog::CatalogTab;
 
 use super::breakdown::render_breakdown_card;
 use super::chart::render_trend_chart;
-use super::state::{RangePreset, UsageView, fmt_compact, fmt_cost_map, fmt_latency};
+use super::state::{RangePreset, UsageHandoff, UsageView, fmt_compact, fmt_cost_map, fmt_latency};
 
 pub fn render_overview(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement {
     let body = v_col()
@@ -341,6 +342,55 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
             .to_owned(),
     };
 
+    let p = palette(cx);
+    let cost_card = if unpriced > 0 {
+        card(cx).flex_1().min_w_0().p(px(14.0)).child(
+            v_col()
+                .gap(px(4.0))
+                .child(
+                    div().text_xs().text_color(to_hsla(p.muted)).child(
+                        crate::ui::Tr(view.lang)
+                            .usage()
+                            .usage_overview_estimated_cost(),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(to_hsla(p.ink))
+                        .truncate()
+                        .child(cost_val),
+                )
+                .child(
+                    div()
+                        .id("usage-kpi-unpriced")
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(to_hsla(p.warn))
+                        .truncate()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pending_handoff.set(Some(UsageHandoff::OpenCatalog {
+                                tab: CatalogTab::Unlisted,
+                                query: None,
+                            }));
+                            cx.notify();
+                        }))
+                        .child(SharedString::from(cost_sub)),
+                ),
+        )
+    } else {
+        kpi_card(
+            crate::ui::Tr(view.lang)
+                .usage()
+                .usage_overview_estimated_cost(),
+            cost_val,
+            Some(SharedString::from(cost_sub)),
+            cx,
+        )
+    };
+
     h_row()
         .w_full()
         .gap(px(10.0))
@@ -350,14 +400,7 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
             Some(SharedString::from(calls_sub)),
             cx,
         ))
-        .child(kpi_card(
-            crate::ui::Tr(view.lang)
-                .usage()
-                .usage_overview_estimated_cost(),
-            cost_val,
-            Some(SharedString::from(cost_sub)),
-            cx,
-        ))
+        .child(cost_card)
         .child(kpi_card(
             "Token",
             fmt_compact(totals.total_tokens()),

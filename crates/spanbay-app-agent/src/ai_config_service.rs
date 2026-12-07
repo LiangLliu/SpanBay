@@ -21,7 +21,6 @@ use crate::error::AppError;
 use crate::llm::health::HealthSnapshot;
 use crate::llm::status::ProviderStatusDto;
 use crate::llm::store::{GatewayClient, ProbeResult, ProviderKey, ProviderModel};
-use crate::llm::usage::PriceOverride;
 
 use crate::agent_service::{
     AgentToolEntry, BlockedRule, agent_blocked_rules_impl, agent_mcp_last_seq,
@@ -32,8 +31,7 @@ use crate::app::AppState;
 use crate::app::app_info_service::{SecretStoreState, secret_store_state};
 use spanbay_app_llm::{
     ProviderView, llm_gateway_client_list_impl, llm_key_list_impl, llm_model_list_impl,
-    llm_price_override_list_impl, llm_probe_results_impl, llm_provider_list_view_impl,
-    llm_provider_status_list_impl,
+    llm_probe_results_impl, llm_provider_list_view_impl, llm_provider_status_list_impl,
 };
 
 /// The outcome of the last test of one model, over all keys of its provider.
@@ -96,8 +94,6 @@ pub enum AiResource {
     ToolPolicies,
     /// `rules`.
     Rules,
-    /// `price_overrides`.
-    PriceOverrides,
 }
 
 /// Everything Settings › AI lists, in one zero-secret snapshot.
@@ -130,8 +126,6 @@ pub struct AiConfigDto {
     pub rules: Vec<PermissionRule>,
     /// The commands the shell tool refuses.
     pub blocked: Vec<BlockedRule>,
-    /// Price overrides.
-    pub price_overrides: Vec<PriceOverride>,
     /// Whether the secret store can be read and written.
     pub secret_store: SecretStoreState,
     /// Parts whose read failed; their lists above are empty placeholders, not "none".
@@ -275,11 +269,6 @@ fn read_stored(state: &AppState, degraded: &mut BTreeSet<AiResource>) -> AiConfi
             degraded,
         ),
         blocked: agent_blocked_rules_impl(state),
-        price_overrides: part(
-            llm_price_override_list_impl(state),
-            AiResource::PriceOverrides,
-            degraded,
-        ),
         secret_store: secret_store_state(state),
         degraded: Vec::new(),
         last_seq: 0,

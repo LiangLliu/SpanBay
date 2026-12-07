@@ -195,9 +195,366 @@ async fn manual_sync_refuses_while_another_sync_holds_the_flight() {
 }
 
 #[tokio::test]
+async fn alias_delete_unlinks_provider_model_and_emits_catalog_changed() {
+    let fx = Fx::new();
+    let saved_model =
+        llm_model_catalog_user_save_impl(&fx.state, user_model("openai", "gpt-4o")).unwrap();
+    let target_key = saved_model.model_key;
+    let wired = fx.provider("Relay", 1, &["custom-aliased-m1"]);
+
+    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+    llm_model_alias_save_impl(
+        &fx.state,
+        ModelAlias {
+            provider_id: wired.provider_id.clone(),
+            model_id: "custom-aliased-m1".to_owned(),
+            model_key: target_key.clone(),
+            updated_at_ms: 0,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
+    let detail = llm_model_price_detail_impl(&fx.state, target_key)
+        .await
+        .unwrap();
+    assert!(
+        detail
+            .providers
+            .iter()
+            .any(|p| p.provider_id == wired.provider_id
+                && p.model_id == "custom-aliased-m1"
+                && p.aliased),
+        "aliased provider model must report aliased = true in detail view"
+    );
+
+    assert!(
+        llm_model_alias_delete_impl(
+            &fx.state,
+            wired.provider_id.clone(),
+            "custom-aliased-m1".into()
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !llm_model_alias_delete_impl(&fx.state, wired.provider_id, "custom-aliased-m1".into())
+            .await
+            .unwrap()
+    );
+    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomically() {
+    use spanbay_model::model_catalog::{ModelRecord, PriceBasisKind};
+
+    let fx = Fx::new();
+    {
+        let store = fx.state.store();
+        catalog::apply_sync(
+            store.connection(),
+            &[ModelRecord {
+                family: "openai".into(),
+                family_name: "OpenAI".into(),
+                model_id: "gpt-4o".into(),
+                name: "GPT-4o".into(),
+                currency: "USD".into(),
+                input_per_mtok: Some(2.5),
+                output_per_mtok: Some(10.0),
+                synced_at_ms: 100,
+                ..ModelRecord::default()
+            }],
+            100,
+            1,
+        )
+        .unwrap();
+    }
+    let wired = fx.provider("Relay", 1, &["custom-gpt4o"]);
+    llm_model_pricing_save_impl(
+        &fx.state,
+        ModelPricing {
+            mode: PricingMode::Custom,
+            input_per_mtok: Some(9.0),
+            output_per_mtok: Some(27.0),
+            ..ModelPricing::dynamic(&wired.provider_id, "custom-gpt4o")
+        },
+    )
+    .unwrap();
+
+    let before = llm_model_unlisted_impl(&fx.state).await.unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(
+        before[0].effective.as_ref().unwrap().price.input_per_mtok,
+        9.0
+    );
+
+    // A rejected mapping must not drop the existing custom price.
+    assert!(
+        llm_model_alias_save_impl(
+            &fx.state,
+            ModelAlias {
+                provider_id: wired.provider_id.clone(),
+                model_id: "custom-gpt4o".into(),
+                model_key: "id:nonexistent".into(),
+                updated_at_ms: 0,
+            },
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        llm_model_unlisted_impl(&fx.state).await.unwrap()[0]
+            .effective
+            .as_ref()
+            .unwrap()
+            .price
+            .input_per_mtok,
+        9.0
+    );
+
+    // Mapping to the catalog model atomically clears the stale custom row so catalog pricing applies.
+    llm_model_alias_save_impl(
+        &fx.state,
+        ModelAlias {
+            provider_id: wired.provider_id.clone(),
+            model_id: "custom-gpt4o".into(),
+            model_key: "openai/gpt-4o".into(),
+            updated_at_ms: 0,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
+    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+        .await
+        .unwrap();
+    let mapped = detail
+        .providers
+        .iter()
+        .find(|p| p.provider_id == wired.provider_id && p.model_id == "custom-gpt4o")
+        .expect("mapped provider row present");
+    assert!(mapped.aliased);
+    assert!(
+        mapped.pricing.is_none(),
+        "stale custom override must be removed"
+    );
+    let eff = mapped.effective.as_ref().expect("catalog price effective");
+    assert_eq!(eff.basis.kind, PriceBasisKind::Official);
+    assert_eq!(
+        (eff.price.input_per_mtok, eff.price.output_per_mtok),
+        (2.5, 10.0)
+    );
+}
+
+#[tokio::test]
 #[ignore = "network: downloads https://models.dev/api.json"]
 async fn live_sync_against_models_dev() {
     let fx = Fx::new();
     let report = llm_model_catalog_sync_impl(&fx.state, None).await.unwrap();
     assert!(report.total_remote > 5_000);
+}
+
+#[tokio::test]
+async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
+    use crate::llm::catalog::{ModelRecord, apply_sync};
+    use crate::llm::store::{ProviderModel, get_provider};
+    use crate::models::llm_models_set_enabled_impl;
+    use crate::providers::{llm_model_save_impl, llm_provider_save_impl};
+    use spanbay_model::model_catalog::{ModelAlias, ModelPricing, PricingMode, RelayPricing};
+
+    let fx = Fx::new();
+    with_connection(&fx.state, |c| {
+        apply_sync(
+            c,
+            &[
+                ModelRecord {
+                    family: "openai".into(),
+                    family_name: "OpenAI".into(),
+                    model_id: "gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    input_per_mtok: Some(2.5),
+                    output_per_mtok: Some(10.0),
+                    currency: "USD".into(),
+                    ..ModelRecord::default()
+                },
+                ModelRecord {
+                    family: "openrouter".into(),
+                    family_name: "OpenRouter".into(),
+                    model_id: "openai/gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    canonical_id: "openai/gpt-4o".into(),
+                    input_per_mtok: Some(3.0),
+                    output_per_mtok: Some(12.0),
+                    currency: "USD".into(),
+                    ..ModelRecord::default()
+                },
+            ],
+            1,
+            0,
+        )
+        .map(|_| ())
+    })
+    .unwrap();
+    fx.state.llm.touch();
+
+    let wired = fx.provider("Relay", 1, &["gpt-4o", "mystery-1"]);
+    // First read populates cache; second read at the same version reuses the exact Arc.
+    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+    let book_v1 = fx
+        .state
+        .llm
+        .cached_price_book()
+        .expect("price book cached after read");
+    let _ = llm_provider_pricing_list_impl(&fx.state).await.unwrap();
+    let book_v1_again = fx.state.llm.cached_price_book().unwrap();
+    assert!(Arc::ptr_eq(&book_v1, &book_v1_again));
+
+    // 1. model_pricing save/delete invalidates cache.
+    llm_model_pricing_save_impl(
+        &fx.state,
+        ModelPricing {
+            mode: PricingMode::Custom,
+            input_per_mtok: Some(9.0),
+            output_per_mtok: Some(18.0),
+            ..ModelPricing::dynamic(&wired.provider_id, "gpt-4o")
+        },
+    )
+    .unwrap();
+    assert!(fx.state.llm.cached_price_book().is_none());
+    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        detail.providers[0]
+            .effective
+            .as_ref()
+            .unwrap()
+            .price
+            .input_per_mtok,
+        9.0
+    );
+    assert!(llm_model_pricing_delete_impl(&fx.state, &wired.provider_id, "gpt-4o").unwrap());
+    assert!(fx.state.llm.cached_price_book().is_none());
+
+    // 2. provider_pricing save invalidates cache and refreshes provider basis.
+    let views = llm_provider_pricing_save_impl(
+        &fx.state,
+        wired.provider_id.clone(),
+        Some("openrouter".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(views[0].catalog_family.as_deref(), Some("openrouter"));
+    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        detail.providers[0]
+            .effective
+            .as_ref()
+            .unwrap()
+            .price
+            .input_per_mtok,
+        3.0
+    );
+
+    // 3. provider save (quirks.relay_pricing) invalidates cache.
+    let mut provider = with_connection(&fx.state, |c| get_provider(c, &wired.provider_id))
+        .unwrap()
+        .unwrap();
+    provider.quirks.relay_pricing = Some(RelayPricing {
+        multiplier: 2.0,
+        currency: Some("CNY".into()),
+    });
+    llm_provider_save_impl(&fx.state, provider).unwrap();
+    assert!(fx.state.llm.cached_price_book().is_none());
+    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+        .await
+        .unwrap();
+    let eff = detail.providers[0].effective.as_ref().unwrap();
+    assert_eq!(
+        (eff.price.input_per_mtok, eff.price.currency.as_str()),
+        (6.0, "CNY")
+    );
+
+    // 4. model_alias save/delete invalidates cache.
+    llm_model_alias_save_impl(
+        &fx.state,
+        ModelAlias {
+            provider_id: wired.provider_id.clone(),
+            model_id: "mystery-1".into(),
+            model_key: "openai/gpt-4o".into(),
+            updated_at_ms: 0,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
+    assert!(
+        llm_model_alias_delete_impl(&fx.state, wired.provider_id.clone(), "mystery-1".into())
+            .await
+            .unwrap()
+    );
+    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+
+    // 5. user catalog model save/delete invalidates cache.
+    llm_model_catalog_user_save_impl(&fx.state, user_model("custom", "mystery-1")).unwrap();
+    assert!(fx.state.llm.cached_price_book().is_none());
+    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
+    assert!(llm_model_catalog_user_delete_impl(&fx.state, "custom", "mystery-1").unwrap());
+    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+
+    // 6. provider model enable/save invalidates cache (`in_use` & unlisted).
+    llm_models_set_enabled_impl(
+        &fx.state,
+        &wired.provider_id,
+        &[("mystery-1".into(), false)],
+    )
+    .unwrap();
+    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
+    llm_model_save_impl(
+        &fx.state,
+        ProviderModel {
+            provider_id: wired.provider_id.clone(),
+            model_id: "mystery-2".into(),
+            enabled: true,
+            ..ProviderModel::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+
+    // 7. Switching a custom model from Fixed per-call back to Custom token rates atomically deletes
+    // the global Fixed model_pricing row so catalog token rates take effect immediately.
+    let mut fixed_override = ModelPricing::dynamic("", "mystery-2");
+    fixed_override.mode = PricingMode::Fixed;
+    fixed_override.per_call = Some(0.05);
+    fixed_override.currency = "USD".into();
+    let saved_fixed = llm_model_catalog_user_save_with_pricing_impl(
+        &fx.state,
+        user_model("custom", "mystery-2"),
+        Some(fixed_override),
+    )
+    .unwrap();
+    assert_eq!(saved_fixed.pricing.mode, PricingMode::Fixed);
+    assert_eq!(saved_fixed.pricing.per_call, Some(0.05));
+
+    let mut token_priced = user_model("custom", "mystery-2");
+    token_priced.input_per_mtok = Some(3.0);
+    token_priced.output_per_mtok = Some(9.0);
+    let saved_custom =
+        llm_model_catalog_user_save_with_pricing_impl(&fx.state, token_priced, None).unwrap();
+    assert_eq!(saved_custom.pricing.mode, PricingMode::Dynamic);
+    assert_eq!(saved_custom.pricing.per_call, None);
+    assert_eq!(saved_custom.input_per_mtok, Some(3.0));
+    assert_eq!(saved_custom.output_per_mtok, Some(9.0));
+    let detail = llm_model_price_detail_impl(&fx.state, saved_custom.model_key)
+        .await
+        .unwrap();
+    assert!(
+        detail.global.is_none(),
+        "global Fixed override row must be removed when switching back to Custom/Dynamic"
+    );
 }

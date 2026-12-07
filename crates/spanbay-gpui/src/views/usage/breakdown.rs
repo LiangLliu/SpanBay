@@ -6,12 +6,13 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
     PaginationBar, Tone, UiIcon, badge, btn_ghost, card, data_row, empty_inline, h_row, icon_xs,
     page_slice, pagination_bar, palette, tab_bar_underline, tab_item, table_header, to_hsla, v_col,
 };
+
+use crate::views::settings::catalog::CatalogTab;
 
 use super::state::{
     BreakdownDim, UsageHandoff, UsageView, fmt_compact, fmt_cost_map, fmt_latency, source_label,
@@ -66,14 +67,24 @@ pub fn render_breakdown_card(view: &UsageView, cx: &mut Context<UsageView>) -> A
         tab_bar = tab_bar.child(tab_item(lbl));
     }
 
+    let has_unpriced = view
+        .summary
+        .as_ref()
+        .is_some_and(|s| !s.models_without_price.is_empty());
     let pricing_link = btn_ghost(
         "usage-go-pricing",
         crate::ui::Tr(view.lang).usage().usage_breakdown_pricing(),
     )
     .icon(icon_xs(UiIcon::ExternalLink))
-    .on_click(cx.listener(|this, _, _, cx| {
-        this.pending_handoff
-            .set(Some(UsageHandoff::OpenSettings(SettingsSection::Catalog)));
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.pending_handoff.set(Some(UsageHandoff::OpenCatalog {
+            tab: if has_unpriced {
+                CatalogTab::Unlisted
+            } else {
+                CatalogTab::Catalog
+            },
+            query: None,
+        }));
         cx.notify();
     }));
 

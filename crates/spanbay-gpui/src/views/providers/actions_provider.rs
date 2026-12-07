@@ -6,10 +6,11 @@ use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
     SaveProviderKeyInput, llm_health_reset_impl, llm_key_clear_cooldown_impl, llm_key_delete_impl,
     llm_key_reveal_impl, llm_key_save_guarded_impl, llm_provider_balance_impl,
-    llm_provider_mark_reviewed_impl, llm_provider_save_impl,
+    llm_provider_mark_reviewed_impl, llm_provider_save_impl, settings_update_impl,
 };
 use spanbay_desktop::core::llm::providers::KeyStrategy;
 use spanbay_desktop::core::llm::store::ProviderKey;
+use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
@@ -17,6 +18,35 @@ use crate::ui::Tone;
 use super::ProvidersView;
 
 impl ProvidersView {
+    pub fn set_balance_refresh_min(&mut self, mins: u16, cx: &mut Context<Self>) {
+        self.balance_refresh_min = mins;
+        let patch = serde_json::json!({ "providers": { "balance_refresh_min": mins } });
+        let task = spawn_blocking_into(
+            cx,
+            move |state| settings_update_impl(state, CoreSection::Ai, &patch),
+            |this, res, cx| {
+                match res {
+                    Ok(saved) => {
+                        this.balance_refresh_min = saved.ai.providers.balance_refresh_min;
+                        this.status_msg = Some((
+                            Tone::Success,
+                            crate::ui::tr(cx)
+                                .providers()
+                                .prov_detail_side_bal_auto_saved()
+                                .into(),
+                        ));
+                    }
+                    Err(err) => {
+                        this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                    }
+                }
+                cx.notify();
+            },
+        );
+        self._tasks.push(task);
+        cx.notify();
+    }
+
     pub fn toggle_provider_enabled(&mut self, pid: String, enabled: bool, cx: &mut Context<Self>) {
         let Some(mut prov) = self
             .providers

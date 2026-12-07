@@ -141,3 +141,22 @@ async fn summary_latency_and_failures_aggregate_daily_and_minute_buckets() {
         .expect("failures");
     assert_eq!(failures[0].kind, "provider_error");
 }
+
+#[tokio::test]
+async fn usage_prune_now_removes_expired_daily_rows_and_keeps_recent_ones() {
+    let state = open();
+    let remote = add_provider(&state, "Remote", "https://remote.example.net", None);
+    upsert_rollup(
+        state.store().connection(),
+        &delta("2020-01-01", "gateway", &remote.id, "", 0),
+    )
+    .unwrap();
+    let preview = llm_usage_retention_preview_impl(&state, 365).expect("preview");
+    assert!(preview.rows_to_delete >= 1);
+
+    let pruned = llm_usage_prune_now_impl(&state).expect("prune now");
+    assert!(pruned >= 1, "expected at least one expired row pruned");
+
+    let after = llm_usage_retention_preview_impl(&state, 365).expect("preview after");
+    assert_eq!(after.rows_to_delete, 0);
+}

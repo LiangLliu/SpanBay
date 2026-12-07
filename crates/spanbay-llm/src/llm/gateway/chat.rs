@@ -478,8 +478,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
         }
     };
     journal.planned(&plan);
-    // The values the gateway started with: a Failover change applies after a restart.
-    let failover = context.shared.failover;
+    let failover = context.shared.failover();
     let first_byte = if enables_reasoning(protocol, &inbound.json) {
         failover
             .first_byte

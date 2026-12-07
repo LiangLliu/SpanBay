@@ -1,4 +1,4 @@
-/* SpanBay Prototype — Settings Registry (5 Groups / 21 Real Pages) */
+/* SpanBay Prototype — Settings Registry (5 Groups / 20 Real Pages) */
 window.PD = window.PD || {};
 
 (() => {
@@ -78,9 +78,10 @@ window.PD = window.PD || {};
           row("数据目录", "备份会同时复制数据库与同目录的 0600 明文 .secrets 保险库副本（目标路径必须位于 SpanBay 数据目录之外）。", `<div class="row-center"><span class="tag mono">42.6 MB</span><button class="btn btn-sm" data-toast="已打开目录 ~/Library/Application Support/com.spanbay.desktop">打开目录</button></div>`, "仅这台电脑"),
           row("对话附件", "清理对话附件文件，不影响对话文字与历史记录。", `<div class="row-center"><span class="tag mono">11.2 MB</span><button class="btn btn-sm" data-toast="已清理 11.2 MB 附件文件">清理全部附件…</button></div>`),
         ].join(""), false),
-        sec("历史与对话保留策略", [
+        sec("历史、对话与用量保留期", [
           row("每个工作区请求历史上限", "超出上限时自动淘汰最早的请求历史记录（10–100,000条，默认 2,000）。", num("2000", "条")),
           row("对话自动过期天数", "启动时及每日自动清理超过该天数未使用的对话；已置顶或运行中的对话始终保留。", `<button class="select-pill" data-toast="当前策略：90 天">90天 ▾</button>`),
+          row("每日用量汇总保留期", "仅控制按天统计的 token 与费用汇总（单次调用日志固定保留最近 30天 / 5,000条）。当前占用约 148 KB。", `<div class="row-center" style="gap:6px"><button type="button" class="btn btn-sm btn-ghost" data-toast="已清理超出保留期的历史用量汇总">立即清理</button><button id="data-usage-ret-btn" type="button" class="select-pill" data-popover="usage-retention">1 年 ▾</button></div>`, "仅这台电脑"),
         ].join("")),
         sec("本地文件夹同步", [
           row("同步目录", "将工作区、集合、环境、流程、Mock、服务商配置与设置导出为可读文件，不经过任何云服务。", `<button class="btn btn-sm" data-toast="选择本地同步文件夹">选择文件夹…</button>`, "仅这台电脑"),
@@ -92,8 +93,8 @@ window.PD = window.PD || {};
       group: "智能体", title: "默认", changed: 0,
       html: () => [
         sec("新对话默认配置", [
-          row("默认模型", "新建对话时自动选中的主模型；“上次使用”跟随最近选择。", `<button class="select-pill" data-popover="chat-model">上次使用 ▾</button>`),
-          row("主备用链", "主模型失败（限流、服务端错误、超时、模型不存在）时的自动回退顺序，最多 5 个。", `<button class="select-pill" data-popover="chat-model">+ 添加备用 ▾</button>`),
+          row("默认模型", "新建对话时自动选中的主模型；“上次使用”跟随最近选择。", `<button type="button" class="select-pill" data-model-picker="agent-default">上次使用 ▾</button>`),
+          row("主备用链", "主模型失败（限流、服务端错误、超时、模型不存在）时的自动回退顺序，最多 5 个。", `<button type="button" class="select-pill" data-model-picker="agent-fallback">+ 添加备用 ▾</button>`),
           row("默认思考力度", "支持推理强度的模型按此默认档位运行，自动按模型支持范围裁剪。", seg(["自动", "低", "中", "高"], 0)),
           row("默认项目目录", "新对话自动绑定的工作目录（文件工具仅限目录内操作）；未设置时仅在对话中按需绑定。", `<button class="btn btn-sm" data-toast="选择新对话默认文件夹">每次询问</button>`, "仅这台电脑"),
           row("自动命名对话", "首轮对话结束后自动生成简短标题。", sw(true)),
@@ -153,9 +154,9 @@ window.PD = window.PD || {};
           row("General（通用执行）", "和主智能体用同样的工具（task 除外）。", `<span class="tag">跟随主模型或指定角色</span>`, "内置"),
         ].join("")),
         sec("模型角色", [
-          row("快速", "查找、摘要、批量小改", `<button class="select-pill" data-popover="chat-model">跟随主模型（未设置） ▾</button>`),
-          row("深度思考", "难题推理、方案、复核", `<button class="select-pill" data-popover="chat-model">跟随主模型（未设置） ▾</button>`),
-          row("看图", "截图、界面图、图表", `<button class="select-pill" data-popover="chat-model">跟随主模型（未设置） ▾</button>`),
+          row("快速", "查找、摘要、批量小改", `<button type="button" class="select-pill" data-model-picker="role-fast">跟随主模型（未设置） ▾</button>`),
+          row("深度思考", "难题推理、方案、复核", `<button type="button" class="select-pill" data-model-picker="role-think">跟随主模型（未设置） ▾</button>`),
+          row("看图", "截图、界面图、图表", `<button type="button" class="select-pill" data-model-picker="role-vision">跟随主模型（未设置） ▾</button>`),
         ].join(""), false, false, `<div class="row-center" style="gap:6px"><button class="btn btn-sm" data-toast="已按能力推荐填入角色模型">按能力推荐</button><button class="btn btn-sm btn-ghost" data-modal="restore-page">↺ 恢复默认</button></div>`),
       ].join(""),
     },
@@ -238,116 +239,50 @@ window.PD = window.PD || {};
       ].join(""),
     },
     "ai/routing": {
-      group: "模型", title: "重试与故障转移", changed: 0,
-      html: () => sec("网关重试与超时", [
-        row("单次调用最大重试与故障转移次数", "首个内容事件发出前允许的上游重试与备用密钥切换次数（0–10，默认 4）。", num("4", "次")),
-        row("首字节等待超时", "等待上游返回首个响应字节的最长时间（1–600秒，默认 30秒）。", num("30", "s")),
-        row("流式静默超时", "流式输出中途无新数据到达的断开超时（1–3,600秒，默认 60秒）。", num("60", "s")),
-        row("本地 AI 网关", "按主模型配置的有序故障转移链位于「本地网关 › 备用路由」。", `<button class="btn btn-sm" data-nav-to="gateway" data-tab-jump="gw-main:rules">前往本地网关</button>`),
-      ].join("")),
+      group: "模型", title: "调用与容错", changed: 0,
+      sub: "配置对话与本地网关共用的上游重试、流式超时与熔断保护，修改后立即生效（无需重启网关）。",
+      html: () => {
+        const retryPreset = window.PD.routingRetryPreset || "4";
+        const cbPreset = window.PD.routingCbPreset || "standard";
+        const cbOpen = Boolean(window.PD.routingCbAdvOpen || cbPreset === "custom");
+        const cbSummary = cbPreset === "relaxed"
+          ? "5次失败 / 60s窗口 · 冷却 15s → 120s"
+          : cbPreset === "strict"
+            ? "2次失败 / 30s窗口 · 冷却 60s → 600s"
+            : "3次失败 / 30s窗口 · 冷却 30s → 300s";
+        return [
+          sec("重试与超时", [
+            row(
+              "最大重试与换键次数",
+              "首个内容事件发出前允许的上游重试次数；切换备用密钥也会计入该次数。选择「关闭」禁用自动重试。",
+              `<div class="seg"><button type="button" class="${retryPreset === "0" ? "active" : ""}" data-action="seg-pick" data-routing-retry="0">关闭</button><button type="button" class="${retryPreset === "2" ? "active" : ""}" data-action="seg-pick" data-routing-retry="2">2次</button><button type="button" class="${retryPreset === "4" ? "active" : ""}" data-action="seg-pick" data-routing-retry="4">4次</button><button type="button" class="${retryPreset === "6" ? "active" : ""}" data-action="seg-pick" data-routing-retry="6">6次</button><button type="button" class="${retryPreset === "custom" ? "active" : ""}" data-action="seg-pick" data-routing-retry="custom">自定义</button></div>`
+            ),
+            `<div id="routing-retry-custom-row"${retryPreset === "custom" ? "" : " hidden"}>${row("自定义重试次数", "范围 0–10 次。", num("4", "次"))}</div>`,
+            row("流式首字节超时", "等待上游返回首个响应字节的时限（1–600秒；推理模式自动保底 120秒，非流式请求固定 300秒）。", `<button class="select-pill" data-toast="流式首字节超时：30秒">30秒 ▾</button>`),
+            row("流式静默超时", "流式输出中途无新数据到达的断开时限（本地网关支持至 3,600秒；对话模式封顶 90秒防卡死）。", `<button class="select-pill" data-toast="流式静默超时：60秒">60秒 ▾</button>`),
+          ].join(""), true),
+          `<p class="set-row-desc" style="padding:0 4px">故障转移触发条件：认证/额度/限流（401 / 402 / 403 / 429）、超时/服务端错误（408 / 5xx）及模型不可用（404）。</p>`,
+          sec("熔断保护", [
+            row(
+              "熔断灵敏度",
+              "上游端点连续失败时短暂跳过该端点，避免请求反复等待超时。",
+              `<div class="seg"><button type="button" class="${cbPreset === "relaxed" ? "active" : ""}" data-action="seg-pick" data-cb-preset="relaxed">宽松</button><button type="button" class="${cbPreset === "standard" ? "active" : ""}" data-action="seg-pick" data-cb-preset="standard">标准</button><button type="button" class="${cbPreset === "strict" ? "active" : ""}" data-action="seg-pick" data-cb-preset="strict">敏感</button><button type="button" class="${cbPreset === "custom" ? "active" : ""}" data-action="seg-pick" data-cb-preset="custom">自定义</button></div>`
+            ),
+            `<div class="set-row"><div class="set-row-info"><button type="button" class="btn btn-sm btn-ghost" style="padding-left:0" data-cb-toggle-adv="1">${cbOpen ? "▾ 收起高级阈值" : "▸ 展开高级阈值"} <span class="text-faint" style="font-weight:400;margin-left:6px">${cbSummary}</span></button></div></div>`,
+            `<div id="routing-cb-adv"${cbOpen ? "" : " hidden"}>${[
+              row("连续失败阈值", "统计窗口内达到该失败次数即触发熔断（1–100，默认 3）。", num("3", "次")),
+              row("失败统计窗口", "统计连续失败的滑动时间窗（1–3,600秒，默认 30秒）。", num("30", "s")),
+              row("初始熔断冷却", "首次熔断后的冷却等待时长，必须 ≤ 最大退避冷却（5–3,600秒，默认 30秒）。", num("30", "s")),
+              row("最大退避冷却", "指数退避冷却上限（5–86,400秒，默认 300秒）。", num("300", "s")),
+            ].join("")}</div>`,
+          ].join(""), true),
+        ].join("");
+      },
     },
     "ai/catalog": {
       group: "模型", title: "模型与价格", changed: 0,
-      sub: "同步模型上下文窗口与单价目录，或手动维护自定义与未收录模型报价。",
-      html: () => [
-        sec("同步", row(
-          `<span class="dot dot-ok"></span> models.dev · 上次同步 2 小时前`,
-          "2,148个模型、4,812条目录报价，自建 3个（离线时继续使用本地缓存）。",
-          `<div class="row-center" style="gap:8px"><span class="fs-xs text-muted">自动同步</span>${sw(true)}<button class="select-pill" data-toast="同步周期：每 7 天">每 7 天 ▾</button><button class="btn btn-sm" data-toast="已从 models.dev 同步完成（新增 4 · 更新 12 · 无变化 2,132）">立即同步</button></div>`
-        ), false),
-        `<div class="set-section">
-          <div class="set-card">
-            <div class="cat-tab-head">
-              <div class="tabs-row">
-                <button class="tab-btn active" data-cat-tab="catalog">目录价格 (2,148)</button>
-                <button class="tab-btn" data-cat-tab="unlisted">未收录模型 (12)</button>
-              </div>
-              <div class="cat-tab-suffix">
-                <span class="tag tag-warn">9个未定价</span>
-                <button class="btn btn-sm btn-primary" data-drawer="catalog-model">+ 添加自建模型</button>
-              </div>
-            </div>
-
-            <div id="cat-pane-catalog">
-              <div class="set-row-block" style="gap:8px">
-                <div class="row-between" style="gap:10px;flex-wrap:wrap">
-                  <div class="input-box sunken" style="width:320px"><input data-filter-rows="#catalog-rows tr" placeholder="按名称、ID、厂商或分发商搜索…" /></div>
-                  <div class="row-center" style="gap:6px">
-                    <button class="tag" data-toast="切换筛选：只看在用的">⚡ 只看在用的</button>
-                    <button class="tag" data-toast="切换筛选：显示分发商条目">🌐 分发商条目</button>
-                  </div>
-                </div>
-                <div class="row-between" style="gap:8px;flex-wrap:wrap">
-                  <div class="row-center" style="gap:6px;flex-wrap:wrap">
-                    <button class="select-pill" data-toast="筛选厂商：全部厂商">全部厂商 ▾</button>
-                    <button class="select-pill" data-toast="筛选类型：全部类型">全部类型 ▾</button>
-                    <button class="select-pill" data-toast="筛选来源：全部来源">全部来源 ▾</button>
-                    <button class="select-pill" data-toast="筛选计价：全部计价">全部计价 ▾</button>
-                  </div>
-                  <span class="fs-xs text-faint">已显示 50个，共 2,148个</span>
-                </div>
-              </div>
-              <table class="kv-table" style="border:0;border-radius:0">
-                <thead><tr><th>模型 / 能力</th><th>上下文 / 输出</th><th class="text-right">输入 / 1M</th><th class="text-right">输出 / 1M</th><th class="text-right">缓存 读 / 写</th><th class="text-right">计价</th></tr></thead>
-                <tbody id="catalog-rows">
-                  <tr class="clickable" data-drawer="catalog-model"><td><b class="text-accent">Claude Sonnet 5.5</b> <span class="text-faint fs-2xs">Anthropic</span><div class="row-center fs-2xs text-muted" style="gap:4px"><span class="mono">claude-sonnet-5-5</span><span class="tag tag-ok" style="height:17px">在用</span><span class="tag" style="height:17px">推理</span><span class="tag" style="height:17px">视觉</span></div></td><td class="mono">200K / 64K</td><td class="mono text-right">$3.00</td><td class="mono text-right">$15.00</td><td class="mono text-right text-muted">$0.30 / $3.75</td><td class="text-right"><span class="tag">跟随目录</span></td></tr>
-                  <tr class="clickable" data-drawer="catalog-model"><td><b class="text-accent">DeepSeek V4 Pro</b> <span class="text-faint fs-2xs">DeepSeek</span><div class="row-center fs-2xs text-muted" style="gap:4px"><span class="mono">deepseek-v4-pro</span><span class="tag tag-ok" style="height:17px">在用</span><span class="tag tag-warn" style="height:17px">1家另计</span><span class="tag" style="height:17px">推理</span></div></td><td class="mono">128K / 16K</td><td class="mono text-right">¥2.00</td><td class="mono text-right">¥8.00</td><td class="mono text-right text-muted">¥0.50 / —</td><td class="text-right"><span class="tag tag-accent">自定义</span></td></tr>
-                  <tr class="clickable" data-drawer="catalog-model"><td><b class="text-accent">DeepSeek V4 Flash</b> <span class="text-faint fs-2xs">DeepSeek</span><div class="row-center fs-2xs text-muted" style="gap:4px"><span class="mono">deepseek-v4-flash</span><span class="tag tag-ok" style="height:17px">在用</span><span class="tag" style="height:17px">工具</span></div></td><td class="mono">128K / 8K</td><td class="mono text-right">¥0.50</td><td class="mono text-right">¥2.00</td><td class="mono text-right text-muted">¥0.10 / —</td><td class="text-right"><span class="tag">跟随目录</span></td></tr>
-                  <tr class="clickable" data-drawer="catalog-model"><td><b class="text-accent">Kimi K2.6</b> <span class="text-faint fs-2xs">Moonshot</span><div class="row-center fs-2xs text-muted" style="gap:4px"><span class="mono">kimi-k2.6</span><span class="tag tag-ok" style="height:17px">在用</span><span class="tag" style="height:17px">工具</span></div></td><td class="mono">256K / 16K</td><td class="mono text-right">¥4.00</td><td class="mono text-right">¥16.00</td><td class="mono text-right text-muted">¥1.00 / —</td><td class="text-right"><span class="tag">跟随目录</span></td></tr>
-                </tbody>
-              </table>
-              <div class="pg-bar" data-pg-bar="cat-catalog" data-pg-total="2148" data-pg-size="50" data-pg-page="1">
-                <span class="pg-summary">显示第 1–50 条，共 2,148 条</span>
-                <div class="pg-controls">
-                  <div class="pg-sizes"><button class="active" data-pg-size="50">50/页</button><button data-pg-size="100">100/页</button><button data-pg-size="200">200/页</button></div>
-                  <div class="pg-nav"><button disabled data-pg-btn="first">«</button><button disabled data-pg-btn="prev">‹</button><span class="pg-page-num">1 / 43</span><button data-pg-btn="next">›</button><button data-pg-btn="last">»</button></div>
-                </div>
-              </div>
-            </div>
-
-            <div id="cat-pane-unlisted" hidden>
-              <div class="set-row-block">
-                <div class="row-between" style="gap:8px;flex-wrap:wrap">
-                  <div class="row-center" style="gap:8px;flex-wrap:wrap">
-                    <div class="input-box sunken" style="width:270px"><input id="cat-unlisted-search" data-filter-unlisted="1" placeholder="搜索未收录模型 ID 或服务商…" /></div>
-                    <button id="cat-unlisted-prov-btn" class="select-pill" data-popover="cat-unlisted-prov">全部服务商 ▾</button>
-                  </div>
-                  <div class="row-center" style="gap:6px" data-unlisted-status-group>
-                    <button class="tag tag-accent" data-unlisted-status="all">全部 (12)</button>
-                    <button class="tag" data-unlisted-status="unpriced">待定价 (9)</button>
-                    <button class="tag" data-unlisted-status="priced">已定价 (3)</button>
-                  </div>
-                </div>
-              </div>
-              <table class="kv-table" style="border:0;border-radius:0">
-                <thead><tr><th>模型 ID</th><th>所属服务商</th><th>价格</th><th class="text-right" style="width:110px">操作</th></tr></thead>
-                <tbody id="unlisted-rows">
-                  <tr class="clickable" data-drawer="catalog-unlisted" data-prov="relay.acme.dev" data-priced="0"><td class="mono text-accent">gemini-4-neon</td><td>relay.acme.dev</td><td><span class="tag tag-warn">未定价</span></td><td class="text-right"><button class="btn btn-sm" data-drawer="catalog-unlisted">设置价格 / 指认</button></td></tr>
-                  <tr class="clickable" data-drawer="catalog-unlisted" data-prov="relay.acme.dev" data-priced="0"><td class="mono text-accent">deepseek-v4-exp</td><td>relay.acme.dev</td><td><span class="tag tag-warn">未定价</span></td><td class="text-right"><button class="btn btn-sm" data-drawer="catalog-unlisted">设置价格 / 指认</button></td></tr>
-                  <tr class="clickable" data-drawer="catalog-unlisted" data-prov="relay.acme.dev" data-priced="0"><td class="mono text-accent">custom/gpt-6-luna-preview</td><td>relay.acme.dev</td><td><span class="tag tag-warn">未定价</span></td><td class="text-right"><button class="btn btn-sm" data-drawer="catalog-unlisted">设置价格 / 指认</button></td></tr>
-                  <tr class="clickable" data-drawer="catalog-unlisted" data-prov="Company Gateway" data-priced="1"><td class="mono text-accent">internal-coder-32b</td><td>Company Gateway</td><td><span class="mono">$0.40 / $1.20</span> <span class="fs-2xs text-faint">· 手动</span></td><td class="text-right"><button class="btn btn-sm" data-drawer="catalog-unlisted">设置价格 / 指认</button></td></tr>
-                  <tr class="clickable" data-drawer="catalog-unlisted" data-prov="Company Gateway" data-priced="1"><td class="mono text-accent">internal-embed-v3</td><td>Company Gateway</td><td><span class="mono">$0.05 / $0.00</span> <span class="fs-2xs text-faint">· 手动</span></td><td class="text-right"><button class="btn btn-sm" data-drawer="catalog-unlisted">设置价格 / 指认</button></td></tr>
-                </tbody>
-              </table>
-              <div class="pg-bar" data-pg-bar="cat-unlisted" data-pg-total="12" data-pg-size="50" data-pg-page="1">
-                <span class="pg-summary">显示第 1–12 条，共 12 条</span>
-                <div class="pg-controls">
-                  <div class="pg-sizes"><button class="active" data-pg-size="50">50/页</button><button data-pg-size="100">100/页</button><button data-pg-size="200">200/页</button></div>
-                  <div class="pg-nav"><button disabled data-pg-btn="first">«</button><button disabled data-pg-btn="prev">‹</button><span class="pg-page-num">1 / 1</span><button disabled data-pg-btn="next">›</button><button disabled data-pg-btn="last">»</button></div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <p id="cat-tab-footnote" class="fs-xs text-faint" style="padding:0 4px">价格按每百万 token 计（不跨币种换算）；点击任意行编辑默认价、查看分发商报价或设置服务商覆盖。</p>
-        </div>`,
-      ].join(""),
-    },
-    "ai/usage": {
-      group: "模型", title: "用量统计", changed: 0,
-      html: () => sec("用量汇总与余额刷新", [
-        row("单次调用用量保留天数", "本地保存每次 AI 调用 Token 与费用的天数（30–3,650天，默认 365天）。", `<button class="select-pill" data-toast="日志保留期限：365天">365天 ▾</button>`),
-        row("服务商余额自动刷新间隔", "0 表示仅手动点击刷新；开启自动刷新可设 5–1,440分钟。", `<button class="select-pill" data-toast="余额轮询间隔：15分">15分 ▾</button>`),
-      ].join("")),
+      sub: "管理目录模型、目录映射与价格覆盖；未设覆盖时默认跟随目录。",
+      html: () => window.PD.ModelsUi?.renderPageHtml?.() || "",
     },
     advanced: {
       group: "系统", title: "高级", changed: 0,

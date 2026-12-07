@@ -351,7 +351,6 @@
   "chat.pane.row.renameLabel": "Chat title",
   "chat.ph.composer": "Type a message or coding task… ({enter} send/queue · {steer} steer · {newline} newline)",
   "chat.ph.custom_answer": "Or type custom answer…",
-  "chat.ph.filter_models": "Filter models…",
   "chat.ph.instructions": "Add extra instructions for this chat (system prompt addendum)…",
   "chat.ph.search": "Search chats…",
   "chat.ph.title": "Enter title…",

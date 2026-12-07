@@ -1,6 +1,5 @@
-//! Usage and price use-cases: the Usage tab summary, the gateway "Today" strip, the effective
-//! price of a model and the legacy per-provider price overrides, which are the provider-scoped
-//! `custom` rows of `model_pricing` (D-34).
+//! Usage use-cases: the Usage tab summary, the gateway "Today" strip, failure/latency breakdowns,
+//! timezone offset and retention pruning.
 //!
 //! Single responsibility: read the daily rollup (`llm_usage_daily`, written by the log writer in
 //! the same transaction as the log row) and fold it with [`summarize`]. Days are local calendar
@@ -15,9 +14,8 @@ use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::llm::store::{self, UsageFailure, UsageLatency};
 use crate::llm::usage::{
-    MAX_BUCKETS, MAX_TZ_OFFSET_MINUTES, PriceOverride, SummaryContext, UsageLatencyMode,
-    UsageQuery, UsageSource, UsageSummary, add_days, bucket_start_ms, local_day, local_midnight_ms,
-    summarize,
+    MAX_BUCKETS, MAX_TZ_OFFSET_MINUTES, SummaryContext, UsageLatencyMode, UsageQuery, UsageSource,
+    UsageSummary, add_days, bucket_start_ms, local_day, local_midnight_ms, summarize,
 };
 
 /// Providers whose models cost nothing: a local runtime (loopback or private address) that needs
@@ -185,18 +183,6 @@ pub fn llm_usage_set_tz_offset_impl(state: &AppState, minutes: i16) -> Result<()
     Ok(())
 }
 
-// ------------------------------------------------------------------- prices
-
-/// Every price override (provider-scoped `custom` pricing row), ordered by provider and model.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn llm_price_override_list_impl(state: &AppState) -> Result<Vec<PriceOverride>, AppError> {
-    with_connection(state, |connection| {
-        Ok(store::price_overrides(connection)?.into_values().collect())
-    })
-}
-
 /// What a shorter usage retention would do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRetentionPreview {
@@ -227,6 +213,19 @@ pub fn llm_usage_retention_preview_impl(
     Ok(UsageRetentionPreview {
         rows_to_delete,
         table_bytes,
+    })
+}
+
+/// Immediately prunes usage rollup rows older than the configured `usage_retention_days` and
+/// returns the number of deleted daily rows.
+///
+/// # Errors
+/// [`AppError::Database`] on SQLite failure.
+pub fn llm_usage_prune_now_impl(state: &AppState) -> Result<u64, AppError> {
+    let days = state.settings().ai.providers.usage_retention_days;
+    let now_ms = current_time_ms();
+    with_connection(state, |connection| {
+        store::prune_usage(connection, days, now_ms)
     })
 }
 #[cfg(test)]

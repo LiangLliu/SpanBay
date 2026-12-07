@@ -11,6 +11,7 @@ pub mod access;
 pub mod actions;
 pub mod actions_rules;
 pub mod backups;
+mod capture_actions;
 pub mod clients;
 pub mod connect_sheet;
 pub mod connect_sheet_body;
@@ -40,9 +41,10 @@ use spanbay_desktop::state::SettingsSection;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge,
-    btn_ghost, btn_icon, btn_primary, btn_secondary, h_row, icon_xs, meta_pill, palette,
-    status_indicator, subtab_strip, tab_bar_underline, tab_item, to_hsla, toolbar_strip, v_col,
+    InputEvent, InputState, ModelPickerState, ScrollableElement as _, StatusShape, Tone, UiIcon,
+    alert_banner, badge, btn_ghost, btn_icon, btn_primary, btn_secondary, h_row, icon_xs,
+    meta_pill, palette, status_indicator, subtab_strip, tab_bar_underline, tab_item, to_hsla,
+    toolbar_strip, v_col,
 };
 use crate::views::providers::format::format_uptime;
 
@@ -138,8 +140,12 @@ pub struct GatewayView {
     pub editing_client_policy: Option<String>,
     pub confirm_revoke_client: Option<String>,
     pub confirm_lan_open: bool,
+    pub confirm_clear_captures: bool,
+    pub captured_bodies: (u64, u64),
+    pub clearing_captures: bool,
     pub revealed_client_token: Option<(String, String)>,
     pub client_verify_results: HashMap<ClientApp, VerifyResult>,
+    pub model_picker: Entity<ModelPickerState>,
     pub rule_editor: Option<RuleEditorState>,
     pub route_preview: Option<RoutePreview>,
     pub client_models_page: usize,
@@ -179,6 +185,8 @@ impl GatewayView {
         let new_client_name_input = mk(pr.prov_providers_new_client_name(), "", window, cx);
         let client_rpm_input = mk("60", "", window, cx);
         let client_conc_input = mk("8", "", window, cx);
+        let model_picker = cx.new(|cx| ModelPickerState::new(window, cx));
+        let model_picker_obs = cx.observe(&model_picker, |_, _, cx| cx.notify());
         let traffic_search_input = mk(pr.prov_gateway_traffic_search_placeholder(), "", window, cx);
         let tf_sub = cx.subscribe(&traffic_search_input, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
@@ -227,8 +235,12 @@ impl GatewayView {
             editing_client_policy: None,
             confirm_revoke_client: None,
             confirm_lan_open: false,
+            confirm_clear_captures: false,
+            captured_bodies: (0, 0),
+            clearing_captures: false,
             revealed_client_token: None,
             client_verify_results: HashMap::new(),
+            model_picker,
             rule_editor: None,
             route_preview: None,
             client_models_page: 0,
@@ -237,7 +249,7 @@ impl GatewayView {
             pending_handoff: Cell::new(None),
             pending_gw_inputs_sync: None,
             llm_stream_task: None,
-            _subscriptions: vec![tf_sub, tok_sub],
+            _subscriptions: vec![tf_sub, tok_sub, model_picker_obs],
             _tasks: Vec::new(),
         };
         view.ensure_llm_subscribed(cx);

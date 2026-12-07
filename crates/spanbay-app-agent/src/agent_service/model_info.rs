@@ -8,11 +8,9 @@
 
 use crate::agent::model::AgentTarget;
 use crate::agent::runner::ModelInfo;
-use crate::llm::catalog;
 use crate::llm::key_book::KeyBook;
 use crate::llm::router::RequestNeeds;
 use crate::llm::store;
-use crate::llm::usage::{PriceResolution, UnknownReason};
 
 use crate::app::AppState;
 
@@ -61,17 +59,14 @@ pub(super) async fn model_facts(state: &AppState, provider_id: String, model: St
         let stored = store::get_model(connection, &provider_id, &model)
             .ok()
             .flatten();
-        let listed = catalog::lookup(connection, &model).ok().flatten();
-        let free = store::get_provider(connection, &provider_id)
-            .ok()
-            .flatten()
-            .is_some_and(|provider| crate::llm::usage::is_free_provider(&provider));
-        let price = match store::effective_price(connection, &provider_id, &model) {
-            Ok(Some(price)) => PriceResolution::Known(price),
-            _ if free => PriceResolution::Free,
-            _ if listed.is_some() => PriceResolution::Unknown(UnknownReason::CatalogWithoutPrice),
-            _ => PriceResolution::Unknown(UnknownReason::NotInCatalog),
-        };
+        let book = state.llm().price_book_with(connection).ok();
+        let listed = book
+            .as_deref()
+            .and_then(|book| book.catalog_index().lookup(&model));
+        let price = book
+            .as_deref()
+            .map(|book| book.resolve_price(&provider_id, &model))
+            .unwrap_or_default();
         ModelInfo {
             context_limit: stored
                 .as_ref()

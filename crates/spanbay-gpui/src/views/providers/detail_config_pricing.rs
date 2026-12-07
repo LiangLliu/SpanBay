@@ -2,8 +2,14 @@
 //! Combines catalog pricing basis (migrated from Settings), smart distributor suggestion,
 //! relay pricing multiplier & billing currency, local-free state, and live formula preview.
 
-use gpui_kit::{Context, Div, ParentElement as _, SharedString, Styled as _, Window, div, px};
-use spanbay_desktop::core::app::{llm_provider_pricing_save_impl, llm_provider_save_view_impl};
+use gpui_kit::{
+    Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use spanbay_desktop::core::app::{
+    llm_provider_list_impl, llm_provider_pricing_save_impl, llm_provider_save_view_impl,
+};
+use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::store::SaveProviderOptions;
 use spanbay_desktop::core::llm::wire::AuthStyle;
 use spanbay_desktop::core::model::model_catalog::{
@@ -14,9 +20,11 @@ use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{
     Anchor, Disableable as _, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_primary,
     btn_secondary, card, field_row, h_row, icon_xs, menu_option, palette, popover, section_heading,
-    select_pill, text_input, to_hsla, v_col,
+    select_dropdown, select_pill, text_input, to_hsla, v_col,
 };
+use crate::views::settings::catalog::CatalogTab;
 
+use super::ProvidersHandoff;
 use super::detail_config::ProviderConfigForm;
 
 impl ProviderConfigForm {
@@ -121,20 +129,29 @@ impl ProviderConfigForm {
                 return;
             }
         };
-        let mut next = self.view.provider.clone();
-        next.quirks.relay_pricing = next_relay;
-        let opts = SaveProviderOptions {
-            expected_updated_at_ms: Some(self.view.provider.updated_at_ms),
-            confirm_host_change: false,
-            keep_former_name: true,
-        };
+        let pid = self.view.provider.id.clone();
+        let expected_updated_at_ms = Some(self.view.provider.updated_at_ms);
         let parent = self.parent.clone();
         self.saving_pricing = true;
         self.pricing_flash = None;
         cx.notify();
         let task = spawn_blocking_into(
             cx,
-            move |state| llm_provider_save_view_impl(state, next, opts),
+            move |state| {
+                // Re-read the persisted provider so unrelated unsaved edits in other Config cards
+                // are never accidentally committed when applying relay pricing alone.
+                let mut next = llm_provider_list_impl(state)?
+                    .into_iter()
+                    .find(|p| p.id == pid)
+                    .ok_or_else(|| AppError::not_found(format!("provider {pid} not found")))?;
+                next.quirks.relay_pricing = next_relay;
+                let opts = SaveProviderOptions {
+                    expected_updated_at_ms,
+                    confirm_host_change: false,
+                    keep_former_name: true,
+                };
+                llm_provider_save_view_impl(state, next, opts)
+            },
             move |this, res, cx| {
                 this.saving_pricing = false;
                 match res {
@@ -145,7 +162,9 @@ impl ProviderConfigForm {
                             .relay_pricing
                             .as_ref()
                             .and_then(|r| r.currency.clone());
-                        this.view = saved.clone();
+                        this.view.provider.quirks.relay_pricing =
+                            saved.provider.quirks.relay_pricing.clone();
+                        this.view.provider.updated_at_ms = saved.provider.updated_at_ms;
                         this.pricing_flash = Some((
                             Tone::Success,
                             crate::ui::tr(cx)
@@ -295,11 +314,25 @@ pub(super) fn render_pricing_card(
                         .gap(px(6.0))
                         .child(section_heading(tr_p.prov_pricing_section_title(), cx))
                         .children((overrides > 0).then(|| {
-                            badge(
-                                tr_p.prov_pricing_overrides_badge(overrides),
-                                Tone::Accent,
-                                cx,
-                            )
+                            div()
+                                .id("cfg-pricing-overrides-link")
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.parent.update(cx, |p, cx| {
+                                        p.pending_handoff.set(Some(
+                                            ProvidersHandoff::OpenCatalog {
+                                                tab: CatalogTab::Catalog,
+                                                query: None,
+                                            },
+                                        ));
+                                        cx.notify();
+                                    });
+                                }))
+                                .child(badge(
+                                    tr_p.prov_pricing_overrides_badge(overrides),
+                                    Tone::Accent,
+                                    cx,
+                                ))
                         })),
                 )
                 .children(
@@ -510,67 +543,28 @@ fn render_currency_picker(
     cx: &mut Context<ProviderConfigForm>,
 ) -> impl gpui_kit::IntoElement + use<> {
     let ent = cx.entity().clone();
-    let label = current.clone().unwrap_or_else(|| {
-        crate::ui::tr(cx)
-            .providers()
-            .prov_pricing_currency_auto()
-            .into()
-    });
+    let auto_lbl = crate::ui::tr(cx).providers().prov_pricing_currency_auto();
+    let label = current.clone().unwrap_or_else(|| auto_lbl.into());
     let active = current.is_some();
-
-    popover("cfg-relay-curr-pop")
-        .anchor(Anchor::TopRight)
-        .trigger(select_pill(
-            "cfg-relay-curr-btn",
-            SharedString::from(label),
-            active,
-            cx,
-        ))
-        .content(move |_, _, pop_cx| {
-            let mut list = v_col().w(px(160.0)).gap(px(2.0));
-            let sel_auto = current.is_none();
-            let (e0, ph0) = (ent.clone(), pop_cx.entity().clone());
-            list = list.child(
-                menu_option("cfg-rc-auto", sel_auto, pop_cx, move |_, window, cx| {
-                    e0.update(cx, |this, cx| {
-                        this.relay_currency = None;
-                        this.pricing_flash = None;
-                        cx.notify();
-                    });
-                    ph0.update(cx, |st, cx| st.dismiss(window, cx));
-                })
-                .justify_between()
-                .child(
-                    div().text_xs().child(
-                        crate::ui::tr(pop_cx)
-                            .providers()
-                            .prov_pricing_currency_auto(),
-                    ),
-                )
-                .children(sel_auto.then(|| check_mark(pop_cx))),
-            );
-            for code in SUPPORTED_CURRENCIES {
-                let sel = current.as_deref() == Some(code);
-                let (ec, phc) = (ent.clone(), pop_cx.entity().clone());
-                list = list.child(
-                    menu_option(
-                        SharedString::from(format!("cfg-rc-{code}")),
-                        sel,
-                        pop_cx,
-                        move |_, window, cx| {
-                            ec.update(cx, |this, cx| {
-                                this.relay_currency = Some(code.to_owned());
-                                this.pricing_flash = None;
-                                cx.notify();
-                            });
-                            phc.update(cx, |st, cx| st.dismiss(window, cx));
-                        },
-                    )
-                    .justify_between()
-                    .child(div().text_xs().child(code))
-                    .children(sel.then(|| check_mark(pop_cx))),
-                );
-            }
-            list
-        })
+    let mut opts: Vec<(SharedString, Option<String>)> = vec![(SharedString::from(auto_lbl), None)];
+    for code in SUPPORTED_CURRENCIES {
+        opts.push((SharedString::from(code), Some(code.to_owned())));
+    }
+    select_dropdown(
+        "cfg-relay-curr",
+        label,
+        active,
+        160.0,
+        opts,
+        current,
+        move |val, _, cx| {
+            ent.update(cx, |this, cx| {
+                this.relay_currency = val;
+                this.pricing_flash = None;
+                cx.notify();
+            });
+        },
+        cx,
+    )
+    .anchor(Anchor::TopRight)
 }

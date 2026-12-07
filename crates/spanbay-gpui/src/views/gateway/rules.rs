@@ -7,9 +7,9 @@ use spanbay_desktop::core::llm::store::ModelRef;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
-    Anchor, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, card, h_row, icon_xs, menu_option, palette, popover, section_heading,
-    select_pill, table_header, to_hsla, v_col,
+    Anchor, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, Tone, UiIcon, badge, btn_ghost,
+    btn_icon, btn_primary, btn_secondary, card, h_row, icon_xs, model_picker_popover, palette,
+    section_heading, select_pill, table_header, to_hsla, v_col,
 };
 use crate::views::providers::format::format_rule_status;
 
@@ -20,84 +20,46 @@ pub fn render_rules_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> gp
     let pr = crate::ui::tr(cx).providers();
     let cm = crate::ui::tr(cx).common();
 
-    let mut add_candidates: Vec<(String, String, String)> = Vec::new();
-    for m in &view.models {
-        let already = view.gateway_rules.iter().any(|r| {
-            r.primary.provider_id == m.model.provider_id && r.primary.model == m.model.model_id
-        });
-        if !already {
-            let pname = view.provider_name(&m.model.provider_id);
-            add_candidates.push((
-                m.model.provider_id.clone(),
-                m.model.model_id.clone(),
-                format!("{pname}/{}", m.model.model_id),
-            ));
-        }
-    }
-    let ent = cx.entity().clone();
-    let add_btn = popover("gw-rule-add-pop")
-        .anchor(Anchor::TopRight)
-        .trigger(btn_primary(
-            "gw-rule-add-trig",
-            pr.prov_gateway_rules_add_rule(),
-        ))
-        .content(move |_, _, cx| {
-            let p = palette(cx);
-            let list_h = ((add_candidates.len().min(60) as f32) * 30.0 + 12.0).clamp(56.0, 340.0);
-            let mut list = v_col().w(px(300.0)).gap(px(2.0)).p(px(6.0));
-            if add_candidates.is_empty() {
-                list = list.child(
-                    div()
-                        .p(px(8.0))
-                        .text_xs()
-                        .text_color(to_hsla(p.muted))
-                        .child(
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_gateway_rules_no_models_available_without_a(),
-                        ),
-                );
-            } else {
-                for (idx, (pid, mid, display)) in add_candidates.iter().take(60).enumerate() {
-                    let pid = pid.clone();
-                    let mid = mid.clone();
-                    let ent = ent.clone();
-                    let pop_h = cx.entity().clone();
-                    list = list.child(
-                        menu_option(
-                            SharedString::from(format!("rule-pick-{idx}")),
-                            false,
-                            cx,
-                            move |_, window, cx| {
-                                ent.update(cx, |this, cx| {
-                                    this.start_edit_rule(
-                                        ModelRef {
-                                            provider_id: pid.clone(),
-                                            model: mid.clone(),
-                                        },
-                                        Vec::new(),
-                                        cx,
-                                    );
-                                });
-                                pop_h.update(cx, |s, cx| s.dismiss(window, cx));
-                            },
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .truncate()
-                                .child(SharedString::from(display.clone())),
-                        ),
-                    );
-                }
+    let ent_add_items = cx.entity().clone();
+    let mut add_cfg = ModelPickerConfig::new_lazy("gw-rule-add-pop", move |cx| {
+        let this = ent_add_items.read(cx);
+        let mut add_items: Vec<ModelPickerItem> = Vec::new();
+        for m in &this.models {
+            let already = this.gateway_rules.iter().any(|r| {
+                r.primary.provider_id == m.model.provider_id && r.primary.model == m.model.model_id
+            });
+            if !already {
+                let pname = this.provider_name(&m.model.provider_id);
+                add_items.push(ModelPickerItem::from_provider_model_view(&pname, m));
             }
-            div()
-                .w(px(300.0))
-                .h(px(list_h))
-                .overflow_y_scrollbar()
-                .id("gw-rule-add-scroll")
-                .child(list)
-        });
+        }
+        add_items
+    });
+    add_cfg.anchor = Anchor::TopRight;
+    add_cfg.empty_message = Some(SharedString::from(
+        pr.prov_gateway_rules_no_models_available_without_a(),
+    ));
+    let ent = cx.entity().clone();
+    let add_btn = model_picker_popover(
+        add_cfg,
+        btn_primary("gw-rule-add-trig", pr.prov_gateway_rules_add_rule()),
+        &view.model_picker,
+        move |choice, _window, cx| {
+            if let ModelPickerChoice::Model(item) = choice {
+                ent.update(cx, |this, cx| {
+                    this.start_edit_rule(
+                        ModelRef {
+                            provider_id: item.provider_id,
+                            model: item.model_id,
+                        },
+                        Vec::new(),
+                        cx,
+                    );
+                });
+            }
+        },
+        cx,
+    );
 
     let mut table_card = v_col().gap(px(6.0)).child(
         h_row()
@@ -363,74 +325,69 @@ fn render_rule_editor_card(
         }
     }
 
-    let compatible: Vec<_> = editor
-        .candidates
-        .iter()
-        .filter(|c| {
-            c.compatible
-                && !editor
-                    .chain
-                    .iter()
-                    .any(|x| x.provider_id == c.provider_id && x.model == c.model)
-        })
-        .cloned()
-        .collect();
+    let has_compatible = editor.candidates.iter().any(|c| {
+        c.compatible
+            && !editor
+                .chain
+                .iter()
+                .any(|x| x.provider_id == c.provider_id && x.model == c.model)
+    });
+    let ent_fb_items = cx.entity().clone();
     let ent_pick = cx.entity().clone();
-    let can_add = editor.chain.len() < 5 && !compatible.is_empty();
-    let add_fb_pop = popover("gw-fb-cand-pop")
-        .anchor(Anchor::TopLeft)
-        .trigger(select_pill(
+    let can_add = editor.chain.len() < 5 && has_compatible;
+    let fb_cfg =
+        ModelPickerConfig::new_lazy("gw-fb-cand-pop", move |cx| {
+            let this = ent_fb_items.read(cx);
+            let Some(ed) = &this.rule_editor else {
+                return Vec::new();
+            };
+            ed.candidates
+                .iter()
+                .filter(|c| {
+                    c.compatible
+                        && !ed
+                            .chain
+                            .iter()
+                            .any(|x| x.provider_id == c.provider_id && x.model == c.model)
+                })
+                .map(|c| {
+                    let pname = this.provider_name(&c.provider_id);
+                    if let Some(mv) = this.models.iter().find(|m| {
+                        m.model.provider_id == c.provider_id && m.model.model_id == c.model
+                    }) {
+                        ModelPickerItem::from_provider_model_view(&pname, mv)
+                    } else {
+                        ModelPickerItem::new(&c.provider_id, pname, &c.model)
+                    }
+                })
+                .collect()
+        });
+    let add_fb_pop = model_picker_popover(
+        fb_cfg,
+        select_pill(
             "gw-fb-cand-trig",
             pr.prov_gateway_rules_add_fallback(),
             false,
             cx,
-        ))
-        .content(move |_, _, cx| {
-            let p = palette(cx);
-            let list_h = ((compatible.len().min(60) as f32) * 30.0 + 12.0).clamp(56.0, 320.0);
-            let mut list = v_col().w(px(300.0)).gap(px(2.0)).p(px(6.0));
-            for (i, c) in compatible.iter().take(60).enumerate() {
-                let pid = c.provider_id.clone();
-                let mid = c.model.clone();
-                let ent = ent_pick.clone();
-                let pop_h = cx.entity().clone();
-                let pname = ent.read(cx).provider_name(&pid);
-                list = list.child(
-                    menu_option(
-                        SharedString::from(format!("fb-cand-{i}")),
-                        false,
-                        cx,
-                        move |_, window, cx| {
-                            ent.update(cx, |this, cx| {
-                                if let Some(ed) = &mut this.rule_editor
-                                    && ed.chain.len() < 5
-                                {
-                                    ed.chain.push(ModelRef {
-                                        provider_id: pid.clone(),
-                                        model: mid.clone(),
-                                    });
-                                    cx.notify();
-                                }
-                            });
-                            pop_h.update(cx, |s, cx| s.dismiss(window, cx));
-                        },
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(to_hsla(p.ink))
-                            .truncate()
-                            .child(SharedString::from(format!("{pname} / {}", c.model))),
-                    ),
-                );
+        ),
+        &view.model_picker,
+        move |choice, _window, cx| {
+            if let ModelPickerChoice::Model(item) = choice {
+                ent_pick.update(cx, |this, cx| {
+                    if let Some(ed) = &mut this.rule_editor
+                        && ed.chain.len() < 5
+                    {
+                        ed.chain.push(ModelRef {
+                            provider_id: item.provider_id,
+                            model: item.model_id,
+                        });
+                        cx.notify();
+                    }
+                });
             }
-            div()
-                .w(px(300.0))
-                .h(px(list_h))
-                .overflow_y_scrollbar()
-                .id("gw-fb-cand-scroll")
-                .child(list)
-        });
+        },
+        cx,
+    );
 
     card(cx).p(px(14.0)).bg(to_hsla(p.pane)).child(
         v_col()

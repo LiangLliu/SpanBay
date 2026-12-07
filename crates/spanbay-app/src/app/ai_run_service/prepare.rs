@@ -16,7 +16,6 @@ use crate::error::AppError;
 use crate::executor::{ExecutionError, ExecutorLimits, auth_header_pairs, request_url};
 use crate::llm::ai_run::{AiRunSpec, Destination, missing_endpoint};
 use crate::llm::safe_http::client::ReqwestSafeHttp;
-use crate::llm::store::resolve_price;
 use crate::llm::wire::{Protocol, rewrite_model};
 use crate::workspace::ai_request::{AiTarget, CompareModel, RequestMode};
 use crate::workspace::variables::{VariableResolutionError, resolve_template};
@@ -289,9 +288,14 @@ pub(super) async fn make_spec(
                     }
                     other => other,
                 })?;
-            let price = {
+            let price = if let Some(book) = state.llm.cached_price_book() {
+                book.resolve_price(provider_id, &call.model)
+            } else {
                 let store = state.store();
-                resolve_price(store.connection(), provider_id, &call.model)?
+                state
+                    .llm
+                    .price_book_with(store.connection())?
+                    .resolve_price(provider_id, &call.model)
             };
             (Destination::Provider(Box::new(target)), price)
         }

@@ -6,13 +6,13 @@
 //! start here, so they can never disagree about what a run touches.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use super::spec::{RunDoc, RunSpec, protocols_of};
 use super::types::{MAX_PROBE_ITEMS, ProbeItem, ProbeRunInput};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::capabilities::Capability;
-use crate::llm::catalog::CatalogIndex;
 use crate::llm::probe::listing::{ModelKind, model_kind};
 use crate::llm::probe::plan::{
     CheckSelection, CheckSet, PlanItem, ProbePlan, plan_remaining, plan_retry, plan_run,
@@ -122,9 +122,10 @@ pub(super) async fn model_facts(
         })
         .collect();
     let models: Vec<String> = pairs.iter().map(|(_, model)| model.clone()).collect();
+    let llm = Arc::clone(&state.llm);
     let entries = with_db_blocking(state, move |connection| {
-        // One load for the whole plan: a per-model `catalog::lookup` is up to six table scans.
-        let catalog = CatalogIndex::load(connection)?;
+        let book = llm.price_book_with(connection)?;
+        let catalog = book.catalog_index();
         let mut by_model: BTreeMap<String, (Option<String>, Option<u64>)> = BTreeMap::new();
         for model in models {
             if !by_model.contains_key(&model) {

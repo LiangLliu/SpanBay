@@ -11,7 +11,7 @@ use crate::ui::{ScrollableElement as _, palette, to_hsla, v_col};
 
 use super::{
     SettingsView, about, agent, appearance, catalog, editor, page_advanced, page_data,
-    page_general, page_mock, page_network, page_requests, page_routing, page_shortcuts, page_usage,
+    page_general, page_mock, page_network, page_requests, page_routing, page_shortcuts,
 };
 
 pub(super) fn page_subtitle(section: SettingsSection, lang: Language) -> &'static str {
@@ -70,9 +70,6 @@ pub(super) fn page_subtitle(section: SettingsSection, lang: Language) -> &'stati
         SettingsSection::Catalog => crate::ui::Tr(lang)
             .settings()
             .dispatch_sync_model_specs_and_pricing(),
-        SettingsSection::Usage => crate::ui::Tr(lang)
-            .settings()
-            .dispatch_control_per_call_usage_retention(),
         SettingsSection::Advanced => crate::ui::Tr(lang)
             .settings()
             .dispatch_tune_script_sandbox_budgets_console(),
@@ -124,11 +121,23 @@ pub(super) fn render_page_body(
             }
             ent.into_any_element()
         }
-        SettingsSection::Catalog => view
-            .catalog_view
-            .get_or_insert_with(|| cx.new(|cx| catalog::CatalogSettingsView::new(window, cx)))
-            .clone()
-            .into_any_element(),
+        SettingsSection::Catalog => {
+            let pending = view.pending_catalog_target.take();
+            if let Some(existing) = &view.catalog_view {
+                let ent = existing.clone();
+                if let Some((tab, query)) = pending {
+                    ent.update(cx, |v, cx| v.apply_target(tab, query, window, cx));
+                }
+                ent.into_any_element()
+            } else {
+                let created =
+                    cx.new(|cx| catalog::CatalogSettingsView::new_with_target(pending, window, cx));
+                let sub = cx.observe(&created, |_, _, cx| cx.notify());
+                view._subscriptions.push(sub);
+                view.catalog_view = Some(created.clone());
+                created.into_any_element()
+            }
+        }
         SettingsSection::General => page_general::render_general(view, cx).into_any_element(),
         SettingsSection::Appearance => appearance::render_appearance(view, cx).into_any_element(),
         SettingsSection::Editor => editor::render_editor_bands(view, cx).into_any_element(),
@@ -138,7 +147,6 @@ pub(super) fn render_page_body(
         SettingsSection::Mock => page_mock::render_mock(view, cx).into_any_element(),
         SettingsSection::Data => page_data::render_data(view, cx).into_any_element(),
         SettingsSection::Routing => page_routing::render_routing(view, cx).into_any_element(),
-        SettingsSection::Usage => page_usage::render_usage(view, cx).into_any_element(),
         SettingsSection::Advanced => page_advanced::render_advanced(view, cx).into_any_element(),
     }
 }

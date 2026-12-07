@@ -4,9 +4,9 @@ use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as
 use spanbay_desktop::core::model::ai_request::{AI_PROTOCOLS, AiTarget};
 
 use crate::ui::{
-    Anchor, Popover, ScrollableElement as _, UiIcon, btn_danger, btn_primary, btn_secondary, h_row,
-    icon_xs, menu_option, palette, popover, segmented_toggle, select_pill, text_input, to_hsla,
-    toolbar_strip, v_col,
+    Anchor, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, Popover, UiIcon, btn_danger,
+    btn_primary, btn_secondary, h_row, icon_xs, menu_option, model_picker_popover, palette,
+    popover, segmented_toggle, select_pill, text_input, to_hsla, toolbar_strip, v_col,
 };
 
 use super::RequestsView;
@@ -167,110 +167,77 @@ fn render_provider_model_picker(view: &RequestsView, cx: &mut Context<RequestsVi
                 .into()
         });
 
-    let mut choices: Vec<(String, String, String, String)> = Vec::new();
-    for pv in &view.providers {
-        if !pv.provider.enabled {
-            continue;
-        }
-        for m in view
-            .models
-            .iter()
-            .filter(|m| m.provider_id == pv.provider.id && m.enabled)
-        {
-            choices.push((
-                pv.provider.id.clone(),
-                pv.provider.name.clone(),
-                pv.provider.base_url.clone(),
-                m.model_id.clone(),
-            ));
-        }
-    }
-    let active_pair: Option<(String, String)> = view
+    let active_id: Option<String> = view
         .active_req()
         .and_then(|t| t.draft.ai.as_ref())
         .and_then(|a| match &a.target {
             AiTarget::Provider {
                 provider_id, model, ..
-            } if !model.is_empty() => Some((provider_id.clone(), model.clone())),
+            } if !model.is_empty() => Some(format!("{provider_id}/{model}")),
             _ => None,
         });
-    let ent = cx.entity().clone();
 
-    popover("ai-model-pop")
-        .anchor(Anchor::TopLeft)
-        .trigger(select_pill(
-            "ai-model-trigger",
-            SharedString::from(format!(
-                "{cur_label}  ·  {}",
-                crate::ui::tr(cx).requests().editor_ai_bar_core_key()
-            )),
-            false,
-            cx,
-        ))
-        .content(move |_, _, pop_cx| {
-            let pop_p = palette(pop_cx);
-            let mut list = v_col()
-                .w(px(320.0))
-                .max_h(px(320.0))
-                .gap(px(2.0))
-                .overflow_y_scrollbar();
-            if choices.is_empty() {
-                list = list.child(
-                    div()
-                        .p(px(10.0))
-                        .text_xs()
-                        .text_color(to_hsla(pop_p.muted))
-                        .child(
-                            crate::ui::tr(pop_cx)
-                                .requests()
-                                .editor_ai_bar_no_enabled_models_add_a(),
-                        ),
-                );
-            } else {
-                for (i, (pid, pname, base, mid)) in choices.iter().take(80).enumerate() {
-                    let sel = active_pair
-                        .as_ref()
-                        .is_some_and(|(ap, am)| ap == pid && am == mid);
-                    let ent_c = ent.clone();
-                    let (pid_c, pname_c, base_c, mid_c) =
-                        (pid.clone(), pname.clone(), base.clone(), mid.clone());
-                    let ph = pop_cx.entity().clone();
-                    list = list.child(
-                        menu_option(
-                            SharedString::from(format!("ai-mdl-opt-{i}")),
-                            sel,
-                            pop_cx,
-                            move |_, window, cx| {
-                                ent_c.update(cx, |this, cx| {
-                                    this.set_ai_target_provider(
-                                        pid_c.clone(),
-                                        pname_c.clone(),
-                                        base_c.clone(),
-                                        mid_c.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                });
-                                ph.update(cx, |s, cx| s.dismiss(window, cx));
-                            },
-                        )
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .truncate()
-                                .child(SharedString::from(format!("{pname} / {mid}"))),
-                        )
-                        .children(sel.then(|| {
-                            div()
-                                .text_color(to_hsla(pop_p.accent_ink))
-                                .child(icon_xs(UiIcon::Check))
-                        })),
-                    );
-                }
+    let ent_items = cx.entity().clone();
+    let mut cfg = ModelPickerConfig::new_lazy("ai-model-pop", move |cx| {
+        let this = ent_items.read(cx);
+        let mut items: Vec<ModelPickerItem> = Vec::new();
+        for pv in &this.providers {
+            if !pv.provider.enabled {
+                continue;
             }
-            list
-        })
+            let mut p_models: Vec<_> = this
+                .models
+                .iter()
+                .filter(|m| m.provider_id == pv.provider.id && m.enabled)
+                .collect();
+            p_models.sort_by(|a, b| a.model_id.cmp(&b.model_id));
+            for m in p_models {
+                items.push(ModelPickerItem::from_provider_model(&pv.provider.name, m));
+            }
+        }
+        items
+    });
+    cfg.active_id = active_id;
+    cfg.empty_message = Some(SharedString::from(
+        crate::ui::tr(cx)
+            .requests()
+            .editor_ai_bar_no_enabled_models_add_a(),
+    ));
+
+    let trigger = select_pill(
+        "ai-model-trigger",
+        SharedString::from(format!(
+            "{cur_label}  ·  {}",
+            crate::ui::tr(cx).requests().editor_ai_bar_core_key()
+        )),
+        false,
+        cx,
+    );
+    let ent = cx.entity().clone();
+    model_picker_popover(
+        cfg,
+        trigger,
+        &view.ai_model_picker,
+        move |choice, window, cx| {
+            if let ModelPickerChoice::Model(item) = choice {
+                ent.update(cx, |this, cx| {
+                    let base = this
+                        .providers
+                        .iter()
+                        .find(|p| p.provider.id == item.provider_id)
+                        .map(|p| p.provider.base_url.clone())
+                        .unwrap_or_default();
+                    this.set_ai_target_provider(
+                        item.provider_id,
+                        item.provider_name,
+                        base,
+                        item.model_id,
+                        window,
+                        cx,
+                    );
+                });
+            }
+        },
+        cx,
+    )
 }

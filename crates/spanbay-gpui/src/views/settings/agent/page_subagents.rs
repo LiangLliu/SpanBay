@@ -190,7 +190,7 @@ pub(super) fn render_subagents(
                     .page_subagents_not_set_use_chat_model(),
             )),
             view.model_choices.clone(),
-            &view.model_search_input,
+            &view.model_picker,
             move |picked, cx| {
                 let next_ref = picked.map(|c| c.id_ref());
                 ent.update(cx, |this, cx| this.set_role_model(role, next_ref, cx));

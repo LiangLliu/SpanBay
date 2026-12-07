@@ -34,7 +34,10 @@ use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::bridge::runtime;
-use crate::ui::{InputEvent, InputState, TextareaState, Tone, alert_banner, btn_secondary, v_col};
+use crate::ui::{
+    InputEvent, InputState, ModelPickerState, TextareaState, Tone, alert_banner, btn_secondary,
+    v_col,
+};
 
 pub use mcp::McpSettingsView;
 use widgets::{ModelChoice, flash_banner};
@@ -75,7 +78,7 @@ pub struct AgentSettingsView {
     pub(super) perm_rule_confirm_delete_id: Option<String>,
 
     // Stateful inputs synced with core settings
-    pub model_search_input: Entity<InputState>,
+    pub model_picker: Entity<ModelPickerState>,
     pub compact_pct_input: Entity<InputState>,
     pub keep_turns_input: Entity<InputState>,
     pub max_steps_input: Entity<InputState>,
@@ -127,11 +130,7 @@ impl AgentSettingsView {
         };
 
         let off_ph = crate::ui::tr(cx).settings().notify_off();
-        let model_search_input = mk_ph(
-            crate::ui::tr(cx).settings().widgets_search_models(),
-            window,
-            cx,
-        );
+        let model_picker = cx.new(|cx| ModelPickerState::new(window, cx));
         let compact_pct_input = mk_val(ag.compact_threshold_pct.to_string(), "85", window, cx);
         let keep_turns_input = mk_val(ag.keep_recent_turns.to_string(), "2", window, cx);
         let max_steps_input = mk_val(ag.max_tool_iterations.to_string(), "20", window, cx);
@@ -233,13 +232,7 @@ impl AgentSettingsView {
                 }
             }),
         );
-        subs.push(
-            cx.subscribe(&model_search_input, |_, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-        );
+        subs.push(cx.observe(&model_picker, |_, _, cx| cx.notify()));
         subs.push(cx.subscribe_in(
             &tavily_key_input,
             window,
@@ -287,7 +280,7 @@ impl AgentSettingsView {
             search_test_result: None,
             skill_confirm_delete_name: None,
             perm_rule_confirm_delete_id: None,
-            model_search_input,
+            model_picker,
             compact_pct_input,
             keep_turns_input,
             max_steps_input,

@@ -27,7 +27,6 @@ use crate::events::EventSink;
 use crate::llm::ai_run::{AiResultDto, AiRunStatus, protocol_label, run_ai_request};
 use crate::llm::capture_record::CapturedFrame;
 use crate::llm::router::RoutingSnapshot;
-use crate::llm::store::effective_price;
 use crate::llm::usage::{Cost, CostUsage, cost, estimate_tokens};
 use crate::llm::wire::Protocol;
 use crate::workspace::ai_request::{
@@ -580,14 +579,21 @@ pub fn ai_compare_estimate_impl(
     let max_tokens = max_tokens_of(&base.body);
     let mut at_most: Vec<(String, i64)> = Vec::new();
     let mut unpriced_models = 0;
-    for entry in &input.models {
-        let price = match &base.provider_id {
-            Some(_) => {
-                let store = state.store();
-                effective_price(store.connection(), &entry.provider_id, &entry.model)?
-            }
-            None => None,
+    let book = if base.provider_id.is_some() {
+        let book = if let Some(book) = state.llm.cached_price_book() {
+            book
+        } else {
+            let store = state.store();
+            state.llm.price_book_with(store.connection())?
         };
+        Some(book)
+    } else {
+        None
+    };
+    for entry in &input.models {
+        let price = book
+            .as_deref()
+            .and_then(|book| book.effective_price(&entry.provider_id, &entry.model));
         let (Some(price), Some(max)) = (price, max_tokens) else {
             if max_tokens.is_some() {
                 unpriced_models += 1;

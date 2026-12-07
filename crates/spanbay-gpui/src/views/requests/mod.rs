@@ -72,9 +72,9 @@ use spanbay_desktop::core::model::{Folder, Request};
 
 use crate::bridge::runtime;
 use crate::ui::{
-    EditorState, InputState, TextareaState, Tone, UiIcon, btn_primary, btn_secondary,
-    dismissible_banner, empty_state, empty_state_with_actions, h_resizable, h_row, icon_xs,
-    palette, resizable_panel, to_hsla, v_col, v_resizable,
+    EditorState, InputState, ModelPickerState, TextareaState, Tone, UiIcon, btn_primary,
+    btn_secondary, dismissible_banner, empty_state, empty_state_with_actions, h_resizable, h_row,
+    icon_xs, palette, resizable_panel, to_hsla, v_col, v_resizable,
 };
 
 pub use model::{ALL_METHODS, ActiveModal, NewMenuEntry, NewRequestKind, OpenTab, RequestsHandoff};
@@ -144,6 +144,7 @@ pub struct RequestsView {
     pub oauth_var_input: Entity<InputState>,
 
     // AI request widgets
+    pub ai_model_picker: Entity<ModelPickerState>,
     pub ai_custom_url_input: Entity<InputState>,
     pub ai_custom_model_input: Entity<InputState>,
     pub ai_msg_new_input: Entity<TextareaState>,

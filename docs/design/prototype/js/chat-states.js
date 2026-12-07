@@ -1480,18 +1480,8 @@
         break;
       case "toggle-model-pop": {
         $(".cs-ctx-pop")?.remove();
-        const pop = $(".cs-model-pop");
-        if (pop) pop.remove();
-        else el.ctxSlot.insertAdjacentHTML("beforeend", CS.modelPopover("low", true));
-        break;
-      }
-      case "pick-effort":
-        tgt.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === tgt));
-        el.modelBtn.textContent = `deepseek-v4-pro · ${tgt.dataset.csVal} ▾`;
-        break;
-      case "toggle-web-in-pop": {
-        const on = tgt.classList.toggle("tag-accent");
-        tgt.textContent = on ? "已开启 ✓" : "已关闭";
+        $(".cs-model-pop")?.remove();
+        window.PD.ModelPicker?.open?.(el.modelBtn, "chat");
         break;
       }
       case "viewer": openViewer(tgt.dataset.csMedia); break;

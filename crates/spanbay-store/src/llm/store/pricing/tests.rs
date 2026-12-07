@@ -8,20 +8,6 @@ use crate::llm::usage::{CostUsage, PriceSource, cost, request_cost};
 use crate::llm::wire::AuthStyle;
 use spanbay_model::model_catalog::{ModelAlias, PriceBasisKind};
 
-fn override_for(provider: &str, model: &str, input: f64) -> PriceOverride {
-    PriceOverride {
-        provider_id: provider.into(),
-        model_id: model.into(),
-        input_per_mtok: input,
-        output_per_mtok: input * 2.0,
-        cache_read_per_mtok: None,
-        cache_write_per_mtok: None,
-        reasoning_per_mtok: None,
-        currency: "usd".into(),
-        updated_at_ms: 0,
-    }
-}
-
 fn catalog_row(c: &Connection, family: &str, id: &str, input: Option<f64>, output: Option<f64>) {
     c.execute(
         "INSERT INTO model_catalog (family, model_id, input_per_mtok, output_per_mtok, source) \
@@ -56,53 +42,6 @@ fn fixed(provider: &str, model: &str, per_call: f64) -> ModelPricing {
 
 fn price(c: &Connection, provider: &str, model: &str) -> Option<Price> {
     effective_price(c, provider, model).unwrap()
-}
-
-#[test]
-fn overrides_are_validated_normalised_and_replaced() {
-    let c = connection();
-    let saved = save_price_override(&c, override_for("p1", "m1", 1.0), 77).unwrap();
-    assert_eq!((saved.currency.as_str(), saved.updated_at_ms), ("USD", 77));
-    save_price_override(&c, override_for("p1", "m1", 3.0), 88).unwrap();
-    save_price_override(&c, override_for("p2", "m1", 5.0), 88).unwrap();
-    let map = price_overrides(&c).unwrap();
-    assert_eq!(map.len(), 2);
-    let stored = &map[&("p1".to_owned(), "m1".to_owned())];
-    assert_eq!((stored.input_per_mtok, stored.updated_at_ms), (3.0, 88));
-    for bad in [
-        override_for("p1", "m1", -1.0),
-        override_for("p1", "m1", f64::NAN),
-        override_for("", "m1", 1.0),
-        PriceOverride {
-            currency: "dollars".into(),
-            ..override_for("p1", "m1", 1.0)
-        },
-        PriceOverride {
-            cache_read_per_mtok: Some(2_000_000.0),
-            ..override_for("p1", "m1", 1.0)
-        },
-    ] {
-        assert!(matches!(
-            save_price_override(&c, bad, 1),
-            Err(AppError::Validation { .. })
-        ));
-    }
-    assert_eq!(price_overrides(&c).unwrap().len(), 2);
-}
-
-#[test]
-fn the_override_view_lists_only_provider_scoped_custom_rows() {
-    let c = connection();
-    save_pricing(&c, custom("", "m1", 1.0), 1).unwrap();
-    save_pricing(&c, fixed("p1", "m1", 0.5), 1).unwrap();
-    save_pricing(&c, pricing("p2", "m1", PricingMode::Dynamic), 1).unwrap();
-    save_pricing(&c, custom("p3", "m1", 2.0), 1).unwrap();
-    let overrides = price_overrides(&c).unwrap();
-    assert_eq!(overrides.len(), 1);
-    assert_eq!(
-        overrides[&("p3".to_owned(), "m1".to_owned())].input_per_mtok,
-        2.0
-    );
 }
 
 #[test]
@@ -194,12 +133,6 @@ fn the_effective_price_walks_provider_then_global_then_catalog_then_none() {
     // ... and a global row prices a model with no catalog row at all.
     save_pricing(&c, custom("", "local-model", 0.0), 1).unwrap();
     assert!(price(&c, "p1", "local-model").is_some());
-    // The legacy helper and the resolver agree on a plain override.
-    save_price_override(&c, override_for("p9", "deepseek-chat", 7.0), 1).unwrap();
-    assert_eq!(
-        price(&c, "p9", "deepseek-chat").unwrap().input_per_mtok,
-        7.0
-    );
 }
 
 #[test]
@@ -265,7 +198,7 @@ fn a_corrupt_row_is_skipped_and_the_walk_continues() {
     let resolved = price(&c, "p1", "m1").unwrap();
     assert_eq!(resolved.source, PriceSource::Catalog);
     // A corrupt global row under a healthy provider row changes nothing for that provider.
-    save_price_override(&c, override_for("p1", "m1", 4.0), 1).unwrap();
+    save_pricing(&c, custom("p1", "m1", 4.0), 1).unwrap();
     assert_eq!(price(&c, "p1", "m1").unwrap().source, PriceSource::Override);
 }
 

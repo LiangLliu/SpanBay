@@ -5,7 +5,7 @@ use gpui_kit::Context;
 use spanbay_desktop::core::app::{
     ClearAttachmentsOptions, chat_retention_apply_impl, chat_retention_preview_impl,
     clear_attachments_impl, clear_captured_bodies_impl, current_time_ms, data_backup_impl,
-    data_compact_impl, inspect_sync_folder_impl, llm_gateway_status_impl,
+    data_compact_impl, inspect_sync_folder_impl, llm_usage_prune_now_impl,
     llm_usage_retention_preview_impl, reveal_path_impl, storage_usage_impl, sync_status_impl,
 };
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
@@ -18,7 +18,7 @@ use super::SettingsView;
 use super::state_inputs::{SettingsModal, format_bytes};
 
 impl SettingsView {
-    /// Refreshes storage usage, sync status/risk, chat retention preview, and live gateway status.
+    /// Refreshes storage usage, sync status/risk, and chat/usage retention previews.
     pub fn refresh_data_and_sync(&mut self, cx: &mut Context<Self>) {
         self.storage_loading = true;
         cx.notify();
@@ -47,10 +47,9 @@ impl SettingsView {
                 let usage_prev = llm_usage_retention_preview_impl(state, usage_days)
                     .ok()
                     .map(|p| (p.rows_to_delete, p.table_bytes));
-                let gw = llm_gateway_status_impl(state);
-                (usage, data_dir, sync, folder_info, preview, usage_prev, gw)
+                (usage, data_dir, sync, folder_info, preview, usage_prev)
             },
-            |this, (usage, data_dir, sync, folder_info, preview, usage_prev, gw), cx| {
+            |this, (usage, data_dir, sync, folder_info, preview, usage_prev), cx| {
                 this.storage_loading = false;
                 this.storage_usage = usage;
                 this.data_dir_path = data_dir;
@@ -58,10 +57,59 @@ impl SettingsView {
                 this.sync_folder_info = folder_info;
                 this.chat_retention_preview = preview;
                 this.usage_retention_preview = usage_prev;
-                this.gateway_status = Some(gw);
                 cx.notify();
             },
         );
+        self._tasks.push(task);
+    }
+
+    pub fn refresh_usage_retention_preview(&mut self, days: u16, cx: &mut Context<Self>) {
+        let task = spawn_blocking_into(
+            cx,
+            move |state| {
+                llm_usage_retention_preview_impl(state, days)
+                    .ok()
+                    .map(|p| (p.rows_to_delete, p.table_bytes))
+            },
+            |this, prev, cx| {
+                this.usage_retention_preview = prev;
+                cx.notify();
+            },
+        );
+        self._tasks.push(task);
+    }
+
+    pub fn select_usage_retention_days(&mut self, days: u16, cx: &mut Context<Self>) {
+        self.patch_section(
+            CoreSection::Ai,
+            serde_json::json!({ "providers": { "usage_retention_days": days } }),
+            cx,
+        );
+        self.refresh_usage_retention_preview(days, cx);
+    }
+
+    pub fn prune_usage_now(&mut self, cx: &mut Context<Self>) {
+        if self.data_busy {
+            return;
+        }
+        self.data_busy = true;
+        cx.notify();
+        let task = spawn_blocking_into(cx, llm_usage_prune_now_impl, |this, res, cx| {
+            this.data_busy = false;
+            match res {
+                Ok(rows) => {
+                    let s = crate::ui::tr(cx).settings();
+                    let msg = if rows > 0 {
+                        s.page_usage_pruned_rows(rows)
+                    } else {
+                        s.page_usage_nothing_to_prune().to_owned()
+                    };
+                    this.set_flash(Tone::Success, msg, cx);
+                    this.refresh_data_and_sync(cx);
+                }
+                Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
+            }
+        });
         self._tasks.push(task);
     }
 

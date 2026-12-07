@@ -1,48 +1,43 @@
 //! "Models & Pricing" (`SettingsSection::Catalog`) page view & data controller.
 //!
-//! Global Price Book organized as a compact source sync bar above a two-tab workspace:
-//! - Tab 1 (`CatalogTab::Catalog`): synced catalog (models.dev / future sources) & custom user models
-//! - Tab 2 (`CatalogTab::Unlisted`): enabled provider models not yet matched to a catalog row.
+//! In-page routes `List` | `Detail` | `NewCustomModel` (no tabs, no slide-over drawer) backed by
+//! [`spanbay_desktop::state::models_settings::ModelsSettingsState`]: one sync status bar, one
+//! scope filter, one table, and full-page detail forms.
 
-pub mod drawer;
-pub mod drawer_forms;
-pub mod drawer_forms_extra;
-pub mod drawer_save;
+pub mod actions;
+mod actions_save;
+mod actions_sync;
+pub mod detail;
+pub mod detail_pricing;
+pub mod detail_providers;
+pub mod detail_unlisted;
 pub mod filters;
-pub mod format;
+pub mod list;
+pub mod new_custom;
 pub mod sync_section;
-pub mod tab_catalog;
-pub mod tab_unlisted;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Task, Window, div, px,
 };
-use spanbay_desktop::core::app::{
-    UnlistedModel, current_time_ms, llm_model_catalog_config_save_impl,
-    llm_model_catalog_list_impl, llm_model_catalog_status_impl, llm_model_catalog_sync_impl,
-    llm_model_unlisted_impl, llm_subscribe_impl, settings_get_impl, settings_update_impl,
-};
+use spanbay_desktop::core::app::{ModelPriceDetail, llm_subscribe_impl};
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::model_catalog::{
-    CatalogKind, CatalogSource, ModelCatalogPage, ModelCatalogQuery, ModelCatalogRow,
-    ModelCatalogStatus, ModelCatalogSyncReport, PricingFilter,
+    CatalogKind, DEFAULT_CURRENCY, ModelCatalogPage, ModelCatalogRow, ModelCatalogStatus,
+    ModelCatalogSyncReport, PricingMode,
 };
-use spanbay_desktop::core::model::settings::{Settings, SettingsSection as CoreSection};
+use spanbay_desktop::core::model::settings::Settings;
+use spanbay_desktop::state::models_settings::{
+    CustomModelFormDraft, ModelDetailTarget, ModelsRoute, ModelsScope, ModelsSettingsState,
+    PricingFormDraft, UnlistedMappingDraft,
+};
 use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
-use crate::ui::{
-    InputEvent, InputState, Tone, WindowExt as _, btn_primary, card, h_row, inline_tag, palette,
-    tab_bar_underline, tab_item, to_hsla, v_col,
-};
+use crate::bridge::{runtime, subscribe_stream_into};
+use crate::ui::{InputEvent, InputState, Tone, dismissible_banner, palette, to_hsla, v_col};
 
-use drawer::CatalogDrawer;
-
-const DEFAULT_PAGE_SIZE: u32 = 50;
-
-/// Primary sub-tabs of the Models & Pricing global price book.
+/// Cross-module handoff target into `Settings › Models & Pricing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CatalogTab {
     #[default]
@@ -52,131 +47,217 @@ pub enum CatalogTab {
 
 impl CatalogTab {
     #[must_use]
-    pub const fn index(self) -> usize {
+    pub const fn to_scope(self) -> ModelsScope {
         match self {
-            Self::Catalog => 0,
-            Self::Unlisted => 1,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_index(idx: usize) -> Self {
-        match idx {
-            1 => Self::Unlisted,
-            _ => Self::Catalog,
+            Self::Catalog => ModelsScope::InUse,
+            Self::Unlisted => ModelsScope::NeedsPricing,
         }
     }
 }
 
-/// Pricing status filter inside the Unlisted Models tab.
+/// Card 2 sub-mode of the unlisted-model detail route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum UnlistedPriceFilter {
+pub enum UnlistedDirectTab {
     #[default]
-    All,
-    Unpriced,
-    Priced,
+    ProviderPrice,
+    PromoteCustom,
 }
 
 pub struct CatalogSettingsView {
-    pub active_tab: CatalogTab,
+    pub state: ModelsSettingsState,
     pub status: Option<ModelCatalogStatus>,
     pub syncing: bool,
     pub sync_cancel_token: Option<String>,
     pub last_sync_report: Option<ModelCatalogSyncReport>,
     pub sync_error: Option<String>,
-    pub unlisted: Vec<UnlistedModel>,
-    pub unlisted_search_input: Entity<InputState>,
-    pub unlisted_provider: Option<String>,
-    pub unlisted_price_filter: UnlistedPriceFilter,
-    pub unlisted_page: usize,
-    pub unlisted_page_size: usize,
+
     pub page: Option<ModelCatalogPage>,
-    pub unfiltered_catalog_total: Option<usize>,
-    pub page_index: usize,
-    pub page_size: u32,
+    pub in_use_total: Option<u32>,
     pub loading_page: bool,
+
     pub search_input: Entity<InputState>,
-    pub publisher: Option<String>,
-    pub kind: Option<CatalogKind>,
-    pub source: Option<CatalogSource>,
-    pub mode: Option<PricingFilter>,
-    pub in_use: bool,
-    pub distributor_entries: bool,
+    pub unlisted_search_input: Entity<InputState>,
+    pub alias_search_input: Entity<InputState>,
+
+    pub detail: Option<ModelPriceDetail>,
+    pub loading_detail: bool,
+    pub saving_detail: bool,
+    pub confirm_delete_user_model: bool,
+    pub pricing_draft: PricingFormDraft,
+    pub custom_draft: CustomModelFormDraft,
+    pub unlisted_mapping_draft: UnlistedMappingDraft,
+    pub unlisted_direct_tab: UnlistedDirectTab,
+    pub alias_candidates: Vec<ModelCatalogRow>,
+    pub editing_provider_override: Option<(String, String)>,
+    pub provider_override_draft: PricingFormDraft,
+    pub(crate) pending_hydrate_inputs: bool,
+    pub inp_family: Entity<InputState>,
+    pub inp_model_id: Entity<InputState>,
+    pub inp_name: Entity<InputState>,
+    pub inp_context: Entity<InputState>,
+    pub inp_max_output: Entity<InputState>,
+    pub inp_price_in: Entity<InputState>,
+    pub inp_price_out: Entity<InputState>,
+    pub inp_price_cr: Entity<InputState>,
+    pub inp_price_cw: Entity<InputState>,
+    pub inp_price_reasoning: Entity<InputState>,
+    pub inp_price_per_call: Entity<InputState>,
+    pub inp_ov_in: Entity<InputState>,
+    pub inp_ov_out: Entity<InputState>,
+    pub inp_ov_cr: Entity<InputState>,
+    pub inp_ov_cw: Entity<InputState>,
+    pub inp_ov_reasoning: Entity<InputState>,
+    pub inp_ov_per_call: Entity<InputState>,
+
     pub flash_msg: Option<(Tone, String)>,
-    pub auto_sync: bool,
-    reload_seq: u64,
-    page_seq: u64,
-    status_task: Option<Task<()>>,
-    unlisted_task: Option<Task<()>>,
-    page_task: Option<Task<()>>,
-    _subscriptions: Vec<Subscription>,
-    _tasks: Vec<Task<()>>,
+    pub(crate) reload_seq: u64,
+    pub(crate) page_seq: u64,
+    pub(crate) detail_seq: u64,
+    pub(crate) alias_seq: u64,
+    pub(crate) status_task: Option<Task<()>>,
+    pub(crate) in_use_count_task: Option<Task<()>>,
+    pub(crate) unlisted_task: Option<Task<()>>,
+    pub(crate) page_task: Option<Task<()>>,
+    pub(crate) detail_task: Option<Task<()>>,
+    pub(crate) alias_task: Option<Task<()>>,
+    pub(crate) debounce_task: Option<Task<()>>,
+    pub(crate) _subscriptions: Vec<Subscription>,
+    pub(crate) _tasks: Vec<Task<()>>,
 }
 
 impl CatalogSettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
+        Self::new_with_target(None, window, cx)
+    }
+
+    pub fn new_with_target(
+        initial_target: Option<(CatalogTab, Option<String>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let s_tr = crate::ui::tr(cx).settings();
         let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(
-                crate::ui::tr(cx)
-                    .settings()
-                    .catalog_search_by_name_id_publisher(),
-            )
+            InputState::new(window, cx).placeholder(s_tr.catalog_search_by_name_id_publisher())
         });
         let unlisted_search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(
-                crate::ui::tr(cx)
-                    .settings()
-                    .catalog_unlisted_search_placeholder(),
-            )
+            InputState::new(window, cx).placeholder(s_tr.catalog_unlisted_search_placeholder())
         });
-        let search_sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                this.load_page(false, cx);
-            }
+        let alias_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(s_tr.catalog_search_by_name_id_publisher())
         });
-        let unlisted_sub = cx.subscribe(&unlisted_search_input, |this, _, ev: &InputEvent, cx| {
+
+        let mk = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(w, cx).placeholder(ph))
+        };
+        let inp_family = mk("openai", window, cx);
+        let inp_model_id = mk("my-model-v1", window, cx);
+        let inp_name = mk("My Model v1", window, cx);
+        let inp_context = mk("128000", window, cx);
+        let inp_max_output = mk("16384", window, cx);
+        let inp_price_in = mk("0.00", window, cx);
+        let inp_price_out = mk("0.00", window, cx);
+        let inp_price_cr = mk("", window, cx);
+        let inp_price_cw = mk("", window, cx);
+        let inp_price_reasoning = mk("", window, cx);
+        let inp_price_per_call = mk("0.00", window, cx);
+        let inp_ov_in = mk("1.00", window, cx);
+        let inp_ov_out = mk("4.00", window, cx);
+        let inp_ov_cr = mk("", window, cx);
+        let inp_ov_cw = mk("", window, cx);
+        let inp_ov_reasoning = mk("", window, cx);
+        let inp_ov_per_call = mk("0.00", window, cx);
+
+        let search_sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| match ev {
+            InputEvent::Change => this.on_catalog_search_edited(false, cx),
+            InputEvent::PressEnter { .. } => this.on_catalog_search_edited(true, cx),
+            _ => {}
+        });
+        let unlisted_sub =
+            cx.subscribe(
+                &unlisted_search_input,
+                |this, _, ev: &InputEvent, cx| match ev {
+                    InputEvent::Change => this.on_unlisted_search_edited(false, cx),
+                    InputEvent::PressEnter { .. } => this.on_unlisted_search_edited(true, cx),
+                    _ => {}
+                },
+            );
+        let alias_sub = cx.subscribe(&alias_search_input, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                this.unlisted_page = 0;
-                cx.notify();
+                this.search_alias_candidates(cx);
             }
         });
 
         let mut view = Self {
-            active_tab: CatalogTab::Catalog,
+            state: ModelsSettingsState::default(),
             status: None,
             syncing: false,
             sync_cancel_token: None,
             last_sync_report: None,
             sync_error: None,
-            unlisted: Vec::new(),
-            unlisted_search_input,
-            unlisted_provider: None,
-            unlisted_price_filter: UnlistedPriceFilter::All,
-            unlisted_page: 0,
-            unlisted_page_size: DEFAULT_PAGE_SIZE as usize,
             page: None,
-            unfiltered_catalog_total: None,
-            page_index: 0,
-            page_size: DEFAULT_PAGE_SIZE,
+            in_use_total: None,
             loading_page: true,
             search_input,
-            publisher: None,
-            kind: None,
-            source: None,
-            mode: None,
-            in_use: false,
-            distributor_entries: false,
+            unlisted_search_input,
+            alias_search_input,
+            detail: None,
+            loading_detail: false,
+            saving_detail: false,
+            confirm_delete_user_model: false,
+            pricing_draft: PricingFormDraft {
+                mode: PricingMode::Dynamic,
+                currency: DEFAULT_CURRENCY.into(),
+                ..PricingFormDraft::default()
+            },
+            custom_draft: CustomModelFormDraft {
+                kind: CatalogKind::Chat,
+                tools: true,
+                currency: DEFAULT_CURRENCY.into(),
+                ..CustomModelFormDraft::default()
+            },
+            unlisted_mapping_draft: UnlistedMappingDraft::new("", ""),
+            unlisted_direct_tab: UnlistedDirectTab::ProviderPrice,
+            alias_candidates: Vec::new(),
+            editing_provider_override: None,
+            provider_override_draft: PricingFormDraft {
+                mode: PricingMode::Custom,
+                currency: DEFAULT_CURRENCY.into(),
+                ..PricingFormDraft::default()
+            },
+            pending_hydrate_inputs: false,
+            inp_family,
+            inp_model_id,
+            inp_name,
+            inp_context,
+            inp_max_output,
+            inp_price_in,
+            inp_price_out,
+            inp_price_cr,
+            inp_price_cw,
+            inp_price_reasoning,
+            inp_price_per_call,
+            inp_ov_in,
+            inp_ov_out,
+            inp_ov_cr,
+            inp_ov_cw,
+            inp_ov_reasoning,
+            inp_ov_per_call,
             flash_msg: None,
-            auto_sync: settings.ai.providers.catalog_auto_refresh,
             reload_seq: 0,
             page_seq: 0,
+            detail_seq: 0,
+            alias_seq: 0,
             status_task: None,
+            in_use_count_task: None,
             unlisted_task: None,
             page_task: None,
-            _subscriptions: vec![search_sub, unlisted_sub],
+            detail_task: None,
+            alias_task: None,
+            debounce_task: None,
+            _subscriptions: vec![search_sub, unlisted_sub, alias_sub],
             _tasks: Vec::new(),
         };
+
         let (llm_sink, llm_rx) = channel_sink::<Sequenced<LlmEvent>>();
         if llm_subscribe_impl(runtime(cx).state(), llm_sink, None).is_ok() {
             let sub_task = subscribe_stream_into(cx, llm_rx, 16, |this, batch, cx| {
@@ -195,404 +276,120 @@ impl CatalogSettingsView {
             });
             view._tasks.push(sub_task);
         }
+
+        if let Some((tab, query)) = initial_target {
+            view.configure_target(tab, query, window, cx);
+        }
         view.reload_all(cx);
         view
     }
 
     pub fn sync_from_settings(&mut self, settings: &Settings, cx: &mut Context<Self>) {
-        if self.auto_sync != settings.ai.providers.catalog_auto_refresh {
-            self.auto_sync = settings.ai.providers.catalog_auto_refresh;
+        if self.status.as_ref().is_some_and(|s| s.auto_sync)
+            != settings.ai.providers.catalog_auto_refresh
+        {
+            self.load_status(cx);
+        }
+    }
+
+    #[must_use]
+    pub const fn is_sub_route(&self) -> bool {
+        !matches!(self.state.route, ModelsRoute::List)
+    }
+
+    #[must_use]
+    pub fn sub_breadcrumb(&self, cx: &gpui_kit::App) -> Option<String> {
+        match &self.state.route {
+            ModelsRoute::List => None,
+            ModelsRoute::NewCustomModel => {
+                Some(crate::ui::tr(cx).settings().catalog_add().to_owned())
+            }
+            ModelsRoute::Detail(ModelDetailTarget::CatalogModel(key)) => {
+                let name = self
+                    .detail
+                    .as_ref()
+                    .and_then(|d| d.row.as_ref())
+                    .map(|row| {
+                        if row.name.trim().is_empty() {
+                            row.model_id.clone()
+                        } else {
+                            row.name.clone()
+                        }
+                    });
+                Some(name.unwrap_or_else(|| key.clone()))
+            }
+            ModelsRoute::Detail(ModelDetailTarget::UnlistedProviderModel { model_id, .. }) => {
+                Some(model_id.clone())
+            }
+        }
+    }
+
+    /// Peels a confirmation, an inline override editor, or a sub-route on Escape / Back.
+    pub fn dismiss_modal_or_route(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.confirm_delete_user_model {
+            self.confirm_delete_user_model = false;
             cx.notify();
+            return true;
         }
-    }
-
-    pub fn set_tab(&mut self, tab: CatalogTab, cx: &mut Context<Self>) {
-        if self.active_tab != tab {
-            self.active_tab = tab;
+        if self.editing_provider_override.take().is_some() {
             cx.notify();
+            return true;
         }
+        if self.state.route != ModelsRoute::List {
+            self.back_to_list(cx);
+            return true;
+        }
+        false
     }
 
-    pub fn has_active_filters(&self, cx: &gpui_kit::App) -> bool {
-        !self.search_input.read(cx).value().trim().is_empty()
-            || self.publisher.is_some()
-            || self.kind.is_some()
-            || self.source.is_some()
-            || self.mode.is_some()
-            || self.in_use
-            || self.distributor_entries
-    }
-
-    pub fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search_input
-            .update(cx, |s, cx| s.set_value("", window, cx));
-        self.publisher = None;
-        self.kind = None;
-        self.source = None;
-        self.mode = None;
-        self.in_use = false;
-        self.distributor_entries = false;
-        self.load_page(false, cx);
-    }
-
-    pub fn unlisted_has_active_filters(&self, cx: &gpui_kit::App) -> bool {
-        !self
-            .unlisted_search_input
-            .read(cx)
-            .value()
-            .trim()
-            .is_empty()
-            || self.unlisted_provider.is_some()
-            || self.unlisted_price_filter != UnlistedPriceFilter::All
-    }
-
-    pub fn clear_unlisted_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.unlisted_search_input
-            .update(cx, |s, cx| s.set_value("", window, cx));
-        self.unlisted_provider = None;
-        self.unlisted_price_filter = UnlistedPriceFilter::All;
-        self.unlisted_page = 0;
+    pub(crate) fn set_flash(&mut self, tone: Tone, msg: impl Into<String>, cx: &mut Context<Self>) {
+        self.flash_msg = Some((tone, msg.into()));
         cx.notify();
-    }
-
-    pub fn set_flash(&mut self, tone: Tone, msg: String, cx: &mut Context<Self>) {
-        self.flash_msg = Some((tone, msg));
-        cx.notify();
-    }
-
-    /// Reloads catalog sync status, unlisted models, and the filtered catalog page.
-    pub fn reload_all(&mut self, cx: &mut Context<Self>) {
-        self.reload_seq = self.reload_seq.wrapping_add(1);
-        let seq = self.reload_seq;
-        self.status_task = Some(spawn_blocking_into(
-            cx,
-            |state| {
-                let status = llm_model_catalog_status_impl(state);
-                let auto = state.settings().ai.providers.catalog_auto_refresh;
-                (status, auto)
-            },
-            move |this, (res, auto), cx| {
-                if this.reload_seq != seq {
-                    return;
-                }
-                this.auto_sync = auto;
-                if let Ok(st) = res {
-                    this.status = Some(st);
-                }
-                cx.notify();
-            },
-        ));
-        self.unlisted_task = Some(spawn_async_into(
-            cx,
-            |state| async move { llm_model_unlisted_impl(&state).await },
-            move |this, unlisted, cx| {
-                if this.reload_seq != seq {
-                    return;
-                }
-                if let Ok(rows) = unlisted {
-                    if let Some(pid) = &this.unlisted_provider
-                        && !rows.iter().any(|r| &r.provider_id == pid)
-                    {
-                        this.unlisted_provider = None;
-                    }
-                    this.unlisted = rows;
-                }
-                cx.notify();
-            },
-        ));
-        self.load_page(false, cx);
-    }
-
-    fn build_query(&self, offset: u32, cx: &gpui_kit::App) -> ModelCatalogQuery {
-        let search_raw = self.search_input.read(cx).value().trim().to_owned();
-        ModelCatalogQuery {
-            search: (!search_raw.is_empty()).then_some(search_raw),
-            family: None,
-            kind: self.kind,
-            source: self.source,
-            mode: self.mode,
-            publisher: self.publisher.clone(),
-            model_key: None,
-            in_use: self.in_use.then_some(true),
-            distributor_entries: self.distributor_entries.then_some(true),
-            offset: Some(offset),
-            limit: Some(self.page_size),
-        }
-    }
-
-    pub fn set_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        if self.page_index == page && !self.loading_page {
-            return;
-        }
-        self.page_index = page;
-        self.load_page(true, cx);
-    }
-
-    pub fn set_page_size(&mut self, size: usize, cx: &mut Context<Self>) {
-        let clamped = (size as u32).clamp(10, 500);
-        if self.page_size == clamped {
-            return;
-        }
-        self.page_size = clamped;
-        self.page_index = 0;
-        self.load_page(false, cx);
-    }
-
-    pub fn load_page(&mut self, keep_page: bool, cx: &mut Context<Self>) {
-        if !keep_page {
-            self.page_index = 0;
-        }
-        self.page_seq = self.page_seq.wrapping_add(1);
-        let seq = self.page_seq;
-        let offset = (self.page_index as u32).saturating_mul(self.page_size);
-        self.loading_page = true;
-        let query = self.build_query(offset, cx);
-        self.page_task = Some(spawn_async_into(
-            cx,
-            move |state| async move { llm_model_catalog_list_impl(&state, query).await },
-            move |this, res, cx| {
-                if this.page_seq != seq {
-                    return;
-                }
-                this.loading_page = false;
-                match res {
-                    Ok(next_page) => {
-                        let total_pages = (next_page.total as usize)
-                            .div_ceil(this.page_size.max(1) as usize)
-                            .max(1);
-                        if this.page_index >= total_pages {
-                            this.page_index = total_pages - 1;
-                            this.load_page(true, cx);
-                            return;
-                        }
-                        if !this.has_active_filters(cx) {
-                            this.unfiltered_catalog_total = Some(next_page.total as usize);
-                        }
-                        this.page = Some(next_page);
-                    }
-                    Err(err) => {
-                        this.flash_msg = Some((Tone::Danger, err.message().to_owned()));
-                    }
-                }
-                cx.notify();
-            },
-        ));
-        cx.notify();
-    }
-
-    pub fn toggle_auto_sync(&mut self, checked: bool, cx: &mut Context<Self>) {
-        self.auto_sync = checked;
-        let patch = serde_json::json!({
-            "providers": { "catalog_auto_refresh": checked }
-        });
-        let task = spawn_blocking_into(
-            cx,
-            move |state| {
-                let _ = settings_update_impl(state, CoreSection::Ai, &patch)?;
-                llm_model_catalog_status_impl(state)
-            },
-            |this, res, cx| {
-                match res {
-                    Ok(st) => {
-                        this.auto_sync = st.auto_sync;
-                        this.status = Some(st);
-                    }
-                    Err(err) => {
-                        this.flash_msg = Some((Tone::Danger, err.message().to_owned()));
-                    }
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-        cx.notify();
-    }
-
-    pub fn set_sync_interval(&mut self, days: u16, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
-            cx,
-            move |state| llm_model_catalog_config_save_impl(state, days),
-            |this, res, cx| {
-                match res {
-                    Ok(st) => {
-                        this.status = Some(st);
-                    }
-                    Err(err) => {
-                        this.flash_msg = Some((Tone::Danger, err.message().to_owned()));
-                    }
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub fn start_sync(&mut self, cx: &mut Context<Self>) {
-        if self.syncing {
-            return;
-        }
-        let token = format!("catalog-sync-{}", current_time_ms());
-        self.syncing = true;
-        self.sync_cancel_token = Some(token.clone());
-        self.sync_error = None;
-        self.flash_msg = None;
-        cx.notify();
-
-        let task = spawn_async_into(
-            cx,
-            move |state| async move { llm_model_catalog_sync_impl(&state, Some(token)).await },
-            |this, res, cx| {
-                this.syncing = false;
-                this.sync_cancel_token = None;
-                match res {
-                    Ok(report) => {
-                        this.last_sync_report = Some(report);
-                        this.sync_error = None;
-                        this.reload_all(cx);
-                    }
-                    Err(err) => {
-                        if !err.is_cancelled() {
-                            this.sync_error = Some(err.message().to_owned());
-                        }
-                        this.reload_all(cx);
-                    }
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub fn cancel_sync(&mut self, cx: &mut Context<Self>) {
-        if let Some(token) = self.sync_cancel_token.clone() {
-            runtime(cx).state().cancellations.cancel(&token);
-        }
-    }
-
-    pub fn open_model_drawer(
-        &mut self,
-        row: ModelCatalogRow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let parent = cx.entity().clone();
-        let drawer = cx.new(|cx| CatalogDrawer::for_model(parent, row, window, cx));
-        Self::present_sheet(drawer, window, cx);
-    }
-
-    pub fn open_add_user_model_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let parent = cx.entity().clone();
-        let drawer = cx.new(|cx| CatalogDrawer::for_add_user_model(parent, window, cx));
-        Self::present_sheet(drawer, window, cx);
-    }
-
-    pub fn open_unlisted_drawer(
-        &mut self,
-        item: UnlistedModel,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let parent = cx.entity().clone();
-        let drawer = cx.new(|cx| CatalogDrawer::for_unlisted(parent, item, window, cx));
-        Self::present_sheet(drawer, window, cx);
-    }
-
-    fn present_sheet(drawer: Entity<CatalogDrawer>, window: &mut Window, cx: &mut Context<Self>) {
-        window.open_sheet(cx, move |sheet, w, cx| {
-            let title = drawer.read(cx).sheet_title(cx);
-            let sheet_w =
-                crate::ui::responsive_sheet_width(560.0, f32::from(w.viewport_size().width));
-            sheet
-                .size(px(sheet_w))
-                .resizable(true)
-                .title(title)
-                .child(drawer.clone())
-        });
     }
 }
 
 impl Render for CatalogSettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let s = crate::ui::tr(cx).settings();
-        let catalog_total = self
-            .unfiltered_catalog_total
-            .or_else(|| self.page.as_ref().map(|pg| pg.total as usize))
-            .unwrap_or(0);
-        let unlisted_total = self.unlisted.len();
-        let unpriced_count = self
-            .unlisted
-            .iter()
-            .filter(|u| u.effective.is_none())
-            .count();
-
-        let tab_suffix = h_row()
-            .flex_shrink_0()
-            .gap(px(8.0))
-            .pb(px(5.0))
-            .children((unpriced_count > 0).then(|| {
-                inline_tag(
-                    s.catalog_unlisted_unpriced_badge(unpriced_count),
-                    Tone::Warning,
-                    cx,
-                )
-            }))
-            .child(
-                btn_primary("cat-add-user-model", s.models_table_add_custom_model())
-                    .h(px(28.0))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_add_user_model_drawer(window, cx);
-                    })),
-            );
-
-        let tab_header = tab_bar_underline("cat-main-tabs")
-            .w_full()
-            .px(px(14.0))
-            .pt(px(4.0))
-            .selected_index(self.active_tab.index())
-            .child(tab_item(SharedString::from(
-                s.catalog_tab_catalog(catalog_total),
-            )))
-            .child(tab_item(SharedString::from(
-                s.catalog_tab_unlisted(unlisted_total),
-            )))
-            .suffix(tab_suffix)
-            .on_click(cx.listener(|this, idx: &usize, _, cx| {
-                this.set_tab(CatalogTab::from_index(*idx), cx);
-            }));
-
-        let body = match self.active_tab {
-            CatalogTab::Catalog => tab_catalog::render_catalog_tab(self, cx),
-            CatalogTab::Unlisted => tab_unlisted::render_unlisted_tab(self, cx),
-        };
-        let footnote = match self.active_tab {
-            CatalogTab::Catalog => s.models_table_prices_are_per_1m_tokens(),
-            CatalogTab::Unlisted => s.models_table_models_your_providers_serve_that(),
-        };
-
-        let workspace_card = v_col()
-            .w_full()
-            .gap(px(8.0))
-            .child(
-                card(cx)
-                    .w_full()
-                    .overflow_hidden()
-                    .child(tab_header)
-                    .child(body),
-            )
-            .child(
-                div()
-                    .px(px(4.0))
-                    .text_xs()
-                    .text_color(to_hsla(p.faint))
-                    .child(footnote),
-            );
-
-        let mut root = v_col().w_full().gap(px(16.0)).pb(px(24.0));
-        if let Some((tone, msg)) = &self.flash_msg {
-            root = root.child(sync_section::render_flash_banner(*tone, msg, cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_hydrate_inputs {
+            self.pending_hydrate_inputs = false;
+            self.hydrate_detail_inputs(window, cx);
         }
-        root.child(sync_section::render_sync_section(self, cx))
-            .child(workspace_card)
+        let p = palette(cx);
+        let mut root = v_col().w_full().gap(px(14.0)).pb(px(24.0));
+        if let Some((tone, msg)) = &self.flash_msg {
+            root = root.child(dismissible_banner(
+                "cat-flash-dismiss",
+                *tone,
+                msg.clone(),
+                cx.listener(|this, _, _, cx| {
+                    this.flash_msg = None;
+                    cx.notify();
+                }),
+                cx,
+            ));
+        }
+
+        let body = match &self.state.route {
+            ModelsRoute::List => list::render_list_route(self, cx),
+            ModelsRoute::Detail(ModelDetailTarget::CatalogModel(key)) => {
+                let key = key.clone();
+                detail::render_catalog_detail_route(self, &key, cx)
+            }
+            ModelsRoute::Detail(ModelDetailTarget::UnlistedProviderModel {
+                provider_id,
+                model_id,
+            }) => {
+                let (pid, mid) = (provider_id.clone(), model_id.clone());
+                detail_unlisted::render_unlisted_detail_route(self, &pid, &mid, cx)
+            }
+            ModelsRoute::NewCustomModel => new_custom::render_new_custom_route(self, cx),
+        };
+
+        div()
+            .id("catalog-settings-root")
+            .w_full()
+            .bg(to_hsla(p.pane))
+            .child(root.child(body))
+            .children(detail_unlisted::render_delete_modal(self, window, cx))
     }
 }

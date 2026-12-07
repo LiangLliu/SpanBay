@@ -1,12 +1,12 @@
 //! Tests of the price book: resolution precedence, offers, aliases and the page views.
 
 use super::*;
-use crate::llm::catalog::{ModelRecord, apply_sync};
+use crate::llm::catalog::{ModelRecord, apply_sync, list_catalog_families, list_page};
 use crate::llm::store::{
-    Provider, effective_priced, save_pricing, save_provider, save_provider_pricing,
+    Provider, effective_priced, resolve_price, save_pricing, save_provider, save_provider_pricing,
 };
-use crate::llm::wire::AuthStyle;
-use spanbay_model::model_catalog::{PriceBasisKind, PricingMode};
+use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+use spanbay_model::model_catalog::{ModelCatalogQuery, PriceBasisKind, PricingMode};
 
 fn offer_record(
     family: &str,
@@ -75,7 +75,19 @@ fn pricing(provider: &str, model: &str, mode: PricingMode) -> ModelPricing {
 fn saved_provider(c: &Connection, id: &str, edit: impl FnOnce(&mut Provider)) {
     let mut provider = Provider {
         id: id.to_owned(),
-        ..crate::test_support::provider_template(id, "https://api.example.com", None)
+        name: id.to_owned(),
+        category: "custom".to_owned(),
+        base_url: "https://api.example.com".to_owned(),
+        auth: AuthStyle::Bearer,
+        endpoints: vec![ProviderEndpoint {
+            protocol: Protocol::OpenaiChat,
+            path_prefix: "/v1".to_owned(),
+            auth: None,
+            url_mode: Default::default(),
+            enabled: true,
+        }],
+        enabled: true,
+        ..Provider::default()
     };
     edit(&mut provider);
     save_provider(c, &provider, 1).unwrap();
@@ -83,7 +95,7 @@ fn saved_provider(c: &Connection, id: &str, edit: impl FnOnce(&mut Provider)) {
 
 #[test]
 fn the_book_and_the_single_resolver_agree() {
-    let c = crate::storage::memory_connection();
+    let c = spanbay_store::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[offer_record("lonely", "lonely-1", "", None)]);
     save_provider_pricing(&c, "p1", Some("openrouter"), 1).unwrap();
     save_pricing(&c, custom("", "claude-haiku-4-5", 2.0), 1).unwrap();
@@ -95,6 +107,13 @@ fn the_book_and_the_single_resolver_agree() {
     )
     .unwrap();
     let book = PriceBook::load(&c).unwrap();
+    assert_eq!(book.families(), list_catalog_families(&c).unwrap());
+    assert_eq!(
+        book.publishers(),
+        list_page(&c, &ModelCatalogQuery::default(), &HashMap::new())
+            .unwrap()
+            .publishers
+    );
     for provider in ["", "p1", "p2", "p3"] {
         for model in [
             "anthropic/claude-sonnet-4.5",
@@ -109,6 +128,11 @@ fn the_book_and_the_single_resolver_agree() {
                 "{provider} {model}"
             );
             assert_eq!(
+                book.resolve_price(provider, model),
+                resolve_price(&c, provider, model).unwrap(),
+                "{provider} {model}"
+            );
+            assert_eq!(
                 book.resolve(provider, model),
                 crate::llm::catalog::resolve(&c, Some(provider), model).unwrap()
             );
@@ -118,7 +142,7 @@ fn the_book_and_the_single_resolver_agree() {
 
 #[test]
 fn unkeyed_pricing_rows_in_snapshot_are_backfilled_on_book_load() {
-    let c = crate::storage::memory_connection();
+    let c = spanbay_store::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     let mut snapshot = load_price_book_snapshot(&c).unwrap();
     snapshot.pricing.push(KeyedPricing {
@@ -137,7 +161,7 @@ fn unkeyed_pricing_rows_in_snapshot_are_backfilled_on_book_load() {
 
 #[test]
 fn unkeyed_pricing_rows_in_the_db_are_keyed_on_book_load() {
-    let c = crate::storage::memory_connection();
+    let c = spanbay_store::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     c.execute_batch(
         "INSERT INTO model_pricing (provider_id, model_id, mode, input_per_mtok, output_per_mtok, \
@@ -160,7 +184,7 @@ fn unkeyed_pricing_rows_in_the_db_are_keyed_on_book_load() {
 #[test]
 fn the_model_price_has_three_states() {
     use EffectivePriceState as S;
-    let c = crate::storage::memory_connection();
+    let c = spanbay_store::storage::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     saved_provider(&c, "paid", |_| {});
     saved_provider(&c, "local", |p| {
@@ -187,7 +211,7 @@ fn the_model_price_has_three_states() {
 // global region at the publisher's.
 #[test]
 fn a_cn_region_bills_at_its_distributor_price() {
-    let c = crate::storage::memory_connection();
+    let c = spanbay_store::storage::memory_connection();
     apply_sync(
         &c,
         &[

@@ -593,8 +593,7 @@ impl GatewayManager {
     }
 
     /// Stops and starts again (the same drain rules as Stop). The report names the open
-    /// connections the restart dropped; the Failover settings (which a running gateway keeps
-    /// until now) are read anew.
+    /// connections the restart dropped.
     ///
     /// # Errors
     /// As [`GatewayManager::start`].

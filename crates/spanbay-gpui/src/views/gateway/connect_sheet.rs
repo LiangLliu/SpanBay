@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Task, Window, div, px,
+    Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
     ClientConnectInput, ClientConnectResult, ClientPlanInput, OnExisting, SnippetSet, VerifyResult,
@@ -17,8 +17,9 @@ use spanbay_desktop::core::llm::store::ClientInput;
 
 use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{
-    Anchor, InputState, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_secondary,
-    h_row, icon_xs, menu_option, modal_dialog, palette, popover, select_pill, to_hsla, v_col,
+    InputState, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerState,
+    ScrollableElement as _, Tone, alert_banner, badge, btn_secondary, h_row, modal_dialog,
+    model_picker_popover, palette, select_pill, to_hsla, v_col,
 };
 
 use super::connect_sheet_body::{
@@ -56,8 +57,9 @@ pub struct ConnectClientSheet {
     pub tool: ConnectToolKind,
     pub installed_apps: HashSet<ClientApp>,
     pub installed_snippets: HashSet<SnippetClient>,
-    /// `(canonical "provider_id/model", display "provider_name/model")`.
-    pub available_models: Vec<(String, String)>,
+    /// Rich enabled models available for client default-model selection.
+    pub available_models: Vec<ModelPickerItem>,
+    pub model_picker: Entity<ModelPickerState>,
     selected_model: Option<String>,
     fast_model: Option<String>,
     pub client_name_input: Entity<InputState>,
@@ -72,6 +74,7 @@ pub struct ConnectClientSheet {
     pub verify_result: Option<VerifyResult>,
     pub busy: bool,
     pub flash: Option<(Tone, String)>,
+    _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
 
@@ -81,7 +84,7 @@ impl ConnectClientSheet {
         parent: Entity<GatewayView>,
         initial_tool: ConnectToolKind,
         gateway_url: String,
-        available_models: Vec<(String, String)>,
+        available_models: Vec<ModelPickerItem>,
         installed_apps: HashSet<ClientApp>,
         installed_snippets: HashSet<SnippetClient>,
         window: &mut Window,
@@ -90,7 +93,9 @@ impl ConnectClientSheet {
         let default_name = initial_tool
             .label(crate::ui::active_language(cx))
             .to_owned();
-        let selected_model = available_models.first().map(|(id, _)| id.clone());
+        let selected_model = available_models.first().map(|m| m.id.clone());
+        let model_picker = cx.new(|cx| ModelPickerState::new(window, cx));
+        let model_picker_obs = cx.observe(&model_picker, |_, _, cx| cx.notify());
         let client_name_input = cx.new(|cx| {
             let mut st = InputState::new(window, cx).placeholder("Client name…");
             st.set_value(default_name, window, cx);
@@ -103,6 +108,7 @@ impl ConnectClientSheet {
             installed_apps,
             installed_snippets,
             available_models,
+            model_picker,
             selected_model,
             fast_model: None,
             client_name_input,
@@ -117,6 +123,7 @@ impl ConnectClientSheet {
             verify_result: None,
             busy: false,
             flash: None,
+            _subscriptions: vec![model_picker_obs],
             _tasks: Vec::new(),
         };
         sheet.refresh_preview(cx);
@@ -375,86 +382,45 @@ impl Render for ConnectClientSheet {
         let pr = crate::ui::tr(cx).providers();
 
         let ent_m = cx.entity().clone();
-        let models_list = self.available_models.clone();
         let cur_model = self
             .selected_model
             .as_deref()
             .map(|id| {
                 self.available_models
                     .iter()
-                    .find(|(k, _)| k == id)
-                    .map_or_else(|| id.to_owned(), |(_, d)| d.clone())
+                    .find(|m| m.id == id)
+                    .map_or_else(|| id.to_owned(), ModelPickerItem::display_label)
             })
             .unwrap_or_else(|| pr.prov_connect_sheet_pick_default_model().into());
-        let cur_model_id = self.selected_model.clone();
-        let model_picker = popover("conn-model-pop")
-            .anchor(Anchor::TopLeft)
-            .trigger(
-                select_pill(
-                    "conn-model-trig",
-                    cur_model,
-                    self.selected_model.is_some(),
-                    cx,
-                )
-                .w_full(),
+        let ent_items = cx.entity().clone();
+        let mut picker_cfg = ModelPickerConfig::new_lazy("conn-model-pop", move |cx| {
+            ent_items.read(cx).available_models.clone()
+        });
+        picker_cfg.full_width_trigger = true;
+        picker_cfg.active_id = self.selected_model.clone();
+        picker_cfg.empty_message = Some(SharedString::from(
+            pr.prov_connect_sheet_enable_at_least_one_chat(),
+        ));
+        let model_picker = model_picker_popover(
+            picker_cfg,
+            select_pill(
+                "conn-model-trig",
+                cur_model,
+                self.selected_model.is_some(),
+                cx,
             )
-            .content(move |_, _, cx| {
-                let pop_p = palette(cx);
-                let list_h = ((models_list.len().min(60) as f32) * 30.0 + 12.0).clamp(56.0, 280.0);
-                let mut col = v_col().w(px(300.0)).gap(px(2.0)).p(px(6.0));
-                if models_list.is_empty() {
-                    col = col.child(
-                        div().p(px(8.0)).text_xs().child(
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_connect_sheet_enable_at_least_one_chat(),
-                        ),
-                    );
-                } else {
-                    for (i, (m_id, m_disp)) in models_list.iter().take(60).enumerate() {
-                        let m_val = m_id.clone();
-                        let sel = cur_model_id.as_deref() == Some(m_id.as_str());
-                        let ent = ent_m.clone();
-                        let pop_h = cx.entity().clone();
-                        col = col.child(
-                            menu_option(
-                                SharedString::from(format!("conn-m-{i}")),
-                                sel,
-                                cx,
-                                move |_, window, cx| {
-                                    ent.update(cx, |this, cx| {
-                                        this.selected_model = Some(m_val.clone());
-                                        this.refresh_preview(cx);
-                                    });
-                                    pop_h.update(cx, |s, cx| s.dismiss(window, cx));
-                                },
-                            )
-                            .justify_between()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .truncate()
-                                    .child(SharedString::from(m_disp.clone())),
-                            )
-                            .children(sel.then(|| {
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(to_hsla(pop_p.accent_ink))
-                                    .child(icon_xs(UiIcon::Check))
-                            })),
-                        );
-                    }
+            .w_full(),
+            &self.model_picker,
+            move |choice, _window, cx| {
+                if let ModelPickerChoice::Model(item) = choice {
+                    ent_m.update(cx, |this, cx| {
+                        this.selected_model = Some(item.id);
+                        this.refresh_preview(cx);
+                    });
                 }
-                div()
-                    .w(px(300.0))
-                    .h(px(list_h))
-                    .overflow_y_scrollbar()
-                    .id("conn-model-pop-scroll")
-                    .child(col)
-            });
+            },
+            cx,
+        );
 
         let target_label = match self.tool {
             ConnectToolKind::File(_) => pr.prov_connect_modal_target_file(),

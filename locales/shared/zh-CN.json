@@ -3,5 +3,11 @@
   "field.key": "键",
   "field.name": "名称",
   "field.readOnly": "只读",
-  "field.value": "值"
+  "field.value": "值",
+  "model_picker.kbd_hint": "↑↓ 选择 · ↵ 确认 · Esc 关闭",
+  "model_picker.no_matches": "没有匹配的模型",
+  "model_picker.no_models": "暂无可用模型，请先在「服务商」中启用。",
+  "model_picker.search_placeholder": "筛选服务商或模型 ID…",
+  "model_picker.show_more": "展开其余 {count}个模型",
+  "models.err.target_catalog_required": "请选择要关联的目录模型。"
 }

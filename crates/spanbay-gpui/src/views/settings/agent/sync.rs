@@ -290,12 +290,8 @@ impl AgentSettingsView {
         set_ph(&self.cost_usd_input, off_ph, window, cx);
         set_ph(&self.cost_cny_input, off_ph, window, cx);
         set_ph(&self.max_tokens_input, off_ph, window, cx);
-        set_ph(
-            &self.model_search_input,
-            s_tr.widgets_search_models(),
-            window,
-            cx,
-        );
+        self.model_picker
+            .update(cx, |p, cx| p.sync_placeholder(window, cx));
         let persona_ph = s_tr.agent_persona_placeholder();
         self.instructions_input
             .update(cx, |s, cx| s.set_placeholder(persona_ph, window, cx));

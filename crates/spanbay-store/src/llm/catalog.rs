@@ -36,18 +36,23 @@ mod user_models;
 #[cfg(test)]
 pub(crate) use grouping::regroup;
 pub use index::CatalogIndex;
-pub use list::list_page;
 pub(crate) use list::{PRICING_COLUMNS, model_row, pricing_from_row};
+pub use list::{list_catalog_families, list_page, list_page_with};
 pub use models_dev::{download, parse_remote};
 pub use offers::ModelOffers;
-pub(crate) use offers::{all_offers, offers_of};
+#[cfg(test)]
+pub(crate) use offers::offers_of_many;
+pub(crate) use offers::{load_index_and_offers, offers_of};
 pub use records::apply_sync;
 pub(crate) use resolve::rekey_pricing;
 pub use resolve::resolve;
 pub use sync_state::{
     CatalogStatus, auto_sync_due, record_failure, save_config, status, sync_status,
 };
-pub use user_models::{delete_user_model, save_user_model};
+pub use user_models::{
+    delete_all_user_models, delete_user_model, list_user_models, replace_user_models,
+    save_user_model, save_user_model_with_pricing,
+};
 
 /// The `model_catalog` columns in the order [`row_record`] reads them. The `INSERT` of
 /// `records::insert_sql` lists them and `records::insert` binds them in this same order: change
@@ -67,7 +72,7 @@ fn db_error(error: rusqlite::Error) -> AppError {
 }
 
 /// A token limit column; a negative value reads as unknown.
-fn tokens(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u64>> {
+pub(super) fn tokens(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u64>> {
     Ok(row
         .get::<_, Option<i64>>(index)?
         .and_then(|v| u64::try_from(v).ok()))

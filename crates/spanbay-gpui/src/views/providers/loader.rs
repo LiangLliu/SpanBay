@@ -2,16 +2,15 @@
 
 use gpui_kit::{AppContext as _, Context, Window};
 use spanbay_desktop::core::app::{
-    ProviderModelView, ProviderView, llm_key_list_impl, llm_log_list_impl,
-    llm_model_catalog_list_impl, llm_model_list_view_impl, llm_presets_impl,
-    llm_probe_results_impl, llm_provider_health_impl, llm_provider_list_view_impl,
-    llm_provider_pricing_list_impl, llm_provider_status_list_impl, llm_subscribe_impl,
+    ProviderModelView, ProviderView, llm_catalog_families_impl, llm_key_list_impl,
+    llm_log_list_impl, llm_model_list_view_impl, llm_presets_impl, llm_probe_results_impl,
+    llm_provider_health_impl, llm_provider_list_view_impl, llm_provider_pricing_list_impl,
+    llm_provider_status_list_impl, llm_subscribe_impl, settings_get_impl,
 };
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::llm::presets::ProviderPreset;
 use spanbay_desktop::core::llm::store::{LogFilter, ProbeResult, ProviderKey, RequestLogEntry};
 use spanbay_desktop::core::model::events::Sequenced;
-use spanbay_desktop::core::model::model_catalog::ModelCatalogQuery;
 use spanbay_desktop::streams::channel_sink;
 
 use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
@@ -25,6 +24,7 @@ struct ReloadSnapshot {
     presets: Vec<ProviderPreset>,
     probe_results: Vec<ProbeResult>,
     recent_logs: Vec<RequestLogEntry>,
+    balance_refresh_min: u16,
 }
 
 impl ProvidersView {
@@ -90,6 +90,7 @@ impl ProvidersView {
                     presets: llm_presets_impl().map(|c| c.providers).unwrap_or_default(),
                     probe_results: llm_probe_results_impl(state, None).unwrap_or_default(),
                     recent_logs,
+                    balance_refresh_min: settings_get_impl(state).ai.providers.balance_refresh_min,
                 }
             },
             move |this, snap, cx| {
@@ -117,6 +118,7 @@ impl ProvidersView {
                 this.presets = snap.presets;
                 this.probe_results = snap.probe_results;
                 this.recent_logs = snap.recent_logs;
+                this.balance_refresh_min = snap.balance_refresh_min;
                 cx.notify();
             },
         );
@@ -141,16 +143,7 @@ impl ProvidersView {
                 let pricing = llm_provider_pricing_list_impl(&state)
                     .await
                     .unwrap_or_default();
-                let families = llm_model_catalog_list_impl(
-                    &state,
-                    ModelCatalogQuery {
-                        limit: Some(1),
-                        ..ModelCatalogQuery::default()
-                    },
-                )
-                .await
-                .map(|pg| pg.families)
-                .unwrap_or_default();
+                let families = llm_catalog_families_impl(&state).await.unwrap_or_default();
                 (statuses, health, pricing, families)
             },
             move |this, (statuses, health, pricing, families), cx| {

@@ -6,20 +6,15 @@ use super::support::{
 };
 use crate::error::AppError;
 use crate::llm::probe::ProbeTest;
-use crate::llm::usage::PriceOverride;
 use crate::{ProbeItem, llm_probe_estimate_impl, llm_probe_results_impl};
+use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
-fn price(model: &str, input: f64, output: f64) -> PriceOverride {
-    PriceOverride {
-        provider_id: "a".to_owned(),
-        model_id: model.to_owned(),
-        input_per_mtok: input,
-        output_per_mtok: output,
-        cache_read_per_mtok: None,
-        cache_write_per_mtok: None,
-        reasoning_per_mtok: None,
-        currency: "USD".to_owned(),
-        updated_at_ms: 0,
+fn price(model: &str, input: f64, output: f64) -> ModelPricing {
+    ModelPricing {
+        mode: PricingMode::Custom,
+        input_per_mtok: Some(input),
+        output_per_mtok: Some(output),
+        ..ModelPricing::dynamic("a", model)
     }
 }
 
@@ -38,10 +33,11 @@ async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
     let names = names(10);
     for name in &names {
         crate::with_connection(&state, |c| {
-            crate::llm::store::save_price_override(c, price(name, 1.0, 4.0), 0)
+            crate::llm::store::save_pricing(c, price(name, 1.0, 4.0), 0)
         })
         .unwrap();
     }
+    state.llm.touch();
     let estimate = llm_probe_estimate_impl(&state, standard(a.items(&refs(&names))))
         .await
         .unwrap();

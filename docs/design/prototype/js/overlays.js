@@ -376,7 +376,7 @@ window.SpanBayOverlays = (() => {
       return;
     }
 
-    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-new-req], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-model], [data-pick-ai-proto], [data-pick-range], [data-pick-which], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-unlisted-prov], [data-pick-flow-run], [data-pick-lang], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
+    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-new-req], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-ai-proto], [data-pick-range], [data-pick-usage-ret], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-flow-run], [data-pick-lang], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-connect-tool], [data-snippet-lang], [data-import-tab], [data-toast]");
     if (!t) {
       if (!e.target.closest(".pop-box")) closeAllPopovers();
       return;
@@ -632,13 +632,6 @@ window.SpanBayOverlays = (() => {
       closeAllPopovers();
       return;
     }
-    if (t.dataset.pickModel) {
-      const el = byId("chat-model-label");
-      if (el) el.textContent = `38% · ${t.dataset.pickModel}`;
-      closeAllPopovers();
-      toast(`已切换模型为 ${t.dataset.pickModel}`);
-      return;
-    }
     if (t.dataset.pickAiProto) {
       const el = byId("req-ai-proto-label");
       if (el) el.textContent = t.dataset.pickAiProto;
@@ -665,18 +658,14 @@ window.SpanBayOverlays = (() => {
       toast(`已更新默认出站代理：${t.dataset.pickProxy}`);
       return;
     }
-    if (t.dataset.pickWhich) {
-      t.closest(".which-list")?.querySelectorAll(".which-opt").forEach((b) => b.classList.toggle("active", b === t));
-      toast(`已关联 gemini-4-neon → ${t.dataset.pickWhich}（仅对 relay.acme.dev 生效）`);
-      return;
-    }
-    if (t.dataset.pickUnlistedProv !== undefined) {
-      const prov = t.dataset.pickUnlistedProv;
-      if (window.PD?.catalogUi) window.PD.catalogUi.unlistedProv = prov;
-      const btn = byId("cat-unlisted-prov-btn");
-      if (btn) btn.textContent = `${prov || "全部服务商"} ▾`;
-      window.PD?.filterUnlistedRows?.();
+    if (t.dataset.pickUsageRet !== undefined) {
+      const id = t.dataset.pickUsageRet;
+      const lbl = t.dataset.retLabel || id;
+      window.PD.usageRetPref = id;
+      const btn = byId("data-usage-ret-btn");
+      if (btn) btn.textContent = `${lbl} ▾`;
       closeAllPopovers();
+      toast(`已更新每日用量汇总保留期：${lbl}`);
       return;
     }
     if (t.dataset.pickBasis !== undefined) {

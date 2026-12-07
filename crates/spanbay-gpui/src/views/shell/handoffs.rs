@@ -351,13 +351,11 @@ impl AppShell {
     /// Polls all mounted modules for cross-module navigation, handoffs, and shared environment changes.
     pub fn poll_all_handoffs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 1. Settings signals
-        let (pending_theme, pending_back, pending_nav) = self.modules.poll_settings_signals(cx);
+        let (pending_theme, pending_back) = self.modules.poll_settings_signals(cx);
         if let Some(prefs) = pending_theme {
             self.set_theme_prefs(prefs, cx);
         }
-        if let Some(target_mod) = pending_nav {
-            self.navigate(target_mod, cx);
-        } else if pending_back {
+        if pending_back {
             self.state.leave_settings();
             self.persist_local(cx);
         }
@@ -461,7 +459,12 @@ impl AppShell {
         // 7. Usage handoffs
         if let Some(handoff) = self.modules.poll_usage_handoff(cx) {
             match handoff {
-                UsageHandoff::OpenSettings(sec) => self.open_settings_section(sec, cx),
+                UsageHandoff::OpenGatewayAccess => {
+                    self.open_gateway_tab(crate::views::gateway::GatewayTab::Access, window, cx);
+                }
+                UsageHandoff::OpenCatalog { tab, query } => {
+                    self.open_settings_catalog(tab, query, window, cx);
+                }
                 UsageHandoff::OpenAiRequest(draft) => {
                     let ws_id = self.state.active_workspace_id.clone();
                     self.navigate(NavModule::Requests, cx);
@@ -488,6 +491,10 @@ impl AppShell {
                 ProvidersHandoff::OpenUsageCall(call_id) => {
                     self.navigate(NavModule::Usage, cx);
                     self.modules.open_usage_call_id(call_id, window, cx);
+                }
+                ProvidersHandoff::OpenSettings(sec) => self.open_settings_section(sec, cx),
+                ProvidersHandoff::OpenCatalog { tab, query } => {
+                    self.open_settings_catalog(tab, query, window, cx);
                 }
             }
         }

@@ -10,11 +10,11 @@ use crate::ui::{
     pagination_bar, palette, to_hsla, v_col,
 };
 
-use super::super::catalog::format::format_ago;
 use super::AgentSettingsView;
 use super::widgets::{
     confirm_strip, render_load_state_card, section_card_flush, section_card_padded,
 };
+use spanbay_desktop::state::models_settings::format_ago;
 
 pub(super) fn render_remembered_rules(
     view: &AgentSettingsView,

@@ -3,5 +3,11 @@
   "field.key": "Key",
   "field.name": "Name",
   "field.readOnly": "Read-only",
-  "field.value": "Value"
+  "field.value": "Value",
+  "model_picker.kbd_hint": "↑↓ Navigate · ↵ Select · Esc Close",
+  "model_picker.no_matches": "No matching models",
+  "model_picker.no_models": "No enabled models. Enable one under Providers first.",
+  "model_picker.search_placeholder": "Filter provider or model ID…",
+  "model_picker.show_more": "Show {count} more models",
+  "models.err.target_catalog_required": "Select a catalog model to map to."
 }

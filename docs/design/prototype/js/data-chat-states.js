@@ -1162,24 +1162,8 @@ window.PD = window.PD || {};
       <div class="cs-ctx-row"><span class="lbl">累计估算费用</span><span class="val" style="flex:1">US$0.21 · ¥0.04</span></div>
     </div>`;
 
-  CS.modelPopover = (effort = "low", webOn = true) => `
-    <div class="pop-box cs-model-pop">
-      <div class="pop-head"><span>模型与推理配置（合一菜单）</span><span class="tag">TTFT</span></div>
-      <div class="input-box sm sunken"><input placeholder="筛选服务商或模型…" /></div>
-      <button class="pop-opt active" data-cs="pick-model- unified" data-cs-model="deepseek-v4-pro"><div class="pop-opt-col"><span class="mono">DeepSeek / deepseek-v4-pro</span><span class="pop-opt-sub">128K · 推理 + 工具 · 主力模型</span></div><span class="mono text-muted">412ms ✓</span></button>
-      <button class="pop-opt" data-cs="pick-model-unified" data-cs-model="claude-sonnet-5-5"><div class="pop-opt-col"><span class="mono">Anthropic / claude-sonnet-5-5</span><span class="pop-opt-sub">200K · Messages</span></div><span class="mono text-muted">690ms</span></button>
-      <button class="pop-opt" data-cs="pick-model-unified" data-cs-model="deepseek-v4-flash"><div class="pop-opt-col"><span class="mono">DeepSeek / deepseek-v4-flash</span><span class="pop-opt-sub">128K · 快速探索</span></div><span class="mono text-muted">233ms</span></button>
-      <div class="pop-sep"></div>
-      <div class="row-between fs-xs"><span class="text-ink2">推理思考强度</span>
-        <div class="seg cs-view-seg">
-          ${[["auto", "自动"], ["low", "低"], ["med", "中"], ["high", "高"]].map(([k, lbl]) => `<button type="button" class="${k === effort ? "active" : ""}" data-cs="pick-effort" data-cs-val="${lbl}">${lbl}</button>`).join("")}
-        </div>
-      </div>
-      <div class="row-between fs-xs">
-        <span class="text-ink2">允许联网搜索与抓取 (Web)</span>
-        <button class="tag ${webOn ? "tag-accent" : ""}" data-cs="toggle-web-in-pop">${webOn ? "已开启 ✓" : "已关闭"}</button>
-      </div>
-    </div>`;
+  CS.modelPopover = (effort = "low", webOn = true) =>
+    window.PD.ModelPicker?.renderChatPopoverHtml?.(effort, webOn) || "";
 
   // ── Sidebar Search & Status Legend ────────────────────────────────────────
   CS.searchSidebar = (q, empty) => {

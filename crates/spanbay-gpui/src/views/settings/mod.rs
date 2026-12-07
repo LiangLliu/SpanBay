@@ -16,13 +16,13 @@ pub mod modals;
 mod nav;
 pub mod page_advanced;
 pub mod page_data;
+mod page_data_retention;
 pub mod page_general;
 pub mod page_mock;
 pub mod page_network;
 pub mod page_requests;
 pub mod page_routing;
 pub mod page_shortcuts;
-pub mod page_usage;
 pub mod state_inputs;
 
 use std::cell::Cell;
@@ -36,13 +36,12 @@ use spanbay_desktop::core::app::{
     CaBundleInfoDto, ProxyTestDto, StorageUsageDto, SyncFolderInfoDto, agent_mcp_server_list_impl,
     settings_get_impl, settings_registry_get_impl, settings_subscribe_impl,
 };
-use spanbay_desktop::core::llm::gateway::GatewayStatus;
 use spanbay_desktop::core::model::settings::registry::SettingsRegistryDto;
 use spanbay_desktop::core::model::settings::{
     Settings, SettingsEvent, SettingsSection as CoreSection,
 };
 use spanbay_desktop::core::sync::SyncStatus;
-use spanbay_desktop::state::{NavModule, SettingsGroup, SettingsSection};
+use spanbay_desktop::state::{SettingsGroup, SettingsSection};
 use spanbay_desktop::streams::channel_sink;
 use spanbay_desktop::theme::{
     AccentChoice, PaletteId, SyntaxThemeId, ThemePreferences, format_hex_rgb, parse_hex_rgb,
@@ -55,7 +54,7 @@ use crate::ui::{
     dismissible_banner, h_row, icon_xs, new_code_editor_state, palette, sample_for, to_hsla, v_col,
 };
 
-use state_inputs::{ProxyModeChoice, SettingsInputs, SettingsModal};
+use state_inputs::{ProxyModeChoice, RoutingUiState, SettingsInputs, SettingsModal};
 
 pub struct SettingsView {
     pub active: SettingsSection,
@@ -88,9 +87,10 @@ pub struct SettingsView {
     pub sync_status: Option<SyncStatus>,
     pub sync_folder_info: Option<SyncFolderInfoDto>,
     pub sync_busy: bool,
-    pub gateway_status: Option<GatewayStatus>,
+    pub routing_ui: RoutingUiState,
     pub registry: SettingsRegistryDto,
     pub(crate) pending_sync_inputs: bool,
+    pub(crate) pending_catalog_target: Option<(catalog::CatalogTab, Option<String>)>,
     pub(crate) about_view: Option<Entity<about::AboutSettingsView>>,
     pub(crate) agent_view: Option<Entity<agent::AgentSettingsView>>,
     pub(crate) catalog_view: Option<Entity<catalog::CatalogSettingsView>>,
@@ -98,7 +98,6 @@ pub struct SettingsView {
     last_accent_hex_sync: Option<(PaletteId, AccentChoice, bool)>,
     pending_theme_prefs: Cell<Option<ThemePreferences>>,
     pub(super) pending_back: Cell<bool>,
-    pending_navigate: Cell<Option<NavModule>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
@@ -295,9 +294,10 @@ impl SettingsView {
             sync_status: None,
             sync_folder_info: None,
             sync_busy: false,
-            gateway_status: None,
+            routing_ui: RoutingUiState::default(),
             registry,
             pending_sync_inputs: false,
+            pending_catalog_target: None,
             about_view: None,
             agent_view: None,
             catalog_view: None,
@@ -305,7 +305,6 @@ impl SettingsView {
             last_accent_hex_sync: Some((theme_prefs.palette, theme_prefs.accent, initial_dark)),
             pending_theme_prefs: Cell::new(None),
             pending_back: Cell::new(false),
-            pending_navigate: Cell::new(None),
             _subscriptions: subscriptions,
             _tasks: vec![settings_task],
         };
@@ -333,6 +332,7 @@ impl SettingsView {
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active = section;
         self.shortcut_recorder = None;
+        self.routing_ui.field_errors.clear();
         if section == SettingsSection::About
             && let Some(about) = &self.about_view
         {
@@ -348,19 +348,14 @@ impl SettingsView {
         {
             ag.update(cx, |v, cx| v.set_section(section, cx));
         }
-        if matches!(
-            section,
-            SettingsSection::Data | SettingsSection::Routing | SettingsSection::Usage
-        ) {
+        if section == SettingsSection::Data {
             self.refresh_data_and_sync(cx);
         }
         cx.notify();
     }
 
     pub fn has_pending_shell_signal(&self) -> bool {
-        self.pending_theme_prefs.get().is_some()
-            || self.pending_back.get()
-            || self.pending_navigate.get().is_some()
+        self.pending_theme_prefs.get().is_some() || self.pending_back.get()
     }
 
     pub fn take_pending_theme_prefs(&self) -> Option<ThemePreferences> {
@@ -371,12 +366,22 @@ impl SettingsView {
         self.pending_back.replace(false)
     }
 
-    pub fn take_pending_navigate(&self) -> Option<NavModule> {
-        self.pending_navigate.take()
-    }
-
-    pub fn jump_to_module(&mut self, target: NavModule, cx: &mut Context<Self>) {
-        self.pending_navigate.set(Some(target));
+    pub fn open_catalog_target(
+        &mut self,
+        tab: catalog::CatalogTab,
+        query: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active = SettingsSection::Catalog;
+        self.shortcut_recorder = None;
+        self.routing_ui.field_errors.clear();
+        if let Some(cat) = &self.catalog_view {
+            self.pending_catalog_target = None;
+            cat.update(cx, |v, cx| v.apply_target(tab, query, window, cx));
+        } else {
+            self.pending_catalog_target = Some((tab, query));
+        }
         cx.notify();
     }
 
@@ -391,6 +396,12 @@ impl SettingsView {
         }
         if let Some(agent) = self.agent_view.clone()
             && agent.update(cx, |v, cx| v.dismiss_mcp_modal_if_open(cx))
+        {
+            return true;
+        }
+        if self.active == SettingsSection::Catalog
+            && let Some(cat) = self.catalog_view.clone()
+            && cat.update(cx, |v, cx| v.dismiss_modal_or_route(cx))
         {
             return true;
         }
@@ -502,7 +513,13 @@ impl Render for SettingsView {
                 }))
         });
 
-        let page_hero = (!matches!(self.active, SettingsSection::About | SettingsSection::Mcp))
+        let catalog_in_sub_route = self.active == SettingsSection::Catalog
+            && self
+                .catalog_view
+                .as_ref()
+                .is_some_and(|c| c.read(cx).is_sub_route());
+        let page_hero = (!matches!(self.active, SettingsSection::About | SettingsSection::Mcp)
+            && !catalog_in_sub_route)
             .then(|| {
                 v_col()
                     .w_full()

@@ -160,7 +160,7 @@ async fn run(
         }
     };
     journal.planned(&plan);
-    let failover = context.shared.failover;
+    let failover = context.shared.failover();
     let max_retries = u8::try_from(failover.max_attempts.saturating_sub(1)).unwrap_or(u8::MAX);
     let mut gate = Preparer {
         prepare,
@@ -402,7 +402,7 @@ pub(super) async fn count_tokens(
     let cancel = inbound.cancel.as_ref();
     let null = Value::Null;
     let targets = plan.groups.iter().flat_map(|group| &group.targets);
-    for target in targets.take(context.shared.failover.max_attempts.max(1)) {
+    for target in targets.take(context.shared.failover().max_attempts.max(1)) {
         let Some((protocol, url)) = sibling_url(
             target,
             &[Protocol::AnthropicMessages],

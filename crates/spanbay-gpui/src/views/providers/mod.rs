@@ -38,14 +38,17 @@ use gpui_kit::{
     Subscription, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    ProviderHealthDto, ProviderModelView, ProviderPricingView, ProviderView,
+    ProviderHealthDto, ProviderModelView, ProviderPricingView, ProviderView, settings_get_impl,
 };
 use spanbay_desktop::core::llm::presets::ProviderPreset;
 use spanbay_desktop::core::llm::status::ProviderStatusDto;
 use spanbay_desktop::core::llm::store::{ProbeResult, ProviderKey, RequestLogEntry};
 use spanbay_desktop::core::model::model_catalog::ModelCatalogFamily;
+use spanbay_desktop::state::SettingsSection;
 
+use crate::bridge::runtime;
 use crate::ui::{InputEvent, InputState, Tone, h_resizable, palette, resizable_panel, to_hsla};
+use crate::views::settings::catalog::CatalogTab;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum LeftSelection {
@@ -99,6 +102,11 @@ pub enum ModelFilterKind {
 pub enum ProvidersHandoff {
     OpenUsageProvider(Option<String>),
     OpenUsageCall(i64),
+    OpenSettings(SettingsSection),
+    OpenCatalog {
+        tab: CatalogTab,
+        query: Option<String>,
+    },
 }
 
 pub struct ProvidersView {
@@ -135,6 +143,7 @@ pub struct ProvidersView {
     pub confirm_delete_key: Option<String>,
     pub revealed_provider_key: Option<(String, String)>,
     pub evidence_open: bool,
+    pub balance_refresh_min: u16,
     pub refreshing_balance: bool,
     pub refreshing_models: bool,
     pub adding_model_open: bool,
@@ -196,6 +205,10 @@ impl ProvidersView {
             }
         });
 
+        let balance_refresh_min = settings_get_impl(runtime(cx).state())
+            .ai
+            .providers
+            .balance_refresh_min;
         let mut view = Self {
             selection: LeftSelection::Empty,
             provider_tab: ProviderTab::Overview,
@@ -227,6 +240,7 @@ impl ProvidersView {
             confirm_delete_key: None,
             revealed_provider_key: None,
             evidence_open: false,
+            balance_refresh_min,
             refreshing_balance: false,
             refreshing_models: false,
             adding_model_open: false,

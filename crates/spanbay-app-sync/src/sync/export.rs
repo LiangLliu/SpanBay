@@ -122,7 +122,8 @@ fn render(docs: &[Doc], include_secrets: bool) -> Result<BTreeMap<String, Render
             SyncKind::Mock => format!("{wd}/mocks/{stem}.json"),
             SyncKind::Flow => format!("{wd}/flows/{stem}.json"),
             SyncKind::LlmProvider => format!("llm/providers/{stem}.json"),
-            SyncKind::LlmAlias => format!("llm/aliases/{stem}.json"),
+            SyncKind::LlmCustomModels => "llm/custom-models.json".to_owned(),
+            SyncKind::LlmPricing => "llm/pricing.json".to_owned(),
             SyncKind::McpServer => format!("agent/mcp-servers/{stem}.json"),
             SyncKind::Skills | SyncKind::Settings => "agent/skills.json".to_owned(),
         };
@@ -176,7 +177,8 @@ pub(super) fn is_known_path(path: &str) -> bool {
                 | ["global", "variables.json"]
                 | ["global", "profiles", _]
                 | ["agent", "skills.json"]
-                | ["llm", "providers" | "aliases", _]
+                | ["llm", "providers", _]
+                | ["llm", "custom-models.json" | "pricing.json"]
                 | ["agent", "mcp-servers", _]
                 | [
                     "workspaces",

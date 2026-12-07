@@ -1,6 +1,8 @@
 //! Shared state types, input controllers, bilingual keyword search, and formatting helpers
 //! for the refactored Settings workbench.
 
+use std::collections::HashMap;
+
 use gpui_kit::{AppContext as _, Context, Entity, Window};
 use spanbay_desktop::core::app::{DataClearReportDto, SyncFolderKind};
 use spanbay_desktop::core::model::settings::Settings;
@@ -11,6 +13,16 @@ use spanbay_desktop::state::SettingsSection;
 use crate::ui::{InputState, SliderState};
 
 use super::SettingsView;
+
+/// Interactive disclosure and per-field inline validation state for `Settings › Calls & Failover`.
+#[derive(Debug, Default)]
+pub struct RoutingUiState {
+    pub field_errors: HashMap<&'static str, String>,
+    pub retry_custom_open: bool,
+    pub fb_custom_open: bool,
+    pub idle_custom_open: bool,
+    pub cb_advanced_open: bool,
+}
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -95,9 +107,6 @@ pub struct SettingsInputs {
     pub gw_cb_window_s: Entity<InputState>,
     pub gw_cb_open_s: Entity<InputState>,
     pub gw_cb_open_max_s: Entity<InputState>,
-    pub prov_probe_concurrency: Entity<InputState>,
-    pub prov_probe_timeout_s: Entity<InputState>,
-    pub prov_test_prompt: Entity<InputState>,
 
     pub adv_loop_limit: Entity<InputState>,
     pub adv_recursion_limit: Entity<InputState>,
@@ -164,7 +173,6 @@ impl SettingsInputs {
         let data = &settings.data;
         let mock = &settings.mock;
         let gw = &settings.ai.gateway;
-        let prov = &settings.ai.providers;
         let adv = &settings.advanced;
 
         Self {
@@ -219,14 +227,6 @@ impl SettingsInputs {
             gw_cb_window_s: new_input(gw.circuit_window_s.to_string(), "30", window, cx),
             gw_cb_open_s: new_input(gw.circuit_open_s.to_string(), "30", window, cx),
             gw_cb_open_max_s: new_input(gw.circuit_open_max_s.to_string(), "300", window, cx),
-            prov_probe_concurrency: new_input(prov.probe_concurrency.to_string(), "3", window, cx),
-            prov_probe_timeout_s: new_input(prov.probe_timeout_s.to_string(), "30", window, cx),
-            prov_test_prompt: new_input(
-                prov.default_test_prompt.clone(),
-                "Reply with the single word: pong",
-                window,
-                cx,
-            ),
             adv_loop_limit: new_input(
                 adv.script_loop_iteration_limit.to_string(),
                 "5000000",
@@ -291,7 +291,6 @@ impl SettingsInputs {
         let data = &settings.data;
         let mock = &settings.mock;
         let gw = &settings.ai.gateway;
-        let prov = &settings.ai.providers;
         let adv = &settings.advanced;
 
         set(&self.req_timeout_ms, net.timeout_ms.to_string(), window, cx);
@@ -379,24 +378,6 @@ impl SettingsInputs {
             window,
             cx,
         );
-        set(
-            &self.prov_probe_concurrency,
-            prov.probe_concurrency.to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.prov_probe_timeout_s,
-            prov.probe_timeout_s.to_string(),
-            window,
-            cx,
-        );
-        set(
-            &self.prov_test_prompt,
-            prov.default_test_prompt.clone(),
-            window,
-            cx,
-        );
 
         set(
             &self.adv_loop_limit,
@@ -471,7 +452,6 @@ pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
         SettingsSection::Skills => s.kw_skills(),
         SettingsSection::Routing => s.kw_routing(),
         SettingsSection::Catalog => s.kw_catalog(),
-        SettingsSection::Usage => s.kw_usage(),
         SettingsSection::Advanced => s.kw_advanced(),
         SettingsSection::About => s.kw_about(),
     };

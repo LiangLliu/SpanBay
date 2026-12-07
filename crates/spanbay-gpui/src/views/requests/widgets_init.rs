@@ -9,7 +9,9 @@ use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
 use spanbay_desktop::core::model::NetworkField;
 
 use crate::bridge::runtime;
-use crate::ui::{CodeLanguage, InputEvent, InputState, TextareaState, new_code_editor_state};
+use crate::ui::{
+    CodeLanguage, InputEvent, InputState, ModelPickerState, TextareaState, new_code_editor_state,
+};
 
 use super::RequestsView;
 
@@ -81,6 +83,7 @@ impl RequestsView {
                 .default_value("oauth_token")
         });
 
+        let ai_model_picker = cx.new(|cx| ModelPickerState::new(window, cx));
         let ai_custom_url_input = mk_in("https://api.openai.com/v1/chat/completions", window, cx);
         let ai_custom_model_input = mk_in("gpt-4o-mini", window, cx);
         let ai_msg_new_input =
@@ -296,7 +299,7 @@ impl RequestsView {
                 }
             }),
         );
-
+        subs.push(cx.observe(&ai_model_picker, |_, _, cx| cx.notify()));
         let mut view = Self {
             workspace_id: workspace_id.clone(),
             settings,
@@ -349,6 +352,7 @@ impl RequestsView {
             assert_target_kind: 0,
             assert_op_idx: 0,
             oauth_var_input,
+            ai_model_picker,
             ai_custom_url_input,
             ai_custom_model_input,
             ai_msg_new_input,

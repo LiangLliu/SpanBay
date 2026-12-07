@@ -7,6 +7,7 @@ pub mod composer_triggers_at;
 pub mod composer_triggers_data;
 pub mod flow_graph;
 pub mod mcp_settings;
+pub mod models_settings;
 pub mod palette;
 pub mod process_graph;
 pub mod run_graph;
@@ -54,6 +55,16 @@ pub use mcp_settings::{
     is_valid_remote_url, join_args_display, parse_mcp_detail_json, parse_mcp_editor_json,
     parse_timeout_seconds, split_command_line, stdio_confirm_info, transport_summary,
     try_auto_split_command,
+};
+pub use models_settings::{
+    CustomModelFormDraft, DEFAULT_MODELS_PAGE_SIZE, MODELS_SEARCH_DEBOUNCE_MS, ModelDetailTarget,
+    ModelsRoute, ModelsScope, ModelsSettingsState, ModelsValidationError, PriceBadgeTone,
+    PriceField, PricingFormDraft, RowPriceSummary, SearchDebounceState, TokenLimitField,
+    UnlistedFilterCache, UnlistedMappingDraft, UnlistedPriceFilter, UnlistedProviderFacet,
+    currency_symbol, format_ago, format_cache_pair, format_effective_price,
+    format_effective_source, format_money, format_next_due, format_opt_price_input,
+    format_row_price_summary, format_sync_error, format_tokens_compact, format_ymd,
+    parse_custom_model_draft, parse_opt_price, parse_opt_token_limit, parse_pricing_draft,
 };
 pub use palette::{
     PaletteAction, PaletteCategory, PaletteDynamicItems, PaletteEngine, PaletteItem,

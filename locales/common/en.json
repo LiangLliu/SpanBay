@@ -11,7 +11,6 @@
   "common.change.pending": "Pending",
   "common.change.undone": "Undone",
   "common.cap.cache": "Cache",
-  "common.cap.embedding": "Embedding",
   "common.cap.reasoning": "Reasoning",
   "common.cap.tools": "Tools",
   "common.cap.vision": "Vision",

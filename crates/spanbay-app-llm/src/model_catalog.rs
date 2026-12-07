@@ -11,21 +11,22 @@
 //! background token. An applied sync announces `CatalogChanged`. Defaults precedence, for the record: a value the provider reported or the user
 //! set on a provider model row beats the catalog row, which beats unknown.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::balance::{background_token, begin_flight};
-use super::price_book::{ModelPriceDetail, PriceBook, ProviderPricingView, UnlistedModel};
 use super::{with_connection, with_db_blocking};
 use crate::app::{AppState, current_time_ms};
 use crate::cancel::{CancelToken, until_cancelled};
 use crate::error::AppError;
 use crate::llm::catalog;
 use crate::llm::events::LlmEvent;
+use crate::llm::price_book::{ModelPriceDetail, PriceBook, ProviderPricingView, UnlistedModel};
 use crate::llm::store;
 use crate::logging::{LogLevel, log_line};
 use spanbay_model::model_catalog::{
-    MODELS_DEV_URL, ModelAlias, ModelCatalogPage, ModelCatalogQuery, ModelCatalogRow,
-    ModelCatalogStatus, ModelCatalogSyncReport, ModelPricing, UserModelInput,
+    MODELS_DEV_URL, ModelAlias, ModelCatalogFamily, ModelCatalogPage, ModelCatalogQuery,
+    ModelCatalogRow, ModelCatalogStatus, ModelCatalogSyncReport, ModelPricing, UserModelInput,
 };
 
 /// The automatic sync waits this long after launch (the window and the gateway are up by then).
@@ -43,6 +44,28 @@ fn auto_sync_enabled(state: &AppState) -> bool {
     state.settings().ai.providers.catalog_auto_refresh
 }
 
+/// Returns the version-keyed cached [`PriceBook`] (zero DB/pool hop on cache hit).
+async fn price_book_async(state: &AppState) -> Result<Arc<PriceBook>, AppError> {
+    if let Some(book) = state.llm.cached_price_book() {
+        return Ok(book);
+    }
+    let llm = Arc::clone(&state.llm);
+    with_db_blocking(state, move |connection| llm.price_book_with(connection)).await
+}
+
+/// Every catalog family with its row count, ordered by display name then id.
+///
+/// # Errors
+/// [`AppError::Database`] on failure.
+pub async fn llm_catalog_families_impl(
+    state: &AppState,
+) -> Result<Vec<ModelCatalogFamily>, AppError> {
+    if let Some(book) = state.llm.cached_price_book() {
+        return Ok(book.families().to_vec());
+    }
+    with_db_blocking(state, catalog::list_catalog_families).await
+}
+
 /// One page of the catalog: lab models, the user's own and the models the user's providers serve,
 /// each at its default catalog price.
 ///
@@ -52,9 +75,16 @@ pub async fn llm_model_catalog_list_impl(
     state: &AppState,
     query: ModelCatalogQuery,
 ) -> Result<ModelCatalogPage, AppError> {
+    let llm = Arc::clone(&state.llm);
     with_db_blocking(state, move |connection| {
-        let in_use = PriceBook::load(connection)?.in_use();
-        catalog::list_page(connection, &query, &in_use)
+        let book = llm.price_book_with(connection)?;
+        catalog::list_page_with(
+            connection,
+            &query,
+            book.in_use(),
+            Some(book.offers()),
+            Some(book.publishers()),
+        )
     })
     .await
 }
@@ -68,8 +98,10 @@ pub async fn llm_model_price_detail_impl(
     state: &AppState,
     model_key: String,
 ) -> Result<ModelPriceDetail, AppError> {
+    let llm = Arc::clone(&state.llm);
     with_db_blocking(state, move |connection| {
-        PriceBook::load(connection)?.detail(connection, model_key.trim())
+        llm.price_book_with(connection)?
+            .detail(connection, model_key.trim())
     })
     .await
 }
@@ -79,13 +111,12 @@ pub async fn llm_model_price_detail_impl(
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub async fn llm_model_unlisted_impl(state: &AppState) -> Result<Vec<UnlistedModel>, AppError> {
-    with_db_blocking(state, move |connection| {
-        Ok(PriceBook::load(connection)?.unlisted())
-    })
-    .await
+    Ok(price_book_async(state).await?.unlisted())
 }
 
-/// Saves that a provider's model id is a catalog model.
+/// Saves that a provider's model id is a catalog model, removing any stale provider-level
+/// `model_pricing` row for `(provider_id, model_id)` in the same transaction so the mapped model
+/// follows catalog pricing (callers setting an explicit override save it afterwards).
 ///
 /// # Errors
 /// [`AppError::Validation`] for an unknown model or provider, [`AppError::Database`] on failure.
@@ -93,19 +124,46 @@ pub async fn llm_model_alias_save_impl(
     state: &AppState,
     alias: ModelAlias,
 ) -> Result<ModelAlias, AppError> {
-    let saved = with_db_blocking(state, move |connection| {
+    let (saved, cleared_pricing) = with_db_blocking(state, move |connection| {
         if store::get_provider(connection, alias.provider_id.trim())?.is_none() {
             return Err(AppError::validation(format!(
                 "provider {} not found",
                 alias.provider_id
             )));
         }
-        store::save_alias(connection, alias, current_time_ms())
+        store::save_alias_clearing_pricing(connection, alias, current_time_ms())
     })
     .await?;
     state.llm.touch();
+    state.sync.notify_changed();
+    if cleared_pricing {
+        state.llm.emit(LlmEvent::ModelsChanged {
+            provider_id: saved.provider_id.clone(),
+        });
+    }
     state.llm.emit(LlmEvent::CatalogChanged);
     Ok(saved)
+}
+
+/// Removes a saved catalog alias for `(provider_id, model_id)`; returns `true` when one existed.
+///
+/// # Errors
+/// [`AppError::Database`] on failure.
+pub async fn llm_model_alias_delete_impl(
+    state: &AppState,
+    provider_id: String,
+    model_id: String,
+) -> Result<bool, AppError> {
+    let deleted = with_db_blocking(state, move |connection| {
+        store::delete_alias(connection, provider_id.trim(), model_id.trim())
+    })
+    .await?;
+    if deleted {
+        state.llm.touch();
+        state.sync.notify_changed();
+        state.llm.emit(LlmEvent::CatalogChanged);
+    }
+    Ok(deleted)
 }
 
 /// Every provider of the user's with its catalog basis.
@@ -115,10 +173,7 @@ pub async fn llm_model_alias_save_impl(
 pub async fn llm_provider_pricing_list_impl(
     state: &AppState,
 ) -> Result<Vec<ProviderPricingView>, AppError> {
-    with_db_blocking(state, move |connection| {
-        Ok(PriceBook::load(connection)?.provider_views())
-    })
-    .await
+    Ok(price_book_async(state).await?.provider_views())
 }
 
 /// Makes a provider follow a models.dev provider's catalog prices (`None`: the official ones);
@@ -132,7 +187,7 @@ pub async fn llm_provider_pricing_save_impl(
     provider_id: String,
     catalog_family: Option<String>,
 ) -> Result<Vec<ProviderPricingView>, AppError> {
-    let views = with_db_blocking(state, move |connection| {
+    with_db_blocking(state, move |connection| {
         if store::get_provider(connection, &provider_id)?.is_none() {
             return Err(AppError::not_found(format!(
                 "provider {provider_id} not found"
@@ -143,13 +198,13 @@ pub async fn llm_provider_pricing_save_impl(
             &provider_id,
             catalog_family.as_deref(),
             current_time_ms(),
-        )?;
-        Ok(PriceBook::load(connection)?.provider_views())
+        )
     })
     .await?;
     state.llm.touch();
+    state.sync.notify_changed();
     state.llm.emit(LlmEvent::CatalogChanged);
-    Ok(views)
+    Ok(price_book_async(state).await?.provider_views())
 }
 
 /// Where the catalog stands: size, last sync and the automatic-sync schedule.
@@ -351,6 +406,28 @@ pub fn llm_model_catalog_user_save_impl(
         catalog::save_user_model(connection, model, current_time_ms())
     })?;
     state.llm.touch();
+    state.sync.notify_changed();
+    state.llm.emit(LlmEvent::CatalogChanged);
+    Ok(row)
+}
+
+/// Adds or replaces a model of the user's own and atomically reconciles its global per-call
+/// pricing row (`Some` upserts the `Fixed` row; `None` deletes any global override row so the
+/// catalog row's token prices or no-price state take effect) in a single transaction.
+///
+/// # Errors
+/// [`AppError::Validation`] for a bad input or pricing, [`AppError::Conflict`] when a synced model
+/// has that family and id.
+pub fn llm_model_catalog_user_save_with_pricing_impl(
+    state: &AppState,
+    model: UserModelInput,
+    fixed_pricing: Option<ModelPricing>,
+) -> Result<ModelCatalogRow, AppError> {
+    let row = with_connection(state, |connection| {
+        catalog::save_user_model_with_pricing(connection, model, fixed_pricing, current_time_ms())
+    })?;
+    state.llm.touch();
+    state.sync.notify_changed();
     state.llm.emit(LlmEvent::CatalogChanged);
     Ok(row)
 }
@@ -369,6 +446,7 @@ pub fn llm_model_catalog_user_delete_impl(
     })?;
     if deleted {
         state.llm.touch();
+        state.sync.notify_changed();
         state.llm.emit(LlmEvent::CatalogChanged);
     }
     Ok(deleted)
@@ -398,6 +476,7 @@ pub fn llm_model_pricing_save_impl(
         store::save_pricing(connection, pricing, current_time_ms())
     })?;
     state.llm.touch();
+    state.sync.notify_changed();
     if !saved.provider_id.is_empty() {
         state.llm.emit(LlmEvent::ModelsChanged {
             provider_id: saved.provider_id.clone(),
@@ -421,6 +500,7 @@ pub fn llm_model_pricing_delete_impl(
     })?;
     if deleted {
         state.llm.touch();
+        state.sync.notify_changed();
         if !provider_id.is_empty() {
             state.llm.emit(LlmEvent::ModelsChanged {
                 provider_id: provider_id.to_owned(),

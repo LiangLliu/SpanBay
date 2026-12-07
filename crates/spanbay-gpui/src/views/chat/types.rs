@@ -126,6 +126,10 @@ pub struct ModelOption {
     pub provider_name: String,
     pub model_id: String,
     pub enabled: bool,
+    pub context_tokens: Option<u64>,
+    pub reasoning: bool,
+    pub tools: bool,
+    pub vision: bool,
 }
 
 impl ModelOption {

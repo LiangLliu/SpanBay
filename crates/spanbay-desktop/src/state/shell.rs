@@ -1,9 +1,9 @@
-//! Shell navigation, settings taxonomy (all 21 pages), shell-level utility overlay
+//! Shell navigation, settings taxonomy (all 20 pages), shell-level utility overlay
 //! (Import/Export modal), toast notifications, and shell-level ViewModel.
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use spanbay_core::{
     agent::attention::AgentAttention,
     app::RunningWork,
@@ -237,8 +237,8 @@ impl SettingsGroup {
     }
 }
 
-/// All 21 Settings pages in SpanBay.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// All 20 Settings pages in SpanBay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSection {
     #[default]
@@ -258,15 +258,44 @@ pub enum SettingsSection {
     Permissions,
     Mcp,
     Skills,
-    Routing,
     Catalog,
-    Usage,
+    Routing,
     Advanced,
     About,
 }
 
+impl<'de> Deserialize<'de> for SettingsSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        let mapped = match raw.as_str() {
+            "general" => Self::General,
+            "appearance" => Self::Appearance,
+            "editor" => Self::Editor,
+            "shortcuts" => Self::Shortcuts,
+            "requests" => Self::Requests,
+            "network" => Self::Network,
+            "mock" => Self::Mock,
+            "data" | "usage" => Self::Data,
+            "agent" => Self::Agent,
+            "personalization" => Self::Personalization,
+            "memory" => Self::Memory,
+            "subagents" => Self::Subagents,
+            "tools" => Self::Tools,
+            "permissions" => Self::Permissions,
+            "mcp" => Self::Mcp,
+            "skills" => Self::Skills,
+            "catalog" => Self::Catalog,
+            "routing" => Self::Routing,
+            "advanced" => Self::Advanced,
+            "about" => Self::About,
+            _ => Self::Data,
+        };
+        Ok(mapped)
+    }
+}
+
 impl SettingsSection {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 20] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
@@ -283,9 +312,8 @@ impl SettingsSection {
         Self::Permissions,
         Self::Mcp,
         Self::Skills,
-        Self::Routing,
         Self::Catalog,
-        Self::Usage,
+        Self::Routing,
         Self::Advanced,
         Self::About,
     ];
@@ -307,7 +335,7 @@ impl SettingsSection {
             | Self::Permissions
             | Self::Mcp
             | Self::Skills => SettingsGroup::Agent,
-            Self::Routing | Self::Catalog | Self::Usage => SettingsGroup::Models,
+            Self::Catalog | Self::Routing => SettingsGroup::Models,
             Self::Advanced | Self::About => SettingsGroup::System,
         }
     }
@@ -332,9 +360,8 @@ impl SettingsSection {
             Self::Permissions => sh.settings_section_permissions(),
             Self::Mcp => sh.settings_section_mcp(),
             Self::Skills => sh.settings_section_skills(),
-            Self::Routing => sh.settings_section_routing(),
             Self::Catalog => sh.settings_section_catalog(),
-            Self::Usage => sh.settings_section_usage(),
+            Self::Routing => sh.settings_section_routing(),
             Self::Advanced => sh.settings_section_advanced(),
             Self::About => sh.settings_section_about(),
         }
@@ -579,5 +606,26 @@ mod tests {
         // Navigating to a new destination clears forward history.
         shell.navigate(NavModule::Providers);
         assert_eq!(shell.navigate_forward(), None);
+    }
+
+    #[test]
+    fn persisted_removed_settings_sections_redirect_to_data() {
+        for section in SettingsSection::ALL {
+            let encoded = serde_json::to_string(&section).expect("serialize section");
+            let decoded: SettingsSection =
+                serde_json::from_str(&encoded).expect("round-trip section");
+            assert_eq!(decoded, section);
+        }
+        let legacy_usage: SettingsSection =
+            serde_json::from_str("\"usage\"").expect("deserialize retired usage section");
+        assert_eq!(legacy_usage, SettingsSection::Data);
+
+        let unknown_removed: SettingsSection =
+            serde_json::from_str("\"retired_unknown_page\"").expect("deserialize removed section");
+        assert_eq!(unknown_removed, SettingsSection::Data);
+
+        let state: UiLocalState = serde_json::from_str(r#"{"active_settings_section":"usage"}"#)
+            .expect("deserialize legacy ui_state");
+        assert_eq!(state.active_settings_section, SettingsSection::Data);
     }
 }

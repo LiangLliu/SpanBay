@@ -454,3 +454,31 @@ async fn a_same_protocol_stream_with_an_unknown_output_item_passes_whole() {
         Some(CircuitState::Open)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failover_settings_reload_live_without_restarting_gateway() {
+    let down = Fake::always(Reply::Json(500, json!({"error": {"message": "down"}}))).await;
+    let ok = upstream(CHAT, "from b").await;
+    let h = Harness::start(|g| {
+        g.max_retries = 0;
+        g.circuit_failure_threshold = 10;
+    });
+    h.add_provider("a", down.port, &[CHAT], &["ka"], &["ma"]);
+    h.add_provider("b", ok.port, &[CHAT], &["kb"], &["mb"]);
+    h.add_alias("fo", &[("a", None, "ma"), ("b", None, "mb")]);
+
+    // With max_retries = 0, the gateway makes one attempt and stops without failing over.
+    let first = send(&h, CHAT, "a/ma", &request_of(CHAT, "a/ma", false), false).await;
+    assert_eq!(first.status, 500);
+    assert_eq!(ok.count(), 0);
+
+    // Update ai.gateway.max_retries live without restarting the gateway server.
+    let mut updated = (*h.llm.settings()).clone();
+    updated.ai.gateway.max_retries = 2;
+    h.llm.set_settings(std::sync::Arc::new(updated));
+
+    let second = send(&h, CHAT, "a/ma", &request_of(CHAT, "a/ma", false), false).await;
+    assert_eq!(second.status, 200);
+    assert_eq!(text_of(&second, CHAT), "from b");
+    assert_eq!(ok.count(), 1);
+}

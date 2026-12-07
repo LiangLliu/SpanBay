@@ -24,14 +24,18 @@ pub(super) fn render_settings_header(
     let group_lbl = view.active.group().label(lang);
     let page_lbl = view.active.label(lang);
     let show_group_crumb = group_lbl != page_lbl;
-    let mcp_sub_crumb = if view.active == SettingsSection::Mcp {
+    let sub_crumb = if view.active == SettingsSection::Mcp {
         view.agent_view
             .as_ref()
             .and_then(|ag| ag.read(cx).mcp_sub_breadcrumb(cx))
+    } else if view.active == SettingsSection::Catalog {
+        view.catalog_view
+            .as_ref()
+            .and_then(|cat| cat.read(cx).sub_breadcrumb(cx))
     } else {
         None
     };
-    let page_crumb_text = match mcp_sub_crumb {
+    let page_crumb_text = match sub_crumb {
         Some(sub) => format!("{page_lbl} › {sub}"),
         None => page_lbl.to_owned(),
     };
@@ -60,7 +64,11 @@ pub(super) fn render_settings_header(
     } else {
         (false, false)
     };
-    let status_mark = (view.active != SettingsSection::About).then(|| {
+    let status_mark = (!matches!(
+        view.active,
+        SettingsSection::About | SettingsSection::Catalog
+    ))
+    .then(|| {
         let (fg, shape, text) = if view.last_save_error || agent_err {
             (
                 to_hsla(p.bad),
@@ -246,6 +254,12 @@ pub(super) fn render_settings_sidebar(
                     btn_ghost("settings-back", crate::ui::tr(cx).settings().nav_back())
                         .icon(icon_xs(UiIcon::ChevronLeft))
                         .on_click(cx.listener(|this, _, _, cx| {
+                            if this.active == SettingsSection::Catalog
+                                && let Some(cat) = this.catalog_view.clone()
+                                && cat.update(cx, |v, cx| v.dismiss_modal_or_route(cx))
+                            {
+                                return;
+                            }
                             this.pending_back.set(true);
                             cx.notify();
                         })),

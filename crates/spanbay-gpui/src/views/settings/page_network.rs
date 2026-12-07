@@ -1,10 +1,9 @@
 //! Settings › Network page: system/custom/direct proxy with live connectivity testing,
-//! bypass host list (`no_proxy`), custom PEM CA bundle inspection, and mTLS Environments jump.
+//! bypass host list (`no_proxy`), custom PEM CA bundle inspection, and mTLS ownership note.
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::app::ProxyTestOutcome;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
-use spanbay_desktop::state::NavModule;
 
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_secondary, h_row,
@@ -355,16 +354,11 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                     .settings()
                     .page_network_configure_per_host_client_certificates(),
             )),
-            btn_secondary(
-                "net-jump-envs",
+            div().text_xs().text_color(to_hsla(p.muted)).child(
                 crate::ui::tr(cx)
                     .settings()
                     .page_network_open_environments(),
-            )
-            .icon(icon_xs(UiIcon::ExternalLink))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.jump_to_module(NavModule::Environments, cx);
-            })),
+            ),
             cx,
         ),
         cx,

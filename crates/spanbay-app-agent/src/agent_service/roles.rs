@@ -8,17 +8,16 @@
 //! the router (see `run::chat_target`).
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::DbConnection as Connection;
 
 use crate::agent::model::{AgentTarget, SubagentRole};
 use crate::agent_tools::subagent::role_purpose;
 use crate::error::AppError;
 use crate::llm::capabilities::{Capability, ModelCapabilities};
-use crate::llm::catalog::CatalogIndex;
 use crate::llm::key_book::KeyBook;
 use crate::llm::presets::ModelRole;
+use crate::llm::price_book::PriceBook;
 use crate::llm::router::{CallKind, PlanError, RequestNeeds, RoutingSnapshot};
-use crate::llm::store::{self, ModelRef};
+use crate::llm::store::ModelRef;
 use crate::settings::RoleModels;
 
 use crate::app::AppState;
@@ -141,11 +140,7 @@ pub(crate) fn suggest(role: SubagentRole, candidates: &[Candidate]) -> Option<&C
 }
 
 /// Every model a role may be given.
-fn candidates(
-    connection: &Connection,
-    snapshot: &RoutingSnapshot,
-    catalog: &CatalogIndex,
-) -> Result<Vec<Candidate>, AppError> {
+fn candidates(snapshot: &RoutingSnapshot, book: &PriceBook) -> Vec<Candidate> {
     let mut out = Vec::new();
     for stored in snapshot.models.iter().filter(|model| model.enabled) {
         let routable = snapshot
@@ -160,11 +155,14 @@ fn candidates(
             provider_id: stored.provider_id.clone(),
             model: stored.model_id.clone(),
         };
-        if !routable || !has_key || role_kind_of(snapshot, catalog, &model) != Some(CallKind::Chat)
+        if !routable
+            || !has_key
+            || role_kind_of(snapshot, book.catalog_index(), &model) != Some(CallKind::Chat)
         {
             continue;
         }
-        let output_price = store::effective_price(connection, &model.provider_id, &model.model)?
+        let output_price = book
+            .effective_price(&model.provider_id, &model.model)
             .map(|price| price.output_per_mtok);
         out.push(Candidate {
             model,
@@ -173,7 +171,7 @@ fn candidates(
             output_price,
         });
     }
-    Ok(out)
+    out
 }
 
 /// Why `reference` and its fallback `chain` cannot be called now, from a plan that moves no key
@@ -204,20 +202,15 @@ fn unavailable(
 pub fn agent_roles_get_impl(state: &AppState) -> Result<Vec<AgentRoleStatus>, AppError> {
     let settings = state.settings();
     let roles = &settings.ai.agent.role_models;
-    let (snapshot, catalog) = load_routing_facts(state)?;
-    let (pool, prices) = {
-        let store = state.store();
-        let connection = store.connection();
-        let pool = candidates(connection, &snapshot, &catalog)?;
-        let mut prices = Vec::new();
-        for (_, reference) in roles.configured() {
-            if let Some(model) = snapshot.resolve_ref(reference) {
-                let price = store::effective_price(connection, &model.provider_id, &model.model)?;
-                prices.push((reference.to_owned(), price.is_some()));
-            }
+    let (snapshot, book) = load_routing_facts(state)?;
+    let pool = candidates(&snapshot, &book);
+    let mut prices = Vec::new();
+    for (_, reference) in roles.configured() {
+        if let Some(model) = snapshot.resolve_ref(reference) {
+            let price = book.effective_price(&model.provider_id, &model.model);
+            prices.push((reference.to_owned(), price.is_some()));
         }
-        (pool, prices)
-    };
+    }
     Ok(SubagentRole::ALL
         .into_iter()
         .map(|role| {

@@ -197,6 +197,9 @@ fn commit_many(
     if sections.contains(&SettingsSection::Network) {
         state.agent.mcp.set_network(state.effective_llm_network());
     }
+    if sections.contains(&SettingsSection::Ai) && published.ai.providers.catalog_auto_refresh {
+        state.llm.services.catalog_wake.notify_one();
+    }
     if sections != [SettingsSection::Sync] {
         state.sync.notify_changed();
     }

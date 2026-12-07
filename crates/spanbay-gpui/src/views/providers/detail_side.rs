@@ -6,14 +6,26 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::llm::store::{Provider, ProviderKey};
+use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_ghost, card, collapsible_box, h_row, icon_xs, kv_chip,
-    palette, progress_bar, section_heading, status_indicator, to_hsla, v_col,
+    palette, progress_bar, section_heading, select_dropdown, status_indicator, to_hsla, v_col,
 };
 
-use super::ProvidersView;
 use super::format::{format_auth, format_balance_report, format_protocol, format_relative_time};
+use super::{ProvidersHandoff, ProvidersView};
+
+fn format_bal_auto_label(mins: u16, cx: &gpui_kit::App) -> SharedString {
+    let pr = crate::ui::tr(cx).providers();
+    if mins == 0 {
+        SharedString::from(pr.prov_detail_side_bal_auto_manual())
+    } else if mins.is_multiple_of(60) {
+        SharedString::from(pr.prov_detail_side_bal_auto_h(mins / 60))
+    } else {
+        SharedString::from(pr.prov_detail_side_bal_auto_m(mins))
+    }
+}
 
 pub fn render_endpoints_card(
     view: &ProvidersView,
@@ -215,30 +227,59 @@ pub fn render_balance_card(
         .filter_map(|k| k.balance.as_ref())
         .find(|b| b.last_good.as_ref().is_some_and(|r| r.supported));
 
+    let mut refresh_presets: Vec<u16> = vec![0, 5, 15, 30, 60, 360, 1440];
+    if !refresh_presets.contains(&view.balance_refresh_min) {
+        refresh_presets.push(view.balance_refresh_min);
+        refresh_presets.sort_unstable();
+    }
+    let bal_opts: Vec<(SharedString, u16)> = refresh_presets
+        .into_iter()
+        .map(|m| (format_bal_auto_label(m, cx), m))
+        .collect();
+    let cur_bal_lbl = format_bal_auto_label(view.balance_refresh_min, cx);
+    let ent_bal = cx.entity().clone();
+    let auto_picker = (prov.category != "local").then(|| {
+        select_dropdown(
+            "prov-bal-auto",
+            cur_bal_lbl,
+            view.balance_refresh_min > 0,
+            108.0,
+            bal_opts,
+            view.balance_refresh_min,
+            move |mins, _, cx| {
+                ent_bal.update(cx, |this, cx| this.set_balance_refresh_min(mins, cx));
+            },
+            cx,
+        )
+    });
+
     let mut content = v_col().gap(px(7.0)).child(
         h_row()
             .justify_between()
+            .gap(px(6.0))
             .child(section_heading(
                 crate::ui::tr(cx).providers().prov_detail_side_balance(),
                 cx,
             ))
             .child(
-                btn_ghost(
-                    "prov-bal-refresh",
-                    if view.refreshing_balance {
-                        crate::ui::tr(cx)
-                            .providers()
-                            .prov_detail_models_refreshing()
-                    } else {
-                        crate::ui::tr(cx).common().refresh()
-                    },
-                )
-                .icon(icon_xs(UiIcon::Refresh))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.refreshing_balance {
-                        this.refresh_provider_balance(pid.clone(), cx);
-                    }
-                })),
+                h_row().gap(px(4.0)).children(auto_picker).child(
+                    btn_ghost(
+                        "prov-bal-refresh",
+                        if view.refreshing_balance {
+                            crate::ui::tr(cx)
+                                .providers()
+                                .prov_detail_models_refreshing()
+                        } else {
+                            crate::ui::tr(cx).common().refresh()
+                        },
+                    )
+                    .icon(icon_xs(UiIcon::Refresh))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.refreshing_balance {
+                            this.refresh_provider_balance(pid.clone(), cx);
+                        }
+                    })),
+                ),
             ),
     );
 
@@ -336,21 +377,41 @@ pub fn render_health_card(
     let mut col = v_col().gap(px(7.0)).child(
         h_row()
             .justify_between()
+            .gap(px(6.0))
             .child(section_heading(
                 crate::ui::tr(cx)
                     .providers()
                     .prov_detail_side_health_circuits_24h(),
                 cx,
             ))
-            .children(view.provider_health.as_ref().map(|h| {
-                badge(
-                    crate::ui::tr(cx)
-                        .providers()
-                        .prov_detail_side_reqs(h.requests),
-                    Tone::Neutral,
-                    cx,
-                )
-            })),
+            .child(
+                h_row()
+                    .gap(px(6.0))
+                    .children(view.provider_health.as_ref().map(|h| {
+                        badge(
+                            crate::ui::tr(cx)
+                                .providers()
+                                .prov_detail_side_reqs(h.requests),
+                            Tone::Neutral,
+                            cx,
+                        )
+                    }))
+                    .child(
+                        btn_ghost(
+                            "prov-cb-thresholds",
+                            crate::ui::tr(cx)
+                                .providers()
+                                .prov_detail_side_circuit_thresholds(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pending_handoff
+                                .set(Some(ProvidersHandoff::OpenSettings(
+                                    SettingsSection::Routing,
+                                )));
+                            cx.notify();
+                        })),
+                    ),
+            ),
     );
 
     if let Some(h) = &view.provider_health {

@@ -93,12 +93,6 @@ window.PD.POPOVER_TEMPLATES = {
     <button class="pop-opt" data-pick-perm="计划（只读）" data-perm-tone="accent"><span class="dot" style="background:var(--accent)"></span><div class="pop-opt-col"><span>计划</span><span class="pop-opt-sub">仅做只读分析，先产出可编辑方案，待你批准后再动手</span></div></button>
     <div class="pop-sep"></div>
     <button class="pop-opt" data-modal="full-access"><span class="dot dot-warn"></span><div class="pop-opt-col"><span class="text-warn fw-600">完全权限（Full access）…</span><span class="pop-opt-sub">仍保留硬阻止与强制询问</span></div></button>`,
-  "chat-model": () => `
-    <div class="pop-head"><span>选择模型（服务商/模型）</span><span class="tag">TTFT</span></div>
-    <button class="pop-opt active" data-pick-model="DeepSeek/deepseek-v4-pro"><div class="pop-opt-col"><span class="mono">DeepSeek/deepseek-v4-pro</span><span class="pop-opt-sub">128K · 推理 + 工具</span></div><span class="mono text-muted">412ms</span></button>
-    <button class="pop-opt" data-pick-model="Anthropic/claude-sonnet-5-5"><div class="pop-opt-col"><span class="mono">Anthropic/claude-sonnet-5-5</span><span class="pop-opt-sub">200K · Messages</span></div><span class="mono text-muted">690ms</span></button>
-    <button class="pop-opt" data-pick-model="DeepSeek/deepseek-v4-flash"><div class="pop-opt-col"><span class="mono">DeepSeek/deepseek-v4-flash</span><span class="pop-opt-sub">128K · 快速低价</span></div><span class="mono text-muted">233ms</span></button>
-    <button class="pop-opt" data-pick-model="Ollama/qwen3-coder:30b"><div class="pop-opt-col"><span class="mono">Ollama/qwen3-coder:30b</span><span class="pop-opt-sub">本地免费 · 127.0.0.1</span></div><span class="mono text-muted">38ms</span></button>`,
   "chat-ws": () => `
     <div class="pop-head"><span>对话上下文绑定</span></div>
     <div style="padding:6px 8px;font-size:11.5px;color:var(--ink-3);line-height:1.5">已绑定工作区 <b class="text-ink1">Billing platform</b> 与项目文件夹 <code class="text-ink1">~/me/SpanBay</code>。跨工作区读取将触发强制询问。</div>
@@ -176,11 +170,16 @@ window.PD.POPOVER_TEMPLATES = {
     <div class="pop-head"><span>结算币种</span></div>
     <button class="pop-opt" data-pick-curr="" data-curr-label="沿用目录币种"><span>沿用目录币种</span></button>
     ${["USD", "CNY", "EUR", "GBP", "JPY"].map((c) => `<button class="pop-opt${c === "CNY" ? " active" : ""}" data-pick-curr="${c}" data-curr-label="${c}"><span>${c}</span>${c === "CNY" ? `<span class="ml-auto">✓</span>` : ""}</button>`).join("")}`,
-  "cat-unlisted-prov": () => `
-    <div class="pop-head"><span>按服务商筛选</span></div>
-    <button class="pop-opt active" data-pick-unlisted-prov=""><span>全部服务商</span><span class="ml-auto">✓</span></button>
-    <button class="pop-opt" data-pick-unlisted-prov="relay.acme.dev"><span>relay.acme.dev (8)</span></button>
-    <button class="pop-opt" data-pick-unlisted-prov="Company Gateway"><span>Company Gateway (4)</span></button>`,
+  "usage-retention": () => [
+    ["30d", "30 天"],
+    ["90d", "90 天"],
+    ["1y", "1 年"],
+    ["3y", "3 年"],
+    ["forever", "永久保留"],
+  ].map(([id, lbl]) => {
+    const cur = window.PD?.usageRetPref || "1y";
+    return `<button type="button" class="pop-opt${cur === id ? " active" : ""}" data-pick-usage-ret="${id}" data-ret-label="${lbl}"><span>${lbl}</span>${cur === id ? `<span class="ml-auto">✓</span>` : ""}</button>`;
+  }).join(""),
   "flow-runs": () => {
     const ctrl = window.PD?.flowUi;
     const runs = ctrl?.getRuns?.() || [];
@@ -561,7 +560,7 @@ window.PD.renderDialogSpec = (id, state) => {
         </div>
         <div class="field-grid">
           <div class="field-col"><span class="field-label">${["claude", "codex", "opencode", "gemini"].includes(connectTool) ? "目标配置文件" : "网关入口地址"}</span><div class="input-box sunken"><input value="${connectTool === "claude" ? "~/.claude/settings.json" : connectTool === "codex" ? "~/.codex/config.toml" : connectTool === "opencode" ? "~/.config/opencode/opencode.json" : connectTool === "gemini" ? "~/.gemini/settings.json" : "http://127.0.0.1:4141/v1"}" readonly /></div></div>
-          <div class="field-col"><span class="field-label">默认模型</span><div class="select-pill w-full mono">${connectTool === "codex" ? "Anthropic/claude-sonnet-5-5" : "DeepSeek/deepseek-v4-pro"} ▾</div></div>
+          <div class="field-col"><span class="field-label">默认模型</span><button type="button" id="connect-default-model-btn" class="select-pill w-full mono" data-model-picker="connect-client">${connectTool === "codex" ? "Anthropic/claude-sonnet-5-5" : "DeepSeek/deepseek-v4-pro"} ▾</button></div>
         </div>
         <div class="fs-xs text-muted">▸ 高级选项（客户端名称 · 已有配置冲突策略 · 未知模型回退）</div>
         <div class="diff-box">
@@ -778,48 +777,5 @@ Content-Type: application/json
         <button class="btn btn-sm" data-nav-to="requests" data-sub-view="ai" data-action="close-drawer">在 AI 请求中打开</button>
         <button class="btn btn-sm btn-primary" data-nav-to="chat" data-action="close-drawer">交给智能体排查</button>
       </div>`,
-  },
-  "catalog-model": {
-    size: "wide",
-    title: "编辑模型参数与单价 · deepseek-v4-pro",
-    body: `
-      <div class="field-grid">
-        <div class="field-col"><span class="field-label">上下文窗口</span><div class="input-box"><input value="128000" /></div></div>
-        <div class="field-col"><span class="field-label">最大输出 token</span><div class="input-box"><input value="16384" /></div></div>
-      </div>
-      <div class="field-grid">
-        <div class="field-col"><span class="field-label">输入单价（¥ / 1M）</span><div class="input-box"><input value="2.00" /></div></div>
-        <div class="field-col"><span class="field-label">输出单价（¥ / 1M）</span><div class="input-box"><input value="8.00" /></div></div>
-      </div>
-      <div class="field-col"><span class="field-label">能力标记</span><div class="row-wrap"><span class="tag tag-accent">文本输入</span><span class="tag tag-accent">推理思考</span><span class="tag tag-accent">工具调用</span><span class="tag">视觉输入</span></div></div>`,
-    foot: `<button class="btn" data-action="close-drawer">取消</button><button class="btn btn-primary" data-drawer-done="已保存 deepseek-v4-pro 单价覆盖">保存更改</button>`,
-  },
-  "catalog-unlisted": {
-    size: "wide",
-    title: "gemini-4-neon",
-    subtitle: "未收录 · relay.acme.dev",
-    body: `
-      <div class="col-stack-sm">
-        <b class="text-ink1">这是哪个模型？</b>
-        <span class="set-row-desc">之后这个 ID 按所选模型计价，只对 relay.acme.dev 生效。</span>
-        <div class="input-box"><input data-filter-rows="#which-model-list .which-opt" placeholder="搜索目录模型" /></div>
-        <div id="which-model-list" class="which-list" role="listbox" aria-label="搜索目录模型">
-          <button class="which-opt" data-pick-which="tencent/hy4"><span class="which-opt-name">Hy4</span><span class="which-opt-key">tencent/hy4</span></button>
-          <button class="which-opt" data-pick-which="openai/gpt-6.1-terra"><span class="which-opt-name">GPT-6.1 Terra</span><span class="which-opt-key">openai/gpt-6.1-terra</span></button>
-          <button class="which-opt" data-pick-which="moonshotai/kimi-k3.1-pro"><span class="which-opt-name">Kimi K3.1 Pro</span><span class="which-opt-key">moonshotai/kimi-k3.1-pro</span></button>
-          <button class="which-opt" data-pick-which="minimax/minimax-m3.1-flash"><span class="which-opt-name">MiniMax-M3.1-Flash</span><span class="which-opt-key">minimax/minimax-m3.1-flash</span></button>
-          <button class="which-opt" data-pick-which="deepseek/deepseek-v4.1-flash-1017"><span class="which-opt-name">DeepSeek V4.1 Flash 1017</span><span class="which-opt-key">deepseek/deepseek-v4.1-flash-1017</span></button>
-          <button class="which-opt" data-pick-which="nvidia/nemotron-3.5-super-vl-120b-a12b"><span class="which-opt-name">Nemotron 3.5 Super VL 120B A12B</span><span class="which-opt-key">nvidia/nemotron-3.5-super-vl-120b-a12b</span></button>
-          <button class="which-opt active" data-pick-which="google/gemini-4-argon"><span class="which-opt-name">Gemini 4 Argon</span><span class="which-opt-key">google/gemini-4-argon</span></button>
-          <button class="which-opt" data-pick-which="anthropic/claude-haiku-5-5"><span class="which-opt-name">Claude Haiku 5.5</span><span class="which-opt-key">anthropic/claude-haiku-5-5</span></button>
-        </div>
-      </div>
-      <div class="col-stack-sm">
-        <b class="text-ink1">或直接设置单模型价格</b>
-        <div class="seg" style="align-self:flex-start"><button class="active" data-action="seg-pick">目录</button><button data-action="seg-pick">自定义</button><button data-action="seg-pick">按次</button></div>
-        <span class="set-row-desc">仅作用于 relay.acme.dev 下的 gemini-4-neon；服务商整体基准价与中转倍率请在「服务商 › 配置 › 计价与费率」设置。</span>
-        <div class="inline-banner warn"><span>▲ 尚未关联目录模型且未设置自定义价格，费用将显示为未知。</span></div>
-      </div>`,
-    foot: `<button class="btn btn-ghost" style="margin-right:auto" data-toast="已恢复默认定价">恢复默认</button><button class="btn" data-action="close-drawer">取消</button><button class="btn btn-primary" data-drawer-done="已保存未收录模型 gemini-4-neon 的关联与定价">保存</button>`,
   },
 };

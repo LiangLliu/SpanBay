@@ -14,6 +14,7 @@ pub mod i18n;
 pub mod icons;
 pub mod layout;
 pub mod menus;
+pub mod model_picker;
 pub mod pagination;
 pub mod payload_viewer;
 pub mod primitives;
@@ -81,6 +82,10 @@ pub use layout::{
 pub use menus::{
     menu_divider, menu_group_label, menu_item, menu_item_disabled, menu_option, method_pill,
     pop_opt, popover_header,
+};
+pub use model_picker::{
+    ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerSpecial, ModelPickerState,
+    filter_and_group_models, model_picker_popover, model_picker_popover_with_footer,
 };
 pub use pagination::{
     CursorPaginationBar, DEFAULT_PAGE_SIZES, PaginationBar, cursor_pagination_bar, page_slice,

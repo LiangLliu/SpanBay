@@ -15,6 +15,7 @@ use crate::llm::gateway::logwriter::{LOG_QUEUE, LogQueue};
 use crate::llm::gateway::{GatewayManager, SeenTokens, TzOffset};
 use crate::llm::health::{CircuitConfig, HealthBook};
 use crate::llm::key_book::KeyBook;
+use crate::llm::price_book::PriceBook;
 use crate::llm::router::{KeyScopes, ProviderHeaders, RoutingSnapshot};
 use crate::llm::services::LlmServices;
 use crate::llm::store::{self, ClientHashEntry};
@@ -47,6 +48,12 @@ struct CachedClients {
     entries: Arc<Vec<ClientHashEntry>>,
 }
 
+#[derive(Debug)]
+struct CachedPriceBook {
+    version: u64,
+    book: Arc<PriceBook>,
+}
+
 /// The LLM layer's shared state; one per [`spanbay_core::app::AppState`].
 pub struct LlmRuntime {
     db: DbHandle,
@@ -72,6 +79,7 @@ pub struct LlmRuntime {
     events: LlmEventHub,
     tz: TzOffset,
     clients: Mutex<Option<CachedClients>>,
+    price_book: Mutex<Option<CachedPriceBook>>,
     /// The request-log writer, started on first use (see [`LlmRuntime::log`]).
     log: Mutex<Option<Arc<LogQueue>>>,
     /// State of the use cases that outlives a call (sniff reports, balance throttle, probe run).
@@ -116,6 +124,7 @@ impl LlmRuntime {
             services: LlmServices::default(),
             tz: TzOffset::new(),
             clients: Mutex::new(None),
+            price_book: Mutex::new(None),
             log: Mutex::new(None),
         })
     }
@@ -371,6 +380,65 @@ impl LlmRuntime {
         tokio::task::spawn_blocking(move || this.client_hashes_blocking())
             .await
             .map_err(|error| AppError::internal(format!("client task failed: {error}")))?
+    }
+
+    /// The cached price book when no write happened since it was built; never touches the
+    /// database or the blocking pool.
+    #[must_use]
+    pub fn cached_price_book(&self) -> Option<Arc<PriceBook>> {
+        let cache = self
+            .price_book
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cache
+            .as_ref()
+            .filter(|cached| cached.version == self.version.load(Ordering::SeqCst))
+            .map(|cached| Arc::clone(&cached.book))
+    }
+
+    fn store_price_book(&self, version: u64, book: &Arc<PriceBook>) {
+        let mut slot = self
+            .price_book
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot.as_ref().is_none_or(|cached| cached.version < version) {
+            *slot = Some(CachedPriceBook {
+                version,
+                book: Arc::clone(book),
+            });
+        }
+    }
+
+    /// The current price book, rebuilt from `connection` when a write bumped [`Self::version`]
+    /// since it was cached. Callers that already hold a connection (including in-memory test
+    /// stores where `DbHandle` is unavailable) use this directly.
+    ///
+    /// # Errors
+    /// [`AppError::Database`] on SQLite failure.
+    pub fn price_book_with(&self, connection: &DbConnection) -> Result<Arc<PriceBook>, AppError> {
+        if let Some(book) = self.cached_price_book() {
+            return Ok(book);
+        }
+        let wanted = self.version.load(Ordering::SeqCst);
+        let book = Arc::new(PriceBook::load(connection)?);
+        self.store_price_book(wanted, &book);
+        Ok(book)
+    }
+
+    /// The current price book, rebuilt from a pool connection when a write bumped
+    /// [`Self::version`] since it was cached.
+    ///
+    /// # Errors
+    /// Any error of opening the database or reading the tables.
+    pub fn price_book_blocking(&self) -> Result<Arc<PriceBook>, AppError> {
+        if let Some(book) = self.cached_price_book() {
+            return Ok(book);
+        }
+        let wanted = self.version.load(Ordering::SeqCst);
+        let connection = self.db.open()?;
+        let book = Arc::new(PriceBook::load(&connection)?);
+        self.store_price_book(wanted, &book);
+        Ok(book)
     }
 }
 

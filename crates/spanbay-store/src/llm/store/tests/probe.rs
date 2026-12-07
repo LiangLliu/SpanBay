@@ -310,22 +310,18 @@ fn probe_requests_are_logged_linked_and_rolled_up_as_probe() {
 // cost above zero, on the local day of the offset passed in.
 #[test]
 fn a_priced_probe_is_booked_on_the_local_day() {
-    use crate::llm::store::save_price_override;
-    use crate::llm::usage::PriceOverride;
+    use crate::llm::store::save_pricing;
+    use spanbay_model::model_catalog::{ModelPricing, PricingMode};
     let c = connection();
     seeded(&c, "p1", "k1");
-    save_price_override(
+    save_pricing(
         &c,
-        PriceOverride {
-            provider_id: "p1".into(),
-            model_id: "m".into(),
-            input_per_mtok: 2.0,
-            output_per_mtok: 8.0,
-            cache_read_per_mtok: None,
-            cache_write_per_mtok: None,
-            reasoning_per_mtok: None,
+        ModelPricing {
+            mode: PricingMode::Custom,
+            input_per_mtok: Some(2.0),
+            output_per_mtok: Some(8.0),
             currency: "CNY".into(),
-            updated_at_ms: 0,
+            ..ModelPricing::dynamic("p1", "m")
         },
         1,
     )

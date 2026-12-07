@@ -811,6 +811,97 @@ mod gpui_integration {
             "reset_page_defaults(Editor) must restore global editor.tab_size and mono_font_size"
         );
 
+        // 7b. Settings › Calls & Failover inline validation (`circuit_open_s <= circuit_open_max_s`)
+        //     and reset_page_defaults(Routing).
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.set_section(SettingsSection::Routing, cx);
+                v.commit_routing_u64(
+                    "gateway.circuit_open_s",
+                    "999",
+                    5,
+                    3_600,
+                    |n| serde_json::json!({ "gateway": { "circuit_open_s": n } }),
+                    cx,
+                );
+            });
+            window.refresh();
+            let v = view.read(cx);
+            assert!(
+                v.routing_ui
+                    .field_errors
+                    .contains_key("gateway.circuit_open_s"),
+                "circuit_open_s > circuit_open_max_s must record an inline validation error"
+            );
+            assert_eq!(
+                v.settings.ai.gateway.circuit_open_s, 30,
+                "rejected circuit_open_s must not overwrite persisted value"
+            );
+            view.update(cx, |v, cx| {
+                v.reset_page_defaults(SettingsSection::Routing, window, cx);
+            });
+            assert!(
+                view.read(cx).routing_ui.field_errors.is_empty(),
+                "reset_page_defaults(Routing) must clear inline field errors"
+            );
+        });
+
+        // 7c. Usage retention lives on Data & Sync; gateway capture lives on Gateway › Access.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.patch_section(
+                    CoreSection::Ai,
+                    serde_json::json!({ "providers": { "balance_refresh_min": 30 } }),
+                    cx,
+                );
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, |cx| {
+                view.read(cx).settings.ai.providers.balance_refresh_min == 30
+            }),
+            "seed balance_refresh_min = 30"
+        );
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.set_section(SettingsSection::Data, cx);
+                v.select_usage_retention_days(90, cx);
+                v.patch_section(
+                    CoreSection::Ai,
+                    serde_json::json!({ "gateway": { "capture_mode": "all" } }),
+                    cx,
+                );
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, |cx| {
+                let v = view.read(cx);
+                v.settings.ai.gateway.capture_mode
+                    == spanbay_desktop::core::model::settings::limits::CaptureMode::All
+                    && v.settings.ai.providers.usage_retention_days == 90
+                    && v.usage_retention_preview.is_some()
+            }),
+            "Data & Sync must persist retention = 90 and refresh the prune preview"
+        );
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.reset_page_defaults(SettingsSection::Data, window, cx)
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(visual, |cx| {
+                let s = &view.read(cx).settings.ai;
+                s.gateway.capture_mode
+                    == spanbay_desktop::core::model::settings::limits::CaptureMode::All
+                    && s.providers.usage_retention_days == 365
+                    && s.providers.balance_refresh_min == 30
+            }),
+            "reset_page_defaults(Data) restores usage retention without touching capture or balance"
+        );
+
         // 8. Switch language to English and render key pages cleanly.
         visual.update(|_window, cx| {
             view.update(cx, |v, cx| {
@@ -838,7 +929,6 @@ mod gpui_integration {
             SettingsSection::Mock,
             SettingsSection::Data,
             SettingsSection::Routing,
-            SettingsSection::Usage,
             SettingsSection::Advanced,
         ] {
             visual.update(|window, cx| {
@@ -1590,13 +1680,12 @@ mod gpui_integration {
             assert!(view.read(cx).active_modal.is_none());
 
             view.update(cx, |v, cx| {
-                v.pending_handoff
-                    .set(Some(UsageHandoff::OpenSettings(SettingsSection::Usage)));
+                v.pending_handoff.set(Some(UsageHandoff::OpenGatewayAccess));
                 cx.notify();
             });
             assert!(matches!(
                 view.read(cx).take_pending_handoff(),
-                Some(UsageHandoff::OpenSettings(SettingsSection::Usage))
+                Some(UsageHandoff::OpenGatewayAccess)
             ));
         });
 
@@ -2690,9 +2779,8 @@ mod gpui_integration {
         use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
 
         use crate::views::providers::{ProviderTab, ProvidersView};
-        use crate::views::settings::catalog::{
-            CatalogSettingsView, CatalogTab, UnlistedPriceFilter,
-        };
+        use crate::views::settings::catalog::CatalogSettingsView;
+        use spanbay_desktop::state::models_settings::{ModelsScope, UnlistedPriceFilter};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -2808,41 +2896,39 @@ mod gpui_integration {
             false
         }
 
-        // 1. Settings › Models & Pricing: two-tab Catalog / Unlisted filtering & paging.
+        // 1. Settings › Models & Pricing: scope filters, live refresh, and detail routes.
         let (cat_view, cat_visual) = cx.add_window_view(CatalogSettingsView::new);
         assert!(
             wait_for(cat_visual, |cx| {
                 let v = cat_view.read(cx);
-                v.page.is_some() && v.unlisted.len() == 2
+                v.page.is_some() && v.state.unlisted_cache.total_count() == 2
             }),
             "catalog page and 2 paid unlisted models (excluding local free) must load"
         );
 
         cat_visual.update(|window, cx| {
             cat_view.update(cx, |v, cx| {
-                v.set_tab(CatalogTab::Unlisted, cx);
-                v.unlisted_provider = Some(cloud.id.clone());
-                v.unlisted_price_filter = UnlistedPriceFilter::Unpriced;
-                v.unlisted_page_size = 50;
-                cx.notify();
+                v.select_scope(ModelsScope::NeedsPricing, window, cx)
             });
             window.refresh();
-            assert_eq!(cat_view.read(cx).active_tab, CatalogTab::Unlisted);
-
+            assert_eq!(cat_view.read(cx).state.scope, ModelsScope::NeedsPricing);
             cat_view.update(cx, |v, cx| {
-                v.unlisted_search_input
-                    .update(cx, |i, cx| i.set_value("alpha", window, cx));
-                v.unlisted_price_filter = UnlistedPriceFilter::Priced;
+                v.state
+                    .unlisted_cache
+                    .set_price_filter(UnlistedPriceFilter::Unpriced);
+                v.state.unlisted_cache.set_query("alpha");
                 cx.notify();
             });
             window.refresh();
-            cat_view.update(cx, |v, cx| v.clear_unlisted_filters(window, cx));
+            assert_eq!(cat_view.read(cx).state.unlisted_cache.filtered_len(), 1);
+            cat_view.update(cx, |v, cx| v.clear_all_filters(window, cx));
             window.refresh();
-            assert!(!cat_view.read(cx).unlisted_has_active_filters(cx));
+            assert!(!cat_view.read(cx).state.unlisted_cache.has_active_filters());
+            cat_view.update(cx, |v, cx| v.select_scope(ModelsScope::InUse, window, cx));
+            window.refresh();
         });
 
-        // Cross-view live event sync: saving a model pricing override emits CatalogChanged
-        // and automatically refreshes an already-mounted CatalogSettingsView.
+        // Cross-view live event sync: saving pricing emits CatalogChanged and refreshes the page.
         {
             use spanbay_desktop::core::app::llm_model_pricing_save_impl;
             use spanbay_desktop::core::model::model_catalog::{ModelPricing, PricingMode};
@@ -2857,12 +2943,189 @@ mod gpui_integration {
             wait_for(cat_visual, |cx| {
                 cat_view
                     .read(cx)
-                    .unlisted
-                    .iter()
-                    .any(|u| u.model_id == "custom/unlisted-alpha" && u.effective.is_some())
+                    .state
+                    .unlisted_cache
+                    .find(&cloud.id, "custom/unlisted-alpha")
+                    .is_some_and(|u| u.effective.is_some())
             }),
             "CatalogSettingsView must live-refresh on LlmEvent::CatalogChanged"
         );
+
+        // 1b. Detail route: global default pricing and per-provider overrides are independent.
+        {
+            use spanbay_desktop::core::app::{
+                llm_model_price_detail_impl, llm_model_pricing_save_impl,
+            };
+            use spanbay_desktop::core::model::model_catalog::{ModelPricing, PricingMode};
+
+            let mut global_p = ModelPricing::dynamic("", "gpt-4o");
+            global_p.mode = PricingMode::Custom;
+            global_p.input_per_mtok = Some(4.0);
+            global_p.output_per_mtok = Some(12.0);
+            llm_model_pricing_save_impl(rt.state(), global_p).expect("save global gpt-4o");
+            let mut prov_p = ModelPricing::dynamic(&cloud.id, "gpt-4o");
+            prov_p.mode = PricingMode::Custom;
+            prov_p.input_per_mtok = Some(9.0);
+            prov_p.output_per_mtok = Some(27.0);
+            llm_model_pricing_save_impl(rt.state(), prov_p).expect("save provider gpt-4o");
+
+            assert!(
+                wait_for(cat_visual, |cx| {
+                    cat_view.read(cx).page.as_ref().is_some_and(|p| {
+                        p.rows.iter().any(|r| {
+                            r.model_id == "gpt-4o" && r.pricing.input_per_mtok == Some(4.0)
+                        })
+                    })
+                }),
+                "list row must show the global default price"
+            );
+            let gpt_row = cat_visual.update(|_, cx| {
+                cat_view
+                    .read(cx)
+                    .page
+                    .as_ref()
+                    .expect("catalog page")
+                    .rows
+                    .iter()
+                    .find(|r| r.model_id == "gpt-4o")
+                    .cloned()
+                    .expect("gpt-4o row")
+            });
+            cat_visual.update(|window, cx| {
+                cat_view.update(cx, |v, cx| {
+                    v.open_catalog_model_detail(&gpt_row, window, cx)
+                });
+                window.refresh();
+            });
+            assert!(
+                wait_for(cat_visual, |cx| {
+                    cat_view
+                        .read(cx)
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.global.is_some())
+                }),
+                "catalog detail must load the global pricing row"
+            );
+            cat_visual.update(|_, cx| {
+                assert_eq!(
+                    cat_view.read(cx).inp_price_in.read(cx).value().as_ref(),
+                    "4"
+                );
+            });
+            cat_visual.update(|_, cx| cat_view.update(cx, |v, cx| v.restore_default_pricing(cx)));
+            assert!(
+                wait_for(cat_visual, |cx| {
+                    cat_view
+                        .read(cx)
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.global.is_none())
+                }),
+                "restore default pricing must remove only the global row"
+            );
+            let detail_after = rt
+                .tokio_handle()
+                .block_on(llm_model_price_detail_impl(
+                    rt.state(),
+                    gpt_row.model_key.clone(),
+                ))
+                .expect("detail after reset");
+            assert!(
+                detail_after
+                    .providers
+                    .iter()
+                    .find(|p| p.provider_id == cloud.id)
+                    .is_some_and(|p| p.pricing.is_some()),
+                "provider override must survive a global default reset"
+            );
+            cat_visual.update(|window, cx| {
+                cat_view.update(cx, |v, cx| {
+                    v.confirm_delete_user_model = true;
+                    cx.notify();
+                });
+                window.refresh();
+                assert!(
+                    cat_view.update(cx, |v, cx| v.dismiss_modal_or_route(cx)),
+                    "first Esc/Back must close delete confirm modal"
+                );
+                assert!(!cat_view.read(cx).confirm_delete_user_model);
+                assert!(
+                    cat_view.read(cx).is_sub_route(),
+                    "closing delete confirm modal must keep the detail route open"
+                );
+                cat_view.update(cx, |v, cx| {
+                    v.open_provider_override_editor(cloud.id.clone(), "gpt-4o".into(), window, cx);
+                });
+                assert_eq!(
+                    cat_view.read(cx).editing_provider_override,
+                    Some((cloud.id.clone(), "gpt-4o".into())),
+                    "provider override editor must be keyed by (provider_id, model_id)"
+                );
+                cat_view.update(cx, |v, cx| {
+                    v.open_new_custom(window, cx);
+                    v.pricing_draft.mode =
+                        spanbay_desktop::core::model::model_catalog::PricingMode::Custom;
+                    v.inp_family
+                        .update(cx, |s, cx| s.set_value("custom-co", window, cx));
+                    v.inp_model_id
+                        .update(cx, |s, cx| s.set_value("custom-pro-1", window, cx));
+                    v.inp_name
+                        .update(cx, |s, cx| s.set_value("Custom Pro 1", window, cx));
+                    v.inp_price_in
+                        .update(cx, |s, cx| s.set_value("1.25", window, cx));
+                    v.inp_price_out
+                        .update(cx, |s, cx| s.set_value("5.5", window, cx));
+                    v.save_new_custom(cx);
+                });
+            });
+            assert!(
+                wait_for(cat_visual, |cx| {
+                    cat_view
+                        .read(cx)
+                        .detail
+                        .as_ref()
+                        .and_then(|d| d.row.as_ref())
+                        .is_some_and(|r| r.model_id == "custom-pro-1")
+                }),
+                "new custom model must navigate to its detail route"
+            );
+            cat_visual.update(|window, cx| {
+                window.refresh();
+                let v = cat_view.read(cx);
+                assert_eq!(
+                    v.pricing_draft.mode,
+                    spanbay_desktop::core::model::model_catalog::PricingMode::Custom
+                );
+                assert_eq!(v.inp_price_in.read(cx).value().as_ref(), "1.25");
+                assert_eq!(v.inp_price_out.read(cx).value().as_ref(), "5.5");
+                cat_view.update(cx, |v, cx| {
+                    v.inp_name
+                        .update(cx, |s, cx| s.set_value("Custom Pro 1 Renamed", window, cx));
+                    v.save_custom_specs(cx);
+                });
+            });
+            assert!(
+                wait_for(cat_visual, |cx| {
+                    cat_view
+                        .read(cx)
+                        .detail
+                        .as_ref()
+                        .and_then(|d| d.row.as_ref())
+                        .is_some_and(|r| {
+                            r.name == "Custom Pro 1 Renamed"
+                                && r.input_per_mtok == Some(1.25)
+                                && r.output_per_mtok == Some(5.5)
+                        })
+                }),
+                "saving custom model specs must preserve its custom token rates"
+            );
+            cat_visual.update(|_, cx| cat_view.update(cx, |v, cx| v.delete_user_model(cx)));
+            assert!(
+                wait_for(cat_visual, |cx| !cat_view.read(cx).is_sub_route()),
+                "deleting custom model must return to list route"
+            );
+        }
 
         // 2. Providers › Config & Models: catalog pricing basis + relay multiplier persistence.
         let (prov_view, prov_visual) = cx.add_window_view(ProvidersView::new);
@@ -2920,6 +3183,9 @@ mod gpui_integration {
                 .clone()
                 .expect("config form mounted");
             cfg.update(cx, |f, cx| {
+                // Simulate an unrelated unsaved edit in another Config card: applying relay
+                // pricing alone must neither commit it to disk nor wipe it from the open form.
+                f.view.provider.balance_off = true;
                 f.relay_mult_input
                     .update(cx, |i, cx| i.set_value("0.5", window, cx));
                 f.relay_currency = Some("CNY".to_owned());
@@ -2942,6 +3208,27 @@ mod gpui_integration {
             }),
             "relay pricing multiplier and currency must persist from Provider › Config"
         );
+        prov_visual.update(|_, cx| {
+            let saved_prov = prov_view
+                .read(cx)
+                .providers
+                .iter()
+                .find(|p| p.provider.id == cloud.id)
+                .expect("cloud provider");
+            assert!(
+                !saved_prov.provider.balance_off,
+                "save_relay_pricing_only must NOT leak unrelated unsaved toggles to disk"
+            );
+            let cfg = prov_view
+                .read(cx)
+                .config_form
+                .clone()
+                .expect("config form mounted");
+            assert!(
+                cfg.read(cx).view.provider.balance_off,
+                "save_relay_pricing_only must preserve unsaved in-memory form edits"
+            );
+        });
 
         // Equivalent float formatting ("0.50" vs saved 0.5) must not report dirty,
         // and currency-only override with empty multiplier must report dirty cleanly.
@@ -2987,6 +3274,53 @@ mod gpui_integration {
                     .is_some_and(|pv| pv.overrides >= 2)
             }),
             "ProvidersView and ProviderConfigForm must live-refresh on LlmEvent::CatalogChanged"
+        );
+
+        // 2b. Providers balance auto-refresh + Bench concurrency (1..=2) & probe options persistence.
+        prov_visual.update(|window, cx| {
+            prov_view.update(cx, |v, cx| {
+                v.set_balance_refresh_min(15, cx);
+                v.open_bench(Some(cloud.id.clone()), Vec::new(), window, cx);
+            });
+            window.refresh();
+        });
+        assert!(
+            wait_for(prov_visual, |_| {
+                settings_get_impl(rt.state())
+                    .ai
+                    .providers
+                    .balance_refresh_min
+                    == 15
+            }),
+            "ProvidersView::set_balance_refresh_min must persist balance_refresh_min = 15"
+        );
+        prov_visual.update(|window, cx| {
+            let bench = prov_view
+                .read(cx)
+                .bench_view
+                .clone()
+                .expect("bench view mounted");
+            assert!(
+                (1..=2).contains(&bench.read(cx).concurrency),
+                "BenchView concurrency must clamp to honest backend cap 1..=2"
+            );
+            bench.update(cx, |b, cx| {
+                b.set_concurrency(1, cx);
+                b.probe_timeout_input
+                    .update(cx, |i, cx| i.set_value("45", window, cx));
+                b.probe_prompt_input
+                    .update(cx, |i, cx| i.set_value("ping", window, cx));
+                assert!(b.save_probe_options(cx));
+            });
+        });
+        assert!(
+            wait_for(prov_visual, |_| {
+                let p = settings_get_impl(rt.state()).ai.providers;
+                p.probe_concurrency == 1
+                    && p.probe_timeout_s == 45
+                    && p.default_test_prompt == "ping"
+            }),
+            "BenchView concurrency and probe options must persist to ai.providers settings"
         );
 
         // Local free provider renders the Local · Free pricing card cleanly.

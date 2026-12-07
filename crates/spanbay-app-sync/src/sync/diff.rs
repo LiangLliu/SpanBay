@@ -5,7 +5,7 @@
 //! wins ties; a strictly newer local copy is a [`SyncChange::Conflict`] and is kept. An incoming
 //! entity without a timestamp takes the manifest's export time (see `read_dir`); a local one
 //! without a timestamp uses its store row time (workspaces, loose requests, settings) or counts
-//! as 0 (globals, aliases), so it is never newer.
+//! as 0 (globals), so it is never newer.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -42,7 +42,8 @@ fn kind_label(kind: SyncKind) -> &'static str {
         SyncKind::Mock => "mock server",
         SyncKind::Flow => "flow",
         SyncKind::LlmProvider => "LLM provider",
-        SyncKind::LlmAlias => "LLM alias",
+        SyncKind::LlmCustomModels => "custom models",
+        SyncKind::LlmPricing => "model pricing",
         SyncKind::McpServer => "MCP server",
         SyncKind::Skills => "skills",
         SyncKind::Settings => "settings",

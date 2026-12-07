@@ -1,26 +1,29 @@
-//! Prices of many models at once, for the tables and the "Models & pricing" page.
+//! Prices of many models at once, for the tables, the "Models & pricing" page and runtime cost
+//! resolution.
 //!
-//! Loads the catalog offers, pricing rows, provider bases, aliases and enabled models in one pass
-//! of separate reads (`store::load_price_book_snapshot`; not a transactional snapshot), then
-//! resolves any `(provider, model id)` using `spanbay_model::model_catalog::resolve_with` +
-//! `llm::usage::decide` and assembles the page's views.
+//! Loads the catalog index, offers, facets, pricing rows, provider bases, aliases and enabled
+//! models in one pass of separate reads (`store::load_price_book_snapshot`; not a transactional
+//! snapshot), then resolves any `(provider, model id)` using
+//! `spanbay_model::model_catalog::resolve_with` + `llm::usage::decide` and assembles the page's
+//! views. Cached per configuration version on [`crate::llm::runtime::LlmRuntime`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::AppError;
 use crate::llm::catalog::{CatalogIndex, ModelOffers};
 use crate::llm::store::{
     KeyedPricing, PriceBookSnapshot, load_price_book_snapshot, model_detail_catalog, pick_rows,
 };
 use crate::llm::usage::{
-    Price, Priced, PricingRows, apply_relay, decide, is_free_provider, official_family,
-    preset_family,
+    Price, PriceResolution, Priced, PricingRows, UnknownReason, apply_relay, decide,
+    is_free_provider, official_family, preset_family,
 };
+use spanbay_base::error::AppError;
 use spanbay_model::model_catalog::{
-    ModelCatalogRow, ModelPricing, ModelResolution, PriceBasis, UNLISTED_PREFIX, resolve_with,
+    ModelCatalogFamily, ModelCatalogRow, ModelPricing, ModelResolution, PriceBasis,
+    UNLISTED_PREFIX, resolve_with,
 };
 use spanbay_store::DbConnection as Connection;
 
@@ -71,6 +74,9 @@ pub struct ProviderModelPrice {
     pub provider_family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_family_name: Option<String>,
+    /// `true` when `(provider_id, model_id)` is mapped to this catalog model via a saved alias.
+    #[serde(default)]
+    pub aliased: bool,
 }
 
 /// Everything the model editor shows about one model's prices.
@@ -97,6 +103,9 @@ pub struct UnlistedModel {
     pub model_id: String,
     /// `id:<model id>`.
     pub model_key: String,
+    /// The user-configured pricing row for `(provider_id, model_id)`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing: Option<ModelPricing>,
     pub effective: Option<EffectivePriceView>,
 }
 
@@ -124,6 +133,7 @@ pub struct ProviderPricingView {
     pub overrides: u32,
 }
 
+#[derive(Debug)]
 struct ProviderInfo {
     id: String,
     name: String,
@@ -137,10 +147,13 @@ struct ProviderInfo {
     relay: Option<spanbay_model::model_catalog::RelayPricing>,
 }
 
+#[derive(Debug)]
 pub struct PriceBook {
     index: CatalogIndex,
     offers: HashMap<String, ModelOffers>,
     key_of: HashMap<(String, String), String>,
+    families: Vec<ModelCatalogFamily>,
+    publishers: Vec<ModelCatalogFamily>,
     family_names: BTreeMap<String, String>,
     pricing: Vec<KeyedPricing>,
     bases: HashMap<String, String>,
@@ -148,6 +161,8 @@ pub struct PriceBook {
     providers: Vec<ProviderInfo>,
     /// The enabled models of the user's providers, `(provider, model id)`.
     models: Vec<(String, String)>,
+    /// Precomputed count of distinct providers serving each resolved `model_key`.
+    in_use: HashMap<String, u32>,
 }
 
 fn count(n: usize) -> u32 {
@@ -174,10 +189,9 @@ impl PriceBook {
     #[must_use]
     pub fn from_snapshot(snapshot: PriceBookSnapshot) -> Self {
         let family_names = snapshot
-            .offers
-            .values()
-            .flat_map(|model| &model.offers)
-            .map(|offer| (offer.family.clone(), offer.family_name.clone()))
+            .families
+            .iter()
+            .map(|family| (family.id.clone(), family.name.clone()))
             .collect();
         let providers = snapshot
             .providers
@@ -196,12 +210,15 @@ impl PriceBook {
             index: snapshot.index,
             offers: snapshot.offers,
             key_of: snapshot.key_of,
+            families: snapshot.families,
+            publishers: snapshot.publishers,
             family_names,
             pricing: snapshot.pricing,
             bases: snapshot.bases,
             aliases: snapshot.aliases,
             providers,
             models: snapshot.models,
+            in_use: HashMap::new(),
         };
         // Rows without a model key: key them as a request would.
         let unkeyed: Vec<(usize, String)> = book
@@ -221,13 +238,47 @@ impl PriceBook {
                 row.model_key = key;
             }
         }
+        book.in_use = book.compute_in_use();
         book
+    }
+
+    fn compute_in_use(&self) -> HashMap<String, u32> {
+        let mut providers: HashMap<String, Vec<&str>> = HashMap::new();
+        for (provider_id, model_id) in &self.models {
+            let key = self.resolve(provider_id, model_id).model_key;
+            let seen = providers.entry(key).or_default();
+            if !seen.contains(&provider_id.as_str()) {
+                seen.push(provider_id);
+            }
+        }
+        providers
+            .into_iter()
+            .map(|(key, seen)| (key, count(seen.len())))
+            .collect()
     }
 
     /// Reuses the preloaded catalog index so callers need not reload `model_catalog`.
     #[must_use]
     pub fn catalog_index(&self) -> &CatalogIndex {
         &self.index
+    }
+
+    /// Every catalog model's preloaded offers, keyed by `model_key`.
+    #[must_use]
+    pub fn offers(&self) -> &HashMap<String, ModelOffers> {
+        &self.offers
+    }
+
+    /// Precomputed catalog families with their row counts, sorted by display name then id.
+    #[must_use]
+    pub fn families(&self) -> &[ModelCatalogFamily] {
+        &self.families
+    }
+
+    /// Precomputed catalog publishers with their model counts (labs first).
+    #[must_use]
+    pub fn publishers(&self) -> &[ModelCatalogFamily] {
+        &self.publishers
     }
 
     fn provider_name(&self, provider_id: &str) -> String {
@@ -300,6 +351,32 @@ impl PriceBook {
         self.priced_key(provider_id, model_id, &key)
     }
 
+    /// The effective price without the reason, as `store::effective_price` says.
+    #[must_use]
+    pub fn effective_price(&self, provider_id: &str, model_id: &str) -> Option<Price> {
+        self.priced(provider_id, model_id)
+            .map(|priced| priced.price)
+    }
+
+    /// Three-state price resolution matching `store::resolve_price` without SQLite I/O.
+    #[must_use]
+    pub fn resolve_price(&self, provider_id: &str, model_id: &str) -> PriceResolution {
+        if let Some(priced) = self.priced(provider_id, model_id) {
+            return PriceResolution::Known(priced.price);
+        }
+        if self
+            .providers
+            .iter()
+            .any(|provider| provider.id == provider_id && provider.free)
+        {
+            PriceResolution::Free
+        } else if self.index.lookup_record(model_id).is_some() {
+            PriceResolution::Unknown(UnknownReason::CatalogWithoutPrice)
+        } else {
+            PriceResolution::Unknown(UnknownReason::NotInCatalog)
+        }
+    }
+
     /// The three-state price of `model_id` at `provider_id` (the order of `resolve_price`: a
     /// price wins over free).
     #[must_use]
@@ -318,21 +395,10 @@ impl PriceBook {
         }
     }
 
-    /// How many of the user's providers serve each model.
+    /// How many of the user's providers serve each model (precomputed on load).
     #[must_use]
-    pub fn in_use(&self) -> HashMap<String, u32> {
-        let mut providers: HashMap<String, Vec<&str>> = HashMap::new();
-        for (provider_id, model_id) in &self.models {
-            let key = self.resolve(provider_id, model_id).model_key;
-            let seen = providers.entry(key).or_default();
-            if !seen.contains(&provider_id.as_str()) {
-                seen.push(provider_id);
-            }
-        }
-        providers
-            .into_iter()
-            .map(|(key, seen)| (key, count(seen.len())))
-            .collect()
+    pub fn in_use(&self) -> &HashMap<String, u32> {
+        &self.in_use
     }
 
     /// One model's prices at every provider of the user's that serves it, its offers and rows.
@@ -366,6 +432,9 @@ impl PriceBook {
                     .map(EffectivePriceView::from),
                 provider_family_name: family.as_deref().and_then(|f| self.family_name(f)),
                 provider_family: family,
+                aliased: self
+                    .aliases
+                    .contains_key(&(provider_id.to_owned(), model_id.to_owned())),
             });
         };
         for (provider_id, model_id) in &self.models {
@@ -401,7 +470,8 @@ impl PriceBook {
             .map(|p| p.provider_id.as_str())
             .collect::<BTreeSet<_>>()
             .len();
-        let catalog_detail = model_detail_catalog(conn, model_key, count(in_use))?;
+        let catalog_detail =
+            model_detail_catalog(conn, model_key, count(in_use), self.offers.get(model_key))?;
         Ok(ModelPriceDetail {
             model_key: model_key.to_owned(),
             row: catalog_detail.row,
@@ -433,6 +503,13 @@ impl PriceBook {
                     provider_id: provider_id.clone(),
                     provider_name: self.provider_name(provider_id),
                     model_id: model_id.clone(),
+                    pricing: self
+                        .pricing
+                        .iter()
+                        .find(|r| {
+                            r.pricing.provider_id == *provider_id && r.pricing.model_id == *model_id
+                        })
+                        .map(|r| r.pricing.clone()),
                     effective: self
                         .priced_key(provider_id, model_id, &key)
                         .map(EffectivePriceView::from),

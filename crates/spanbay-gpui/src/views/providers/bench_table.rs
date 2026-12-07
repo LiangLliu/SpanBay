@@ -20,7 +20,7 @@ use crate::ui::{
 use super::bench::{BenchFilter, BenchView};
 use super::bench_panels::{
     render_cell_detail_bar, render_conc_picker, render_confirm_banners, render_key_picker,
-    render_status_bar,
+    render_probe_options_popover, render_status_bar,
 };
 use super::format::format_probe_status;
 
@@ -116,6 +116,7 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
         .collect();
     let key_picker = render_key_picker(view, &enabled_keys, ent.clone(), cx);
     let conc_picker = render_conc_picker(view, ent.clone(), cx);
+    let probe_opts_pop = render_probe_options_popover(view, ent.clone(), cx);
 
     let header = h_row()
         .flex_shrink_0()
@@ -143,7 +144,8 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
                 .child(prov_picker)
                 .children((enabled_keys.len() > 1).then_some(key_picker))
                 .child(set_seg)
-                .child(conc_picker),
+                .child(conc_picker)
+                .child(probe_opts_pop),
         )
         .child(
             h_row()

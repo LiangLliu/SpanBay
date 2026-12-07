@@ -11,7 +11,7 @@ use spanbay_model::model_catalog::{
     PricingFilter, PricingMode,
 };
 
-use super::offers::{offers_of, stamp_default};
+use super::offers::{ModelOffers, offers_of, offers_of_many, stamp_default};
 use super::{COLUMNS, db_error, row_record};
 use crate::sqlite::{escape_like, to_u32};
 
@@ -70,19 +70,37 @@ const LABS: &str = "labs AS (
 /// distributor's own entry).
 fn ranked() -> String {
     format!(
-        "WITH {LABS}, ranked AS (
-            SELECT c.*,
+        "WITH {LABS}, ranked_ids AS (
+            SELECT c.rowid AS rid,
                    ROW_NUMBER() OVER (PARTITION BY c.model_key ORDER BY
                        CASE WHEN c.family = c.publisher THEN 0 ELSE 1 END,
                        CASE WHEN c.input_per_mtok IS NOT NULL AND c.output_per_mtok IS NOT NULL
                             THEN 0 ELSE 1 END,
                        c.family, c.model_id) AS offer_rank,
-                   COUNT(*) OVER (PARTITION BY c.model_key) AS offers,
-                   c.publisher IN (SELECT id FROM labs) AS is_lab
+                   COUNT(*) OVER (PARTITION BY c.model_key) AS offers
             FROM model_catalog c
+        ), ranked AS (
+            SELECT r.rid, c.*, r.offer_rank, r.offers,
+                   (c.publisher IN (SELECT id FROM labs)) AS is_lab
+            FROM ranked_ids r
+            JOIN model_catalog c ON c.rowid = r.rid
         )"
     )
 }
+
+/// Ranked offers restricted to a single `model_key` (`?1`), using `idx_model_catalog_key` without
+/// scanning unrelated models or computing `labs`.
+const RANKED_ONE_KEY: &str = "WITH ranked AS (
+        SELECT c.rowid AS rid, c.*,
+               ROW_NUMBER() OVER (PARTITION BY c.model_key ORDER BY
+                   CASE WHEN c.family = c.publisher THEN 0 ELSE 1 END,
+                   CASE WHEN c.input_per_mtok IS NOT NULL AND c.output_per_mtok IS NOT NULL
+                        THEN 0 ELSE 1 END,
+                   c.family, c.model_id) AS offer_rank,
+               COUNT(*) OVER (PARTITION BY c.model_key) AS offers
+        FROM model_catalog c
+        WHERE c.model_key = ?1
+    )";
 
 /// The model's every-provider pricing row (the newest when several ids of it have one).
 const GLOBAL_JOIN: &str = "LEFT JOIN model_pricing g ON g.rowid = (
@@ -98,25 +116,58 @@ const LIST_ORDER: &str =
 /// The order of one model's offers: the publisher's own entry first, then by provider name.
 const OFFER_ORDER: &str = "CASE WHEN c.family = c.publisher THEN 0 ELSE 1 END, c.family_name COLLATE NOCASE, c.family, c.model_id";
 
-/// The `SELECT` over [`ranked`] rows matching `filter`, joined with their global pricing row, in
+/// The `SELECT` over `cte` rows matching `filter`, joined with their global pricing row, in
 /// `order`; `LIMIT` and `OFFSET` are the placeholders numbered `limit_param` and `offset_param`.
-/// `filter` and `order` are trusted SQL fragments.
+/// When `with_total` is true, appends `COUNT(*) OVER ()` as the final column so the page query
+/// avoids running the window CTE a second time. `cte`, `filter` and `order` are trusted SQL
+/// fragments.
+fn select_sql_with(
+    cte: &str,
+    filter: &str,
+    order: &str,
+    limit_param: usize,
+    offset_param: usize,
+    with_total: bool,
+) -> String {
+    let catalog = qualified("c", COLUMNS);
+    let pricing = qualified("g", PRICING_COLUMNS);
+    if with_total {
+        format!(
+            "{cte}, page AS (
+                 SELECT c.rid, g.rowid AS gid, c.offers, COUNT(*) OVER () AS total_matches
+                 FROM ranked c
+                 {GLOBAL_JOIN}
+                 {filter}
+                 ORDER BY {order}
+                 LIMIT ?{limit_param} OFFSET ?{offset_param}
+             )
+             SELECT {catalog}, {pricing},
+                    (SELECT COUNT(DISTINCT p.provider_id) FROM model_pricing p
+                     WHERE p.model_key = c.model_key AND p.provider_id <> ''),
+                    c.model_key, c.publisher, c.publisher_name, page.offers, page.total_matches
+             FROM page
+             JOIN model_catalog c ON c.rowid = page.rid
+             LEFT JOIN model_pricing g ON g.rowid = page.gid
+             ORDER BY {order}"
+        )
+    } else {
+        format!(
+            "{cte}
+             SELECT {catalog}, {pricing},
+                    (SELECT COUNT(DISTINCT p.provider_id) FROM model_pricing p
+                     WHERE p.model_key = c.model_key AND p.provider_id <> ''),
+                    c.model_key, c.publisher, c.publisher_name, c.offers
+             FROM ranked c
+             {GLOBAL_JOIN}
+             {filter}
+             ORDER BY {order}
+             LIMIT ?{limit_param} OFFSET ?{offset_param}"
+        )
+    }
+}
+
 fn select_sql(filter: &str, order: &str, limit_param: usize, offset_param: usize) -> String {
-    format!(
-        "{ranked}
-         SELECT {catalog}, {pricing},
-                (SELECT COUNT(DISTINCT p.provider_id) FROM model_pricing p
-                 WHERE p.model_key = c.model_key AND p.provider_id <> ''),
-                c.model_key, c.publisher, c.publisher_name, c.offers
-         FROM ranked c
-         {GLOBAL_JOIN}
-         {filter}
-         ORDER BY {order}
-         LIMIT ?{limit_param} OFFSET ?{offset_param}",
-        ranked = ranked(),
-        catalog = qualified("c", COLUMNS),
-        pricing = qualified("g", PRICING_COLUMNS),
-    )
+    select_sql_with(&ranked(), filter, order, limit_param, offset_param, false)
 }
 
 /// `args` followed by the `LIMIT` and `OFFSET` values, with the placeholder numbers of the two.
@@ -155,25 +206,45 @@ fn list_row(
     })
 }
 
-/// One page of the [`select_sql`] rows. User values travel in `args`.
-fn select_rows(
+/// One page of the [`select_sql_with`] rows plus the total matching count from `COUNT(*) OVER ()`
+/// (`None` when the page is empty). User values travel in `args`.
+fn select_rows_with_total(
     conn: &Connection,
+    cte: &str,
     filter: &str,
     args: &[Value],
     order: &str,
-    limit: i64,
-    offset: i64,
-) -> rusqlite::Result<Vec<ModelCatalogRow>> {
+    (limit, offset): (i64, i64),
+    cache_statement: bool,
+) -> rusqlite::Result<(Vec<ModelCatalogRow>, Option<i64>)> {
     let (args, limit_param, offset_param) = with_paging(args, limit, offset);
-    let sql = select_sql(filter, order, limit_param, offset_param);
+    let sql = select_sql_with(cte, filter, order, limit_param, offset_param, true);
     let (width, overrides_column) = layout();
-    // `prepare`, not `prepare_cached`: `filter` yields one SQL text per combination of list
-    // filters, more variants than the 64-statement cache holds.
-    conn.prepare(&sql)?
-        .query_map(params_from_iter(&args), |row| {
-            list_row(row, width, overrides_column)
-        })?
-        .collect()
+    let total_column = overrides_column + 5;
+    let mut total: Option<i64> = None;
+    let map_row = |row: &Row<'_>| -> rusqlite::Result<(ModelCatalogRow, i64)> {
+        Ok((
+            list_row(row, width, overrides_column)?,
+            row.get(total_column)?,
+        ))
+    };
+    let pairs: Vec<(ModelCatalogRow, i64)> = if cache_statement {
+        conn.prepare_cached(&sql)?
+            .query_map(params_from_iter(&args), map_row)?
+            .collect::<rusqlite::Result<_>>()?
+    } else {
+        // `prepare`, not `prepare_cached`: `filter` yields one SQL text per combination of list
+        // filters, more variants than the 64-statement cache holds.
+        conn.prepare(&sql)?
+            .query_map(params_from_iter(&args), map_row)?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut rows = Vec::with_capacity(pairs.len());
+    for (row, count) in pairs {
+        total.get_or_insert(count);
+        rows.push(row);
+    }
+    Ok((rows, total))
 }
 
 /// The first [`select_sql`] row matching `filter` in [`LIST_ORDER`]. User values travel in `args`.
@@ -336,6 +407,14 @@ fn family_facets(conn: &Connection) -> rusqlite::Result<Vec<ModelCatalogFamily>>
     )
 }
 
+/// Every catalog family with its row count, ordered by display name then id.
+///
+/// # Errors
+/// [`AppError::database`] on any `SQLite` failure.
+pub fn list_catalog_families(conn: &Connection) -> Result<Vec<ModelCatalogFamily>, AppError> {
+    family_facets(conn).map_err(db_error)
+}
+
 /// Every publisher with its model count, labs first.
 fn publisher_facets(conn: &Connection) -> rusqlite::Result<Vec<ModelCatalogFamily>> {
     facets(
@@ -353,10 +432,11 @@ fn publisher_facets(conn: &Connection) -> rusqlite::Result<Vec<ModelCatalogFamil
 }
 
 /// One page of the catalog: one row per model matching `query` in `LIST_ORDER` (or the offers
-/// of `query.model_key` in `OFFER_ORDER`), the match count, every family with its row count
-/// and every publisher with its model count (labs first). The default list holds the lab models,
-/// the user's own and every model in `in_use` (model key → how many of the user's providers serve
-/// it); a listed row carries its model's default catalog price (official, else reference).
+/// of `query.model_key` in `OFFER_ORDER`), the match count, and every publisher with its model
+/// count (labs first). `families` is left empty here — callers that need the full family list
+/// call [`list_catalog_families`]. The default list holds the lab models, the user's own and
+/// every model in `in_use` (model key → how many of the user's providers serve it); a listed row
+/// carries its model's default catalog price (official, else reference).
 ///
 /// # Errors
 /// [`AppError::database`] on any `SQLite` failure.
@@ -365,35 +445,93 @@ pub fn list_page(
     query: &ModelCatalogQuery,
     in_use: &HashMap<String, u32>,
 ) -> Result<ModelCatalogPage, AppError> {
-    let keys: Vec<&str> = in_use.keys().map(String::as_str).collect();
-    let keys_json = serde_json::to_string(&keys).unwrap_or_else(|_| "[]".to_owned());
-    let (filter_sql, args) = filter(query, &keys_json);
-    let order = if query.model_key.is_some() {
-        OFFER_ORDER
-    } else {
-        LIST_ORDER
-    };
+    list_page_with(conn, query, in_use, None, None)
+}
+
+/// [`list_page`] reusing preloaded offers and publisher facets when the caller already holds a
+/// cached price book, avoiding redundant catalog scans and offer queries.
+///
+/// # Errors
+/// [`AppError::database`] on any `SQLite` failure.
+pub fn list_page_with(
+    conn: &Connection,
+    query: &ModelCatalogQuery,
+    in_use: &HashMap<String, u32>,
+    cached_offers: Option<&HashMap<String, ModelOffers>>,
+    cached_publishers: Option<&[ModelCatalogFamily]>,
+) -> Result<ModelCatalogPage, AppError> {
     let limit = query.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let offset = query.offset.unwrap_or(0);
     let run = || -> rusqlite::Result<ModelCatalogPage> {
-        Ok(ModelCatalogPage {
-            rows: select_rows(
+        if let Some(key) = &query.model_key {
+            let args = [Value::Text(key.clone())];
+            let (rows, window_total) = select_rows_with_total(
                 conn,
-                &filter_sql,
+                RANKED_ONE_KEY,
+                "",
                 &args,
-                order,
-                i64::from(limit),
-                i64::from(offset),
-            )?,
-            total: to_u32(match_count(conn, &filter_sql, &args)?),
-            families: family_facets(conn)?,
-            publishers: publisher_facets(conn)?,
+                OFFER_ORDER,
+                (i64::from(limit), i64::from(offset)),
+                true,
+            )?;
+            let total = match window_total {
+                Some(total) => total,
+                None if offset == 0 => 0,
+                None => conn
+                    .prepare_cached("SELECT COUNT(*) FROM model_catalog WHERE model_key = ?1")?
+                    .query_row([key], |row| row.get(0))?,
+            };
+            return Ok(ModelCatalogPage {
+                rows,
+                total: to_u32(total),
+                families: Vec::new(),
+                publishers: Vec::new(),
+            });
+        }
+        let keys: Vec<&str> = in_use.keys().map(String::as_str).collect();
+        let keys_json = serde_json::to_string(&keys).unwrap_or_else(|_| "[]".to_owned());
+        let (filter_sql, args) = filter(query, &keys_json);
+        let ranked_cte = ranked();
+        let (rows, window_total) = select_rows_with_total(
+            conn,
+            &ranked_cte,
+            &filter_sql,
+            &args,
+            LIST_ORDER,
+            (i64::from(limit), i64::from(offset)),
+            false,
+        )?;
+        let total = match window_total {
+            Some(total) => total,
+            None if offset == 0 => 0,
+            None => match_count(conn, &filter_sql, &args)?,
+        };
+        let publishers = match cached_publishers {
+            Some(publishers) => publishers.to_vec(),
+            None => publisher_facets(conn)?,
+        };
+        Ok(ModelCatalogPage {
+            rows,
+            total: to_u32(total),
+            families: Vec::new(),
+            publishers,
         })
     };
     let mut page = run().map_err(db_error)?;
-    if query.model_key.is_none() {
+    if query.model_key.is_none() && !page.rows.is_empty() {
+        let fetched;
+        let offers_by_key = match cached_offers {
+            Some(offers) => offers,
+            None => {
+                let row_keys: Vec<&str> = page.rows.iter().map(|r| r.model_key.as_str()).collect();
+                fetched = offers_of_many(conn, &row_keys)?;
+                &fetched
+            }
+        };
+        let empty = ModelOffers::default();
         for row in &mut page.rows {
-            stamp_default(row, &offers_of(conn, &row.model_key)?);
+            let offers = offers_by_key.get(&row.model_key).unwrap_or(&empty);
+            stamp_default(row, offers);
             row.in_use = in_use.get(&row.model_key).copied().filter(|n| *n > 0);
         }
     }
@@ -409,17 +547,35 @@ pub(crate) fn model_row(
     conn: &Connection,
     model_key: &str,
     in_use: u32,
+    cached_offers: Option<&ModelOffers>,
 ) -> Result<Option<ModelCatalogRow>, AppError> {
-    let row = first_row(
-        conn,
-        "WHERE c.offer_rank = 1 AND c.model_key = ?1",
-        &[Value::Text(model_key.to_owned())],
-    )
-    .map_err(db_error)?;
+    let (args, limit_param, offset_param) = with_paging(&[Value::Text(model_key.to_owned())], 1, 0);
+    let sql = select_sql_with(
+        RANKED_ONE_KEY,
+        "WHERE c.offer_rank = 1",
+        LIST_ORDER,
+        limit_param,
+        offset_param,
+        false,
+    );
+    let (width, overrides_column) = layout();
+    let row = conn
+        .prepare_cached(&sql)
+        .and_then(|mut statement| {
+            statement
+                .query_row(params_from_iter(&args), |row| {
+                    list_row(row, width, overrides_column)
+                })
+                .optional()
+        })
+        .map_err(db_error)?;
     let Some(mut row) = row else {
         return Ok(None);
     };
-    stamp_default(&mut row, &offers_of(conn, model_key)?);
+    match cached_offers {
+        Some(offers) => stamp_default(&mut row, offers),
+        None => stamp_default(&mut row, &offers_of(conn, model_key)?),
+    }
     row.in_use = Some(in_use).filter(|n| *n > 0);
     Ok(Some(row))
 }

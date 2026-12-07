@@ -12,7 +12,7 @@ use spanbay_model::model_catalog::{MAX_ID_CHARS, ModelAlias, UNLISTED_PREFIX};
 ///
 /// # Errors
 /// [`AppError::Database`] on `SQLite` failure.
-pub(crate) fn list_aliases(connection: &Connection) -> Result<Vec<ModelAlias>, AppError> {
+pub fn list_aliases(connection: &Connection) -> Result<Vec<ModelAlias>, AppError> {
     let mut statement = connection
         .prepare_cached(
             "SELECT provider_id, model_id, model_key, updated_at_ms FROM model_alias \
@@ -41,17 +41,12 @@ fn check_alias_id(label: &str, value: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Saves that `alias.model_id` of `alias.provider_id` is the catalog model `alias.model_key`,
-/// and moves that id's pricing rows to it. Returns the stored alias.
-///
-/// # Errors
-/// [`AppError::Validation`] for an empty id or a key the catalog does not list,
-/// [`AppError::Database`] on `SQLite` failure.
-pub fn save_alias(
+fn save_alias_inner(
     connection: &Connection,
     alias: ModelAlias,
+    clear_provider_pricing: bool,
     now_ms: i64,
-) -> Result<ModelAlias, AppError> {
+) -> Result<(ModelAlias, bool), AppError> {
     let alias = ModelAlias {
         provider_id: alias.provider_id.trim().to_owned(),
         model_id: alias.model_id.trim().to_owned(),
@@ -73,7 +68,7 @@ pub fn save_alias(
             alias.model_key
         )));
     }
-    atomic(connection, |tx| {
+    let cleared = atomic(connection, |tx| {
         tx.execute(
             "INSERT INTO model_alias (provider_id, model_id, model_key, updated_at_ms) \
              VALUES (?1, ?2, ?3, ?4) \
@@ -82,9 +77,50 @@ pub fn save_alias(
             params![alias.provider_id, alias.model_id, alias.model_key, now_ms],
         )
         .map_err(db)?;
-        rekey_pricing(tx).map_err(db)
+        let cleared = if clear_provider_pricing {
+            tx.execute(
+                "DELETE FROM model_pricing WHERE provider_id = ?1 AND model_id = ?2",
+                params![alias.provider_id, alias.model_id],
+            )
+            .map_err(db)?
+                > 0
+        } else {
+            false
+        };
+        rekey_pricing(tx).map_err(db)?;
+        Ok(cleared)
     })?;
-    Ok(alias)
+    Ok((alias, cleared))
+}
+
+/// Saves that `alias.model_id` of `alias.provider_id` is the catalog model `alias.model_key`,
+/// and moves that id's pricing rows to it. Returns the stored alias.
+///
+/// # Errors
+/// [`AppError::Validation`] for an empty id or a key the catalog does not list,
+/// [`AppError::Database`] on `SQLite` failure.
+pub fn save_alias(
+    connection: &Connection,
+    alias: ModelAlias,
+    now_ms: i64,
+) -> Result<ModelAlias, AppError> {
+    save_alias_inner(connection, alias, false, now_ms).map(|(saved, _)| saved)
+}
+
+/// Saves that `alias.model_id` of `alias.provider_id` is the catalog model `alias.model_key` and
+/// deletes any stale provider-level `model_pricing` row for `(provider_id, model_id)` in the same
+/// transaction so the mapped model follows the catalog's pricing. Returns the stored alias and
+/// whether a pricing row was removed.
+///
+/// # Errors
+/// [`AppError::Validation`] for an empty id or a key the catalog does not list,
+/// [`AppError::Database`] on `SQLite` failure.
+pub fn save_alias_clearing_pricing(
+    connection: &Connection,
+    alias: ModelAlias,
+    now_ms: i64,
+) -> Result<(ModelAlias, bool), AppError> {
+    save_alias_inner(connection, alias, true, now_ms)
 }
 
 /// Removes an alias (the id is unlisted again, or matches the catalog by itself); `true` when

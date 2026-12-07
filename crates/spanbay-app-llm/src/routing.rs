@@ -8,7 +8,6 @@ use crate::app::AppState;
 use crate::app::settings_service::role_kind_of as kind_of;
 use crate::error::AppError;
 use crate::llm::capabilities::Capability;
-use crate::llm::catalog::CatalogIndex;
 use crate::llm::events::LlmEvent;
 use crate::llm::router::{CallKind, Incompatible, check_fallback};
 use crate::llm::runtime::build_snapshot;
@@ -101,18 +100,22 @@ pub fn llm_model_fallbacks_set_impl(
                     model_id: model_id.to_owned(),
                     ..store::ProviderModel::default()
                 };
-                let catalog = CatalogIndex::load(connection)?;
-                return Ok((ProviderModelView::new(gone, &catalog), Vec::new()));
+                let book = state.llm.price_book_with(connection)?;
+                return Ok((
+                    ProviderModelView::new(gone, book.catalog_index()),
+                    Vec::new(),
+                ));
             }
             return Err(AppError::not_found(format!("model {model_id} not found")));
         };
-        let catalog = CatalogIndex::load(connection)?;
-        let primary_kind = kind_of(&snapshot, &catalog, &primary)
+        let book = state.llm.price_book_with(connection)?;
+        let catalog = book.catalog_index();
+        let primary_kind = kind_of(&snapshot, catalog, &primary)
             .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
         let mut warnings = Vec::new();
         for fallback in &fallbacks {
             let shown = snapshot.display_ref(&fallback.provider_id, &fallback.model);
-            let kind = kind_of(&snapshot, &catalog, fallback).ok_or_else(|| {
+            let kind = kind_of(&snapshot, catalog, fallback).ok_or_else(|| {
                 AppError::validation(format!(
                     "fallback {shown}: provider {} not found",
                     fallback.provider_id
@@ -149,7 +152,7 @@ pub fn llm_model_fallbacks_set_impl(
         store::set_model_fallbacks(connection, &primary, &fallbacks)?;
         let model = store::get_model(connection, provider_id, model_id)?
             .ok_or_else(|| AppError::internal("the model vanished right after saving"))?;
-        Ok((ProviderModelView::new(model, &catalog), warnings))
+        Ok((ProviderModelView::new(model, catalog), warnings))
     })?;
     state.llm.touch();
     state.sync.notify_changed();
@@ -176,10 +179,14 @@ pub fn llm_model_fallback_candidates_impl(
         provider_id: provider_id.to_owned(),
         model: model_id.to_owned(),
     };
-    let (snapshot, catalog) = with_connection(state, |connection| {
-        Ok((build_snapshot(connection)?, CatalogIndex::load(connection)?))
+    let (snapshot, book) = with_connection(state, |connection| {
+        Ok((
+            build_snapshot(connection)?,
+            state.llm.price_book_with(connection)?,
+        ))
     })?;
-    let primary_kind = kind_of(&snapshot, &catalog, &primary)
+    let catalog = book.catalog_index();
+    let primary_kind = kind_of(&snapshot, catalog, &primary)
         .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
     let mut candidates: Vec<FallbackCandidate> = snapshot
         .models
@@ -196,7 +203,7 @@ pub fn llm_model_fallback_candidates_impl(
                 provider_id: model.provider_id.clone(),
                 model: model.model_id.clone(),
             };
-            let kind = kind_of(&snapshot, &catalog, &candidate)?;
+            let kind = kind_of(&snapshot, catalog, &candidate)?;
             let verdict = check_fallback((&primary, primary_kind), (&candidate, kind));
             Some(FallbackCandidate {
                 provider_id: candidate.provider_id,

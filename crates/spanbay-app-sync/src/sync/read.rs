@@ -232,22 +232,27 @@ pub(crate) fn read_dir(dir: &Path) -> Result<Vec<Doc>, AppError> {
     }
     for (folder, kind) in [
         ("llm/providers", SyncKind::LlmProvider),
-        ("llm/aliases", SyncKind::LlmAlias),
         ("agent/mcp-servers", SyncKind::McpServer),
     ] {
         for file in listed(folder, false, &mut problems) {
             add(kind, format!("{folder}/{file}"), &mut docs, &mut problems);
         }
     }
-    if present(&dir.join("agent/skills.json")) {
-        add(
-            SyncKind::Skills,
-            "agent/skills.json".to_owned(),
-            &mut docs,
-            &mut problems,
-        );
+    for (relative, kind) in [
+        ("llm/custom-models.json", SyncKind::LlmCustomModels),
+        ("llm/pricing.json", SyncKind::LlmPricing),
+        ("agent/skills.json", SyncKind::Skills),
+    ] {
+        if present(&dir.join(relative)) {
+            add(kind, relative.to_owned(), &mut docs, &mut problems);
+        }
     }
-    for fixed in ["agent/skills.json", "settings.json"] {
+    for fixed in [
+        "llm/custom-models.json",
+        "llm/pricing.json",
+        "agent/skills.json",
+        "settings.json",
+    ] {
         if !present(&dir.join(fixed))
             && let Some(problem) = placeholder_problem(dir, fixed)
         {

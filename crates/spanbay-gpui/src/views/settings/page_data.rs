@@ -8,9 +8,8 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_ghost, btn_primary,
-    btn_secondary, h_row, icon_xs, inline_tag, kpi_card, meta_pill, number_field, palette,
-    select_dropdown, setting_row, settings_section, settings_sub_well, spinner_xs, to_hsla,
-    toggle_switch, v_col,
+    btn_secondary, h_row, icon_xs, inline_tag, kpi_card, meta_pill, palette, setting_row,
+    settings_section, settings_sub_well, spinner_xs, to_hsla, toggle_switch, v_col,
 };
 
 use super::SettingsView;
@@ -21,7 +20,9 @@ pub fn render_data(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
         .w_full()
         .gap(px(22.0))
         .child(render_storage_section(view, cx))
-        .child(render_retention_section(view, cx))
+        .child(super::page_data_retention::render_retention_section(
+            view, cx,
+        ))
         .child(render_sync_section(view, cx))
 }
 
@@ -262,122 +263,6 @@ fn render_storage_section(view: &SettingsView, cx: &mut Context<SettingsView>) -
         )
         .child(kpi_row)
         .child(maint_card)
-}
-
-fn render_retention_section(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_kit::Div {
-    let data = &view.settings.data;
-    let s = crate::ui::tr(cx).settings();
-    let label_for_days = |days: u16| -> SharedString {
-        if days == 0 {
-            SharedString::from(s.notify_off())
-        } else {
-            SharedString::from(s.page_data_d(days))
-        }
-    };
-    let mut presets: Vec<u16> = vec![0, 30, 90, 180, 365];
-    if !presets.contains(&data.chat_retention_days) {
-        presets.push(data.chat_retention_days);
-        presets.sort_unstable();
-    }
-    let chat_ret_opts: Vec<(SharedString, u16)> = presets
-        .into_iter()
-        .map(|d| (label_for_days(d), d))
-        .collect();
-    let cur_chat_ret_label = label_for_days(data.chat_retention_days);
-    let ent_ret = cx.entity().clone();
-
-    let rows = v_col()
-        .w_full()
-        .child(setting_row(
-            s.page_data_request_history_limit_per_workspace(),
-            None,
-            Some(SharedString::from(
-                s.page_data_oldest_request_history_entries_are(),
-            )),
-            number_field(
-                &view.inputs.history_retention,
-                Some(s.page_advanced_rows()),
-                128.0,
-                cx,
-            ),
-            cx,
-        ))
-        .child(setting_row(
-            s.page_data_chat_auto_retention(),
-            None,
-            Some(SharedString::from(
-                s.page_data_removes_inactive_chats_older_than(),
-            )),
-            select_dropdown(
-                "chat-ret",
-                cur_chat_ret_label,
-                false,
-                160.0,
-                chat_ret_opts,
-                data.chat_retention_days,
-                move |days, _, cx| {
-                    ent_ret.update(cx, |this, cx| this.select_chat_retention_days(days, cx));
-                },
-                cx,
-            ),
-            cx,
-        ));
-
-    let mut sec = v_col().w_full().gap(px(10.0)).child(settings_section(
-        s.page_data_retention_policies(),
-        Some(
-            btn_ghost("data-reset-ret", s.page_defaults_reset())
-                .icon(icon_xs(UiIcon::RotateCcw))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.chat_retention_preview = None;
-                    this.reset_keys(
-                        CoreSection::Data,
-                        Some(vec![
-                            "history_retention".into(),
-                            "chat_retention_days".into(),
-                        ]),
-                        cx,
-                    );
-                }))
-                .into_any_element(),
-        ),
-        rows,
-        cx,
-    ));
-
-    if let Some(count) = view.chat_retention_preview
-        && data.chat_retention_days > 0
-    {
-        sec = sec.child(alert_banner(
-            if count > 0 {
-                Tone::Warning
-            } else {
-                Tone::Neutral
-            },
-            if count > 0 {
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_data_inactive_chat_s_currently_qualify(count, data.chat_retention_days)
-            } else {
-                crate::ui::tr(cx)
-                    .settings()
-                    .page_data_no_inactive_chats_currently_qualify()
-                    .to_owned()
-            },
-            (count > 0).then(|| {
-                btn_secondary(
-                    "chat-ret-apply-now",
-                    crate::ui::tr(cx).settings().page_data_clean_up_now(),
-                )
-                .disabled(view.data_busy)
-                .on_click(cx.listener(|this, _, _, cx| this.apply_chat_retention_now(cx)))
-                .into_any_element()
-            }),
-            cx,
-        ));
-    }
-
-    sec
 }
 
 fn render_sync_section(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_kit::Div {

@@ -254,9 +254,3 @@
   padding: 8px 11px; border-radius: var(--r-sm); background: var(--bg-pane);
   border: 1px solid var(--border-subtle); font-size: var(--fs-xs); color: var(--ink-2);
 }
-.cat-tab-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 2px 14px 0; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface);
-}
-.cat-tab-head .tabs-row { border-bottom: 0; padding: 0; }
-.cat-tab-suffix { display: inline-flex; align-items: center; gap: 8px; padding-bottom: 5px; }

@@ -31,7 +31,7 @@ use crate::agent::tools::{TestParts, ToolContext, ToolRegistry};
 use crate::agent_tools::subagent;
 use crate::cancel::CancelToken;
 use crate::llm::hub::text_of;
-use crate::llm::usage::PriceOverride;
+use crate::llm::model_catalog::{ModelPricing, PricingMode};
 use crate::settings::{SettingsSection, ToolApproval};
 
 use super::super::host::session_mode;
@@ -98,18 +98,13 @@ fn price_a_call_at_18_dollars(world: &World) {
     world
         .state
         .with_llm_connection(|c| {
-            crate::llm::store::save_price_override(
+            crate::llm::store::save_pricing(
                 c,
-                PriceOverride {
-                    provider_id: "fake".into(),
-                    model_id: super::upstream::MODEL.into(),
-                    input_per_mtok: 1_000_000.0,
-                    output_per_mtok: 1_000_000.0,
-                    cache_read_per_mtok: None,
-                    cache_write_per_mtok: None,
-                    reasoning_per_mtok: None,
-                    currency: "USD".into(),
-                    updated_at_ms: 0,
+                ModelPricing {
+                    mode: PricingMode::Custom,
+                    input_per_mtok: Some(1_000_000.0),
+                    output_per_mtok: Some(1_000_000.0),
+                    ..ModelPricing::dynamic("fake", super::upstream::MODEL)
                 },
                 crate::app::current_time_ms(),
             )

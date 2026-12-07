@@ -15,10 +15,10 @@ use spanbay_desktop::core::llm::usage::{
     UsageGroup, UsageLatencyMode, UsageQuery, UsageRow, UsageSource, UsageSummary,
 };
 use spanbay_desktop::core::model::settings::Language;
-use spanbay_desktop::state::SettingsSection;
 use spanbay_desktop::time::local_tz_offset_minutes;
 
 use crate::ui::{InputState, Tone};
+use crate::views::settings::catalog::CatalogTab;
 
 pub use super::types::{
     BreakdownDim, CallsQuickFilter, ChartMetric, RangePreset, UsageViewTab, fmt_compact,
@@ -33,7 +33,11 @@ pub enum UsageModal {
 
 #[derive(Debug, Clone)]
 pub enum UsageHandoff {
-    OpenSettings(SettingsSection),
+    OpenGatewayAccess,
+    OpenCatalog {
+        tab: CatalogTab,
+        query: Option<String>,
+    },
     OpenAiRequest(Box<ApiClientDraft>),
     AskAgent {
         title: String,

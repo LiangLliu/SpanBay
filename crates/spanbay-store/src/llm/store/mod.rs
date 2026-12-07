@@ -104,13 +104,12 @@ pub use model_listing::{
     ListedModel, ack_model_drift, apply_model_listing, confirm_listed, insert_models_from_sniff,
 };
 pub use models::{delete_model, get_model, list_models, save_model};
-#[cfg(any(test, feature = "test-support"))]
-pub use pricing::save_price_override;
 pub use pricing::{
-    KeyedPricing, ModelDetailCatalog, PriceBookSnapshot, delete_alias, delete_pricing,
-    effective_price, effective_priced, list_pricing, load_price_book_snapshot,
-    model_detail_catalog, pick_rows, price_overrides, resolve_price, save_alias, save_pricing,
-    save_provider_pricing,
+    KeyedPricing, ModelDetailCatalog, PriceBookSnapshot, clear_pricing_from_sync, delete_alias,
+    delete_pricing, effective_price, effective_priced, list_aliases, list_pricing,
+    list_provider_pricing, load_price_book_snapshot, model_detail_catalog, pick_rows,
+    replace_pricing_from_sync, resolve_price, save_alias, save_alias_clearing_pricing,
+    save_pricing, save_provider_pricing,
 };
 pub use probe::{
     HISTORY_RUNS_PER_PAIR, list_probe_history, list_probe_results, persist_cell, probe_run_results,

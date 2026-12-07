@@ -4,8 +4,8 @@
 //! (`llm::failover`): skip targets that cannot carry the request, wait out the one `Retry-After`,
 //! ask the circuit for each key, record every attempt in the call's [`Journal`] and in the health
 //! book, and say when the walk is over and how. The attempt itself (JSON or stream) is the
-//! caller's. The attempt budget, the circuit thresholds and the other limits are the values the
-//! gateway started with (a change of the Failover settings applies after a restart).
+//! caller's. The attempt budget, the circuit thresholds and the other limits are read live from
+//! `ai.gateway` settings at the start of each call.
 
 use std::collections::HashSet;
 

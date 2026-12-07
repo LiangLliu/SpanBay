@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div, px,
+    Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::app::{InputModality, ProviderModelView};
+use spanbay_desktop::core::app::{EffectivePriceState, InputModality, ProviderModelView};
 use spanbay_desktop::core::llm::probe::ProbeStatus;
 use spanbay_desktop::core::llm::probe::listing::Presence;
 use spanbay_desktop::core::llm::store::ProbeResult;
@@ -17,8 +18,9 @@ use crate::ui::{
     toggle_switch, v_col,
 };
 
-use super::ProvidersView;
 use super::format::{format_price_state, format_probe_status};
+use super::{ProvidersHandoff, ProvidersView};
+use crate::views::settings::catalog::CatalogTab;
 
 pub(super) fn render_models_table(
     view: &ProvidersView,
@@ -147,8 +149,19 @@ pub(super) fn render_models_table(
                 (Some(c), None) => format_tokens(c),
                 _ => "—".into(),
             };
-            let price_str =
-                format_price_state(mv.effective_price.as_ref(), crate::ui::active_language(cx));
+            let is_unpriced = matches!(
+                mv.effective_price,
+                None | Some(EffectivePriceState::Unknown)
+            );
+            let price_str = if is_unpriced {
+                crate::ui::tr(cx)
+                    .providers()
+                    .prov_models_unpriced()
+                    .to_owned()
+            } else {
+                format_price_state(mv.effective_price.as_ref(), crate::ui::active_language(cx))
+            };
+            let mid_price = mid.clone();
 
             let probe_badge = latest_probe.get(m.model_id.as_str()).map(|pr| {
                 let st = if pr.ok {
@@ -263,11 +276,25 @@ pub(super) fn render_models_table(
                 )
                 .child(
                     div()
+                        .id(SharedString::from(format!("pm-price-{mid}")))
                         .w(px(110.0))
                         .flex()
                         .justify_end()
+                        .cursor_pointer()
                         .text_xs()
-                        .text_color(to_hsla(p.ink_2))
+                        .text_color(to_hsla(if is_unpriced { p.warn } else { p.ink_2 }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pending_handoff
+                                .set(Some(ProvidersHandoff::OpenCatalog {
+                                    tab: if is_unpriced {
+                                        CatalogTab::Unlisted
+                                    } else {
+                                        CatalogTab::Catalog
+                                    },
+                                    query: Some(mid_price.clone()),
+                                }));
+                            cx.notify();
+                        }))
                         .child(SharedString::from(price_str)),
                 )
                 .child(

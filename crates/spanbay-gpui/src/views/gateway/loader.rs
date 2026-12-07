@@ -9,6 +9,7 @@ use spanbay_desktop::core::app::{
     ProviderView, llm_client_detect_impl, llm_client_inspect_impl, llm_client_managed_list_impl,
     llm_gateway_client_list_impl, llm_gateway_overview_impl, llm_gateway_rules_impl,
     llm_model_list_view_impl, llm_provider_list_view_impl, llm_subscribe_impl, settings_get_impl,
+    storage_usage_impl,
 };
 use spanbay_desktop::core::client_config::{ClientApp, DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::events::LlmEvent;
@@ -17,10 +18,10 @@ use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
 use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
-
 use super::GatewayView;
 use super::connect_sheet::{ConnectClientSheet, ConnectToolKind};
+use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
+use crate::ui::ModelPickerItem;
 
 struct GatewaySnapshot {
     providers: Vec<ProviderView>,
@@ -33,6 +34,7 @@ struct GatewaySnapshot {
     managed_tools: Vec<ManagedTool>,
     gateway_clients: Vec<GatewayClient>,
     gateway_rules: Vec<GatewayRule>,
+    captured_bodies: (u64, u64),
 }
 
 impl GatewayView {
@@ -106,6 +108,10 @@ impl GatewayView {
                     managed_tools: llm_client_managed_list_impl(state).unwrap_or_default(),
                     gateway_clients: llm_gateway_client_list_impl(state).unwrap_or_default(),
                     gateway_rules: llm_gateway_rules_impl(state).unwrap_or_default(),
+                    captured_bodies: storage_usage_impl(state)
+                        .ok()
+                        .map(|u| (u.captured_bodies_count, u.captured_bodies_bytes))
+                        .unwrap_or((0, 0)),
                 }
             },
             |this, snap, cx| {
@@ -128,6 +134,7 @@ impl GatewayView {
                 this.managed_tools = snap.managed_tools;
                 this.gateway_clients = snap.gateway_clients;
                 this.gateway_rules = snap.gateway_rules;
+                this.captured_bodies = snap.captured_bodies;
                 cx.notify();
             },
         );
@@ -164,18 +171,13 @@ impl GatewayView {
             .map(|o| o.status.base_url.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("http://127.0.0.1:{}", self.gateway_settings.port));
-        let available_models: Vec<(String, String)> = self
+        let available_models: Vec<ModelPickerItem> = self
             .models
             .iter()
             .filter(|m| m.model.enabled)
             .map(|m| {
-                let canonical = format!("{}/{}", m.model.provider_id, m.model.model_id);
-                let display = format!(
-                    "{}/{}",
-                    self.provider_name(&m.model.provider_id),
-                    m.model.model_id
-                );
-                (canonical, display)
+                let pname = self.provider_name(&m.model.provider_id);
+                ModelPickerItem::from_provider_model_view(&pname, m)
             })
             .collect();
         let installed_apps: HashSet<ClientApp> = self

@@ -2242,3 +2242,401 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     drop((a, b));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
+    use crate::llm::catalog::{ModelRecord, apply_sync, list_user_models};
+    use crate::llm::store::{
+        list_aliases, list_pricing, list_provider_pricing, save_alias, save_provider_pricing,
+    };
+    use spanbay_app_llm::{
+        llm_model_catalog_user_delete_impl, llm_model_catalog_user_save_impl,
+        llm_model_pricing_delete_impl, llm_model_pricing_save_impl,
+    };
+    use spanbay_model::model_catalog::{
+        CatalogKind, ModelAlias, ModelPricing, PricingMode, UserModelInput,
+    };
+
+    let root = temp_dir("pricing-sync");
+    let dir = root.join("sync");
+    let a = file_state(&root.join("a.db"));
+    let b = file_state(&root.join("b.db"));
+
+    llm_provider_save_impl(&a, provider()).unwrap();
+    {
+        let store = a.store();
+        apply_sync(
+            store.connection(),
+            &[
+                ModelRecord {
+                    family: "openai".into(),
+                    family_name: "OpenAI".into(),
+                    model_id: "gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    input_per_mtok: Some(2.5),
+                    output_per_mtok: Some(10.0),
+                    currency: "USD".into(),
+                    ..ModelRecord::default()
+                },
+                ModelRecord {
+                    family: "openrouter".into(),
+                    family_name: "OpenRouter".into(),
+                    model_id: "openai/gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    canonical_id: "openai/gpt-4o".into(),
+                    input_per_mtok: Some(3.0),
+                    output_per_mtok: Some(12.0),
+                    currency: "USD".into(),
+                    ..ModelRecord::default()
+                },
+            ],
+            1_000,
+            0,
+        )
+        .unwrap();
+    }
+    let custom = UserModelInput {
+        family: "my-lab".into(),
+        model_id: "my-llm".into(),
+        name: "My LLM".into(),
+        kind: CatalogKind::Chat,
+        context_tokens: Some(32_768),
+        max_output_tokens: Some(4_096),
+        reasoning: true,
+        vision: false,
+        tools: true,
+        input_per_mtok: Some(1.2),
+        output_per_mtok: Some(4.8),
+        cache_read_per_mtok: Some(0.3),
+        cache_write_per_mtok: None,
+        reasoning_per_mtok: None,
+        currency: "USD".into(),
+    };
+    llm_model_catalog_user_save_impl(&a, custom.clone()).unwrap();
+    llm_model_pricing_save_impl(
+        &a,
+        ModelPricing {
+            mode: PricingMode::Fixed,
+            per_call: Some(0.05),
+            currency: "CNY".into(),
+            ..ModelPricing::dynamic("", "gpt-4o")
+        },
+    )
+    .unwrap();
+    llm_model_pricing_save_impl(
+        &a,
+        ModelPricing {
+            mode: PricingMode::Custom,
+            input_per_mtok: Some(7.0),
+            output_per_mtok: Some(14.0),
+            ..ModelPricing::dynamic("openai", "private-model")
+        },
+    )
+    .unwrap();
+    {
+        let store = a.store();
+        save_provider_pricing(store.connection(), "openai", Some("openrouter"), 1_000).unwrap();
+        save_alias(
+            store.connection(),
+            ModelAlias {
+                provider_id: "openai".into(),
+                model_id: "alias-to-user".into(),
+                model_key: "user:my-lab/my-llm".into(),
+                updated_at_ms: 0,
+            },
+            1_000,
+        )
+        .unwrap();
+    }
+
+    let first = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+    assert!(first.files_written > 0);
+    let exported = files(&dir);
+    assert!(exported.contains_key("llm/custom-models.json"));
+    assert!(exported.contains_key("llm/pricing.json"));
+    // Re-exporting unchanged data is byte-identical.
+    let second = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+    assert_eq!(second.files_written, 0);
+
+    // Import onto fresh Machine B (which has NOT synced models.dev yet).
+    let report = sync_import_impl(
+        &b,
+        Some(dir.display().to_string()),
+        &SyncImportOptions::default(),
+    )
+    .unwrap();
+    assert!(report.skipped_with_reason.is_empty(), "{report:?}");
+    assert!(report.warnings.is_empty(), "{report:?}");
+
+    {
+        let store = b.store();
+        let conn = store.connection();
+        let b_models = list_user_models(conn).unwrap();
+        assert_eq!(b_models.len(), 1);
+        assert_eq!(b_models[0].0, custom);
+
+        let b_pricing = list_pricing(conn, None).unwrap();
+        assert_eq!(b_pricing.len(), 2);
+        assert!(b_pricing.iter().any(|p| p.provider_id.is_empty()
+            && p.model_id == "gpt-4o"
+            && p.mode == PricingMode::Fixed
+            && p.per_call == Some(0.05)
+            && p.currency == "CNY"));
+        assert!(b_pricing.iter().any(|p| p.provider_id == "openai"
+            && p.model_id == "private-model"
+            && p.input_per_mtok == Some(7.0)));
+
+        let b_bases = list_provider_pricing(conn).unwrap();
+        assert_eq!(b_bases.len(), 1);
+        assert_eq!(
+            (
+                b_bases[0].provider_id.as_str(),
+                b_bases[0].catalog_family.as_str()
+            ),
+            ("openai", "openrouter")
+        );
+
+        let b_aliases = list_aliases(conn).unwrap();
+        assert_eq!(b_aliases.len(), 1);
+        assert_eq!(
+            (
+                b_aliases[0].provider_id.as_str(),
+                b_aliases[0].model_id.as_str(),
+                b_aliases[0].model_key.as_str()
+            ),
+            ("openai", "alias-to-user", "user:my-lab/my-llm")
+        );
+
+        // Imported custom model + alias immediately resolve via PriceBook.
+        let book = b.llm.price_book_with(conn).unwrap();
+        let eff = book
+            .effective_price("openai", "alias-to-user")
+            .expect("aliased user model priced");
+        assert_eq!(eff.input_per_mtok, 1.2);
+    }
+    // Clean after import: zero diffs on preview.
+    let clean = sync_preview_impl(&b, Some(dir.display().to_string())).unwrap();
+    assert!(
+        !clean
+            .entries
+            .iter()
+            .any(|e| matches!(e.kind, SyncKind::LlmCustomModels | SyncKind::LlmPricing)),
+        "{:?}",
+        clean.entries
+    );
+
+    // Conflict handling: newer local edit on B wins by default, Incoming override replaces it.
+    {
+        let store = b.store();
+        crate::llm::store::save_pricing(
+            store.connection(),
+            ModelPricing {
+                mode: PricingMode::Custom,
+                input_per_mtok: Some(99.0),
+                output_per_mtok: Some(199.0),
+                ..ModelPricing::dynamic("openai", "private-model")
+            },
+            FAR_FUTURE_MS,
+        )
+        .unwrap();
+    }
+    let conflict_entry = preview_entry(&b, &dir, SyncKind::LlmPricing, "pricing");
+    assert_eq!(conflict_entry.change, SyncChange::Conflict);
+    let kept = sync_import_impl(
+        &b,
+        Some(dir.display().to_string()),
+        &SyncImportOptions::default(),
+    )
+    .unwrap();
+    assert!(kept.kept_local >= 1);
+    assert_eq!(
+        list_pricing(b.store().connection(), Some("private-model")).unwrap()[0].input_per_mtok,
+        Some(99.0)
+    );
+    let forced = sync_import_impl(
+        &b,
+        Some(dir.display().to_string()),
+        &SyncImportOptions {
+            overrides: vec![SyncOverride {
+                kind: SyncKind::LlmPricing,
+                key: "pricing".into(),
+                choice: SyncChoice::Incoming,
+            }],
+            ..SyncImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(forced.updated, 1);
+    assert_eq!(
+        list_pricing(b.store().connection(), Some("private-model")).unwrap()[0].input_per_mtok,
+        Some(7.0)
+    );
+
+    // Removal propagation: deleting all pricing & custom models on A cleans files and removes on B.
+    assert!(llm_model_pricing_delete_impl(&a, "", "gpt-4o").unwrap());
+    assert!(llm_model_pricing_delete_impl(&a, "openai", "private-model").unwrap());
+    {
+        let store = a.store();
+        save_provider_pricing(store.connection(), "openai", None, 2_000).unwrap();
+        crate::llm::store::delete_alias(store.connection(), "openai", "alias-to-user").unwrap();
+    }
+    assert!(llm_model_catalog_user_delete_impl(&a, "my-lab", "my-llm").unwrap());
+    let cleaned = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+    assert!(cleaned.files_removed >= 2);
+    assert!(!dir.join("llm/custom-models.json").exists());
+    assert!(!dir.join("llm/pricing.json").exists());
+
+    let rem_pricing = preview_entry(&b, &dir, SyncKind::LlmPricing, "pricing");
+    let rem_models = preview_entry(&b, &dir, SyncKind::LlmCustomModels, "custom_models");
+    assert_eq!(rem_pricing.change, SyncChange::Removed);
+    assert!(rem_pricing.deleted_in_folder);
+    assert_eq!(rem_models.change, SyncChange::Removed);
+    assert!(rem_models.deleted_in_folder);
+
+    sync_import_impl(
+        &b,
+        Some(dir.display().to_string()),
+        &SyncImportOptions {
+            apply_removals: true,
+            ..SyncImportOptions::default()
+        },
+    )
+    .unwrap();
+    {
+        let store = b.store();
+        let conn = store.connection();
+        assert!(list_user_models(conn).unwrap().is_empty());
+        assert!(list_pricing(conn, None).unwrap().is_empty());
+        assert!(list_provider_pricing(conn).unwrap().is_empty());
+        assert!(list_aliases(conn).unwrap().is_empty());
+    }
+
+    drop((a, b));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
+    use crate::llm::store::{list_aliases, list_pricing, list_provider_pricing};
+    use spanbay_app_llm::llm_model_pricing_save_impl;
+    use spanbay_model::model_catalog::{ModelPricing, PricingMode};
+
+    let root = temp_dir("pricing-untrusted");
+    let dir = root.join("sync");
+    let state = file_state(&root.join("s.db"));
+    llm_provider_save_impl(&state, provider()).unwrap();
+    llm_model_pricing_save_impl(
+        &state,
+        ModelPricing {
+            mode: PricingMode::Fixed,
+            per_call: Some(0.1),
+            ..ModelPricing::dynamic("", "keep-me")
+        },
+    )
+    .unwrap();
+    sync_export_impl(&state, Some(dir.display().to_string())).unwrap();
+
+    // 1. Every invalid pricing payload is rejected before touching local rows.
+    let bad_pricing_docs = [
+        // Negative price
+        json!({"model_pricing": [{"provider_id": "", "model_id": "m", "mode": "fixed", "per_call": -1.0, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "USD", "updated_at_ms": 1}]}),
+        // Unsupported currency
+        json!({"model_pricing": [{"provider_id": "", "model_id": "m", "mode": "fixed", "per_call": 1.0, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "BTC", "updated_at_ms": 1}]}),
+        // Alias targeting unlisted id: prefix
+        json!({"model_aliases": [{"provider_id": "openai", "model_id": "m", "model_key": "id:fake", "updated_at_ms": 1}]}),
+        // Control char in provider_pricing family
+        json!({"provider_pricing": [{"provider_id": "openai", "catalog_family": "bad\nfamily", "updated_at_ms": 1}]}),
+        // Duplicate alias
+        json!({"model_aliases": [
+            {"provider_id": "openai", "model_id": "m", "model_key": "openai/gpt-4o", "updated_at_ms": 1},
+            {"provider_id": "openai", "model_id": "m", "model_key": "openai/gpt-4o", "updated_at_ms": 2}
+        ]}),
+    ];
+    for bad in bad_pricing_docs {
+        fs::write(
+            dir.join("llm/pricing.json"),
+            serde_json::to_vec(&bad).unwrap(),
+        )
+        .unwrap();
+        let err = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap_err();
+        assert!(
+            matches!(err, crate::error::AppError::Validation { .. }),
+            "{err:?}"
+        );
+    }
+
+    // 2. Malformed custom-models payload is rejected (negative price, duplicate, control chars).
+    fs::remove_file(dir.join("llm/pricing.json")).unwrap();
+    for bad in [
+        json!({"models": [{"family": "lab", "model_id": "m1", "name": "M1", "kind": "chat", "context_tokens": 0, "max_output_tokens": null, "reasoning": false, "vision": false, "tools": false, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "USD"}]}),
+        json!({"models": [{"family": "lab\0x", "model_id": "m1", "name": "M1", "kind": "chat", "context_tokens": null, "max_output_tokens": null, "reasoning": false, "vision": false, "tools": false, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "USD"}]}),
+        json!({"models": [
+            {"family": "lab", "model_id": "dup", "name": "D", "kind": "chat", "context_tokens": null, "max_output_tokens": null, "reasoning": false, "vision": false, "tools": false, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "USD"},
+            {"family": "lab", "model_id": "dup", "name": "D", "kind": "chat", "context_tokens": null, "max_output_tokens": null, "reasoning": false, "vision": false, "tools": false, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "USD"}
+        ]}),
+    ] {
+        fs::write(
+            dir.join("llm/custom-models.json"),
+            serde_json::to_vec(&bad).unwrap(),
+        )
+        .unwrap();
+        let err = sync_import_impl(
+            &state,
+            Some(dir.display().to_string()),
+            &SyncImportOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, crate::error::AppError::Validation { .. }),
+            "{err:?}"
+        );
+    }
+    fs::remove_file(dir.join("llm/custom-models.json")).unwrap();
+    // Local pricing row stayed intact through every rejected import.
+    assert_eq!(
+        list_pricing(state.store().connection(), None)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 3. Unknown provider references skip with warnings without losing valid global rows.
+    let partial = json!({
+        "updated_at_ms": FAR_FUTURE_MS,
+        "model_pricing": [
+            {"provider_id": "", "model_id": "global-ok", "mode": "fixed", "per_call": 0.25, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "USD", "updated_at_ms": FAR_FUTURE_MS},
+            {"provider_id": "ghost-provider", "model_id": "m", "mode": "fixed", "per_call": 0.5, "input_per_mtok": null, "output_per_mtok": null, "cache_read_per_mtok": null, "cache_write_per_mtok": null, "reasoning_per_mtok": null, "currency": "USD", "updated_at_ms": FAR_FUTURE_MS}
+        ],
+        "provider_pricing": [
+            {"provider_id": "ghost-provider", "catalog_family": "openrouter", "updated_at_ms": FAR_FUTURE_MS}
+        ],
+        "model_aliases": [
+            {"provider_id": "ghost-provider", "model_id": "m", "model_key": "openai/gpt-4o", "updated_at_ms": FAR_FUTURE_MS}
+        ]
+    });
+    fs::write(
+        dir.join("llm/pricing.json"),
+        serde_json::to_vec_pretty(&partial).unwrap(),
+    )
+    .unwrap();
+    let report = sync_import_impl(
+        &state,
+        Some(dir.display().to_string()),
+        &SyncImportOptions::default(),
+    )
+    .unwrap();
+    assert!(report.skipped_with_reason.is_empty(), "{report:?}");
+    assert_eq!(report.warnings.len(), 3, "{:?}", report.warnings);
+    {
+        let store = state.store();
+        let conn = store.connection();
+        let rows = list_pricing(conn, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].model_id, "global-ok");
+        assert!(list_provider_pricing(conn).unwrap().is_empty());
+        assert!(list_aliases(conn).unwrap().is_empty());
+    }
+
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}

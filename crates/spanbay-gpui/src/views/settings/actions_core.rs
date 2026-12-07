@@ -27,9 +27,16 @@ impl SettingsView {
 
     pub(crate) fn apply_updated_settings(&mut self, next: Settings, cx: &mut Context<Self>) {
         let prev_proxy = self.settings.network.proxy_url.clone();
+        let prev_usage_days = self.settings.ai.providers.usage_retention_days;
         self.settings = next.clone();
         if self.settings.network.proxy_url != prev_proxy {
             self.proxy_mode = ProxyModeChoice::from_proxy_url(&self.settings.network.proxy_url);
+        }
+        if self.settings.ai.providers.usage_retention_days != prev_usage_days {
+            self.refresh_usage_retention_preview(
+                self.settings.ai.providers.usage_retention_days,
+                cx,
+            );
         }
         self.pending_sync_inputs = true;
         if let Some(ag) = &self.agent_view {
@@ -91,12 +98,20 @@ impl SettingsView {
         keys: Option<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
+        if section == CoreSection::Ai {
+            self.routing_ui.field_errors.clear();
+            self.last_save_error = false;
+        }
         let task = spawn_blocking_into(
             cx,
             move |state| settings_reset_section_impl(state, section, keys),
             move |this, res, cx| match res {
                 Ok(_) => {
                     this.can_undo_reset_all = false;
+                    if section == CoreSection::Ai {
+                        this.routing_ui.field_errors.clear();
+                        this.last_save_error = false;
+                    }
                     let latest = settings_get_impl(runtime(cx).state());
                     this.apply_updated_settings(latest, cx);
                     this.set_flash(
@@ -116,12 +131,16 @@ impl SettingsView {
     }
 
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
+        self.routing_ui.field_errors.clear();
+        self.last_save_error = false;
         let task = spawn_blocking_into(
             cx,
             settings_reset_all_impl,
             move |this, res, cx| match res {
                 Ok(_) => {
                     this.can_undo_reset_all = true;
+                    this.routing_ui.field_errors.clear();
+                    this.last_save_error = false;
                     let latest = settings_get_impl(runtime(cx).state());
                     this.apply_updated_settings(latest, cx);
                     this.set_flash(
@@ -197,6 +216,66 @@ impl SettingsView {
             return;
         }
         self.patch_section(section, patch_fn(val), cx);
+    }
+
+    /// Validates a `Settings › Calls & Failover` numeric field and records errors inline on the row
+    /// rather than relying on an off-screen top flash banner.
+    pub fn commit_routing_u64(
+        &mut self,
+        field_key: &'static str,
+        raw: &str,
+        min: u64,
+        max: u64,
+        patch_fn: impl FnOnce(u64) -> serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let s = crate::ui::tr(cx).settings();
+        let Ok(val) = raw.trim().parse::<u64>() else {
+            self.routing_ui
+                .field_errors
+                .insert(field_key, s.actions_core_enter_a_valid_integer(min, max));
+            self.last_save_error = true;
+            cx.notify();
+            return;
+        };
+        if val < min || val > max {
+            self.routing_ui
+                .field_errors
+                .insert(field_key, s.actions_core_value_out_of_range_must(min, max));
+            self.last_save_error = true;
+            cx.notify();
+            return;
+        }
+        let gw = &self.settings.ai.gateway;
+        if field_key == "gateway.circuit_open_s" && val > u64::from(gw.circuit_open_max_s) {
+            self.routing_ui.field_errors.insert(
+                field_key,
+                s.page_routing_err_open_gt_max(gw.circuit_open_max_s),
+            );
+            self.last_save_error = true;
+            cx.notify();
+            return;
+        }
+        if field_key == "gateway.circuit_open_max_s" && val < u64::from(gw.circuit_open_s) {
+            self.routing_ui
+                .field_errors
+                .insert(field_key, s.page_routing_err_max_lt_open(gw.circuit_open_s));
+            self.last_save_error = true;
+            cx.notify();
+            return;
+        }
+        self.routing_ui.field_errors.remove(field_key);
+        if field_key == "gateway.circuit_open_s" {
+            self.routing_ui
+                .field_errors
+                .remove("gateway.circuit_open_max_s");
+        } else if field_key == "gateway.circuit_open_max_s" {
+            self.routing_ui
+                .field_errors
+                .remove("gateway.circuit_open_s");
+        }
+        self.last_save_error = !self.routing_ui.field_errors.is_empty();
+        self.patch_section(CoreSection::Ai, patch_fn(val), cx);
     }
 
     pub fn commit_kib(

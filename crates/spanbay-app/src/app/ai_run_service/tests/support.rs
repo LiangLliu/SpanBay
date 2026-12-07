@@ -15,8 +15,8 @@ use crate::app::{
 use crate::error::AppError;
 use crate::llm::ai_run::{AiResultDto, AiRunEvent};
 use crate::llm::gateway::tests::{Canned, Fake, Reply, canned_json, canned_sse};
+use crate::llm::model_catalog::ModelPricing;
 use crate::llm::store::{self, LogDetail, Provider, ProviderKey};
-use crate::llm::usage::PriceOverride;
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use crate::settings::SettingsSection;
 use crate::workspace::ai_request::{AiRequestConfig, AiTarget, non_routable_label};
@@ -119,9 +119,9 @@ impl Fx {
         provider.id
     }
 
-    pub(super) fn save_price(&self, price: PriceOverride) {
+    pub(super) fn save_price(&self, price: ModelPricing) {
         self.state
-            .with_llm_connection(|connection| store::save_price_override(connection, price, 1))
+            .with_llm_connection(|connection| store::save_pricing(connection, price, 1))
             .unwrap();
         self.state.llm().touch();
     }

@@ -61,7 +61,7 @@ pub(super) fn render_defaults(
             s.page_defaults_last_used_follow_latest_choice(),
         )),
         view.model_choices.clone(),
-        &view.model_search_input,
+        &view.model_picker,
         move |picked, cx| {
             let target_json = match picked {
                 None => serde_json::Value::Null,

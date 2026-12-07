@@ -6,7 +6,8 @@
 //! Layout of the sync directory (every file pretty JSON, 2-space indent, trailing newline):
 //! `manifest.json`, `settings.json`, `workspaces/<name>-<id>/{workspace,globals,requests}.json`,
 //! `workspaces/<name>-<id>/{collections,environments,mocks,flows}/*.json`,
-//! `llm/{providers,aliases}/*.json`, `agent/mcp-servers/*.json` and `agent/skills.json`.
+//! `llm/providers/*.json`, `llm/custom-models.json`, `llm/pricing.json`,
+//! `agent/mcp-servers/*.json` and `agent/skills.json`.
 //! Export is deterministic, so unchanged data re-exports byte for byte.
 
 mod apply;
@@ -45,7 +46,8 @@ pub const FORMAT_VERSION: u32 = 1;
 pub(crate) const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
 /// What a sync file holds. The declaration order is the order import applies kinds in: a
-/// workspace before its contents, providers before the aliases that point at them.
+/// workspace before its contents, providers and custom models before the pricing/aliases that
+/// reference them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncKind {
@@ -69,8 +71,10 @@ pub enum SyncKind {
     Flow,
     /// An LLM provider with its keys and models.
     LlmProvider,
-    /// An LLM alias.
-    LlmAlias,
+    /// User-added catalog models (`model_catalog` with `source = 'user'`).
+    LlmCustomModels,
+    /// Model pricing rows, provider catalog pricing bases and model aliases.
+    LlmPricing,
     /// An MCP server (matched by name).
     McpServer,
     /// The enabled flags of the agent skills.

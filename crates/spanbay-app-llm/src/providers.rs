@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use super::balance::llm_balance_refresh_if_due_impl;
 use super::models::llm_models_refresh_impl;
-use super::price_book::{EffectivePriceState, PriceBook};
 use super::provider_draft::{self, DraftInput, Mounts, ProviderDraft};
 use super::sniff_create::in_transaction;
 use super::{check_id, next_provider_position, unique_provider_id, with_connection};
@@ -20,6 +19,7 @@ use crate::llm::catalog::CatalogIndex;
 use crate::llm::events::LlmEvent;
 use crate::llm::key_book::KeyState;
 use crate::llm::presets::{self, PresetCatalog, PresetCategory, ProviderPreset};
+use crate::llm::price_book::EffectivePriceState;
 use crate::llm::probe::listing::{ModelKind, model_kind, role_kind};
 use crate::llm::router::KeyScopes;
 use crate::llm::store::{
@@ -900,9 +900,8 @@ pub fn llm_model_list_view_impl(
         if models.is_empty() {
             return Ok(Vec::new());
         }
-        // One price book per list (C-$1), not one price lookup per row; reuses its preloaded
-        // CatalogIndex.
-        let book = PriceBook::load(connection)?;
+        // Reuse the version-keyed cached price book and its preloaded CatalogIndex.
+        let book = state.llm.price_book_with(connection)?;
         let index = book.catalog_index();
         let keys = store::list_keys(connection, provider_id)?;
         let owners = keys
