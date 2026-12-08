@@ -23,7 +23,7 @@ use crate::workspace::{
 use crate::error::AppError;
 
 use super::import_export_service::{MAX_IMPORT_FILE_BYTES, read_capped};
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 
 /// The "not found in workspace" error shared by every by-id history/cookie use-case; an id
 /// owned by another workspace is indistinguishable from an unknown one.
@@ -37,12 +37,12 @@ pub fn history_get_impl(
     workspace_id: String,
     id: String,
 ) -> Result<ExecutionHistoryEntry, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let history_entry_id = HistoryEntryId::new(&id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let history_entry_id = HistoryEntryId::new(&id).map_err(into_app_error)?;
     let store = state.store();
     store
         .get_execution_history(workspace.as_str(), &history_entry_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| not_found_in_workspace("history entry", &id, &workspace_id))
 }
 
@@ -55,11 +55,11 @@ pub fn history_clear_filtered_impl(
     workspace_id: String,
     filter: crate::workspace::HistoryFilter,
 ) -> Result<u64, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     state
         .store()
         .delete_filtered_execution_history(workspace_id.as_str(), &filter)
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Restores deleted history entries, skipping rows whose workspace is gone and clearing
@@ -81,7 +81,7 @@ pub fn history_restore_many_impl(
     for mut entry in entries {
         if store
             .get_workspace(&entry.workspace_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .is_none()
         {
             continue;
@@ -98,7 +98,7 @@ pub fn history_restore_many_impl(
                 .map(|id| id.as_str().to_owned())
                 .collect::<Vec<_>>()
         })
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Clears the `request_id`/`environment_id` of `entry` when the referenced row is missing or
@@ -110,7 +110,7 @@ pub(crate) fn clear_stale_history_refs(
     if let Some(request_id) = &entry.request_id {
         let stale = store
             .get_request(&entry.workspace_id, request_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .is_none();
         if stale {
             entry.request_id = None;
@@ -119,7 +119,7 @@ pub(crate) fn clear_stale_history_refs(
     if let Some(environment_id) = &entry.environment_id {
         let stale = store
             .get_environment(&entry.workspace_id, environment_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .is_none();
         if stale {
             entry.environment_id = None;
@@ -132,18 +132,18 @@ pub(crate) fn clear_stale_history_refs(
 fn validated_history_restore_entry(
     mut entry: ExecutionHistoryEntry,
 ) -> Result<ExecutionHistoryEntry, AppError> {
-    entry.id = HistoryEntryId::new(entry.id.as_str()).map_err(command_error)?;
-    entry.workspace_id = WorkspaceId::new(entry.workspace_id.as_str()).map_err(command_error)?;
+    entry.id = HistoryEntryId::new(entry.id.as_str()).map_err(into_app_error)?;
+    entry.workspace_id = WorkspaceId::new(entry.workspace_id.as_str()).map_err(into_app_error)?;
     entry.request_id = entry
         .request_id
-        .map(|request_id| RequestId::new(request_id.as_str()).map_err(command_error))
+        .map(|request_id| RequestId::new(request_id.as_str()).map_err(into_app_error))
         .transpose()?;
     entry.environment_id = entry
         .environment_id
-        .map(|environment_id| EnvironmentId::new(environment_id.as_str()).map_err(command_error))
+        .map(|environment_id| EnvironmentId::new(environment_id.as_str()).map_err(into_app_error))
         .transpose()?;
     entry.executed_at =
-        validate_id("execution timestamp", &entry.executed_at).map_err(command_error)?;
+        validate_id("execution timestamp", &entry.executed_at).map_err(into_app_error)?;
 
     Ok(entry)
 }
@@ -166,12 +166,12 @@ pub fn cookie_jar_list_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<CookieJarEntry>, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let store = state.store();
     let now = SystemTime::now();
     Ok(store
         .list_cookie_jar(workspace_id.as_str())
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .map(|entry| entry.with_expiry_flag(now))
         .collect())
@@ -182,12 +182,12 @@ pub fn cookie_jar_export_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<CookieJarExport, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let store = state.store();
     let cookies = store
         .list_cookie_jar(workspace_id.as_str())
-        .map_err(command_error)?;
-    CookieJarExport::new(workspace_id.as_str(), cookies).map_err(command_error)
+        .map_err(into_app_error)?;
+    CookieJarExport::new(workspace_id.as_str(), cookies).map_err(into_app_error)
 }
 
 /// Writes the cookie jar export to the chosen path (owner-only permissions, it holds session
@@ -203,20 +203,20 @@ pub fn cookie_jar_export_save_to_path_impl(
 
     let Some(path) = selected_path else {
         return CookieJarExportSaveResult::canceled(workspace_id, cookie_count)
-            .map_err(command_error);
+            .map_err(into_app_error);
     };
 
-    let json = serde_json::to_string_pretty(&export).map_err(command_error)?;
-    write_private_file(&path, json).map_err(command_error)?;
+    let json = serde_json::to_string_pretty(&export).map_err(into_app_error)?;
+    write_private_file(&path, json).map_err(into_app_error)?;
     state.note_user_file(&path);
 
     CookieJarExportSaveResult::saved(workspace_id, normalize_display_path(&path), cookie_count)
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Default file name offered by the export dialog.
 pub fn cookie_jar_export_save_suggested_filename(workspace_id: &str) -> Result<String, AppError> {
-    let workspace_id = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     Ok(format!("spanbay-cookie-jar-{}.json", workspace_id.as_str()))
 }
 
@@ -228,22 +228,22 @@ pub fn cookie_jar_import_impl(
     workspace_id: String,
     payload: String,
 ) -> Result<CookieJarImportResult, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let entries = if payload.trim_start().starts_with('{') {
         let import = serde_json::from_str::<CookieJarImport>(&payload)
             .map_err(|error| AppError::validation(format!("invalid Cookie Jar JSON: {error}")))?;
         import
             .into_entries_for_workspace(workspace_id.as_str())
-            .map_err(command_error)?
+            .map_err(into_app_error)?
     } else {
         netscape_cookie_entries(workspace_id.as_str(), &payload, &cookie_jar_timestamp())?
     };
     let store = state.store();
     let imported_ids = store
         .import_cookie_jar_entries(&entries)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
 
-    CookieJarImportResult::new(workspace_id.as_str(), imported_ids).map_err(command_error)
+    CookieJarImportResult::new(workspace_id.as_str(), imported_ids).map_err(into_app_error)
 }
 
 /// The cookies of a Netscape `cookies.txt`: one cookie per line, seven tab-separated fields
@@ -332,10 +332,10 @@ pub fn cookie_jar_import_open_file_from_path_impl(
     workspace_id: String,
     selected_path: Option<PathBuf>,
 ) -> Result<CookieJarImportOpenFileResult, AppError> {
-    WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
 
     let Some(path) = selected_path else {
-        return CookieJarImportOpenFileResult::canceled(workspace_id).map_err(command_error);
+        return CookieJarImportOpenFileResult::canceled(workspace_id).map_err(into_app_error);
     };
 
     let payload = read_capped(&path, MAX_IMPORT_FILE_BYTES, "Cookie Jar import file")?;
@@ -346,7 +346,7 @@ pub fn cookie_jar_import_open_file_from_path_impl(
         normalize_display_path(&path),
         result.imported_ids,
     )
-    .map_err(command_error)
+    .map_err(into_app_error)
 }
 
 /// Replaces the value of one cookie of `workspace_id`; unknown or foreign ids are `NotFound`.
@@ -356,8 +356,8 @@ pub fn cookie_jar_update_value_impl(
     id: String,
     value: String,
 ) -> Result<CookieJarEntry, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let cookie_jar_entry_id = CookieJarEntryId::new(&id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let cookie_jar_entry_id = CookieJarEntryId::new(&id).map_err(into_app_error)?;
     let updated_at = cookie_jar_timestamp();
     let updated = state
         .store()
@@ -367,7 +367,7 @@ pub fn cookie_jar_update_value_impl(
             &value,
             &updated_at,
         )
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     flagged_or_not_found(updated, &id, &workspace_id)
 }
 
@@ -400,8 +400,8 @@ pub fn cookie_jar_update_flags_impl(
     http_only: bool,
     same_site: Option<String>,
 ) -> Result<CookieJarEntry, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let cookie_jar_entry_id = CookieJarEntryId::new(&id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let cookie_jar_entry_id = CookieJarEntryId::new(&id).map_err(into_app_error)?;
     let same_site = normalize_cookie_same_site(same_site)?;
     let updated_at = cookie_jar_timestamp();
     let updated = state
@@ -414,7 +414,7 @@ pub fn cookie_jar_update_flags_impl(
             same_site.as_deref(),
             &updated_at,
         )
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     flagged_or_not_found(updated, &id, &workspace_id)
 }
 
@@ -425,10 +425,10 @@ pub fn cookie_jar_delete_many_impl(
     workspace_id: String,
     ids: Vec<String>,
 ) -> Result<Vec<String>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let cookie_jar_entry_ids = ids
         .into_iter()
-        .map(|id| CookieJarEntryId::new(&id).map_err(command_error))
+        .map(|id| CookieJarEntryId::new(&id).map_err(into_app_error))
         .collect::<Result<Vec<_>, _>>()?;
     let store = state.store();
     store
@@ -439,7 +439,7 @@ pub fn cookie_jar_delete_many_impl(
                 .map(|id| id.as_str().to_owned())
                 .collect::<Vec<_>>()
         })
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Restores deleted cookies, skipping foreign workspaces and clearing stale source requests.
@@ -454,7 +454,7 @@ pub fn cookie_jar_restore_many_impl(
     let store = state.store();
     let live_workspaces: HashSet<_> = store
         .list_workspaces()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .map(|workspace| workspace.id)
         .collect();
@@ -475,7 +475,7 @@ pub fn cookie_jar_restore_many_impl(
         ids.dedup();
         for request in store
             .get_requests_by_ids(workspace, &ids)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
         {
             live_requests.insert((request.workspace_id, request.id));
         }
@@ -501,20 +501,20 @@ pub fn cookie_jar_restore_many_impl(
                 .map(|id| id.as_str().to_owned())
                 .collect::<Vec<_>>()
         })
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Re-validates the ids of a cookie received from the shell for undo.
 fn validated_cookie_jar_restore_entry(
     mut entry: CookieJarEntry,
 ) -> Result<CookieJarEntry, AppError> {
-    entry.id = CookieJarEntryId::new(entry.id.as_str()).map_err(command_error)?;
-    entry.workspace_id = WorkspaceId::new(entry.workspace_id.as_str()).map_err(command_error)?;
+    entry.id = CookieJarEntryId::new(entry.id.as_str()).map_err(into_app_error)?;
+    entry.workspace_id = WorkspaceId::new(entry.workspace_id.as_str()).map_err(into_app_error)?;
     entry.source_request_id = entry
         .source_request_id
         .map(|request_id| RequestId::new(request_id.as_str()))
         .transpose()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(entry)
 }
 
@@ -523,7 +523,7 @@ pub fn cookie_jar_delete_expired_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<String>, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let store = state.store();
     store
         .delete_expired_cookie_jar_entries(workspace_id.as_str(), SystemTime::now())
@@ -532,7 +532,7 @@ pub fn cookie_jar_delete_expired_impl(
                 .map(|id| id.as_str().to_owned())
                 .collect::<Vec<_>>()
         })
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Fresh unique history entry id for an execution of `request_id`.
@@ -605,14 +605,14 @@ pub(crate) fn history_export_har_impl(
     workspace_id: String,
     scope: HistoryExportScope,
 ) -> Result<(String, usize), AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let mut entries = Vec::new();
     for_each_export_entry(state, &workspace, scope, |row| {
         entries.push(har_entry(row));
         Ok(())
     })?;
     let digest =
-        spanbay_base::crypto::sha256_hex(&serde_json::to_vec(&entries).map_err(command_error)?);
+        spanbay_base::crypto::sha256_hex(&serde_json::to_vec(&entries).map_err(into_app_error)?);
     let count = entries.len();
     let har = serde_json::json!({
         "log": {
@@ -622,7 +622,7 @@ pub(crate) fn history_export_har_impl(
             "_spanbay": { "manifest": { "entries": count, "sha256": digest } },
         }
     });
-    let json = serde_json::to_string_pretty(&har).map_err(command_error)?;
+    let json = serde_json::to_string_pretty(&har).map_err(into_app_error)?;
     Ok((json, count))
 }
 
@@ -641,7 +641,7 @@ pub fn history_export_save_to_path_impl(
             entries: 0,
         });
     };
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let count = save_har_stream(state, &workspace, scope, &path)?;
     state.note_user_file(&path);
     Ok(HistoryExportResult {
@@ -661,13 +661,13 @@ fn for_each_export_entry(
         HistoryExportScope::Ids(ids) => {
             let ids = ids
                 .iter()
-                .map(|id| HistoryEntryId::new(id).map_err(command_error))
+                .map(|id| HistoryEntryId::new(id).map_err(into_app_error))
                 .collect::<Result<Vec<_>, _>>()?;
             for chunk in ids.chunks(200) {
                 let page = state
                     .store()
                     .get_execution_history_for_export_by_ids(workspace.as_str(), chunk)
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
                 for row in &page {
                     visit(row)?;
                 }
@@ -684,7 +684,7 @@ fn for_each_export_entry(
                         200,
                         cursor.as_ref(),
                     )
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
                 for row in &page {
                     visit(row)?;
                 }
@@ -721,21 +721,21 @@ fn write_har_stream(
     scope: HistoryExportScope,
     writer: &mut impl Write,
 ) -> Result<usize, AppError> {
-    writer.write_all(b"{\n  \"log\": {\n    \"version\": \"1.2\",\n    \"creator\": {\"name\": \"SpanBay\", \"version\": ").map_err(command_error)?;
-    serde_json::to_writer(&mut *writer, env!("CARGO_PKG_VERSION")).map_err(command_error)?;
+    writer.write_all(b"{\n  \"log\": {\n    \"version\": \"1.2\",\n    \"creator\": {\"name\": \"SpanBay\", \"version\": ").map_err(into_app_error)?;
+    serde_json::to_writer(&mut *writer, env!("CARGO_PKG_VERSION")).map_err(into_app_error)?;
     writer
         .write_all(b"},\n    \"entries\": [\n")
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let mut digest = Sha256::new();
     digest.update(b"[");
     let mut count = 0usize;
     for_each_export_entry(state, workspace, scope, |row| {
         if count != 0 {
             digest.update(b",");
-            writer.write_all(b",\n").map_err(command_error)?;
+            writer.write_all(b",\n").map_err(into_app_error)?;
         }
         let entry = har_entry(row);
-        writer.write_all(b"      ").map_err(command_error)?;
+        writer.write_all(b"      ").map_err(into_app_error)?;
         serde_json::to_writer(
             DigestWriter {
                 writer: &mut *writer,
@@ -743,14 +743,14 @@ fn write_har_stream(
             },
             &entry,
         )
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
         count += 1;
         Ok(())
     })?;
     digest.update(b"]");
     let hash = spanbay_base::crypto::hex_lower(&digest.finalize());
     write!(writer, "\n    ],\n    \"_spanbay\": {{\"manifest\": {{\"entries\": {count}, \"sha256\": \"{hash}\"}}}}\n  }}\n}}\n")
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(count)
 }
 
@@ -775,14 +775,14 @@ fn save_har_stream(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(&stage).map_err(command_error)?;
+    let file = options.open(&stage).map_err(into_app_error)?;
     let result = (|| {
         let mut writer = BufWriter::new(file);
         let count = write_har_stream(state, workspace, scope, &mut writer)?;
-        writer.flush().map_err(command_error)?;
-        writer.get_ref().sync_all().map_err(command_error)?;
+        writer.flush().map_err(into_app_error)?;
+        writer.get_ref().sync_all().map_err(into_app_error)?;
         drop(writer);
-        std::fs::rename(&stage, path).map_err(command_error)?;
+        std::fs::rename(&stage, path).map_err(into_app_error)?;
         Ok(count)
     })();
     if result.is_err() {

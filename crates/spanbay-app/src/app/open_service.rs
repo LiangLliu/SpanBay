@@ -19,7 +19,7 @@ use crate::error::AppError;
 use crate::platform::{HostOs, create_private_dir_all, write_atomic};
 
 use super::reveal_service::{is_allowed, launch, resolve_absolute, reveal_command};
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 
 /// Extensions (lowercase) of plain documents and images that are opened with the default
 /// application. Everything else is revealed instead: an operating system may run, interpret or
@@ -49,7 +49,7 @@ pub fn open_path_validate(state: &AppState, path: &str) -> Result<PathBuf, AppEr
     let folders: Vec<PathBuf> = state
         .store()
         .agent_session_folders()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .map(PathBuf::from)
         .collect();
@@ -172,7 +172,7 @@ fn stage_attachment_for_open(state: &AppState, id: &str) -> Result<PathBuf, AppE
     let attachment = state
         .store()
         .get_attachment(id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("attachment {id} not found")))?;
     if attachment.removed {
         return Err(AppError::not_found(format!("attachment {id} was removed")));

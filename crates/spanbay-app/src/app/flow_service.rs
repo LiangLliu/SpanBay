@@ -28,9 +28,8 @@ use super::misc_logic_service::{first_flow_issue_error, validate_flow};
 use super::prod_guard::guard_run;
 use super::run_activity::RunKind;
 use super::{
-    AppState, ExecutionContext, ExecutionMeta, Persistence, command_error, current_time_ms,
-    deleted_or_not_found, ensure_workspace_exists, execution_context, execution_context_for,
-    new_run_id,
+    AppState, ExecutionContext, ExecutionMeta, Persistence, current_time_ms, deleted_or_not_found,
+    ensure_workspace_exists, execution_context, execution_context_for, into_app_error, new_run_id,
 };
 
 /// A flow with its most recent stored run, as `flow_list` returns it.
@@ -48,8 +47,10 @@ pub fn flow_list_impl(
     workspace_id: String,
 ) -> Result<Vec<FlowListEntryDto>, AppError> {
     let store = state.store();
-    let flows = store.list_flows(&workspace_id).map_err(command_error)?;
-    let mut last_runs = store.last_flow_runs(&workspace_id).map_err(command_error)?;
+    let flows = store.list_flows(&workspace_id).map_err(into_app_error)?;
+    let mut last_runs = store
+        .last_flow_runs(&workspace_id)
+        .map_err(into_app_error)?;
 
     Ok(flows
         .into_iter()
@@ -70,22 +71,22 @@ pub fn flow_run_list_impl(
     let store = state.store();
     store
         .get_flow(&flow_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .filter(|flow| flow.workspace_id.as_str() == workspace_id)
         .ok_or_else(|| AppError::not_found(format!("flow {flow_id} not found")))?;
-    store.list_flow_runs(&flow_id).map_err(command_error)
+    store.list_flow_runs(&flow_id).map_err(into_app_error)
 }
 
 /// Validates the flow (see [`validate_flow`]), then persists it. A step issue names the step id
 /// and the field in the error's keys.
 pub fn flow_save_impl(state: &AppState, mut flow: Flow) -> Result<Flow, AppError> {
-    flow.workspace_id = WorkspaceId::new(flow.workspace_id.as_str()).map_err(command_error)?;
+    flow.workspace_id = WorkspaceId::new(flow.workspace_id.as_str()).map_err(into_app_error)?;
     first_flow_issue_error(&flow, validate_flow(&flow))?;
     flow.updated_at_ms = current_time_ms();
 
     let store = state.store();
     ensure_workspace_exists(&store, flow.workspace_id.as_str())?;
-    store.save_flow(&flow).map_err(command_error)?;
+    store.save_flow(&flow).map_err(into_app_error)?;
     state.sync.notify_changed();
 
     Ok(flow)
@@ -105,7 +106,7 @@ pub fn flow_delete_impl(
     let store = state.store();
     let deleted = store
         .delete_flow(&flow_id, &workspace_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
 
     state.sync.notify_changed();
     deleted_or_not_found(deleted, "flow", &flow_id, &workspace_id)
@@ -147,7 +148,7 @@ pub async fn flow_run_impl(
 ) -> Result<FlowRunResult, AppError> {
     let guard = state.cancellations.register(cancel_token.as_deref())?;
     let _running = state.track_run(RunKind::Flow);
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
 
     let (flow, requests, environment) = {
         let flow_id = flow_id.clone();
@@ -157,7 +158,7 @@ pub async fn flow_run_impl(
             let store = state.store();
             let flow = store
                 .get_flow(&flow_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| AppError::not_found(format!("flow {flow_id} not found")))?;
             if flow.workspace_id != workspace_id {
                 return Err(AppError::not_found(format!("flow {flow_id} not found")));
@@ -173,7 +174,7 @@ pub async fn flow_run_impl(
             step_request_ids.dedup();
             let requests = store
                 .get_requests_by_ids(workspace_id.as_str(), &step_request_ids)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .into_iter()
                 .map(|request| (request.id.as_str().to_owned(), request))
                 .collect::<HashMap<_, _>>();
@@ -425,7 +426,7 @@ async fn store_run_summary(state: &AppState, workspace_id: &str, result: &FlowRu
         state
             .store()
             .save_flow_run(&workspace_id, &summary)
-            .map_err(command_error)
+            .map_err(into_app_error)
     })
     .await;
     if let Err(error) = saved {

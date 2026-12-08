@@ -18,7 +18,7 @@ use super::schema::parse_args;
 use crate::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 use crate::error::AppError;
 use crate::workspace::{HistoryCursor, HistoryFilter, HistorySource};
 
@@ -172,7 +172,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
                 u32::try_from(limit).unwrap_or(1),
                 cursor.as_ref(),
             )
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         next_cursor = page.next_cursor.as_ref().map(HistoryCursor::encode);
         let matching: Vec<Value> = page
             .entries
@@ -198,10 +198,10 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
         let tree = Tree::load(&store, &workspace_id)?;
         let touched = store
             .agent_touched_request_ids(workspace_id.as_str())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let requests = store
             .list_requests(workspace_id.as_str())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let matching: Vec<Value> = requests
             .iter()
             .filter(|request| {

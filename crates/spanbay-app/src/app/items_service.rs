@@ -2,7 +2,7 @@
 //!
 //! Single responsibility: CRUD for the workspace's TLS client certificates. Mock servers and flows
 //! have their own services ([`super::mock_service`], [`super::flow_service`]). A key passphrase
-//! lives in the secret store (`tls.<workspace>.<certificate>.passphrase`); the webview only sees
+//! lives in the secret store (`tls.<workspace>.<certificate>.passphrase`); the UI only sees
 //! whether one is set and can replace or clear it.
 
 use serde::{Deserialize, Serialize};
@@ -11,13 +11,13 @@ use crate::error::AppError;
 use crate::workspace::WorkspaceId;
 use crate::workspace::models::{TlsCertificate, TlsCertificateId, TlsCertificateKind};
 
-use super::{AppState, command_error, deleted_or_not_found, ensure_workspace_exists};
+use super::{AppState, deleted_or_not_found, ensure_workspace_exists, into_app_error};
 
 fn enabled_by_default() -> bool {
     true
 }
 
-/// A TLS certificate as the webview reads and saves it.
+/// A TLS certificate as the UI reads and saves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TlsCertificateDto {
     /// Certificate id.
@@ -78,7 +78,7 @@ pub fn certificate_list_impl(
     let store = state.store();
     Ok(store
         .list_tls_certificates(&workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .iter()
         .map(TlsCertificateDto::from)
         .collect())
@@ -91,9 +91,9 @@ pub fn certificate_save_impl(
     certificate: TlsCertificateDto,
 ) -> Result<TlsCertificateDto, AppError> {
     // serde skips the id constructors, so a blank or padded id must be rejected/trimmed here.
-    let id = TlsCertificateId::new(certificate.id.as_str()).map_err(command_error)?;
+    let id = TlsCertificateId::new(certificate.id.as_str()).map_err(into_app_error)?;
     let workspace_id =
-        WorkspaceId::new(certificate.workspace_id.as_str()).map_err(command_error)?;
+        WorkspaceId::new(certificate.workspace_id.as_str()).map_err(into_app_error)?;
     let mut model = TlsCertificate {
         id,
         workspace_id,
@@ -104,14 +104,14 @@ pub fn certificate_save_impl(
         passphrase_ref: None,
         enabled: certificate.enabled,
     };
-    model.validate().map_err(command_error)?;
+    model.validate().map_err(into_app_error)?;
     let secret_ref = passphrase_secret_ref(&model.workspace_id, &model.id);
     let previous = {
         let store = state.store();
         ensure_workspace_exists(&store, model.workspace_id.as_str())?;
         store
             .list_tls_certificates(model.workspace_id.as_str())
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .into_iter()
             .find(|stored| stored.id == model.id)
     };
@@ -127,7 +127,7 @@ pub fn certificate_save_impl(
     state
         .store()
         .save_tls_certificate(&model)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     // The secret store shares the store lock: touch it only once the lock is released.
     let applied = match passphrase {
         None => Ok(()),
@@ -155,11 +155,11 @@ pub fn certificate_delete_impl(
     workspace_id: String,
     certificate_id: String,
 ) -> Result<(), AppError> {
-    let certificate_id = TlsCertificateId::new(&certificate_id).map_err(command_error)?;
+    let certificate_id = TlsCertificateId::new(&certificate_id).map_err(into_app_error)?;
     let deleted = state
         .store()
         .delete_tls_certificate(certificate_id.as_str(), &workspace_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if deleted && let Ok(workspace) = WorkspaceId::new(&workspace_id) {
         state
             .secrets()

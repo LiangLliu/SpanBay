@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # smoke.sh: isolated-HOME smoke of the RELEASE build. Required when a change touches startup, the
-# database, the mock server, trace, IPC, secrets or the gateway. UI steps are not scripted: docs/product/smoke-checklist.md.
+# database, the mock server, trace, secrets or the gateway. UI steps are not scripted: docs/product/smoke-checklist.md.
 #
 #   scripts/smoke.sh [path/to/spanbay]        (default: $SPANBAY_BIN, then target/release/spanbay)
 #

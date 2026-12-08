@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::{AppState, command_error};
+use super::super::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::workspace::models::TlsCertificate;
 use crate::workspace::{
@@ -287,21 +287,21 @@ fn execution_context_for_inner(
     include_transport: bool,
     shared: Option<&ExecutionContext>,
 ) -> Result<ExecutionContext, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     let folder_id = folder_id
         .map(FolderId::new)
         .transpose()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
 
     let mut collection = match collection_id
         .map(CollectionId::new)
         .transpose()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         Some(collection_id) => Some(
             store
                 .get_collection(&workspace, &collection_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| {
                     AppError::not_found(format!("collection {} not found", collection_id.as_str()))
                 })?,
@@ -312,7 +312,7 @@ fn execution_context_for_inner(
     if let Some(folder_id) = folder_id.as_ref() {
         let folder = store
             .get_folder(&workspace, folder_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| {
                 AppError::not_found(format!("folder {} not found", folder_id.as_str()))
             })?;
@@ -328,7 +328,7 @@ fn execution_context_for_inner(
             collection = Some(
                 store
                     .get_collection(&workspace, &folder.collection_id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| {
                         AppError::not_found(format!(
                             "collection {} not found",
@@ -342,7 +342,7 @@ fn execution_context_for_inner(
     let folders = match collection.as_ref() {
         Some(collection) => store
             .list_folders(&workspace, &collection.id)
-            .map_err(command_error)?,
+            .map_err(into_app_error)?,
         None => Vec::new(),
     };
 
@@ -357,12 +357,12 @@ fn execution_context_for_inner(
         let environment = match environment_id
             .map(EnvironmentId::new)
             .transpose()
-            .map_err(command_error)?
+            .map_err(into_app_error)?
         {
             Some(environment_id) => Some(
                 store
                     .get_environment(&workspace, &environment_id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| {
                         AppError::not_found(format!(
                             "environment {} not found",
@@ -374,18 +374,20 @@ fn execution_context_for_inner(
         };
         let globals = store
             .list_global_variables(workspace_id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let global_profile_vars = store
             .active_global_profile()
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .map(|profile| profile.variables)
             .unwrap_or_default();
-        let app_globals = store.list_app_global_variables().map_err(command_error)?;
+        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
         (environment, globals, global_profile_vars, app_globals)
     };
     let (cookie_jar, certificates) = if include_transport {
         (
-            store.list_cookie_jar(workspace_id).map_err(command_error)?,
+            store
+                .list_cookie_jar(workspace_id)
+                .map_err(into_app_error)?,
             enabled_certificates(store, workspace_id)?,
         )
     } else {
@@ -413,7 +415,9 @@ pub(crate) fn with_transport(
     workspace_id: &str,
     context: &mut ExecutionContext,
 ) -> Result<(), AppError> {
-    context.cookie_jar = store.list_cookie_jar(workspace_id).map_err(command_error)?;
+    context.cookie_jar = store
+        .list_cookie_jar(workspace_id)
+        .map_err(into_app_error)?;
     context.certificates = enabled_certificates(store, workspace_id)?;
     Ok(())
 }
@@ -425,7 +429,7 @@ fn enabled_certificates(
 ) -> Result<Vec<TlsCertificate>, AppError> {
     Ok(store
         .list_tls_certificates(workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .filter(|certificate| certificate.enabled)
         .collect())

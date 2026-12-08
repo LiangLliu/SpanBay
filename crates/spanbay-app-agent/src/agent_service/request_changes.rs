@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
 use crate::agent::tools::fs::unified_diff;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 use crate::error::AppError;
 use crate::workspace::models::Request;
 use crate::workspace::{FolderId, RequestId, WorkspaceId, WorkspaceStore};
@@ -68,8 +68,8 @@ fn ids_of(row: &FileChange) -> Result<(WorkspaceId, RequestId), AppError> {
         .split_once('/')
         .ok_or_else(|| AppError::internal("a saved-request change without its request id"))?;
     Ok((
-        WorkspaceId::new(workspace).map_err(command_error)?,
-        RequestId::new(request).map_err(command_error)?,
+        WorkspaceId::new(workspace).map_err(into_app_error)?,
+        RequestId::new(request).map_err(into_app_error)?,
     ))
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn journal_request_write(
     // A savepoint of the caller's transaction: a row that cannot be stored leaves the write
     // unjournaled instead of failing it, as a file change does.
     let inserted = store.with_transaction(
-        |_| store.insert_file_change(&row).map_err(command_error),
+        |_| store.insert_file_change(&row).map_err(into_app_error),
         |error| AppError::database(error.to_string()),
     );
     Ok(inserted.is_ok().then_some(row))
@@ -202,7 +202,7 @@ pub(crate) fn undo_request_change(
         |_| {
             let current = store
                 .get_request(&workspace_id, &request_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             let unchanged = match &current {
                 Some(current) => normalized(current)? == after.request,
                 None => false,
@@ -212,7 +212,7 @@ pub(crate) fn undo_request_change(
             }
             match &before {
                 Some(before) => {
-                    store.save_request(before).map_err(command_error)?;
+                    store.save_request(before).map_err(into_app_error)?;
                     match before.agent_touched_ms {
                         Some(touched) => store
                             .mark_request_agent_touched(
@@ -220,17 +220,17 @@ pub(crate) fn undo_request_change(
                                 request_id.as_str(),
                                 touched,
                             )
-                            .map_err(command_error)?,
+                            .map_err(into_app_error)?,
                         None => store
                             .clear_request_agent_touched(workspace_id.as_str(), request_id.as_str())
-                            .map_err(command_error)?,
+                            .map_err(into_app_error)?,
                     };
                 }
                 None => {
                     if current.is_some() {
                         store
                             .delete_request(&workspace_id, &request_id)
-                            .map_err(command_error)?;
+                            .map_err(into_app_error)?;
                     }
                     delete_empty_folders(&store, &workspace_id, &after.created_folders)?;
                 }
@@ -252,12 +252,12 @@ fn delete_empty_folders(
     }
     let requests = store
         .list_requests(workspace_id.as_str())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     for id in created.iter().rev() {
-        let folder_id = FolderId::new(id).map_err(command_error)?;
+        let folder_id = FolderId::new(id).map_err(into_app_error)?;
         let Some(folder) = store
             .get_folder(workspace_id, &folder_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
         else {
             continue;
         };
@@ -266,13 +266,13 @@ fn delete_empty_folders(
             .any(|request| request.folder_id.as_ref() == Some(&folder_id));
         let holds_folder = store
             .list_folders(workspace_id, &folder.collection_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .iter()
             .any(|other| other.parent_folder_id.as_ref() == Some(&folder_id));
         if !holds_request && !holds_folder {
             store
                 .delete_folder(workspace_id, &folder_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
         }
     }
     Ok(())

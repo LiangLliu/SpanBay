@@ -1,8 +1,8 @@
-//! The frozen IPC view of one model catalog row (`CatalogEntryDto`).
+//! The summary DTO of one model catalog row (`CatalogEntry`).
 
 use serde::{Deserialize, Serialize};
 
-/// Metadata of one model as the catalog lookup commands return it; the full row is
+/// Metadata of one model as the catalog lookup use-cases return it; the full row is
 /// [`crate::model_catalog::ModelRecord`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

@@ -10,36 +10,32 @@
 //! every function of this module untouched, and URL sync treats the non-routable label of a
 //! provider target like any other URL text.
 //!
-//! # Keeping a synchronous copy of the URL sync
+//! # URL sync contract
 //!
-//! URL sync runs on every keystroke, and an IPC round trip per keystroke makes the URL bar lag
-//! and lets a slow answer overwrite newer typing. A shell therefore MAY keep a local synchronous
-//! copy of the five URL functions, **provided** it passes every case in
-//! `fixtures/url-sync-cases.json` (generated from this module, consumed by
-//! `tests/url_sync_fixture.rs` here and by `src/api/logic/requestModel.test.ts`). The core stays
-//! the specification: when a case changes, the fixture changes first. Everything else here
-//! (drafts, effective auth) is not hot and always goes through the core.
+//! URL sync runs synchronously on every keystroke (`sync_request_url`, `url_with_query_params`,
+//! `query_params_from_url`, `path_variable_names`, `merge_path_variables`) and is pinned by
+//! `fixtures/url-sync-cases.json` (verified by
+//! `crates/spanbay-core/tests/rule_conformance/url_sync_fixture.rs`). The core is the
+//! specification: when a case changes, the fixture is updated alongside this module.
 //!
-//! # Deliberate differences from the former TypeScript (`draft.ts`)
+//! # URL and token rules
 //!
 //! * One `{{variable}}` token definition everywhere: `{{`, one or more characters that are
 //!   neither `{` nor `}`, `}}`. Tokens are never encoded or decoded; they keep `+`, `%`, `&`, `=`
-//!   and spaces untouched in both directions (the TS decoded `{{x+y}}` into `{{x y}}`, and split
-//!   `{{p&q}}` into two pairs).
+//!   and spaces untouched in both directions.
 //! * Query encoding is the `encodeURIComponent` set (everything but `A-Za-z0-9-_.!~*'()` is
 //!   `%XX`, a space is `%20`, never `+`), outside tokens. The executor (`executor/request.rs`)
 //!   re-serialises with `application/x-www-form-urlencoded` at send time, but it first *decodes*
 //!   the URL text with the same form decoding used here (`+` and `%20` are both a space,
 //!   `%2B` is `+`), so the URL bar text and the sent request always carry identical keys and
 //!   values; the bar keeps the readable `%20` form.
-//! * The query is the text after the first `?` **before** the first `#`. The TS parsed a `?`
-//!   that sat inside the fragment as a query. A URL without a `?` has no URL-backed rows
-//!   (the TS kept the previous rows, which left stale rows after deleting `?a=1` from the bar).
+//! * The query is the text after the first `?` **before** the first `#`. A URL without a `?` has
+//!   no URL-backed rows.
 //! * Editing the URL keeps the rows the URL cannot represent (disabled rows and enabled rows
-//!   with a blank key), appended after the rows parsed from the URL; the TS dropped them.
+//!   with a blank key), appended after the rows parsed from the URL.
 //! * Path variable names: a `:name` only counts right after a `/` (or at the start), exactly
-//!   where the executor substitutes it, so `host:port` and `a:b` are no longer variables; names
-//!   are listed in URL order (the TS listed every `:name` before every `{name}`).
+//!   where the executor substitutes it, so `host:port` and `a:b` are not variables; names are
+//!   listed in URL order.
 
 mod draft;
 mod effective_auth;

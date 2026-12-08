@@ -37,7 +37,7 @@ cargo xtask docs                                                        # 文档
 cargo test -p spanbay-desktop --locked                                 # 无头桌面宿主与 Reducer 测试
 cargo test -p spanbay-gpui --features test-support --locked -- --nocapture
 cargo test -p spanbay-app --locked <名称片段>                           # 某个 crate 内按名称过滤
-cargo test -p spanbay-core --test ipc_contract --locked                # 跨 crate 集成测试目标
+cargo test -p spanbay-core --test use_case_contract --locked           # 跨 crate 集成测试目标
 ```
 
 改动后的最小检查集（完整矩阵见 `docs/development.md` §2.4）：

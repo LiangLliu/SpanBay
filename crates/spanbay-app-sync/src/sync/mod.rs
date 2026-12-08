@@ -336,7 +336,7 @@ pub fn attach_auto_export(state: &crate::app::AppState) {
                     Some(store) => store,
                     slot => slot.insert(
                         crate::workspace::WorkspaceStore::open(&path)
-                            .map_err(crate::app::command_error)?,
+                            .map_err(crate::app::into_app_error)?,
                     ),
                 };
                 crate::sync_service::auto_export_on_store(store, skills_dir.as_deref())

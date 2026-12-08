@@ -17,7 +17,7 @@ use crate::sync::{
 use crate::workspace::WorkspaceStore;
 
 use crate::agent::skills::discover;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// The directory to use: the explicit argument, else `settings.sync.directory`.
 fn resolve_directory(directory: Option<String>, settings: &Settings) -> Result<PathBuf, AppError> {
@@ -247,7 +247,7 @@ fn remember(
     }
     store
         .update_sync_export_files(&dir.display().to_string(), &changed, &exported.forgotten)
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// What the background exporter runs: exports when `auto_export` is on and a directory is set.
@@ -261,7 +261,7 @@ pub(crate) fn auto_export_job(
     db_path: &Path,
     managed_skills_dir: Option<&Path>,
 ) -> Result<bool, AppError> {
-    let store = WorkspaceStore::open(db_path).map_err(command_error)?;
+    let store = WorkspaceStore::open(db_path).map_err(into_app_error)?;
     auto_export_on_store(&store, managed_skills_dir)
 }
 
@@ -269,7 +269,7 @@ pub(crate) fn auto_export_on_store(
     store: &WorkspaceStore,
     managed_skills_dir: Option<&Path>,
 ) -> Result<bool, AppError> {
-    let settings = Settings::from_rows(&store.list_app_settings().map_err(command_error)?);
+    let settings = Settings::from_rows(&store.list_app_settings().map_err(into_app_error)?);
     if !settings.sync.auto_export || settings.sync.directory.is_empty() {
         return Ok(false);
     }
@@ -531,7 +531,7 @@ pub fn sync_remove_secrets_impl(
     let written = sync::remove_secrets(&dir)?;
     let key = dir.display().to_string();
     let store = state.store();
-    let owned = store.list_sync_export_files(&key).map_err(command_error)?;
+    let owned = store.list_sync_export_files(&key).map_err(into_app_error)?;
     let known: Vec<(String, String)> = written
         .iter()
         .filter(|(path, _)| owned.contains_key(path))
@@ -539,7 +539,7 @@ pub fn sync_remove_secrets_impl(
         .collect();
     store
         .update_sync_export_files(&key, &known, &[])
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(SyncRemoveSecretsResult {
         files_rewritten: u32::try_from(written.len()).unwrap_or(u32::MAX),
     })

@@ -1,8 +1,8 @@
 //! Runner data parsing, history paging, save destinations, script catalog, validation messages.
 //!
-//! Single responsibility: the small pieces of UI-side logic that used to live in TypeScript
-//! (runner data dialog, history panel, save-request dialog, script snippets, form pre-checks),
-//! as plain use-cases any shell can call.
+//! Single responsibility: pure UI-supporting logic (runner data dialog, history panel,
+//! save-request dialog, script snippets, form pre-checks) exposed as plain use-cases any shell
+//! can call.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ use crate::{
     workspace::{ExecutionHistoryEntry, HistoryCursor, HistoryFilter, HistoryRunSummary},
 };
 
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 
 mod history_remove;
 #[cfg(test)]
@@ -77,7 +77,7 @@ pub fn history_page_impl(
     let rows = state
         .store()
         .query_execution_history(&workspace_id, &filter, page_size, cursor.as_ref())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let dropped = state.mock_history.dropped();
     Ok(HistoryPageDto {
         entries: rows.entries,
@@ -125,7 +125,7 @@ pub fn history_run_children_impl(
             HISTORY_MAX_PAGE_SIZE,
             cursor.as_ref(),
         )
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(HistoryPageDto {
         entries: rows.entries,
         next_cursor: rows.next_cursor.as_ref().map(HistoryCursor::encode),

@@ -14,7 +14,7 @@ use crate::workspace::models::{
     Assertion, AssertionOp, AssertionTarget, Environment, HttpMethod, KeyValue, WorkspaceId,
 };
 
-use super::super::{AppState, command_error, ensure_workspace_exists};
+use super::super::{AppState, ensure_workspace_exists, into_app_error};
 use super::new_entity_id;
 
 /// Route kinds the workbench offers: the HTTP methods, `ANY` and the `CRUD` route type.
@@ -158,19 +158,19 @@ pub(super) fn mock_server_new_with(
         ensure_workspace_exists(&store, workspace_id)?;
         let names: Vec<String> = store
             .list_mock_servers(workspace_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .into_iter()
             .map(|server| server.name)
             .collect();
         (
             names,
-            store.list_mock_server_ports().map_err(command_error)?,
+            store.list_mock_server_ports().map_err(into_app_error)?,
         )
     };
     let defaults = state.settings().mock.clone();
     Ok(MockServer {
         id: new_entity_id("mock"),
-        workspace_id: WorkspaceId::new(workspace_id).map_err(command_error)?,
+        workspace_id: WorkspaceId::new(workspace_id).map_err(into_app_error)?,
         name: unused_name("Local mock", "Mock server", &names),
         port: first_free_port(defaults.first_port, &ports, is_bindable)?,
         endpoint_prefix: String::new(),
@@ -297,14 +297,14 @@ pub fn flow_new(state: &AppState, workspace_id: &str) -> Result<Flow, AppError> 
         ensure_workspace_exists(&store, workspace_id)?;
         store
             .list_flows(workspace_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .into_iter()
             .map(|flow| flow.name)
             .collect()
     };
     Ok(Flow {
         id: new_entity_id("flow"),
-        workspace_id: WorkspaceId::new(workspace_id).map_err(command_error)?,
+        workspace_id: WorkspaceId::new(workspace_id).map_err(into_app_error)?,
         name: unused_name("Smoke flow", "Flow", &names),
         description: String::new(),
         steps: Vec::new(),
@@ -348,5 +348,5 @@ pub fn flow_step_new(flow: &Flow) -> FlowStep {
 /// Builds a blank, unsaved environment for `workspace_id`.
 pub fn environment_new(workspace_id: &str) -> Result<Environment, AppError> {
     Environment::new(new_entity_id("env"), workspace_id, "Untitled Environment")
-        .map_err(command_error)
+        .map_err(into_app_error)
 }

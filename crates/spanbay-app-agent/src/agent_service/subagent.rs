@@ -30,7 +30,7 @@ use super::run::{finish, initial_summary, prepare};
 use super::sessions::load_session;
 use super::tools::Role;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// The model a child with a role runs on: the role, the session target and the model's name
 /// form for the report's first line.
@@ -53,7 +53,7 @@ fn image_parts(
     let attachments = state
         .store()
         .list_session_attachments(session_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     ids.iter()
         .map(|id| {
             let found = attachments
@@ -210,7 +210,7 @@ fn begin(
         state
             .store()
             .save_agent_session(&existing)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         (existing, false)
     } else {
         let session = AgentSession {
@@ -249,7 +249,7 @@ fn begin(
         state
             .store()
             .save_agent_session(&session)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         (session, true)
     };
     let started = (|| {
@@ -271,7 +271,7 @@ fn begin(
         // The run row first, with the store released before the message takes it again.
         let inserted = state.store().insert_agent_run(&run.summary());
         let stored = inserted
-            .map_err(command_error)
+            .map_err(into_app_error)
             .and_then(|()| store_user_message(state, &user));
         match stored {
             Ok(user) => Ok((run, user)),

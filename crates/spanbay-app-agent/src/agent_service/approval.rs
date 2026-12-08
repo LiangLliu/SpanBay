@@ -13,7 +13,7 @@ use crate::agent::permissions::{PermissionAction, PermissionRule};
 use crate::agent::tools::ask_user;
 use crate::error::AppError;
 
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// What an answer leaves behind.
 enum Remembered {
@@ -182,7 +182,7 @@ fn save_remembered(
             state
                 .store()
                 .save_permission_rule(&rule)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .id,
         ),
         Remembered::ToolPolicy(mut policy) => {
@@ -191,10 +191,10 @@ fn save_remembered(
             let store = state.store();
             let before = store
                 .list_tool_policy()
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .into_iter()
                 .find(|existing| existing.tool_key == policy.tool_key);
-            store.set_tool_policy(&policy).map_err(command_error)?;
+            store.set_tool_policy(&policy).map_err(into_app_error)?;
             Saved::ToolPolicy {
                 tool_key: policy.tool_key,
                 before,

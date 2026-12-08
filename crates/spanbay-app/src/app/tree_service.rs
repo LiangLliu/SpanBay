@@ -20,7 +20,7 @@ use crate::workspace::{
 };
 
 use super::undo_store::{UndoHeld, UndoStore, UndoToken};
-use super::{AppState, command_error, ensure_workspace_exists};
+use super::{AppState, ensure_workspace_exists, into_app_error};
 /// What a delete removed, and what a restore brought back or failed to bring back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -127,54 +127,54 @@ fn capture_and_delete(
 ) -> Result<Option<Held>, AppError> {
     match kind {
         DeletedKind::Request => {
-            let request_id = RequestId::new(id).map_err(command_error)?;
+            let request_id = RequestId::new(id).map_err(into_app_error)?;
             let Some(request) = store
                 .get_request(workspace, &request_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
             else {
                 return Ok(None);
             };
             store
                 .delete_request(workspace, &request_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             Ok(Some(Held::Request(Box::new(request))))
         }
         DeletedKind::Folder => {
-            let folder_id = FolderId::new(id).map_err(command_error)?;
+            let folder_id = FolderId::new(id).map_err(into_app_error)?;
             let Some(root) = store
                 .get_folder(workspace, &folder_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
             else {
                 return Ok(None);
             };
             let all = store
                 .list_folders(workspace, &root.collection_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             let collection_id = root.collection_id.clone();
             let folders = parents_first(&all, vec![root]);
             let removed: HashSet<&FolderId> = folders.iter().map(|folder| &folder.id).collect();
             let links = store
                 .folder_request_links(workspace, &collection_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .into_iter()
                 .filter(|(_, folder)| removed.contains(folder))
                 .collect();
             store
                 .delete_folder(workspace, &folder_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             Ok(Some(Held::Folder { folders, links }))
         }
         DeletedKind::Collection => {
-            let collection_id = CollectionId::new(id).map_err(command_error)?;
+            let collection_id = CollectionId::new(id).map_err(into_app_error)?;
             let Some(collection) = store
                 .get_collection(workspace, &collection_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
             else {
                 return Ok(None);
             };
             let all = store
                 .list_folders(workspace, &collection_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             let roots = all
                 .iter()
                 .filter(|folder| folder.parent_folder_id.is_none())
@@ -183,13 +183,13 @@ fn capture_and_delete(
             let folders = parents_first(&all, roots);
             let requests = store
                 .list_requests_by_collection(workspace.as_str(), &collection_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .into_iter()
                 .filter(|request| request.collection_id.as_ref() == Some(&collection_id))
                 .collect();
             store
                 .delete_collection(workspace, &collection_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             Ok(Some(Held::Collection {
                 collection: Box::new(collection),
                 folders,
@@ -208,7 +208,7 @@ pub(crate) fn delete_at(
     id: &str,
     now: Instant,
 ) -> Result<UndoToken, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     state.delete_undo.purge_at(now);
     let held = {
         let store = state.store();
@@ -283,10 +283,13 @@ pub(crate) fn snapshot_collection(
     workspace: &WorkspaceId,
     id: &CollectionId,
 ) -> Result<Option<CollectionSnapshot>, AppError> {
-    let Some(collection) = store.get_collection(workspace, id).map_err(command_error)? else {
+    let Some(collection) = store
+        .get_collection(workspace, id)
+        .map_err(into_app_error)?
+    else {
         return Ok(None);
     };
-    let all = store.list_folders(workspace, id).map_err(command_error)?;
+    let all = store.list_folders(workspace, id).map_err(into_app_error)?;
     let roots = all
         .iter()
         .filter(|folder| folder.parent_folder_id.is_none())
@@ -295,7 +298,7 @@ pub(crate) fn snapshot_collection(
     let folders = parents_first(&all, roots);
     let requests = store
         .list_requests_by_collection(workspace.as_str(), id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .filter(|request| request.collection_id.as_ref() == Some(id))
         .collect();
@@ -386,7 +389,7 @@ pub(crate) fn restore_at(
     token: &UndoToken,
     now: Instant,
 ) -> Result<RestoreReportDto, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     let deleted = state
         .delete_undo
         .peek_at(now, &workspace, &token.0)
@@ -405,7 +408,7 @@ pub(crate) fn restore_at(
 
 /// The text of a storage failure, for a report line.
 fn text(error: StorageError) -> String {
-    command_error(error).message().to_owned()
+    into_app_error(error).message().to_owned()
 }
 
 impl RestoreReportDto {

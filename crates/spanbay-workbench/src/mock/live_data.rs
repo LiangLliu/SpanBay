@@ -3,7 +3,7 @@
 //! Single responsibility: read the buckets next to the data the user saved (the "initial data"
 //! of the running configuration) and put one or all of them back. Reads copy at most
 //! [`MAX_BUCKET_BYTES`] of JSON per bucket and [`MAX_TOTAL_BYTES`] in all, so a large bucket
-//! cannot flood the IPC channel; the bucket lock is the one every CRUD request takes, so it is
+//! cannot flood the UI; the bucket lock is the one every CRUD request takes, so it is
 //! held only while one bucket is compared and serialised.
 
 use std::sync::Arc;

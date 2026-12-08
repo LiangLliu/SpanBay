@@ -13,7 +13,7 @@ use crate::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
 use crate::app::secret_hosts::declared_hosts;
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 
 /// Name of the tool.
@@ -60,10 +60,10 @@ fn list(state: &AppState, session_id: &str) -> Result<ToolOutput, AppError> {
         (
             store
                 .list_environments(workspace_id.as_str())
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
             store
                 .agent_touched_request_ids(workspace_id.as_str())
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
         )
     };
     let mut rows = Vec::with_capacity(environments.len());

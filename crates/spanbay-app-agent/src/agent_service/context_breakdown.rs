@@ -17,7 +17,7 @@ use super::model_info::resolve_model;
 use super::resolve::resolve;
 use super::sessions::load_session;
 use super::tools::Role;
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// Estimated tokens per part of the next request of one chat.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +80,7 @@ pub async fn agent_context_breakdown_impl(
         let history = state
             .store()
             .list_model_history(&id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         Ok::<_, AppError>((session, history))
     })
     .await??;

@@ -10,7 +10,7 @@ use super::super::prod_guard::guard_run;
 use super::super::run_activity::RunKind;
 use super::super::{
     AppState, CollectionRunStatus, CollectionRunSummary, RunCollectionInput, RunnerItem,
-    RunnerResult, command_error, new_run_id,
+    RunnerResult, into_app_error, new_run_id,
 };
 use super::context::{ExecutionContext, ExecutionMeta, blocking, execution_context_for};
 use super::pipeline::{Persistence, run_pipeline};
@@ -45,14 +45,14 @@ pub async fn run_collection_impl(
     let token = guard.token();
     let _running = state.track_run(RunKind::Collection);
 
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(command_error)?;
-    let collection_id = CollectionId::new(&input.collection_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
+    let collection_id = CollectionId::new(&input.collection_id).map_err(into_app_error)?;
     let environment_id = input
         .environment_id
         .as_deref()
         .map(EnvironmentId::new)
         .transpose()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let data = input.data.unwrap_or_default();
     let iterations = input
         .iterations
@@ -73,7 +73,7 @@ pub async fn run_collection_impl(
             let store = state.store();
             let collection = store
                 .get_collection(&workspace_id, &collection_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| {
                     AppError::not_found(format!("collection {} not found", collection_id.as_str()))
                 })?;
@@ -82,7 +82,7 @@ pub async fn run_collection_impl(
                 .map(|environment_id| {
                     store
                         .get_environment(&workspace_id, environment_id)
-                        .map_err(command_error)?
+                        .map_err(into_app_error)?
                         .ok_or_else(|| {
                             AppError::not_found(format!(
                                 "environment {} not found",
@@ -94,12 +94,12 @@ pub async fn run_collection_impl(
 
             let folders = store
                 .list_folders(&workspace_id, &collection.id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             // `list_requests_by_collection` is ordered by stored position, which is the
             // collection author's order. Never sort by name here.
             let requests = store
                 .list_requests_by_collection(collection.workspace_id.as_str(), &collection.id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             let requests = scope_run_requests(
                 requests,
                 &folders,
@@ -381,7 +381,7 @@ pub async fn run_collection_impl(
         state
             .store()
             .save_collection_run(&summary)
-            .map_err(command_error)
+            .map_err(into_app_error)
     })
     .await;
     if let Err(error) = saved {
@@ -501,7 +501,7 @@ async fn refresh_run_context(
             Some(
                 store
                     .list_cookie_jar(workspace_id.as_str())
-                    .map_err(command_error)?,
+                    .map_err(into_app_error)?,
             )
         } else {
             None
@@ -513,7 +513,7 @@ async fn refresh_run_context(
             .map(|id| {
                 store
                     .get_collection(&workspace_id, &id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| {
                         AppError::not_found(format!("collection {} not found", id.as_str()))
                     })
@@ -523,7 +523,7 @@ async fn refresh_run_context(
             .map(|id| {
                 store
                     .get_environment(&workspace_id, &id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| {
                         AppError::not_found(format!("environment {} not found", id.as_str()))
                     })
@@ -531,7 +531,7 @@ async fn refresh_run_context(
             .transpose()?;
         let globals = store
             .list_global_variables(workspace_id.as_str())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         Ok((cookie_jar, Some((collection, environment, globals))))
     })
     .await?;

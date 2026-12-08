@@ -24,9 +24,9 @@ use spanbay_model::OAuth2ClientAuth;
 
 use super::environment_service::{DefineVariableInput, VariableScope, environment_variable_define};
 use super::execution_service::{execution_context, execution_context_for};
-use super::{AppState, command_error, current_time_ms};
+use super::{AppState, current_time_ms, into_app_error};
 
-/// Input of every token-card command: the saved `OAuth2` auth and where its `{{variables}}`
+/// Input of every token-card use-case: the saved `OAuth2` auth and where its `{{variables}}`
 /// resolve.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthTokenInput {
@@ -46,7 +46,7 @@ pub struct OAuthTokenInput {
     pub auth: AuthConfig,
 }
 
-/// What the token card shows about a stored token; the token itself never crosses IPC.
+/// What the token card shows about a stored token; the token itself never leaves the core in a DTO.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenInfoDto {
     /// The server's `token_type` (`Bearer` when it did not say).
@@ -112,15 +112,15 @@ fn resolve(state: &AppState, input: &OAuthTokenInput) -> Result<Resolved, AppErr
     else {
         return Err(AppError::validation("the request's auth is not OAuth 2.0"));
     };
-    let workspace = WorkspaceId::new(&input.workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
     // The send path resolves the same templates in the request's collection scope, so the token
     // key the card derives matches the one the executor looks up.
     let (scopes, certificates): (VariableScopes, Vec<TlsCertificate>) = {
         let store = state.store();
         let request = match input.request_id.as_deref() {
             Some(id) => store
-                .get_request(&workspace, &RequestId::new(id).map_err(command_error)?)
-                .map_err(command_error)?,
+                .get_request(&workspace, &RequestId::new(id).map_err(into_app_error)?)
+                .map_err(into_app_error)?,
             None => None,
         };
         let context = match request {

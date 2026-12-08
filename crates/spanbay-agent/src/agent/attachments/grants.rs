@@ -1,9 +1,9 @@
-//! Which file paths the webview may ask the core to read: only those the operating system handed
+//! Which file paths the UI may ask the core to read: only those the operating system handed
 //! to this window as a drag-drop or a file-picker answer in the last minute.
 //!
 //! Remembers `(window, canonical path, time)` triples and hands each back once. The shell records
-//! grants from the native drop event and the native picker, never from a command the webview can
-//! call, so the webview cannot name a path it was not given. Time is passed in, so tests need no
+//! grants from the native drop event and the native picker, never from an unverified caller path,
+//! so a caller cannot name a path it was not given. Time is passed in, so tests need no
 //! sleeping.
 
 use std::path::{Path, PathBuf};

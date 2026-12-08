@@ -18,7 +18,7 @@ use crate::workspace::{
     effective_auth,
 };
 
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 
 /// A saved request that uses an unresolved token: enough to list it without a second lookup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,9 +78,9 @@ pub fn environment_unresolved_scan_impl(
     workspace_id: String,
     environment_id: Option<String>,
 ) -> Result<Vec<UnresolvedVariableDto>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let environment_id = environment_id
-        .map(|id| EnvironmentId::new(&id).map_err(command_error))
+        .map(|id| EnvironmentId::new(&id).map_err(into_app_error))
         .transpose()?;
     let (environment, globals, global_profile, app_globals, collections, folders, requests, flows) = {
         let store = state.store();
@@ -89,7 +89,7 @@ pub fn environment_unresolved_scan_impl(
             Some(environment_id) => {
                 store
                     .get_environment(&workspace, environment_id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| {
                         AppError::not_found(format!(
                             "environment {} not found in workspace {workspace_id}",
@@ -102,27 +102,27 @@ pub fn environment_unresolved_scan_impl(
         };
         let collections = store
             .list_collections(&workspace_id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let folders = store
             .list_workspace_folders(&workspace)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let global_profile = store
             .active_global_profile()
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .map(|profile| profile.variables)
             .unwrap_or_default();
-        let app_globals = store.list_app_global_variables().map_err(command_error)?;
+        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
         (
             environment,
             store
                 .list_global_variables(&workspace_id)
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
             global_profile,
             app_globals,
             collections,
             folders,
-            store.list_requests(&workspace_id).map_err(command_error)?,
-            store.list_flows(&workspace_id).map_err(command_error)?,
+            store.list_requests(&workspace_id).map_err(into_app_error)?,
+            store.list_flows(&workspace_id).map_err(into_app_error)?,
         )
     };
 

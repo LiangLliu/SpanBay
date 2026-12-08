@@ -16,7 +16,7 @@ use crate::workspace::{
 
 use super::factory_service::new_entity_id;
 use super::tree_service::snapshot_collection;
-use super::{AppState, command_error, ensure_workspace_exists};
+use super::{AppState, ensure_workspace_exists, into_app_error};
 
 /// What a copy duplicates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +62,7 @@ pub struct CopyItemResult {
 }
 
 fn fresh_folder_id() -> Result<FolderId, AppError> {
-    FolderId::new(new_entity_id("fold")).map_err(command_error)
+    FolderId::new(new_entity_id("fold")).map_err(into_app_error)
 }
 
 /// The fresh id `map` gave `id`.
@@ -73,7 +73,7 @@ fn mapped(map: &HashMap<FolderId, FolderId>, id: &FolderId) -> Result<FolderId, 
 }
 
 fn fresh_request_id() -> Result<RequestId, AppError> {
-    RequestId::new(new_entity_id("req")).map_err(command_error)
+    RequestId::new(new_entity_id("req")).map_err(into_app_error)
 }
 
 /// `name`, or `name (copy)`, `name (copy 2)`, … when `taken` already uses it (ignoring case).
@@ -130,20 +130,20 @@ fn copy_requests(
 /// `NotFound` for an unknown source, target workspace, collection or folder; `Validation` for a
 /// folder copy without a target collection or into its own subtree.
 pub fn tree_copy_impl(state: &AppState, input: CopyItemInput) -> Result<CopyItemResult, AppError> {
-    let source_workspace = WorkspaceId::new(&input.workspace_id).map_err(command_error)?;
-    let target_workspace = WorkspaceId::new(&input.target_workspace_id).map_err(command_error)?;
+    let source_workspace = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
+    let target_workspace = WorkspaceId::new(&input.target_workspace_id).map_err(into_app_error)?;
     let target_collection = input
         .target_collection_id
         .as_deref()
         .map(CollectionId::new)
         .transpose()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let target_folder = input
         .target_folder_id
         .as_deref()
         .map(FolderId::new)
         .transpose()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let store = state.store();
     ensure_workspace_exists(&store, target_workspace.as_str())?;
     // The destination collection and folder must belong to the target workspace.
@@ -151,7 +151,7 @@ pub fn tree_copy_impl(state: &AppState, input: CopyItemInput) -> Result<CopyItem
         Some(id) => Some(
             store
                 .get_collection(&target_workspace, id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| {
                     AppError::not_found(format!("collection {} not found", id.as_str()))
                 })?,
@@ -161,7 +161,7 @@ pub fn tree_copy_impl(state: &AppState, input: CopyItemInput) -> Result<CopyItem
     if let Some(folder) = &target_folder {
         let found = store
             .get_folder(&target_workspace, folder)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .filter(|found| Some(&found.collection_id) == target_collection.as_ref());
         if found.is_none() {
             return Err(AppError::not_found(format!(
@@ -212,10 +212,10 @@ fn copy_request(
     destination: Option<&Collection>,
     target_folder: Option<&FolderId>,
 ) -> Result<CopyItemResult, AppError> {
-    let request_id = RequestId::new(id).map_err(command_error)?;
+    let request_id = RequestId::new(id).map_err(into_app_error)?;
     let mut request = store
         .get_request(source_workspace, &request_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("request {id} not found")))?;
     let same_place = source_workspace == target_workspace
         && request.collection_id.as_ref() == destination.map(|collection| &collection.id)
@@ -229,7 +229,7 @@ fn copy_request(
     request.collection_id = destination.map(|collection| collection.id.clone());
     request.folder_id = target_folder.cloned();
     request.agent_touched_ms = None;
-    store.save_request(&request).map_err(command_error)?;
+    store.save_request(&request).map_err(into_app_error)?;
     Ok(CopyItemResult {
         workspace_id: target_workspace.as_str().to_owned(),
         id: request.id.as_str().to_owned(),
@@ -247,14 +247,14 @@ fn copy_folder(
     destination: Collection,
     target_folder: Option<&FolderId>,
 ) -> Result<CopyItemResult, AppError> {
-    let folder_id = FolderId::new(id).map_err(command_error)?;
+    let folder_id = FolderId::new(id).map_err(into_app_error)?;
     let root = store
         .get_folder(source_workspace, &folder_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("folder {id} not found")))?;
     let source_folders = store
         .list_folders(source_workspace, &root.collection_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     // The subtree, parents first.
     let mut subtree = vec![root.clone()];
     let mut index = 0;
@@ -281,7 +281,7 @@ fn copy_folder(
     }
     let target_folders = store
         .list_folders(target_workspace, &destination.id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let siblings: Vec<&str> = target_folders
         .iter()
         .filter(|folder| folder.parent_folder_id.as_ref() == target_folder)
@@ -316,7 +316,7 @@ fn copy_folder(
     let source_folder_ids: Vec<FolderId> = map.keys().cloned().collect();
     let requests = store
         .list_requests_by_folders(source_workspace.as_str(), &source_folder_ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let requests = copy_requests(requests, target_workspace, &destination.id, &map, None)?;
     // The save covers the destination's folders too: a copied folder's parent must be in it.
     let mut folders = target_folders;
@@ -328,7 +328,7 @@ fn copy_folder(
     folders.extend(copies);
     store
         .save_imported_collection(&destination, &folders, &requests)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(CopyItemResult {
         workspace_id: target_workspace.as_str().to_owned(),
         id: new_root,
@@ -344,13 +344,13 @@ fn copy_collection(
     target_workspace: &WorkspaceId,
     id: &str,
 ) -> Result<CopyItemResult, AppError> {
-    let collection_id = CollectionId::new(id).map_err(command_error)?;
+    let collection_id = CollectionId::new(id).map_err(into_app_error)?;
     let (mut collection, folders, requests) =
         snapshot_collection(store, source_workspace, &collection_id)?
             .ok_or_else(|| AppError::not_found(format!("collection {id} not found")))?;
     let existing = store
         .list_collections(target_workspace.as_str())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let names: Vec<&str> = existing.iter().map(|other| other.name.as_str()).collect();
     collection.name = free_name(&collection.name, &names);
     collection.position = existing
@@ -358,7 +358,7 @@ fn copy_collection(
         .map(|other| other.position + 1)
         .max()
         .unwrap_or(0);
-    collection.id = CollectionId::new(new_entity_id("col")).map_err(command_error)?;
+    collection.id = CollectionId::new(new_entity_id("col")).map_err(into_app_error)?;
     collection.workspace_id = target_workspace.clone();
     let mut map: HashMap<FolderId, FolderId> = HashMap::new();
     for folder in &folders {
@@ -378,7 +378,7 @@ fn copy_collection(
     let requests = copy_requests(requests, target_workspace, &collection.id, &map, None)?;
     store
         .save_imported_collection(&collection, &folders, &requests)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(CopyItemResult {
         workspace_id: target_workspace.as_str().to_owned(),
         id: collection.id.as_str().to_owned(),

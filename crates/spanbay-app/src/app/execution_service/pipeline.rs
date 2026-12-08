@@ -5,8 +5,8 @@ use super::super::secret_hosts::{
     carried_secret, ensure_secret_hosts_declared, host_of_url, sent_credential_values,
 };
 use super::super::{
-    AppState, clear_stale_history_refs, command_error, cookie_jar_timestamp, execution_history_id,
-    execution_history_timestamp,
+    AppState, clear_stale_history_refs, cookie_jar_timestamp, execution_history_id,
+    execution_history_timestamp, into_app_error,
 };
 use super::context::{ExecutionContext, ExecutionMeta, SentCredentials, blocking};
 use super::scripts::{
@@ -681,10 +681,10 @@ async fn agent_send_policy(
             (
                 store
                     .agent_touched_request_ids(request.workspace_id.as_str())
-                    .map_err(command_error)?,
+                    .map_err(into_app_error)?,
                 store
                     .get_request(&request.workspace_id, &request.id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .is_some(),
             )
         };
@@ -755,7 +755,7 @@ async fn persist_successful_execution(
                 &response.call_chain,
             )
     })
-    .map_err(command_error)?;
+    .map_err(into_app_error)?;
     // "Disable cookie jar" also keeps this request's response cookies out of the jar.
     let cookies = if stores_cookies && request.network_options.send_cookies {
         response_cookie_entries(request, response)
@@ -820,7 +820,7 @@ pub(crate) fn save_execution_history_if_workspace_exists(
     let store = state.store();
     if store
         .get_workspace(&history_entry.workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .is_none()
     {
         return Ok(false);
@@ -830,7 +830,7 @@ pub(crate) fn save_execution_history_if_workspace_exists(
 
     store
         .save_execution_history(history_entry)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
 
     Ok(true)
 }
@@ -897,7 +897,7 @@ pub(crate) fn store_response_cookies(
     let store = state.store();
     if store
         .get_workspace(workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .is_none()
     {
         return Ok(false);
@@ -905,14 +905,14 @@ pub(crate) fn store_response_cookies(
 
     let source_request_id = store
         .get_request(workspace_id, request_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .map(|_| request_id.clone());
     for entry in &mut entries {
         entry.source_request_id = source_request_id.clone();
     }
     store
         .save_cookie_jar_entries(workspace_id.as_str(), &entries)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
 
     Ok(true)
 }

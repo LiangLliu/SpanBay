@@ -12,7 +12,7 @@ use super::context_payload::MAX_CONTEXTS_PER_MESSAGE;
 use super::host::blocking;
 use super::run::{dispatch_next, queue_changed, queued_context_parts, requeue_front};
 use super::sessions::{load_session, validate_user_parts_with_contexts};
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// A queued message's content from the command's arguments.
 fn content(parts: Vec<HubPart>, skills: Vec<String>, contexts: &[ContextRef]) -> QueuedContent {
@@ -27,7 +27,7 @@ fn content(parts: Vec<HubPart>, skills: Vec<String>, contexts: &[ContextRef]) ->
 }
 
 fn queue_of(state: &AppState, session_id: &str) -> Result<Vec<QueuedTurn>, AppError> {
-    state.store().list_queue(session_id).map_err(command_error)
+    state.store().list_queue(session_id).map_err(into_app_error)
 }
 
 /// Queues `content` (its parts validated like any user message) behind the chat's active run and
@@ -48,9 +48,9 @@ fn add_queue(
     let store = state.store();
     store
         .add_queued_turn(session_id, content)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::conflict("Queue is full (5)"))?;
-    store.list_queue(session_id).map_err(command_error)
+    store.list_queue(session_id).map_err(into_app_error)
 }
 
 /// Replaces the content of queued message `queue_id` and returns the queue.
@@ -71,13 +71,13 @@ fn update_queue(
     let store = state.store();
     if !store
         .update_queued_turn(session_id, queue_id, content)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         return Err(AppError::not_found(format!(
             "queued message {queue_id} not found"
         )));
     }
-    store.list_queue(session_id).map_err(command_error)
+    store.list_queue(session_id).map_err(into_app_error)
 }
 
 /// Removes queued message `queue_id` and returns the queue.
@@ -90,21 +90,21 @@ fn remove_queue(
     let store = state.store();
     if !store
         .remove_queued_turn(session_id, queue_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         return Err(AppError::not_found(format!(
             "queued message {queue_id} not found"
         )));
     }
-    store.list_queue(session_id).map_err(command_error)
+    store.list_queue(session_id).map_err(into_app_error)
 }
 
 /// Empties the chat's queue and returns it (empty).
 fn clear_queue(state: &AppState, session_id: &str) -> Result<Vec<QueuedTurn>, AppError> {
     load_session(state, session_id)?;
     let store = state.store();
-    store.clear_queue(session_id).map_err(command_error)?;
-    store.list_queue(session_id).map_err(command_error)
+    store.clear_queue(session_id).map_err(into_app_error)?;
+    store.list_queue(session_id).map_err(into_app_error)
 }
 
 /// The chat's queued messages, first to run first.
@@ -234,7 +234,7 @@ pub async fn agent_queue_steer_impl(
         let removed = state
             .store()
             .take_queued_turn(&id, &queued)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         Ok::<_, AppError>(removed.map(|_| SteerMessage {
             parts: content.parts,
             context_parts,

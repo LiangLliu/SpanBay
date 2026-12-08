@@ -19,7 +19,7 @@ use crate::agent::git_head::read_head;
 use crate::agent::instructions::select;
 use crate::agent::skills::discover_skills;
 use crate::agent::tools::fs::{PathGuard, approval_reason, canonical_workspace, check_workspace};
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 /// Skill folders of a workspace, relative to it (the folders `agent::skills` scans).
 const WORKSPACE_SKILL_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
@@ -160,7 +160,7 @@ pub fn agent_workspace_info_impl(state: &AppState, path: &str) -> Result<Workspa
     info.trusted = state
         .store()
         .is_folder_trusted(&key)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if info.trusted {
         let trust = super::trust::folder_trust(state, &root);
         info.instructions_changed = !trust.pinned;
@@ -548,7 +548,7 @@ pub fn workspace_search_files_impl(
     let bound_folders = state
         .store()
         .agent_session_folders()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let is_bound = bound_folders.iter().any(|dir| {
         dir == &key
             || fs::canonicalize(dir)

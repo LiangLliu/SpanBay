@@ -397,12 +397,12 @@ fn flow_issues_cover_every_rule_and_match_the_save_error() {
     assert_eq!(error.message(), "flow name cannot be blank");
 }
 
-/// `fixtures/demo-conformance/mock-validation.json`: the issue fields, also asserted against the
-/// demo's copy of the rules (`src/features/mock/demoRules.test.ts`).
+/// `fixtures/rule-conformance/mock-validation.json`: pins the validation issue fields against the
+/// shared conformance fixture.
 #[test]
 fn mock_server_issues_match_the_shared_conformance_fixture() {
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/demo-conformance/mock-validation.json"
+        "../../../../../fixtures/rule-conformance/mock-validation.json"
     ))
     .unwrap();
     for case in fixture["cases"].as_array().unwrap() {

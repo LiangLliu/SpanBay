@@ -21,7 +21,7 @@ use crate::error::AppError;
 use crate::llm::hub::HubPart;
 
 use super::board::COST_LIMIT_STEP;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 const LAST_ANSWER_CHARS: usize = 180;
 const SUMMARY_MAX_CHARS: usize = 96;
@@ -61,19 +61,21 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
         Some(run) => run.summary(),
         None => store
             .get_agent_run(run_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| AppError::not_found(format!("agent run {run_id} not found")))?,
     };
     let parent_live_snap = live_parent.as_ref().map(|r| r.live_snapshot());
     let session = store
         .get_agent_session(&parent_summary.session_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let extra = store
         .agent_run_extras(&[run_id.to_owned()])
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .remove(run_id)
         .unwrap_or_default();
-    let changes = store.agent_pending_changes(run_id).map_err(command_error)?;
+    let changes = store
+        .agent_pending_changes(run_id)
+        .map_err(into_app_error)?;
     let last_answer = store
         .agent_run_last_answer(run_id, LAST_ANSWER_CHARS)
         .ok()
@@ -88,7 +90,9 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
     let queue_paused = state.agent.runs.queue_paused(&parent_summary.session_id);
 
     // Load persisted child sub-agents and overlay live in-memory runs.
-    let stored_children = store.list_child_agent_runs(run_id).map_err(command_error)?;
+    let stored_children = store
+        .list_child_agent_runs(run_id)
+        .map_err(into_app_error)?;
     let mut children_map: ChildRunSnapshots = HashMap::new();
     let mut child_order: Vec<String> = Vec::new();
     for (summary, title) in stored_children {
@@ -134,7 +138,7 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
     all_run_ids.extend(child_order.iter().cloned());
     let all_calls = store
         .list_runs_tool_calls(&all_run_ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let mut calls_by_run: HashMap<String, Vec<AgentToolCallRecord>> = HashMap::new();
     for rec in all_calls {
         calls_by_run
@@ -566,7 +570,7 @@ pub fn agent_session_latest_topology_impl(
     let latest_id = state
         .store()
         .list_session_main_runs(session_id, 1)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .next()
         .map(|r| r.run_id);
@@ -589,7 +593,7 @@ pub fn agent_session_runs_impl(
     let mut runs = state
         .store()
         .list_session_main_runs(session_id, lim)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if let Some(active) = state.agent.runs.active_for_session(session_id)
         && active.kind == AgentRunKind::Main
     {
@@ -631,7 +635,7 @@ pub fn agent_all_runs_history_impl(
     let mut runs: Vec<AgentRunSummary> = state
         .store()
         .list_agent_runs(None, false, lim.saturating_mul(2))
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .filter(|r| r.kind == AgentRunKind::Main)
         .collect();
@@ -672,16 +676,16 @@ fn build_run_history_items(
         .collect();
     let (mut extras, all_calls, sessions, pending_changes, user_msgs) = {
         let store = state.store();
-        let extras = store.agent_run_extras(&run_ids).map_err(command_error)?;
+        let extras = store.agent_run_extras(&run_ids).map_err(into_app_error)?;
         let all_calls = store
             .list_runs_tool_calls(&run_ids)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let sessions = store
             .agent_session_board_meta(&session_ids)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let pending_changes = store
             .agent_pending_changes_batch(&run_ids)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let user_msgs = store
             .list_sessions_user_messages(&session_ids)
             .unwrap_or_default();

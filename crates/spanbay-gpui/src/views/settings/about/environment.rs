@@ -160,7 +160,7 @@ fn render_environment_rows(
             div()
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(SharedString::from(info.webview_version.clone())),
+                .child(SharedString::from(info.renderer.clone())),
         );
     rows = rows.child(info_row(
         crate::ui::Tr(lang).settings().about_system(),

@@ -262,7 +262,7 @@ pub fn agent_permission_rule_views_all_impl(
     let rules = state
         .store()
         .list_all_permission_rules()
-        .map_err(crate::app::command_error)?;
+        .map_err(crate::app::into_app_error)?;
     Ok(build_rule_views(state, rules))
 }
 

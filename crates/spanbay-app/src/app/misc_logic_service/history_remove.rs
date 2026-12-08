@@ -1,7 +1,7 @@
 //! Deleting history rows with a core-held Undo, and the retention preview.
 //!
 //! The full rows a delete removes stay in memory behind an opaque token for at most 60 s; the
-//! webview only ever holds the token, so it cannot hand back a row the core did not delete.
+//! UI only ever holds the token, so it cannot hand back a row the core did not delete.
 
 use std::time::Instant;
 
@@ -12,7 +12,7 @@ use crate::workspace::{ExecutionHistoryEntry, HistoryEntryId, WorkspaceId};
 
 use super::super::history_cookies_service::clear_stale_history_refs;
 use super::super::undo_store::{UndoHeld, UndoStore, UndoToken};
-use super::super::{AppState, command_error};
+use super::super::{AppState, into_app_error};
 
 /// The most rows one delete keeps for Undo; a larger delete gets no token.
 pub const HISTORY_UNDO_MAX_ROWS: usize = 200;
@@ -59,16 +59,16 @@ pub(crate) fn history_entries_delete_at(
     ids: &[String],
     now: Instant,
 ) -> Result<HistoryRemoveResult, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     let ids = ids
         .iter()
-        .map(|id| HistoryEntryId::new(id).map_err(command_error))
+        .map(|id| HistoryEntryId::new(id).map_err(into_app_error))
         .collect::<Result<Vec<_>, _>>()?;
     state.history_undo.purge_at(now);
     let entries = state
         .store()
         .take_execution_history_entries(workspace.as_str(), &ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let removed = entries.iter().map(|e| e.id.as_str().to_owned()).collect();
     let undo_token = (!entries.is_empty() && entries.len() <= HISTORY_UNDO_MAX_ROWS).then(|| {
         state.history_undo.insert_at(
@@ -101,7 +101,7 @@ pub(crate) fn history_entries_undo_at(
     token: &UndoToken,
     now: Instant,
 ) -> Result<Vec<String>, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     let held = state
         .history_undo
         .peek_at(now, &workspace, &token.0)
@@ -114,7 +114,7 @@ pub(crate) fn history_entries_undo_at(
         }
         store
             .restore_execution_history_entries(entries)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
     };
     state.history_undo.discard(&token.0);
     Ok(restored

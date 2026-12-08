@@ -32,7 +32,7 @@ use super::attachments::{agent_blob_put_impl, agent_blob_read_impl};
 use super::request_changes::{is_request_change, undo_request_change};
 use super::sessions::load_session;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// Stores the pre-edit bytes and inserts the pending journal row of one applied write.
 /// Blocking: the blob store and the database.
@@ -68,7 +68,7 @@ fn journal(
     state
         .store()
         .insert_file_change(&row)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(row)
 }
 
@@ -163,7 +163,7 @@ pub(super) async fn apply_journaled(
                 Some(id) => state
                     .store()
                     .finish_file_change(id)
-                    .map_err(command_error)
+                    .map_err(into_app_error)
                     .map(|_| id.clone()),
                 None => Err(AppError::internal("the change was not journaled")),
             })
@@ -217,7 +217,7 @@ pub fn agent_changes_list_impl(
     let mut rows = state
         .store()
         .list_chat_file_changes(session_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     rows.reverse();
     Ok(rows)
 }
@@ -231,7 +231,7 @@ pub fn agent_changes_list_impl(
 pub fn agent_change_keep_impl(state: &AppState, change_ids: &[String]) -> Result<u32, AppError> {
     let store = state.store();
     let mut by_session: HashMap<String, Vec<String>> = HashMap::new();
-    for row in store.get_file_changes(change_ids).map_err(command_error)? {
+    for row in store.get_file_changes(change_ids).map_err(into_app_error)? {
         if matches!(
             row.status,
             FileChangeStatus::Pending | FileChangeStatus::Conflict
@@ -243,7 +243,7 @@ pub fn agent_change_keep_impl(state: &AppState, change_ids: &[String]) -> Result
     for (session_id, ids) in by_session {
         kept += store
             .set_file_change_status(&session_id, &ids, FileChangeStatus::Kept)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
     }
     Ok(u32::try_from(kept).unwrap_or(u32::MAX))
 }
@@ -253,7 +253,7 @@ fn chat_of(state: &AppState, session_id: &str) -> Result<String, AppError> {
     let session = state
         .store()
         .get_agent_session(session_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("chat session {session_id} not found")))?;
     Ok(session.parent_session_id.unwrap_or(session.id))
 }
@@ -277,7 +277,7 @@ pub fn agent_change_undo_impl(
     let requested = state
         .store()
         .get_file_changes(change_ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if let Some(missing) = change_ids
         .iter()
         .find(|id| !requested.iter().any(|row| &row.id == *id))
@@ -325,7 +325,7 @@ fn undo_in_chat(
     let journal = state
         .store()
         .list_chat_file_changes(chat)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let undoable = |row: &FileChange| {
         matches!(
             row.status,
@@ -367,7 +367,7 @@ fn undo_in_chat(
         state
             .store()
             .set_file_change_status(&row.session_id, std::slice::from_ref(&row.id), status)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         touched.push(FileChange {
             status,
             ..row.clone()
@@ -430,7 +430,7 @@ pub fn agent_change_revert_hunk_impl(
     let row = state
         .store()
         .get_file_changes(&[change_id.to_owned()])
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .next()
         .ok_or_else(|| AppError::not_found(format!("change {change_id} not found")))?;
@@ -493,7 +493,7 @@ pub fn agent_change_revert_hunk_impl(
                     removed,
                     FileChangeStatus::Pending,
                 )
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             Ok(FileChange {
                 after_sha256: Some(after_sha256),
                 added,
@@ -513,7 +513,7 @@ pub fn agent_change_revert_hunk_impl(
                     0,
                     FileChangeStatus::Undone,
                 )
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             Ok(FileChange {
                 after_sha256,
                 added: 0,
@@ -530,7 +530,7 @@ pub fn agent_change_revert_hunk_impl(
                     std::slice::from_ref(&row.id),
                     FileChangeStatus::Conflict,
                 )
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             Err(AppError::conflict(format!(
                 "{}: the file changed after this edit, so the hunk cannot be reverted",
                 row.path

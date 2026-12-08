@@ -33,7 +33,7 @@ fn temp_path(name: &str) -> PathBuf {
 fn shell() -> ShellInfo {
     ShellInfo {
         app_version: "1.2.3".into(),
-        webview_version: "WebKit 9".into(),
+        renderer: "GPUI (Metal)".into(),
     }
 }
 
@@ -146,8 +146,8 @@ fn app_info_reports_versions_places_and_a_working_secret_store() {
     let state = AppState::open_in_memory().unwrap();
     let info = app_info_impl(&state, &shell()).unwrap();
     assert_eq!(
-        (info.app_version.as_str(), info.webview_version.as_str()),
-        ("1.2.3", "WebKit 9")
+        (info.app_version.as_str(), info.renderer.as_str()),
+        ("1.2.3", "GPUI (Metal)")
     );
     assert_eq!(info.core_version, env!("CARGO_PKG_VERSION"));
     assert!(info.schema_version > 0);

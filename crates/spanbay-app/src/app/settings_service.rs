@@ -24,7 +24,7 @@ use crate::settings::{
 use crate::workspace::{StorageError, WorkspaceStore};
 use spanbay_model::StoredSetting;
 
-use super::{AppState, command_error, current_time_ms};
+use super::{AppState, current_time_ms, into_app_error};
 
 pub use spanbay_model::settings::policy::{SettingsSecret, local_only_fields};
 
@@ -185,7 +185,7 @@ fn commit_many(
             .collect();
         store
             .save_app_settings(&rows, current_time_ms())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         apply_to_store(&mut store, &next);
     }
     apply_to_mocks(&state.mocks, &next);

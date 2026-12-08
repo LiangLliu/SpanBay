@@ -1,10 +1,9 @@
-//! Engine layer of the demo/core conformance checks.
+//! Engine-layer transcript conformance checks.
 //!
 //! Three scripted runs (a plain answer, a tool call behind an approval, a cancel mid-answer) go
 //! through the run loop over its test doubles; the script and the kind and `seq` of every event
-//! are frozen in `fixtures/agent-transcripts/<name>.json`. `src/api/demo/chat/transcripts.test.ts`
-//! plays the same scripts on the demo's engine and keeps a table of the known differences. A
-//! changed transcript is stale until regenerated with
+//! are frozen in `fixtures/agent-transcripts/<name>.json`. A changed transcript is stale until
+//! regenerated with
 //! `UPDATE_AGENT_TRANSCRIPTS=1 cargo test -p spanbay-agent --locked transcripts`.
 //!
 //! The loop does not open or close a run: `agent_service/run.rs` emits `RunStarted`,
@@ -266,7 +265,7 @@ async fn verify(name: &str, note: &str, script: Script) {
         return;
     }
     panic!(
-        "{} is stale: regenerate with `UPDATE_AGENT_TRANSCRIPTS=1 cargo test -p spanbay-agent --locked transcripts`, then update the known differences in src/api/demo/chat/transcripts.test.ts",
+        "{} is stale: regenerate with `UPDATE_AGENT_TRANSCRIPTS=1 cargo test -p spanbay-agent --locked transcripts`",
         path.display()
     );
 }

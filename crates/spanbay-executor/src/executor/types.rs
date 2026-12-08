@@ -41,7 +41,7 @@ pub struct ExecutorOptions {
     pub keep_partial_on_cancel: bool,
     /// Writes the whole final response body to this file as it arrives, with no size cap; the
     /// result still captures up to `limits.max_body_bytes` for scripts, assertions and the viewer.
-    /// The path comes from a native save dialog, never from the webview.
+    /// The path comes from a native save dialog, never from an unverified caller input.
     pub save_body_to: Option<std::path::PathBuf>,
 }
 

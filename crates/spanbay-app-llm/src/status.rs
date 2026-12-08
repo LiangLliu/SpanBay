@@ -4,7 +4,7 @@
 //! Single responsibility: gather the stored evidence ([`store::provider_status_facts`]), merge the
 //! in-memory circuit book into it and hand it to the pure [`provider_status`]; remember the last
 //! status per provider so a recompute can tell a change and push
-//! [`LlmEvent::ProviderStatusChanged`]. The webview never re-derives a status.
+//! [`LlmEvent::ProviderStatusChanged`]. The UI never re-derives a status.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::PoisonError;

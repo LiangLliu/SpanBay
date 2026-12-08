@@ -22,7 +22,6 @@ spanbay-workbench = { path = "../spanbay-workbench" }
 spanbay-llm = { path = "../spanbay-llm" }
 spanbay-agent = { path = "../spanbay-agent" }
 base64.workspace = true
-bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
 percent-encoding.workspace = true
@@ -36,10 +35,10 @@ url.workspace = true
 
 [dev-dependencies]
 spanbay-executor = { path = "../spanbay-executor", features = ["test-support"] }
-# The IPC contract test renders the DTOs with ts-rs: turn on `ts` for this crate and below.
 spanbay-llm = { path = "../spanbay-llm", features = ["test-support"] }
 spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
+bytes.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lib]

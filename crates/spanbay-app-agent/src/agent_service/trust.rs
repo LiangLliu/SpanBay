@@ -13,7 +13,7 @@ use crate::agent::model::AgentFolderTrust;
 use crate::error::AppError;
 use crate::platform::normalize_display_path;
 
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// The canonical key of a folder; a path that no longer exists keeps the text it was given so
 /// Settings can still revoke it.
@@ -50,7 +50,7 @@ pub fn agent_folder_trust_set_impl(
     state
         .store()
         .folder_trust_set(&key, trusted, hash.as_deref(), current_time_ms())
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Forgets the answer for `path` (Settings "Revoke"); the folder is untrusted again and asks
@@ -63,7 +63,7 @@ pub fn agent_folder_trust_revoke_impl(state: &AppState, path: &str) -> Result<bo
     state
         .store()
         .folder_trust_revoke(&key)
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Every stored answer, trusted folders first (the Settings list with Revoke).
@@ -71,7 +71,7 @@ pub fn agent_folder_trust_revoke_impl(state: &AppState, path: &str) -> Result<bo
 /// # Errors
 /// [`AppError::Database`] when the store fails.
 pub fn agent_folder_trust_list_impl(state: &AppState) -> Result<Vec<AgentFolderTrust>, AppError> {
-    state.store().folder_trust_list().map_err(command_error)
+    state.store().folder_trust_list().map_err(into_app_error)
 }
 
 /// Whether the trusted folder keyed by `key` still has the instructions and skills it had when

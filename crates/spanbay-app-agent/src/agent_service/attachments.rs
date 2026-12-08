@@ -28,7 +28,7 @@ use crate::llm::hub::HubMessage;
 use crate::platform::portable_file_name;
 
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// Longest display name kept, in characters.
 const MAX_NAME_CHARS: usize = 255;
@@ -74,7 +74,7 @@ fn display_name(name: &str) -> String {
 
 /// Checks a thumbnail: a `data:image/(png|jpeg);base64,` URL of valid base64 holding an image of
 /// at most [`MAX_THUMB_BYTES`] bytes and [`MAX_THUMB_EDGE_PX`] pixels on the long edge, read from
-/// its header. The URL goes to the webview unchanged, so nothing else may pass.
+/// its header. The URL goes to the UI unchanged, so nothing else may pass.
 fn validate_thumb(thumb_data_url: &str) -> Result<(), AppError> {
     let payload = THUMB_PREFIXES
         .iter()
@@ -169,7 +169,10 @@ fn put(
         removed: false,
         created_at_ms: current_time_ms(),
     };
-    state.store().insert_attachment(&row).map_err(command_error)
+    state
+        .store()
+        .insert_attachment(&row)
+        .map_err(into_app_error)
 }
 
 /// Reads the PDF or text file at `path` and stores it. Putting the same content twice returns the
@@ -201,8 +204,8 @@ pub fn agent_attachment_put_path_impl(
     put(state, &store, &name, "", &bytes, None)
 }
 
-/// Stores bytes the webview holds (a downscaled image, pasted text) received as a raw IPC body.
-/// `thumb_data_url` is the webview's 96 px thumbnail. Putting the same content twice returns the
+/// Stores in-memory attachment bytes (an image, pasted text).
+/// `thumb_data_url` is an optional 96 px thumbnail `data:` URL. Putting the same content twice returns the
 /// first row (a thumbnail it lacked is added).
 ///
 /// # Errors
@@ -231,11 +234,11 @@ pub fn agent_attachment_get_impl(state: &AppState, id: &str) -> Result<AgentAtta
     state
         .store()
         .get_attachment(id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("attachment {id} not found")))
 }
 
-/// The raw content of an attachment, for the raw IPC response (image previews, downloads).
+/// The raw content of an attachment (for image previews and downloads).
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id or a lost blob, [`AppError::Unsupported`] without a
@@ -282,19 +285,19 @@ pub fn agent_attachment_gc_impl(state: &AppState) -> Result<usize, AppError> {
     let orphan_ids: Vec<String> = state
         .store()
         .list_unreferenced_attachments()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .map(|attachment| attachment.id)
         .collect();
     state
         .store()
         .delete_attachment_rows(&orphan_ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let (keep, journal): (HashSet<String>, HashSet<String>) = {
         let workspace = state.store();
         (
-            workspace.referenced_shas().map_err(command_error)?,
-            workspace.journal_blob_shas().map_err(command_error)?,
+            workspace.referenced_shas().map_err(into_app_error)?,
+            workspace.journal_blob_shas().map_err(into_app_error)?,
         )
     };
     store.gc(&keep, &journal)

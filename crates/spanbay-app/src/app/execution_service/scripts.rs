@@ -1,6 +1,6 @@
 use tokio::task::spawn_blocking;
 
-use super::super::{AppState, command_error};
+use super::super::{AppState, into_app_error};
 use super::context::{ExecutionContext, ExecutionMeta, blocking};
 use crate::cancel::{CancelToken, until_cancelled};
 use crate::error::AppError;
@@ -173,12 +173,12 @@ pub(crate) async fn persist_script_cookies(
         if !writes.is_empty() {
             store
                 .save_cookie_jar_entries(workspace.as_str(), &writes)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
         }
         if !deletes.is_empty() {
             store
                 .delete_cookie_jar_entries(workspace.as_str(), &deletes)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
         }
         Ok(())
     })
@@ -301,7 +301,7 @@ fn persist_variables(
     {
         let mut current = store
             .get_collection(&old.workspace_id, &old.id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| {
                 AppError::not_found(format!(
                     "collection {} was deleted during script execution",
@@ -324,7 +324,7 @@ fn persist_variables(
     {
         let mut current = store
             .get_environment(&old.workspace_id, &old.id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| {
                 AppError::not_found(format!(
                     "environment {} was deleted during script execution",
@@ -345,7 +345,7 @@ fn persist_variables(
     if mutations.globals.cleared || !mutations.globals.keys.is_empty() {
         let mut current = store
             .list_global_variables(workspace_id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         if merge_script_variables(
             &before.globals,
             &after.globals,
@@ -363,5 +363,5 @@ fn persist_variables(
             environment_to_save.as_ref(),
             globals_to_save.as_deref(),
         )
-        .map_err(command_error)
+        .map_err(into_app_error)
 }

@@ -26,7 +26,7 @@ use super::environment_service::{first_free_environment_name, save_environment_u
 use super::import_service::{ImportConflict, import_collection_text, import_environment_text};
 use super::{
     AppState, EnvironmentDto, PostmanExportDto, PostmanExportSaveResult, PostmanImportResult,
-    ResponseBodyEncoding, ResponseSaveResult, command_error,
+    ResponseBodyEncoding, ResponseSaveResult, into_app_error,
 };
 
 /// Saves an imported collection tree under fresh ids and reports what landed.
@@ -41,7 +41,7 @@ pub(crate) fn persist_imported_collection(
     let store = state.store();
     if store
         .get_workspace(workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .is_none()
     {
         return Err(AppError::not_found(format!(
@@ -55,24 +55,24 @@ pub(crate) fn persist_imported_collection(
     let (new_collection_id, folder_ids, request_ids) = loop {
         let new_collection_id =
             CollectionId::new(format!("{}__import_{suffix}", collection.id.as_str()))
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
         let folder_ids = folders
             .iter()
             .map(|folder| {
                 FolderId::new(format!("{}__import_{suffix}", folder.id.as_str()))
-                    .map_err(command_error)
+                    .map_err(into_app_error)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let request_ids = requests
             .iter()
             .map(|request| {
                 RequestId::new(format!("{}__import_{suffix}", request.id.as_str()))
-                    .map_err(command_error)
+                    .map_err(into_app_error)
             })
             .collect::<Result<Vec<_>, _>>()?;
         if !store
             .import_ids_occupied(&new_collection_id, &folder_ids, &request_ids)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
         {
             break (new_collection_id, folder_ids, request_ids);
         }
@@ -138,7 +138,7 @@ pub(crate) fn persist_imported_collection(
     let request_count = requests.len();
     store
         .save_imported_collection(&collection, &folders, &requests)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     state.sync.notify_changed();
 
     Ok(PostmanImportResult {
@@ -165,7 +165,7 @@ pub fn postman_import_text_impl(
     payload: String,
     on_conflict: ImportConflict,
 ) -> Result<PostmanImportResult, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     import_collection_text(state, &workspace_id, "postman", &payload, on_conflict)
 }
 
@@ -218,7 +218,7 @@ pub fn environment_import_text_impl(
     payload: String,
     on_conflict: ImportConflict,
 ) -> Result<EnvironmentDto, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     import_environment_text(state, &workspace_id, &payload, on_conflict)
 }
 
@@ -231,7 +231,7 @@ pub(crate) fn save_imported_environment(
     let store = state.store();
     if store
         .get_workspace(&environment.workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .is_none()
     {
         return Err(AppError::not_found(format!(
@@ -243,13 +243,13 @@ pub(crate) fn save_imported_environment(
     let mut suffix = 0_u64;
     while store
         .environment_id_occupied(&environment.id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         suffix = suffix
             .checked_add(1)
             .ok_or_else(|| AppError::internal("exhausted environment import IDs"))?;
         environment.id =
-            EnvironmentId::new(format!("{base_id}__import_{suffix}")).map_err(command_error)?;
+            EnvironmentId::new(format!("{base_id}__import_{suffix}")).map_err(into_app_error)?;
     }
     let name = environment.name.clone();
     environment.name = first_free_environment_name(
@@ -273,7 +273,7 @@ pub fn collection_import_text_impl(
     payload: String,
     on_conflict: ImportConflict,
 ) -> Result<PostmanImportResult, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
     let format = format.to_ascii_lowercase();
     if format == "postman" {
         return Err(AppError::unsupported("unsupported import format: postman"));
@@ -292,12 +292,12 @@ pub fn environment_export_impl(
     environment_id: String,
     include_secrets: bool,
 ) -> Result<String, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let environment_id = EnvironmentId::new(&environment_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let environment_id = EnvironmentId::new(&environment_id).map_err(into_app_error)?;
     let store = state.store();
     let environment = store
         .get_environment(&workspace_id, &environment_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| {
             AppError::not_found(format!("environment {} not found", environment_id.as_str()))
         })?;
@@ -332,7 +332,7 @@ pub fn environment_export_impl(
             "confirm_safe_methods": environment.confirm_safe_methods,
         },
     }))
-    .map_err(command_error)
+    .map_err(into_app_error)
 }
 
 /// Builds the Postman v2.1 JSON of a collection, with the chosen environment's variables laid
@@ -346,32 +346,32 @@ pub fn postman_export_impl(
     environment_id: Option<String>,
     include_literal_credentials: bool,
 ) -> Result<PostmanExportDto, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let collection_id = CollectionId::new(&collection_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let collection_id = CollectionId::new(&collection_id).map_err(into_app_error)?;
     let environment_id = environment_id
         .as_deref()
         .map(EnvironmentId::new)
         .transpose()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
 
     let store = state.store();
     let collection = store
         .get_collection(&workspace_id, &collection_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| {
             AppError::not_found(format!("collection {} not found", collection_id.as_str()))
         })?;
     let folders = store
         .list_folders(&workspace_id, &collection.id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let requests = store
         .list_requests_by_collection(workspace_id.as_str(), &collection.id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let variables = match environment_id.as_ref() {
         Some(environment_id) => {
             store
                 .get_environment(&workspace_id, environment_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| {
                     AppError::not_found(format!(
                         "environment {} not found",
@@ -390,7 +390,7 @@ pub fn postman_export_impl(
             json: export.json,
             warnings: export.warnings,
         })
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// The resolved URL of every provider-target AI request in `requests`, which the Postman export
@@ -446,12 +446,12 @@ pub(crate) fn postman_export_suggested_filename(
     workspace_id: &str,
     collection_id: &str,
 ) -> Result<String, AppError> {
-    let workspace_id = WorkspaceId::new(workspace_id).map_err(command_error)?;
-    let collection_id = CollectionId::new(collection_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let collection_id = CollectionId::new(collection_id).map_err(into_app_error)?;
     let store = state.store();
     let collection = store
         .get_collection(&workspace_id, &collection_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| {
             AppError::not_found(format!("collection {} not found", collection_id.as_str()))
         })?;

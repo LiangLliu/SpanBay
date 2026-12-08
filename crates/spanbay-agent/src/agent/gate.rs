@@ -101,7 +101,7 @@ pub enum PlanDecision {
     Revise,
 }
 
-/// An answer to a gate. Internal to the core; the IPC keeps one command per kind.
+/// An answer to a gate. Internal to the core; the use-case layer keeps one entry point per kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateAnswer {
     /// `agent_approval_answer`.

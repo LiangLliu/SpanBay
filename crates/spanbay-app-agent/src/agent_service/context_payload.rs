@@ -50,7 +50,7 @@ use crate::agent_tools::spanbay::{
     redact_for_model_with_needles, row_value_shown, template_only, vault_redaction_needles,
     workspace_secrets,
 };
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::llm::hub::HubPart;
 use crate::secrets::redact_secrets;
@@ -1421,11 +1421,11 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let id = RequestId::new(request_id.trim()).map_err(command_error)?;
-            let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+            let id = RequestId::new(request_id.trim()).map_err(into_app_error)?;
+            let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
             let request = store
                 .get_request(&workspace, &id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| AppError::not_found(format!("No saved request {request_id}.")))?;
             Ok(render(
                 reference,
@@ -1442,10 +1442,10 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let id = HistoryEntryId::new(history_id.trim()).map_err(command_error)?;
+            let id = HistoryEntryId::new(history_id.trim()).map_err(into_app_error)?;
             let entry = store
                 .get_execution_history(workspace_id, &id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| AppError::not_found(format!("No history entry {history_id}.")))?;
             Ok(render(
                 reference,
@@ -1462,11 +1462,11 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
-            let id = EnvironmentId::new(environment_id.trim()).map_err(command_error)?;
+            let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+            let id = EnvironmentId::new(environment_id.trim()).map_err(into_app_error)?;
             let env = store
                 .get_environment(&workspace, &id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| AppError::not_found(format!("No environment {environment_id}.")))?;
             let label = format!("Environment: {}", env.name);
             let body = environment_text(&env);
@@ -1486,14 +1486,14 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let _workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+            let _workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
             let trimmed = flow_id.trim();
             if trimmed.is_empty() {
                 return Err(AppError::validation("Flow id cannot be blank."));
             }
             let flow = store
                 .get_flow(trimmed)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .filter(|flow| flow.workspace_id.as_str() == workspace_id)
                 .ok_or_else(|| AppError::not_found(format!("No flow {flow_id}.")))?;
             let label = format!("Flow: {}", flow.name);
@@ -1514,14 +1514,14 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let _workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
+            let _workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
             let trimmed = mock_server_id.trim();
             if trimmed.is_empty() {
                 return Err(AppError::validation("Mock server id cannot be blank."));
             }
             let server = store
                 .get_mock_server(trimmed)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .filter(|server| server.workspace_id.as_str() == workspace_id)
                 .ok_or_else(|| AppError::not_found(format!("No mock server {mock_server_id}.")))?;
             let label = format!("Mock server: {}", server.name);
@@ -1543,7 +1543,7 @@ fn render_context(
             }
             let session = store
                 .get_agent_session(trimmed)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .filter(|session| session.deleted_at_ms.is_none())
                 .ok_or_else(|| AppError::not_found(format!("No chat session {session_id}.")))?;
             if let Some(ref_ws) = session.spanbay_workspace_id.as_deref() {
@@ -1551,7 +1551,7 @@ fn render_context(
             }
             let (messages, has_older) = store
                 .list_active_path_page(trimmed, None, CHAT_SESSION_RECENT_TURNS)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             let secrets = batch.all_secrets(store)?;
             let label = format!("Chat: {}", session.title);
             let body = chat_session_text(&session, &messages, has_older);

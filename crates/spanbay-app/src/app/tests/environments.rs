@@ -1143,7 +1143,7 @@ fn guard_changed_at_is_stamped_only_when_a_guard_flag_changes() {
 }
 
 #[test]
-fn secret_hint_and_core_copy_never_hand_the_value_to_the_webview() {
+fn secret_hint_and_core_copy_never_hand_the_value_to_the_ui() {
     let state = state();
     let saved = save_env(
         &state,
@@ -1174,7 +1174,7 @@ fn secret_hint_and_core_copy_never_hand_the_value_to_the_webview() {
     assert!(result.is_ok());
     assert_eq!(got.as_deref(), Some("tok-1234567890-9f2a"));
 
-    // A webview id is not authority: another workspace, the globals and a plain variable refuse.
+    // A caller-supplied id is not authority: another workspace, the globals and a plain variable refuse.
     let host = saved.variables.iter().find(|v| v.key == "host").unwrap();
     for (ws, env, id) in [
         ("ws2", Some("env_a"), token.id.as_str()),

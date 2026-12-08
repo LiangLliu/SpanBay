@@ -1,10 +1,8 @@
-//! Rule layer of the demo/core conformance checks.
+//! Core rule conformance checks.
 //!
 //! Each test runs one drift-prone rule on a real `AppState` and freezes inputs and outcomes in
-//! `fixtures/demo-conformance/<rule>.json`; `src/api/demoConformance.test.ts` replays the same
-//! inputs on the browser demo and expects the same outcomes. A changed outcome is stale until
-//! regenerated with `UPDATE_DEMO_CONFORMANCE=1 cargo test -p spanbay-core --test demo_conformance
-//! --locked`; then fix the demo, never the core, until the TypeScript side is green again.
+//! `fixtures/rule-conformance/<rule>.json`. A changed outcome is stale until regenerated with
+//! `UPDATE_RULE_CONFORMANCE=1 cargo test -p spanbay-core --test rule_conformance --locked`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test harness
 
@@ -29,7 +27,7 @@ mod common;
 
 fn fixture_path(rule: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/demo-conformance")
+        .join("../../fixtures/rule-conformance")
         .join(format!("{rule}.json"))
 }
 
@@ -49,7 +47,7 @@ fn sort_json_keys(value: Value) -> Value {
 }
 
 /// Compares the rendered fixture of `rule` with the file, or writes it under
-/// `UPDATE_DEMO_CONFORMANCE`.
+/// `UPDATE_RULE_CONFORMANCE`.
 pub fn verify(rule: &str, note: &str, setup: Value, cases: Vec<Value>) {
     let payload =
         sort_json_keys(json!({ "rule": rule, "note": note, "setup": setup, "cases": cases }));
@@ -58,13 +56,13 @@ pub fn verify(rule: &str, note: &str, setup: Value, cases: Vec<Value>) {
     if fs::read_to_string(&path).ok().as_deref() == Some(rendered.as_str()) {
         return;
     }
-    if std::env::var_os("UPDATE_DEMO_CONFORMANCE").is_some() {
+    if std::env::var_os("UPDATE_RULE_CONFORMANCE").is_some() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, rendered).unwrap();
         return;
     }
     panic!(
-        "{} is stale: regenerate with `UPDATE_DEMO_CONFORMANCE=1 cargo test -p spanbay-core --test demo_conformance --locked`, then make the demo match",
+        "{} is stale: regenerate with `UPDATE_RULE_CONFORMANCE=1 cargo test -p spanbay-core --test rule_conformance --locked`",
         path.display()
     );
 }

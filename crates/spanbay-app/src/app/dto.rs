@@ -1,8 +1,8 @@
 //! Input and output DTOs of the application service layer.
 //!
 //! Single responsibility: define the exact shapes a UI shell sends and
-//! receives. They are plain `serde` types with public fields, so a Tauri
-//! command or a test can build them directly.
+//! receives. They are plain `serde` types with public fields, so the desktop
+//! shell or a test can build them directly.
 
 use std::collections::BTreeMap;
 
@@ -63,7 +63,7 @@ pub struct EnvironmentVariableInput {
     /// Variable name.
     pub key: String,
     /// Plain value, or a secret's new value. A secret row sends `None` to keep the stored value
-    /// (secret values never reach the webview, so it cannot echo them back); `Some("")` clears
+    /// (secret values never leave the core in a DTO, so the UI cannot echo them back); `Some("")` clears
     /// it and `Some(text)` replaces it.
     pub value: Option<String>,
     /// Optional per-machine override value for plain variables (stored locally only, never synced).

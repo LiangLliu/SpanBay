@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::url_sync::map_outside_tokens;
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::workspace::models::{
     ApiKeyLocation, AuthConfig, Collection, Folder, Request, RequestId, WorkspaceId,
@@ -88,23 +88,23 @@ pub fn request_effective_auth(
     state: &AppState,
     input: EffectiveAuthInput,
 ) -> Result<EffectiveAuth, AppError> {
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
     let store = state.store();
     let request = match input.request_id.as_deref() {
         Some(id) => store
-            .get_request(&workspace_id, &RequestId::new(id).map_err(command_error)?)
-            .map_err(command_error)?
+            .get_request(&workspace_id, &RequestId::new(id).map_err(into_app_error)?)
+            .map_err(into_app_error)?
             .ok_or_else(|| not_found(&input, id))?,
         None => {
             let mut draft = Request::new("draft", workspace_id.as_str(), "draft", "http://draft")
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             if let Some(folder_id) = &input.folder_id {
-                draft = draft.with_folder(folder_id).map_err(command_error)?;
+                draft = draft.with_folder(folder_id).map_err(into_app_error)?;
             }
             if let Some(collection_id) = &input.collection_id {
                 draft = draft
                     .with_collection(collection_id)
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
             }
             draft.auth = input.auth.clone().unwrap_or_default();
             draft
@@ -114,20 +114,20 @@ pub fn request_effective_auth(
     let folder_collection = match &request.folder_id {
         Some(folder_id) => store
             .get_folder(&workspace_id, folder_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .map(|folder| folder.collection_id),
         None => None,
     };
     let collection = match request.collection_id.clone().or(folder_collection) {
         Some(collection_id) => store
             .get_collection(&workspace_id, &collection_id)
-            .map_err(command_error)?,
+            .map_err(into_app_error)?,
         None => None,
     };
     let folders = match &collection {
         Some(collection) => store
             .list_folders(&workspace_id, &collection.id)
-            .map_err(command_error)?,
+            .map_err(into_app_error)?,
         None => Vec::new(),
     };
     Ok(resolve(&request, collection.as_ref(), &folders))

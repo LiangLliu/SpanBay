@@ -14,7 +14,7 @@ use crate::agent_tools::shell::read_tool_output;
 use crate::error::AppError;
 use crate::secrets::redact_secrets;
 
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// One page of the full output of call `call_id` of chat `session_id`, from byte `offset`, at
 /// most `limit` bytes (capped at 64 KiB; a page never ends inside a character).
@@ -38,7 +38,7 @@ pub fn agent_tool_output_read_impl(
     let record = state
         .store()
         .get_tool_call(session_id, call_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found("this chat made no such tool call"))?;
     let root = tool_output_root(state)?;
     if record.spill_ref.is_none() {
@@ -97,7 +97,7 @@ pub(crate) fn agent_tool_output_read_all_impl(
     let record = state
         .store()
         .get_tool_call(session_id, call_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found("this chat made no such tool call"))?;
     let root = tool_output_root(state)?;
     if record.spill_ref.is_none() {

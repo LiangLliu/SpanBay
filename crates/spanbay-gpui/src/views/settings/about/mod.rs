@@ -39,7 +39,7 @@ fn current_shell_info() -> ShellInfo {
     };
     ShellInfo {
         app_version: APP_VERSION.to_owned(),
-        webview_version: renderer.to_owned(),
+        renderer: renderer.to_owned(),
     }
 }
 

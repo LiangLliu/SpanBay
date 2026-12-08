@@ -21,7 +21,7 @@ use crate::error::AppError;
 
 use spanbay_store::attachments::blobs_lock;
 
-use super::{AppState, AppStateInner, command_error, current_time_ms};
+use super::{AppState, AppStateInner, current_time_ms, into_app_error};
 
 #[cfg(test)]
 mod tests;
@@ -165,8 +165,8 @@ pub fn data_backup_impl(state: &AppState, destination: &Path) -> Result<DataBack
         ));
     }
     let connection = state.llm().db().open()?;
-    let files =
-        spanbay_store::storage::backup_database(&connection, destination).map_err(command_error)?;
+    let files = spanbay_store::storage::backup_database(&connection, destination)
+        .map_err(into_app_error)?;
     state.note_user_file(&files.database);
     Ok(DataBackupDto {
         path: files.database.to_string_lossy().into_owned(),
@@ -194,7 +194,7 @@ pub fn data_compact_impl(state: &AppState) -> Result<DataCompactDto, AppError> {
     let before_bytes = database_file_bytes(&dirs.db);
     {
         let store = state.store();
-        spanbay_store::storage::compact_database(store.connection()).map_err(command_error)?;
+        spanbay_store::storage::compact_database(store.connection()).map_err(into_app_error)?;
     }
     Ok(DataCompactDto {
         before_bytes,
@@ -211,11 +211,11 @@ pub fn storage_usage_impl(state: &AppState) -> Result<StorageUsageDto, AppError>
     let (chats, captures, attachments_count, page_bytes, free) = {
         let store = state.store();
         (
-            store.chat_usage().map_err(command_error)?,
-            store.capture_usage().map_err(command_error)?,
-            store.attachment_count().map_err(command_error)?,
-            store.database_page_bytes().map_err(command_error)?,
-            spanbay_store::storage::free_bytes(store.connection()).map_err(command_error)?,
+            store.chat_usage().map_err(into_app_error)?,
+            store.capture_usage().map_err(into_app_error)?,
+            store.attachment_count().map_err(into_app_error)?,
+            store.database_page_bytes().map_err(into_app_error)?,
+            spanbay_store::storage::free_bytes(store.connection()).map_err(into_app_error)?,
         )
     };
     let mut usage = StorageUsageDto {
@@ -265,7 +265,7 @@ pub fn chat_retention_preview_impl(
     let chats = state
         .store()
         .retention_candidates(cutoff)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(ChatRetentionPreviewDto {
         chats: u64::try_from(chats.len()).unwrap_or(u64::MAX),
     })
@@ -289,7 +289,7 @@ pub fn chat_retention_apply_impl(
     let candidates = state
         .store()
         .retention_candidates(retention_cutoff(now_ms, days))
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let mut deleted = 0;
     for id in candidates {
         if state.agent.runs.active_for_session(&id).is_some() {
@@ -302,7 +302,7 @@ pub fn chat_retention_apply_impl(
             Ok(true) => deleted += 1,
             // Deleted by the user in the meantime.
             Ok(false) => {}
-            Err(error) => return Err(command_error(error)),
+            Err(error) => return Err(into_app_error(error)),
         }
     }
     Ok(deleted)
@@ -360,11 +360,11 @@ pub fn clear_attachments_impl(
         .transpose()?;
     let store = state.attachment_store()?;
     let _blobs = blobs_lock();
-    let keep = state.store().journal_blob_shas().map_err(command_error)?;
+    let keep = state.store().journal_blob_shas().map_err(into_app_error)?;
     let rows = state
         .store()
         .clearable_attachments(cutoff, &keep)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     // A row cleared before has no blob left and counts for nothing.
     let present: Vec<_> = rows
         .into_iter()
@@ -382,7 +382,7 @@ pub fn clear_attachments_impl(
         chats: state
             .store()
             .chats_with_attachments(&linked)
-            .map_err(command_error)?,
+            .map_err(into_app_error)?,
     };
     if options.dry_run {
         return Ok(report);
@@ -401,10 +401,10 @@ pub fn clear_attachments_impl(
     let workspace = state.store();
     workspace
         .forget_attachment_previews(&linked)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     workspace
         .delete_attachment_rows(&unlinked)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(report)
 }
 
@@ -415,7 +415,7 @@ pub fn clear_attachments_impl(
 /// # Errors
 /// [`AppError::Database`] on a read or write failure.
 pub async fn clear_captured_bodies_impl(state: &AppState) -> Result<DataClearReportDto, AppError> {
-    let captures = state.store().capture_usage().map_err(command_error)?;
+    let captures = state.store().capture_usage().map_err(into_app_error)?;
     let freed_bytes = state
         .with_llm_db_blocking(crate::llm::store::delete_captures)
         .await?;

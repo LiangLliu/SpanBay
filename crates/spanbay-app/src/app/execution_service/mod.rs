@@ -4,7 +4,7 @@
 //! Single responsibility: turn a saved or draft request into an executed
 //! [`ExecutionResult`] through one pipeline shared by Send, the collection runner, tools and
 //! flows, persisting script variable changes (and, for [`Persistence::Record`], history) exactly
-//! once per attempt. No UI, IPC or dialog code lives here.
+//! once per attempt. No UI or dialog code lives here.
 
 mod context;
 mod pipeline;
@@ -42,7 +42,7 @@ use std::{fs, path::PathBuf};
 use super::ExecuteRequestInput;
 use super::prod_guard::guard_request;
 use super::secret_hosts::{carried_secret_with_auth, declared_hosts, host_listed, host_of_url};
-use super::{AppState, ExecuteDraftRequestInput, command_error, request_from_input};
+use super::{AppState, ExecuteDraftRequestInput, into_app_error, request_from_input};
 use crate::error::{AppError, ErrorCode};
 use crate::executor::ExecutionResult;
 use crate::proxy_url;
@@ -64,15 +64,15 @@ pub async fn request_execute_impl(
     cancel_token: Option<String>,
 ) -> Result<ExecutionResult, AppError> {
     let guard = state.cancellations.register(cancel_token.as_deref())?;
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(command_error)?;
-    let request_id = RequestId::new(&input.request_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
+    let request_id = RequestId::new(&input.request_id).map_err(into_app_error)?;
 
     let environment_id = input.environment_id;
     let (request, context) = blocking(state, move |state| {
         let store = state.store();
         let request = store
             .get_request(&workspace_id, &request_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| {
                 AppError::not_found(format!("request {} not found", request_id.as_str()))
             })?;
@@ -277,12 +277,12 @@ async fn confirm_agent_request(
         let untrusted = state
             .store()
             .agent_touched_request_ids(request.workspace_id.as_str())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let clears = || -> Result<bool, AppError> {
             let stored = state
                 .store()
                 .get_request(&request.workspace_id, &request.id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             Ok(stored.is_some_and(|stored| host_of_url(&stored.url) == host_of_url(&request.url)))
         };
         match review_agent_request(state, &request, &context, &untrusted)? {
@@ -337,7 +337,7 @@ pub(crate) async fn refuse_unreviewed_agent_requests(
         let untrusted = state
             .store()
             .agent_touched_request_ids(workspace_id.as_str())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let touched: Vec<Request> = requests
             .into_iter()
             .filter(|request| untrusted.contains(request.id.as_str()))
@@ -437,7 +437,7 @@ pub(crate) fn refuse_unreviewed_agent_step(
     let untrusted = state
         .store()
         .agent_touched_request_ids(request.workspace_id.as_str())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     match review_agent_request(state, request, context, &untrusted)? {
         AgentReview::Carries { carried, host } => Err(AppError::validation(format!(
             "The agent wrote or changed \"{}\", which would send {carried} to {}, a host this \
@@ -462,7 +462,7 @@ fn hydrate_draft_proxy(store: &WorkspaceStore, request: &mut Request) -> Result<
         return Ok(());
     }
     let reference = proxy_url::request_secret(request.id.as_str());
-    if let Some(password) = store.secret_get(&reference).map_err(command_error)? {
+    if let Some(password) = store.secret_get(&reference).map_err(into_app_error)? {
         request.network_options.proxy_url = Some(proxy_url::restore(url, &password));
     }
     Ok(())
@@ -477,7 +477,7 @@ async fn clear_agent_marker(state: &AppState, workspace_id: String, request_id: 
             state
                 .store()
                 .clear_request_agent_touched(&workspace_id, &request_id)
-                .map_err(command_error)
+                .map_err(into_app_error)
         }
     })
     .await;
@@ -571,13 +571,13 @@ pub fn request_body_validate_file_path_with_context_impl(
     environment_id: Option<String>,
     path: String,
 ) -> Result<RequestBodyFileValidationResult, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let request_id = RequestId::new(&request_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let request_id = RequestId::new(&request_id).map_err(into_app_error)?;
     let scopes = {
         let store = state.store();
         let request = store
             .get_request(&workspace_id, &request_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| {
                 AppError::not_found(format!("request {} not found", request_id.as_str()))
             })?;

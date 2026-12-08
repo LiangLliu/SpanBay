@@ -66,7 +66,7 @@ SQLite 只在 `spanbay-store`。连接池借出独占连接，归还时回滚遗
 
 ### 2.3 契约与夹具
 
-- UI 与核心同进程直调纯 Rust 类型，无跨语言 IPC 桥接。核心运行时线格式由 `crates/spanbay-core/tests/ipc_contract/` 守卫。
+- UI 与核心同进程直调纯 Rust 类型，无跨语言 IPC 桥接。核心运行时线格式由 `crates/spanbay-core/tests/use_case_contract/` 守卫。
 - 设置注册表的样本冻结。智能体一类的新设置键在 `spanbay-model` 的设置校验里登记为补丁可指名的字段，默认值不序列化，机制见 [`architecture.md`](architecture.md) §13。
 - 跨语言与行为夹具在仓库根的 `fixtures/`，覆盖 JSON 与标记格式化、JSONPath、代码片段、网关请求、LLM 目录与预设、核心一致性。它们固定宽容的读法，例如重复键、原始数字、畸形片段，换库之前先跑这些夹具。
 - PRD 的 `#### Run limits (normative)` 表定义运行限制。改数字要同时改 PRD、`spanbay-agent` 的运行常量与智能体设置默认值；`cargo xtask docs` 对照表与常量，Rust 测试比较常量与默认值。

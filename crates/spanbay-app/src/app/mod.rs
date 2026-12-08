@@ -1,14 +1,14 @@
 //! UI-framework-agnostic application core: state, use-cases and DTOs.
 //!
 //! Single responsibility: own the whole SpanBay application behind plain Rust
-//! calls, so a UI shell is a thin adapter. `src-tauri` (Tauri 2 + React) drives
+//! calls, so a UI shell is a thin adapter. `spanbay-desktop` and `spanbay-gpui` drive
 //! the [`AppState`] through the `*_impl` use-cases re-exported here; any other
-//! shell (a CLI, an MCP server) could do the same.
+//! shell (a CLI, a headless test harness) can do the same.
 //!
-//! Nothing in this module knows about Tauri, webviews or dialogs: file dialogs
+//! Nothing in this module knows about UI toolkits, windows or dialogs: file dialogs
 //! are resolved by the shell and passed in as plain paths. Request execution
 //! uses `reqwest`, which needs a Tokio reactor, so the caller must poll the
-//! async use-cases on a Tokio runtime (Tauri's async runtime is one).
+//! async use-cases on a Tokio runtime.
 
 use std::{
     path::Path,
@@ -73,7 +73,7 @@ pub mod workspace_service;
 #[cfg(test)]
 mod tests;
 
-// Shell-facing API: DTOs and `*_impl` use-cases the `src-tauri` commands call.
+// Shell-facing API: DTOs and `*_impl` use-cases the desktop host and UI shell call.
 pub use ai_run_service::{
     AiCompareEstimateDto, AiCompareEvent, AiCompareResultDto, AiCompareRow, AiCompareRunInput,
     AiRequestRunInput, ai_compare_estimate_impl, ai_compare_run_impl, ai_request_cancel_impl,
@@ -222,8 +222,8 @@ pub(crate) use workspace_service::request_from_input;
 /// the cancellable operations in flight.
 ///
 /// A cheap handle (`Clone`, `Send + Sync`, `'static`): every use-case takes `&AppState`, while a
-/// background task (an agent run, a sub-agent) clones the handle and outlives the IPC call that
-/// started it. Fields live in [`AppStateInner`] and are reached through `Deref`.
+/// background task (an agent run, a sub-agent) clones the handle and outlives the use-case call
+/// that started it. Fields live in [`AppStateInner`] and are reached through `Deref`.
 #[derive(Clone)]
 pub struct AppState(Arc<AppStateInner>);
 
@@ -374,12 +374,12 @@ impl AppState {
         let store = self.store();
         store
             .interrupt_unfinished_agent_runs(now)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         // Full access lasts until the app restarts.
-        store.end_full_access().map_err(command_error)?;
+        store.end_full_access().map_err(into_app_error)?;
         // A queue left from the last launch waits for the user instead of sending on its own;
         // the pause lives in memory because the restart itself is the reason.
-        for session_id in store.sessions_with_queue().map_err(command_error)? {
+        for session_id in store.sessions_with_queue().map_err(into_app_error)? {
             self.agent.runs.pause_queue(&session_id);
         }
         // Counts the finished runs nobody opened and settles a file journal a crash left half
@@ -499,7 +499,7 @@ impl AppStateInner {
 }
 
 /// Converts any domain error into the [`AppError`] the use-cases return (for `.map_err`).
-pub fn command_error(error: impl Into<AppError>) -> AppError {
+pub fn into_app_error(error: impl Into<AppError>) -> AppError {
     error.into()
 }
 
@@ -509,10 +509,10 @@ pub use spanbay_base::time::now_ms as current_time_ms;
 /// Fails when `workspace_id` has no row, for use-cases that must not write into
 /// a deleted workspace.
 pub fn ensure_workspace_exists(store: &WorkspaceStore, workspace_id: &str) -> Result<(), AppError> {
-    let workspace_id = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     if store
         .get_workspace(&workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .is_none()
     {
         return Err(

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::app::dto::SaveRequestInput;
 use crate::app::execution_service::{ExecutionContext, execution_context};
-use crate::app::{AppState, command_error, request_from_input};
+use crate::app::{AppState, into_app_error, request_from_input};
 use crate::error::AppError;
 use crate::executor::{ExecutionError, ExecutorLimits, auth_header_pairs, request_url};
 use crate::llm::ai_run::{AiRunSpec, Destination, missing_endpoint};
@@ -45,12 +45,12 @@ pub(super) fn load(
 ) -> Result<Loaded, AppError> {
     let mut request = match (request_id, draft) {
         (Some(id), None) => {
-            let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
-            let request_id = RequestId::new(id).map_err(command_error)?;
+            let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+            let request_id = RequestId::new(id).map_err(into_app_error)?;
             state
                 .store()
                 .get_request(&workspace, &request_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| AppError::not_found(format!("request {id} not found")))?
         }
         (None, Some(draft)) => request_from_input(draft)?,

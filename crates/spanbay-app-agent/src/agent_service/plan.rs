@@ -18,7 +18,7 @@ use crate::settings::ToolApproval;
 use super::host::blocking;
 use super::run::{agent_run_start_impl, dispatch_next};
 use super::sessions::{agent_session_update_impl, load_session};
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// The first message of the run after Approve plan when the caller sent no text.
 pub const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";
@@ -108,7 +108,7 @@ pub async fn agent_plan_approve_impl(
             state
                 .store()
                 .save_session_todos(&sid, &to_store)
-                .map_err(command_error)
+                .map_err(into_app_error)
         })
         .await??;
         format!("{text}\n\n{}", format_task_graph_directive(&approved_tasks))
@@ -162,7 +162,7 @@ async fn store_plan(state: &AppState, session_id: &str, on: bool) -> Result<(), 
         state
             .store()
             .set_session_plan_mode(&id, on)
-            .map_err(command_error)
+            .map_err(into_app_error)
     })
     .await??;
     state.agent.set_plan(session_id, on);

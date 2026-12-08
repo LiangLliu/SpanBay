@@ -5,8 +5,8 @@
 数据契约只定义虚构种子，不是产品规格，也不是真实测试记录。仓库里的消费位置如下：
 
 - `docs/design/prototype/index.html` 与 `docs/design/prototype/js/*.js`：11 个模块的离线交互原型与对话状态评审视图
-- `fixtures/`（含 `fixtures/demo-conformance/*.json`）：格式化、JSONPath、嗅探与行为一致性夹具
-- `crates/spanbay-core/tests/demo_conformance/` 及各 crate 单元测试：复用相同虚构实体名的 Rust 测试
+- `fixtures/`（含 `fixtures/rule-conformance/*.json`）：格式化、JSONPath、嗅探与行为一致性夹具
+- `crates/spanbay-core/tests/rule_conformance/` 及各 crate 单元测试：复用相同虚构实体名的 Rust 测试
 
 若文档与代码冲突，以代码为准。叙事段落只解释这些数据在界面上组成什么场景，不能当作仓库测试结果或产品承诺。
 
@@ -138,7 +138,7 @@ Staging 的 10 个变量（顺序与 fixtures 一致）：
 
 `relay.acme.dev` 的 38 个模型：31 chat / 3 embedding / 4 image；4 个停用、3 个新增、1 个上游已下线（`llama-3.3-70b`）。两个测试失败：`gemini-3.2-pro` 403 模型未对该密钥启用，`glm-5` 30 s 超时。三个新模型是 `gemini-3.3-flash`、`gpt-6.2`、`deepseek-v4-lite`。
 
-状态原因按启用模型计数，写作 “2 of 34 models failed the last test”，见 `fixtures/demo-conformance/provider-status.json`。
+状态原因按启用模型计数，写作 “2 of 34 models failed the last test”，见 `fixtures/rule-conformance/provider-status.json`。
 
 模型对外写成 `服务商名/模型ID`（备用链测试样例使用 `provider_id/model`）：
 

@@ -1,5 +1,5 @@
-//! The model catalog and its pricing: the stored row, the pricing modes and every DTO that crosses
-//! the IPC boundary for the "Models & pricing" settings page.
+//! The model catalog and its pricing: the stored row, the pricing modes and every DTO used by
+//! the "Models & pricing" settings page.
 //!
 //! Single responsibility: data plus the validation of what a user can type (prices, currency,
 //! ids, token limits). Reads, writes and the models.dev sync live in `spanbay-llm`.

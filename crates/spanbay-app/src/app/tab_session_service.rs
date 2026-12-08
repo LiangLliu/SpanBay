@@ -24,7 +24,7 @@ use spanbay_base::proxy_url;
 
 use super::request_model_service::draft_normalize;
 use super::workspace_service::{load_tab_session_impl, save_tab_session_impl};
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::workspace::{MAX_TAB_SESSION_BYTES, Request, WorkspaceId};
 
@@ -324,7 +324,7 @@ pub fn tab_session_restore(
     workspace_id: &str,
     session: &TabSession,
 ) -> Result<RestoredSession, AppError> {
-    let workspace_id = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     let mut saved_ids: Vec<String> = session
         .tabs
         .iter()
@@ -335,7 +335,7 @@ pub fn tab_session_restore(
     let requests = state
         .store()
         .get_requests_by_ids(workspace_id.as_str(), &saved_ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     restore_tabs(session, &workspace_id, &requests)
 }
 

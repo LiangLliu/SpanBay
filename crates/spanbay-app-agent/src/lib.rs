@@ -19,8 +19,8 @@ pub(crate) use spanbay_executor::executor;
 pub(crate) use spanbay_llm::llm;
 pub(crate) use spanbay_model::{events, settings};
 
-/// The desktop shell reports whether the main window has focus (a core function, not an IPC
-/// command). The core only keeps the state; readers decide what "nobody is looking" changes.
+/// The desktop shell reports whether the main window has focus. The core only keeps the state;
+/// readers decide what "nobody is looking" changes.
 pub fn set_window_focused(state: &app::AppState, focused: bool) {
     state.agent.set_window_focused(focused);
 }

@@ -12,7 +12,7 @@ use crate::agent::model::AgentToolPolicy;
 use crate::agent::permissions::{NO_TOOL_ALLOW, PINNED_RULES, PermissionAction, PermissionRule};
 use crate::error::AppError;
 
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// One safety rule as the settings page lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +30,7 @@ pub struct BlockedRule {
 /// # Errors
 /// A storage failure.
 pub fn agent_tool_policy_list_impl(state: &AppState) -> Result<Vec<AgentToolPolicy>, AppError> {
-    state.store().list_tool_policy().map_err(command_error)
+    state.store().list_tool_policy().map_err(into_app_error)
 }
 
 /// Sets the policy of `tool_key`, or removes it (`None`: back to the permission mode's default,
@@ -61,11 +61,11 @@ pub fn agent_tool_policy_set_impl(
                 tool_key: tool_key.to_owned(),
                 policy,
             };
-            store.set_tool_policy(&stored).map_err(command_error)?;
+            store.set_tool_policy(&stored).map_err(into_app_error)?;
             Ok(Some(stored))
         }
         None => {
-            store.delete_tool_policy(tool_key).map_err(command_error)?;
+            store.delete_tool_policy(tool_key).map_err(into_app_error)?;
             Ok(None)
         }
     }
@@ -84,7 +84,7 @@ pub fn agent_permission_rule_list_impl(
     let mut rules = state
         .store()
         .list_permission_rules(session_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if let Some(dir) = workspace_dir {
         let target = crate::platform::normalize_display_path(Path::new(dir));
         rules.retain(|rule| {
@@ -108,7 +108,7 @@ pub fn agent_permission_rule_delete_impl(
     state
         .store()
         .delete_permission_rule(rule_id)
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// The safety rules the shell tool refuses in every permission mode: the pinned defaults first,

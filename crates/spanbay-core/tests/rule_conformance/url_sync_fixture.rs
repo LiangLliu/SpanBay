@@ -1,6 +1,5 @@
-//! Pins the request model helpers: `fixtures/url-sync-cases.json` (shared with the TypeScript
-//! copy of the URL sync) for the pure functions, and in-memory app tests for drafts and
-//! effective auth.
+//! Pins the request model helpers: `fixtures/url-sync-cases.json` for the pure URL sync
+//! functions, and in-memory app tests for drafts and effective auth.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 

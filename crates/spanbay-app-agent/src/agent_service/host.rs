@@ -56,7 +56,7 @@ use super::resolve::{Resolved, fingerprint, plan_allows, resolve};
 use super::tools::Role;
 use super::untracked::UntrackedWatch;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// Why Plan mode refuses a call.
 const PLAN_REFUSAL: &str = "Plan mode is read-only";
@@ -187,10 +187,12 @@ pub(super) fn store_user_message(
     message: &AgentMessage,
 ) -> Result<AgentMessage, AppError> {
     let store = state.store();
-    let mut stored = store.append_agent_message(message).map_err(command_error)?;
+    let mut stored = store
+        .append_agent_message(message)
+        .map_err(into_app_error)?;
     let mut linked = store
         .list_message_attachments(std::slice::from_ref(&stored.id))
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if let Some(attachments) = linked.remove(&stored.id) {
         stored.attachments = attachments;
     }
@@ -936,7 +938,7 @@ impl RunHost for ServiceHost {
         let (messages, user_texts, max_user_seq, parent_user_texts, used) =
             blocking(&self.state, move |state| {
                 let store = state.store();
-                let mut messages = store.list_model_history(&id).map_err(command_error)?;
+                let mut messages = store.list_model_history(&id).map_err(into_app_error)?;
                 // Collect user-authored text BEFORE `attach_skills` and excluding both structurally
                 // marked `meta.contexts` and legacy `<context ...>` blocks so mentioned external
                 // files or HTTP history can never inject trusted hosts into `seen_hosts`.
@@ -1135,7 +1137,7 @@ impl RunHost for ServiceHost {
         let message = self.assistant_message(draft);
         blocking(&self.state, move |state| {
             let store = state.store();
-            store.append_agent_message(&message).map_err(command_error)
+            store.append_agent_message(&message).map_err(into_app_error)
         })
         .await?
     }
@@ -1155,7 +1157,7 @@ impl RunHost for ServiceHost {
             let store = state.store();
             store
                 .append_assistant_with_pending_results(&assistant, &tool)
-                .map_err(command_error)
+                .map_err(into_app_error)
         })
         .await?
     }
@@ -1175,7 +1177,7 @@ impl RunHost for ServiceHost {
                 .store()
                 .update_tool_result_part(&message_id, &call_id, &result)
                 .map(|_| ())
-                .map_err(command_error)
+                .map_err(into_app_error)
         })
         .await?
     }
@@ -1201,7 +1203,7 @@ impl RunHost for ServiceHost {
                 .store()
                 .update_tool_result_parts(&message_id, &updates)
                 .map(|_| ())
-                .map_err(command_error)
+                .map_err(into_app_error)
         })
         .await?
     }
@@ -1233,7 +1235,7 @@ impl RunHost for ServiceHost {
                     &through,
                     skills,
                 )
-                .map_err(command_error)
+                .map_err(into_app_error)
         })
         .await?
     }
@@ -1340,13 +1342,13 @@ impl RunHost for ServiceHost {
                 |_| {
                     store
                         .add_session_usage(&session, &call_usage, cost_micro, context_tokens)
-                        .map_err(command_error)?;
+                        .map_err(into_app_error)?;
                     if let Some(parent) = &parent_session {
                         store
                             .add_session_usage_rollup(parent, &call_usage, cost_micro)
-                            .map_err(command_error)?;
+                            .map_err(into_app_error)?;
                     }
-                    store.update_agent_run(&proposed).map_err(command_error)?;
+                    store.update_agent_run(&proposed).map_err(into_app_error)?;
                     store
                         .set_agent_run_extras(
                             &proposed.run_id,
@@ -1354,7 +1356,7 @@ impl RunHost for ServiceHost {
                             awake_ms,
                             timed_out,
                         )
-                        .map_err(command_error)
+                        .map_err(into_app_error)
                 },
                 |error| AppError::database(error.to_string()),
             )
@@ -1579,15 +1581,15 @@ impl RunHost for ServiceHost {
             let store = state.store();
             let rules = store
                 .list_permission_rules(Some(&rules_chat_id))
-                .map_err(command_error)?;
-            let policies = store.list_tool_policy().map_err(command_error)?;
-            let mode = session_mode_checked(&store, &session_id).map_err(command_error)?;
+                .map_err(into_app_error)?;
+            let policies = store.list_tool_policy().map_err(into_app_error)?;
+            let mode = session_mode_checked(&store, &session_id).map_err(into_app_error)?;
             let same_folder_run = if let Some(folder_key) = folder_key {
                 let mut clash = false;
                 for other_session in other_sessions {
                     let session = store
                         .get_agent_session(&other_session)
-                        .map_err(command_error)?;
+                        .map_err(into_app_error)?;
                     if session
                         .and_then(|session| session.workspace_dir)
                         .is_some_and(|dir| {

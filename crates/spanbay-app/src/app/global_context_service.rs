@@ -25,7 +25,7 @@ use super::environment_service::{
 };
 use super::factory_service::new_entity_id;
 use super::unresolved_scan::request_tokens;
-use super::{AppState, EnvironmentVariableInput, command_error, current_time_ms};
+use super::{AppState, EnvironmentVariableInput, current_time_ms, into_app_error};
 
 /// One entity (provider, MCP server, or saved request) referencing a `{{global.KEY}}` variable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,7 +247,7 @@ pub fn scan_global_references(
         }
     }
 
-    for server in store.list_agent_mcp_servers().map_err(command_error)? {
+    for server in store.list_agent_mcp_servers().map_err(into_app_error)? {
         for key in mcp_transport_global_refs(&server.transport) {
             let usage = map.entry(key).or_default();
             usage.mcp_servers.push(GlobalRefItemDto {
@@ -259,10 +259,10 @@ pub fn scan_global_references(
         }
     }
 
-    for workspace in store.list_workspaces().map_err(command_error)? {
+    for workspace in store.list_workspaces().map_err(into_app_error)? {
         for request in store
             .list_requests(workspace.id.as_str())
-            .map_err(command_error)?
+            .map_err(into_app_error)?
         {
             let mut seen_for_req = BTreeSet::new();
             for token in request_tokens(&request) {
@@ -402,9 +402,9 @@ fn sync_runtime_after_global_change(
 /// effective proxy & CA bundle summary).
 pub fn global_context_get_impl(state: &AppState) -> Result<GlobalContextSnapshotDto, AppError> {
     let store = state.store();
-    let profiles = store.list_global_profiles().map_err(command_error)?;
+    let profiles = store.list_global_profiles().map_err(into_app_error)?;
     let active = profiles.iter().find(|p| p.is_active).cloned();
-    let app_globals_vars = store.list_app_global_variables().map_err(command_error)?;
+    let app_globals_vars = store.list_app_global_variables().map_err(into_app_error)?;
     let references = scan_global_references(&store)?;
     drop(store);
 
@@ -440,7 +440,7 @@ pub fn global_profile_save_impl(
     } else {
         input.id.trim().to_owned()
     };
-    let mut profile = GlobalProfile::new(&id, &input.name).map_err(command_error)?;
+    let mut profile = GlobalProfile::new(&id, &input.name).map_err(into_app_error)?;
     profile.color = input.color;
     profile.is_active = input.is_active;
     profile.proxy_mode = input.proxy_mode;
@@ -455,14 +455,14 @@ pub fn global_profile_save_impl(
 
     let (saved_dto, active_after, reset_ids, stale_mcp) = {
         let store = state.store();
-        let stored = store.get_global_profile(&id).map_err(command_error)?;
+        let stored = store.get_global_profile(&id).map_err(into_app_error)?;
         if let Some(base) = input.base_revision.as_deref() {
             let current = stored.as_ref().map(global_profile_revision);
             ensure_revision(current.as_deref(), base, "global profile")?;
         }
         if store
             .global_profile_name_taken(&profile.name, &id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
         {
             return Err(AppError::validation(format!(
                 "A global profile named {} already exists",
@@ -472,8 +472,8 @@ pub fn global_profile_save_impl(
         let stored_vars = stored.as_ref().map_or(&[][..], |p| &p.variables);
         profile.variables = variables_from_rows(input.variables, &id, stored_vars)?;
 
-        let before_active = store.active_global_profile().map_err(command_error)?;
-        let app_globals = store.list_app_global_variables().map_err(command_error)?;
+        let before_active = store.active_global_profile().map_err(into_app_error)?;
+        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
         let before_scopes = global_scopes(
             before_active
                 .as_ref()
@@ -506,7 +506,9 @@ pub fn global_profile_save_impl(
             .coded(ErrorCode::HostChangeNeedsConfirm, names.join(";")));
         }
 
-        store.save_global_profile(&profile).map_err(command_error)?;
+        store
+            .save_global_profile(&profile)
+            .map_err(into_app_error)?;
         let now = current_time_ms();
         let mut reset_ids = Vec::new();
         for (pid, _, _) in &host_changes {
@@ -515,9 +517,9 @@ pub fn global_profile_save_impl(
         }
         let reloaded = store
             .get_global_profile(&id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| AppError::internal("global profile vanished after save"))?;
-        let active_after = store.active_global_profile().map_err(command_error)?;
+        let active_after = store.active_global_profile().map_err(into_app_error)?;
         let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
         let net_changed = before_active.as_ref().map(|p| {
             (
@@ -564,17 +566,17 @@ pub fn global_profile_activate_impl(
 
     let (active_after, reset_ids, stale_mcp) = {
         let store = state.store();
-        let before_active = store.active_global_profile().map_err(command_error)?;
+        let before_active = store.active_global_profile().map_err(into_app_error)?;
         let next_profile = match target_id.as_deref() {
             Some(id) => Some(
                 store
                     .get_global_profile(id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| AppError::not_found(format!("global profile {id} not found")))?,
             ),
             None => None,
         };
-        let app_globals = store.list_app_global_variables().map_err(command_error)?;
+        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
         let before_scopes = global_scopes(
             before_active
                 .as_ref()
@@ -605,7 +607,7 @@ pub fn global_profile_activate_impl(
 
         let active_after = store
             .set_active_global_profile(target_id.as_deref())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let now = current_time_ms();
         let mut reset_ids = Vec::new();
         for (pid, _, _) in &host_changes {
@@ -634,20 +636,20 @@ pub fn global_profile_delete_impl(
         let store = state.store();
         let Some(existing) = store
             .get_global_profile(&profile_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
         else {
             return Err(AppError::not_found(format!(
                 "global profile {profile_id} not found"
             )));
         };
-        let app_globals = store.list_app_global_variables().map_err(command_error)?;
+        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
         let before_scopes = global_scopes(
             if existing.is_active {
                 existing.variables.clone()
             } else {
                 store
                     .active_global_profile()
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .map(|p| p.variables)
                     .unwrap_or_default()
             },
@@ -674,14 +676,14 @@ pub fn global_profile_delete_impl(
 
         store
             .delete_global_profile(&profile_id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let now = current_time_ms();
         let mut reset_ids = Vec::new();
         for (pid, _, _) in &host_changes {
             llm_store::forget_provider_old_host(store.connection(), pid, now)?;
             reset_ids.push(pid.clone());
         }
-        let active_after = store.active_global_profile().map_err(command_error)?;
+        let active_after = store.active_global_profile().map_err(into_app_error)?;
         let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
         let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, existing.is_active);
         (active_after, reset_ids, stale_mcp)
@@ -699,13 +701,13 @@ pub fn app_globals_save_impl(
 ) -> Result<AppGlobalsDto, AppError> {
     let (dto, active_after, reset_ids, stale_mcp) = {
         let store = state.store();
-        let stored = store.list_app_global_variables().map_err(command_error)?;
+        let stored = store.list_app_global_variables().map_err(into_app_error)?;
         if let Some(base) = input.base_revision.as_deref() {
             let current = app_globals_revision(&stored);
             ensure_revision(Some(current.as_str()), base, "global vault")?;
         }
         let next_vars = variables_from_rows(input.variables, "app_global", &stored)?;
-        let active = store.active_global_profile().map_err(command_error)?;
+        let active = store.active_global_profile().map_err(into_app_error)?;
         let active_vars = active
             .as_ref()
             .map(|p| p.variables.clone())
@@ -728,14 +730,14 @@ pub fn app_globals_save_impl(
 
         store
             .save_app_global_variables(&next_vars)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let now = current_time_ms();
         let mut reset_ids = Vec::new();
         for (pid, _, _) in &host_changes {
             llm_store::forget_provider_old_host(store.connection(), pid, now)?;
             reset_ids.push(pid.clone());
         }
-        let saved = store.list_app_global_variables().map_err(command_error)?;
+        let saved = store.list_app_global_variables().map_err(into_app_error)?;
         let references = scan_global_references(&store)?;
         let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
         let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, false);
@@ -765,13 +767,13 @@ pub fn app_global_secret_copy_impl(
             Some(id) => {
                 let profile = store
                     .get_global_profile(id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| AppError::not_found(format!("global profile {id} not found")))?;
                 (id.to_owned(), profile.variables)
             }
             None => (
                 "app_global".to_owned(),
-                store.list_app_global_variables().map_err(command_error)?,
+                store.list_app_global_variables().map_err(into_app_error)?,
             ),
         };
         variables
@@ -800,7 +802,7 @@ pub fn notify_global_context_changed(state: &AppState, source: &str) {
 /// Resolves current app-global scopes from `state` (used by MCP and quick inspections).
 pub fn current_global_scopes(state: &AppState) -> Result<VariableScopes, AppError> {
     let store = state.store();
-    resolve_global_scopes_on(store.connection()).map_err(command_error)
+    resolve_global_scopes_on(store.connection()).map_err(into_app_error)
 }
 
 #[cfg(test)]

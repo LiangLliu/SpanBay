@@ -24,7 +24,7 @@ use crate::workspace::storage::SpanBayBinding;
 use crate::workspace::{EnvironmentId, WorkspaceId, WorkspaceStore};
 
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms, ensure_workspace_exists};
+use crate::app::{AppState, current_time_ms, ensure_workspace_exists, into_app_error};
 
 /// Title of a session before its first message names it.
 pub(super) const DEFAULT_TITLE: &str = "New chat";
@@ -196,7 +196,7 @@ fn newest_target(state: &AppState) -> Result<Option<crate::agent::model::AgentTa
     let page = state
         .store()
         .list_agent_sessions(&Default::default(), Some(20), None)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(page.sessions.into_iter().find_map(|session| session.target))
 }
 
@@ -296,7 +296,7 @@ pub fn agent_session_create_impl(
     state
         .store()
         .save_agent_session(&session)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     // Read back: the store fills the workspace name.
     live_session(&state.store(), &session.id)
 }
@@ -309,7 +309,7 @@ pub(super) fn load_session(state: &AppState, id: &str) -> Result<AgentSession, A
 fn live_session(store: &WorkspaceStore, id: &str) -> Result<AgentSession, AppError> {
     store
         .get_agent_session(id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .filter(|session| session.deleted_at_ms.is_none())
         .ok_or_else(|| AppError::not_found(format!("chat session {id} not found")))
 }
@@ -323,7 +323,7 @@ fn fill_attachments(
     let ids: Vec<String> = messages.iter().map(|message| message.id.clone()).collect();
     let mut by_message = store
         .list_message_attachments(&ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     // The blob of a cleared attachment is gone while its row stays.
     let blobs = super::attachments::store_for(state).ok();
     for message in messages {
@@ -367,7 +367,7 @@ fn detail(
     let on_page: HashSet<&str> = messages.iter().map(|message| message.id.as_str()).collect();
     let tool_calls = store
         .list_tool_calls(&session.id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .filter(|call| {
             call.message_id
@@ -377,12 +377,12 @@ fn detail(
         .collect();
     let runs = store
         .list_agent_runs(Some(&session.id), true, MAX_RUNS)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let queue_paused = state.agent.runs.queue_paused(&session.id).then_some(true);
     let plan_mode = state.agent.plan_active(&session.id).then_some(true);
     let cost_by_currency = store
         .agent_session_cost_by_currency(&session.id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(AgentSessionDetail {
         session,
         messages,
@@ -405,7 +405,7 @@ fn newest_page(
 ) -> Result<AgentSessionDetail, AppError> {
     let (messages, has_before) = store
         .list_active_path_page(&session.id, None, DEFAULT_PAGE_TURNS)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     detail(
         state,
         store,
@@ -447,18 +447,18 @@ pub fn agent_session_get_impl(
     if let Some(message_id) = &request.around_message_id {
         let mut window = store
             .list_active_path_around(session_id, message_id, limit)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         if window.is_none() {
             // A hit on another branch: switch to it, like the branch switcher does.
             ensure_idle(state, &store, session_id)?;
             store
                 .set_head(session_id, message_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
             session = live_session(&store, session_id)?;
             window = store
                 .list_active_path_around(session_id, message_id, limit)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
         }
         let window =
             window.ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
@@ -467,12 +467,12 @@ pub fn agent_session_get_impl(
     if let Some(after_seq) = request.after_seq {
         let window = store
             .list_active_path_after(session_id, after_seq, limit)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         return detail(state, &store, session, window, live);
     }
     let (messages, has_before) = store
         .list_active_path_page(session_id, request.before_seq, limit)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     detail(
         state,
         &store,
@@ -498,7 +498,7 @@ pub fn agent_session_list_impl(
     state
         .store()
         .list_agent_sessions(&filter.unwrap_or_default(), limit, cursor.as_deref())
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Applies `patch` to a session: title (which locks automatic titling unless the patch says
@@ -581,11 +581,11 @@ pub fn agent_session_update_impl(
     }
     session.updated_at_ms = now;
     let store = state.store();
-    store.save_agent_session(&session).map_err(command_error)?;
+    store.save_agent_session(&session).map_err(into_app_error)?;
     if let Some(todos) = patch.todos {
         store
             .save_session_todos(session_id, &todos)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         session.todos = todos;
     }
     Ok(session)
@@ -601,7 +601,7 @@ pub fn agent_session_delete_impl(state: &AppState, session_id: &str) -> Result<(
     if state
         .agent
         .cancel_and_soft_delete(&state.store(), session_id, current_time_ms())
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         Ok(())
     } else {
@@ -620,7 +620,7 @@ pub fn agent_session_restore_impl(
     if !state
         .store()
         .restore_session(session_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         return Err(AppError::not_found(format!(
             "no deleted chat session {session_id} to restore"
@@ -640,7 +640,7 @@ pub fn agent_session_search_impl(
     state
         .store()
         .search_agent_messages(query, limit.unwrap_or(DEFAULT_SEARCH_HITS))
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Dismisses the one-time inline note of a chat; returns whether it had one.
@@ -652,7 +652,7 @@ pub fn agent_session_dismiss_notice_impl(
     live_session(&store, session_id)?;
     store
         .clear_session_notice(session_id)
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Binds a chat to a SpanBay workspace and environment: its SpanBay tools act there from now on,
@@ -675,10 +675,10 @@ pub fn agent_session_bind_spanbay_impl(
     if let Some(environment) = &environment_id {
         let found = store
             .get_environment(
-                &WorkspaceId::new(workspace_id).map_err(command_error)?,
-                &EnvironmentId::new(environment).map_err(command_error)?,
+                &WorkspaceId::new(workspace_id).map_err(into_app_error)?,
+                &EnvironmentId::new(environment).map_err(into_app_error)?,
             )
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         if found.is_none() {
             return Err(AppError::not_found(format!(
                 "environment {environment} not found"
@@ -699,7 +699,7 @@ pub fn agent_session_bind_spanbay_impl(
                 environment_id,
             }),
         )
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     live_session(&store, session_id)
 }
 
@@ -709,7 +709,7 @@ fn ensure_idle(state: &AppState, store: &WorkspaceStore, session_id: &str) -> Re
     if state.agent.runs.active_for_session(session_id).is_some()
         || store
             .has_active_agent_run(session_id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
     {
         Err(AppError::conflict("this chat is already answering"))
     } else {
@@ -731,7 +731,7 @@ pub(crate) fn agent_session_set_head_impl(
     ensure_idle(state, &store, session_id)?;
     store
         .set_head(session_id, message_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     let session = live_session(&store, session_id)?;
     newest_page(state, &store, session)
@@ -748,7 +748,7 @@ pub(crate) fn agent_session_delete_message_preview_impl(
     live_session(&store, session_id)?;
     store
         .preview_message_deletion(session_id, message_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))
 }
 
@@ -764,7 +764,7 @@ pub fn agent_session_delete_message_impl(
     ensure_idle(state, &store, session_id)?;
     store
         .delete_message(session_id, message_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     let session = live_session(&store, session_id)?;
     newest_page(state, &store, session)
@@ -787,7 +787,7 @@ pub fn agent_session_branch_impl(
     let source = live_session(&store, session_id)?;
     if let Some(target) = store
         .get_agent_message(session_id, message_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         && target.role == AgentRole::User
         && !target.is_turn_boundary()
     {
@@ -812,7 +812,7 @@ pub fn agent_session_branch_impl(
     };
     store
         .branch_session(session_id, message_id, &branch)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))
 }
 
@@ -841,7 +841,7 @@ pub fn agent_message_prepare_edit_impl(
     ensure_idle(state, &store, session_id)?;
     let old = store
         .get_agent_message(session_id, message_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     if !old.is_turn_boundary() {
         return Err(AppError::validation(
@@ -854,7 +854,7 @@ pub fn agent_message_prepare_edit_impl(
     };
     let mut message = store
         .create_sibling_user_message(session_id, message_id, parts, meta)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     fill_attachments(state, &store, std::slice::from_mut(&mut message))?;
     Ok(message)
@@ -873,7 +873,7 @@ pub fn agent_message_prepare_retry_impl(
     ensure_idle(state, &store, session_id)?;
     let mut message = store
         .prepare_retry(session_id, message_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     fill_attachments(state, &store, std::slice::from_mut(&mut message))?;
     Ok(message)
@@ -1062,7 +1062,7 @@ fn raw_export(
     let session = live_session(&store, session_id)?;
     match format {
         AgentExportFormat::Markdown => {
-            let mut path = store.list_active_path(session_id).map_err(command_error)?;
+            let mut path = store.list_active_path(session_id).map_err(into_app_error)?;
             fill_attachments(state, &store, &mut path)?;
             drop(store);
             Ok(markdown(&session, &path))
@@ -1070,17 +1070,17 @@ fn raw_export(
         AgentExportFormat::Json => {
             let mut messages = store
                 .list_agent_messages(session_id)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             fill_attachments(state, &store, &mut messages)?;
             let active: Vec<String> = store
                 .list_active_path(session_id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .into_iter()
                 .map(|message| message.id)
                 .collect();
             let runs = store
                 .list_agent_runs(Some(session_id), false, MAX_RUNS)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
             drop(store);
             serde_json::to_string_pretty(&SessionExport {
                 session: &session,

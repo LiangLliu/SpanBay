@@ -15,7 +15,7 @@ use crate::agent::model::{ToolErrorCode, coded_error_text};
 use crate::agent::tools::{
     ToolClass, ToolOutput, ToolResultMeta, ToolResultView, ToolSource, ToolSpec,
 };
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::workspace::models::{Collection, EnvironmentVariable, Folder, Request, Workspace};
 use crate::workspace::{Environment, EnvironmentId, WorkspaceId, WorkspaceStore};
@@ -75,12 +75,12 @@ pub(super) fn bound_scope(state: &AppState, session_id: &str) -> Result<Scope, A
     let store = state.store();
     let binding = store
         .session_spanbay_binding(session_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::validation(coded_error_text(ToolErrorCode::NotBound, UNBOUND)))?;
-    let id = WorkspaceId::new(&binding.workspace_id).map_err(command_error)?;
+    let id = WorkspaceId::new(&binding.workspace_id).map_err(into_app_error)?;
     let workspace = store
         .get_workspace(&id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| {
             AppError::validation(coded_error_text(
                 ToolErrorCode::WorkspaceDeleted,
@@ -108,13 +108,13 @@ pub(super) fn find_environment(
         return match default_id.map(EnvironmentId::new).transpose() {
             Ok(Some(id)) => store
                 .get_environment(workspace_id, &id)
-                .map_err(command_error),
+                .map_err(into_app_error),
             _ => Ok(None),
         };
     };
     let all = store
         .list_environments(workspace_id.as_str())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if let Some(found) = all
         .iter()
         .find(|environment| environment.name == name)
@@ -161,18 +161,18 @@ pub fn workspace_secrets(
     };
     for environment in store
         .list_environments(workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         take(&environment.variables);
     }
     take(
         &store
             .list_global_variables(workspace_id)
-            .map_err(command_error)?,
+            .map_err(into_app_error)?,
     );
     for collection in store
         .list_collections(workspace_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         take(&collection.variables);
     }
@@ -185,7 +185,7 @@ pub fn workspace_secrets(
 /// As [`workspace_secrets`].
 pub fn all_secrets(store: &WorkspaceStore) -> Result<Vec<NamedSecret>, AppError> {
     let mut secrets = Vec::new();
-    for workspace in store.list_workspaces().map_err(command_error)? {
+    for workspace in store.list_workspaces().map_err(into_app_error)? {
         secrets.extend(workspace_secrets(store, workspace.id.as_str())?);
     }
     Ok(secrets)
@@ -227,12 +227,12 @@ impl Tree {
     ) -> Result<Self, AppError> {
         let collections = store
             .list_collections(workspace_id.as_str())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let mut folders = HashMap::new();
         for collection in &collections {
             for folder in store
                 .list_folders(workspace_id, &collection.id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
             {
                 folders.insert(folder.id.as_str().to_owned(), folder);
             }

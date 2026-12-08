@@ -25,7 +25,7 @@ use crate::workspace::{
 };
 
 use super::unresolved_scan::request_tokens_with_auth;
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 
 /// Where a declared host comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,14 +242,14 @@ pub fn declared_hosts(
         (
             store
                 .list_request_urls(workspace_id.as_str())
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
             store
                 .list_mock_servers(workspace_id.as_str())
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
             match environment {
                 Some(_) => store
                     .list_environments(workspace_id.as_str())
-                    .map_err(command_error)?,
+                    .map_err(into_app_error)?,
                 None => Vec::new(),
             },
         )
@@ -296,12 +296,12 @@ pub fn environment_declared_hosts_impl(
     workspace_id: String,
     environment_id: String,
 ) -> Result<Vec<DeclaredHostDto>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(command_error)?;
-    let environment_id = EnvironmentId::new(&environment_id).map_err(command_error)?;
+    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let environment_id = EnvironmentId::new(&environment_id).map_err(into_app_error)?;
     let environment = state
         .store()
         .get_environment(&workspace, &environment_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| {
             AppError::not_found(format!(
                 "environment {} not found in workspace {workspace_id}",
@@ -311,7 +311,7 @@ pub fn environment_declared_hosts_impl(
     let untrusted = state
         .store()
         .agent_touched_request_ids(workspace.as_str())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     declared_hosts(state, &workspace, Some(&environment), &untrusted)
 }
 

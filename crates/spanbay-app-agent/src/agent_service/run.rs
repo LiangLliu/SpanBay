@@ -45,7 +45,7 @@ use super::sessions::{
 };
 use super::tools::Role;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// Maximum characters retained when deriving a provisional title from the user's first question.
 pub(super) const PROVISIONAL_TITLE_MAX_CHARS: usize = 30;
@@ -243,7 +243,7 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                     let has_prior_user_turn = state
                         .store()
                         .agent_session_has_user_messages(session_id)
-                        .map_err(command_error)?;
+                        .map_err(into_app_error)?;
                     if !has_prior_user_turn {
                         let named = title_of(&parts);
                         if !named.is_empty() {
@@ -252,7 +252,7 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                             state
                                 .store()
                                 .save_agent_session(&session)
-                                .map_err(command_error)?;
+                                .map_err(into_app_error)?;
                             title = Some(named);
                         }
                     }
@@ -268,7 +268,7 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
         state
             .store()
             .insert_agent_run(&run.summary())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         Ok::<_, AppError>((user, title))
     })();
     match stored {
@@ -421,7 +421,7 @@ fn bind_workspace(
     let store = state.store();
     if store
         .session_spanbay_binding(session_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .is_some()
     {
         return Ok(());
@@ -433,7 +433,7 @@ fn bind_workspace(
     store
         .set_session_spanbay_binding(session_id, Some(&binding))
         .map(|_| ())
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// The file changes the turn that opened with `boundary_message_id` left pending, newest first:
@@ -450,7 +450,7 @@ pub fn agent_turn_changes_impl(
     let mut rows: Vec<FileChange> = state
         .store()
         .turn_file_changes(session_id, boundary_message_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .filter(|row| {
             matches!(
@@ -746,7 +746,7 @@ pub async fn agent_queue_resume_impl(
     }
     let id = session_id.to_owned();
     blocking(state, move |state| {
-        state.store().list_queue(&id).map_err(command_error)
+        state.store().list_queue(&id).map_err(into_app_error)
     })
     .await?
 }
@@ -1110,15 +1110,15 @@ pub(super) async fn finish(
         let store = state.store();
         store.with_transaction(
             |_| {
-                store.update_agent_run(&summary).map_err(command_error)?;
+                store.update_agent_run(&summary).map_err(into_app_error)?;
                 if let Some((message_id, reason)) = &message_end {
                     store
                         .set_message_stop_reason(message_id, *reason)
-                        .map_err(command_error)?;
+                        .map_err(into_app_error)?;
                 }
                 store
                     .set_agent_run_extras(&summary.run_id, None, awake_ms, flagged)
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
                 if main {
                     // Keep the original parts and refs, not the expanded context payload.
                     for steer in unconsumed.into_iter().rev() {
@@ -1129,11 +1129,11 @@ pub(super) async fn finish(
                         };
                         store
                             .requeue_front(&session_id, &content)
-                            .map_err(command_error)?;
+                            .map_err(into_app_error)?;
                     }
                 }
                 if pause_queue {
-                    store.list_queue(&session_id).map_err(command_error)
+                    store.list_queue(&session_id).map_err(into_app_error)
                 } else {
                     Ok(Vec::new())
                 }
@@ -1227,7 +1227,7 @@ pub async fn agent_context_compact_impl(
         state.agent.runs.register(&run)?;
         if let Err(error) = state.store().insert_agent_run(&run.summary()) {
             state.agent.runs.discard(&run.run_id);
-            return Err(command_error(error));
+            return Err(into_app_error(error));
         }
         Ok((run, session))
     })

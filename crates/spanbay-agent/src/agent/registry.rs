@@ -1084,7 +1084,7 @@ impl RunRegistry {
     }
 
     /// Drops the subscriptions whose consumer is known to be gone and wakes whoever counts
-    /// watchers: the shell calls this when a page was reloaded or closed, since the old page's
+    /// watchers: the shell calls this when a view is closed or reset, since the old view's
     /// sinks have not been emitted to yet and would otherwise still count as watching.
     pub fn reap_gone(&self) {
         Self::prune(&mut self.state(), Instant::now());

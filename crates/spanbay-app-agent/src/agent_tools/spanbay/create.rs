@@ -25,7 +25,7 @@ use crate::agent::tools::{
     ToolSpec,
 };
 use crate::agent_service::request_changes::{RequestChangeKey, journal_request_write, put_before};
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 use crate::cancel::CancelToken;
 use crate::error::AppError;
 use crate::secrets::redact_secrets;
@@ -363,11 +363,11 @@ fn plan(state: &AppState, session_id: &str, args: &CreateArgs) -> Result<Plan, A
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let existing = match &args.request_id {
         Some(id) => {
-            let id = RequestId::new(id.trim()).map_err(command_error)?;
+            let id = RequestId::new(id.trim()).map_err(into_app_error)?;
             Some(
                 store
                     .get_request(&workspace_id, &id)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .ok_or_else(|| {
                         AppError::not_found(format!(
                             "No saved request {} in workspace \"{}\".",
@@ -425,16 +425,16 @@ fn plan(state: &AppState, session_id: &str, args: &CreateArgs) -> Result<Plan, A
                 name,
                 url,
             )
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
             req.network_options = NetworkOptions::from(&state.settings().network);
             req
         }
     };
     if let Some(name) = &args.name {
-        request.name = validate_name("request", name).map_err(command_error)?;
+        request.name = validate_name("request", name).map_err(into_app_error)?;
     }
     if let Some(url) = &args.url {
-        request.url = validate_url(url).map_err(command_error)?;
+        request.url = validate_url(url).map_err(into_app_error)?;
     }
     if let Some(method) = &args.method {
         request.method = method_of(method)?;
@@ -495,8 +495,8 @@ fn plan(state: &AppState, session_id: &str, args: &CreateArgs) -> Result<Plan, A
         request.folder_id = folder;
         missing_folders = missing;
     }
-    request.validate_assertions().map_err(command_error)?;
-    request.validate_ai().map_err(command_error)?;
+    request.validate_assertions().map_err(into_app_error)?;
+    request.validate_ai().map_err(into_app_error)?;
     refuse_secret_literals(&request, &secrets)?;
     drop(store);
     Ok(Plan {
@@ -689,7 +689,7 @@ fn apply(
                 let before = match &plan.existing {
                     Some(existing) => store
                         .get_request(&plan.scope.workspace.id, &existing.id)
-                        .map_err(command_error)?,
+                        .map_err(into_app_error)?,
                     None => None,
                 };
                 let mut parent = plan.request.folder_id.clone();
@@ -700,23 +700,25 @@ fn apply(
                         plan.collection.id.as_str(),
                         name,
                     )
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
                     if let Some(parent) = &parent {
-                        folder = folder.with_parent(parent.as_str()).map_err(command_error)?;
+                        folder = folder
+                            .with_parent(parent.as_str())
+                            .map_err(into_app_error)?;
                     }
-                    store.save_folder(&folder).map_err(command_error)?;
+                    store.save_folder(&folder).map_err(into_app_error)?;
                     created.push(folder.id.as_str().to_owned());
                     parent = Some(folder.id);
                 }
                 plan.request.folder_id = parent;
-                store.save_request(&plan.request).map_err(command_error)?;
+                store.save_request(&plan.request).map_err(into_app_error)?;
                 store
                     .mark_request_agent_touched(
                         &workspace_id,
                         plan.request.id.as_str(),
                         current_time_ms(),
                     )
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
                 let tree = Tree::load(&store, &plan.scope.workspace.id)?;
                 let place = {
                     let location = tree.location(&plan.request);
@@ -730,7 +732,7 @@ fn apply(
                     Ok(before_sha256) => {
                         let after = store
                             .get_request(&plan.scope.workspace.id, &plan.request.id)
-                            .map_err(command_error)?
+                            .map_err(into_app_error)?
                             .ok_or_else(|| AppError::internal("the saved request is gone"))?;
                         journal_request_write(
                             state,

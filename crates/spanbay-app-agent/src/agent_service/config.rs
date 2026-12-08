@@ -20,7 +20,7 @@ use crate::agent::mcp::{
 use crate::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
 use crate::agent::skills::{MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill};
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 use crate::error::AppError;
 use crate::events::{EventSink, Sequenced};
 use crate::settings::Settings;
@@ -177,7 +177,7 @@ pub fn agent_mcp_server_list_impl(state: &AppState) -> Result<Vec<AgentMcpServer
     let servers = state
         .store()
         .list_agent_mcp_servers()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(servers
         .into_iter()
         .map(|server| view_of(state, server))
@@ -216,7 +216,7 @@ pub fn agent_mcp_tool_review_impl(
     let mut server = state
         .store()
         .list_agent_mcp_servers()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .find(|server| server.id == server_id)
         .ok_or_else(|| AppError::not_found(format!("MCP server {server_id} not found")))?;
@@ -226,10 +226,10 @@ pub fn agent_mcp_tool_review_impl(
         let store = state.store();
         store
             .clear_mcp_tool_pins(server_id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         store
             .save_agent_mcp_server(&server)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         drop(store);
         state.sync.notify_changed();
     }
@@ -245,7 +245,7 @@ pub fn agent_mcp_tool_review_impl(
     state
         .store()
         .pin_mcp_tools(server_id, &pins)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(view_of(state, server))
 }
 
@@ -302,7 +302,7 @@ pub fn agent_mcp_server_save_impl(
     server.updated_at_ms = current_time_ms();
     let previous = {
         let store = state.store();
-        let servers = store.list_agent_mcp_servers().map_err(command_error)?;
+        let servers = store.list_agent_mcp_servers().map_err(into_app_error)?;
         // Compared by the name the model sees (`my.srv` and `my_srv` are one prefix): otherwise
         // one server's tools would shadow the other's, trust flags included.
         let key = mcp_name_key(&server.name);
@@ -340,7 +340,7 @@ pub fn agent_mcp_server_save_impl(
     state
         .store()
         .save_agent_mcp_server_with_review(&server, Some(&new_fp))
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if let Some(prev) = &previous {
         prune_server_secrets(
             secrets.as_ref(),
@@ -353,7 +353,7 @@ pub fn agent_mcp_server_save_impl(
         state
             .store()
             .clear_mcp_tool_pins(&server.id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
     } else if !previous.as_ref().is_some_and(|prev| prev.trusted) {
         // Transitioning untrusted -> trusted on the same unchanged transport pins only the tools
         // already cached and visible to the user; any tool added later still requires review.
@@ -369,7 +369,7 @@ pub fn agent_mcp_server_save_impl(
             state
                 .store()
                 .pin_mcp_tools(&server.id, &pins)
-                .map_err(command_error)?;
+                .map_err(into_app_error)?;
         }
     }
     if server.enabled {
@@ -441,7 +441,7 @@ pub fn agent_mcp_server_save_from_sync_impl(
     server.updated_at_ms = current_time_ms();
     let previous = {
         let store = state.store();
-        let servers = store.list_agent_mcp_servers().map_err(command_error)?;
+        let servers = store.list_agent_mcp_servers().map_err(into_app_error)?;
         let key = mcp_name_key(&server.name);
         if servers
             .iter()
@@ -465,7 +465,7 @@ pub fn agent_mcp_server_save_from_sync_impl(
     state
         .store()
         .save_agent_mcp_server_with_review(&server, review_fp)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     if let Some(prev) = &previous {
         prune_server_secrets(
             secrets.as_ref(),
@@ -478,7 +478,7 @@ pub fn agent_mcp_server_save_from_sync_impl(
         state
             .store()
             .clear_mcp_tool_pins(&server.id)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
     }
     if !server.enabled {
         state.agent.mcp.mark_disabled(&server.id);
@@ -497,7 +497,7 @@ pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result
     let server = state
         .store()
         .list_agent_mcp_servers()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .find(|server| server.id == server_id)
         .ok_or_else(not_found)?;
@@ -505,14 +505,14 @@ pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result
     if !state
         .store()
         .delete_agent_mcp_server(server_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
     {
         return Err(not_found());
     }
     let policies = state
         .store()
         .delete_mcp_tool_policies(server_id)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     delete_server_secrets(state.secrets().as_ref(), server_id, &server.transport)?;
     if state
         .settings()
@@ -543,7 +543,7 @@ pub async fn agent_mcp_server_restart_impl(
     let server = state
         .store()
         .list_agent_mcp_servers()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .find(|server| server.id == server_id)
         .ok_or_else(|| AppError::not_found(format!("MCP server {server_id} not found")))?;
@@ -593,7 +593,7 @@ pub fn agent_mcp_server_log_impl(
     let known = state
         .store()
         .list_agent_mcp_servers()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .iter()
         .any(|server| server.id == server_id);
     if !known {
@@ -714,7 +714,7 @@ fn with_flags(state: &AppState, skills: Vec<SkillInfo>) -> Result<Vec<AgentSkill
     let flags = state
         .store()
         .list_agent_skill_flags()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(skills
         .into_iter()
         .map(|skill| AgentSkill {
@@ -748,7 +748,7 @@ pub(super) fn enabled_skills(
     let flags = state
         .store()
         .list_agent_skill_flags()
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(discover_for(state, settings, workspace_dir)
         .into_iter()
         .filter(|skill| flags.get(&skill.name).copied().unwrap_or(true))
@@ -765,7 +765,7 @@ pub fn agent_skill_import_impl(state: &AppState, source_dir: &str) -> Result<Age
     state
         .store()
         .set_agent_skill_enabled(&info.name, true)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     state.sync.notify_changed();
     Ok(AgentSkill {
         name: info.name,
@@ -793,7 +793,7 @@ pub fn agent_skill_set_enabled_impl(
     state
         .store()
         .set_agent_skill_enabled(name, enabled)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     state.sync.notify_changed();
     Ok(())
 }
@@ -855,7 +855,7 @@ pub async fn agent_tool_list_impl(
     let servers: Vec<AgentMcpServer> = state
         .store()
         .list_agent_mcp_servers()
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .filter(|server| server.enabled)
         .collect();

@@ -16,7 +16,7 @@ use crate::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
 use crate::app::request_model_service::{AuthSource, EffectiveAuthInput, request_effective_auth};
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::workspace::models::ExecutionHistoryEntry;
 use crate::workspace::{HistoryEntryId, HistoryFilter};
@@ -94,14 +94,14 @@ fn load(state: &AppState, session_id: &str, args: &TraceArgs) -> Result<Loaded, 
     let workspace_id = scope.workspace.id.as_str().to_owned();
     let store = state.store();
     let entry = if let Some(id) = &args.history_id {
-        let id = HistoryEntryId::new(id.trim()).map_err(command_error)?;
+        let id = HistoryEntryId::new(id.trim()).map_err(into_app_error)?;
         store
             .get_execution_history(&workspace_id, &id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
     } else {
         store
             .query_execution_history(&workspace_id, &HistoryFilter::default(), 1, None)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .entries
             .into_iter()
             .next()
@@ -115,7 +115,7 @@ fn load(state: &AppState, session_id: &str, args: &TraceArgs) -> Result<Loaded, 
     let guarded = match &entry.environment_id {
         Some(id) => store
             .get_environment(&scope.workspace.id, id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .filter(|environment| environment.confirm_before_send)
             .map(|environment| {
                 format!(

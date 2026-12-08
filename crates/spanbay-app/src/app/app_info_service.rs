@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::platform::normalize_display_path;
 use crate::settings::registry::{SettingsRegistryDto, settings_registry};
@@ -17,13 +17,13 @@ const SECRET_STORE_BACKEND: &str = "sqlite";
 /// The reference the secret-store health probe writes and deletes again.
 const SECRET_PROBE_REF: &str = "app.health_probe";
 
-/// What only the shell knows: the app's own version and the webview in use.
+/// What only the shell knows: the app's own version and the UI renderer in use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellInfo {
     /// The packaged app version.
     pub app_version: String,
-    /// The webview engine version.
-    pub webview_version: String,
+    /// The UI renderer label (e.g. `GPUI (Metal)` or `GPUI (Vulkan)`).
+    pub renderer: String,
 }
 
 /// Whether secrets can be read and written.
@@ -55,8 +55,8 @@ pub struct AppInfoDto {
     pub os: String,
     /// The CPU architecture (`aarch64`, `x86_64`).
     pub arch: String,
-    /// The webview engine version.
-    pub webview_version: String,
+    /// The UI renderer label (e.g. `GPUI (Metal)` or `GPUI (Vulkan)`).
+    pub renderer: String,
     /// Whether secrets can be stored.
     pub secret_store: SecretStoreState,
     /// The release notes page of the project; empty while the repository URL is not set in the
@@ -115,7 +115,7 @@ pub fn secret_store_state(state: &AppState) -> SecretStoreState {
 /// # Errors
 /// [`AppError::Database`] when the schema version cannot be read.
 pub fn app_info_impl(state: &AppState, shell: &ShellInfo) -> Result<AppInfoDto, AppError> {
-    let schema_version = state.store().schema_version().map_err(command_error)?;
+    let schema_version = state.store().schema_version().map_err(into_app_error)?;
     let (data_dir, db_path) = state.data_dirs().map_or_else(
         || (String::new(), String::new()),
         |dirs| {
@@ -133,7 +133,7 @@ pub fn app_info_impl(state: &AppState, shell: &ShellInfo) -> Result<AppInfoDto, 
         db_path,
         os: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
-        webview_version: shell.webview_version.clone(),
+        renderer: shell.renderer.clone(),
         secret_store: secret_store_state(state),
         release_notes_url: link_under(REPOSITORY, "releases"),
         issue_tracker_url: link_under(REPOSITORY, "issues"),

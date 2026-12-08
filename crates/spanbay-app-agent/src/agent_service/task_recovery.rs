@@ -22,7 +22,7 @@ use super::changes::agent_change_undo_impl;
 use super::host::blocking;
 use super::run::agent_run_start_impl;
 use super::sessions::load_session;
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// Recovers one Task Graph node (`node_id`) inside `session_id` according to `action`.
 ///
@@ -70,7 +70,7 @@ pub async fn agent_task_node_recover_impl(
                 let change_ids: Vec<String> = state
                     .store()
                     .list_chat_file_changes(&sid)
-                    .map_err(command_error)?
+                    .map_err(into_app_error)?
                     .into_iter()
                     .filter(|c| c.run_id == rid && c.status == FileChangeStatus::Pending)
                     .map(|c| c.id)
@@ -133,7 +133,7 @@ pub async fn agent_task_node_recover_impl(
         state
             .store()
             .save_session_todos(&sid, &todos)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
 
         let prompt = build_recovery_prompt(
             &todos,

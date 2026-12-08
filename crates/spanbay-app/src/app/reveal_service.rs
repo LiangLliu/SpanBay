@@ -18,7 +18,7 @@ use crate::agent::skills::expand_home;
 use crate::error::AppError;
 use crate::platform::HostOs;
 
-use super::{AppState, AppStateInner, command_error};
+use super::{AppState, AppStateInner, into_app_error};
 
 /// Longest path accepted, in bytes.
 const MAX_PATH_BYTES: usize = 4096;
@@ -120,7 +120,7 @@ fn revealable_roots(state: &AppState) -> Result<Vec<PathBuf>, AppError> {
         state
             .store()
             .agent_session_folders()
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .into_iter()
             .map(PathBuf::from),
     );

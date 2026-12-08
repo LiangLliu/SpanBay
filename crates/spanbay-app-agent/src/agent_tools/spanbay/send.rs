@@ -49,7 +49,7 @@ use crate::app::secret_hosts::{
     environment_hosts, host_listed, host_of_url,
 };
 use crate::app::unresolved_scan::request_tokens;
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::executor::ExecutionResult;
 use crate::net_guard::{self, HostClass};
@@ -239,10 +239,10 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
         req.network_options = NetworkOptions::from(&state.settings().network);
         req
     } else if let Some(id) = &args.request_id {
-        let id = RequestId::new(id.trim()).map_err(command_error)?;
+        let id = RequestId::new(id.trim()).map_err(into_app_error)?;
         store
             .get_request(&workspace_id, &id)
-            .map_err(command_error)?
+            .map_err(into_app_error)?
             .ok_or_else(|| {
                 AppError::not_found(format!(
                     "No saved request {} in workspace \"{}\".",
@@ -254,7 +254,7 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
         let tree = Tree::load(&store, &workspace_id)?;
         let requests = store
             .list_requests(workspace_id.as_str())
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         request_by_path(
             &tree,
             requests,
@@ -279,7 +279,7 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
     )?;
     let untrusted = store
         .agent_touched_request_ids(workspace_id.as_str())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let strict = args.draft.is_some() || untrusted.contains(request.id.as_str());
     let mut effective = request.clone();
@@ -431,7 +431,7 @@ fn guarded_owner(
     let environments = state
         .store()
         .list_environments(prepared.scope.workspace.id.as_str())
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(environments
         .into_iter()
         .find(|environment| {

@@ -5,7 +5,7 @@
 //! per run with the AI protocol, the request snapshot (so `mode` and `ai` are in it),
 //! the phase timing and the merged reply as the response preview, not the raw event stream.
 
-use crate::app::{command_error, execution_history_id, execution_history_timestamp};
+use crate::app::{execution_history_id, execution_history_timestamp, into_app_error};
 use crate::error::AppError;
 use crate::executor::{ExecutionHeader, ExecutionResult, SentRequest, suggest_view};
 use crate::llm::ai_run::{AiResultDto, AiRunStatus};
@@ -256,7 +256,7 @@ pub(super) fn success_entry(
             execution_history_timestamp(),
         ),
     }
-    .map_err(command_error)?
+    .map_err(into_app_error)?
     .with_request_snapshot(request)
     .with_origin(origin)
     .with_environment_name(environment.map_or("", |environment| environment.name.as_str()))
@@ -328,7 +328,7 @@ pub(super) fn failure_entry(
         1,
         execution_history_timestamp(),
     )
-    .map_err(command_error)?
+    .map_err(into_app_error)?
     .with_request_snapshot(request)
     .with_origin(origin)
     .with_environment_name(environment.map_or("", |environment| environment.name.as_str()));

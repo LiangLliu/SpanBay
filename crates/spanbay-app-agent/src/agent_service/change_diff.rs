@@ -16,7 +16,7 @@ use crate::crypto::sha256_hex;
 use crate::error::AppError;
 
 use super::attachments::agent_blob_read_impl;
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 
 /// Largest diff text returned, in bytes (the UI shows 120 lines and a "Show more").
 const MAX_DIFF_BYTES: usize = 512 * 1024;
@@ -79,7 +79,7 @@ fn change_scope(state: &AppState, row: &FileChange) -> Result<(String, Vec<FileC
     let session = state
         .store()
         .get_agent_session(&row.session_id)
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .ok_or_else(|| AppError::not_found(format!("chat session {} not found", row.session_id)))?;
     // The folder the change recorded; an old row without one is read in the chat's folder.
     let workspace = row
@@ -91,7 +91,7 @@ fn change_scope(state: &AppState, row: &FileChange) -> Result<(String, Vec<FileC
     let journal = state
         .store()
         .list_chat_file_changes(&chat)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok((workspace, journal))
 }
 
@@ -142,7 +142,7 @@ pub fn agent_change_diff_impl(state: &AppState, change_id: &str) -> Result<Chang
     let row = state
         .store()
         .get_file_changes(&[change_id.to_owned()])
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .into_iter()
         .next()
         .ok_or_else(|| AppError::not_found(format!("change {change_id} not found")))?;
@@ -174,7 +174,7 @@ pub fn agent_change_net_diff_impl(
     let rows = state
         .store()
         .get_file_changes(change_ids)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     let Some(first) = rows.first() else {
         return Err(AppError::not_found("change not found"));
     };

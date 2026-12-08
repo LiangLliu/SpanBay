@@ -4,7 +4,7 @@
 //!
 //! * [`lifecycle`] — the post-paint startup phase and shutdown, which span the use-case crates
 //!   ([`AppLifecycleExt`]); the composition root itself is `spanbay_app::app::AppState`;
-//! * [`app`] — the use-case entry points the IPC commands call (`*_impl`), merged from
+//! * [`app`] — the use-case entry points the desktop host and UI shell call (`*_impl`), merged from
 //!   `spanbay-app`, `spanbay-app-llm`, `spanbay-app-agent` and `spanbay-app-sync`;
 //! * every other path re-exports one module of another crate ([`model`] is the whole shared
 //!   vocabulary crate), so `spanbay-desktop` reaches every type through one dependency. [`llm`] and
@@ -12,13 +12,13 @@
 //!   store and LLM leaf modules they build on (`llm::wire`, `llm::store`, `agent::model`), so a
 //!   type owned by `spanbay-model` can be named through them as well as through [`model`].
 //!
-//! The cross-crate integration tests (`ipc_contract`, `demo_conformance`, `gateway_latency`,
+//! The cross-crate integration tests (`use_case_contract`, `rule_conformance`, `gateway_latency`,
 //! `system`) live in `tests/`. See `docs/architecture.md` §2–§3.
 
 mod lifecycle;
 pub use lifecycle::{AppLifecycleExt, BootstrapReport};
 
-/// The use-case entry points the IPC commands call, merged from `spanbay-app`,
+/// The use-case entry points the desktop host and UI shell call, merged from `spanbay-app`,
 /// `spanbay-app-llm`, `spanbay-app-agent` and `spanbay-app-sync`.
 pub mod app {
     pub use spanbay_app::app::*;

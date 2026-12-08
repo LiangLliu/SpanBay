@@ -10,18 +10,18 @@ use crate::error::AppError;
 use crate::workspace::{Folder, Request, RequestId, WorkspaceId};
 
 use super::workspace_service::{with_folder_revision, with_request_revision};
-use super::{AppState, command_error};
+use super::{AppState, into_app_error};
 
 /// Lists all folders in `workspace_id` with optimistic-concurrency revision hashes attached.
 pub fn workspace_folder_list_impl(
     state: &AppState,
     workspace_id: &str,
 ) -> Result<Vec<Folder>, AppError> {
-    let ws = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let ws = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     let folders = state
         .store()
         .list_workspace_folders(&ws)
-        .map_err(command_error)?;
+        .map_err(into_app_error)?;
     Ok(folders.into_iter().map(with_folder_revision).collect())
 }
 
@@ -30,11 +30,11 @@ pub fn request_sidebar_rows_impl(
     state: &AppState,
     workspace_id: &str,
 ) -> Result<Vec<SidebarRequest>, AppError> {
-    let ws = WorkspaceId::new(workspace_id).map_err(command_error)?;
+    let ws = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
     state
         .store()
         .list_request_sidebar_rows(&ws)
-        .map_err(command_error)
+        .map_err(into_app_error)
 }
 
 /// Loads a single request inside `workspace_id` without attaching a revision hash.
@@ -43,9 +43,9 @@ pub fn request_get_impl(
     workspace_id: &str,
     request_id: &str,
 ) -> Result<Option<Request>, AppError> {
-    let ws = WorkspaceId::new(workspace_id).map_err(command_error)?;
-    let id = RequestId::new(request_id).map_err(command_error)?;
-    state.store().get_request(&ws, &id).map_err(command_error)
+    let ws = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let id = RequestId::new(request_id).map_err(into_app_error)?;
+    state.store().get_request(&ws, &id).map_err(into_app_error)
 }
 
 /// Loads a single request inside `workspace_id` with its optimistic-concurrency revision hash.
@@ -66,18 +66,18 @@ pub fn request_get_any_workspace_impl(
     request_id: &str,
     known_workspace: Option<&str>,
 ) -> Result<Option<Request>, AppError> {
-    let id = RequestId::new(request_id).map_err(command_error)?;
+    let id = RequestId::new(request_id).map_err(into_app_error)?;
     let store = state.store();
     if let Some(ws_str) = known_workspace
         && let Ok(ws) = WorkspaceId::new(ws_str)
-        && let Some(req) = store.get_request(&ws, &id).map_err(command_error)?
+        && let Some(req) = store.get_request(&ws, &id).map_err(into_app_error)?
     {
         return Ok(Some(with_request_revision(req)));
     }
-    let Some(workspace) = store.request_workspace(&id).map_err(command_error)? else {
+    let Some(workspace) = store.request_workspace(&id).map_err(into_app_error)? else {
         return Ok(None);
     };
-    let req = store.get_request(&workspace, &id).map_err(command_error)?;
+    let req = store.get_request(&workspace, &id).map_err(into_app_error)?;
     Ok(req.map(with_request_revision))
 }
 

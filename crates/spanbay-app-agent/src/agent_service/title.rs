@@ -15,7 +15,7 @@ use std::time::Duration;
 use spanbay_base::logging::{LogLevel, log_line};
 
 use crate::agent::model::{AgentEvent, AgentRole, AgentTarget};
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 use crate::error::AppError;
 use crate::llm::client::{CallMeta, CallPurpose, ChatTarget};
 use crate::llm::hub::HubRequest;
@@ -81,14 +81,14 @@ pub async fn agent_session_generate_title_impl(
                 state
                     .store()
                     .save_agent_session(&session)
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
             }
             return Ok(None);
         };
         let messages = state
             .store()
             .list_agent_messages(&sid)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let prompt = extract_prompt_for_title(&messages);
         if prompt.is_empty() {
             if automatic {
@@ -96,7 +96,7 @@ pub async fn agent_session_generate_title_impl(
                 state
                     .store()
                     .save_agent_session(&session)
-                    .map_err(command_error)?;
+                    .map_err(into_app_error)?;
             }
             return Ok(None);
         }
@@ -211,7 +211,7 @@ pub async fn agent_session_generate_title_impl(
         state
             .store()
             .save_agent_session(&session)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         Ok(changed)
     })
     .await??;
@@ -252,7 +252,7 @@ async fn lock_provisional_title(
         state
             .store()
             .save_agent_session(&session)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         Ok(())
     })
     .await?

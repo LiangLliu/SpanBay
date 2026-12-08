@@ -1,5 +1,5 @@
-//! Pins the factory defaults and reorder/duplicate rules to `fixtures/factories-cases.json`,
-//! generated from the TypeScript implementation they replaced (ids masked as `<new>`).
+//! Pins the factory defaults and reorder/duplicate rules to `fixtures/factories-cases.json`
+//! (ids masked as `<new>`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
@@ -75,7 +75,7 @@ fn check(op: &str, mut run: impl FnMut(&Value) -> Value) {
         let mut actual = mask(run(&case), &keep);
         let mut expected = case["expected"].clone();
         if op == "mock_route_from_log" {
-            // The TS text was a locale time; the core uses a fixed UTC format.
+            // The fixture text was a locale time; the core uses a fixed UTC format.
             actual.as_object_mut().unwrap().remove("description");
             expected.as_object_mut().unwrap().remove("description");
         }

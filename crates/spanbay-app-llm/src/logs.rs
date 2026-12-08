@@ -2,10 +2,10 @@
 //! deletion, "Copy as curl" and "Open in API client".
 //!
 //! Single responsibility: shell-facing reads and deletes over `llm::store::{log, captures}` and
-//! the pure builders of `llm::capture`. Search, chips and sorting run in the webview over the
+//! the pure builders of `llm::capture`. Client-side search, chips and sorting run in the UI over the
 //! rows these calls page in; the core only pages, filters by source and provider,
 //! searches bodies with a bound parameter, and rebuilds what the drawer shows from a stored
-//! capture — the merged reply is decoded here with the hub decoders, never in the webview.
+//! capture — the merged reply is decoded here with the hub decoders, never in the UI.
 //! Replay ([`llm_log_replay_impl`]) re-sends a stored client request through the gateway's own
 //! request handler in-process: the pipeline is `llm::gateway::replay`, this module
 //! checks eligibility, registers the cancel id and spawns the task.
@@ -101,7 +101,7 @@ pub struct DiagnosticsBundleInput {
 
 /// One page of rows, newest first: those older than `before_id`, at most `limit` (default 200,
 /// at most 500). Of `filter` only `source` and `provider_id` apply to a page (the rest of the
-/// search runs in the webview); [`llm_log_count_impl`] and [`llm_log_clear_impl`] honour
+/// search runs in the UI); [`llm_log_count_impl`] and [`llm_log_clear_impl`] honour
 /// every field.
 ///
 /// # Errors

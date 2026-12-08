@@ -22,7 +22,7 @@ use crate::llm::store as llm_store;
 use crate::llm::usage::{UsageQuery, UsageSource};
 
 use super::host::blocking;
-use crate::app::{AppState, command_error, current_time_ms};
+use crate::app::{AppState, current_time_ms, into_app_error};
 
 /// Opened runs that ended within this long stay in the Done lane.
 const DONE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -210,10 +210,10 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
         (
             store
                 .list_board_run_ids(now - DONE_WINDOW_MS, DONE_LANE)
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
             store
                 .agent_cost_since(local_midnight_ms(now, tz))
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
             agent_tokens_since_midnight(store.connection(), now, tz)?,
         )
     };
@@ -252,13 +252,13 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
     }
     let (extras, stored_subagents, stored_runs, sessions, pending_changes, last_answers) = {
         let store = state.store();
-        let extras = store.agent_run_extras(&every).map_err(command_error)?;
+        let extras = store.agent_run_extras(&every).map_err(into_app_error)?;
         let stored_subagents = store
             .agent_subagent_status_counts(&every)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let stored_runs = store
             .agent_runs_by_ids(&missing_run_ids)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let session_ids: Vec<String> = live_runs
             .values()
             .map(|(s, _, _)| s.session_id.clone())
@@ -268,13 +268,13 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
             .collect();
         let sessions = store
             .agent_session_board_meta(&session_ids)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let pending_changes = store
             .agent_pending_changes_batch(&every)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         let last_answers = store
             .agent_run_last_answers(&every, LAST_ANSWER_CHARS)
-            .map_err(command_error)?;
+            .map_err(into_app_error)?;
         (
             extras,
             stored_subagents,

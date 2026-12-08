@@ -19,7 +19,7 @@ use crate::agent::limits::GET_REQUEST_BODY_BYTES;
 use crate::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
-use crate::app::{AppState, command_error};
+use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::llm::hub::HubPart;
 use crate::workspace::models::{AuthConfig, Request};
@@ -237,10 +237,10 @@ fn find(state: &AppState, session_id: &str, args: &GetArgs) -> Result<ToolOutput
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let request: Request = match (&args.request_id, &args.request_path) {
         (Some(id), _) => {
-            let id = RequestId::new(id.trim()).map_err(command_error)?;
+            let id = RequestId::new(id.trim()).map_err(into_app_error)?;
             store
                 .get_request(&workspace_id, &id)
-                .map_err(command_error)?
+                .map_err(into_app_error)?
                 .ok_or_else(|| {
                     AppError::not_found(format!(
                         "No saved request {} in workspace \"{}\". Use list_requests to find it.",
@@ -253,14 +253,14 @@ fn find(state: &AppState, session_id: &str, args: &GetArgs) -> Result<ToolOutput
             &tree,
             store
                 .list_requests(workspace_id.as_str())
-                .map_err(command_error)?,
+                .map_err(into_app_error)?,
             path,
         )?,
         (None, None) => return Err(AppError::validation("Give request_id or request_path.")),
     };
     let touched = store
         .agent_touched_request_ids(workspace_id.as_str())
-        .map_err(command_error)?
+        .map_err(into_app_error)?
         .contains(request.id.as_str());
     drop(store);
     let collection = request.collection_id.as_ref().and_then(|id| {
