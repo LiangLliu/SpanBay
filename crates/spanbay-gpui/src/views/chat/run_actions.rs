@@ -1,7 +1,7 @@
 //! Lightweight workflow handoff, plan-gate toggle, board badge refresh, and single-run stop
 //! controller actions for [`ChatView`].
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
+use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     Tone, btn_ghost, h_row, palette, status_indicator, status_label, status_visual, to_hsla,
 };
@@ -41,7 +41,7 @@ impl ChatView {
         }
         self.context_breakdown = None;
         let sid_check = sid.clone();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 agent_message_retry_impl(&state, &sid, &message_id, undo_first).await
@@ -56,7 +56,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn confirm_edit_message_with_undo(
@@ -73,7 +72,7 @@ impl ChatView {
         self.active_modal = None;
         self.context_breakdown = None;
         let sid_check = sid.clone();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 agent_message_edit_impl(&state, &sid, &message_id, text, Vec::new(), undo_first)
@@ -89,7 +88,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     /// Emits a shell handoff opening the shared 90% viewport Workflow Monitor modal scoped to
@@ -132,12 +130,11 @@ impl ChatView {
 
     /// Stops any single active run — top-level or individual sub-agent — by its `run_id`.
     pub fn stop_run_by_id(&mut self, run_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_run_stop_impl(state, &run_id),
             |this, _, cx| this.load_board(cx),
         );
-        self._tasks.push(task);
     }
 
     /// Refreshes the lightweight board snapshot used for sidebar `Needs you` badges and today's
@@ -252,7 +249,7 @@ impl ChatView {
         }
         let sid_check = self.thread.session_id.clone();
         let wid_check = wid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| environment_list_impl(state, wid).unwrap_or_default(),
             move |this, envs, cx| {
@@ -266,7 +263,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn export_chat_redacted(&mut self, cx: &mut Context<Self>) {
@@ -275,7 +271,7 @@ impl ChatView {
             return;
         }
         let default_name = format!("{}.md", self.thread.title.replace('/', "_"));
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let spec = SaveFileSpec {
@@ -319,12 +315,11 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_session_by_id(&mut self, sid: String, cx: &mut Context<Self>) {
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_session_delete_impl(state, &sid),
             move |this, res, cx| {
@@ -337,7 +332,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }
 

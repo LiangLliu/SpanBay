@@ -10,8 +10,9 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, Context, Global, Task, WeakEntity};
+use gpui_kit::{App, AsyncApp, Context, Global, Task, WeakEntity};
 use spanbay_desktop::core::app::AppState;
+use spanbay_desktop::core::logging::{LogLevel, log_line};
 use spanbay_desktop::runtime::DesktopRuntime;
 use spanbay_desktop::streams::{AbortOnDrop, StreamReceiver};
 
@@ -40,6 +41,30 @@ pub fn runtime(cx: &App) -> Arc<DesktopRuntime> {
     Arc::clone(cx.global::<CoreBridge>().runtime())
 }
 
+/// Delivers a Tokio `JoinHandle` result onto `this` or logs non-cancellation panics/errors.
+fn deliver_join<V, T, E, Done>(
+    result: Result<T, E>,
+    kind: &str,
+    this: &WeakEntity<V>,
+    cx: &mut AsyncApp,
+    on_done: Done,
+) where
+    V: 'static,
+    E: std::fmt::Display,
+    Done: FnOnce(&mut V, T, &mut Context<V>) + 'static,
+{
+    match result {
+        Ok(value) => {
+            let _ = this.update(cx, |view, cx| {
+                on_done(view, value, cx);
+            });
+        }
+        Err(err) => {
+            log_line(LogLevel::Warn, "bridge", &format!("{kind} failed: {err}"));
+        }
+    }
+}
+
 /// Runs a synchronous core closure (`AppState -> T`) on Tokio's blocking pool and applies `on_done`
 /// on the GPUI foreground thread once complete.
 pub fn spawn_blocking_into<V, T, Work, Done>(
@@ -55,12 +80,9 @@ where
 {
     let rt = runtime(cx);
     let join = rt.run_state(work);
-    cx.spawn(async move |this: WeakEntity<V>, cx| {
-        if let Ok(value) = join.await {
-            let _ = this.update(cx, |view, cx| {
-                on_done(view, value, cx);
-            });
-        }
+    cx.spawn(async move |this: WeakEntity<V>, cx| match join.await {
+        Err(err) if err.is_cancelled() => {}
+        other => deliver_join(other, "blocking task", &this, cx, on_done),
     })
 }
 
@@ -81,12 +103,9 @@ where
     let rt = runtime(cx);
     let state = rt.state_cloned();
     let join = rt.spawn_async(build(state));
-    cx.spawn(async move |this: WeakEntity<V>, cx| {
-        if let Ok(value) = join.await {
-            let _ = this.update(cx, |view, cx| {
-                on_done(view, value, cx);
-            });
-        }
+    cx.spawn(async move |this: WeakEntity<V>, cx| match join.await {
+        Err(err) if err.is_cancelled() => {}
+        other => deliver_join(other, "async task", &this, cx, on_done),
     })
 }
 
@@ -127,8 +146,12 @@ where
     })
 }
 
-/// Tracks in-flight one-off tasks by monotonic id, reclaiming each entry as soon as its
-/// completion callback runs and cancelling any still-running tasks when dropped.
+/// Tracks in-flight one-off GPUI tasks by monotonic id, reclaiming each entry as soon as its
+/// completion callback runs.
+///
+/// Dropping the bag cancels pending GPUI tasks/UI callbacks; underlying Tokio blocking or async
+/// tasks detach unless the caller explicitly cancels them (e.g. via a cancellation token or
+/// shared sequence counter).
 #[derive(Debug)]
 pub struct TaskBag<T = Task<()>> {
     next_id: Cell<u64>,
@@ -189,6 +212,20 @@ impl<T> TaskBag<T> {
 }
 
 impl TaskBag<Task<()>> {
+    /// Keeps a GPUI task alive until completion without retaining completed tasks.
+    pub fn track<V: 'static>(&self, cx: &mut Context<V>, task: Task<()>) {
+        let id = self.alloc_id();
+        let tasks = Rc::downgrade(&self.tasks);
+        let tracked = cx.spawn(async move |_: WeakEntity<V>, _| {
+            task.await;
+            if let Some(tasks) = tasks.upgrade() {
+                let finished = tasks.borrow_mut().remove(&id);
+                drop(finished);
+            }
+        });
+        self.insert(id, tracked);
+    }
+
     /// Runs `work` on Tokio's blocking pool and removes the tracked GPUI task before `on_done`.
     pub fn spawn_blocking<V, T, Work, Done>(&self, cx: &mut Context<V>, work: Work, on_done: Done)
     where
@@ -199,12 +236,18 @@ impl TaskBag<Task<()>> {
     {
         let id = self.alloc_id();
         let tasks = Rc::downgrade(&self.tasks);
-        let task = spawn_blocking_into(cx, work, move |view, value, cx| {
+        let rt = runtime(cx);
+        let join = rt.run_state(work);
+        let task = cx.spawn(async move |this: WeakEntity<V>, cx| {
+            let result = join.await;
             if let Some(tasks) = tasks.upgrade() {
                 let finished = tasks.borrow_mut().remove(&id);
                 drop(finished);
             }
-            on_done(view, value, cx);
+            match result {
+                Err(err) if err.is_cancelled() => {}
+                other => deliver_join(other, "tracked blocking task", &this, cx, on_done),
+            }
         });
         self.insert(id, task);
     }
@@ -224,12 +267,19 @@ impl TaskBag<Task<()>> {
     {
         let id = self.alloc_id();
         let tasks = Rc::downgrade(&self.tasks);
-        let task = spawn_async_into(cx, build, move |view, value, cx| {
+        let rt = runtime(cx);
+        let state = rt.state_cloned();
+        let join = rt.spawn_async(build(state));
+        let task = cx.spawn(async move |this: WeakEntity<V>, cx| {
+            let result = join.await;
             if let Some(tasks) = tasks.upgrade() {
                 let finished = tasks.borrow_mut().remove(&id);
                 drop(finished);
             }
-            on_done(view, value, cx);
+            match result {
+                Err(err) if err.is_cancelled() => {}
+                other => deliver_join(other, "tracked async task", &this, cx, on_done),
+            }
         });
         self.insert(id, task);
     }
@@ -340,6 +390,58 @@ mod task_bag_tests {
             let h = view.read(cx);
             assert_eq!(h.done.len(), 10);
             assert!(h.bag.is_empty());
+        });
+        rt.shutdown_blocking();
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui_kit::test]
+    fn tracked_task_runs_to_completion_and_is_reclaimed(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Context, IntoElement, Render, Window, div};
+        use spanbay_desktop::runtime::DesktopRuntime;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        struct Harness {
+            bag: TaskBag,
+            finished: bool,
+        }
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(super::CoreBridge::new(Arc::clone(&rt)));
+        });
+        let (view, visual) = cx.add_window_view(|_, _| Harness {
+            bag: TaskBag::default(),
+            finished: false,
+        });
+        visual.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                let task = cx.spawn(async move |this, cx| {
+                    let _ = this.update(cx, |this, _| this.finished = true);
+                });
+                this.bag.track(cx, task);
+                assert_eq!(this.bag.len(), 1);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.update(|_, cx| view.read(cx).bag.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        visual.update(|_, cx| {
+            let h = view.read(cx);
+            assert!(h.finished, "tracked task must still run its body");
+            assert!(h.bag.is_empty(), "completed tracked task must be reclaimed");
         });
         rt.shutdown_blocking();
     }

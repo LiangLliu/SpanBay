@@ -192,7 +192,7 @@ pub struct ChatView {
     pub(super) attention_task: Option<Task<()>>,
     pub(super) tick_task: Option<Task<()>>,
     pub(super) _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl ChatView {
@@ -431,7 +431,7 @@ impl ChatView {
                 rv_comment_sub,
                 modal_input_sub,
             ],
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         view.subscribe_attention(cx);
         view.reload_sessions(cx);
@@ -538,10 +538,6 @@ impl Render for ChatView {
             _ => {}
         }
         self.sync_question_inputs(window, cx);
-        if self._tasks.len() > 64 {
-            let excess = self._tasks.len() - 64;
-            self._tasks.drain(..excess);
-        }
         let p = palette(cx);
         // Cap the stacked gates/queue/todos so the composer below always stays fully visible.
         let dock_stack_max_h = window.viewport_size().height * 0.45;

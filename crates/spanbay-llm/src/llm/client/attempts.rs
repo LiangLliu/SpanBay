@@ -241,7 +241,7 @@ impl Run {
 
     /// Records the failure of `attempt`. `Some` is the final error (a client error that is the
     /// caller's answer, a cancellation, a local fault); `None` means the walk goes on.
-    pub(super) fn failed(
+    pub(super) async fn failed(
         &mut self,
         mut attempt: Attempt,
         spent: Spent,
@@ -254,7 +254,10 @@ impl Run {
             self.journal.end(&Ended::Canceled);
             return Some(ChatError::cancelled());
         }
-        self.note(&attempt.target, error.message().to_owned());
+        self.note(
+            &attempt.target,
+            super::flow::redact_client_error(&self.runtime, &error.message()).await,
+        );
         let Some(observation) = observe(&error) else {
             // A fault of this side says nothing about the upstream's health.
             if let Some(last) = self.attempts.last_mut() {
@@ -263,7 +266,7 @@ impl Run {
             attempt.guard.fault();
             self.journal
                 .failed(&attempt.target, spent.protocol, spent.meta, &error);
-            return Some(self.finish_failed(error, ChatErrorKind::Failed));
+            return Some(self.finish_failed(error, ChatErrorKind::Failed).await);
         };
         let verdict = self.walk.failed(&observation, false);
         let mut failure = observation.assess();
@@ -274,7 +277,11 @@ impl Run {
         if failure.scope == FailureScope::Key {
             self.rejected.insert(attempt.target.key_id.clone());
         }
-        let line = error_line(&error, &attempt.target.secret);
+        let line = super::flow::redact_client_error(
+            &self.runtime,
+            &error_line(&error, &attempt.target.secret),
+        )
+        .await;
         self.not_served.push(HubAttempt {
             provider_id: attempt.target.provider_id.clone(),
             model: attempt.target.model.clone(),
@@ -290,6 +297,7 @@ impl Run {
         if verdict == Verdict::Return {
             return Some(
                 self.finish_failed(error, ChatErrorKind::Failed)
+                    .await
                     .with_judgement(&failure),
             );
         }
@@ -321,7 +329,7 @@ impl Run {
     }
 
     /// The error of an exhausted walk: every attempt failed or nothing could be attempted.
-    pub(super) fn exhausted(&mut self) -> ChatError {
+    pub(super) async fn exhausted(&mut self) -> ChatError {
         let Some((error, failure)) = self.last.take() else {
             let unavailable = AppError::from(self.plan.unavailable(&self.runtime.health));
             self.journal.end(&Ended::Failed {
@@ -340,14 +348,21 @@ impl Run {
         } else {
             ChatErrorKind::Failed
         };
-        let message = format!("every upstream attempt failed; last: {}", error.message());
+        let safe = super::flow::redact_client_error(&self.runtime, &error.message()).await;
+        let message = format!("every upstream attempt failed; last: {safe}");
         self.finish_failed_with(&error, AppError::network(message), kind)
             .with_judgement(&failure)
     }
 
-    /// Ends the call with `error` as it is (the caller's own answer).
-    fn finish_failed(&mut self, error: AttemptError, kind: ChatErrorKind) -> ChatError {
-        let app = error.clone().into_app_error();
+    /// Ends the call with `error` redacted (or withheld when the secret store cannot be read).
+    async fn finish_failed(&mut self, error: AttemptError, kind: ChatErrorKind) -> ChatError {
+        let app = match &error {
+            AttemptError::Invalid(err) => err.clone(),
+            AttemptError::Cancelled => AppError::cancelled(),
+            other => AppError::network(
+                super::flow::redact_client_error(&self.runtime, &other.message()).await,
+            ),
+        };
         self.finish_failed_with(&error, app, kind)
     }
 

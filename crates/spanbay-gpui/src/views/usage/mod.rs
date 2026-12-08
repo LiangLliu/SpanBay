@@ -10,6 +10,7 @@
 pub mod actions;
 pub mod breakdown;
 pub mod call_drawer;
+mod call_drawer_replay;
 pub mod call_drawer_tabs;
 pub mod calls;
 pub mod chart;
@@ -179,12 +180,20 @@ impl UsageView {
             cx.notify();
             return;
         }
-        if let Ok(Some(id)) = spanbay_desktop::core::app::llm_log_id_for_request_id_impl(
-            runtime(cx).state(),
-            &request_id,
-        ) {
-            self.pending_open_call_id = Some(id);
-        }
+        self.track_blocking(
+            cx,
+            move |state| {
+                spanbay_desktop::core::app::llm_log_id_for_request_id_impl(state, &request_id)
+                    .ok()
+                    .flatten()
+            },
+            |this, found, cx| {
+                if let Some(id) = found {
+                    this.pending_open_call_id = Some(id);
+                    cx.notify();
+                }
+            },
+        );
         cx.notify();
     }
 

@@ -16,11 +16,11 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, HeaderMap};
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
-use tokio::task::AbortHandle;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::{AbortHandle, JoinSet};
 
 use super::http::{
-    MAX_BODY_BYTES, build_http_client, read_error_body, safe_url_summary, status_error,
+    MAX_BODY_BYTES, build_http_client_async, read_error_body, safe_url_summary, status_error,
 };
 use super::signals::Signals;
 use super::{LogSink, lock, timed_out};
@@ -29,6 +29,10 @@ use spanbay_llm::llm::sse::{OVERFLOW_EVENT, SseEvent, SseParser};
 
 /// How long a best-effort server-to-client reply (e.g. `ping`) POST may take.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Maximum concurrent POST requests replying to server-initiated JSON-RPC requests.
+const MAX_CONCURRENT_REPLIES: usize = 4;
+/// Maximum queued server-initiated JSON-RPC replies before the stream disconnects as overloaded.
+pub(super) const MAX_QUEUED_REPLIES: usize = 32;
 
 /// State shared with the background SSE stream reader task.
 struct SseShared {
@@ -65,6 +69,7 @@ pub(super) struct SseTransport {
     headers: HeaderMap,
     shared: Arc<SseShared>,
     reader: Mutex<Option<AbortHandle>>,
+    reply_worker: Mutex<Option<AbortHandle>>,
 }
 
 /// Resolves an SSE `endpoint` event payload relative to `base` and rejects any URL that is not
@@ -119,7 +124,7 @@ impl SseTransport {
         signals: Arc<Signals>,
         log: Option<LogSink>,
     ) -> Result<Self, AppError> {
-        let (client, base_url, header_map) = build_http_client(url, headers, network)?;
+        let (client, base_url, header_map) = build_http_client_async(url, headers, network).await?;
         let deadline = tokio::time::Instant::now() + timeout;
 
         let mut response = tokio::time::timeout_at(deadline, async {
@@ -213,24 +218,21 @@ impl SseTransport {
             failure: Mutex::default(),
             signals,
         });
+        let (reply_tx, reply_rx) = mpsc::channel(MAX_QUEUED_REPLIES);
+        let reply_worker = tokio::spawn(reply_loop(
+            reply_rx,
+            client.clone(),
+            post_url.clone(),
+            header_map.clone(),
+        ))
+        .abort_handle();
         let reader_handle = tokio::spawn({
             let shared = Arc::clone(&shared);
-            let client = client.clone();
-            let post_url = post_url.clone();
-            let headers = header_map.clone();
             let log = log.clone();
+            let reply_abort = reply_worker.clone();
             async move {
-                read_loop(
-                    &shared,
-                    &client,
-                    &post_url,
-                    &headers,
-                    response,
-                    parser,
-                    trailing_events,
-                    log,
-                )
-                .await;
+                read_loop(&shared, reply_tx, response, parser, trailing_events, log).await;
+                reply_abort.abort();
             }
         })
         .abort_handle();
@@ -241,6 +243,7 @@ impl SseTransport {
             headers: header_map,
             shared,
             reader: Mutex::new(Some(reader_handle)),
+            reply_worker: Mutex::new(Some(reply_worker)),
         })
     }
 
@@ -332,6 +335,9 @@ impl SseTransport {
         if let Some(handle) = lock(&self.reader).take() {
             handle.abort();
         }
+        if let Some(handle) = lock(&self.reply_worker).take() {
+            handle.abort();
+        }
         lock(&self.shared.pending).clear();
     }
 }
@@ -366,18 +372,15 @@ async fn read_inline_json_response(
         .filter(|value| value.get("method").is_none() && value.get("id") == Some(&Value::from(id))))
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn read_loop(
     shared: &SseShared,
-    client: &reqwest::Client,
-    post_url: &url::Url,
-    headers: &HeaderMap,
+    reply_tx: mpsc::Sender<Vec<u8>>,
     mut response: reqwest::Response,
     mut parser: SseParser,
     initial_events: Vec<SseEvent>,
     log: Option<LogSink>,
 ) {
-    if handle_events(shared, client, post_url, headers, initial_events).is_err() {
+    if handle_events(shared, &reply_tx, initial_events).is_err() {
         close_shared(shared, log.as_ref());
         return;
     }
@@ -393,18 +396,42 @@ async fn read_loop(
                 break;
             }
         };
-        if handle_events(shared, client, post_url, headers, events).is_err() || ended {
+        if handle_events(shared, &reply_tx, events).is_err() || ended {
             break;
         }
     }
     close_shared(shared, log.as_ref());
 }
 
+async fn reply_loop(
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    client: reqwest::Client,
+    post_url: url::Url,
+    headers: HeaderMap,
+) {
+    let mut in_flight = JoinSet::new();
+    while let Some(body) = rx.recv().await {
+        while in_flight.try_join_next().is_some() {}
+        if in_flight.len() >= MAX_CONCURRENT_REPLIES {
+            let _ = in_flight.join_next().await;
+        }
+        let request = client
+            .post(post_url.clone())
+            .headers(headers.clone())
+            .header(CONTENT_TYPE, "application/json")
+            .body(body);
+        in_flight.spawn(async move {
+            let _ = tokio::time::timeout(REPLY_TIMEOUT, request.send()).await;
+        });
+    }
+    // On clean channel close wait for started replies; when aborted by `read_loop` exit or
+    // `shutdown()`, dropping `in_flight` aborts every in-flight POST task immediately.
+    while in_flight.join_next().await.is_some() {}
+}
+
 fn handle_events(
     shared: &SseShared,
-    client: &reqwest::Client,
-    post_url: &url::Url,
-    headers: &HeaderMap,
+    reply_tx: &mpsc::Sender<Vec<u8>>,
     events: Vec<SseEvent>,
 ) -> Result<(), ()> {
     for event in events {
@@ -426,18 +453,12 @@ fn handle_events(
         let Ok(message) = serde_json::from_str::<Value>(data) else {
             continue;
         };
-        route(shared, client, post_url, headers, message);
+        route(shared, reply_tx, message)?;
     }
     Ok(())
 }
 
-fn route(
-    shared: &SseShared,
-    client: &reqwest::Client,
-    post_url: &url::Url,
-    headers: &HeaderMap,
-    message: Value,
-) {
+fn route(shared: &SseShared, reply_tx: &mpsc::Sender<Vec<u8>>, message: Value) -> Result<(), ()> {
     let method = message.get("method").and_then(Value::as_str);
     let id = message.get("id");
     match (method, id) {
@@ -451,15 +472,14 @@ fn route(
                     "error": {"code": -32601, "message": format!("Method not found: {method}")},
                 })
             };
-            if let Ok(body) = serde_json::to_vec(&reply) {
-                let request = client
-                    .post(post_url.clone())
-                    .headers(headers.clone())
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(body);
-                tokio::spawn(async move {
-                    let _ = tokio::time::timeout(REPLY_TIMEOUT, request.send()).await;
-                });
+            let Ok(body) = serde_json::to_vec(&reply) else {
+                return Ok(());
+            };
+            if reply_tx.try_send(body).is_err() {
+                *lock(&shared.failure) = Some(AppError::network(
+                    "MCP SSE server sent too many concurrent requests",
+                ));
+                return Err(());
             }
         }
         (None, Some(id)) => {
@@ -472,6 +492,7 @@ fn route(
         (Some(_), None) => shared.signals.notice(&message),
         (None, None) => {}
     }
+    Ok(())
 }
 
 fn close_shared(shared: &SseShared, log: Option<&LogSink>) {

@@ -1496,3 +1496,81 @@ async fn failed_canceled_and_circuit_blocked_calls_keep_their_provider_and_key()
         )
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_process_stream_redacts_or_withholds_mid_stream_error_secrets() {
+    use spanbay_base::secrets::{SecretHint, SecretStore};
+
+    struct BrokenNeedles {
+        inner: spanbay_store::secrets_sqlite::SqliteSecretStore,
+    }
+    impl SecretStore for BrokenNeedles {
+        fn get(&self, r: &str) -> Result<Option<String>, AppError> {
+            self.inner.get(r)
+        }
+        fn put(&self, r: &str, p: &str) -> Result<SecretHint, AppError> {
+            self.inner.put(r, p)
+        }
+        fn delete(&self, r: &str) -> Result<bool, AppError> {
+            self.inner.delete(r)
+        }
+        fn hint(&self, r: &str) -> Result<SecretHint, AppError> {
+            self.inner.hint(r)
+        }
+        fn active_redaction_needles(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
+            Err(AppError::database("vault offline"))
+        }
+    }
+
+    let leaked = "opaque-client-password/part+123456789";
+    let up = Fake::start(move |_, _| {
+        Reply::Sse(vec![
+            Step::Frame(
+                "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"
+                    .into(),
+            ),
+            Step::Frame(format!(
+                "data: {{\"error\":{{\"message\":\"bad key {leaked}\",\"type\":\"server_error\"}}}}\n\n"
+            )),
+        ])
+    })
+    .await;
+
+    for unavailable in [false, true] {
+        let inner = spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap();
+        inner.put("stream-secret", leaked).unwrap();
+        let secrets: Arc<dyn SecretStore> = if unavailable {
+            Arc::new(BrokenNeedles { inner })
+        } else {
+            Arc::new(inner)
+        };
+        let h = Harness::build_with_secrets(secrets, |gateway| gateway.max_retries = 0);
+        h.add_provider("a", up.port, &[Protocol::OpenaiChat], &["ka"], &["ma"]);
+        let client = LlmClient::new(Arc::clone(&h.llm));
+        let mut stream = client.stream_typed(named("a/ma"), hello(), None);
+        let mut received = String::new();
+        let error = loop {
+            match stream.next().await.unwrap() {
+                Ok(HubEvent::TextDelta { text }) => received.push_str(&text),
+                Ok(_) => {}
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(received, "hi");
+        assert_eq!(error.kind, ChatErrorKind::MidStream);
+        assert!(
+            !error.error.message().contains(leaked),
+            "leaked in-process error: {}",
+            error.error.message()
+        );
+        if unavailable {
+            assert!(!error.error.message().contains("bad key"));
+        } else {
+            assert!(error.error.message().contains("bad key"));
+        }
+        assert!(stream.next().await.is_none());
+    }
+}

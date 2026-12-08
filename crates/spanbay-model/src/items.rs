@@ -979,6 +979,9 @@ pub enum FlowRetryOn {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FlowStepResult {
     pub step_id: String,
+    /// Original position in the flow, even when DAG execution finishes out of order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_index: Option<usize>,
     pub step_name: String,
     pub request_id: String,
     pub status_code: Option<u16>,

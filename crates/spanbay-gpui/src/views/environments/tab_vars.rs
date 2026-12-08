@@ -251,7 +251,9 @@ pub fn render_variables_table_section(
     let ev = crate::ui::Tr(view.lang).environments();
     let slug = target.slug();
     let rows = view.vars_for(target);
-    let q = view.var_filter_input.read(cx).value().trim().to_lowercase();
+    let search = view.var_filter_input.read(cx);
+    let raw_q = search.value();
+    let q = raw_q.trim();
     let show_refs = target == VarEditTarget::AppGlobals;
     let supports_local = matches!(
         target,
@@ -322,16 +324,16 @@ pub fn render_variables_table_section(
         .enumerate()
         .filter(|(_, row)| {
             q.is_empty()
-                || contains_case_insensitive(&row.key, &q)
-                || contains_case_insensitive(&row.note, &q)
+                || contains_case_insensitive(&row.key, q)
+                || contains_case_insensitive(&row.note, q)
                 || row
                     .value
                     .as_deref()
-                    .is_some_and(|v| contains_case_insensitive(v, &q))
+                    .is_some_and(|v| contains_case_insensitive(v, q))
                 || row
                     .local_value
                     .as_deref()
-                    .is_some_and(|v| contains_case_insensitive(v, &q))
+                    .is_some_and(|v| contains_case_insensitive(v, q))
         })
         .collect();
     let (page_rows, clamped_page, _) = page_slice(&filtered, view.vars_page, VARS_PAGE_SIZE);

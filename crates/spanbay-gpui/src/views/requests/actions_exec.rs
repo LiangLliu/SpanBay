@@ -37,7 +37,7 @@ impl RequestsView {
         let Some(tab) = self.active_req_mut() else {
             return;
         };
-        if tab.sending {
+        if tab.sending || tab.ai_compare_running {
             return;
         }
         let tid = tab.tab_id.clone();
@@ -64,14 +64,21 @@ impl RequestsView {
             move |state| async move {
                 match save_to_file {
                     Some(path) => {
-                        request_execute_draft_to_file_impl(&state, input, Some(cancel_id), path)
-                            .await
+                        Box::pin(request_execute_draft_to_file_impl(
+                            &state,
+                            input,
+                            Some(cancel_id),
+                            path,
+                        ))
+                        .await
                     }
-                    None => request_execute_draft_impl(&state, input, Some(cancel_id)).await,
+                    None => {
+                        Box::pin(request_execute_draft_impl(&state, input, Some(cancel_id))).await
+                    }
                 }
             },
             move |this, res, cx| {
-                if let Some(t) = this.tab_req_mut(&tid) {
+                if let Some(t) = this.tab_req_response_mut(&tid) {
                     t.sending = false;
                     t.cancel_token = None;
                 }
@@ -105,7 +112,7 @@ impl RequestsView {
                         let fallback_text = SharedString::from(exec.body_text.clone());
                         let preview_text = fallback_text.clone();
 
-                        if let Some(t) = this.tab_req_mut(&tid) {
+                        if let Some(t) = this.tab_req_response_mut(&tid) {
                             t.http_pretty = true;
                             t.http_formatted_text = None;
                             t.http_jsonpath_query.clear();
@@ -143,7 +150,7 @@ impl RequestsView {
                                 this.response_tasks.remove(&tid_fmt);
                                 let display_text =
                                     formatted_shared.clone().unwrap_or(fallback_text);
-                                if let Some(t) = this.tab_req_mut(&tid_fmt) {
+                                if let Some(t) = this.tab_req_response_mut(&tid_fmt) {
                                     t.http_format = default_fmt;
                                     t.http_formatted_text = formatted_shared;
                                 }
@@ -180,7 +187,7 @@ impl RequestsView {
                             format!("{method_lbl} {url_lbl} — {}", fail.message),
                             Some(fail.kind_label.clone()),
                         );
-                        if let Some(t) = this.tab_req_mut(&tid) {
+                        if let Some(t) = this.tab_req_response_mut(&tid) {
                             t.failure = Some(fail);
                         }
                     }
@@ -207,20 +214,40 @@ impl RequestsView {
         }
     }
 
+    /// Cancels any active HTTP, AI, Compare, or Collection Runner execution owned by `tab`.
+    pub(super) fn cancel_tab_execution(&self, tab: &OpenTab, cx: &Context<Self>) -> bool {
+        match tab {
+            OpenTab::Request(t) => {
+                let Some(tok) = t.cancel_token.clone() else {
+                    return false;
+                };
+                let rt = runtime(cx);
+                let st = rt.state();
+                if t.is_ai() || t.ai_compare_running {
+                    ai_request_cancel_impl(st, tok);
+                } else {
+                    execution_cancel_impl(st, tok);
+                }
+                true
+            }
+            OpenTab::Runner(r) => {
+                let Some(tok) = r.cancel_token.clone() else {
+                    return false;
+                };
+                execution_cancel_impl(runtime(cx).state(), tok);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn stop_active_request(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
         match tab {
-            OpenTab::Request(t) => {
-                if let Some(tok) = t.cancel_token.clone() {
-                    let rt = runtime(cx);
-                    let st = rt.state();
-                    if t.is_ai() {
-                        ai_request_cancel_impl(st, tok);
-                    } else {
-                        execution_cancel_impl(st, tok);
-                    }
+            OpenTab::Request(_) => {
+                if self.cancel_tab_execution(tab, cx) {
                     self.status_msg = Some((
                         Tone::Warning,
                         crate::ui::tr(cx).requests().act_stopping_request().into(),
@@ -275,7 +302,7 @@ impl RequestsView {
             },
             move |this, (text, cache), cx| {
                 this.response_tasks.remove(&tid);
-                if let Some(t) = this.tab_req_mut(&tid) {
+                if let Some(t) = this.tab_req_response_mut(&tid) {
                     t.http_formatted_text = cache;
                 }
                 if this.active_tab_id.as_deref() == Some(tid.as_str()) {
@@ -384,7 +411,7 @@ impl RequestsView {
             },
             move |this, (ok, text, mode, is_jsonpath), cx| {
                 this.response_tasks.remove(&tid);
-                if let Some(t) = this.tab_req_mut(&tid) {
+                if let Some(t) = this.tab_req_response_mut(&tid) {
                     t.http_jsonpath_result = Some((ok, text.clone(), mode));
                 }
                 if ok && this.active_tab_id.as_deref() == Some(tid.as_str()) {

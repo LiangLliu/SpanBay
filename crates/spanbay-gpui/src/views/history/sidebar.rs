@@ -4,12 +4,10 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, div, px,
 };
+use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::core::app::misc_logic_service::HISTORY_PAGE_SIZE;
-use spanbay_desktop::core::app::{current_time_ms, settings_get_impl};
 use spanbay_desktop::core::model::HistorySource;
 use spanbay_desktop::time::{date_bucket, format_local_time};
-
-use crate::bridge::runtime;
 
 use crate::ui::{
     Anchor, CursorPaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon,
@@ -355,9 +353,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
         }
     }
 
-    let cap = settings_get_impl(runtime(cx).state())
-        .data
-        .history_retention;
+    let cap = view.history_retention;
     let footer = pane_footer(
         v_col()
             .w_full()

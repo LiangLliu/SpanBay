@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use crate::llm::capture::{
     BoundedBody, CAPTURE_MAX_BYTES, CaptureSource, LogOutcome, RawExchange, redact_exchange_hiding,
-    redact_row_texts, should_capture,
+    redact_row_texts, redact_text, should_capture,
 };
 use crate::llm::capture_record::CapturedFrames;
 use crate::llm::events::LlmEvent;
@@ -28,6 +28,7 @@ use crate::llm::runtime::{DbConn, LlmRuntime, now_ms};
 use crate::llm::store::{self, LogWrite, PruneLimits, RequestLogEntry};
 use crate::llm::usage::{CostUsage, PriceResolution, RollupDelta};
 use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_store::DbConnection;
 
 use super::auth::SeenTokens;
@@ -140,8 +141,9 @@ fn raw_bytes(raw: &RawExchange) -> u64 {
 }
 
 enum Message {
-    /// A job and the captured bytes it holds in the queue.
-    Job(Box<LogJob>, u64),
+    /// A job, the captured bytes it holds in the queue, and a runtime reference that keeps the
+    /// writer able to store it after the last other owner is gone.
+    Job(Box<LogJob>, u64, Arc<LlmRuntime>),
     /// Everything queued before this message is stored and announced; then the sender is told.
     Flush(mpsc::Sender<()>),
     Stop,
@@ -153,9 +155,11 @@ enum Message {
 /// (after storing what is queued).
 pub(crate) struct LogQueue {
     tx: SyncSender<Message>,
+    /// Weak so the runtime's own queue never keeps it alive; every job carries a strong one.
+    llm: Weak<LlmRuntime>,
     seen: Arc<SeenTokens>,
     dropped: Arc<AtomicU64>,
-    captures_dropped: AtomicU64,
+    captures_dropped: Arc<AtomicU64>,
     /// Captured bytes waiting in the queue.
     queued_capture_bytes: Arc<AtomicU64>,
     /// Jobs the full queue refused, kept for the rollup.
@@ -172,13 +176,16 @@ impl LogQueue {
         capacity: usize,
     ) -> Result<Self, AppError> {
         let (tx, rx) = mpsc::sync_channel(capacity);
+        let weak = Arc::downgrade(&llm);
         let dropped = Arc::new(AtomicU64::new(0));
         let queued_capture_bytes = Arc::new(AtomicU64::new(0));
         let overflow: Arc<Mutex<Vec<LogJob>>> = Arc::default();
+        let captures_dropped = Arc::new(AtomicU64::new(0));
         let writer = Writer::new(
             Arc::downgrade(&llm),
             Arc::clone(&seen),
             Arc::clone(&dropped),
+            Arc::clone(&captures_dropped),
             Arc::clone(&queued_capture_bytes),
             Arc::clone(&overflow),
         );
@@ -190,9 +197,10 @@ impl LogQueue {
             })?;
         Ok(Self {
             tx,
+            llm: weak,
             seen,
             dropped,
-            captures_dropped: AtomicU64::new(0),
+            captures_dropped,
             queued_capture_bytes,
             overflow,
             writer: Mutex::new(Some(handle)),
@@ -211,15 +219,21 @@ impl LogQueue {
             self.captures_dropped.fetch_add(1, Ordering::Relaxed);
         }
         let bytes = job.raw.as_ref().map_or(0, raw_bytes);
+        let Some(llm) = self.llm.upgrade() else {
+            // The runtime and its database are gone: the row is moot.
+            self.queued_capture_bytes
+                .fetch_sub(bytes, Ordering::Relaxed);
+            return;
+        };
         self.queued_capture_bytes
             .fetch_add(bytes, Ordering::Relaxed);
-        match self.tx.try_send(Message::Job(Box::new(job), bytes)) {
+        match self.tx.try_send(Message::Job(Box::new(job), bytes, llm)) {
             Ok(()) => {}
             Err(TrySendError::Full(message)) => {
                 self.queued_capture_bytes
                     .fetch_sub(bytes, Ordering::Relaxed);
                 self.dropped.fetch_add(1, Ordering::Relaxed);
-                if let Message::Job(mut job, _) = message {
+                if let Message::Job(mut job, _, _) = message {
                     job.raw = None;
                     let mut overflow = self.overflow.lock().unwrap_or_else(PoisonError::into_inner);
                     if overflow.len() < USAGE_OVERFLOW {
@@ -378,6 +392,7 @@ struct Writer {
     llm: Weak<LlmRuntime>,
     seen: Arc<SeenTokens>,
     dropped: Arc<AtomicU64>,
+    captures_dropped: Arc<AtomicU64>,
     queued_capture_bytes: Arc<AtomicU64>,
     overflow: Arc<Mutex<Vec<LogJob>>>,
     connection: Option<DbConn>,
@@ -404,6 +419,7 @@ impl Writer {
         llm: Weak<LlmRuntime>,
         seen: Arc<SeenTokens>,
         dropped: Arc<AtomicU64>,
+        captures_dropped: Arc<AtomicU64>,
         queued_capture_bytes: Arc<AtomicU64>,
         overflow: Arc<Mutex<Vec<LogJob>>>,
     ) -> Self {
@@ -411,6 +427,7 @@ impl Writer {
             llm,
             seen,
             dropped,
+            captures_dropped,
             queued_capture_bytes,
             overflow,
             connection: None,
@@ -433,21 +450,21 @@ impl Writer {
 
     fn run(mut self, rx: &Receiver<Message>) {
         self.maintain();
-        let mut batch = Vec::with_capacity(MAX_WRITE_BATCH);
+        let mut batch: Vec<(LogJob, Arc<LlmRuntime>)> = Vec::with_capacity(MAX_WRITE_BATCH);
         loop {
             let mut flush_done: Option<mpsc::Sender<()>> = None;
             let mut stop = false;
             match rx.recv_timeout(self.wait()) {
-                Ok(Message::Job(job, bytes)) => {
+                Ok(Message::Job(job, bytes, llm)) => {
                     self.queued_capture_bytes
                         .fetch_sub(bytes, Ordering::Relaxed);
-                    batch.push(*job);
+                    batch.push((*job, llm));
                     while batch.len() < MAX_WRITE_BATCH {
                         match rx.try_recv() {
-                            Ok(Message::Job(next_job, next_bytes)) => {
+                            Ok(Message::Job(next_job, next_bytes, next_llm)) => {
                                 self.queued_capture_bytes
                                     .fetch_sub(next_bytes, Ordering::Relaxed);
-                                batch.push(*next_job);
+                                batch.push((*next_job, next_llm));
                             }
                             Ok(Message::Flush(done)) => {
                                 flush_done = Some(done);
@@ -465,7 +482,20 @@ impl Writer {
                 Ok(Message::Flush(done)) => {
                     flush_done = Some(done);
                 }
-                Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Message::Stop) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    // The queue was dropped without a stop message (a full channel made
+                    // `shutdown` give up): store everything still queued before ending.
+                    while let Ok(message) = rx.try_recv() {
+                        if let Message::Job(job, bytes, llm) = message {
+                            self.queued_capture_bytes
+                                .fetch_sub(bytes, Ordering::Relaxed);
+                            batch.push((*job, llm));
+                        }
+                    }
+                    self.write_batch(&mut batch);
+                    break;
+                }
                 Err(RecvTimeoutError::Timeout) => {}
             }
             self.roll_up_overflow();
@@ -496,6 +526,22 @@ impl Writer {
         if self.connection().is_none() {
             return;
         }
+        // Apply the same redaction / fail-closed policy as `write_batch` so overflow rollup
+        // labels (`model`, `alias`) never bypass secret protection.
+        let needles = match llm.secrets().try_active_redaction_needles() {
+            Ok(mut needles) => {
+                needles.extend(self.seen.snapshot());
+                Some(needles)
+            }
+            Err(_) => {
+                log_line(
+                    LogLevel::Warn,
+                    "gateway.log",
+                    "secret store unreadable, overflow rollup labels withheld",
+                );
+                None
+            }
+        };
         let Some(connection) = self.connection.as_ref() else {
             return;
         };
@@ -507,7 +553,7 @@ impl Writer {
             if !counts_in_usage(&entry) {
                 continue;
             }
-            deltas.push(priced_delta(
+            let mut delta = priced_delta(
                 &mut self.prices,
                 &llm,
                 connection,
@@ -515,7 +561,9 @@ impl Writer {
                 tz_offset_minutes,
                 &mut entry,
                 usage.as_ref(),
-            ));
+            );
+            sanitize_rollup_labels(&mut delta, needles.as_deref());
+            deltas.push(delta);
         }
         // Best effort, like the rows they stand for, in one WAL transaction.
         let _ = store::upsert_rollup_batch(connection, &deltas);
@@ -687,14 +735,13 @@ impl Writer {
     }
 
     /// Redacts, prices, rolls up and stores a batch of queued jobs in one SQLite transaction.
-    fn write_batch(&mut self, jobs: &mut Vec<LogJob>) {
-        if jobs.is_empty() {
-            return;
-        }
-        let Some(llm) = self.runtime() else {
-            jobs.clear();
+    fn write_batch(&mut self, jobs: &mut Vec<(LogJob, Arc<LlmRuntime>)>) {
+        let Some((_, queued_with)) = jobs.first() else {
             return;
         };
+        // Jobs keep their runtime alive until they are stored; the runtime may still be alive for
+        // the rest of the queue after this batch.
+        let llm = Arc::clone(queued_with);
         let version = llm.version();
         let tz_offset_minutes = llm.tz_offset_minutes();
         let capture_mode = llm.settings().ai.gateway.capture_mode;
@@ -708,7 +755,7 @@ impl Writer {
         let mut prepared = Vec::with_capacity(jobs.len());
         let mut any_needs_redaction = false;
         let mut any_has_capture = false;
-        for job in jobs.drain(..) {
+        for (job, _) in jobs.drain(..) {
             let wanted = should_capture(
                 capture_mode,
                 capture_source(&job.entry.source),
@@ -719,7 +766,14 @@ impl Writer {
             );
             let capture = job.raw.filter(|_| wanted);
             let has_attempts = job.entry.attempts.as_array().is_some_and(|a| !a.is_empty());
-            let needs_redaction = capture.is_some() || job.entry.error.is_some() || has_attempts;
+            let has_free_names = !job.entry.requested_model.is_empty()
+                || job.entry.provider_name.is_some()
+                || job.entry.upstream_model.is_some()
+                || job.entry.client_name.is_some()
+                || job.entry.alias.is_some()
+                || job.entry.upstream_request_id.is_some();
+            let needs_redaction =
+                capture.is_some() || job.entry.error.is_some() || has_attempts || has_free_names;
             any_needs_redaction |= needs_redaction;
             any_has_capture |= capture.is_some();
             prepared.push(PreparedJob {
@@ -730,14 +784,33 @@ impl Writer {
             });
         }
 
-        // Read at most once per batch; `active_redaction_needles` is version-cached in the store
-        // so rotated secrets still apply on the very next batch.
+        // Read at most once per batch; an unreadable store fails closed: captures are dropped
+        // AND free-text error/attempt strings are replaced with a static notice so no unredacted
+        // upstream secret echo can reach the database.
         let needles = if any_needs_redaction {
-            let mut needles = llm.secrets().active_redaction_needles();
-            needles.extend(self.seen.snapshot());
-            needles
+            match llm.secrets().try_active_redaction_needles() {
+                Ok(mut needles) => {
+                    needles.extend(self.seen.snapshot());
+                    Some(needles)
+                }
+                Err(_) => {
+                    if any_has_capture {
+                        for job in &mut prepared {
+                            if job.raw.take().is_some() {
+                                self.captures_dropped.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    log_line(
+                        LogLevel::Warn,
+                        "gateway.log",
+                        "secret store unreadable, captures dropped and free text withheld",
+                    );
+                    None
+                }
+            }
         } else {
-            Vec::new()
+            Some(Vec::new())
         };
         // Fail closed on snapshot read failure: drop this batch's captures rather than persisting
         // headers without knowing every provider's configured `extra_headers` names.
@@ -756,17 +829,19 @@ impl Writer {
         }
         let mut staged = Vec::with_capacity(prepared.len());
         for mut item in prepared {
-            if item.needs_redaction {
-                redact_row_texts(
-                    item.entry.error.as_mut(),
-                    &mut item.entry.attempts,
-                    &needles,
-                );
+            if item.needs_redaction
+                && let Some(needles) = needles.as_deref()
+            {
+                redact_row_texts(item.entry.error.as_mut(), &mut item.entry.attempts, needles);
             }
-            let captured = hidden.as_deref().and_then(|hidden| {
-                item.raw
-                    .map(|raw| redact_exchange_hiding(raw, &needles, hidden).0)
-            });
+            let captured =
+                needles
+                    .as_deref()
+                    .zip(hidden.as_deref())
+                    .and_then(|(needles, hidden)| {
+                        item.raw
+                            .map(|raw| redact_exchange_hiding(raw, needles, hidden).0)
+                    });
             staged.push(StagedJob {
                 entry: item.entry,
                 usage: item.usage,
@@ -795,6 +870,27 @@ impl Writer {
                         &mut item.entry,
                         item.usage.as_ref(),
                     ));
+                }
+            }
+            // Price with the real target first; redact (normal mode) or withhold (fail-closed)
+            // free-text display names and rollup labels before any persistence or announcement so
+            // normal mode is never weaker than fail-closed mode.
+            match needles.as_deref() {
+                Some(needles) => {
+                    for item in &mut staged {
+                        redact_row_names(&mut item.entry, needles);
+                        if let Some(delta) = &mut item.rollup {
+                            sanitize_rollup_labels(delta, Some(needles));
+                        }
+                    }
+                }
+                None => {
+                    for item in &mut staged {
+                        withhold_row_texts(&mut item.entry);
+                        if let Some(delta) = &mut item.rollup {
+                            sanitize_rollup_labels(delta, None);
+                        }
+                    }
                 }
             }
             let writes: Vec<LogWrite<'_>> = staged
@@ -858,6 +954,116 @@ impl Writer {
         {
             self.prune_log();
         }
+    }
+}
+
+/// Static placeholder stored in place of upstream free text when the secret store cannot be read.
+const REDACTION_UNAVAILABLE_TEXT: &str =
+    "[redaction unavailable: text withheld because the secret store could not be read]";
+
+/// Redacts free-text display names of a log row with `needles` after pricing has already resolved
+/// against the real model id.
+fn redact_row_names(entry: &mut RequestLogEntry, needles: &[String]) {
+    if !entry.requested_model.is_empty() {
+        entry.requested_model = redact_text(&entry.requested_model, needles).0;
+    }
+    for text in [
+        &mut entry.provider_name,
+        &mut entry.upstream_model,
+        &mut entry.client_name,
+        &mut entry.alias,
+        &mut entry.upstream_request_id,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        *text = redact_text(text, needles).0;
+    }
+}
+
+/// Sanitizes rollup label columns (`model`, `alias`): redacts with `needles` when available, or
+/// replaces non-empty labels with [`REDACTION_UNAVAILABLE_TEXT`] when the secret store is
+/// unreadable.
+fn sanitize_rollup_labels(delta: &mut RollupDelta, needles: Option<&[String]>) {
+    match needles {
+        Some(needles) => {
+            if !delta.model.is_empty() {
+                delta.model = redact_text(&delta.model, needles).0;
+            }
+            if !delta.alias.is_empty() {
+                delta.alias = redact_text(&delta.alias, needles).0;
+            }
+        }
+        None => {
+            if !delta.model.is_empty() {
+                delta.model = REDACTION_UNAVAILABLE_TEXT.to_owned();
+            }
+            if !delta.alias.is_empty() {
+                delta.alias = REDACTION_UNAVAILABLE_TEXT.to_owned();
+            }
+        }
+    }
+}
+
+/// Replaces free-text strings of a log row when redaction needles could not be loaded, preserving
+/// only constrained internal IDs (`provider_id`, `key_id`, `client_id`, `request_id`,
+/// `session_id`, `run_id`, `message_id`), protocols, statuses, outcomes, latencies and
+/// `retry_after_s`. Free-text display names (`provider_name`, `requested_model`, `upstream_model`,
+/// `client_name`, `alias`, `attempts[].provider`, `attempts[].model`, `attempts[].error`) may
+/// originate from variable-expanded custom URLs or user input and are withheld.
+fn withhold_row_texts(entry: &mut RequestLogEntry) {
+    const STRUCTURED_KEYS: &[&str] = &[
+        "key_id",
+        "protocol",
+        "status",
+        "outcome",
+        "latency_ms",
+        "retry_after_s",
+    ];
+    if let Some(error) = &mut entry.error {
+        *error = REDACTION_UNAVAILABLE_TEXT.to_owned();
+    }
+    if !entry.requested_model.is_empty() {
+        entry.requested_model = REDACTION_UNAVAILABLE_TEXT.to_owned();
+    }
+    for text in [
+        &mut entry.provider_name,
+        &mut entry.upstream_model,
+        &mut entry.client_name,
+        &mut entry.alias,
+        &mut entry.upstream_request_id,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        *text = REDACTION_UNAVAILABLE_TEXT.to_owned();
+    }
+    if let Some(rows) = entry.attempts.as_array_mut() {
+        for row in rows {
+            if let Some(map) = row.as_object_mut() {
+                for (key, value) in map.iter_mut() {
+                    if !STRUCTURED_KEYS.contains(&key.as_str()) {
+                        withhold_value_strings(value);
+                    }
+                }
+            } else {
+                withhold_value_strings(row);
+            }
+        }
+    } else {
+        withhold_value_strings(&mut entry.attempts);
+    }
+}
+
+fn withhold_value_strings(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => *text = REDACTION_UNAVAILABLE_TEXT.to_owned(),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(withhold_value_strings),
+        // Unconstrained object keys can contain free text too.
+        serde_json::Value::Object(_) => {
+            *value = serde_json::Value::String(REDACTION_UNAVAILABLE_TEXT.to_owned())
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
     }
 }
 
@@ -1034,6 +1240,7 @@ mod tests {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            Arc::default(),
         );
         // Give the writer a live SQLite connection while `broken_llm.snapshot_blocking()` fails.
         writer.connection = Some(h.llm.db().open().unwrap());
@@ -1066,7 +1273,7 @@ mod tests {
             translation_notes: Vec::new(),
             timing: Default::default(),
         });
-        let mut batch = vec![job];
+        let mut batch = vec![(job, Arc::clone(&broken_llm))];
         writer.write_batch(&mut batch);
 
         assert!(
@@ -1192,6 +1399,7 @@ mod tests {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            Arc::default(),
         );
         assert!(!writer.captures_over_cap(1024));
         assert!(
@@ -1205,5 +1413,405 @@ mod tests {
             writer.capture_bytes_estimate.is_none(),
             "failed confirmation query must clear stale estimate"
         );
+    }
+
+    #[test]
+    fn an_unreadable_secret_store_drops_captures_and_withholds_free_text() {
+        use crate::llm::capture::RawExchange;
+        use crate::llm::runtime::{DbHandle, LlmRuntime};
+        use spanbay_base::error::AppError;
+        use spanbay_base::secrets::{SecretHint, SecretStore};
+        use spanbay_model::settings::Settings;
+
+        struct BrokenSecrets;
+        impl SecretStore for BrokenSecrets {
+            fn get(&self, _: &str) -> Result<Option<String>, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn put(&self, _: &str, _: &str) -> Result<SecretHint, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn delete(&self, _: &str) -> Result<bool, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn hint(&self, _: &str) -> Result<SecretHint, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn active_redaction_needles(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+        }
+
+        let h = super::super::tests::Harness::build(|_| {});
+        let model = "m/sk-secret-echo-12345";
+        h.add_provider(
+            "p",
+            1,
+            &[crate::llm::wire::Protocol::OpenaiChat],
+            &["k"],
+            &[model],
+        );
+        store::save_pricing(
+            &h.db,
+            crate::llm::model_catalog::ModelPricing {
+                mode: crate::llm::model_catalog::PricingMode::Custom,
+                input_per_mtok: Some(1.0),
+                output_per_mtok: Some(1.0),
+                ..crate::llm::model_catalog::ModelPricing::dynamic("p", model)
+            },
+            1,
+        )
+        .unwrap();
+        let llm = Arc::new(
+            LlmRuntime::new(
+                DbHandle::path(h.path.clone()),
+                Arc::new(Settings::default()),
+                Arc::new(BrokenSecrets),
+            )
+            .unwrap(),
+        );
+        let queue = LogQueue::spawn(Arc::clone(&llm), Arc::default(), 16).unwrap();
+        let mut job = LogJob::from_entry(RequestLogEntry {
+            ts_ms: now_ms(),
+            source: "gateway".into(),
+            provider_id: Some("p".into()),
+            key_id: Some("k".into()),
+            provider_name: Some("sk-secret-echo-12345.example.test".into()),
+            upstream_model: Some(model.into()),
+            alias: Some("alias/sk-secret-echo-12345".into()),
+            status: 401,
+            outcome: "failure".into(),
+            requested_model: model.into(),
+            error: Some("Incorrect API key provided: sk-secret-echo-12345".into()),
+            attempts: serde_json::json!([{
+                "provider": "sk-secret-echo-12345.example.test",
+                "key_id": "k",
+                "model": model,
+                "protocol": "openai_chat",
+                "status": 401,
+                "outcome": "auth",
+                "latency_ms": 42,
+                "error": "Incorrect API key provided: sk-secret-echo-12345",
+                "detail": {"sk-secret-echo-12345": "unknown free text"}
+            }]),
+            ..RequestLogEntry::default()
+        });
+        job.keep_exchange = true;
+        job.raw = Some(RawExchange {
+            request_log_id: 0,
+            ts_ms: now_ms(),
+            client_protocol: crate::llm::wire::Protocol::OpenaiChat,
+            client_req_headers: Vec::new(),
+            client_req_body: None,
+            hub_request: None,
+            upstream_url: "https://api.example/v1/chat".into(),
+            upstream_req_headers: Vec::new(),
+            upstream_req_body: None,
+            upstream_status: Some(401),
+            upstream_resp_headers: Vec::new(),
+            upstream_resp_body: None,
+            client_resp_headers: Vec::new(),
+            client_resp_body: None,
+            upstream_frames: None,
+            client_frames: None,
+            translation_notes: Vec::new(),
+            timing: Default::default(),
+        });
+        queue.submit(job);
+        queue.submit(LogJob::from_entry(RequestLogEntry {
+            ts_ms: now_ms(),
+            source: "gateway".into(),
+            provider_id: Some("p".into()),
+            key_id: Some("k".into()),
+            upstream_model: Some(model.into()),
+            requested_model: model.into(),
+            alias: Some("alias/sk-secret-echo-12345".into()),
+            status: 200,
+            outcome: "success".into(),
+            input_tokens: Some(1_000_000),
+            output_tokens: Some(0),
+            ..RequestLogEntry::default()
+        }));
+        queue.flush();
+
+        assert_eq!(queue.captures_dropped(), 1);
+        let rows = store::list_log(&h.db, &store::LogPage::default()).unwrap();
+        assert_eq!(rows.len(), 2);
+        let row = rows.iter().find(|row| row.status == 401).unwrap();
+        assert!(!row.has_capture);
+        assert_eq!(
+            row.error.as_deref(),
+            Some(super::REDACTION_UNAVAILABLE_TEXT)
+        );
+        assert!(!row.attempts.to_string().contains("sk-secret-echo-12345"));
+        assert_eq!(
+            row.attempts[0]["error"].as_str(),
+            Some(super::REDACTION_UNAVAILABLE_TEXT)
+        );
+        assert_eq!(row.provider_id.as_deref(), Some("p"));
+        assert_eq!(row.key_id.as_deref(), Some("k"));
+        assert_eq!(row.requested_model, super::REDACTION_UNAVAILABLE_TEXT);
+        assert_eq!(row.attempts[0]["key_id"], "k");
+        assert_eq!(row.attempts[0]["status"], 401);
+        assert_eq!(row.attempts[0]["latency_ms"], 42);
+        assert_eq!(
+            row.attempts[0]["provider"].as_str(),
+            Some(super::REDACTION_UNAVAILABLE_TEXT)
+        );
+        assert_eq!(
+            row.attempts[0]["model"].as_str(),
+            Some(super::REDACTION_UNAVAILABLE_TEXT)
+        );
+        assert_eq!(row.attempts[0]["outcome"], "auth");
+        assert!(
+            !serde_json::to_string(&rows)
+                .unwrap()
+                .contains("sk-secret-echo-12345")
+        );
+        let billed = rows.iter().find(|row| row.status == 200).unwrap();
+        assert_eq!(billed.cost_micro_usd, Some(1_000_000));
+        assert_eq!(billed.price_source.as_deref(), Some("override"));
+        let leaked_labels: i64 = h.db.query_row(
+            "SELECT COUNT(*) FROM llm_usage_daily WHERE model LIKE '%sk-secret-echo-12345%' OR alias LIKE '%sk-secret-echo-12345%'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(leaked_labels, 0);
+    }
+
+    #[test]
+    fn readable_secret_store_redacts_row_names_and_rollup_labels_after_pricing() {
+        let h = super::super::tests::Harness::build(|_| {});
+        let secret = "opaque-display-secret-777";
+        h.llm.secrets().put("display-secret", secret).unwrap();
+        let model = format!("m/{secret}");
+        h.add_provider(
+            "p",
+            1,
+            &[crate::llm::wire::Protocol::OpenaiChat],
+            &["k"],
+            &[&model],
+        );
+        store::save_pricing(
+            &h.db,
+            crate::llm::model_catalog::ModelPricing {
+                mode: crate::llm::model_catalog::PricingMode::Custom,
+                input_per_mtok: Some(1.0),
+                output_per_mtok: Some(1.0),
+                ..crate::llm::model_catalog::ModelPricing::dynamic("p", &model)
+            },
+            1,
+        )
+        .unwrap();
+        let queue = LogQueue::spawn(Arc::clone(&h.llm), Arc::default(), 16).unwrap();
+        queue.submit(LogJob::from_entry(RequestLogEntry {
+            ts_ms: now_ms(),
+            source: "gateway".into(),
+            provider_id: Some("p".into()),
+            provider_name: Some(format!("host-{secret}.example")),
+            key_id: Some("k".into()),
+            requested_model: model.clone(),
+            upstream_model: Some(model),
+            client_name: Some(format!("client-{secret}")),
+            alias: Some(format!("alias-{secret}")),
+            upstream_request_id: Some(format!("req-{secret}")),
+            status: 200,
+            outcome: "success".into(),
+            input_tokens: Some(1_000_000),
+            output_tokens: Some(0),
+            ..RequestLogEntry::default()
+        }));
+        queue.flush();
+
+        let rows = store::list_log(&h.db, &store::LogPage::default()).unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.cost_micro_usd, Some(1_000_000));
+        assert_eq!(row.price_source.as_deref(), Some("override"));
+        assert!(!serde_json::to_string(row).unwrap().contains(secret));
+        let leaked_labels: i64 =
+            h.db.query_row(
+                "SELECT COUNT(*) FROM llm_usage_daily WHERE model LIKE ?1 OR alias LIKE ?1",
+                [format!("%{secret}%")],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leaked_labels, 0);
+    }
+
+    #[test]
+    fn overflow_rollup_redacts_when_readable_and_withholds_when_unreadable() {
+        use crate::llm::runtime::{DbHandle, LlmRuntime};
+        use spanbay_base::error::AppError;
+        use spanbay_base::secrets::{SecretHint, SecretStore};
+        use spanbay_model::settings::Settings;
+
+        struct BrokenSecrets;
+        impl SecretStore for BrokenSecrets {
+            fn get(&self, _: &str) -> Result<Option<String>, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn put(&self, _: &str, _: &str) -> Result<SecretHint, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn delete(&self, _: &str) -> Result<bool, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn hint(&self, _: &str) -> Result<SecretHint, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+            fn active_redaction_needles(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
+                Err(AppError::database("vault offline"))
+            }
+        }
+
+        let secret = "opaque-overflow-secret-555";
+        for unavailable in [false, true] {
+            let h = super::super::tests::Harness::build(|_| {});
+            let model = format!("m/{secret}");
+            h.add_provider(
+                "p",
+                1,
+                &[crate::llm::wire::Protocol::OpenaiChat],
+                &["k"],
+                &[&model],
+            );
+            store::save_pricing(
+                &h.db,
+                crate::llm::model_catalog::ModelPricing {
+                    mode: crate::llm::model_catalog::PricingMode::Custom,
+                    input_per_mtok: Some(1.0),
+                    output_per_mtok: Some(1.0),
+                    ..crate::llm::model_catalog::ModelPricing::dynamic("p", &model)
+                },
+                1,
+            )
+            .unwrap();
+            let llm = if unavailable {
+                Arc::new(
+                    LlmRuntime::new(
+                        DbHandle::path(h.path.clone()),
+                        Arc::new(Settings::default()),
+                        Arc::new(BrokenSecrets),
+                    )
+                    .unwrap(),
+                )
+            } else {
+                h.llm.secrets().put("overflow-secret", secret).unwrap();
+                Arc::clone(&h.llm)
+            };
+            let overflow = Arc::new(std::sync::Mutex::new(vec![LogJob::from_entry(
+                RequestLogEntry {
+                    ts_ms: now_ms(),
+                    source: "gateway".into(),
+                    provider_id: Some("p".into()),
+                    key_id: Some("k".into()),
+                    requested_model: model.clone(),
+                    upstream_model: Some(model),
+                    alias: Some(format!("alias-{secret}")),
+                    status: 200,
+                    outcome: "success".into(),
+                    input_tokens: Some(1_000_000),
+                    output_tokens: Some(0),
+                    ..RequestLogEntry::default()
+                },
+            )]));
+            let mut writer = super::Writer::new(
+                Arc::downgrade(&llm),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+                Arc::clone(&overflow),
+            );
+            writer.roll_up_overflow();
+
+            let (stored_model, stored_alias, cost): (String, String, i64) =
+                h.db.query_row(
+                    "SELECT model, alias, cost_micro_usd FROM llm_usage_daily LIMIT 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(cost, 1_000_000);
+            assert!(!stored_model.contains(secret), "{stored_model}");
+            assert!(!stored_alias.contains(secret), "{stored_alias}");
+            if unavailable {
+                assert_eq!(stored_model, super::REDACTION_UNAVAILABLE_TEXT);
+                assert_eq!(stored_alias, super::REDACTION_UNAVAILABLE_TEXT);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod drain_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use super::super::tests::Harness;
+    use crate::llm::runtime::{DbHandle, LlmRuntime};
+    use crate::llm::store::{self, LogPage, RequestLogEntry};
+    use spanbay_model::settings::Settings;
+
+    /// A dropped runtime must not lose the rows it queued: each job carries the runtime until
+    /// the writer stored it.
+    #[test]
+    fn a_dropped_runtime_flushes_every_queued_row() {
+        let h = Harness::build(|_| {});
+        let path = h.path.clone();
+        let llm = Arc::new(
+            LlmRuntime::new(
+                DbHandle::path(path.clone()),
+                Arc::new(Settings::default()),
+                Arc::clone(h.llm.secrets()),
+            )
+            .unwrap(),
+        );
+        let queue = llm.log_with(256).unwrap();
+        for index in 0..24 {
+            queue.submit(super::LogJob::from_entry(RequestLogEntry {
+                ts_ms: super::now_ms(),
+                source: "gateway".into(),
+                provider_id: Some("p".into()),
+                status: 200,
+                outcome: "success".into(),
+                requested_model: "m".into(),
+                request_id: Some(format!("rq-drain-{index}")),
+                input_tokens: Some(10),
+                ..RequestLogEntry::default()
+            }));
+        }
+        drop(queue);
+        drop(llm);
+
+        let reader = DbHandle::path(path).open().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let page = store::list_log(
+                &reader,
+                &LogPage {
+                    limit: 64,
+                    ..LogPage::default()
+                },
+            )
+            .unwrap();
+            if page.len() == 24 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "queued rows were lost: {} of 24",
+                page.len()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

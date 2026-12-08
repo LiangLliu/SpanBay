@@ -12,10 +12,10 @@ use spanbay_desktop::state::{FlowGraphLayout, FlowViewMode};
 use super::state::{FlowModal, FlowsView};
 use crate::app::actions::label_with_shortcut;
 use crate::ui::{
-    Anchor, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost,
-    btn_icon, btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs, kv_line,
-    menu_option, meta_pill, modal_dialog, palette, popover, process_zoom_stepper, segmented_toggle,
-    select_pill, status_indicator, to_hsla, v_col,
+    Anchor, Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger,
+    btn_ghost, btn_icon, btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs,
+    kv_line, menu_option, meta_pill, modal_dialog, palette, popover, process_zoom_stepper,
+    segmented_toggle, select_pill, status_indicator, to_hsla, v_col,
 };
 
 /// Compact history run switcher (`[‹] [#N · PASS ▾] [›]`) matching Agent's WorkflowMonitorModal.
@@ -474,13 +474,14 @@ pub fn render_flow_action_buttons(
                 .tooltip(save_tip)
                 .on_click(cx.listener(|this, _, _, cx| this.save_flow(cx))),
         )
-        .child(if view.running {
+        .child(if view.is_selected_flow_running() {
             btn_danger("flow-run-btn", fl.flows_stop())
                 .icon(icon_xs(UiIcon::Stop))
                 .tooltip(label_with_shortcut(fl.flows_stop(), "run.stop", cx))
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_run(cx)))
         } else {
             btn_primary("flow-run-btn", fl.flows_run_flow())
+                .disabled(view.running)
                 .icon(icon_xs(UiIcon::Play))
                 .tooltip(label_with_shortcut(fl.flows_run_flow(), "run.primary", cx))
                 .on_click(cx.listener(|this, _, _, cx| {

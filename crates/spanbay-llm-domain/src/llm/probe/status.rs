@@ -1,7 +1,7 @@
 //! The Test bench's status vocabulary and the one-line reasons shown for it.
 //!
 //! Single responsibility: map a stored [`ProbeResult`] to one of the nine status words and
-//! describe a failure in plain words. Pure: no I/O, no secrets, so the webview never re-derives
+//! describe a failure in plain words. Pure: no I/O, no secrets, so the UI never re-derives
 //! either.
 
 use serde::{Deserialize, Serialize};

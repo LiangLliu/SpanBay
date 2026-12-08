@@ -15,17 +15,19 @@ use super::state::FlowsView;
 
 pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyElement {
     let p = palette(cx);
-    let q = view.search_input.read(cx).value().trim().to_lowercase();
+    let search = view.search_input.read(cx);
+    let raw_q = search.value();
+    let q = raw_q.trim();
 
     let filtered: Vec<_> = view
         .entries
         .iter()
         .filter(|e| {
             q.is_empty()
-                || spanbay_desktop::state::palette::contains_case_insensitive(&e.flow.name, &q)
+                || spanbay_desktop::state::palette::contains_case_insensitive(&e.flow.name, q)
                 || spanbay_desktop::state::palette::contains_case_insensitive(
                     &e.flow.description,
-                    &q,
+                    q,
                 )
         })
         .collect();
@@ -67,7 +69,9 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
         for entry in filtered {
             let fid = entry.flow.id.clone();
             let active = view.selected_flow_id.as_deref() == Some(entry.flow.id.as_str());
-            let is_running_row = active && view.running;
+            let is_running_row = view.running_flow_key.as_ref().is_some_and(|(ws, flow)| {
+                view.running && view.workspace_id.as_deref() == Some(ws.as_str()) && flow == &fid
+            });
             let shape = if is_running_row {
                 StatusShape::Run
             } else {

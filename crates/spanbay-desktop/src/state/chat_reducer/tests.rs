@@ -946,3 +946,171 @@ fn reducer_handles_tool_result_parts_parallel_approvals_error_run_id_and_stale_g
     );
     assert!(state.last_error.is_none());
 }
+
+#[test]
+fn late_terminal_events_do_not_clear_a_new_active_run() {
+    let mut state = ChatThreadState::new("s1", "t");
+    apply(
+        &mut state,
+        env(
+            1,
+            AgentEvent::RunStarted {
+                run: Box::new(run_summary("r1", AgentRunKind::Main)),
+            },
+        ),
+    );
+    apply(
+        &mut state,
+        env_on(
+            "r2",
+            1,
+            1,
+            AgentEvent::RunStarted {
+                run: Box::new(run_summary("r2", AgentRunKind::Main)),
+            },
+        ),
+    );
+    apply(&mut state, env_on("r2", 2, 2, text("new answer")));
+    for event in [
+        text("stale delta from r1"),
+        AgentEvent::ReasoningDelta {
+            text: "stale reasoning".into(),
+        },
+        AgentEvent::MessageSaved {
+            message: Box::new(message(
+                "m-stale",
+                1,
+                AgentRole::Assistant,
+                vec![HubPart::text("stale saved")],
+            )),
+        },
+        AgentEvent::Error {
+            run_id: "r1".into(),
+            error_kind: "Network".into(),
+            message: "old failure".into(),
+            failure: None,
+        },
+        AgentEvent::Done {
+            run: Box::new(run_summary("r1", AgentRunKind::Main)),
+            stop_reason: AgentStopReason::Completed,
+        },
+    ] {
+        let fx = apply(&mut state, env_on("r1", 2, 2, event));
+        assert!(!fx.finished && !fx.changed);
+        assert_eq!(
+            state.active_run.as_ref().map(|r| r.run_id.as_str()),
+            Some("r2")
+        );
+        assert_eq!(state.streaming_text, "new answer");
+        assert!(state.streaming_reasoning.is_empty());
+        assert!(state.messages.is_empty());
+        assert!(state.last_error.is_none());
+    }
+
+    // Even after r2 finishes (`is_active() == false`), sealed r1 cannot overwrite r2's state with
+    // late Done/Error/TextDelta/MessageSaved envelopes.
+    let mut done_r2 = run_summary("r2", AgentRunKind::Main);
+    done_r2.status = AgentRunStatus::Completed;
+    let fx_done = apply(
+        &mut state,
+        env_on(
+            "r2",
+            3,
+            3,
+            AgentEvent::Done {
+                run: Box::new(done_r2),
+                stop_reason: AgentStopReason::Completed,
+            },
+        ),
+    );
+    assert!(fx_done.finished);
+    for late in [
+        text("late after r2 done"),
+        AgentEvent::MessageSaved {
+            message: Box::new(message(
+                "m-late",
+                2,
+                AgentRole::Assistant,
+                vec![HubPart::text("late msg")],
+            )),
+        },
+        AgentEvent::Error {
+            run_id: "r1".into(),
+            error_kind: "Network".into(),
+            message: "late r1 error after r2 done".into(),
+            failure: None,
+        },
+        AgentEvent::Done {
+            run: Box::new(run_summary("r1", AgentRunKind::Main)),
+            stop_reason: AgentStopReason::MaxIterations,
+        },
+    ] {
+        let fx = apply(&mut state, env_on("r1", 3, 3, late));
+        assert!(!fx.finished && !fx.changed);
+        assert_eq!(
+            state.active_run.as_ref().map(|r| r.run_id.as_str()),
+            Some("r2")
+        );
+        assert_eq!(state.last_stop_reason, Some(AgentStopReason::Completed));
+        assert!(state.last_error.is_none());
+        assert!(state.streaming_text.is_empty() && state.streaming_reasoning.is_empty());
+        assert!(state.messages.is_empty());
+    }
+}
+
+#[test]
+fn starting_or_resyncing_a_run_discards_old_live_controls() {
+    let mut state = ChatThreadState::new("s1", "t");
+    state.pending_approvals.push(LiveApproval::new(
+        "old".into(),
+        "call".into(),
+        "shell".into(),
+        LiveApprovalRequest::from_event(&approval_event("old", "call", "{}"), 0).unwrap(),
+    ));
+    state.open_gates.push((
+        "old".into(),
+        HumanGateDto {
+            id: "gate".into(),
+            run_id: "old".into(),
+            call_id: "call".into(),
+            kind: HumanGateKind::Plan,
+            created_at_ms: 0,
+            body: HumanGateBody::Plan {
+                markdown: "plan".into(),
+                title: None,
+                steps: 1,
+                tasks: Vec::new(),
+            },
+        },
+    ));
+    apply(
+        &mut state,
+        env(
+            1,
+            AgentEvent::RunStarted {
+                run: Box::new(run_summary("r1", AgentRunKind::Main)),
+            },
+        ),
+    );
+    assert!(state.pending_approvals.is_empty() && state.open_gates.is_empty());
+    state.live_tool_meta.insert(
+        "call".into(),
+        LiveToolMeta {
+            status: ToolCallStatus::Ok,
+            duration_ms: 1,
+            exit_code: None,
+            link: None,
+        },
+    );
+    state.file_changes.push(LiveFileChange {
+        call_id: "call".into(),
+        path: "file".into(),
+        change: FileChangeKind::Edit,
+        added: 1,
+        removed: 0,
+        change_id: None,
+    });
+    state.finish_resync("t".into(), Vec::new(), None);
+    assert!(state.live_tool_meta.is_empty() && state.file_changes.is_empty());
+    assert!(!apply(&mut state, env_on("r1", u64::MAX, u64::MAX, text("stale"))).changed);
+}

@@ -137,6 +137,7 @@ struct FolderFacts {
     instructions: Option<(String, String)>,
     /// The trusted folder's git branch (an untrusted `HEAD` never reaches the prompt).
     branch: Option<String>,
+    workspace: Option<PathBuf>,
 }
 
 /// The chat's SpanBay workspace name and its bound environment with whether it is guarded, for
@@ -169,6 +170,11 @@ async fn folder_facts(state: &AppState, session: &AgentSession) -> FolderFacts {
         session.disabled_skills.clone(),
     );
     blocking(state, move |_| {
+        let workspace = workspace.and_then(|dir| {
+            dir.canonicalize()
+                .ok()
+                .map(|real| PathBuf::from(crate::platform::normalize_display_path(&real)))
+        });
         let (trusted, instructions) = trusted_instructions(&owner, workspace.as_deref());
         let skills = chat_skills(&owner, &settings, workspace.as_deref(), &disabled);
         let branch = workspace
@@ -180,6 +186,7 @@ async fn folder_facts(state: &AppState, session: &AgentSession) -> FolderFacts {
             trusted,
             instructions,
             branch,
+            workspace,
         }
     })
     .await
@@ -216,24 +223,16 @@ pub(super) async fn session_skills(state: &AppState, session: &AgentSession) -> 
     .unwrap_or_default()
 }
 
-/// The skills attached as `names` that the model of `session` would not get in full. Blocking;
-/// no folder scan when nothing is attached.
+/// The attached skills the model would not get in full, using the already resolved catalogue.
+/// Blocking only when a skill body must be read; no folder scan when nothing is attached.
 pub(super) fn undelivered_skills(
-    state: &AppState,
-    session: &AgentSession,
+    skills: &[SkillInfo],
     names: &[String],
 ) -> Vec<crate::agent::model::SkillUndelivered> {
     if names.is_empty() {
         return Vec::new();
     }
-    let workspace = session.workspace_dir.as_deref().map(Path::new);
-    let skills = chat_skills(
-        state,
-        &state.settings(),
-        workspace,
-        &session.disabled_skills,
-    );
-    render_skill_blocks(&skill_bodies(&skills, names)).1
+    render_skill_blocks(&skill_bodies(skills, names)).1
 }
 
 /// The fingerprint of `session` now. Blocking (it asks the store about trust).
@@ -272,6 +271,7 @@ pub(super) async fn resolve(
         trusted,
         instructions,
         branch,
+        workspace,
     } = folder_facts(state, session).await;
     // Read before the tools register: a chat without a SpanBay workspace is not offered the
     // tools that act on one.
@@ -298,7 +298,6 @@ pub(super) async fn resolve(
         (tools.registry, specs)
     };
     let tool_names: Vec<String> = specs.iter().map(|spec| spec.name.clone()).collect();
-    let workspace = session.workspace_dir.clone().map(PathBuf::from);
     let tz = state.llm().tz_offset_minutes();
     let today = local_day(current_time_ms(), tz);
     let time_zone = zone_label(tz);

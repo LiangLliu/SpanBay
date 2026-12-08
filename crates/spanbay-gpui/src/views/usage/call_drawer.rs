@@ -1,27 +1,28 @@
 //! Slide-over Call Detail Drawer (`WindowExt::open_sheet`) for inspecting `LogDetailDto`,
 //! replaying, copying cURL / diagnostics, and handing off to AI Requests or Chat.
 
-use gpui_kit::{
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Task, Window, div, px,
-};
-use spanbay_desktop::core::app::{
-    DiagnosticsBundleInput, LogDetailDto, llm_diagnostics_bundle_impl, llm_log_curl_impl,
-    llm_log_delete_capture_impl, llm_log_get_impl, llm_log_open_in_api_client_impl,
-    llm_log_replay_cancel_impl, llm_log_replay_impl, settings_get_impl,
-};
-use spanbay_desktop::core::llm::capture::CurlKind;
-use spanbay_desktop::core::llm::gateway::replay::{ReplayEvent, ReplayMode};
-use spanbay_desktop::core::model::settings::Language;
-use spanbay_desktop::services::clipboard;
-use spanbay_desktop::streams::channel_sink;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
-use crate::bridge::{TaskBag, runtime, subscribe_stream_into};
+use crate::bridge::{TaskBag, runtime};
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, WindowExt as _, alert_banner, badge, btn_danger,
     btn_ghost, btn_icon, btn_primary, btn_secondary, card, h_row, icon_xs, meta_pill, palette,
     section_header, subtab_strip, tab_bar_underline, tab_item, to_hsla, v_col,
 };
+use gpui_kit::{
+    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+    Task, Window, div, px,
+};
+use spanbay_desktop::core::app::{
+    AppState, DiagnosticsBundleInput, LogDetailDto, llm_diagnostics_bundle_impl, llm_log_curl_impl,
+    llm_log_delete_capture_impl, llm_log_get_impl, llm_log_open_in_api_client_impl,
+    settings_get_impl,
+};
+use spanbay_desktop::core::llm::capture::CurlKind;
+use spanbay_desktop::core::llm::gateway::replay::ReplayMode;
+use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::services::clipboard;
 
 use super::call_drawer_tabs::{
     render_frames_section, render_overview_section, render_payloads_section, render_reply_section,
@@ -38,7 +39,7 @@ pub enum CallDetailHost {
 }
 
 impl CallDetailHost {
-    fn notify_changed(&self, cx: &mut gpui_kit::App) {
+    pub(super) fn notify_changed(&self, cx: &mut gpui_kit::App) {
         match self {
             Self::Usage(ent) => ent.update(cx, |p, cx| p.reload_all(cx)),
             Self::Gateway(ent) => ent.update(cx, |g, cx| {
@@ -129,17 +130,20 @@ impl DrawerTab {
 }
 
 pub struct CallDetailSheet {
-    host: CallDetailHost,
+    pub(super) state_ref: AppState,
+    pub(super) host: CallDetailHost,
     pub lang: Language,
     pub detail: LogDetailDto,
     tab: DrawerTab,
-    replay_id: Option<String>,
-    replay_output: String,
-    confirm_redacted_replay: Option<ReplayMode>,
-    status_note: Option<(Tone, String)>,
+    pub(super) replay_id: Option<String>,
+    pub(super) replay_starting: bool,
+    pub(super) replay_seq: Arc<AtomicU64>,
+    pub(super) replay_output: String,
+    pub(super) confirm_redacted_replay: Option<ReplayMode>,
+    pub(super) status_note: Option<(Tone, String)>,
     pending_close: bool,
-    replay_task: Option<Task<()>>,
-    pending_tasks: TaskBag,
+    pub(super) replay_task: Option<Task<()>>,
+    pub(super) pending_tasks: TaskBag,
 }
 
 impl CallDetailSheet {
@@ -149,14 +153,17 @@ impl CallDetailSheet {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        let state_ref = runtime(cx).state_cloned();
+        let lang = crate::ui::resolve_language(settings_get_impl(&state_ref).general.language);
         Self {
+            state_ref,
             host,
             lang,
             detail,
             tab: DrawerTab::Overview,
             replay_id: None,
+            replay_starting: false,
+            replay_seq: Arc::new(AtomicU64::new(0)),
             replay_output: String::new(),
             confirm_redacted_replay: None,
             status_note: None,
@@ -164,48 +171,6 @@ impl CallDetailSheet {
             replay_task: None,
             pending_tasks: TaskBag::default(),
         }
-    }
-
-    fn start_replay(&mut self, mode: ReplayMode, confirm_redacted: bool, cx: &mut Context<Self>) {
-        if self.detail.replay.needs_confirmation && !confirm_redacted {
-            self.confirm_redacted_replay = Some(mode);
-            cx.notify();
-            return;
-        }
-        self.confirm_redacted_replay = None;
-        self.replay_output.clear();
-        let log_id = self.detail.entry.id;
-        let (sink, rx) = channel_sink::<ReplayEvent>();
-        match llm_log_replay_impl(runtime(cx).state(), log_id, mode, confirm_redacted, sink) {
-            Ok(started) => {
-                self.replay_id = Some(started.replay_id);
-                let task = subscribe_stream_into(cx, rx, 16, |this, events, cx| {
-                    for ev in events {
-                        match ev {
-                            ReplayEvent::Frames { text } => this.replay_output.push_str(&text),
-                            ReplayEvent::Done { new_log_id } => {
-                                this.replay_id = None;
-                                let u = crate::ui::Tr(this.lang).usage();
-                                this.status_note = Some((
-                                    Tone::Success,
-                                    match new_log_id {
-                                        Some(id) => u.usage_drawer_replay_done_log(id),
-                                        None => u.usage_drawer_replay_done().to_owned(),
-                                    },
-                                ));
-                                this.host.notify_changed(cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-                self.replay_task = Some(task);
-            }
-            Err(e) => {
-                self.status_note = Some((Tone::Danger, e.message().to_owned()));
-            }
-        }
-        cx.notify();
     }
 
     fn copy_curl(&mut self, kind: CurlKind, cx: &mut Context<Self>) {
@@ -352,6 +317,7 @@ impl Render for CallDetailSheet {
         self.lang = crate::ui::active_language(cx);
         if self.pending_close {
             self.pending_close = false;
+            self.stop_replay(cx);
             window.close_sheet(cx);
         }
         let p = palette(cx);
@@ -389,7 +355,8 @@ impl Render for CallDetailSheet {
             )
             .child(
                 btn_icon("u-drawer-close", UiIcon::Close).on_click(cx.listener(
-                    |_, _, window, cx| {
+                    |this, _, window, cx| {
+                        this.stop_replay(cx);
                         window.close_sheet(cx);
                     },
                 )),
@@ -424,18 +391,14 @@ impl Render for CallDetailSheet {
                 .icon(icon_xs(UiIcon::Chat))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_agent(cx))),
             )
-            .child(if let Some(rid) = self.replay_id.clone() {
+            .child(if self.replay_id.is_some() || self.replay_starting {
                 btn_danger(
                     "u-dr-stop-replay",
                     crate::ui::Tr(self.lang)
                         .usage()
                         .usage_call_drawer_stop_replay(),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    llm_log_replay_cancel_impl(runtime(cx).state(), &rid);
-                    this.replay_id = None;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|this, _, _, cx| this.stop_replay(cx)))
             } else {
                 btn_secondary(
                     "u-dr-replay",

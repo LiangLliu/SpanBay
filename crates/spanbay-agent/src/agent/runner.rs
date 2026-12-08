@@ -343,11 +343,13 @@ pub trait RunHost: Sync {
     }
     /// Where the tool named `name` comes from.
     fn tool_source(&self, name: &str) -> ToolSource;
-    /// Redacts known secrets from the text parts of a tool result before the model sees them.
+    /// Redacts known secrets from a tool result before the model sees it; the second element is
+    /// `true` when the secret store could not be read and the output was replaced with a withhold
+    /// notice (the runner then marks the call failed and notifies the user).
     fn redact(
         &self,
         parts: Vec<spanbay_llm::llm::hub::HubPart>,
-    ) -> Vec<spanbay_llm::llm::hub::HubPart>;
+    ) -> impl Future<Output = (Vec<spanbay_llm::llm::hub::HubPart>, bool)> + Send;
 
     /// The stored history the model sees: the latest summary and what follows it.
     fn load_history(&self) -> impl Future<Output = Result<Vec<HistoryEntry>, AppError>> + Send;
@@ -998,7 +1000,7 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
         let mut used = self.used_tokens(&request);
         if self.advance_watermark(&entries, used).await {
             self.last_context_tokens = 0;
-            request = self.build_request(&entries, wrap_up).await;
+            prune_calls(&mut request.messages, &self.context);
             used = self.used_tokens(&request);
         }
         let mut pending = Some(request);

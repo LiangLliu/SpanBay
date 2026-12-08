@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use crate::llm::hub::{HubEffort, HubImage};
+use crate::llm::hub::{HubDocument, HubEffort, HubImage};
 use crate::llm::sse::{OVERFLOW_EVENT, SseEvent};
 use spanbay_base::error::AppError;
 
@@ -156,6 +156,47 @@ pub(crate) fn image_data_url(image: &HubImage) -> Option<String> {
         HubImage::Base64 { media_type, data } => Some(format!("data:{media_type};base64,{data}")),
         HubImage::AttachmentRef { .. } => None,
     }
+}
+
+/// The file name of a document: its own, else `document.<extension of its media type>`.
+pub(crate) fn document_file_name(document: &HubDocument) -> String {
+    if let Some(name) = document.name.as_deref().filter(|name| !name.is_empty()) {
+        return name.to_owned();
+    }
+    let ext = match document.media_type.as_str() {
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/markdown" => "md",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        _ => "bin",
+    };
+    format!("document.{ext}")
+}
+
+/// A text document as a `<document name=".." type="..">` block for the protocols that inline it
+/// into the prompt. Every attribute is escaped; `fallback_name` writes a name for a document
+/// that has none, which the protocols that accept an anonymous block leave out.
+pub(crate) fn document_markup(document: &HubDocument, text: &str, fallback_name: bool) -> String {
+    let attr = |value: &str| {
+        value
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+    };
+    let name = document
+        .name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .map(|name| format!(" name=\"{}\"", attr(name)))
+        .or_else(|| {
+            fallback_name.then(|| format!(" name=\"{}\"", attr(&document_file_name(document))))
+        })
+        .unwrap_or_default();
+    format!(
+        "<document{name} type=\"{}\">\n{text}\n</document>",
+        attr(&document.media_type)
+    )
 }
 
 /// The wire word of an effort level.

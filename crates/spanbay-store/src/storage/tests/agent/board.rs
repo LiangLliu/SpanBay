@@ -3,7 +3,7 @@
 //! counts.
 
 use super::*;
-use spanbay_model::agent::{CurrencyCost, CurrencyTotal};
+use spanbay_model::agent::CurrencyCost;
 
 /// A top-level run of `session_id` that ended at `finished_at_ms` (`None`: no end recorded).
 fn ended(
@@ -260,7 +260,7 @@ fn costs_group_by_currency_and_a_run_without_one_counts_as_usd() {
         }],
     );
 
-    let total = |currency: &str, cost_micro| CurrencyTotal {
+    let total = |currency: &str, cost_micro| CurrencyCost {
         currency: currency.to_owned(),
         cost_micro,
     };

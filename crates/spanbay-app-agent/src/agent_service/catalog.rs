@@ -20,6 +20,7 @@ use crate::agent::tools::shell_meta::SHELL;
 use crate::error::AppError;
 
 use super::config::{agent_skill_list_impl, agent_tool_list_impl};
+#[cfg(test)]
 use super::policies::agent_permission_rule_list_impl;
 use super::tools::builtin_specs;
 use crate::app::AppState;
@@ -234,12 +235,13 @@ fn build_rule_views(state: &AppState, rules: Vec<PermissionRule>) -> Vec<Permiss
         .collect()
 }
 
+#[cfg(test)]
 /// The saved rules that can apply to a chat, with `folder_exists`, `inactive`, and `session_title`.
 /// Without `session_id` only the global/folder rules (those of no chat) are listed.
 ///
 /// # Errors
 /// As [`agent_permission_rule_list_impl`].
-pub fn agent_permission_rule_views_impl(
+fn agent_permission_rule_views_impl(
     state: &AppState,
     session_id: Option<&str>,
     workspace_dir: Option<&str>,

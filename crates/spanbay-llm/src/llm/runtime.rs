@@ -259,7 +259,7 @@ impl LlmRuntime {
         self.tz.get()
     }
 
-    /// Pins the local UTC offset (the shell knows the webview's); it replaces the OS reading.
+    /// Pins the local UTC offset (the shell knows the UI's); it replaces the OS reading.
     pub fn set_tz_offset_minutes(&self, minutes: i16) {
         self.tz.set(minutes);
     }
@@ -434,22 +434,6 @@ impl LlmRuntime {
         }
         let wanted = self.version.load(Ordering::SeqCst);
         let book = Arc::new(PriceBook::load(connection)?);
-        self.store_price_book(wanted, &book);
-        Ok(book)
-    }
-
-    /// The current price book, rebuilt from a pool connection when a write bumped
-    /// [`Self::version`] since it was cached.
-    ///
-    /// # Errors
-    /// Any error of opening the database or reading the tables.
-    pub fn price_book_blocking(&self) -> Result<Arc<PriceBook>, AppError> {
-        if let Some(book) = self.cached_price_book() {
-            return Ok(book);
-        }
-        let wanted = self.version.load(Ordering::SeqCst);
-        let connection = self.db.open()?;
-        let book = Arc::new(PriceBook::load(&connection)?);
         self.store_price_book(wanted, &book);
         Ok(book)
     }

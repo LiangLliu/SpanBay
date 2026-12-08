@@ -371,24 +371,30 @@ impl RequestsView {
         self.run_blocking(
             cx,
             move |state| {
-                let workspace =
-                    spanbay_desktop::core::model::WorkspaceId::new(workspace_id).ok()?;
-                let id = spanbay_desktop::core::model::RequestId::new(id).ok()?;
-                let request = state.store().get_request(&workspace, &id).ok()??;
+                let Some(request) =
+                    spanbay_desktop::core::app::request_get_impl(state, &workspace_id, &id)?
+                else {
+                    return Ok(None);
+                };
                 let opts = SnippetOptions {
                     mode: SnippetMode::Values,
                     environment_id,
                 };
-                Some(
+                Ok::<_, spanbay_desktop::core::error::AppError>(Some(
                     request_code_snippet_impl(state, &request, SnippetLanguage::Curl, &opts)
                         .unwrap_or_else(|e| format!("# {}", e.message())),
-                )
+                ))
             },
-            |this, code, cx| {
-                if let Some(code) = code {
+            |this, res, cx| match res {
+                Ok(Some(code)) => {
                     let _ = clipboard::set_text(&code);
                     this.status_msg =
                         Some((Tone::Success, tr(cx).requests().act_copied_curl().into()));
+                    cx.notify();
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    this.status_msg = Some((Tone::Danger, err.message().to_owned()));
                     cx.notify();
                 }
             },

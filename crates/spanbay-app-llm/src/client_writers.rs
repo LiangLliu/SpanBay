@@ -450,7 +450,7 @@ enum Subject {
     /// a revoked record of the same name.
     New(ClientInput, bool),
     /// An existing client whose token is rotated.
-    Existing(String),
+    Existing(Box<store::ClientHashEntry>),
 }
 
 /// A model a tool's config names, resolved.
@@ -500,11 +500,11 @@ fn resolve_model(
 }
 
 /// The first of `name`, `name 2`, `name 3`, … that no client has (case-insensitively).
-fn second_client_name(clients: &[GatewayClient], name: &str) -> String {
+fn second_client_name(clients: &[store::ClientHashEntry], name: &str) -> String {
     let taken = |candidate: &str| {
         clients
             .iter()
-            .any(|client| client.name.eq_ignore_ascii_case(candidate))
+            .any(|entry| entry.client.name.eq_ignore_ascii_case(candidate))
     };
     (2..)
         .map(|number| format!("{name} {number}"))
@@ -610,16 +610,12 @@ fn connect_new(
 fn connect_existing(
     state: &AppState,
     home: &Path,
-    client_id: &str,
+    entry: store::ClientHashEntry,
     grant: &ModelGrant,
     mut request: ClientConfigRequest,
     reviewed: Option<&ClientConfigPlan>,
     apply: Applier<'_>,
 ) -> Result<ClientConnectResult, AppError> {
-    let entry = active_hashes(state)?
-        .into_iter()
-        .find(|entry| entry.client.id == client_id)
-        .ok_or_else(|| AppError::not_found(format!("gateway client {client_id} not found")))?;
     if !entry.client.is_active() {
         return Err(AppError::validation("A revoked client cannot be rotated"));
     }
@@ -630,7 +626,7 @@ fn connect_existing(
     let mut done = rewrite_others(
         state,
         home,
-        client_id,
+        &client.id,
         &old,
         &minted.token,
         Some(request.app),
@@ -652,7 +648,7 @@ fn connect_existing(
     if !applied.files.is_empty() {
         done.written.push((request.app, applied.files.clone()));
     }
-    let client = commit(state, home, client_id, &old, &minted, &done.written, grant)?;
+    let client = commit(state, home, &client.id, &old, &minted, &done.written, grant)?;
     drop_stale(state, &done.stale_ids);
     tidy_kept(state, home, &apps_of(&done.written));
     state
@@ -660,7 +656,7 @@ fn connect_existing(
         .services
         .client_watch
         .first_requests
-        .arm(client_id);
+        .arm(&client.id);
     super::clients::clients_changed(state);
     Ok(ClientConnectResult {
         token_hint: token_hint(&client),
@@ -685,14 +681,12 @@ fn connect_core(
     home: &Path,
     subject: Subject,
     app: ClientApp,
-    alias: Option<String>,
-    fast_alias: Option<String>,
+    alias: Option<ResolvedModel>,
+    fast_alias: Option<ResolvedModel>,
     choices: GrantChoices,
     reviewed: Option<&ClientConfigPlan>,
     apply: Applier<'_>,
 ) -> Result<ClientConnectResult, AppError> {
-    let alias = resolve_model(state, blank_to_none(alias))?;
-    let fast_alias = resolve_model(state, blank_to_none(fast_alias))?;
     let ids: Vec<String> = [&alias, &fast_alias]
         .into_iter()
         .flatten()
@@ -720,10 +714,7 @@ fn connect_core(
             input.name.clone(),
             client_config::pending_token(&store::token_tag(&input.name)),
         ),
-        Subject::Existing(id) => {
-            let client = with_connection(state, |connection| store::get_client(connection, id))?;
-            (client.name.clone(), masked_standin(&client))
-        }
+        Subject::Existing(entry) => (entry.client.name.clone(), masked_standin(&entry.client)),
     };
     let request = ClientConfigRequest {
         app,
@@ -739,8 +730,8 @@ fn connect_core(
         Subject::New(input, replace) => connect_new(
             state, home, &input, replace, &grant, request, reviewed, apply,
         ),
-        Subject::Existing(id) => {
-            connect_existing(state, home, &id, &grant, request, reviewed, apply)
+        Subject::Existing(entry) => {
+            connect_existing(state, home, *entry, &grant, request, reviewed, apply)
         }
     }?;
     Ok(result)
@@ -781,26 +772,19 @@ pub(crate) fn llm_client_connect_with(
     home: &Path,
     apply: Applier<'_>,
 ) -> Result<ClientConnectResult, AppError> {
-    let wanted = blank_to_none(input.client_name.clone())
-        .unwrap_or_else(|| input.app.display_name().to_owned());
-    let clients = with_connection(state, store::list_clients)?;
-    let first_connect = with_connection(state, |connection| {
-        for client in &clients {
-            if !store::latest_applied(connection, &client.id)?.is_empty() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    })?;
+    let wanted =
+        blank_to_none(input.client_name).unwrap_or_else(|| input.app.display_name().to_owned());
+    let mut clients = active_hashes(state)?;
+    let first_connect = !with_connection(state, store::has_applied_client_config)?;
     let existing = clients
         .iter()
-        .find(|client| client.name.eq_ignore_ascii_case(&wanted));
+        .position(|entry| entry.client.name.eq_ignore_ascii_case(&wanted));
+    let alias = resolve_model(state, blank_to_none(input.alias))?;
+    let fast_alias = resolve_model(state, blank_to_none(input.fast_alias))?;
     let mut models: Vec<String> = Vec::new();
-    for requested in [input.alias.clone(), input.fast_alias.clone()] {
-        if let Some(model) = resolve_model(state, blank_to_none(requested))?
-            && !models.contains(&model.id)
-        {
-            models.push(model.id);
+    for model in [&alias, &fast_alias].into_iter().flatten() {
+        if !models.contains(&model.id) {
+            models.push(model.id.clone());
         }
     }
     let new_client = |name: String, replace: bool| {
@@ -816,11 +800,13 @@ pub(crate) fn llm_client_connect_with(
     };
     let subject = match (existing, input.on_existing) {
         (None, _) => new_client(wanted, false),
-        (Some(client), OnExisting::Rotate) => Subject::Existing(client.id.clone()),
+        (Some(index), OnExisting::Rotate) => {
+            Subject::Existing(Box::new(clients.swap_remove(index)))
+        }
         (Some(_), OnExisting::SecondClient) => {
             new_client(second_client_name(&clients, &wanted), false)
         }
-        (Some(client), OnExisting::ReplaceRevoked) if !client.is_active() => {
+        (Some(index), OnExisting::ReplaceRevoked) if !clients[index].client.is_active() => {
             new_client(wanted, true)
         }
         (Some(_), OnExisting::Fail | OnExisting::ReplaceRevoked) => {
@@ -834,8 +820,8 @@ pub(crate) fn llm_client_connect_with(
         home,
         subject,
         input.app,
-        input.alias,
-        input.fast_alias,
+        alias,
+        fast_alias,
         GrantChoices {
             extend_allowlist: input.extend_allowlist,
             unknown_model_to_default: input.unknown_model_to_default,

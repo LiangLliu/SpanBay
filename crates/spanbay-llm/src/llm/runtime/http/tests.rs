@@ -123,11 +123,28 @@ fn the_ca_bundle_is_loaded_and_follows_the_setting() {
     runtime.http_for("https://api.openai.com", "").unwrap();
     assert_eq!(runtime.http_clients.lock().unwrap().ca_bundle, good);
 
-    // Same path again: the bundle is not read again (the file may be gone).
-    std::fs::remove_file(&good).unwrap();
+    // Within the 5-second stamp-check window, the cached clients are reused without re-statting.
+    std::fs::copy(&empty, &good).unwrap();
     runtime.http_for("https://api.openai.com", "").unwrap();
 
-    // A new path rebuilds the clients; an unusable bundle is an error, never a silent fallback.
+    // Once the check window expires, replaced invalid contents trigger a rebuild and fail closed.
+    runtime.expire_ca_timers_for_test();
+    assert!(runtime.http_for("https://api.openai.com", "").is_err());
+
+    // Failure backoff: restoring the file does not hammer disk before the backoff window elapses.
+    std::fs::write(&good, CA_PEM).unwrap();
+    assert!(runtime.http_for("https://api.openai.com", "").is_err());
+
+    // After backoff expires, the restored bundle loads cleanly again.
+    runtime.expire_ca_timers_for_test();
+    runtime.http_for("https://api.openai.com", "").unwrap();
+
+    // Removing the bundle invalidates the cached clients once the check window expires.
+    std::fs::remove_file(&good).unwrap();
+    runtime.expire_ca_timers_for_test();
+    assert!(runtime.http_for("https://api.openai.com", "").is_err());
+
+    // A new path bypasses the previous path's failure backoff and rebuilds immediately.
     runtime.set_settings(Arc::new(settings(PROXY, &[], &empty)));
     let error = runtime.http_for("https://api.openai.com", "").unwrap_err();
     assert!(matches!(error, AppError::Validation { .. }), "{error:?}");

@@ -45,7 +45,6 @@ impl SettingsView {
             serde_json::json!({ "directory": dir }),
             cx,
         );
-        self.refresh_data_and_sync(cx);
     }
 
     pub fn clear_sync_directory(&mut self, cx: &mut Context<Self>) {
@@ -54,8 +53,6 @@ impl SettingsView {
             serde_json::json!({ "directory": "", "auto_export": false }),
             cx,
         );
-        self.sync_folder_info = None;
-        self.refresh_data_and_sync(cx);
     }
 
     pub fn toggle_sync_include_secrets(

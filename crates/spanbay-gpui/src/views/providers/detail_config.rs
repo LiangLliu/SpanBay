@@ -4,7 +4,7 @@
 
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div, px,
+    Styled as _, Subscription, Window, div, px,
 };
 use spanbay_desktop::core::app::{
     Impact, ProviderView, llm_provider_delete_impl, llm_provider_impact_impl,
@@ -13,7 +13,6 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::llm::store::SaveProviderOptions;
 use spanbay_desktop::core::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
 
-use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     InputEvent, InputState, Tone, badge, btn_ghost, card, field_row, h_row, palette,
     section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, toggle_switch, v_col,
@@ -47,7 +46,7 @@ pub struct ProviderConfigForm {
     pub(super) confirm_delete_open: bool,
     pub(super) flash: Option<(Tone, String)>,
     _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl ProviderConfigForm {
@@ -66,19 +65,29 @@ impl ProviderConfigForm {
                     st
                 })
             };
-
-        let name_input = mk_input(prov.name.clone(), "Provider name", window, cx);
+        let pr = crate::ui::tr(cx).providers();
+        let name_input = mk_input(
+            prov.name.clone(),
+            pr.prov_detail_config_name_ph(),
+            window,
+            cx,
+        );
         let base_url_input = mk_input(prov.base_url.clone(), "https://api.example.com", window, cx);
-        let notes_input = mk_input(prov.notes.clone(), "Private notes…", window, cx);
+        let notes_input = mk_input(
+            prov.notes.clone(),
+            pr.prov_detail_config_notes_ph(),
+            window,
+            cx,
+        );
         let models_url_input = mk_input(
             prov.models_endpoint.clone().unwrap_or_default(),
-            "/v1/models (empty = auto)",
+            pr.prov_detail_config_models_url_ph(),
             window,
             cx,
         );
         let proxy_input = mk_input(
             prov.proxy_url.clone(),
-            "Empty = Settings › Network; or direct / http://…",
+            pr.prov_detail_config_proxy_ph(),
             window,
             cx,
         );
@@ -88,7 +97,8 @@ impl ProviderConfigForm {
             .as_ref()
             .map(|rp| (format!("{}", rp.multiplier), rp.currency.clone()))
             .unwrap_or_default();
-        let relay_mult_input = mk_input(mult_str, "e.g. 0.5 or 1.0", window, cx);
+        let relay_mult_input =
+            mk_input(mult_str, pr.prov_detail_config_relay_mult_ph(), window, cx);
         let mult_sub = cx.subscribe(&relay_mult_input, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.pricing_flash = None;
@@ -100,7 +110,7 @@ impl ProviderConfigForm {
         let parent_obs = cx.observe(&parent, |_, _, cx| cx.notify());
         let anthropic_ver_input = mk_input(
             prov.quirks.anthropic_version.clone().unwrap_or_default(),
-            "2023-06-01 (Auto)",
+            pr.prov_detail_config_anthropic_ver_ph(),
             window,
             cx,
         );
@@ -109,13 +119,22 @@ impl ProviderConfigForm {
                 .reasoning_response_field
                 .clone()
                 .unwrap_or_default(),
-            "reasoning_content (Auto)",
+            pr.prov_detail_config_reasoning_field_ph(),
             window,
             cx,
         );
-        let new_hdr_name = mk_input(String::new(), "Header name (e.g. X-Title)", window, cx);
-        let new_hdr_val = mk_input(String::new(), "Header value", window, cx);
-
+        let new_hdr_name = mk_input(
+            String::new(),
+            pr.prov_detail_config_hdr_name_ph(),
+            window,
+            cx,
+        );
+        let new_hdr_val = mk_input(
+            String::new(),
+            pr.prov_detail_config_hdr_val_ph(),
+            window,
+            cx,
+        );
         let mut endpoint_prefix_inputs = Vec::new();
         for proto in Protocol::ALL {
             let prefix = prov
@@ -151,7 +170,7 @@ impl ProviderConfigForm {
             confirm_delete_open: false,
             flash: None,
             _subscriptions: vec![mult_sub, parent_obs],
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         form.load_impact(cx);
         form
@@ -163,7 +182,7 @@ impl ProviderConfigForm {
 
     fn load_impact(&mut self, cx: &mut Context<Self>) {
         let pid = self.view.provider.id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_impact_impl(state, &pid).ok(),
             |this, impact, cx| {
@@ -171,7 +190,6 @@ impl ProviderConfigForm {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     fn toggle_endpoint(&mut self, proto: Protocol, cx: &mut Context<Self>) {
@@ -228,6 +246,9 @@ impl ProviderConfigForm {
     }
 
     pub(super) fn save(&mut self, confirm_host_change: bool, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let mut next = self.view.provider.clone();
         next.name = self.name_input.read(cx).value().trim().to_owned();
         next.base_url = self.base_url_input.read(cx).value().trim().to_owned();
@@ -273,7 +294,7 @@ impl ProviderConfigForm {
         cx.notify();
 
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_save_view_impl(state, next, opts),
             move |this, res, cx| {
@@ -310,13 +331,17 @@ impl ProviderConfigForm {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn delete_now(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        cx.notify();
         let pid = self.view.provider.id.clone();
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_delete_impl(state, &pid),
             move |this, res, cx| match res {
@@ -334,12 +359,12 @@ impl ProviderConfigForm {
                     });
                 }
                 Err(err) => {
+                    this.saving = false;
                     this.flash = Some((Tone::Danger, err.message().to_owned()));
                     cx.notify();
                 }
             },
         );
-        self._tasks.push(task);
     }
 }
 

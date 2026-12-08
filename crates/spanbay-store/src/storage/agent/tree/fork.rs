@@ -78,8 +78,9 @@ fn copy_path_message(
     branch_id: &str,
     copy: &PathCopy<'_>,
 ) -> Result<(), StorageError> {
-    connection.execute(
-        "
+    connection
+        .prepare_cached(
+            "
         INSERT INTO agent_messages (
             id, session_id, seq, role, parts_json, usage_json, model, error, search_text,
             created_at_ms, run_id, cost_micro_usd, cost_currency,
@@ -90,25 +91,27 @@ fn copy_path_message(
                ?4, 0, partial, json_remove(meta_json, '$.active_child'), ?5
         FROM agent_messages WHERE id = ?6
         ",
-        params![
+        )?
+        .execute(params![
             copy.new_id,
             branch_id,
             copy.seq,
             copy.parent,
             copy.covered,
             copy.old_id
-        ],
-    )?;
-    connection.execute(
-        "INSERT INTO agent_message_attachments (message_id, attachment_id, ord)
-         SELECT ?1, attachment_id, ord FROM agent_message_attachments WHERE message_id = ?2",
-        params![copy.new_id, copy.old_id],
-    )?;
-    connection.execute(
-        "INSERT INTO agent_branch_plans (message_id, todos_json)
-         SELECT ?1, todos_json FROM agent_branch_plans WHERE message_id = ?2",
-        params![copy.new_id, copy.old_id],
-    )?;
+        ])?;
+    connection
+        .prepare_cached(
+            "INSERT INTO agent_message_attachments (message_id, attachment_id, ord)
+             SELECT ?1, attachment_id, ord FROM agent_message_attachments WHERE message_id = ?2",
+        )?
+        .execute(params![copy.new_id, copy.old_id])?;
+    connection
+        .prepare_cached(
+            "INSERT INTO agent_branch_plans (message_id, todos_json)
+             SELECT ?1, todos_json FROM agent_branch_plans WHERE message_id = ?2",
+        )?
+        .execute(params![copy.new_id, copy.old_id])?;
     Ok(())
 }
 

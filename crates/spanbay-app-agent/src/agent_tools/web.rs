@@ -148,9 +148,27 @@ async fn search_config(
 /// held.
 async fn secret_refusal(state: &AppState, text: &str) -> Result<Option<&'static str>, AppError> {
     let secrets = Arc::clone(state.secrets());
-    let needles = tokio::task::spawn_blocking(move || secrets.active_redaction_needles())
-        .await
-        .map_err(|_| AppError::internal("the secret lookup was interrupted"))?;
+    let needles = tokio::task::spawn_blocking(move || {
+        secrets.try_redaction_needles_at_least(crate::agent::secret_guard::MIN_SECRET_CHARS)
+    })
+    .await
+    .map_err(|_| AppError::internal("the secret lookup was interrupted"))?;
+    let needles = match needles {
+        Ok(needles) => needles,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.web",
+                &format!(
+                    "secret store unreadable, refusing outbound web request: {}",
+                    error.message()
+                ),
+            );
+            return Ok(Some(
+                "Blocked: outbound request cannot be checked for secrets because the secret store could not be read.",
+            ));
+        }
+    };
     Ok(crate::agent::secret_guard::refusal_if_secret(
         text, &needles,
     ))
@@ -664,6 +682,45 @@ mod tests {
         let output = tool.call(&harness.ctx(), json!({"query": "q"})).await;
         assert!(output.is_error);
         assert_eq!(output.text_content(), AppError::cancelled().message());
+    }
+
+    #[tokio::test]
+    async fn web_search_and_fetch_url_block_six_char_secrets_in_query_or_url() {
+        let (url, requests) = serve("application/json", RESULTS);
+        let harness = searxng(&url);
+        harness
+            .state
+            .secrets()
+            .put("env.test.short_pin", "pin654")
+            .unwrap();
+
+        let search_out = WebSearchTool::new()
+            .call(
+                &harness.ctx(),
+                json!({"query": "how to use pin654 in header"}),
+            )
+            .await;
+        assert!(search_out.is_error, "{}", search_out.text_content());
+        assert_eq!(
+            search_out.text_content(),
+            crate::agent::secret_guard::SECRET_REFUSAL
+        );
+        assert!(
+            requests.try_recv().is_err(),
+            "blocked web_search must not contact the backend"
+        );
+
+        let fetch_out = FetchUrlTool::new()
+            .call(
+                &harness.ctx(),
+                json!({"url": "http://93.184.216.34/page?code=pin654"}),
+            )
+            .await;
+        assert!(fetch_out.is_error, "{}", fetch_out.text_content());
+        assert_eq!(
+            fetch_out.text_content(),
+            crate::agent::secret_guard::SECRET_REFUSAL
+        );
     }
 
     #[tokio::test]

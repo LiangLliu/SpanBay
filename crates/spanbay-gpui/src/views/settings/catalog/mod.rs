@@ -5,6 +5,7 @@
 //! scope filter, one table, and full-page detail forms.
 
 pub mod actions;
+mod actions_overrides;
 mod actions_save;
 mod actions_sync;
 pub mod detail;
@@ -122,7 +123,8 @@ pub struct CatalogSettingsView {
     pub(crate) alias_task: Option<Task<()>>,
     pub(crate) debounce_task: Option<Task<()>>,
     pub(crate) _subscriptions: Vec<Subscription>,
-    pub(crate) _tasks: Vec<Task<()>>,
+    pub(crate) pending_tasks: crate::bridge::TaskBag,
+    _llm_stream_task: Option<Task<()>>,
 }
 
 impl CatalogSettingsView {
@@ -151,7 +153,7 @@ impl CatalogSettingsView {
         };
         let inp_family = mk("openai", window, cx);
         let inp_model_id = mk("my-model-v1", window, cx);
-        let inp_name = mk("My Model v1", window, cx);
+        let inp_name = mk(s_tr.catalog_ph_model_name(), window, cx);
         let inp_context = mk("128000", window, cx);
         let inp_max_output = mk("16384", window, cx);
         let inp_price_in = mk("0.00", window, cx);
@@ -255,7 +257,8 @@ impl CatalogSettingsView {
             alias_task: None,
             debounce_task: None,
             _subscriptions: vec![search_sub, unlisted_sub, alias_sub],
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
+            _llm_stream_task: None,
         };
 
         let (llm_sink, llm_rx) = channel_sink::<Sequenced<LlmEvent>>();
@@ -274,7 +277,7 @@ impl CatalogSettingsView {
                     this.reload_all(cx);
                 }
             });
-            view._tasks.push(sub_task);
+            view._llm_stream_task = Some(sub_task);
         }
 
         if let Some((tab, query)) = initial_target {

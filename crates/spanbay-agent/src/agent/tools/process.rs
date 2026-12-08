@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,7 @@ use tokio::time::{sleep, timeout};
 
 use super::super::process_ledger::{LedgerHandle, LedgerKind};
 use super::shell_meta::{KILL_GRACE, TERM_GRACE, incomplete_tail_len, signal_group};
+use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::runtime::now_ms;
 
@@ -136,6 +138,7 @@ impl Ring {
 /// One tracked process.
 struct Entry {
     info: BackgroundProcess,
+    workspace: Option<PathBuf>,
     ring: Ring,
     /// Woken on new output and on exit.
     changed: Arc<Notify>,
@@ -145,6 +148,15 @@ struct Entry {
     ended: Option<Instant>,
     /// [`ProcessRegistry::take_finished_unreported`] already handed this ended process out.
     reported: bool,
+}
+/// Outcome of [`ProcessRegistry::start_in_cancellable`].
+#[derive(Debug)]
+pub enum StartOutcome {
+    /// The process was started, registered and handed to a supervisor task.
+    Started(BackgroundProcess),
+    /// Cancelled before or during `spawn()`; any already-spawned process group is being
+    /// terminated and reaped on the returned task without registering it.
+    Cancelled(Option<tokio::task::JoinHandle<()>>),
 }
 
 #[derive(Default)]
@@ -200,7 +212,44 @@ impl ProcessRegistry {
         ledger: Option<LedgerHandle>,
         spawn: impl FnOnce() -> io::Result<Child>,
     ) -> Result<BackgroundProcess, AppError> {
+        self.start_in(session_id, command, ledger, None, spawn)
+    }
+
+    /// Starts a process in the already canonicalized workspace, retaining it for file guards.
+    pub fn start_in(
+        &self,
+        session_id: &str,
+        command: &str,
+        ledger: Option<LedgerHandle>,
+        workspace: Option<&Path>,
+        spawn: impl FnOnce() -> io::Result<Child>,
+    ) -> Result<BackgroundProcess, AppError> {
+        match self.start_in_cancellable(session_id, command, ledger, workspace, None, spawn)? {
+            StartOutcome::Started(info) => Ok(info),
+            StartOutcome::Cancelled(_) => Err(AppError::cancelled()),
+        }
+    }
+
+    /// Starts a process in `workspace` unless `cancel` fires before or during `spawn`.
+    ///
+    /// When `cancel` fires after `spawn()` already returned a child, the child's entire process
+    /// group is terminated and reaped on a detached task without inserting it into the registry.
+    ///
+    /// # Errors
+    /// Same as [`Self::start`].
+    pub fn start_in_cancellable(
+        &self,
+        session_id: &str,
+        command: &str,
+        ledger: Option<LedgerHandle>,
+        workspace: Option<&Path>,
+        cancel: Option<&CancelToken>,
+        spawn: impl FnOnce() -> io::Result<Child>,
+    ) -> Result<StartOutcome, AppError> {
         let mut inner = lock(&self.inner);
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Ok(StartOutcome::Cancelled(None));
+        }
         self.reap_locked(&mut inner);
         let running = inner
             .entries
@@ -225,7 +274,13 @@ impl ProcessRegistry {
         }
         let mut child = spawn()
             .map_err(|error| AppError::io(format!("failed to start the command: {error}")))?;
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            drop(inner);
+            return Ok(StartOutcome::Cancelled(Some(abort_spawned_child(child))));
+        }
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            drop(inner);
+            drop(abort_spawned_child(child));
             return Err(AppError::internal("failed to capture the command's output"));
         };
         let info = BackgroundProcess {
@@ -244,6 +299,7 @@ impl ProcessRegistry {
             info.id.clone(),
             Entry {
                 info: info.clone(),
+                workspace: workspace.map(Path::to_path_buf),
                 ring: Ring::default(),
                 changed: Arc::clone(&changed),
                 kill: Arc::clone(&kill),
@@ -263,7 +319,19 @@ impl ProcessRegistry {
             self.limits.lifetime,
             ledger,
         ));
-        Ok(info)
+        Ok(StartOutcome::Started(info))
+    }
+
+    /// Whether a live process could mutate this folder; an unknown working directory asks too.
+    pub fn running_in_folder(&self, workspace: &Path) -> bool {
+        let target = spanbay_base::platform::normalize_display_path(workspace);
+        lock(&self.inner).entries.values().any(|entry| {
+            entry.info.state == ProcessState::Running
+                && entry.workspace.as_deref().is_none_or(|folder| {
+                    Path::new(&spanbay_base::platform::normalize_display_path(folder))
+                        == Path::new(&target)
+                })
+        })
     }
 
     /// Forgets finished processes older than the retention time.
@@ -423,6 +491,13 @@ impl ProcessRegistry {
         }
     }
 
+    /// Ends process `id` (its entire process group) and removes its entry from the registry.
+    /// Used to tear down a background start whose caller was cancelled before receiving the id.
+    pub async fn kill_and_forget(&self, id: &str) {
+        let _ = self.kill(None, id).await;
+        lock(&self.inner).entries.remove(id);
+    }
+
     /// Ends every running process of `session_id` and forgets all its processes (chat delete).
     pub async fn kill_session(&self, session_id: &str) {
         self.kill_matching(Some(session_id)).await;
@@ -542,6 +617,18 @@ async fn supervise(
         }
     }
     changed.notify_waiters();
+}
+
+/// Terminates and reaps a newly spawned child that was cancelled before registration.
+fn abort_spawned_child(mut child: Child) -> tokio::task::JoinHandle<()> {
+    let pid = child.id();
+    tokio::spawn(async move {
+        drop(child.stdout.take());
+        drop(child.stderr.take());
+        let mut noop = std::pin::pin!(std::future::ready(()));
+        let mut pumps_done = true;
+        end_group(pid, &mut child, &mut noop, &mut pumps_done).await;
+    })
 }
 
 /// `SIGTERM`, then `SIGKILL` after [`TERM_GRACE`], to the process group of `pid`.

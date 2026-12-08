@@ -215,7 +215,7 @@ pub struct RequestsView {
     pub(super) response_tasks: BTreeMap<String, Task<()>>,
     pub(super) snippet_task: Option<Task<()>>,
     pub(super) compare_est_task: Option<Task<()>>,
-    pub(super) compare_stream_task: Option<Task<()>>,
+    pub(super) compare_stream_tasks: BTreeMap<String, Task<()>>,
     pub(super) tab_stream_tasks: BTreeMap<String, Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub(super) pending_tasks: crate::bridge::TaskBag,
@@ -242,10 +242,13 @@ impl RequestsView {
         self.environments.clear();
         self.resolved_vars.clear();
         self.unresolved_cache.borrow_mut().take();
+        for tab in &self.tabs {
+            self.cancel_tab_execution(tab, cx);
+        }
         self.tabs.clear();
         self.tab_stream_tasks.clear();
         self.response_tasks.clear();
-        self.compare_stream_task = None;
+        self.compare_stream_tasks.clear();
         self.active_tab_id = None;
         self.active_env_id = None;
         self.last_undo = None;

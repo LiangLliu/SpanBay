@@ -145,7 +145,8 @@ fn r2_query_values_and_user_info_are_masked() {
     assert!(url.contains("key=AIz…1234"), "{url}");
     assert!(url.contains(&format!("sig={REDACTED}")), "{url}");
     assert!(url.ends_with("#frag"));
-    assert_eq!(count, 3);
+    // Three URL values and the fixture's three masked headers.
+    assert_eq!(count, 6);
 }
 
 #[test]
@@ -228,7 +229,7 @@ fn the_upstream_url_of_an_exchange_gets_r10() {
         stored.upstream_url,
         "https://relay.acme.dev/t/…/v1/chat/completions"
     );
-    assert_eq!(stored.redacted_count, 1);
+    assert_eq!(stored.redacted_count, 4);
 }
 
 #[test]
@@ -450,7 +451,7 @@ fn r9_a_relay_key_without_a_known_prefix_is_removed_from_an_error_body() {
     let body = stored.upstream_resp_body.unwrap().text.unwrap();
     assert!(!body.contains("relay-9f8e7d6c5b4a"), "{body}");
     assert!(body.contains(REDACTED));
-    assert_eq!(count, 1);
+    assert_eq!(count, 4);
 }
 
 #[test]

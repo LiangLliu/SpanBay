@@ -237,7 +237,7 @@ impl ChatView {
     ) {
         let sid = self.thread.session_id.clone();
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 agent_change_revert_hunk_impl(state, &change_id, hunk_index)?;
@@ -266,7 +266,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_changes_with_force(
@@ -281,7 +280,7 @@ impl ChatView {
         let sid = self.thread.session_id.clone();
         let sid_check = sid.clone();
         self.review_undo_precheck = false;
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let touched = agent_change_undo_impl(state, &change_ids, force)?;
@@ -315,7 +314,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn refresh_changes_only(&mut self, cx: &mut Context<Self>) {
@@ -324,7 +322,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_changes_list_impl(state, &sid),
             move |this, res, cx| {
@@ -338,7 +336,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn submit_review_comment(&mut self, cx: &mut Context<Self>) {

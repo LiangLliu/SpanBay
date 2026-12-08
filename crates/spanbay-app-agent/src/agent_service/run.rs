@@ -23,11 +23,10 @@ use crate::agent::gate::{GateAnswer, GateKind};
 use crate::agent::model::{
     AgentEnvelope, AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult,
     AgentRunStatus, AgentRunSummary, AgentSession, AgentStopReason, AgentTarget, FileChange,
-    FileChangeStatus, MessageContextRef, QueuedContent, QueuedTurn,
+    FileChangeStatus, MessageContextRef, QueuedContent, QueuedTurn, SkillUndelivered,
 };
 use crate::agent::registry::{ActiveRun, CostDecision, SteerMessage};
-use crate::agent::runner::{CompactionPolicy, CostCap, RunHost, RunInput, run_agent};
-use crate::agent::secret_guard::expand_needles;
+use crate::agent::runner::{CompactionPolicy, CostCap, ModelInfo, RunHost, RunInput, run_agent};
 use crate::cancel::CancelToken;
 use crate::error::AppError;
 use crate::events::{EventSink, Sequenced};
@@ -243,10 +242,8 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                 {
                     let has_prior_user_turn = state
                         .store()
-                        .list_agent_messages(session_id)
-                        .map_err(command_error)?
-                        .iter()
-                        .any(|m| m.role == AgentRole::User);
+                        .agent_session_has_user_messages(session_id)
+                        .map_err(command_error)?;
                     if !has_prior_user_turn {
                         let named = title_of(&parts);
                         if !named.is_empty() {
@@ -892,6 +889,9 @@ pub fn queue_changed(state: &AppState, session_id: &str) {
 pub(super) struct Prepared {
     pub(super) host: ServiceHost,
     pub(super) input: RunInput,
+    pub(super) connecting: Vec<String>,
+    pub(super) skills_undelivered: Vec<SkillUndelivered>,
+    pub(super) queued: Vec<QueuedTurn>,
 }
 
 /// Resolves the model, the tools and the prompt of a run for `session`; `role` says whether the
@@ -902,23 +902,31 @@ pub(super) async fn prepare(
     session: &AgentSession,
     slot: Option<crate::agent::registry::SlotGuard>,
     role: Role,
+    model: ModelInfo,
+    attached_skills: &[String],
 ) -> Result<Prepared, AppError> {
     let target = session
         .target
         .clone()
         .ok_or_else(super::sessions::no_model)?;
     let settings = state.settings();
-    let model = resolve_model(state, &target).await;
-    let resolved = resolve(state, session, &model, role, true).await;
+    let mut resolved = resolve(state, session, &model, role, true).await;
     super::branch_state::on_run_start(state, &session.id, resolved.branch.as_deref());
-    if !resolved.connecting.is_empty() {
-        run.emit(AgentEvent::McpConnecting {
-            server_names: resolved.connecting.clone(),
-        });
-    }
-    let secrets = Arc::clone(state.secrets());
-    let needles =
-        expand_needles(blocking(state, move |_| secrets.active_redaction_needles()).await?);
+    let connecting = resolved.connecting.clone();
+    let skills = std::mem::take(&mut resolved.skills);
+    let names = attached_skills.to_owned();
+    let session_id = session.id.clone();
+    let (skills, skills_undelivered, queued) = blocking(state, move |state| {
+        let skills_undelivered = super::resolve::undelivered_skills(&skills, &names);
+        let queued = if role == Role::Main {
+            queue_of(state, &session_id)
+        } else {
+            Vec::new()
+        };
+        (skills, skills_undelivered, queued)
+    })
+    .await?;
+    resolved.skills = skills;
     let agent = &settings.ai.agent;
     let input = RunInput {
         target: chat_target(&target, &agent.fallbacks, run),
@@ -961,10 +969,15 @@ pub(super) async fn prepare(
         role,
         model_label: target.label(),
         model,
-        needles,
         slot,
     });
-    Ok(Prepared { host, input })
+    Ok(Prepared {
+        host,
+        input,
+        connecting,
+        skills_undelivered,
+        queued,
+    })
 }
 
 /// Drives one run from `Queued` to its end.
@@ -983,15 +996,16 @@ async fn execute(state: &AppState, begun: &Begun) -> Result<AgentRunResult, AppE
         .acquire_slot(limit, &run.cancel)
         .await
         .ok_or_else(AppError::cancelled)?;
+    let target = begun
+        .session
+        .target
+        .as_ref()
+        .ok_or_else(super::sessions::no_model)?;
+    let model = resolve_model(state, target).await;
     // A cap the model's price cannot reach is said up front.
-    let cap_inapplicable = match &begun.session.target {
-        Some(target) if !cost_caps(&state.settings()).is_empty() => matches!(
-            resolve_model(state, target).await.price,
-            crate::llm::usage::PriceResolution::Unknown(_)
-        )
-        .then_some(true),
-        _ => None,
-    };
+    let cap_inapplicable = (!cost_caps(&state.settings()).is_empty()
+        && matches!(&model.price, crate::llm::usage::PriceResolution::Unknown(_)))
+    .then_some(true);
     let summary = run.update(|summary| {
         summary.status = AgentRunStatus::Running;
         summary.cap_inapplicable = cap_inapplicable;
@@ -1000,14 +1014,19 @@ async fn execute(state: &AppState, begun: &Begun) -> Result<AgentRunResult, AppE
     run.emit(AgentEvent::RunStarted {
         run: Box::new(summary),
     });
-    let (session, names) = (begun.session.clone(), begun.user.meta.skills.clone());
-    let skills_undelivered = blocking(state, move |state| {
-        super::resolve::undelivered_skills(state, &session, &names)
-    })
+    let prepared = prepare(
+        state,
+        run,
+        &begun.session,
+        Some(slot),
+        Role::Main,
+        model,
+        &begun.user.meta.skills,
+    )
     .await?;
     run.emit(AgentEvent::UserMessage {
         message: Box::new(begun.user.clone()),
-        skills_undelivered,
+        skills_undelivered: prepared.skills_undelivered,
     });
     if let Some(title) = &begun.title {
         run.emit(AgentEvent::SessionTitleUpdated {
@@ -1015,15 +1034,17 @@ async fn execute(state: &AppState, begun: &Begun) -> Result<AgentRunResult, AppE
             title: title.clone(),
         });
     }
-    let session_id = begun.session.id.clone();
-    let queued = blocking(state, move |state| queue_of(state, &session_id)).await?;
     run.emit(AgentEvent::QueuedUpdated {
         session_id: begun.session.id.clone(),
-        queued,
+        queued: prepared.queued,
         paused: state.agent.runs.queue_paused(&begun.session.id),
     });
     state.agent.publish_attention();
-    let prepared = prepare(state, run, &begun.session, Some(slot), Role::Main).await?;
+    if !prepared.connecting.is_empty() {
+        run.emit(AgentEvent::McpConnecting {
+            server_names: prepared.connecting,
+        });
+    }
     let outcome = run_agent(
         &state.llm_client().for_session(&begun.session.id),
         &prepared.host,
@@ -1073,54 +1094,56 @@ pub(super) async fn finish(
             summary.error = Some(message.clone());
         }
     });
-    persist_run(state, summary).await;
-    if let Ok(result) = &outcome
-        && !result.message_id.is_empty()
-    {
-        // The chat shows how the turn ended on its last answer, also after a relaunch.
-        let (message_id, reason) = (result.message_id.clone(), result.stop_reason);
-        let _ = blocking(state, move |state| {
-            state.store().set_message_stop_reason(&message_id, reason)
-        })
-        .await;
-    }
-    let (awake_run, flagged) = (Arc::clone(run), run.approval_timed_out());
-    let _ = blocking(state, move |state| {
-        state
-            .store()
-            .set_agent_run_extras(&awake_run.run_id, None, awake_run.awake_ms(), flagged)
+    let main = run.kind == AgentRunKind::Main;
+    let held = matches!(&outcome, Ok(result) if result.stop_reason.pauses_queue());
+    let pause_queue = main && (status != AgentRunStatus::Completed || held);
+    let message_end = outcome
+        .as_ref()
+        .ok()
+        .filter(|result| !result.message_id.is_empty())
+        .map(|result| (result.message_id.clone(), result.stop_reason));
+    // Close the steer queue before persisting so no late steer can miss the drain.
+    let unconsumed = run.close_and_take_steer();
+    let session_id = run.session_id.clone();
+    let (awake_ms, flagged) = (run.awake_ms(), run.approval_timed_out());
+    let persisted = blocking(state, move |state| {
+        let store = state.store();
+        store.with_transaction(
+            |_| {
+                store.update_agent_run(&summary).map_err(command_error)?;
+                if let Some((message_id, reason)) = &message_end {
+                    store
+                        .set_message_stop_reason(message_id, *reason)
+                        .map_err(command_error)?;
+                }
+                store
+                    .set_agent_run_extras(&summary.run_id, None, awake_ms, flagged)
+                    .map_err(command_error)?;
+                if main {
+                    // Keep the original parts and refs, not the expanded context payload.
+                    for steer in unconsumed.into_iter().rev() {
+                        let content = QueuedContent {
+                            parts: steer.parts,
+                            skills: steer.skills,
+                            contexts: steer.contexts,
+                        };
+                        store
+                            .requeue_front(&session_id, &content)
+                            .map_err(command_error)?;
+                    }
+                }
+                if pause_queue {
+                    store.list_queue(&session_id).map_err(command_error)
+                } else {
+                    Ok(Vec::new())
+                }
+            },
+            |error| AppError::database(error.to_string()),
+        )
     })
     .await;
-
-    let main = run.kind == AgentRunKind::Main;
-    // Atomically close the steer queue and drain unconsumed steers so no concurrent `try_push_steer`
-    // can land after finish. Re-queue the ORIGINAL user parts + `ContextRef`s, never expanded XML.
-    let unconsumed = run.close_and_take_steer();
-    if main {
-        for steer in unconsumed.into_iter().rev() {
-            let (id, content) = (
-                run.session_id.clone(),
-                QueuedContent {
-                    parts: steer.parts,
-                    skills: steer.skills,
-                    contexts: steer.contexts,
-                },
-            );
-            let _ = blocking(state, move |state| {
-                state.store().requeue_front(&id, &content)
-            })
-            .await;
-        }
-    }
-    // A turn that did not end with a finished answer (failed, stopped, the step limit, the output
-    // cap) leaves the queue waiting for the user.
-    let held = matches!(&outcome, Ok(result) if result.stop_reason.pauses_queue());
-    if main && (status != AgentRunStatus::Completed || held) {
-        let id = run.session_id.clone();
-        let queued = blocking(state, move |state| queue_of(state, &id))
-            .await
-            .unwrap_or_default();
-        if !queued.is_empty() {
+    match persisted {
+        Ok(Ok(queued)) if !queued.is_empty() => {
             state.agent.runs.pause_queue(&run.session_id);
             run.emit(AgentEvent::QueuedUpdated {
                 session_id: run.session_id.clone(),
@@ -1128,6 +1151,12 @@ pub(super) async fn finish(
                 paused: true,
             });
         }
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) | Err(error) => spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Error,
+            "agent.run",
+            &format!("could not persist run completion: {error}"),
+        ),
     }
     let final_summary = run.summary();
     if let Some((kind, message)) = &error {
@@ -1264,7 +1293,6 @@ async fn compact_now(
         role: Role::Main,
         model_label: target.label(),
         model,
-        needles: Vec::new(),
         slot: None,
     });
     let entries = host.load_history().await?;

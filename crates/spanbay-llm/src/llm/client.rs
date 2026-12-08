@@ -33,7 +33,9 @@ use crate::llm::hub::{HubEvent, HubRequest, HubResponse};
 use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::store::ModelRef;
-use crate::llm::upstream::{AttemptError, Call, bad_body, read_json, send_measured};
+use crate::llm::upstream::{
+    AttemptError, Call, bad_body, read_json, remaining_timeout, send_measured,
+};
 use crate::llm::wire::Protocol;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
@@ -404,13 +406,13 @@ impl LlmClient {
                     return Ok((response, served));
                 }
                 Err(error) => {
-                    if let Some(error) = run.failed(attempt, spent, error) {
+                    if let Some(error) = run.failed(attempt, spent, error).await {
                         return Err(error.into());
                     }
                 }
             }
         }
-        Err(run.exhausted().into())
+        Err(run.exhausted().await.into())
     }
 
     /// Sends `request` as a stream of [`HubEvent`]s; failures are typed ([`ChatError`]).
@@ -549,7 +551,13 @@ async fn complete_once(
         Ok(pair) => pair,
         Err(error) => return (Err(error), spent),
     };
-    let json = match read_json(response, cancel).await {
+    let json = match read_json(
+        response,
+        remaining_timeout(REQUEST_TIMEOUT, spent.meta.started()),
+        cancel,
+    )
+    .await
+    {
         Ok(json) => json,
         Err(error) => return (Err(error), spent),
     };

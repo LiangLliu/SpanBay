@@ -305,9 +305,8 @@ pub fn render_response_branches(
     } else if let Some(stream) = &resp.stream {
         box_el = box_el.child(render_sse_editor(view, stream, cx));
     } else {
-        let body_val = view.resp_body_editor.read(cx).value().to_string();
-        let json_valid =
-            mode_idx == 0 && serde_json::from_str::<serde_json::Value>(&body_val).is_ok();
+        let has_body = view.resp_body_non_empty;
+        let json_valid = mode_idx == 0 && view.resp_body_json_cache.2;
         box_el = box_el.child(
             v_col()
                 .w_full()
@@ -330,7 +329,7 @@ pub fn render_response_branches(
                                     mk.tab_route_detail_templates()
                                 }),
                         )
-                        .children((mode_idx == 0 && !body_val.trim().is_empty()).then(|| {
+                        .children((mode_idx == 0 && has_body).then(|| {
                             badge(
                                 if json_valid {
                                     "JSON ✓"

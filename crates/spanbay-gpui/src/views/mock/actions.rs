@@ -138,6 +138,7 @@ impl MockView {
         self.live_data_task = None;
         self.live_data = None;
         self.try_it_busy = false;
+        self.callback_test_busy = false;
         self.try_it_result = None;
         self.pending_sync = true;
         self.attach_live_server(&id, cx);
@@ -303,6 +304,8 @@ impl MockView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
+        let expected_ws = ws_id.clone();
+        let previous_selection = self.selected_id.clone();
         self.run_blocking(
             cx,
             move |state| {
@@ -316,15 +319,20 @@ impl MockView {
                 srv = mock_server_add_route(srv, "GET")?;
                 mock_server_save_impl(state, srv)
             },
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 match res {
                     Ok(srv) => {
                         let id = srv.id.clone();
                         this.servers.push(srv.clone());
-                        this.selected_id = Some(id.clone());
-                        this.draft = Some(srv);
-                        this.dirty = false;
-                        this.pending_sync = true;
+                        if this.selected_id == previous_selection {
+                            this.selected_id = Some(id.clone());
+                            this.draft = Some(srv);
+                            this.dirty = false;
+                            this.pending_sync = true;
+                        }
                         this.status_msg = Some((
                             Tone::Success,
                             crate::ui::Tr(this.lang)
@@ -332,44 +340,6 @@ impl MockView {
                                 .actions_created_mock_server()
                                 .to_owned(),
                         ));
-                        if let Some(ws) = this.workspace_id.clone() {
-                            this.refresh_statuses(ws, cx);
-                        }
-                    }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn save_draft(&mut self, cx: &mut Context<Self>) {
-        self.snapshot_inputs(cx);
-        let Some(draft) = self.draft.clone() else {
-            return;
-        };
-        self.run_blocking(
-            cx,
-            move |state| mock_server_save_impl(state, draft),
-            |this, res, cx| {
-                match res {
-                    Ok(saved) => {
-                        if let Some(slot) = this.servers.iter_mut().find(|s| s.id == saved.id) {
-                            *slot = saved.clone();
-                        } else {
-                            this.servers.push(saved.clone());
-                        }
-                        this.draft = Some(saved.clone());
-                        this.dirty = false;
-                        this.pending_sync = true;
-                        let msg = if this.is_running(&saved.id) {
-                            crate::ui::Tr(this.lang)
-                                .mock()
-                                .actions_saved_and_hot_reloaded_running()
-                        } else {
-                            crate::ui::Tr(this.lang).mock().actions_saved_mock_server()
-                        };
-                        this.status_msg = Some((Tone::Success, msg.to_owned()));
                         if let Some(ws) = this.workspace_id.clone() {
                             this.refresh_statuses(ws, cx);
                         }
@@ -393,6 +363,7 @@ impl MockView {
             .then(|| self.draft.clone())
             .flatten();
         let sid_ret = sid.clone();
+        let expected_ws = ws_id.clone();
         self.run_blocking(
             cx,
             move |state| {
@@ -406,6 +377,13 @@ impl MockView {
                 }
             },
             move |this, res, cx| {
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
+                if this.selected_id.as_deref() != Some(sid_ret.as_str()) {
+                    this.refresh_statuses(expected_ws, cx);
+                    return;
+                }
                 match res {
                     Ok(status) => {
                         let now_running = status.running;
@@ -475,6 +453,7 @@ impl MockView {
             return;
         };
         let ws_reload = ws_id.clone();
+        let deleted_id = id.clone();
         self.run_blocking(
             cx,
             move |state| mock_server_delete_impl(state, ws_id, id),
@@ -482,9 +461,11 @@ impl MockView {
                 this.active_modal = None;
                 match res {
                     Ok(()) => {
-                        this.selected_id = None;
-                        this.draft = None;
-                        this.dirty = false;
+                        if this.selected_id.as_deref() == Some(deleted_id.as_str()) {
+                            this.selected_id = None;
+                            this.draft = None;
+                            this.dirty = false;
+                        }
                         this.status_msg = Some((
                             Tone::Success,
                             crate::ui::Tr(this.lang)
@@ -535,15 +516,20 @@ impl MockView {
             .draft
             .as_ref()
             .map_or(3001, |s| s.port.saturating_add(1));
+        let expected_id = self.selected_id.clone();
         self.run_blocking(
             cx,
             move |state| mock_port_suggest_impl(state, ws_id, from_port),
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.selected_id != expected_id {
+                    return;
+                }
                 match res {
                     Ok(port) => {
                         if let Some(srv) = this.draft.as_mut() {
                             srv.port = port;
                             this.dirty = true;
+                            this.draft_version = this.draft_version.wrapping_add(1);
                             this.pending_sync = true;
                         }
                     }

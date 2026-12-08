@@ -80,6 +80,8 @@ struct SummaryCursor {
 pub(super) struct ResponsesDecoder {
     calls: Vec<CallSlot>,
     summary: Option<SummaryCursor>,
+    /// Any event arrived: a stream that closes without one is empty, not truncated.
+    started: bool,
     /// A terminal or error event arrived; `finish` adds nothing more.
     ended: bool,
 }
@@ -320,6 +322,7 @@ impl StreamDecoder for ResponsesDecoder {
         let Some(mut data) = parse_sse_json(event, "Responses stream event")? else {
             return Ok(Vec::new());
         };
+        self.started = true;
         let kind = EventKind::parse(
             event
                 .event
@@ -354,7 +357,7 @@ impl StreamDecoder for ResponsesDecoder {
     }
 
     fn finish(&mut self) -> Result<Vec<HubEvent>, AppError> {
-        if self.ended {
+        if self.ended || !self.started {
             return Ok(Vec::new());
         }
         self.ended = true;

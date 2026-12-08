@@ -331,20 +331,31 @@ pub fn redact_exchange_hiding(
         .hub_request
         .map(|value| redact_hub_request(&value, needles, &mut removed));
     let translation_notes = redact_notes(raw.translation_notes, needles, &mut removed);
+    // A masked header is a removed value too: the stored count must describe the whole exchange,
+    // not only its bodies and frames.
+    let headers = |headers, removed: &mut u32| {
+        let redacted = redact_headers(headers, needles, hidden);
+        *removed += saturating_u32(redacted.iter().filter(|header| header.redacted).count());
+        redacted
+    };
+    let client_req_headers = headers(raw.client_req_headers, &mut removed);
+    let upstream_req_headers = headers(raw.upstream_req_headers, &mut removed);
+    let upstream_resp_headers = headers(raw.upstream_resp_headers, &mut removed);
+    let client_resp_headers = headers(raw.client_resp_headers, &mut removed);
     let mut exchange = CapturedExchange {
         request_log_id: raw.request_log_id,
         ts_ms: raw.ts_ms,
         client_protocol: raw.client_protocol,
-        client_req_headers: redact_headers(raw.client_req_headers, needles, hidden),
+        client_req_headers,
         client_req_body,
         hub_request,
         upstream_url,
-        upstream_req_headers: redact_headers(raw.upstream_req_headers, needles, hidden),
+        upstream_req_headers,
         upstream_req_body,
         upstream_status: raw.upstream_status,
-        upstream_resp_headers: redact_headers(raw.upstream_resp_headers, needles, hidden),
+        upstream_resp_headers,
         upstream_resp_body,
-        client_resp_headers: redact_headers(raw.client_resp_headers, needles, hidden),
+        client_resp_headers,
         client_resp_body,
         upstream_frames,
         client_frames,

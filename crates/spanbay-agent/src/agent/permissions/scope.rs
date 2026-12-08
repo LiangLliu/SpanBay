@@ -104,6 +104,13 @@ pub(super) fn shell_rule(command: &str, ctx: &SafetyContext<'_>) -> Result<Strin
     if let Some(what) = once_only_subcommand(argv) {
         return Err(format!("`{what}` is only ever allowed once"));
     }
+    if analysis
+        .elements
+        .iter()
+        .any(|seg| seg.iter().any(|word| safety::is_protected_word(word)))
+    {
+        return Err("the command touches a protected path".to_owned());
+    }
     let words: Vec<&str> = argv
         .iter()
         .take(3)
@@ -127,12 +134,37 @@ pub(super) fn shell_rule(command: &str, ctx: &SafetyContext<'_>) -> Result<Strin
     Ok(format!("{} *", words.join(" ")))
 }
 
-/// The host of `url`, lower case.
-fn host_of(url: &str) -> Option<String> {
-    url::Url::parse(url)
-        .ok()?
-        .host_str()
-        .map(str::to_ascii_lowercase)
+/// Normalizes a host for `fetch_url` rule matching: trims whitespace and trailing FQDN dots,
+/// lowercases ASCII, and canonicalizes IPv6 literals via [`url::Host::parse`].
+pub(super) fn normalize_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('.');
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains(':') && !trimmed.starts_with('[') {
+        let bracketed = format!("[{trimmed}]");
+        return url::Host::parse(&bracketed)
+            .ok()
+            .map(|host| host.to_string().to_ascii_lowercase());
+    }
+    url::Host::parse(trimmed)
+        .ok()
+        .map(|host| host.to_string().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|host| !host.is_empty())
+}
+
+/// The normalized host of `url`.
+pub(super) fn host_of(url: &str) -> Option<String> {
+    let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
+    normalize_host(&host)
+}
+
+/// Whether `subject` (a `fetch_url` URL) targets the same normalized host as bare rule `pattern`.
+pub(super) fn fetch_host_matches(pattern: &str, subject: &str) -> bool {
+    match (normalize_host(pattern), host_of(subject)) {
+        (Some(rule_host), Some(call_host)) => rule_host == call_host,
+        _ => false,
+    }
 }
 
 /// The pattern a `Session` or `WorkspacePattern` answer stores for this call: `Ok(None)` when the
@@ -149,7 +181,7 @@ pub(super) fn derive_rule(
     match spec.name.as_str() {
         SHELL => shell_rule(subject, ctx).map(Some),
         "write_file" | "edit_file" => {
-            if safety::is_protected_word(subject) {
+            if protected_file(subject, ctx) {
                 return Err("a protected path is never remembered".to_owned());
             }
             // The folder the file sits in (a file at the top keeps its own name).
@@ -224,7 +256,7 @@ pub(super) fn recheck(
             if pattern.starts_with('/') || pattern.split('/').any(|part| part == "..") {
                 return Err("the rule's folder is outside the chat's folder".to_owned());
             }
-            if safety::is_protected_word(subject) {
+            if protected_file(subject, ctx) {
                 return Err("the call touches a protected path".to_owned());
             }
             matches_or(
@@ -240,7 +272,7 @@ pub(super) fn recheck(
             let same = if pattern.contains("://") || pattern.contains('*') {
                 glob_match(pattern, subject)
             } else {
-                host_of(subject).is_some_and(|host| host.eq_ignore_ascii_case(pattern))
+                fetch_host_matches(pattern, subject)
             };
             matches_or(same, "the host differs from the rule's")
         }
@@ -263,6 +295,11 @@ pub(super) fn recheck(
         }
         _ => Ok(()),
     }
+}
+
+fn protected_file(subject: &str, ctx: &SafetyContext<'_>) -> bool {
+    let root = ctx.folder.unwrap_or_else(|| Path::new("."));
+    crate::agent::tools::fs::approval_reason(root, &root.join(subject), true).is_some()
 }
 
 fn matches_or(matches: bool, reason: &str) -> Result<(), String> {
@@ -344,9 +381,9 @@ fn recheck_shell(
         ));
     }
     if analysis
-        .top
-        .first()
-        .is_some_and(|(argv, _)| argv.iter().any(|word| safety::is_protected_word(word)))
+        .elements
+        .iter()
+        .any(|argv| argv.iter().any(|word| safety::is_protected_word(word)))
     {
         return Err("the command touches a protected path".to_owned());
     }

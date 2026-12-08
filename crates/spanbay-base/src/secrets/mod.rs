@@ -103,11 +103,43 @@ pub trait SecretStore: Send + Sync {
     /// # Errors
     /// [`AppError::Database`] when the store cannot be read.
     fn hint(&self, secret_ref: &str) -> Result<SecretHint, AppError>;
-
     /// Every stored value of at least [`MIN_REDACTION_CHARS`] characters, for [`redact_secrets`].
     /// A store that cannot be read yields none (redaction is best effort; the header rules still
-    /// apply).
+    /// apply). Callers that persist what they redact must use
+    /// [`SecretStore::try_active_redaction_needles`] or
+    /// [`SecretStore::try_redaction_needles_at_least`] instead.
     fn active_redaction_needles(&self) -> Vec<String>;
+
+    /// [`SecretStore::active_redaction_needles`] that reports an unreadable store: a caller that
+    /// writes captures or error text must drop them rather than fail open. The default keeps the
+    /// best-effort contract for stores with no failure mode.
+    ///
+    /// # Errors
+    /// [`AppError::Database`] when the store cannot be read.
+    fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
+        Ok(self.active_redaction_needles())
+    }
+
+    /// Every non-empty stored value of at least `min_chars` characters, failing closed when the
+    /// store cannot be read. Logs use the existing threshold (8); agent guards use 4. Stores
+    /// supporting a floor below the legacy threshold must override this method rather than
+    /// silently returning an incomplete list.
+    ///
+    /// # Errors
+    /// [`AppError::Database`] when unreadable, or [`AppError::Unsupported`] when the requested
+    /// minimum length is not supported by a legacy implementation.
+    fn try_redaction_needles_at_least(&self, min_chars: usize) -> Result<Vec<String>, AppError> {
+        if min_chars < MIN_REDACTION_CHARS {
+            return Err(AppError::unsupported(
+                "the secret store cannot enumerate secrets below the legacy redaction threshold",
+            ));
+        }
+        Ok(self
+            .try_active_redaction_needles()?
+            .into_iter()
+            .filter(|value| value.chars().count() >= min_chars)
+            .collect())
+    }
 }
 
 /// Masked form of a secret for display, empty for none: `••••` below 12 characters, the last four

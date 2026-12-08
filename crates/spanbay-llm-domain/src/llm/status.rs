@@ -2,7 +2,7 @@
 //!
 //! Single responsibility: a pure function from the stored evidence of one provider
 //! ([`StatusInputs`]) to a [`ProviderStatusDto`]. The use-case layer gathers the inputs with a
-//! few indexed reads; the webview never re-derives the status. Rule order: Disabled,
+//! few indexed reads; the UI never re-derives the status. Rule order: Disabled,
 //! Unverified (no key), Unreachable, Needs attention, Healthy, Unverified ("no model has answered
 //! yet" or "Last verified N days ago"); only the first matching rule decides. The key checks of
 //! a sniff count as measured Connectivity and Auth results, so a provider added from a passing

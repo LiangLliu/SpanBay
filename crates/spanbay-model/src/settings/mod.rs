@@ -451,6 +451,7 @@ impl SettingsHub {
             .subscribers
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        subscribers.retain(|(_, sink)| !sink.is_gone());
         if subscribers.len() >= MAX_SUBSCRIBERS {
             return Err(AppError::conflict("too many settings subscribers"));
         }

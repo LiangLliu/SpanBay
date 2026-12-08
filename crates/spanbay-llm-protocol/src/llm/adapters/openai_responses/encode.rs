@@ -195,8 +195,7 @@ fn default_filename(media_type: &str) -> &'static str {
     }
 }
 
-/// A user document: inline bytes and URLs as `input_file`, text inside a `<document>` block. The
-/// block escapes only `"` in the name and nothing in the type, a known gap kept as it is.
+/// A user document: inline bytes and URLs as `input_file`, text inside a `<document>` block.
 fn document_item(document: &HubDocument) -> Result<Value, AppError> {
     match &document.source {
         HubDocumentSource::Base64 { data } => Ok(json!({
@@ -208,20 +207,10 @@ fn document_item(document: &HubDocument) -> Result<Value, AppError> {
             "file_data": format!("data:{};base64,{data}", document.media_type),
         })),
         HubDocumentSource::Url { url } => Ok(json!({"type": "input_file", "file_url": url})),
-        HubDocumentSource::Text { text } => {
-            let name = document
-                .name
-                .as_deref()
-                .map(|n| format!(" name=\"{}\"", n.replace('"', "&quot;")))
-                .unwrap_or_default();
-            Ok(json!({
-                "type": "input_text",
-                "text": format!(
-                    "<document{name} type=\"{}\">\n{text}\n</document>",
-                    document.media_type
-                ),
-            }))
-        }
+        HubDocumentSource::Text { text } => Ok(json!({
+            "type": "input_text",
+            "text": crate::llm::adapters::document_markup(document, text, false),
+        })),
         HubDocumentSource::AttachmentRef { .. } => Err(unresolved("document")),
     }
 }

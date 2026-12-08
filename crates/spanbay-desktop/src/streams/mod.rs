@@ -1,6 +1,6 @@
 //! Framework-agnostic core event stream adapters and Tokio-timed delta coalescing.
 //!
-//! Replaces Tauri `Channel` + `PageEpoch` with zero-copy in-process typed Rust channels:
+//! Typed in-process Rust channels with zero-copy forwarding:
 //! dropping the consumer [`StreamReceiver`] closes the channel and causes `EventSink::is_gone()`
 //! to immediately return `true`, so core producers reap gone subscribers automatically.
 

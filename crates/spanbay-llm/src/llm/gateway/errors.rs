@@ -74,6 +74,8 @@ pub(super) enum Refusal {
         /// Which one (`daily budget`, `monthly tokens`...).
         what: &'static str,
     },
+    /// The client's budget cannot be checked because its usage could not be read.
+    QuotaUnavailable,
     /// The client's requests-per-minute limit is reached.
     ClientRate {
         /// Seconds until the oldest counted request leaves the minute.
@@ -91,7 +93,7 @@ impl Refusal {
             Self::Throttled { .. } | Self::ClientRate { .. } | Self::ClientBusy => 429,
             Self::Budget { .. } => 402,
             Self::BodyTooLarge => 413,
-            Self::BodyBudget => 503,
+            Self::BodyBudget | Self::QuotaUnavailable => 503,
         }
     }
 
@@ -104,7 +106,7 @@ impl Refusal {
             }
             Self::Budget { .. } => "billing_error",
             Self::BodyTooLarge => "invalid_request_error",
-            Self::BodyBudget => "overloaded_error",
+            Self::BodyBudget | Self::QuotaUnavailable => "overloaded_error",
         }
     }
 
@@ -118,6 +120,7 @@ impl Refusal {
             Self::ModelNotAllowed { .. } => "model_not_allowed",
             Self::BodyTooLarge => "body_too_large",
             Self::BodyBudget => "gateway_busy",
+            Self::QuotaUnavailable => "client_usage_unavailable",
             Self::Expired => "client_token_expired",
             Self::Budget { .. } => "client_budget_exceeded",
             Self::ClientRate { .. } => "client_rate_limited",
@@ -139,7 +142,7 @@ impl Refusal {
     /// The `failure_kind` of the log row.
     pub(super) fn failure_kind(&self) -> FailureKind {
         match self {
-            Self::BodyTooLarge | Self::BodyBudget => FailureKind::Unknown,
+            Self::BodyTooLarge | Self::BodyBudget | Self::QuotaUnavailable => FailureKind::Unknown,
             Self::Budget { .. } => FailureKind::Quota,
             Self::ClientRate { .. } | Self::ClientBusy => FailureKind::RateLimit,
             _ => FailureKind::Auth,
@@ -158,6 +161,9 @@ impl Refusal {
             Self::BodyTooLarge => "The request body is too large.".to_owned(),
             Self::BodyBudget => {
                 "The gateway is busy with large requests. Try again shortly.".to_owned()
+            }
+            Self::QuotaUnavailable => {
+                "The gateway cannot check this client's usage. Try again shortly.".to_owned()
             }
             Self::Expired => "This gateway token has expired.".to_owned(),
             Self::Budget { what } => {
@@ -203,7 +209,7 @@ impl Refusal {
                     HeaderValue::from(*retry_after_s),
                 );
             }
-            Self::BodyBudget | Self::ClientBusy => {
+            Self::BodyBudget | Self::ClientBusy | Self::QuotaUnavailable => {
                 response
                     .headers_mut()
                     .insert(hyper::header::RETRY_AFTER, HeaderValue::from(1_u64));

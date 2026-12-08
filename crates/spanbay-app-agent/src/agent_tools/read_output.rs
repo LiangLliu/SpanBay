@@ -153,7 +153,20 @@ fn read(state: &AppState, session_id: &str, args: &Args, cap: usize) -> Result<S
         .map_err(|error| AppError::validation(format!("grep is not a valid regex: {error}")))?;
     let text = crate::agent_service::agent_tool_output_read_all_impl(state, session_id, handle)?;
     let found = grep_lines(&text, &regex, limit);
-    let needles = expand_needles(state.secrets().active_redaction_needles());
+    let needles = match state.secrets().try_active_redaction_needles() {
+        Ok(needles) => expand_needles(needles),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.tool_output",
+                &format!(
+                    "secret store unreadable, read_output result withheld: {}",
+                    error.message()
+                ),
+            );
+            return Ok(crate::agent_tools::spanbay::REDACTION_UNAVAILABLE_NOTICE.to_owned());
+        }
+    };
     Ok(redact_secrets(&found, &needles))
 }
 

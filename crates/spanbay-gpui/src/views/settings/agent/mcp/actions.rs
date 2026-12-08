@@ -1,24 +1,21 @@
 //! Core actions and async/blocking task orchestration for `McpSettingsView`.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::agent::mcp::McpServerStatus;
 use spanbay_desktop::core::agent::model::AgentMcpServer;
-use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::{
-    AppState, agent_mcp_server_delete_impl, agent_mcp_server_list_impl, agent_mcp_server_log_impl,
-    agent_mcp_server_restart_impl, agent_mcp_server_save_impl, agent_mcp_server_test_impl,
-    agent_mcp_tool_review_impl, agent_tool_entries_impl, agent_tool_policy_set_impl,
+    AppState, agent_mcp_server_list_impl, agent_mcp_server_save_impl, agent_tool_entries_impl,
     ai_config_get_impl, settings_get_impl, settings_update_impl,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::state::{
-    McpEditMode, McpModal, McpPageRoute, export_redacted_mcp_json, parse_mcp_detail_json,
-    parse_mcp_editor_json, stdio_confirm_info,
+    McpEditMode, McpModal, McpPageRoute, parse_mcp_detail_json, parse_mcp_editor_json,
+    stdio_confirm_info,
 };
 
 use super::form_state::format_mcp_json_error;
 use super::{BatchSaveEntry, McpSettingsView, PendingStdioSave};
+use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 enum BatchStep {
     Done,
@@ -61,15 +58,21 @@ impl McpSettingsView {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_gen = self.reload_gen.wrapping_add(1);
+        let reload_gen = self.reload_gen;
         self.loading = true;
-        self.run_blocking(
+        self.reload_servers_task = Some(spawn_blocking_into(
             cx,
             |state| {
                 let servers = agent_mcp_server_list_impl(state)?;
                 let timeouts = settings_get_impl(state).ai.agent.mcp_call_timeout_s;
                 Ok::<_, AppError>((servers, timeouts))
             },
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.reload_gen != reload_gen {
+                    return;
+                }
+                this.reload_servers_task = None;
                 this.loading = false;
                 match res {
                     Ok((servers, timeouts)) => {
@@ -89,15 +92,19 @@ impl McpSettingsView {
                 }
                 cx.notify();
             },
-        );
-        self.run_async(
+        ));
+        self.reload_tools_task = Some(spawn_async_into(
             cx,
             |state| async move {
                 let cfg = ai_config_get_impl(&state).await?;
                 let tools = agent_tool_entries_impl(&state, None).await?;
                 Ok::<_, AppError>((cfg.tool_policies, tools))
             },
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.reload_gen != reload_gen {
+                    return;
+                }
+                this.reload_tools_task = None;
                 if let Ok((policies, tools)) = res {
                     this.tool_policies = policies
                         .into_iter()
@@ -121,7 +128,7 @@ impl McpSettingsView {
                     cx.notify();
                 }
             },
-        );
+        ));
     }
 
     // ── Save & Confirmation ──────────────────────────────────────────────────
@@ -371,192 +378,6 @@ impl McpSettingsView {
                 }
             },
         );
-    }
-
-    // ── Tools, Logs, Delete, Export ──────────────────────────────────────────
-
-    pub fn test_and_discover_tools(&mut self, server_id: String, cx: &mut Context<Self>) {
-        let Some(sv) = self
-            .servers
-            .iter()
-            .find(|s| s.server.id == server_id)
-            .cloned()
-        else {
-            return;
-        };
-        self.testing_id = Some(server_id.clone());
-        self.test_error = None;
-        cx.notify();
-        let can_restart = sv.server.enabled && !matches!(sv.status, McpServerStatus::NeedsReview);
-        let server_clone = sv.server.clone();
-        self.run_async(
-            cx,
-            move |state| async move {
-                if can_restart {
-                    agent_mcp_server_restart_impl(&state, &server_id)
-                        .await
-                        .map(|dto| match dto.status {
-                            McpServerStatus::Error { message } => Err(message),
-                            _ => Ok(()),
-                        })
-                } else {
-                    agent_mcp_server_test_impl(&state, server_clone)
-                        .await
-                        .map(|r| {
-                            if r.ok {
-                                Ok(())
-                            } else {
-                                Err(r.error.unwrap_or_default())
-                            }
-                        })
-                }
-            },
-            |this, res, cx| {
-                let sid = this.testing_id.take();
-                match res {
-                    Ok(Ok(())) => this.test_error = None,
-                    Ok(Err(msg)) if !msg.is_empty() => this.test_error = Some(msg),
-                    Ok(Err(_)) => {}
-                    Err(err) => this.test_error = Some(err.message().to_owned()),
-                }
-                if let Some(id) = sid {
-                    this.refresh_logs(id, cx);
-                }
-                this.reload(cx);
-            },
-        );
-    }
-
-    pub fn approve_server_tools(&mut self, server_id: String, cx: &mut Context<Self>) {
-        let prefix = format!("mcp:{server_id}:");
-        let enabled_tools: Vec<String> = self
-            .tools
-            .iter()
-            .filter_map(|t| {
-                let key = t.info.policy_key.as_deref()?;
-                let short = key.strip_prefix(&prefix)?;
-                let denied = self.tool_policies.get(key).copied() == Some(PermissionAction::Block);
-                (!denied).then(|| short.to_owned())
-            })
-            .collect();
-        self.run_blocking(
-            cx,
-            move |state| agent_mcp_tool_review_impl(state, &server_id, &enabled_tools),
-            |this, res, cx| match res {
-                Ok(sv) => {
-                    this.flash = Some((
-                        Tone::Success,
-                        crate::ui::tr(cx)
-                            .settings()
-                            .mcp_approved_tools(sv.server.name),
-                    ));
-                    this.reload(cx);
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub fn toggle_tool_enabled(
-        &mut self,
-        policy_key: String,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let action = (!enabled).then_some(PermissionAction::Block);
-        self.run_blocking(
-            cx,
-            move |state| agent_tool_policy_set_impl(state, &policy_key, action),
-            |this, res, cx| match res {
-                Ok(_) => this.reload(cx),
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub(super) fn toggle_logs(&mut self, server_id: String, cx: &mut Context<Self>) {
-        self.logs_open = !self.logs_open;
-        if self.logs_open {
-            self.refresh_logs(server_id, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    pub(super) fn refresh_logs(&mut self, server_id: String, cx: &mut Context<Self>) {
-        let sid = server_id.clone();
-        self.run_blocking(
-            cx,
-            move |state| agent_mcp_server_log_impl(state, &server_id),
-            move |this, res, cx| {
-                if let Ok(lines) = res {
-                    if let McpPageRoute::Detail(cur) = &this.route
-                        && cur == &sid
-                    {
-                        this.logs_page = this
-                            .logs_page
-                            .min(lines.len().div_ceil(100).saturating_sub(1));
-                    }
-                    this.logs.insert(sid, lines);
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub fn request_delete(
-        &mut self,
-        server_id: String,
-        server_name: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.modal = Some(McpModal::DeleteConfirm {
-            server_id,
-            server_name,
-        });
-        cx.notify();
-    }
-
-    pub fn confirm_delete(&mut self, server_id: String, cx: &mut Context<Self>) {
-        self.modal = None;
-        self.run_blocking(
-            cx,
-            move |state| agent_mcp_server_delete_impl(state, &server_id),
-            |this, res, cx| match res {
-                Ok(_) => {
-                    this.route = McpPageRoute::List;
-                    this.notify_parent(cx);
-                    this.flash = Some((
-                        Tone::Warning,
-                        crate::ui::tr(cx).settings().mcp_deleted_server().to_owned(),
-                    ));
-                    this.reload(cx);
-                }
-                Err(err) => {
-                    this.flash = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub fn export_redacted_json(&mut self, cx: &mut Context<Self>) {
-        let servers: Vec<AgentMcpServer> = self.servers.iter().map(|v| v.server.clone()).collect();
-        let text = export_redacted_mcp_json(&servers, &self.timeouts);
-        let s = crate::ui::tr(cx).settings();
-        self.flash = Some(
-            match spanbay_desktop::services::clipboard::set_text(&text) {
-                Ok(()) => (Tone::Success, s.mcp_exported_json().to_owned()),
-                Err(_) => (Tone::Danger, s.mcp_export_failed().to_owned()),
-            },
-        );
-        cx.notify();
     }
 }
 

@@ -224,7 +224,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         let n = self.environments.len() + 1;
         let name = custom_name.unwrap_or_else(|| format!("Environment {n}"));
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| {
                 let mut env = environment_new(&ws_id)?;
@@ -299,13 +299,15 @@ impl EnvironmentsView {
             declared_hosts: Some(self.env_draft_hosts.clone()),
             base_revision: self.env_draft_revision.clone(),
         };
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| environment_save_impl(state, input),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
-                        this.load_env_into_draft(&saved);
+                        if this.selected_env_id.as_deref() == Some(saved.id.as_str()) {
+                            this.load_env_into_draft(&saved);
+                        }
                         this.status_msg = Some((
                             Tone::Success,
                             crate::ui::Tr(this.lang)
@@ -328,7 +330,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| environment_duplicate_impl(state, ws_id, env_id),
             move |this, res, cx| {
@@ -356,15 +358,18 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        let deleted_id = id.clone();
+        self.run_blocking_for_ws(
             cx,
             move |state| environment_delete_impl(state, ws_id, id),
             move |this, res, cx| {
                 this.active_modal = None;
                 match res {
                     Ok(token) => {
-                        this.selected_env_id = None;
-                        this.env_dirty = false;
+                        if this.selected_env_id.as_deref() == Some(deleted_id.as_str()) {
+                            this.selected_env_id = None;
+                            this.env_dirty = false;
+                        }
                         this.env_undo = Some((token, name));
                         this.reload_environments(ws_reload, cx);
                     }
@@ -381,7 +386,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| environment_restore_impl(state, ws_id, token),
             move |this, res, cx| {
@@ -413,7 +418,7 @@ impl EnvironmentsView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| {
                 environment_secret_copy_impl(state, &ws_id, env_id.as_deref(), &var_id, |secret| {
@@ -460,7 +465,7 @@ impl EnvironmentsView {
         }) else {
             return;
         };
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| {
                 let json = environment_export_impl(state, ws_id, id, include_secrets)?;
@@ -496,7 +501,7 @@ impl EnvironmentsView {
             return;
         }
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| {
                 environment_import_text_impl(state, ws_id, payload, ImportConflict::KeepBoth)
@@ -534,7 +539,7 @@ impl EnvironmentsView {
             return;
         };
         let win = window.window_handle();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |_| {
                 spanbay_desktop::core::app::import_export_service::read_capped(

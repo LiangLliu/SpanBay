@@ -5,13 +5,15 @@
 
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
 use serde_json::Value;
 
 use super::RequestLog;
 use crate::llm::router::Target;
 use crate::llm::runtime::{LlmRuntime, now_ms};
-use crate::llm::upstream::{AttemptError, map_reqwest, read_json};
+use crate::llm::upstream::{
+    AttemptError, ERROR_READ_TIMEOUT, ERROR_TOTAL_TIMEOUT, map_reqwest, read_json, read_text,
+    remaining_timeout,
+};
 use crate::llm::wire::{Protocol, models_url, request_headers};
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
@@ -75,6 +77,7 @@ impl Get<'_> {
 
     /// GETs a JSON document; a non-2xx status is an [`AttemptError::Status`].
     async fn json(&self, url: &str, headers: &[(String, String)]) -> Result<Value, AttemptError> {
+        let started = Instant::now();
         let response = self.raw(url, headers).await?;
         let status = response.status();
         if !status.is_success() {
@@ -86,7 +89,12 @@ impl Get<'_> {
                 retry_after_ms,
             });
         }
-        read_json(response, self.cancel).await
+        read_json(
+            response,
+            remaining_timeout(self.timeout, started),
+            self.cancel,
+        )
+        .await
     }
 }
 
@@ -250,22 +258,17 @@ async fn raw_get(
         .ok_or(AttemptError::Cancelled)?
 }
 
-/// At most [`MAX_ERROR_BYTES`] of a body as lossy UTF-8; transfer errors end the text.
+/// At most [`MAX_ERROR_BYTES`] of a body as lossy UTF-8; transfer errors and stalls end the text.
 pub(super) async fn read_capped(
     response: reqwest::Response,
     cancel: Option<&CancelToken>,
 ) -> String {
-    let mut stream = response.bytes_stream();
-    let mut buffer: Vec<u8> = Vec::new();
-    let reading = async {
-        while let Some(Ok(chunk)) = stream.next().await {
-            buffer.extend_from_slice(&chunk);
-            if buffer.len() >= MAX_ERROR_BYTES {
-                break;
-            }
-        }
-    };
-    let _ = until_cancelled(cancel, reading).await;
-    buffer.truncate(MAX_ERROR_BYTES);
-    String::from_utf8_lossy(&buffer).into_owned()
+    read_text(
+        response,
+        MAX_ERROR_BYTES,
+        ERROR_READ_TIMEOUT,
+        ERROR_TOTAL_TIMEOUT,
+        cancel,
+    )
+    .await
 }

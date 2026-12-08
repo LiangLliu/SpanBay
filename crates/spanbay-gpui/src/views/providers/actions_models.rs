@@ -9,7 +9,6 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::llm::store::{ModelSource, ProviderModel};
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::ProvidersView;
@@ -23,7 +22,7 @@ impl ProvidersView {
     ) {
         self.refreshing_models = true;
         cx.notify();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 llm_models_refresh_impl(&state, &pid, key_id.as_deref(), None).await
@@ -48,11 +47,10 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn apply_model_drift(&mut self, pid: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_models_drift_apply_impl(state, &pid, None),
             move |this, res, cx| {
@@ -71,11 +69,10 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn ack_model_drift(&mut self, pid: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_models_drift_ack_impl(state, &pid),
             move |this, res, cx| {
@@ -95,7 +92,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_single_model(
@@ -106,7 +102,7 @@ impl ProvidersView {
         cx: &mut Context<Self>,
     ) {
         let changes = vec![(mid.clone(), enabled)];
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_models_set_enabled_impl(state, &pid, &changes),
             move |this, res, cx| {
@@ -127,7 +123,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn bulk_toggle_selected_models(
@@ -144,7 +139,7 @@ impl ProvidersView {
             .collect();
         let n = changes.len();
         self.selected_models.clear();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_models_set_enabled_impl(state, &pid, &changes),
             move |this, res, cx| {
@@ -165,12 +160,11 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_bulk_models(&mut self, op_id: String, cx: &mut Context<Self>) {
         self.last_bulk_undo = None;
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_models_undo_impl(state, &op_id),
             move |this, res, cx| {
@@ -189,7 +183,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn add_manual_model(&mut self, pid: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,7 +205,7 @@ impl ProvidersView {
             enabled: true,
             ..ProviderModel::default()
         };
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_model_save_impl(state, model),
             move |this, res, cx| {
@@ -232,11 +225,10 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_single_model(&mut self, pid: String, mid: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_model_delete_impl(state, &pid, &mid),
             move |this, res, cx| {
@@ -256,6 +248,5 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }

@@ -177,3 +177,229 @@ async fn a_clean_close_without_the_end_marker_is_a_truncated_answer() {
         assert!(chunk.is_ok());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn passthrough_reports_sse_overflow_even_after_content() {
+    let huge = format!("data: {}\n\n", "x".repeat(8 * 1024 * 1024 + 1));
+    let mut stream = ending(&[EVENT, &huge]).lenient();
+    assert!(stream.prime(secs(30)).await.is_ok());
+    let error = stream.next_chunk().await.unwrap().unwrap_err();
+    assert!(error.message().contains("8 MiB"), "{error:?}");
+
+    let mut before_content = ending(&[&huge]).lenient();
+    assert!(
+        before_content
+            .prime(secs(30))
+            .await
+            .unwrap_err()
+            .message()
+            .contains("8 MiB")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn content_then_error_in_one_chunk_commits_to_the_original_target() {
+    let both = format!(
+        "{EVENT}data: {{\"error\":{{\"message\":\"failed\",\"type\":\"server_error\"}}}}\n\n"
+    );
+    let mut stream = ending(&[&both]);
+    let chunks = stream.prime(secs(30)).await.unwrap();
+    assert!(chunks[0].events.iter().any(carries_content));
+    assert!(
+        chunks[0]
+            .events
+            .iter()
+            .any(|event| matches!(event, HubEvent::Error { .. }))
+    );
+    assert!(stream.next_chunk().await.unwrap().is_ok());
+    assert!(stream.next_chunk().await.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn passthrough_holds_partial_error_frames_at_every_byte_boundary() {
+    let ordinary = format!("{COMMENT}{EVENT}");
+    let error = "event: error\r\ndata: {\"error\":{\"message\":\"credential 雪\",\"type\":\"server_error\"}}\r\n\r\n";
+    for split in 0..=error.len() {
+        let raw = stream::iter(vec![
+            Ok(Bytes::from(ordinary.clone())),
+            Ok(Bytes::from(error.as_bytes()[..split].to_vec())),
+            Ok(Bytes::from(error.as_bytes()[split..].to_vec())),
+        ])
+        .boxed();
+        let mut upstream = UpstreamStream::over(raw, Protocol::OpenaiChat, secs(30), None)
+            .unwrap()
+            .lenient();
+        let first = upstream.next_chunk().await.unwrap().unwrap();
+        assert_eq!(&first.raw[..], ordinary.as_bytes());
+        let before = upstream.next_chunk().await.unwrap().unwrap();
+        if split <= error.len() - 2 {
+            assert!(
+                before.raw.is_empty(),
+                "released an incomplete error frame at byte {split}"
+            );
+            assert!(before.events.is_empty());
+        }
+        let mut bytes = Vec::new();
+        let mut marked = Vec::new();
+        let mut chunks = vec![before];
+        while let Some(chunk) = upstream.next_chunk().await {
+            chunks.push(chunk.unwrap());
+        }
+        for chunk in chunks {
+            for (raw, events) in &chunk.error_frames {
+                marked.extend_from_slice(&chunk.raw[raw.clone()]);
+                assert!(chunk.events[events.clone()].iter().any(|event| matches!(event, HubEvent::Error { message, .. } if message == "credential 雪")));
+            }
+            bytes.extend_from_slice(&chunk.raw);
+        }
+        assert_eq!(bytes, error.as_bytes(), "lost bytes at split {split}");
+        // A CR at the end of a chunk already terminates the blank line; its following LF may
+        // belong to the next read. Both spellings identify the same complete error frame.
+        assert_eq!(
+            marked.strip_suffix(b"\n").unwrap_or(&marked),
+            error.as_bytes().strip_suffix(b"\n").unwrap()
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn passthrough_releases_keep_alives_without_renewing_idle() {
+    let start = Instant::now();
+    let mut stream = upstream(
+        vec![
+            (Duration::ZERO, EVENT.to_owned()),
+            (secs(10), ": still alive\n".to_owned()),
+        ],
+        secs(30),
+    )
+    .lenient();
+    stream.prime(secs(30)).await.unwrap();
+    let comment = stream.next_chunk().await.unwrap().unwrap();
+    assert_eq!(&comment.raw[..], b": still alive\n");
+    assert!(comment.events.is_empty());
+    let error = stream.next_chunk().await.unwrap().unwrap_err();
+    assert!(matches!(error, AttemptError::Timeout));
+    assert_eq!(start.elapsed(), secs(30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn lenient_event_error_frames_never_pass_through_unmarked() {
+    for (protocol, frame, want_msg) in [
+        (
+            Protocol::OpenaiChat,
+            "event: error\ndata: invalid key sk-plain-secret\n\n",
+            "invalid key sk-plain-secret",
+        ),
+        (
+            Protocol::OpenaiChat,
+            "event: ERROR\ndata: {\"message\":\"odd shape sk-odd-secret\"}\n\n",
+            "{\"message\":\"odd shape sk-odd-secret\"}",
+        ),
+        (
+            Protocol::Gemini,
+            "data: {\"error\":\"gemini string sk-gem-secret\"}\n\n",
+            "gemini string sk-gem-secret",
+        ),
+        (
+            Protocol::AnthropicMessages,
+            "event: error\ndata: plain eof secret",
+            "plain eof secret",
+        ),
+    ] {
+        let raw = stream::iter(vec![Ok(Bytes::from(frame))]).boxed();
+        let mut stream = UpstreamStream::over(raw, protocol, secs(30), None)
+            .unwrap()
+            .lenient();
+        let mut saw_error = false;
+        let mut saw_marked = false;
+        while let Some(chunk) = stream.next_chunk().await {
+            let chunk = chunk.unwrap();
+            if !chunk.error_frames.is_empty() {
+                saw_marked = true;
+            }
+            if chunk
+                .events
+                .iter()
+                .any(|e| matches!(e, HubEvent::Error { message, .. } if message == want_msg))
+            {
+                saw_error = true;
+            }
+        }
+        assert!(
+            saw_error,
+            "{protocol:?}: missing HubEvent::Error for {frame}"
+        );
+        assert!(
+            saw_marked,
+            "{protocol:?}: missing error_frames mark for {frame}"
+        );
+    }
+}
+
+/// Yields each `(delay, text)` after its delay, then ends cleanly (EOF).
+fn timed_body(steps: Vec<(Duration, String)>) -> Raw {
+    stream::unfold(steps.into_iter(), |mut steps| async move {
+        let (delay, text) = steps.next()?;
+        tokio::time::sleep(delay).await;
+        Some((Ok(Bytes::from(text)), steps))
+    })
+    .boxed()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_non_streaming_body_past_15s_finishes_within_request_timeout() {
+    let start = Instant::now();
+    let body = timed_body(vec![
+        (secs(20), "{\"ok\":".to_owned()),
+        (secs(20), "true}".to_owned()),
+    ]);
+    let bytes = read_body_stream(body, secs(300), None).await.unwrap();
+    assert_eq!(&bytes[..], br#"{"ok":true}"#);
+    assert_eq!(start.elapsed(), secs(40));
+
+    let start = Instant::now();
+    let too_slow = timed_body(vec![
+        (secs(20), "{\"ok\":".to_owned()),
+        (secs(20), "true}".to_owned()),
+    ]);
+    let err = read_body_stream(too_slow, secs(30), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AttemptError::Timeout), "{err:?}");
+    assert_eq!(start.elapsed(), secs(30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_error_text_read_resets_idle_on_progress_and_caps_total_duration() {
+    let start = Instant::now();
+    let steps = vec![
+        (secs(10), "part1-".to_owned()),
+        (secs(10), "part2".to_owned()),
+        (secs(10), String::new()),
+    ];
+    let text = read_text_stream(
+        script(steps),
+        1024,
+        ERROR_READ_TIMEOUT,
+        ERROR_TOTAL_TIMEOUT,
+        None,
+    )
+    .await;
+    assert_eq!(text, "part1-part2");
+    // Empty chunk at t=30 must not extend the 15s idle window started at t=20.
+    assert_eq!(start.elapsed(), secs(35));
+
+    // Slow trickle (1 byte every 10s < 15s idle) is cut off by the 60s total ceiling.
+    let start = Instant::now();
+    let trickle = (0..20).map(|_| (secs(10), "x".to_owned())).collect();
+    let text = read_text_stream(
+        script(trickle),
+        1024,
+        ERROR_READ_TIMEOUT,
+        ERROR_TOTAL_TIMEOUT,
+        None,
+    )
+    .await;
+    assert_eq!(text, "xxxxxx");
+    assert_eq!(start.elapsed(), secs(60));
+}

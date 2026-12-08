@@ -16,13 +16,13 @@ use crate::flows::{
 use crate::workspace::items::{FlowStepKind, FlowStepResult};
 use crate::workspace::{
     CookieJarEntry, EnvironmentVariable, Flow, FlowRunInput, FlowRunResult, FlowRunSummary,
-    HistoryOrigin, HistorySource, HttpMethod, Request, VariableScopes, WorkspaceId,
+    HistoryOrigin, HistorySource, HttpMethod, Request, WorkspaceId,
 };
 
 use super::execution_service::{
     blocking, execution_scopes_context, execution_scopes_context_for,
     refuse_unreviewed_agent_requests, refuse_unreviewed_agent_step, response_cookie_entries,
-    run_pipeline,
+    run_pipeline, with_transport,
 };
 use super::misc_logic_service::{first_flow_issue_error, validate_flow};
 use super::prod_guard::guard_run;
@@ -246,9 +246,8 @@ pub async fn flow_run_impl(
         let ws = workspace_key.to_owned();
         let env = environment_id.map(str::to_owned);
         async move {
-            // An unresolvable context (e.g. the environment was deleted mid-run) leaves only the flow
-            // variables; the step itself then reports the real error.
-            let vars_fallback = variables.clone();
+            // A context that cannot be loaded fails the step: the prepared scopes are what its
+            // condition and its first send both read.
             blocking(state, move |state| {
                 flow_step_context(
                     state,
@@ -258,27 +257,36 @@ pub async fn flow_run_impl(
                     variables,
                     false,
                 )
-                .map(|context| context.scopes())
+                .map(|context| (context.scopes(), context))
             })
             .await
-            .unwrap_or_else(|_| VariableScopes::new().with_local_vars(vars_fallback))
         }
     };
-    let execute_step = |request: Request, variables: Vec<EnvironmentVariable>| {
+    let execute_step = |request: Request,
+                        variables: Vec<EnvironmentVariable>,
+                        prepared: Option<ExecutionContext>| {
         let origin = origin.clone();
         let ws = workspace_key.to_owned();
         let env = environment_id.map(str::to_owned);
         async move {
             let req_for_ctx = request.clone();
             let mut context = blocking(state, move |state| {
-                let context = flow_step_context(
-                    state,
-                    &ws,
-                    Some(&req_for_ctx),
-                    env.as_deref(),
-                    variables,
-                    true,
-                )?;
+                // The prepared context was loaded with these very variables by the condition.
+                let context = match prepared {
+                    // The condition already loaded the scopes; only the transport is still missing.
+                    Some(mut prepared) => {
+                        with_transport(&state.store(), &ws, &mut prepared)?;
+                        prepared
+                    }
+                    None => flow_step_context(
+                        state,
+                        &ws,
+                        Some(&req_for_ctx),
+                        env.as_deref(),
+                        variables,
+                        true,
+                    )?,
+                };
                 // its overrides with the flow's variables, which earlier responses may have set.
                 refuse_unreviewed_agent_step(state, &req_for_ctx, &context)?;
                 Ok(context)

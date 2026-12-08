@@ -8,9 +8,9 @@ use gpui_kit::{
 use spanbay_desktop::core::llm::sniff::{KeyCheckStatus, RouteVerdict};
 
 use crate::ui::{
-    ScrollableElement as _, StatusShape, Tone, alert_banner, badge, btn_ghost, btn_secondary, card,
-    checkbox, field_row, h_row, multiline_input, palette, progress_bar, search_input,
-    section_heading, status_indicator, text_input, to_hsla, tr, v_col,
+    Disableable as _, ScrollableElement as _, StatusShape, Tone, alert_banner, badge, btn_ghost,
+    btn_secondary, card, checkbox, field_row, h_row, multiline_input, palette, progress_bar,
+    search_input, section_heading, status_indicator, text_input, to_hsla, tr, v_col,
 };
 
 use super::format::{format_balance_report, format_family, format_protocol};
@@ -138,6 +138,7 @@ pub(super) fn render_step_two(
                                 "sn-add-key-dup",
                                 pr.prov_sniff_sheet_steps_add_key_to_it(),
                             )
+                            .disabled(sheet.saving)
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.add_key_to_existing(eid.clone(), cx);
@@ -308,16 +309,15 @@ pub(super) fn render_step_three(
         return out;
     };
 
-    let q = sheet
-        .models_filter_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
+    let search = sheet.models_filter_input.read(cx);
+    let raw_q = search.value();
+    let q = raw_q.trim();
     let all_models = rep.models.clone();
     let filtered: Vec<_> = all_models
         .iter()
-        .filter(|m| q.is_empty() || m.id.to_lowercase().contains(&q))
+        .filter(|m| {
+            q.is_empty() || spanbay_desktop::state::palette::contains_case_insensitive(&m.id, q)
+        })
         .collect();
     let sel_cnt = sheet.checked_models.len();
 

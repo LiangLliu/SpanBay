@@ -346,8 +346,13 @@ impl AgentTool for GetRequestTool {
                 Ok(args) => args,
                 Err(error) => return error_output(&error, &[]),
             };
-            find(crate::agent_tools::app_state(ctx), ctx.session_id, &args)
-                .unwrap_or_else(|error| error_output(&error, &[]))
+            let session = ctx.session_id.to_owned();
+            crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
+                find(state, &session, &args)
+            })
+            .await
+            .and_then(|result| result)
+            .unwrap_or_else(|error| error_output(&error, &[]))
         })
     }
 }

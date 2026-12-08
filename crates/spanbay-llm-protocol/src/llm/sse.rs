@@ -66,11 +66,22 @@ impl SseParser {
     /// A line or event larger than the limits yields one [`OVERFLOW_EVENT`] and the parser then
     /// ignores the rest of the stream.
     pub fn feed(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
+        let mut events = Vec::new();
+        self.feed_frames(chunk, |_, event| {
+            if let Some(event) = event {
+                events.push(event);
+            }
+        });
+        events
+    }
+
+    /// Visits complete frames with their end offset in `chunk`. Comment-only frames have no
+    /// event; overflow reports its synthetic event and stops parsing.
+    pub fn feed_frames(&mut self, chunk: &[u8], mut frame: impl FnMut(usize, Option<SseEvent>)) {
         let mut remaining = chunk;
         if !self.started {
             self.skip_bom(&mut remaining);
         }
-        let mut events = Vec::new();
         while !remaining.is_empty() && !self.overflowed {
             if self.after_cr {
                 self.after_cr = false;
@@ -81,21 +92,42 @@ impl SseParser {
                     }
                 }
             }
-            // `line` never exceeds the limit, so this cannot underflow.
             let room = MAX_LINE_BYTES - self.line.len();
             match memchr::memchr2(b'\n', b'\r', remaining) {
                 Some(pos) => {
                     if pos > room {
-                        self.overflow(&mut events, "an SSE line exceeds the 8 MiB limit");
+                        frame(
+                            chunk.len(),
+                            Some(self.overflow("an SSE line exceeds the 8 MiB limit")),
+                        );
                         break;
                     }
-                    self.line.extend_from_slice(&remaining[..pos]);
-                    remaining = self.consume_terminator(remaining, pos);
-                    self.end_line(&mut events);
+                    let blank = pos == 0 && self.line.is_empty();
+                    // Keep-alives can be released only when no event fields precede them.
+                    let standalone_comment = self.line.first().or(remaining.first()) == Some(&b':')
+                        && !self.has_data
+                        && self.event.is_none()
+                        && self.id.is_none();
+                    // Whole lines are read in place; only a line split across chunks is copied.
+                    let event = if self.line.is_empty() {
+                        let line = &remaining[..pos];
+                        remaining = self.consume_terminator(remaining, pos);
+                        self.read_line(line)
+                    } else {
+                        self.line.extend_from_slice(&remaining[..pos]);
+                        remaining = self.consume_terminator(remaining, pos);
+                        self.end_line()
+                    };
+                    if blank || standalone_comment || event.is_some() {
+                        frame(chunk.len() - remaining.len(), event);
+                    }
                 }
                 None => {
                     if remaining.len() > room {
-                        self.overflow(&mut events, "an SSE line exceeds the 8 MiB limit");
+                        frame(
+                            chunk.len(),
+                            Some(self.overflow("an SSE line exceeds the 8 MiB limit")),
+                        );
                     } else {
                         self.line.extend_from_slice(remaining);
                     }
@@ -103,7 +135,6 @@ impl SseParser {
                 }
             }
         }
-        events
     }
 
     /// Ends the stream: a final unterminated line and a pending event are dispatched.
@@ -112,11 +143,15 @@ impl SseParser {
         if self.overflowed {
             return events;
         }
-        if !self.line.is_empty() {
-            self.end_line(&mut events);
+        if !self.line.is_empty()
+            && let Some(event) = self.end_line()
+        {
+            events.push(event);
         }
-        if !self.overflowed {
-            self.dispatch(&mut events);
+        if !self.overflowed
+            && let Some(event) = self.dispatch()
+        {
+            events.push(event);
         }
         events
     }
@@ -152,24 +187,23 @@ impl SseParser {
         &remaining[pos + 1..]
     }
 
-    /// Handles the complete line in `line`, then keeps the buffer for the next line unless it
-    /// grew large or the line overflowed.
-    fn end_line(&mut self, events: &mut Vec<SseEvent>) {
+    /// Handles the buffered line, retaining only small reusable allocations.
+    fn end_line(&mut self) -> Option<SseEvent> {
         let mut line = std::mem::take(&mut self.line);
-        self.read_line(&line, events);
+        let event = self.read_line(&line);
         if !self.overflowed && line.capacity() <= LINE_REUSE_LIMIT {
             line.clear();
             self.line = line;
         }
+        event
     }
 
-    fn read_line(&mut self, line: &[u8], events: &mut Vec<SseEvent>) {
+    fn read_line(&mut self, line: &[u8]) -> Option<SseEvent> {
         if line.is_empty() {
-            self.dispatch(events);
-            return;
+            return self.dispatch();
         }
         if line.first() == Some(&b':') {
-            return;
+            return None;
         }
         let text = String::from_utf8_lossy(line);
         let (field, value) = match text.split_once(':') {
@@ -181,8 +215,7 @@ impl SseParser {
             "data" => {
                 self.data_len += value.len() + 1;
                 if self.data_len > MAX_DATA_BYTES {
-                    self.overflow(events, "an SSE event's data exceeds the 8 MiB limit");
-                    return;
+                    return Some(self.overflow("an SSE event's data exceeds the 8 MiB limit"));
                 }
                 if self.has_data {
                     self.data.push('\n');
@@ -193,28 +226,28 @@ impl SseParser {
             "id" => self.id = Some(value.to_owned()),
             _ => {}
         }
+        None
     }
 
-    /// Dispatches the pending event at a blank line. Unlike the WHATWG algorithm, a frame with
-    /// only an `event:` field is dispatched (with empty data); decoders ignore empty data. A
-    /// frame with neither field dispatches nothing and forgets its `id`.
-    fn dispatch(&mut self, events: &mut Vec<SseEvent>) {
+    /// Dispatches at a blank line. An event-only frame is dispatched with empty data; a frame
+    /// with neither data nor event only forgets its id.
+    fn dispatch(&mut self) -> Option<SseEvent> {
         self.data_len = 0;
         if !self.has_data && self.event.is_none() {
             self.id = None;
-            return;
+            return None;
         }
-        events.push(SseEvent {
+        let event = SseEvent {
             event: self.event.take(),
             data: std::mem::take(&mut self.data),
             id: self.id.take(),
-        });
+        };
         self.has_data = false;
+        Some(event)
     }
 
-    /// Drops all buffered input, ignores the rest of the stream and reports `reason` as an
-    /// [`OVERFLOW_EVENT`].
-    fn overflow(&mut self, events: &mut Vec<SseEvent>, reason: &str) {
+    /// Drops buffered input, stops parsing, and reports the overflow in band.
+    fn overflow(&mut self, reason: &str) -> SseEvent {
         self.line = Vec::new();
         self.data = String::new();
         self.has_data = false;
@@ -222,11 +255,11 @@ impl SseParser {
         self.id = None;
         self.data_len = 0;
         self.overflowed = true;
-        events.push(SseEvent {
+        SseEvent {
             event: Some(OVERFLOW_EVENT.to_owned()),
             data: reason.to_owned(),
             id: None,
-        });
+        }
     }
 }
 

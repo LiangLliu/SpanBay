@@ -1,7 +1,7 @@
 //! Local calendar days from a fixed UTC offset, without a timezone database.
 //!
 //! Day indices (days since 1970-01-01) map to `chrono::NaiveDate` behind `local_day`,
-//! `local_midnight_ms` and the day ranges the usage views need. The offset is the webview's
+//! `local_midnight_ms` and the day ranges the usage views need. The offset is the UI's
 //! `tz_offset_minutes` for "now"; DST changes inside a range are not modelled
 //! (`docs/decisions.md` §6 D-198).
 

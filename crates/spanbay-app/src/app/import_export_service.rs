@@ -439,8 +439,9 @@ fn postman_export_context(
     context
 }
 
+#[cfg(test)]
 /// File name a save dialog should suggest for exporting `collection_id`.
-pub fn postman_export_suggested_filename(
+pub(crate) fn postman_export_suggested_filename(
     state: &AppState,
     workspace_id: &str,
     collection_id: &str,

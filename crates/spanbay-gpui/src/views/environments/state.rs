@@ -472,6 +472,27 @@ impl EnvironmentsView {
         self.pending_tasks.spawn_blocking(cx, work, done);
     }
 
+    /// Runs a workspace-scoped blocking task and drops stale callbacks if the workspace changed.
+    pub(super) fn run_blocking_for_ws<T, Work, Done>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: Work,
+        done: Done,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
+        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let expected_ws = self.workspace_id.clone();
+        self.pending_tasks
+            .spawn_blocking(cx, work, move |this, res, cx| {
+                if this.workspace_id != expected_ws {
+                    return;
+                }
+                done(this, res, cx);
+            });
+    }
+
     pub(super) fn reset_workspace_state(&mut self, workspace_id: Option<String>) {
         self.envs_task = None;
         self.analysis_task = None;

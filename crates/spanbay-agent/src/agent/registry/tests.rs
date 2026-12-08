@@ -640,6 +640,37 @@ fn stored(role: AgentRole) -> Box<AgentMessage> {
 }
 
 #[test]
+fn a_subscriber_may_read_the_run_and_emit_while_an_event_is_delivered() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let active = run("r1", "s");
+    let seen: Seen = Arc::default();
+    let once = Arc::new(AtomicBool::new(true));
+    let sink = {
+        let (seen, active, once) = (Arc::clone(&seen), Arc::clone(&active), Arc::clone(&once));
+        move |event: AgentEnvelope| {
+            // Both deadlocked while the live state was locked for delivery.
+            let snapshot = active.live_snapshot();
+            assert!(snapshot.seq >= event.seq);
+            if once.swap(false, Ordering::SeqCst) {
+                active.emit(notice(1));
+            }
+            seen.lock().unwrap().push(event);
+            true
+        }
+    };
+    let registry = RunRegistry::new();
+    registry.register(&active).unwrap();
+    registry
+        .subscribe(&by_run("r1"), None, Arc::new(sink))
+        .unwrap();
+    active.emit(AgentEvent::TextDelta { text: "hi".into() });
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "the nested event is delivered too");
+    assert!(seen[0].seq < seen[1].seq);
+}
+
+#[test]
 fn a_snapshot_taken_after_the_ring_evicted_the_text_continues_without_gap_or_duplicate() {
     let registry = RunRegistry::new();
     let active = run("r1", "s");
@@ -1092,6 +1123,128 @@ async fn a_waiting_run_tree_frees_its_slot_until_the_last_wait_ends() {
     assert!(!child.end_wait(), "a run without a slot takes none back");
 }
 
+#[tokio::test]
+async fn concurrent_children_share_one_reacquired_slot() {
+    let registry = Arc::new(RunRegistry::new());
+    let root = run("root", "chat");
+    let cancel = CancelToken::new();
+    root.hold_slot(registry.acquire_slot(|| 1, &cancel).await.unwrap());
+    root.begin_child();
+    root.begin_child();
+    root.begin_wait();
+    root.begin_wait();
+    let blocker = registry.acquire_slot(|| 1, &cancel).await.unwrap();
+    let barrier = Arc::new(tokio::sync::Barrier::new(3));
+
+    let resume = || {
+        let (root, registry, cancel, barrier) = (
+            Arc::clone(&root),
+            Arc::clone(&registry),
+            cancel.clone(),
+            Arc::clone(&barrier),
+        );
+        tokio::spawn(async move {
+            assert!(root.end_wait());
+            barrier.wait().await;
+            root.ensure_slot(&registry, || 1, &cancel).await
+        })
+    };
+    let first = resume();
+    let second = resume();
+    barrier.wait().await;
+    drop(blocker);
+    let (first, second) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(first, second)
+    })
+    .await
+    .expect("both children resume without competing for two slots");
+    assert!(first.unwrap() && second.unwrap());
+    assert_eq!(registry.slots_in_use(), 1);
+    root.drop_slot();
+    assert_eq!(registry.slots_in_use(), 0);
+}
+
+#[tokio::test]
+async fn child_started_while_a_sibling_waits_reacquires_the_tree_slot() {
+    let registry = Arc::new(RunRegistry::new());
+    let root = run("root", "chat");
+    let cancel = CancelToken::new();
+    root.hold_slot(registry.acquire_slot(|| 1, &cancel).await.unwrap());
+    root.begin_child();
+    root.begin_wait();
+    let blocker = registry.acquire_slot(|| 1, &cancel).await.unwrap();
+    root.begin_child();
+    let task = {
+        let (root, registry, cancel) = (Arc::clone(&root), Arc::clone(&registry), cancel.clone());
+        tokio::spawn(async move { root.ensure_slot(&registry, || 1, &cancel).await })
+    };
+    tokio::task::yield_now().await;
+    assert!(!task.is_finished());
+    drop(blocker);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+    assert_eq!(registry.slots_in_use(), 1);
+    root.drop_slot();
+}
+
+#[tokio::test]
+async fn cancelling_one_of_two_waiting_children_leaves_slot_free_while_sibling_waits() {
+    let registry = Arc::new(RunRegistry::new());
+    let root = run("root", "chat");
+    let cancel = CancelToken::new();
+    root.hold_slot(registry.acquire_slot(|| 1, &cancel).await.unwrap());
+    // Two parallel children start and both park on approval gates, releasing the sole slot.
+    root.begin_child();
+    root.begin_child();
+    root.begin_wait();
+    root.begin_wait();
+    assert_eq!(registry.slots_in_use(), 0);
+
+    // Child 1 is cancelled: its wait ends and its ActiveChild drops, leaving Child 2 still waiting.
+    let _ = root.end_wait();
+    root.end_child();
+    assert!(root.ensure_slot(&registry, || 1, &cancel).await);
+    assert_eq!(
+        registry.slots_in_use(),
+        0,
+        "tree whose remaining child still waits on a gate must not take a slot"
+    );
+
+    // Another run can still acquire the sole slot while Child 2 waits.
+    let other_slot = registry.acquire_slot(|| 1, &cancel).await.unwrap();
+    assert_eq!(registry.slots_in_use(), 1);
+
+    // Once Child 2 is also cancelled, the parent is no longer all-waiting and blocks until the
+    // other run frees the slot before resuming.
+    let _ = root.end_wait();
+    root.end_child();
+    let resume = {
+        let (root, registry, cancel) = (Arc::clone(&root), Arc::clone(&registry), cancel.clone());
+        tokio::spawn(async move { root.ensure_slot(&registry, || 1, &cancel).await })
+    };
+    tokio::task::yield_now().await;
+    assert!(!resume.is_finished(), "parent must wait for the sole slot");
+    drop(other_slot);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), resume)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+    assert_eq!(registry.slots_in_use(), 1);
+    root.drop_slot();
+    assert_eq!(registry.slots_in_use(), 0);
+
+    // A cancelled token returns false immediately without taking a slot.
+    cancel.cancel();
+    assert!(!root.ensure_slot(&registry, || 1, &cancel).await);
+    assert_eq!(registry.slots_in_use(), 0);
+}
+
 #[test]
 fn folding_command_output_keeps_only_its_tail_so_the_ring_frees_room() {
     let delta = |text: String| AgentEvent::ToolOutputDelta {
@@ -1102,7 +1255,13 @@ fn folding_command_output_keeps_only_its_tail_so_the_ring_frees_room() {
     let mut folded = delta("a".repeat(FOLDED_OUTPUT_TAIL));
     assert!(merge_events(
         &mut folded,
-        &delta("b".repeat(FOLDED_OUTPUT_TAIL))
+        &delta("b".repeat(FOLDED_OUTPUT_TAIL)),
+        false,
+    ));
+    assert!(merge_events(
+        &mut folded,
+        &delta("b".repeat(FOLDED_OUTPUT_TAIL)),
+        true,
     ));
     let AgentEvent::ToolOutputDelta { text, .. } = &folded else {
         panic!("still an output delta");
@@ -1118,7 +1277,13 @@ fn folding_command_output_keeps_only_its_tail_so_the_ring_frees_room() {
         stream: crate::agent::tools::OutputStream::Stdout,
         text: "x".into(),
     };
-    assert!(!merge_events(&mut folded, &other));
+    assert!(!merge_events(&mut folded, &other, false));
+    let mut text = AgentEvent::TextDelta { text: "a".into() };
+    assert!(!merge_events(
+        &mut text,
+        &AgentEvent::TextDelta { text: "b".into() },
+        true,
+    ));
 }
 
 #[test]

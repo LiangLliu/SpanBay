@@ -21,6 +21,8 @@ const SUMMARY_CHARS: usize = 200;
 /// What the run has streamed since its last stored assistant message.
 #[derive(Default)]
 pub(super) struct LiveAcc {
+    /// The hub sequence of the last event folded in.
+    seq: u64,
     parts: Vec<HubPart>,
     tools: Vec<LiveToolCall>,
     /// The run's last usage; unlike the rest it outlives a step.
@@ -37,7 +39,8 @@ pub(super) struct LiveAcc {
 
 impl LiveAcc {
     /// Folds one event of the run into the accumulator.
-    pub(super) fn apply(&mut self, event: &AgentEvent) {
+    pub(super) fn apply(&mut self, seq: u64, event: &AgentEvent) {
+        self.seq = seq;
         // A cost pause holds the run between model calls: the next call's output means the user
         // let it go on (a stop ends the run, which resets everything).
         if matches!(
@@ -312,16 +315,21 @@ impl LiveAcc {
                     tokens: *tokens,
                 });
             }
-            AgentEvent::Done { .. } | AgentEvent::Error { .. } => *self = Self::default(),
+            AgentEvent::Done { .. } | AgentEvent::Error { .. } => {
+                *self = Self {
+                    seq,
+                    ..Self::default()
+                };
+            }
             _ => {}
         }
     }
 
-    /// The accumulated state of run `run_id` at event `seq`.
-    pub(super) fn snapshot(&self, run_id: &str, seq: u64) -> LiveRunSnapshot {
+    /// The accumulated state of run `run_id` at the sequence of its last folded event.
+    pub(super) fn snapshot(&self, run_id: &str) -> LiveRunSnapshot {
         LiveRunSnapshot {
             run_id: run_id.to_owned(),
-            seq,
+            seq: self.seq,
             parts: self.parts.clone(),
             tools: self.tools.clone(),
             usage: self.usage.clone(),
@@ -335,6 +343,7 @@ impl LiveAcc {
     fn begin(&mut self) {
         if self.saved {
             *self = Self {
+                seq: self.seq,
                 usage: self.usage.take(),
                 gates: std::mem::take(&mut self.gates),
                 ..Self::default()

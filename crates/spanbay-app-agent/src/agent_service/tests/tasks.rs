@@ -677,3 +677,102 @@ async fn subagent_inherits_parent_block_rules_and_plan_mode_restricts_kind() {
     assert_eq!(exp_status, ToolCallStatus::Ok);
     assert!(exp_text.contains("explore ok"), "{exp_text}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parent_waits_for_concurrency_slot_after_waiting_child_is_cancelled() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let run2_entered = Arc::new(AtomicBool::new(false));
+    let parent_resumed = Arc::new(AtomicBool::new(false));
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+
+    let world = {
+        let run2_entered = Arc::clone(&run2_entered);
+        let parent_resumed = Arc::clone(&parent_resumed);
+        let release_rx = Arc::clone(&release_rx);
+        world(move |_, request| {
+            let body_text = request.body.to_string();
+            if body_text.contains("hold-sole-slot") {
+                run2_entered.store(true, Ordering::SeqCst);
+                let _ = release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5));
+                return text_answer("run2 done");
+            }
+            if is_subagent(request) {
+                return call_answer(
+                    "child_w",
+                    "write_file",
+                    r#"{"path":"out.txt","content":"from child"}"#,
+                );
+            }
+            if has_tool_result(request) {
+                parent_resumed.store(true, Ordering::SeqCst);
+                return text_answer("parent done");
+            }
+            call_answer(
+                "call_task",
+                "task",
+                &task_args("Write file", "Write out.txt", "general"),
+            )
+        })
+    };
+    settings_update_impl(
+        &world.state,
+        SettingsSection::Ai,
+        &json!({"agent": {"max_concurrent_runs": 1}}),
+    )
+    .unwrap();
+    let workspace = workspace_with("a.txt", "hello");
+    let session1 = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
+    let session2 = chat(&world, ToolApproval::AutoReadOnly, None);
+    let seen1 = watch(&world, &session1);
+    let seen2 = watch(&world, &session2);
+
+    let run1 = agent_run_start_impl(&world.state, input(&session1, "delegate"))
+        .await
+        .unwrap();
+    wait_until("child approval releases tree slot", || {
+        !world.state.agent.approvals.list().is_empty() && started_child(&events(&seen1)).is_some()
+    })
+    .await;
+    let (child_run_id, _) = started_child(&events(&seen1)).unwrap();
+
+    // Start Run 2, which acquires the sole concurrency slot while Run 1's child waits for approval.
+    agent_run_start_impl(&world.state, input(&session2, "hold-sole-slot"))
+        .await
+        .unwrap();
+    wait_until("run2 occupies the sole slot", || {
+        run2_entered.load(Ordering::SeqCst)
+    })
+    .await;
+
+    // Cancel only the waiting child; parent must NOT resume calling the model while Run 2 holds the slot.
+    assert!(agent_run_stop_impl(&world.state, &child_run_id));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !parent_resumed.load(Ordering::SeqCst),
+        "parent must wait for a concurrency slot instead of running alongside Run 2"
+    );
+    assert!(
+        world
+            .state
+            .agent
+            .runs
+            .active_runs()
+            .iter()
+            .any(|run| run.run_id == run1.run_id),
+        "parent run should still be active waiting for a slot"
+    );
+
+    // Release Run 2; once its slot is freed, Run 1 resumes and finishes cleanly.
+    release_tx.send(()).unwrap();
+    wait_terminal(&seen2, 1).await;
+    wait_terminal(&seen1, 1).await;
+    assert!(
+        parent_resumed.load(Ordering::SeqCst),
+        "parent must resume once Run 2 frees the slot"
+    );
+}

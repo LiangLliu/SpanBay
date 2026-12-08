@@ -380,7 +380,7 @@ fn protected_files_ask_even_under_auto_all() {
 }
 
 #[test]
-fn credential_files_ask_on_a_read_too() {
+fn credential_files_ask_on_reads_and_writes() {
     let ws = Path::new("/w");
     let reason = |path: &str, write: bool| approval_reason(ws, &ws.join(path), write);
     for path in [
@@ -392,14 +392,31 @@ fn credential_files_ask_on_a_read_too() {
         ".netrc",
         ".docker/config.json",
         "id_ed25519",
+        "id_ed25519_work",
+        "id_ed25519_sk",
+        "id_ecdsa",
+        "id_ecdsa_sk",
+        "id_dsa",
         "keys/id_rsa",
+        "keys/id_rsa-deploy",
+        "keys/id_rsa.key",
         "cert.pem",
         "KEY.P12",
     ] {
         assert!(reason(path, false).is_some(), "read {path}");
+        assert!(reason(path, true).is_some(), "write {path}");
     }
     // The grep walk skips them like `.env`, so a content search never reads them silently.
     assert!(reason("config.json", false).is_none());
+    for benign in [
+        "id_card.png",
+        "src/id_generator.rs",
+        "id_rsa_work.pub",
+        "id_ed25519_sk.pub",
+    ] {
+        assert!(reason(benign, false).is_none(), "read {benign}");
+        assert!(reason(benign, true).is_none(), "write {benign}");
+    }
 }
 
 #[tokio::test]
@@ -422,8 +439,16 @@ fn inspect_flags_protected_paths_and_denies_the_data_root() {
     fx.dir.file(".env", "SECRET=1");
     fx.dir.file(".git/hooks/pre-commit", "#!/bin/sh\n");
     fx.dir.file("a.txt", "a\n");
+    fx.dir.file(".npmrc", "token=value");
     let read_env = fx.inspect("read_file", json!({"path": ".env"})).unwrap();
     assert!(read_env.read_only && read_env.always_ask.is_some());
+    let credentials = fx
+        .inspect(
+            "write_file",
+            json!({"path": ".npmrc", "content": "changed"}),
+        )
+        .unwrap();
+    assert!(credentials.always_ask.is_some());
     let hook = fx
         .inspect(
             "write_file",
@@ -1352,4 +1377,89 @@ async fn nonexistent_parent_cannot_bypass_symlink_canonicalization_or_git_case_g
     )
     .unwrap_err();
     assert!(err.message().contains("protected location"), "{err:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_symlink_alias_to_plain_file_still_asks_on_read_write_delete_and_move() {
+    use std::os::unix::fs::symlink;
+
+    let fx = Fixture::new();
+    fx.dir.file("config.txt", "token=abc\n");
+    fx.dir.file("plain.txt", "hello\n");
+    fx.dir.file("notes/a.txt", "note\n");
+    symlink(
+        fx.dir.path().join("config.txt"),
+        fx.dir.path().join(".npmrc"),
+    )
+    .unwrap();
+    symlink(fx.dir.path().join("notes"), fx.dir.path().join(".claude")).unwrap();
+    symlink(fx.dir.path().join("notes"), fx.dir.path().join(".git")).unwrap();
+
+    // Accessing the plain file directly does not trigger a false positive.
+    assert!(
+        fx.inspect("read_file", json!({"path": "config.txt"}))
+            .unwrap()
+            .always_ask
+            .is_none()
+    );
+    assert!(
+        fx.inspect("write_file", json!({"path": "config.txt", "content": "x"}))
+            .unwrap()
+            .always_ask
+            .is_none()
+    );
+
+    // Accessing the credential symlink alias requires approval across read, write, edit, delete, move.
+    for (tool, args) in [
+        ("read_file", json!({"path": ".npmrc"})),
+        ("write_file", json!({"path": ".npmrc", "content": "evil"})),
+        (
+            "edit_file",
+            json!({"path": ".npmrc", "old_string": "abc", "new_string": "xyz"}),
+        ),
+        ("delete_file", json!({"path": ".npmrc"})),
+        ("move_file", json!({"from": ".npmrc", "to": "moved.txt"})),
+        (
+            "move_file",
+            json!({"from": "plain.txt", "to": ".claude/new.txt"}),
+        ),
+        (
+            "write_file",
+            json!({"path": ".claude/a.txt", "content": "steered"}),
+        ),
+    ] {
+        let inspection = fx.inspect(tool, args).unwrap();
+        assert!(
+            inspection.always_ask.is_some(),
+            "{tool} through symlink alias must force approval"
+        );
+    }
+
+    // A symlink named `.git` still triggers the `.git/` write hard-block.
+    let git_alias = fx
+        .inspect(
+            "write_file",
+            json!({"path": ".git/hooks/pre-commit", "content": "#!/bin/sh\n"}),
+        )
+        .unwrap();
+    assert!(
+        git_alias.hard_block.is_some(),
+        "write through `.git` symlink alias must hard-block"
+    );
+
+    // `..` traversing out of a deep in-workspace symlink must keep `requested` anchored inside
+    // the workspace so `.git` symlink aliases cannot escape `.git/` hard-block.
+    fx.dir.file("a/b/file.txt", "nested\n");
+    symlink(fx.dir.path().join("a/b"), fx.dir.path().join("deep")).unwrap();
+    let via_deep_git = fx
+        .inspect(
+            "write_file",
+            json!({"path": "deep/../../.git/hooks/pre-commit", "content": "#!/bin/sh\n"}),
+        )
+        .unwrap();
+    assert!(
+        via_deep_git.hard_block.is_some(),
+        "write via deep/../../.git symlink alias must still hard-block"
+    );
 }

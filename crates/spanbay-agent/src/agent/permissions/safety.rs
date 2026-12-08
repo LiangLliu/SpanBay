@@ -986,24 +986,48 @@ fn git_reason(args: &[String]) -> Option<&'static str> {
     }
 }
 
-/// Whether `word` names a protected path: `.env*` anywhere, `.claude/` or `.agents/` content or a
-/// shell start-up file (ASCII case-insensitive because macOS and Windows file systems are).
+/// Whether `word` names a protected path: reuses [`crate::agent::tools::fs::approval_reason`] so
+/// shell persistent-rule re-checks guard the exact same credential files and execution-steering
+/// paths as the file tools (`.env*`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`,
+/// `.git/config`, `.git/hooks`, `.docker/config.json`, `id_*`, `*.pem`/`*.p12`/`*.pfx`,
+/// `.cargo/config*`, `.claude/`, `.agents/`, `.cursor/`, `.husky/`, `.vscode/`, `.idea/`, and
+/// shell startup files). Strips redirection prefixes and checks `key=value` / `--flag=path` RHS
+/// values too. Pure string/path check (no filesystem I/O); ASCII case-insensitive.
 #[must_use]
 pub fn is_protected_word(word: &str) -> bool {
-    let lower = word
-        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
-        .trim_start_matches(['>', '<'])
-        .to_ascii_lowercase();
-    let name = lower.rsplit('/').next().unwrap_or(&lower);
-    name.starts_with(".env")
-        || matches!(
-            name,
-            ".zshrc" | ".bashrc" | ".profile" | ".zshenv" | ".bash_profile" | ".zprofile"
-        )
-        || lower.contains(".claude/")
-        || lower.contains(".agents/")
-        || lower.starts_with(".claude")
-        || lower.starts_with(".agents")
+    let after_fd = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+    let stripped = if let Some(rest) = after_fd.strip_prefix(['>', '<']) {
+        rest.trim_start_matches(['>', '<', '&', '|'])
+    } else {
+        word
+    };
+    let matches_path = |candidate: &str| {
+        if candidate.is_empty() {
+            return false;
+        }
+        let normalized = candidate.replace('\\', "/");
+        let raw = Path::new(&normalized);
+        if crate::agent::tools::fs::approval_reason(Path::new(""), raw, true).is_some() {
+            return true;
+        }
+        let mut collapsed = PathBuf::new();
+        for component in raw.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    collapsed.pop();
+                }
+                other => collapsed.push(other.as_os_str()),
+            }
+        }
+        crate::agent::tools::fs::approval_reason(Path::new(""), &collapsed, true).is_some()
+    };
+    if matches_path(stripped) {
+        return true;
+    }
+    stripped
+        .split_once('=')
+        .is_some_and(|(_, value)| matches_path(value))
 }
 
 #[cfg(test)]

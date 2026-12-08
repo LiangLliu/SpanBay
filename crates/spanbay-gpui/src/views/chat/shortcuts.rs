@@ -17,7 +17,7 @@ use crate::app::actions::{
     DenyOrCloseFeedback, FocusComposer, OpenApproveScope, SteerOrSend, StopAndSend,
     ToggleDenyFeedback, ToggleReviewPanel, contexts,
 };
-use crate::bridge::{runtime, spawn_async_into};
+use crate::bridge::runtime;
 use crate::ui::{Tone, textarea_is_composing};
 
 impl ChatView {
@@ -277,7 +277,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { agent_plan_set_impl(&state, &sid, next).await },
             move |this, res, cx| {
@@ -291,7 +291,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 
@@ -408,6 +407,6 @@ impl ChatView {
                 );
             });
         });
-        self._tasks.push(task);
+        self.pending_tasks.track(cx, task);
     }
 }

@@ -4,8 +4,8 @@ use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::model_catalog::{CatalogKind, PricingMode};
 
 use crate::ui::{
-    UiIcon, btn_ghost, btn_primary, btn_secondary, card, checkbox, h_row, icon_xs, palette,
-    section_heading, tab_bar_segmented, tab_item, to_hsla, v_col,
+    Disableable as _, UiIcon, btn_ghost, btn_primary, btn_secondary, card, checkbox, h_row,
+    icon_xs, palette, section_heading, tab_bar_segmented, tab_item, to_hsla, v_col,
 };
 
 use super::CatalogSettingsView;
@@ -235,6 +235,7 @@ pub fn render_new_custom_route(
                 )
                 .child(
                     btn_primary("cat-new-create", s.models_table_add_custom_model())
+                        .disabled(view.saving_detail)
                         .on_click(cx.listener(|this, _, _, cx| this.save_new_custom(cx))),
                 ),
         )

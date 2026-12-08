@@ -575,3 +575,80 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
     );
     assert_eq!(stored(&world, &id).description, "changed by the user");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelled_create_request_writes_nothing_even_while_waiting_for_store_lock() {
+    use crate::agent::tools::AgentTool;
+
+    let world = World::new().await;
+    let tool = CreateRequestTool::new();
+    let folders_before = folder_count(&world);
+    let count_requests = || world.state.store().list_requests(WS_A).unwrap().len();
+    let requests_before = count_requests();
+
+    // 1. Pre-cancelled token: returns cancelled error and leaves store untouched.
+    world.cancel.cancel();
+    let out = {
+        let ctx = world.ctx();
+        tool.call(&ctx, new_request()).await
+    };
+    assert!(out.is_error, "{}", text(&out));
+    assert_eq!(count_requests(), requests_before);
+    assert_eq!(folder_count(&world), folders_before);
+    assert!(
+        crate::agent_changes_list_impl(&world.state, super::support::SESSION)
+            .unwrap()
+            .is_empty()
+    );
+
+    // 2. Cancelled while blocking task is queued behind the store lock: zero writes after unlock.
+    let world = World::new().await;
+    let requests_before = world.state.store().list_requests(WS_A).unwrap().len();
+    let folders_before = folder_count(&world);
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (unlock_tx, unlock_rx) = std::sync::mpsc::channel();
+    let lock_holder = {
+        let state = world.state.clone();
+        std::thread::spawn(move || {
+            let _guard = state.store();
+            let _ = locked_tx.send(());
+            let _ = unlock_rx.recv();
+        })
+    };
+    locked_rx.recv().unwrap();
+    let tool = std::sync::Arc::new(CreateRequestTool::new());
+    let call_task = {
+        let state = world.state.clone();
+        let settings = world.settings.clone();
+        let cancel = world.cancel.clone();
+        let parts = crate::agent::tools::TestParts::default();
+        let tool = std::sync::Arc::clone(&tool);
+        tokio::spawn(async move {
+            let mut ctx = crate::agent::tools::ToolContext::for_test(
+                Some(&state as &(dyn std::any::Any + Send + Sync)),
+                &settings,
+                &cancel,
+                &parts,
+            );
+            ctx.session_id = super::support::SESSION;
+            tool.call(&ctx, new_request()).await
+        })
+    };
+    // Let the blocking task enter and queue on `state.store()`.
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    world.cancel.cancel();
+    let _ = unlock_tx.send(());
+    lock_holder.join().unwrap();
+    let out = call_task.await.unwrap();
+    assert!(out.is_error, "{}", text(&out));
+    assert_eq!(
+        world.state.store().list_requests(WS_A).unwrap().len(),
+        requests_before
+    );
+    assert_eq!(folder_count(&world), folders_before);
+    assert!(
+        crate::agent_changes_list_impl(&world.state, super::support::SESSION)
+            .unwrap()
+            .is_empty()
+    );
+}

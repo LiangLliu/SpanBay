@@ -43,9 +43,9 @@ pub(super) struct Spent {
 pub(super) struct ClientQuotas {
     minute: Mutex<HashMap<String, VecDeque<Instant>>>,
     in_flight: Mutex<HashMap<String, u32>>,
-    spent: Mutex<HashMap<String, (Instant, Spent)>>,
-    /// `(client id, local day, what)` already announced.
-    warned: Mutex<HashSet<(String, String, &'static str)>>,
+    spent: Mutex<HashMap<String, (Instant, String, String, Spent)>>,
+    /// `(client id, local day, budget, refused)` already announced.
+    warned: Mutex<HashSet<(String, String, &'static str, bool)>>,
 }
 
 /// A request in flight of a client with a concurrency limit; dropping it frees the place.
@@ -127,12 +127,16 @@ impl ClientQuotas {
             return Err(Refusal::Expired);
         }
         if limits.counts_usage() {
-            let spent = self.spent(llm, &client.id, limits).await;
+            let spent = self
+                .spent(llm, &client.id, limits)
+                .await
+                .ok_or(Refusal::QuotaUnavailable)?;
             if let Some((what, used, limit)) = over_budget(limits, &spent) {
                 self.announce(
                     llm,
                     client,
                     what,
+                    true,
                     &format!("{what} reached ({used} of {limit})"),
                 );
                 return Err(Refusal::Budget { what });
@@ -142,6 +146,7 @@ impl ClientQuotas {
                     llm,
                     client,
                     what,
+                    false,
                     &format!("{what} at {}%", used * 100 / limit.max(1)),
                 );
             }
@@ -190,41 +195,58 @@ impl ClientQuotas {
         Ok(())
     }
 
-    /// The client's spend of the current day and month, from the cache while it is fresh.
-    async fn spent(&self, llm: &Arc<LlmRuntime>, client_id: &str, limits: &ClientLimits) -> Spent {
-        if let Some((at, spent)) = self
+    /// Reads the client's spend, reusing only a fresh reading for the same day and currency.
+    async fn spent(
+        &self,
+        llm: &Arc<LlmRuntime>,
+        client_id: &str,
+        limits: &ClientLimits,
+    ) -> Option<Spent> {
+        let day = local_day(now_ms(), llm.tz_offset_minutes());
+        let currency = limits.currency();
+        if let Some((at, cached_day, cached_currency, spent)) = self
             .spent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(client_id)
-            .copied()
             && at.elapsed() < USAGE_TTL
+            && cached_day == &day
+            && cached_currency == currency
         {
-            return spent;
+            return Some(*spent);
         }
         let reader = Arc::clone(llm);
         let id = client_id.to_owned();
-        let currency = limits.currency().to_owned();
-        let spent = tokio::task::spawn_blocking(move || read_spent(&reader, &id, &currency))
+        let read_currency = currency.to_owned();
+        let spent = tokio::task::spawn_blocking(move || read_spent(&reader, &id, &read_currency))
             .await
             .ok()
-            .flatten()
-            .unwrap_or_default();
+            .flatten()?;
         self.spent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(client_id.to_owned(), (Instant::now(), spent));
-        spent
+            .insert(
+                client_id.to_owned(),
+                (Instant::now(), day, currency.to_owned(), spent),
+            );
+        Some(spent)
     }
 
-    /// Pushes the limit notice of `client` for `what`, once per local day.
-    fn announce(&self, llm: &LlmRuntime, client: &GatewayClient, what: &'static str, detail: &str) {
+    /// Pushes each warning and refusal once per local day.
+    fn announce(
+        &self,
+        llm: &LlmRuntime,
+        client: &GatewayClient,
+        what: &'static str,
+        refused: bool,
+        detail: &str,
+    ) {
         let day = local_day(now_ms(), llm.tz_offset_minutes());
-        let fresh = self
-            .warned
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((client.id.clone(), day, what));
+        let fresh = {
+            let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
+            warned.retain(|(_, seen_day, _, _)| seen_day == &day);
+            warned.insert((client.id.clone(), day, what, refused))
+        };
         if fresh {
             llm.emit(LlmEvent::GatewayNotice {
                 code: GatewayNoticeCode::ClientLimit,
@@ -236,7 +258,7 @@ impl ClientQuotas {
 
 /// Sums the client's gateway rollup rows of the current local month (and of today within it):
 /// tokens of every row, cost of the rows priced in `currency`. `None` when the store cannot be
-/// read (the request then passes: a broken read must not lock every limited client out).
+/// read; a spending request must then be refused rather than bypass its limits.
 fn read_spent(llm: &LlmRuntime, client_id: &str, currency: &str) -> Option<Spent> {
     let now = now_ms();
     let tz = llm.tz_offset_minutes();
@@ -323,6 +345,84 @@ mod tests {
         assert_eq!(
             over_budget(&limits, &spent).map(|o| o.0),
             Some("monthly tokens")
+        );
+    }
+
+    #[test]
+    fn warnings_and_refusals_are_announced_separately() {
+        let h = super::super::tests::Harness::build(|_| {});
+        let client = store::get_client(&h.db, "gc_base").unwrap();
+        let quotas = ClientQuotas::default();
+        for _ in 0..2 {
+            quotas.announce(&h.llm, &client, "daily budget", false, "at 80%");
+            quotas.announce(&h.llm, &client, "daily budget", true, "reached");
+        }
+        let events = h.events.lock().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    LlmEvent::GatewayNotice {
+                        code: GatewayNoticeCode::ClientLimit,
+                        ..
+                    }
+                ))
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_spend_read_is_not_cached_or_admitted() {
+        let h = super::super::tests::Harness::build(|_| {});
+        let broken = Arc::new(
+            LlmRuntime::new(
+                crate::llm::runtime::DbHandle::Unavailable,
+                h.llm.settings(),
+                Arc::clone(h.llm.secrets()),
+            )
+            .unwrap(),
+        );
+        let mut client = store::get_client(&h.db, "gc_base").unwrap();
+        client.limits.daily_tokens = Some(100);
+        let quotas = Arc::new(ClientQuotas::default());
+        assert!(matches!(
+            quotas.admit(&broken, &client).await,
+            Err(Refusal::QuotaUnavailable)
+        ));
+        assert!(quotas.spent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn changing_budget_currency_invalidates_the_cached_reading() {
+        let h = super::super::tests::Harness::build(|_| {});
+        let quotas = ClientQuotas::default();
+        let day = local_day(now_ms(), h.llm.tz_offset_minutes());
+        quotas.spent.lock().unwrap().insert(
+            "gc_base".into(),
+            (
+                Instant::now(),
+                day,
+                "USD".into(),
+                Spent {
+                    day_cost: 42,
+                    ..Spent::default()
+                },
+            ),
+        );
+        let limits = ClientLimits {
+            budget_currency: "CNY".into(),
+            daily_budget_micro: Some(100),
+            ..ClientLimits::default()
+        };
+        assert_eq!(
+            quotas
+                .spent(&h.llm, "gc_base", &limits)
+                .await
+                .unwrap()
+                .day_cost,
+            0
         );
     }
 }

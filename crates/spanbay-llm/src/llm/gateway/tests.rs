@@ -339,6 +339,16 @@ impl Resp {
 
 impl Harness {
     pub fn build(tweak: impl FnOnce(&mut AiGatewaySettings)) -> Self {
+        let secrets =
+            Arc::new(spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap())
+                as Arc<dyn SecretStore>;
+        Self::build_with_secrets(secrets, tweak)
+    }
+
+    pub fn build_with_secrets(
+        secrets: Arc<dyn SecretStore>,
+        tweak: impl FnOnce(&mut AiGatewaySettings),
+    ) -> Self {
         let path = std::env::temp_dir().join(format!(
             "pd-gw-{}-{}.sqlite3",
             std::process::id(),
@@ -353,13 +363,7 @@ impl Harness {
         settings.ai.gateway.require_token = true;
         tweak(&mut settings.ai.gateway);
         let llm = Arc::new(
-            LlmRuntime::new(
-                DbHandle::path(path.clone()),
-                Arc::new(settings),
-                Arc::new(spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap())
-                    as Arc<dyn SecretStore>,
-            )
-            .unwrap(),
+            LlmRuntime::new(DbHandle::path(path.clone()), Arc::new(settings), secrets).unwrap(),
         );
         let events: Arc<Mutex<Vec<LlmEvent>>> = Arc::default();
         let sink_events = Arc::clone(&events);
@@ -386,6 +390,15 @@ impl Harness {
 
     pub fn start(tweak: impl FnOnce(&mut AiGatewaySettings)) -> Self {
         let harness = Self::build(tweak);
+        harness.llm.gateway.start(&harness.llm).unwrap();
+        harness
+    }
+
+    pub fn start_with_secrets(
+        secrets: Arc<dyn SecretStore>,
+        tweak: impl FnOnce(&mut AiGatewaySettings),
+    ) -> Self {
+        let harness = Self::build_with_secrets(secrets, tweak);
         harness.llm.gateway.start(&harness.llm).unwrap();
         harness
     }

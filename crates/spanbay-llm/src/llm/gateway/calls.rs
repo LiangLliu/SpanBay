@@ -23,7 +23,9 @@ use crate::llm::capture::{BoundedBody, bound_body};
 use crate::llm::failure::FailureKind;
 use crate::llm::hub::HubUsage;
 use crate::llm::router::{PlanError, RequestNeeds, Target};
-use crate::llm::upstream::{Call, bad_body, parse_json, read_body, send_measured_bytes};
+use crate::llm::upstream::{
+    Call, bad_body, parse_json, read_body, remaining_timeout, send_measured_bytes,
+};
 use crate::llm::wire::{Protocol, gemini_embed_url, rewrite_model};
 use spanbay_base::error::AppError;
 
@@ -223,7 +225,13 @@ async fn run(
         // What the upstream sent that this side cannot read (not JSON, an answer the converter
         // rejects) is the upstream's fault: the walk moves on and the breaker counts it.
         let answer = match sent_result {
-            Ok(response) => match read_body(response, cancel).await {
+            Ok(response) => match read_body(
+                response,
+                remaining_timeout(REQUEST_TIMEOUT, meta.started()),
+                cancel,
+            )
+            .await
+            {
                 Ok(raw) => parse_json(&raw).and_then(|json| {
                     let converted = if prepared.same {
                         Ok((raw.clone(), usage_of(protocol, &json)))
@@ -421,10 +429,16 @@ pub(super) async fn count_tokens(
             cancel,
         };
         let body = forwarded(inbound, protocol, &target.model);
-        let Ok(response) = send_measured_bytes(&call, body).await.0 else {
+        let (Ok(response), meta) = send_measured_bytes(&call, body).await else {
             continue;
         };
-        let Ok(raw) = read_body(response, cancel).await else {
+        let Ok(raw) = read_body(
+            response,
+            remaining_timeout(COUNT_TIMEOUT, meta.started()),
+            cancel,
+        )
+        .await
+        else {
             continue;
         };
         if parse_json(&raw).is_ok_and(|json| json.get("input_tokens").is_some_and(Value::is_u64)) {
@@ -531,7 +545,8 @@ pub(super) async fn embeddings(context: &Context, inbound: Inbound) -> Response<
         ..RequestNeeds::default()
     };
     let requested = inbound.requested();
-    let (json, bytes_source) = (inbound.json.clone(), &inbound);
+    let json = &inbound.json;
+    let bytes_source = &inbound;
     let prepare = |target: &Target| -> Result<Option<Prepared>, AppError> {
         if target.endpoint(Protocol::Embeddings).is_some() {
             return Ok(Some(Prepared {
@@ -545,7 +560,7 @@ pub(super) async fn embeddings(context: &Context, inbound: Inbound) -> Response<
         let Some(endpoint) = target.endpoint(Protocol::Gemini) else {
             return Ok(None);
         };
-        let texts = embedding_inputs(&json)?;
+        let texts = embedding_inputs(json)?;
         let model = format!("models/{}", target.model.trim_start_matches("models/"));
         let url = gemini_embed_url(&target.base_url, &endpoint.path_prefix, &target.model)?;
         // The OpenAI `dimensions` is Gemini's `outputDimensionality`.

@@ -10,7 +10,9 @@ use super::{
     DEFAULT_ID, encode_finish, encode_usage, non_empty_or, reasoning_text_of, response_annotations,
     tool_calls_json,
 };
-use crate::llm::adapters::{EncodeCtx, image_data_url, insert_some, object, unix_now};
+use crate::llm::adapters::{
+    EncodeCtx, document_file_name, document_markup, image_data_url, insert_some, object, unix_now,
+};
 use crate::llm::hub::{
     HubDocument, HubDocumentSource, HubImage, HubNativeTool, HubPart, HubRequest, HubResponse,
     HubResponseFormat, HubRole, HubTool, HubToolChoice, text_of,
@@ -234,36 +236,6 @@ fn encode_user_turn(parts: &[HubPart], out: &mut Vec<Value>) -> Result<(), AppEr
     Ok(())
 }
 
-/// The file name of a document: its own, else `document.<extension of its media type>`.
-fn document_name(document: &HubDocument) -> String {
-    if let Some(name) = document.name.as_deref().filter(|n| !n.is_empty()) {
-        return name.to_owned();
-    }
-    let ext = match document.media_type.as_str() {
-        "application/pdf" => "pdf",
-        "text/plain" => "txt",
-        "text/markdown" => "md",
-        "text/csv" => "csv",
-        "application/json" => "json",
-        _ => "bin",
-    };
-    format!("document.{ext}")
-}
-
-/// A text document as a `<document name=".." type="..">` block.
-fn document_block(document: &HubDocument, text: &str) -> String {
-    let attr = |v: &str| {
-        v.replace('&', "&amp;")
-            .replace('"', "&quot;")
-            .replace('<', "&lt;")
-    };
-    format!(
-        "<document name=\"{}\" type=\"{}\">\n{text}\n</document>",
-        attr(&document_name(document)),
-        attr(&document.media_type),
-    )
-}
-
 fn encode_document(document: &HubDocument) -> Result<Value, AppError> {
     match &document.source {
         HubDocumentSource::Base64 { data } => Ok(object([
@@ -271,7 +243,7 @@ fn encode_document(document: &HubDocument) -> Result<Value, AppError> {
             (
                 "file",
                 object([
-                    ("filename", Value::String(document_name(document))),
+                    ("filename", Value::String(document_file_name(document))),
                     (
                         "file_data",
                         Value::String(format!("data:{};base64,{data}", document.media_type)),
@@ -281,7 +253,7 @@ fn encode_document(document: &HubDocument) -> Result<Value, AppError> {
         ])),
         HubDocumentSource::Text { text } => Ok(object([
             ("type", "text".into()),
-            ("text", Value::String(document_block(document, text))),
+            ("text", Value::String(document_markup(document, text, true))),
         ])),
         HubDocumentSource::Url { .. } => Err(AppError::unsupported(
             "openai_chat: document URLs are not supported (Chat Completions has no file URL; send the document inline)",
@@ -317,9 +289,9 @@ fn tool_result_text(parts: &[HubPart]) -> Result<String, AppError> {
                 lines.push(Cow::Borrowed("[image]"));
             }
             HubPart::Document { document } => lines.push(Cow::Owned(match &document.source {
-                HubDocumentSource::Text { text } => document_block(document, text),
+                HubDocumentSource::Text { text } => document_markup(document, text, true),
                 HubDocumentSource::Base64 { .. } | HubDocumentSource::Url { .. } => {
-                    format!("[document: {}]", document_name(document))
+                    format!("[document: {}]", document_file_name(document))
                 }
                 HubDocumentSource::AttachmentRef { .. } => return Err(unresolved("document")),
             })),

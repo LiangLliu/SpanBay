@@ -426,15 +426,6 @@ pub fn code_editor(state: &Entity<EditorState>) -> CodeEditorSurface {
     CodeEditorSurface::new(state)
 }
 
-/// Builds a [`TabSize`] from `spaces` (`1..=8`) and `hard_tabs`.
-#[must_use]
-pub fn editor_tab_size(spaces: u8) -> TabSize {
-    TabSize {
-        tab_size: usize::from(spaces.clamp(1, 8)),
-        hard_tabs: false,
-    }
-}
-
 /// Live-updates the Tab indentation width on a slice of mounted code editors.
 pub fn sync_editors_tab_size(editors: &[&Entity<EditorState>], spaces: u8, cx: &mut App) {
     let tab = TabSize {
@@ -555,13 +546,6 @@ pub fn btn_danger(id: impl Into<ElementId>, label: impl Into<SharedString>) -> B
     Button::new(id).danger().small().label(label)
 }
 
-/// Solid amber warning action button (`--warn-fill` + `--on-status`).
-#[must_use]
-pub fn btn_warning(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id).warning().small().label(label)
-}
-
-/// Red text link button for bottom-of-page destructive actions (`.mcp-danger-link`).
 /// Red text link button for bottom-of-page destructive actions (`.mcp-danger-link`: `padding: 6px 10px`,
 /// `6px` radius, `12px`, `fw: 500`, `--bad`).
 #[must_use]

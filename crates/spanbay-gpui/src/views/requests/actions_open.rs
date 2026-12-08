@@ -34,31 +34,34 @@ impl RequestsView {
         let task = crate::bridge::spawn_blocking_into(
             cx,
             move |state| {
-                let id = spanbay_desktop::core::model::RequestId::new(&request_id).ok()?;
-                let request = {
-                    let store = state.store();
-                    let workspace = if known_here {
-                        spanbay_desktop::core::model::WorkspaceId::new(
-                            expected_workspace.as_deref()?,
-                        )
-                        .ok()?
-                    } else {
-                        store.request_workspace(&id).ok()??
-                    };
-                    store.get_request(&workspace, &id).ok()??
-                };
-                Some(spanbay_desktop::core::app::workspace_service::with_request_revision(request))
+                let known_ws = known_here
+                    .then_some(expected_workspace.as_deref())
+                    .flatten();
+                spanbay_desktop::core::app::request_get_any_workspace_impl(
+                    state,
+                    &request_id,
+                    known_ws,
+                )
             },
             {
                 let expected_workspace = self.workspace_id.clone();
-                move |this, found: Option<Request>, cx| {
+                move |this,
+                      found: Result<Option<Request>, spanbay_desktop::core::error::AppError>,
+                      cx| {
                     if this.open_request_generation != generation
                         || this.workspace_id != expected_workspace
                     {
                         return;
                     }
-                    let Some(req) = found else {
-                        return;
+                    let req = match found {
+                        Ok(Some(req)) => req,
+                        Ok(None) => return,
+                        Err(err) => {
+                            this.status_msg =
+                                Some((crate::ui::Tone::Danger, err.message().to_owned()));
+                            cx.notify();
+                            return;
+                        }
                     };
                     if this.workspace_id.as_deref() != Some(req.workspace_id.as_str()) {
                         this.set_workspace(Some(req.workspace_id.as_str().to_owned()), cx);

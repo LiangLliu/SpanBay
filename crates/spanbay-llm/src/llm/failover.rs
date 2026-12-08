@@ -24,7 +24,7 @@ pub use crate::llm::failure::{
 };
 
 /// Longest `Retry-After` that is waited out.
-pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 
 /// Smallest first-byte timeout of a request that enables reasoning.
 pub const REASONING_FIRST_BYTE: Duration = Duration::from_secs(120);

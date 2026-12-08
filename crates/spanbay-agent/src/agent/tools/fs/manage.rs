@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use super::diff::change_counts;
-use super::ops::{FOLDER_CHANGED, io_error, read_existing_bytes, read_existing_file};
+use super::ops::{FOLDER_CHANGED, io_error, read_existing_file};
 use super::{AppliedWrite, BeforeWrite, DeleteArgs, Env, FileChangeRecord, MoveArgs};
 use crate::agent::tools::{FileChangeKind, ToolOutput, fs_safe};
 use spanbay_base::cancel::CancelToken;
@@ -90,8 +90,7 @@ pub(super) fn delete_file(
     let path = env.resolve(&args.path, false)?;
     let rel = env.relative(&path);
     check_deletable(&path, &rel)?;
-    let seen = fs_safe::identity(&path)?;
-    let bytes = read_existing_bytes(env, &path, &rel)?;
+    let (bytes, _, seen) = read_existing_file(env, &path, &rel)?;
     if cancel.is_cancelled() {
         return Err(AppError::cancelled());
     }
@@ -119,10 +118,9 @@ pub(super) fn move_file(
     let to = env.resolve(&args.to, true)?;
     let (from_rel, to_rel) = (env.relative(&from), env.relative(&to));
     check_movable(&from, &from_rel, &to, &to_rel)?;
-    let seen = fs_safe::identity(&from)?;
     // The moved file keeps its mode (an executable script stays executable), read from the same
     // confirmed handle as its bytes.
-    let (bytes, permissions) = read_existing_file(env, &from, &from_rel)?;
+    let (bytes, permissions, seen) = read_existing_file(env, &from, &from_rel)?;
     if cancel.is_cancelled() {
         return Err(AppError::cancelled());
     }

@@ -8,7 +8,8 @@ use reqwest::redirect::Policy;
 use spanbay_base::proxy_url::{self, ProxyRoute};
 use spanbay_model::Request;
 use spanbay_model::models::{
-    HttpVersionPreference, NetworkField, TlsCertificate, TlsCertificateKind, TlsVersionPreference,
+    HttpVersionPreference, NetworkField, NetworkOptions, TlsCertificate, TlsCertificateKind,
+    TlsVersionPreference,
 };
 use std::collections::VecDeque;
 use std::ops::Deref;
@@ -101,7 +102,14 @@ impl Deref for ProbedClient {
 /// 3. Global outbound rule (`Global Profile > Settings.network.proxy_url > System`, with
 ///    local and `no_proxy` hosts going direct).
 pub(crate) fn proxy_route(request: &Request, network: &AuxiliaryNetwork, host: &str) -> ProxyRoute {
-    let options = &request.network_options;
+    proxy_route_options(&request.network_options, network, host)
+}
+
+fn proxy_route_options(
+    options: &NetworkOptions,
+    network: &AuxiliaryNetwork,
+    host: &str,
+) -> ProxyRoute {
     let own = if options.inherit.contains(&NetworkField::ProxyUrl) {
         network.env_proxy_url.trim()
     } else {
@@ -169,7 +177,7 @@ pub(super) fn cached_entries(cache_key: &str) -> usize {
     })
 }
 
-/// [`build_client`] for async callers: a cache hit is answered in place, and a miss (which reads
+/// Builds or reuses the async client: a cache hit is answered in place, and a miss (which reads
 /// certificate and key files) is built on the blocking pool so file I/O never stalls a runtime
 /// worker.
 pub(super) async fn build_client_async(
@@ -193,21 +201,48 @@ pub(super) async fn build_client_async(
                 && (c.kind == TlsCertificateKind::Ca
                     || certificate_host_score(&c.host_pattern, &host, port).is_some())
         });
-    if !has_cert_files {
-        let cache_key = client_cache_key(request, certificates, &host, port, guard, network);
-        if let Some(client) = cached_client(&cache_key) {
+    let cache_key = if !has_cert_files {
+        let key = cache_key_for_options(
+            &request.network_options,
+            certificates,
+            &host,
+            port,
+            guard,
+            network,
+        );
+        if let Some(client) = cached_client(&key) {
             return Ok(client);
         }
-    }
-    let (request, certificates, url, guard, network) = (
-        request.clone(),
+        Some(key)
+    } else {
+        None
+    };
+    let (options, certificates, guard, network) = (
+        request.network_options.clone(),
         certificates.to_vec(),
-        url.clone(),
         guard.cloned(),
         network.clone(),
     );
     tokio::task::spawn_blocking(move || {
-        build_client(&request, &certificates, &url, guard.as_ref(), &network)
+        let key = cache_key.unwrap_or_else(|| {
+            cache_key_for_options(
+                &options,
+                &certificates,
+                &host,
+                port,
+                guard.as_ref(),
+                &network,
+            )
+        });
+        build_client_for_options(
+            &options,
+            &certificates,
+            &host,
+            port,
+            guard.as_ref(),
+            &network,
+            key,
+        )
     })
     .await
     .unwrap_or_else(|error| {
@@ -217,6 +252,7 @@ pub(super) async fn build_client_async(
     })
 }
 
+#[cfg(test)]
 /// Builds (or reuses from the cache) the `reqwest::Client` for `request`: proxy, TLS and
 /// certificates. Blocking when it has to read certificate files; async code uses
 /// [`build_client_async`].
@@ -227,16 +263,41 @@ pub(super) fn build_client(
     guard: Option<&ResolveGuard>,
     network: &AuxiliaryNetwork,
 ) -> Result<ProbedClient, ExecutionError> {
-    let options = &request.network_options;
-    let timeout_ms = options.timeout_ms;
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
     let port = url.port_or_known_default().unwrap_or(0);
-    let client_certificate = matching_client_certificate(certificates, &host, port);
-    let cache_key = client_cache_key(request, certificates, &host, port, guard, network);
+    let key = cache_key_for_options(
+        &request.network_options,
+        certificates,
+        &host,
+        port,
+        guard,
+        network,
+    );
+    build_client_for_options(
+        &request.network_options,
+        certificates,
+        &host,
+        port,
+        guard,
+        network,
+        key,
+    )
+}
 
+fn build_client_for_options(
+    options: &NetworkOptions,
+    certificates: &[TlsCertificate],
+    host: &str,
+    port: u16,
+    guard: Option<&ResolveGuard>,
+    network: &AuxiliaryNetwork,
+    cache_key: String,
+) -> Result<ProbedClient, ExecutionError> {
     if let Some(client) = cached_client(&cache_key) {
         return Ok(client);
     }
+    let timeout_ms = options.timeout_ms;
+    let client_certificate = matching_client_certificate(certificates, host, port);
 
     let probe = Arc::new(ConnectProbe::default());
     // `timeout_ms` is an idle timeout (docs/architecture.md §6): it bounds the connect and every
@@ -294,7 +355,7 @@ pub(super) fn build_client(
         );
     }
 
-    builder = match proxy_route(request, network, &host) {
+    builder = match proxy_route_options(options, network, host) {
         ProxyRoute::Proxy(proxy_url) => {
             builder.proxy(reqwest::Proxy::all(&proxy_url).map_err(|error| {
                 ExecutionError::ClientBuild(format!("invalid proxy URL: {error}"))
@@ -319,6 +380,7 @@ pub(super) fn build_client(
     Ok(client)
 }
 
+#[cfg(test)]
 /// Cache key for the shared `reqwest::Client`. Certificate records contribute
 /// their id, kind, PEM paths and each PEM file's size and mtime, so two requests can never
 /// share a client built from a different (or since-rewritten) client certificate or trust store.
@@ -330,7 +392,24 @@ pub(super) fn client_cache_key(
     guard: Option<&ResolveGuard>,
     network: &AuxiliaryNetwork,
 ) -> String {
-    let options = &request.network_options;
+    cache_key_for_options(
+        &request.network_options,
+        certificates,
+        host,
+        port,
+        guard,
+        network,
+    )
+}
+
+fn cache_key_for_options(
+    options: &NetworkOptions,
+    certificates: &[TlsCertificate],
+    host: &str,
+    port: u16,
+    guard: Option<&ResolveGuard>,
+    network: &AuxiliaryNetwork,
+) -> String {
     let tls_key = options
         .disabled_tls_versions
         .iter()
@@ -371,7 +450,7 @@ pub(super) fn client_cache_key(
         .collect::<Vec<_>>()
         .join(";");
 
-    let route = match proxy_route(request, network, host) {
+    let route = match proxy_route_options(options, network, host) {
         ProxyRoute::Proxy(url) => url,
         other => other.name().to_owned(),
     };

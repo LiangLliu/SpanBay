@@ -11,9 +11,9 @@ use spanbay_desktop::core::llm::probe::ProbeStatus;
 use spanbay_desktop::core::llm::probe::plan::CheckSet;
 
 use crate::ui::{
-    Anchor, DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, Tone, UiIcon, badge,
-    btn_ghost, btn_primary, btn_secondary, card, checkbox, h_row, icon_xs, page_slice,
-    pagination_bar, palette, search_input, segmented_toggle, select_dropdown, to_hsla,
+    Anchor, DEFAULT_PAGE_SIZES, Disableable as _, PaginationBar, ScrollableElement as _, Tone,
+    UiIcon, badge, btn_ghost, btn_primary, btn_secondary, card, checkbox, h_row, icon_xs,
+    page_slice, pagination_bar, palette, search_input, segmented_toggle, select_dropdown, to_hsla,
     toggle_switch, v_col,
 };
 
@@ -160,6 +160,7 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
                     .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))
                 } else {
                     btn_primary("bench-run", run_label)
+                        .disabled(view.reload_task.is_some() || view.estimate_task.is_some())
                         .icon(icon_xs(UiIcon::Play))
                         .on_click(cx.listener(|this, _, _, cx| this.request_start_run(None, cx)))
                 })
@@ -170,6 +171,7 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
                             .providers()
                             .prov_bench_table_retry_failed(),
                     )
+                    .disabled(view.reload_task.is_some() || view.estimate_task.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.request_start_run(Some(rid.clone()), cx);
                     }))
@@ -202,7 +204,9 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
                 })),
         );
 
-    let q = view.search_input.read(cx).value().trim().to_lowercase();
+    let search = view.search_input.read(cx);
+    let raw_q = search.value();
+    let q = raw_q.trim();
     let pid = view.selected_provider_id.as_deref().unwrap_or("");
     let prov_models: Vec<_> = view
         .models
@@ -210,7 +214,7 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
         .filter(|m| {
             m.provider_id == pid
                 && (view.include_disabled || m.enabled)
-                && (q.is_empty() || m.model_id.to_lowercase().contains(&q))
+                && (q.is_empty() || crate::ui::contains_case_insensitive(&m.model_id, q))
         })
         .filter(|m| match view.filter {
             BenchFilter::All => true,

@@ -47,8 +47,7 @@ pub use gpui_kit::{Anchor, UniformListScrollHandle, uniform_list};
 pub use assets::{APP_ICON_PNG_BYTES, SpanBayAssets};
 pub use code_editor::{
     CodeEditorConfig, CodeEditorSurface, CodeLanguage, CodeSurfaceHeader, available_mono_fonts,
-    code_editor_config, ensure_custom_grammars_registered, new_code_editor_state,
-    resolve_mono_font, sample_for, system_mono_font, update_code_prefs,
+    code_editor_config, new_code_editor_state, sample_for, system_mono_font, update_code_prefs,
 };
 pub use composer_triggers::{
     ChipVisualKind, TriggerRowProps, borderless_multiline_with_tokens, chip_tooltip_overlay,
@@ -65,9 +64,8 @@ pub use data::{
     table_header,
 };
 pub use dialog::{
-    mcp_modal_dialog, modal_dialog, modal_dialog_tracked, modal_dialog_with_subtitle,
-    modal_dialog_with_subtitle_tracked, responsive_modal_bounds, responsive_sheet_width,
-    toned_modal_dialog, viewport_modal,
+    mcp_modal_dialog, modal_dialog, modal_dialog_tracked, modal_dialog_with_subtitle_tracked,
+    responsive_modal_bounds, responsive_sheet_width, toned_modal_dialog, viewport_modal,
 };
 pub use feedback::{
     alert_banner, dismissible_banner, empty_inline, empty_state, empty_state_with_actions,
@@ -85,7 +83,7 @@ pub use menus::{
 };
 pub use model_picker::{
     ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerSpecial, ModelPickerState,
-    filter_and_group_models, model_picker_popover, model_picker_popover_with_footer,
+    model_picker_popover, model_picker_popover_with_footer,
 };
 pub use pagination::{
     CursorPaginationBar, DEFAULT_PAGE_SIZES, PaginationBar, cursor_pagination_bar, page_slice,
@@ -97,9 +95,9 @@ pub use payload_viewer::{
 };
 pub use primitives::{
     Tone, app_title_bar, badge, btn_danger, btn_danger_link, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, btn_warning, card, code_editor, editor_line_count, editor_tab_size, field_row,
-    form_input, form_input_readonly, form_input_with_prefix, form_select_trigger, h_row,
-    inline_tag, inline_tag_mono, kbd_chip, kbd_chip_accent, list_row, markdown_view, mcp_back_btn,
+    btn_secondary, card, code_editor, editor_line_count, field_row, form_input,
+    form_input_readonly, form_input_with_prefix, form_select_trigger, h_row, inline_tag,
+    inline_tag_mono, kbd_chip, kbd_chip_accent, list_row, markdown_view, mcp_back_btn,
     mcp_btn_danger, mcp_btn_ghost, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
     mcp_btn_primary_sm, mcp_btn_surface_sm, mcp_btn_warning_sm, mcp_disclosure_btn, method_badge,
     multiline_input, secret_input, section_heading, streaming_markdown_view, sync_editors_tab_size,
@@ -118,8 +116,8 @@ pub use status::{
 pub use theme::apply_palette;
 pub use theme::{
     apply_theme, cached_base_palette, cached_preset_swatch_color, cached_syntax_preview,
-    is_compact, mcp_focus_ring_color, mono_font_family, mono_font_size, palette, resolve_is_dark,
-    sync_window_scale, syntax_palette, theme_prefs, to_hsla,
+    is_compact, mono_font_family, mono_font_size, palette, resolve_is_dark, sync_window_scale,
+    syntax_palette, theme_prefs, to_hsla,
 };
 pub use widgets::{
     StatusShape, checkbox, code_lines_preview, collapsible_box, diff_lines_preview,
@@ -129,7 +127,7 @@ pub use widgets::{
     segmented_toggle, segmented_toggle_with_disabled, select_dropdown, select_dropdown_lazy,
     select_dropdown_with_dot, select_pill, select_pill_with_dot, slider, spinner_xs,
     status_indicator, tab_bar_segmented, tab_bar_underline, tab_item, text_tooltip,
-    titlebar_icon_btn, titlebar_pill_btn, top_accent_card, warn_pill_btn, wrap_root,
+    titlebar_icon_btn, titlebar_pill_btn, top_accent_card, wrap_root,
 };
 
 /// Per-`App` prepainted bounds table populated by [`track_test_bounds`] under `test-support`.

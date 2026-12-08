@@ -163,7 +163,7 @@ impl Run<'_> {
         }
     }
 
-    /// Stores `balance`, tells the webview and returns the key's result.
+    /// Stores `balance`, publishes its event and returns the key's result.
     async fn finish(
         &self,
         key: &ResolvedKey,

@@ -19,7 +19,7 @@ use crate::storage::{StorageError, WorkspaceStore, secrets};
 /// Opaque version of saved variable rows plus `head` (the owner's other saved fields).
 ///
 /// Keyed with a per-process random key, so the value says nothing about secret values to the
-/// webview; it only has to be equal for equal rows within one run. Covers every field a save
+/// UI; it only has to be equal for equal rows within one run. Covers every field a save
 /// writes: id, key, value, flags and note, in order.
 pub(super) fn revision_of(head: impl Hash, variables: &[EnvironmentVariable]) -> String {
     static KEY: OnceLock<RandomState> = OnceLock::new();

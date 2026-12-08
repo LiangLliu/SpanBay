@@ -226,9 +226,16 @@ pub async fn execute_request_pipeline(
     cancel: Option<&CancelToken>,
     persistence: Persistence,
 ) -> Result<ExecutionResult, AppError> {
-    execute_request_pipeline_traced(state, request, context, meta, cancel, persistence)
-        .await
-        .map(|(response, _)| response)
+    Box::pin(execute_request_pipeline_traced(
+        state,
+        request,
+        context,
+        meta,
+        cancel,
+        persistence,
+    ))
+    .await
+    .map(|(response, _)| response)
 }
 
 /// [`execute_request_pipeline`] that also returns the id of the history row it wrote (`None`
@@ -242,7 +249,7 @@ pub async fn execute_request_pipeline_traced(
     persistence: Persistence,
 ) -> Result<(ExecutionResult, Option<String>), AppError> {
     let failure_history_id = std::sync::Mutex::new(None);
-    run_pipeline(
+    Box::pin(run_pipeline(
         state,
         request,
         &mut context,
@@ -250,7 +257,7 @@ pub async fn execute_request_pipeline_traced(
         cancel,
         persistence,
         &failure_history_id,
-    )
+    ))
     .await
 }
 

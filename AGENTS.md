@@ -90,7 +90,7 @@ model → response, base     response → base
 
 ### 由 `xtask` 强制的仓库规则
 
-- **`cargo xtask check-arch`**：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::storage` 或 `tokio::spawn`；强制视图文件非测试代码 ≤ 600 行。
+- **`cargo xtask check-arch`**：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::storage`、`tokio::spawn` 或 `.store()`；强制视图文件非测试代码 ≤ 600 行。
 - **`cargo xtask check-i18n`**：校验 `locales/` 下全部 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符/复数对一致、中英文间距合规，并拒绝虚假加密或系统钥匙串宣称。
 - **`cargo xtask check-tokens`**：验证 `tokens/tokens.json` 中 4 套色系（8 变体）的 OKLCH 色域、全配对 WCAG ≥ 4.5 对比度与原型 `tokens.css` 零漂移。
 - **PRD 运行限制表**：`docs/product/PRD.md` 的 `#### Run limits (normative)` 标题、英文行键、值单元格和表后锚点句不能移动或改写，`cargo xtask docs` 解析这张表并对照 `crates/spanbay-agent/src/agent/limits.rs` 的常量。改限制数字要同时改 PRD、`limits.rs` 常量、`AiAgentSettings::default()` 和测试。

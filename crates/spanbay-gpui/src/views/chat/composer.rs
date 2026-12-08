@@ -9,7 +9,6 @@ use gpui_kit::{
 use spanbay_desktop::core::agent::attachments::attachment_parts;
 use spanbay_desktop::core::app::agent_queue_update_impl;
 
-use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger, btn_ghost, btn_icon,
     btn_primary, h_row, icon_xs, palette, round_icon_btn, to_hsla, v_col,
@@ -118,7 +117,7 @@ impl ChatView {
         };
         let sid_check = sid.clone();
         let qid_for_cb = qid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_queue_update_impl(state, &sid, &qid, parts, skills, &contexts),
             move |this, res, cx| {
@@ -165,7 +164,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 }

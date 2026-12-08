@@ -35,19 +35,30 @@ struct NeedleCache {
     snapshot: Option<(NeedleVersion, Vec<String>)>,
 }
 
+fn filter_at_least(values: &[String], min_chars: usize) -> Vec<String> {
+    let floor = min_chars.max(1);
+    values
+        .iter()
+        .filter(|value| value.chars().take(floor).count() == floor)
+        .cloned()
+        .collect()
+}
+
 fn cached_needles(
     connection: &Connection,
     snapshot: &mut Option<(NeedleVersion, Vec<String>)>,
     version: NeedleVersion,
+    min_chars: usize,
 ) -> Result<Vec<String>, StorageError> {
-    if let Some((cached_version, needles)) = snapshot
+    if let Some((cached_version, all_values)) = snapshot
         && *cached_version == version
     {
-        return Ok(needles.clone());
+        return Ok(filter_at_least(all_values, min_chars));
     }
-    let needles = secrets::values_at_least(connection, MIN_REDACTION_CHARS)?;
-    *snapshot = Some((version, needles.clone()));
-    Ok(needles)
+    let all_values = secrets::values_at_least(connection, 1)?;
+    let filtered = filter_at_least(&all_values, min_chars);
+    *snapshot = Some((version, all_values));
+    Ok(filtered)
 }
 
 fn vault_data_version(connection: &Connection) -> Result<i64, StorageError> {
@@ -114,6 +125,15 @@ impl SqliteSecretStore {
             }
         }
     }
+
+    /// Drops any cached redaction snapshot after a write so a failed refresh cannot serve stale
+    /// needles.
+    fn invalidate_needle_cache(&self) {
+        self.needle_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .snapshot = None;
+    }
 }
 
 impl SecretStore for SqliteSecretStore {
@@ -122,65 +142,110 @@ impl SecretStore for SqliteSecretStore {
     }
 
     fn put(&self, secret_ref: &str, plaintext: &str) -> Result<SecretHint, AppError> {
-        self.with(|connection| {
+        let hint = self.with(|connection| {
             secrets::put(
                 connection,
                 secret_ref,
                 plaintext,
                 spanbay_base::time::now_ms(),
             )
-        })
+        })?;
+        self.invalidate_needle_cache();
+        Ok(hint)
     }
 
     fn delete(&self, secret_ref: &str) -> Result<bool, AppError> {
-        self.with(|connection| secrets::delete(connection, secret_ref))
+        let deleted = self.with(|connection| secrets::delete(connection, secret_ref))?;
+        self.invalidate_needle_cache();
+        Ok(deleted)
     }
 
     fn hint(&self, secret_ref: &str) -> Result<SecretHint, AppError> {
         self.with(|connection| secrets::hint(connection, secret_ref))
     }
 
-    /// Fails open: the trait cannot return an error, so a failed read yields no needles and the
-    /// caller redacts nothing.
+    /// Best-effort view of [`SqliteSecretStore::try_active_redaction_needles`].
     fn active_redaction_needles(&self) -> Vec<String> {
-        let read = || -> Result<Vec<String>, AppError> {
-            match &self.backend {
-                Backend::Pool(db) => {
-                    let mut cache = self.needle_cache.lock().unwrap_or_else(PoisonError::into_inner);
-                    let NeedleCache { connection, snapshot, .. } = &mut *cache;
-                    let connection = match connection {
-                        Some(connection) => connection,
-                        None => connection.insert(db.open()?),
-                    };
-                    // data_version is comparable only on the same connection, and changes at commit.
-                    let version = NeedleVersion { changes: 0, data_version: vault_data_version(connection)? };
-                    cached_needles(connection, snapshot, version).map_err(AppError::from)
+        self.try_active_redaction_needles().unwrap_or_default()
+    }
+
+    /// Reads every active redaction needle of at least [`MIN_REDACTION_CHARS`] (8) characters,
+    /// failing closed on error (never returning a stale cached snapshot after a failed refresh).
+    fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
+        self.try_redaction_needles_at_least(MIN_REDACTION_CHARS)
+    }
+
+    /// Reads every stored secret of at least `min_chars` characters, sharing the versioned cache
+    /// and failing closed on error.
+    fn try_redaction_needles_at_least(&self, min_chars: usize) -> Result<Vec<String>, AppError> {
+        let floor = min_chars.max(1);
+        match &self.backend {
+            Backend::Pool(db) => {
+                let mut cache = self
+                    .needle_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let NeedleCache {
+                    connection,
+                    snapshot,
+                    ..
+                } = &mut *cache;
+                let conn = match connection {
+                    Some(conn) => conn,
+                    None => connection.insert(db.open()?),
+                };
+                // data_version is comparable only on the same connection, and changes at commit.
+                let result = vault_data_version(conn)
+                    .and_then(|data_version| {
+                        let version = NeedleVersion {
+                            changes: 0,
+                            data_version,
+                        };
+                        cached_needles(conn, snapshot, version, floor)
+                    })
+                    .map_err(AppError::from);
+                if result.is_err() {
+                    *connection = None;
+                    *snapshot = None;
                 }
-                Backend::Shared(_) => self.with(|connection| {
-                    // A transaction's uncommitted values must not survive its rollback in the cache.
-                    if !connection.is_autocommit() {
-                        return secrets::values_at_least(connection, MIN_REDACTION_CHARS);
-                    }
-                    let mut cache = self.needle_cache.lock().unwrap_or_else(PoisonError::into_inner);
-                    let has_vault = match cache.has_vault {
-                        Some(has_vault) => has_vault,
-                        None => {
-                            let has_vault = connection.prepare_cached(
-                                "SELECT EXISTS(SELECT 1 FROM pragma_database_list WHERE name = 'vault')",
-                            )?.query_row([], |row| row.get::<_, bool>(0))?;
-                            cache.has_vault = Some(has_vault);
-                            has_vault
-                        }
-                    };
-                    let version = NeedleVersion {
-                        changes: connection.total_changes(),
-                        data_version: if has_vault { vault_data_version(connection)? } else { 0 },
-                    };
-                    cached_needles(connection, &mut cache.snapshot, version)
-                }),
+                result
             }
-        };
-        read().unwrap_or_default()
+            Backend::Shared(_) => self.with(|connection| {
+                // A transaction's uncommitted values must not survive its rollback in the cache.
+                if !connection.is_autocommit() {
+                    return secrets::values_at_least(connection, floor);
+                }
+                let mut cache = self
+                    .needle_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let has_vault = match cache.has_vault {
+                    Some(has_vault) => has_vault,
+                    None => {
+                        let has_vault = connection
+                            .prepare_cached(
+                                "SELECT EXISTS(SELECT 1 FROM pragma_database_list WHERE name = 'vault')",
+                            )?
+                            .query_row([], |row| row.get::<_, bool>(0))?;
+                        cache.has_vault = Some(has_vault);
+                        has_vault
+                    }
+                };
+                let version = NeedleVersion {
+                    changes: connection.total_changes(),
+                    data_version: if has_vault {
+                        vault_data_version(connection)?
+                    } else {
+                        0
+                    },
+                };
+                let result = cached_needles(connection, &mut cache.snapshot, version, floor);
+                if result.is_err() {
+                    cache.snapshot = None;
+                }
+                result
+            }),
+        }
     }
 }
 
@@ -341,5 +406,93 @@ mod tests {
             .execute("DELETE FROM secrets", [])
             .unwrap();
         assert!(secrets.active_redaction_needles().is_empty());
+    }
+
+    #[test]
+    fn a_failed_refresh_never_returns_a_stale_cached_snapshot() {
+        // Pooled on-disk store: populate cache, then break the vault so the next refresh fails.
+        let dir = std::env::temp_dir().join(format!(
+            "spanbay-secrets-failclosed-{}-{}",
+            std::process::id(),
+            spanbay_base::time::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("spanbay.sqlite3");
+        let store = Arc::new(Mutex::new(WorkspaceStore::open(&path).unwrap()));
+        let secrets = SqliteSecretStore::for_database(Arc::clone(&store), &DbHandle::path(&path));
+        secrets.put("k1", "old-secret-value").unwrap();
+        assert_eq!(
+            secrets.try_active_redaction_needles().unwrap(),
+            vec!["old-secret-value".to_owned()]
+        );
+        // Another writer commits a schema break in the vault, bumping `vault.data_version`.
+        {
+            let held = store.lock().unwrap();
+            held.connection()
+                .execute_batch("DROP TABLE vault.secrets")
+                .unwrap();
+        }
+        assert!(
+            secrets.try_active_redaction_needles().is_err(),
+            "pooled store must fail closed rather than returning the stale snapshot"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+
+        // Shared in-memory store: populate cache, rotate, then break the table.
+        let mem = Arc::new(Mutex::new(WorkspaceStore::open_in_memory().unwrap()));
+        let mem_secrets = SqliteSecretStore::new(Arc::clone(&mem));
+        mem_secrets.put("k1", "old-mem-secret").unwrap();
+        assert_eq!(
+            mem_secrets.try_active_redaction_needles().unwrap(),
+            vec!["old-mem-secret".to_owned()]
+        );
+        mem_secrets.put("k2", "new-mem-secret").unwrap();
+        mem.lock()
+            .unwrap()
+            .connection()
+            .execute_batch("DROP TABLE secrets")
+            .unwrap();
+        assert!(
+            mem_secrets.try_active_redaction_needles().is_err(),
+            "shared store must fail closed rather than returning the stale snapshot"
+        );
+    }
+
+    #[test]
+    fn try_redaction_needles_at_least_serves_short_secrets_for_agent_guard() {
+        let secrets = SqliteSecretStore::in_memory().unwrap();
+        for (key, value) in [
+            ("tiny", "abc"),
+            ("four", "four"),
+            ("five", "five!"),
+            ("six", "p4ss6!"),
+            ("seven", "seven!!"),
+            ("unicode", "秘密四字"),
+            ("long", "sk-long-secret-value"),
+        ] {
+            secrets.put(key, value).unwrap();
+        }
+        assert_eq!(
+            secrets.try_active_redaction_needles().unwrap(),
+            ["sk-long-secret-value"]
+        );
+        let mut four = secrets.try_redaction_needles_at_least(4).unwrap();
+        four.sort();
+        assert_eq!(
+            four,
+            [
+                "five!",
+                "four",
+                "p4ss6!",
+                "seven!!",
+                "sk-long-secret-value",
+                "秘密四字"
+            ]
+        );
+        // Switching thresholds reuses the full snapshot without changing the legacy floor.
+        assert_eq!(
+            secrets.try_active_redaction_needles().unwrap(),
+            ["sk-long-secret-value"]
+        );
     }
 }

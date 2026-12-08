@@ -98,7 +98,11 @@ impl ConnectClientSheet {
         let model_picker = cx.new(|cx| ModelPickerState::new(window, cx));
         let model_picker_obs = cx.observe(&model_picker, |_, _, cx| cx.notify());
         let client_name_input = cx.new(|cx| {
-            let mut st = InputState::new(window, cx).placeholder("Client name…");
+            let mut st = InputState::new(window, cx).placeholder(
+                crate::ui::tr(cx)
+                    .providers()
+                    .prov_connect_sheet_client_name_ph(),
+            );
             st.set_value(default_name, window, cx);
             st
         });

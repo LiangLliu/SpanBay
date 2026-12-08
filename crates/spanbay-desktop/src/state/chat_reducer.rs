@@ -602,6 +602,8 @@ impl ChatThreadState {
             Some(live) => self.hydrate_live(live),
             None => {
                 self.end_run();
+                self.live_tool_meta.clear();
+                self.file_changes.clear();
                 if self
                     .active_run
                     .as_ref()
@@ -642,6 +644,16 @@ impl ChatThreadState {
             self.buffer(envelope);
             return;
         }
+        if matches!(
+            &envelope.event,
+            AgentEvent::Done { .. } | AgentEvent::Error { .. }
+        ) && self
+            .active_run
+            .as_ref()
+            .is_some_and(|run| run.status.is_active() && run.run_id != envelope.run_id)
+        {
+            return;
+        }
         if let AgentEvent::Gap { first_seq } = envelope.event {
             let baseline = first_seq.saturating_sub(1);
             if self
@@ -680,7 +692,7 @@ impl ChatThreadState {
         };
         if envelope.seq <= seen {
             SeqCheck::Duplicate
-        } else if envelope.first_seq <= seen || envelope.first_seq > seen + 1 {
+        } else if envelope.first_seq <= seen || envelope.first_seq > seen.saturating_add(1) {
             // A merged envelope straddling the baseline would repeat seen deltas; a skip lost some.
             SeqCheck::Gap
         } else {
@@ -778,6 +790,11 @@ impl ChatThreadState {
     ) {
         match event {
             AgentEvent::RunStarted { run } => {
+                for (run_id, seq) in &mut self.last_seq_by_run {
+                    if run_id != &run.run_id {
+                        *seq = u64::MAX;
+                    }
+                }
                 fx.run_started = Some(run.run_id.clone());
                 self.active_run = Some(*run);
                 self.last_error = None;
@@ -788,6 +805,9 @@ impl ChatThreadState {
                 self.streaming_reasoning.clear();
                 self.tool_calls.clear();
                 self.pending_tool_calls.clear();
+                self.pending_approvals.clear();
+                self.open_gates.clear();
+                self.mcp_connecting.clear();
                 self.live_tool_meta.clear();
                 self.file_changes.clear();
                 self.notices.clear();

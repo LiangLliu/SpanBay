@@ -46,25 +46,24 @@ pub struct Split {
 }
 
 /// Splits `url` (a scheme-less `user:pass@host:port` is read as `http://`, as `reqwest` does).
-/// A value that cannot be parsed is returned as is: it cannot be a working proxy either.
+/// A value that cannot be parsed keeps its user info masked: it cannot be a working proxy either,
+/// and its password must never reach a log or a `Debug` line through [`mask`].
 #[must_use]
 pub fn split(url: &str) -> Split {
-    let untouched = || Split {
-        masked: url.to_owned(),
+    let unparsable = || Split {
+        masked: mask_unparsable(url),
         password: None,
         is_masked: false,
     };
-    let has_scheme = url.contains("://");
-    let candidate = if has_scheme {
-        url.to_owned()
-    } else {
-        format!("http://{url}")
-    };
-    let Ok(mut parsed) = Url::parse(&candidate) else {
-        return untouched();
+    let Some(mut parsed) = parse_candidate(url) else {
+        return unparsable();
     };
     let Some(password) = parsed.password().map(str::to_owned) else {
-        return untouched();
+        return Split {
+            masked: url.to_owned(),
+            password: None,
+            is_masked: false,
+        };
     };
     if password == MASK {
         return Split {
@@ -74,7 +73,7 @@ pub fn split(url: &str) -> Split {
         };
     }
     if parsed.set_password(Some(MASK)).is_err() {
-        return untouched();
+        return unparsable();
     }
     Split {
         masked: render(&parsed, url),
@@ -83,18 +82,60 @@ pub fn split(url: &str) -> Split {
     }
 }
 
+/// Whether `scheme` matches RFC 3986 §3.1: `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`.
+fn is_valid_scheme(scheme: &str) -> bool {
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// Splits `url` into `(scheme, rest)` when it starts with a valid RFC 3986 scheme followed by `://`.
+fn split_valid_scheme(url: &str) -> Option<(&str, &str)> {
+    url.split_once("://")
+        .filter(|(scheme, _)| is_valid_scheme(scheme))
+}
+
+/// Parses `url` as a hierarchical proxy URL, prepending `http://` when it lacks a valid scheme.
+fn parse_candidate(url: &str) -> Option<Url> {
+    let candidate = if split_valid_scheme(url).is_some() {
+        url.to_owned()
+    } else {
+        format!("http://{url}")
+    };
+    Url::parse(&candidate)
+        .ok()
+        .filter(|parsed| !parsed.cannot_be_a_base())
+}
+
+/// Masks an unparsable proxy value conservatively: keeps `{scheme}://` only when `scheme` is a
+/// valid RFC 3986 scheme; if the remainder (or the whole value without a valid scheme) contains
+/// `:`, replaces it completely with [`MASK`] instead of guessing untrusted host/tail boundaries.
+fn mask_unparsable(url: &str) -> String {
+    if let Some((scheme, rest)) = split_valid_scheme(url) {
+        return if rest.contains(':') {
+            format!("{scheme}://{MASK}")
+        } else {
+            url.to_owned()
+        };
+    }
+    if url.contains(':') {
+        MASK.to_owned()
+    } else {
+        url.to_owned()
+    }
+}
+
 /// `parsed` written the way `original` was: without the `http://` it lacked and without the
 /// trailing slash `Url` adds to a bare authority.
 fn render(parsed: &Url, original: &str) -> String {
     let mut text = parsed.to_string();
-    if !original.contains("://") {
+    let scheme_rest = split_valid_scheme(original);
+    if scheme_rest.is_none() {
         text = text.strip_prefix("http://").unwrap_or(&text).to_owned();
     }
     // `Url` writes a bare authority as `host:port/`: drop the slash the original did not have,
     // also in front of a query (`host:port?x` stays `host:port?x`).
-    let after_scheme = original
-        .split_once("://")
-        .map_or(original, |(_, rest)| rest);
+    let after_scheme = scheme_rest.map_or(original, |(_, rest)| rest);
     if parsed.path() == "/" && !after_scheme.contains('/') {
         let start = text.find("://").map_or(0, |scheme_end| scheme_end + 3);
         if let Some(slash) = text[start..].find('/') {
@@ -108,12 +149,7 @@ fn render(parsed: &Url, original: &str) -> String {
 /// no mask to replace.
 #[must_use]
 pub fn restore(masked: &str, password: &str) -> String {
-    let candidate = if masked.contains("://") {
-        masked.to_owned()
-    } else {
-        format!("http://{masked}")
-    };
-    let Ok(mut parsed) = Url::parse(&candidate) else {
+    let Some(mut parsed) = parse_candidate(masked) else {
         return masked.to_owned();
     };
     if parsed.password() != Some(MASK) || parsed.set_password(Some(password)).is_err() {
@@ -126,16 +162,14 @@ pub fn restore(masked: &str, password: &str) -> String {
 /// password nor the literal mask can be sent; `url` unchanged when it has no password.
 #[must_use]
 pub fn without_password(url: &str) -> String {
-    let candidate = if url.contains("://") {
-        url.to_owned()
-    } else {
-        format!("http://{url}")
+    let Some(mut parsed) = parse_candidate(url) else {
+        return mask_unparsable(url);
     };
-    let Ok(mut parsed) = Url::parse(&candidate) else {
+    if parsed.password().is_none() {
         return url.to_owned();
-    };
-    if parsed.password().is_none() || parsed.set_password(None).is_err() {
-        return url.to_owned();
+    }
+    if parsed.set_password(None).is_err() {
+        return mask_unparsable(url);
     }
     render(&parsed, url)
 }
@@ -302,8 +336,87 @@ mod tests {
         );
         assert_eq!(without_password("u:pw@proxy:8080"), "u@proxy:8080");
         assert_eq!(without_password("http://proxy:8080"), "http://proxy:8080");
+        // Unparsable values with `:` must never echo their password back verbatim.
+        for (url, expected) in [
+            ("http://user:superSecret@bad host:8080", "http://****"),
+            ("user:pass://secret@proxy:8080", "****"),
+            ("user:superSecret://bad host:8080", "****"),
+            (
+                "http://alice@corp:superSecret/part@bad host:8080",
+                "http://****",
+            ),
+            (
+                "http://user:p1@p2:superSecret/part@bad host:8080",
+                "http://****",
+            ),
+            (
+                "http://bad host?notify=alice@example.org",
+                "http://bad host?notify=alice@example.org",
+            ),
+        ] {
+            let stripped = without_password(url);
+            assert_eq!(stripped, expected, "{url}");
+            assert!(!stripped.contains("superSecret"), "{url}: {stripped}");
+            assert!(!stripped.contains("secret"), "{url}: {stripped}");
+        }
     }
 
+    #[test]
+    fn an_unparsable_url_never_masks_in_less_than_its_password() {
+        for (url, masked) in [
+            ("http://user:superSecretPass@bad host:8080", "http://****"),
+            ("user:pass://secret@proxy:8080", "****"),
+            ("user:superSecret://bad host:8080", "****"),
+            (
+                "http://alice@corp:superSecret/part@bad host:8080",
+                "http://****",
+            ),
+            (
+                "http://user:p1@p2:superSecret/part@bad host:8080",
+                "http://****",
+            ),
+            ("http://user:superSecret/part@bad host:8080", "http://****"),
+            ("http://user:superSecret?part@bad host:8080", "http://****"),
+            ("http://user:superSecret#part@bad host:8080", "http://****"),
+            ("http://user:superSecret/part", "http://****"),
+            ("user:superSecret/part@bad host:8080", "****"),
+            (
+                "http://user:superSecretPass@bad host:8080?notify=alice@example.org",
+                "http://****",
+            ),
+            (
+                "http://user:superSecretPass@bad host:8080#ref=a:b@c",
+                "http://****",
+            ),
+            ("user:superSecretPass@[::1", "****"),
+        ] {
+            let split = split(url);
+            assert_eq!(split.masked, masked, "{url}");
+            assert!(
+                !split.masked.contains("superSecret") && !split.masked.contains("secret"),
+                "{url}: {}",
+                split.masked
+            );
+        }
+        assert_eq!(mask("http://u:pw@proxy:8080/"), "http://u:****@proxy:8080/");
+        assert_eq!(mask("http://proxy:8080"), "http://proxy:8080");
+    }
+
+    #[test]
+    fn query_and_fragment_at_signs_without_a_password_are_untouched() {
+        for url in [
+            "http://proxy.example:8080?notify=alice@example.org",
+            "http://proxy.example:8080#tag=a:b@c",
+            "http://proxy.example:8080/a:b@c",
+            "http://bad host?notify=alice@example.org",
+            "bad host?notify=alice@example.org",
+        ] {
+            let split = split(url);
+            assert_eq!(split.masked, url, "{url}");
+            assert_eq!(split.password, None);
+            assert!(!split.is_masked);
+        }
+    }
     #[test]
     fn special_characters_survive_the_round_trip() {
         let split = split("http://u:p%40ss%3Aw@proxy");

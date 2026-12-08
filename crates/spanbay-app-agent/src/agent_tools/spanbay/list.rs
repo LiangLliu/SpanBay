@@ -268,14 +268,35 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
     };
     let mut value = page(&shown, next_cursor.as_deref());
     // A history page cut by the size cap would let next_cursor skip the cut rows: end the page
-    // at the last row that fits and continue from it.
-    while history
-        && shown.len() > 1
-        && redact_for_model(&value.to_string(), &secrets, usize::MAX).len() > RESULT_CAP
-    {
-        shown.pop();
-        next_cursor = shown.last().and_then(row_cursor);
-        value = page(&shown, next_cursor.as_deref());
+    // at the last row that fits and continue from it. Fitting is monotone in the row count, so
+    // the largest fitting prefix is found by binary search instead of re-rendering per row.
+    if history && shown.len() > 1 {
+        let fits = |count: usize| {
+            let rows = &shown[..count];
+            let cursor = rows.last().and_then(row_cursor);
+            redact_for_model(
+                &page(rows, cursor.as_deref()).to_string(),
+                &secrets,
+                usize::MAX,
+            )
+            .len()
+                <= RESULT_CAP
+        };
+        if !fits(shown.len()) {
+            let (mut low, mut high) = (1usize, shown.len());
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if fits(mid) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            // One row always stays: a page that shows nothing would make no progress.
+            shown.truncate((low - 1).max(1));
+            next_cursor = shown.last().and_then(row_cursor);
+            value = page(&shown, next_cursor.as_deref());
+        }
     }
     Ok(json_output(&value, &secrets, RESULT_CAP))
 }
@@ -315,8 +336,13 @@ impl AgentTool for ListRequestsTool {
                 Ok(args) => args,
                 Err(error) => return error_output(&error, &[]),
             };
-            list(crate::agent_tools::app_state(ctx), ctx.session_id, &args)
-                .unwrap_or_else(|error| error_output(&error, &[]))
+            let session = ctx.session_id.to_owned();
+            crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
+                list(state, &session, &args)
+            })
+            .await
+            .and_then(|result| result)
+            .unwrap_or_else(|error| error_output(&error, &[]))
         })
     }
 }

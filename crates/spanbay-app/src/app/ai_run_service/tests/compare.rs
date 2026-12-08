@@ -614,3 +614,102 @@ async fn the_estimate_is_the_input_estimate_plus_max_tokens_at_the_output_price(
     assert_eq!(estimate.max_tokens, None);
     assert!(estimate.at_most.is_empty());
 }
+
+#[tokio::test]
+async fn closing_the_sink_stops_the_run_and_skips_remaining_model_calls() {
+    // Streaming case: sink closes on the first RowFrames batch. The active stream stops at once
+    // and none of the queued models are called.
+    let steps = vec![
+        Step::Frame(format!(
+            "data: {}\n\n",
+            json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"content": "hi"}}]})
+        )),
+        Step::Pause(Duration::from_secs(30)),
+        Step::Frame("data: [DONE]\n\n".to_owned()),
+    ];
+    let streaming = Fake::always(Reply::Sse(steps)).await;
+    let fx = Fx::new();
+    let pa = fx.chat_provider("Alpha", streaming.port);
+    fx.provider_request(
+        "r1",
+        &pa,
+        Protocol::OpenaiChat,
+        "m",
+        &body_for(Protocol::OpenaiChat, "m", true),
+    );
+    let models = vec![
+        entry(&pa, "m-0"),
+        entry(&pa, "m-1"),
+        entry(&pa, "m-2"),
+        entry(&pa, "m-3"),
+    ];
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let events_after_close = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let sink = {
+        let closed = Arc::clone(&closed);
+        let events_after_close = Arc::clone(&events_after_close);
+        move |event: AiCompareEvent| {
+            if closed.load(std::sync::atomic::Ordering::Acquire) {
+                events_after_close.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                return false;
+            }
+            if matches!(event, AiCompareEvent::RowFrames { .. }) {
+                closed.store(true, std::sync::atomic::Ordering::Release);
+                return false;
+            }
+            true
+        }
+    };
+    let started = Instant::now();
+    let result = ai_compare_run_impl(&fx.state, input(models, 1), None, &sink)
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "active stream should cancel promptly: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        streaming.count(),
+        1,
+        "closing the sink must prevent queued model calls"
+    );
+    assert_eq!(
+        events_after_close.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "no events should be emitted after the sink closes"
+    );
+    assert!(
+        result
+            .rows
+            .iter()
+            .all(|row| row.status == AiRunStatus::Stopped),
+        "{:?}",
+        result.rows
+    );
+
+    // Non-streaming case: sink closes when row 0 finishes; queued rows must not run.
+    let plain = upstream(Protocol::OpenaiChat, pong()).await;
+    let fx2 = Fx::new();
+    let pb = fx2.chat_provider("Beta", plain.port);
+    base_request(&fx2, &pb);
+    let models2 = vec![
+        entry(&pb, "m-0"),
+        entry(&pb, "m-1"),
+        entry(&pb, "m-2"),
+        entry(&pb, "m-3"),
+    ];
+    let sink2 = |event: AiCompareEvent| !matches!(event, AiCompareEvent::RowDone { index: 0, .. });
+    let result2 = ai_compare_run_impl(&fx2.state, input(models2, 1), None, &sink2)
+        .await
+        .unwrap();
+    assert_eq!(plain.count(), 1);
+    assert_eq!(result2.rows[0].status, AiRunStatus::Done);
+    assert!(
+        result2.rows[1..]
+            .iter()
+            .all(|row| row.status == AiRunStatus::Stopped),
+        "{:?}",
+        result2.rows
+    );
+}

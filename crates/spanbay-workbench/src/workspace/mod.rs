@@ -19,8 +19,7 @@ pub use spanbay_model::models::{
     Collection, CookieJarEntry, CookieJarExport, CookieJarExportSaveResult,
     CookieJarImportOpenFileResult, CookieJarImportResult, Environment, EnvironmentVariable,
     ExecutionHistoryEntry, ExecutionHistoryResultKind, Folder, HistoryOrigin, HistorySource,
-    Request, RequestBodyFilePickResult, RequestBodyFileValidationResult, TlsCertificate, Workspace,
-    WorkspaceId,
+    Request, RequestBodyFileValidationResult, TlsCertificate, Workspace, WorkspaceId,
 };
 pub use storage::MAX_TAB_SESSION_BYTES;
 pub use storage::{HistoryRows, PlacementFault, StorageError};

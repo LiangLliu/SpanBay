@@ -9,10 +9,12 @@
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::compare::AiCompareEvent;
+use crate::cancel::CancelToken;
 use crate::events::{COALESCE_WINDOW, EventSink};
 use crate::llm::ai_run::AiRunEvent;
 use crate::llm::capture_record::CapturedFrame;
@@ -65,19 +67,30 @@ impl FrameBatcher {
     pub(super) fn take_row(&mut self, row: usize) -> Option<Vec<CapturedFrame>> {
         self.pending.remove(&row)
     }
+
+    /// Drops every buffered frame once the sink is known to be closed.
+    pub(super) fn clear(&mut self) {
+        self.pending.clear();
+    }
 }
 
 /// The compare run's frame relay: one batcher behind a lock, events go out under that lock so a
-/// row's `RowFrames` can never overtake the events around them.
+/// row's `RowFrames` can never overtake the events around them. Once the sink closes, the run's
+/// cancellation token fires so active and queued model calls stop instead of running in the
+/// background.
 pub(super) struct LiveFrames<'a> {
     sink: &'a dyn EventSink<AiCompareEvent>,
+    cancel: &'a CancelToken,
+    closed: AtomicBool,
     batcher: Mutex<FrameBatcher>,
 }
 
 impl<'a> LiveFrames<'a> {
-    pub(super) fn new(sink: &'a dyn EventSink<AiCompareEvent>) -> Self {
+    pub(super) fn new(sink: &'a dyn EventSink<AiCompareEvent>, cancel: &'a CancelToken) -> Self {
         Self {
             sink,
+            cancel,
+            closed: AtomicBool::new(false),
             batcher: Mutex::new(FrameBatcher::new(COALESCE_WINDOW)),
         }
     }
@@ -86,26 +99,63 @@ impl<'a> LiveFrames<'a> {
         self.batcher.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn emit(&self, batches: Vec<Batch>) {
-        for (index, items) in batches {
-            self.sink.emit(AiCompareEvent::RowFrames { index, items });
+    pub(super) fn is_closed(&self) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return true;
         }
+        if self.sink.is_gone() {
+            self.mark_closed();
+            return true;
+        }
+        false
+    }
+
+    fn mark_closed(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.cancel.cancel();
+    }
+
+    /// Sends one compare event. Returns `false` and cancels the run once the sink closes.
+    pub(super) fn emit_event(&self, event: AiCompareEvent) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        if !self.sink.emit(event) {
+            self.mark_closed();
+            return false;
+        }
+        true
+    }
+
+    fn emit(&self, batches: Vec<Batch>) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        for (index, items) in batches {
+            if !self.sink.emit(AiCompareEvent::RowFrames { index, items }) {
+                self.mark_closed();
+                return false;
+            }
+        }
+        true
     }
 
     /// The sink the call of row `index` reports its frames to.
-    pub(super) fn row_sink(&self, index: usize) -> RowSink<'_, 'a> {
+    pub(super) fn row_sink(&self, index: usize, cancel: CancelToken) -> RowSink<'_, 'a> {
         RowSink {
             frames: self,
             index,
+            cancel,
         }
     }
 
     /// Sends everything `row` still holds; call it before the row's `RowDone`.
     pub(super) fn finish_row(&self, row: usize) {
         let mut batcher = self.batcher();
-        if let Some(items) = batcher.take_row(row) {
-            self.sink
-                .emit(AiCompareEvent::RowFrames { index: row, items });
+        if let Some(items) = batcher.take_row(row)
+            && !self.emit_event(AiCompareEvent::RowFrames { index: row, items })
+        {
+            batcher.clear();
         }
     }
 
@@ -119,9 +169,24 @@ impl<'a> LiveFrames<'a> {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let mut batcher = self.batcher();
-            let ready = batcher.poll(Instant::now());
-            self.emit(ready);
+            let closed = {
+                let mut batcher = self.batcher();
+                if self.is_closed() {
+                    batcher.clear();
+                    true
+                } else {
+                    let ready = batcher.poll(Instant::now());
+                    if self.emit(ready) {
+                        false
+                    } else {
+                        batcher.clear();
+                        true
+                    }
+                }
+            };
+            if closed {
+                std::future::pending::<()>().await;
+            }
         }
     }
 }
@@ -130,20 +195,33 @@ impl<'a> LiveFrames<'a> {
 pub(super) struct RowSink<'f, 'a> {
     frames: &'f LiveFrames<'a>,
     index: usize,
+    cancel: CancelToken,
 }
 
 impl EventSink<AiRunEvent> for RowSink<'_, '_> {
     fn emit(&self, event: AiRunEvent) -> bool {
+        if self.frames.is_closed() {
+            self.cancel.cancel();
+            return false;
+        }
         if let AiRunEvent::Frames { items } = event {
             let mut batcher = self.frames.batcher();
             let ready = batcher.push(self.index, items, Instant::now());
-            self.frames.emit(ready);
+            if !self.frames.emit(ready) {
+                batcher.clear();
+                self.cancel.cancel();
+                return false;
+            }
         }
         true
     }
 
+    fn is_gone(&self) -> bool {
+        self.frames.is_closed()
+    }
+
     fn is_active(&self) -> bool {
-        self.frames.sink.is_active()
+        !self.frames.is_closed() && self.frames.sink.is_active()
     }
 }
 
@@ -220,5 +298,24 @@ mod tests {
             [(0, 1), (1, 1)]
         );
         assert!(batcher.poll(at(base, 90)).is_empty(), "nothing pending");
+    }
+
+    #[test]
+    fn row_sink_returns_false_and_cancels_when_sink_closes() {
+        let all = CancelToken::new();
+        let row = CancelToken::new();
+        let sink = |_event: AiCompareEvent| false;
+        let frames = LiveFrames::new(&sink, &all);
+        let row_sink = frames.row_sink(0, row.clone());
+        assert!(!row_sink.emit(AiRunEvent::Frames {
+            items: vec![frame(1)],
+        }));
+        assert!(all.is_cancelled());
+        assert!(row.is_cancelled());
+        assert!(row_sink.is_gone());
+        assert!(!row_sink.is_active());
+        assert!(!row_sink.emit(AiRunEvent::Frames {
+            items: vec![frame(2)],
+        }));
     }
 }

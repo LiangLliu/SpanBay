@@ -58,6 +58,9 @@ impl HistoryView {
             mock_dropped: None,
             environments: Vec::new(),
             filter: HistoryFilter::default(),
+            history_retention: settings_get_impl(runtime(cx).state())
+                .data
+                .history_retention,
             search_input,
             search_debounce: Default::default(),
             loading: false,
@@ -95,6 +98,7 @@ impl HistoryView {
         cx: &mut Context<Self>,
     ) {
         self.lang = crate::ui::resolve_language(settings.general.language);
+        self.history_retention = settings.data.history_retention;
         let spaces = settings.editor.tab_size;
         self.body_viewer
             .update(cx, |v, cx| v.set_tab_size(spaces, cx));

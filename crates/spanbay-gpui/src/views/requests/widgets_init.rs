@@ -43,16 +43,16 @@ impl RequestsView {
         let kv_val_input = mk_in(sh.value(), window, cx);
         let kv_desc_input = mk_in(sh.description(), window, cx);
         let kv_file_input = mk_in(r.ph_kv_file(), window, cx);
-        let auth_f1 = mk_in("Token / Username / Key / Access Key", window, cx);
+        let auth_f1 = mk_in(r.ph_auth_identity(), window, cx);
         let auth_f2 = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Password / Value / Secret / Token URL")
+                .placeholder(r.ph_auth_secret())
                 .masked(false)
         });
-        let auth_f3 = mk_in("Client ID / Region", window, cx);
-        let auth_f4 = mk_in("Client Secret / Service", window, cx);
-        let auth_f5 = mk_in("Scope / Session Token", window, cx);
-        let auth_f6 = mk_in("Authorization URL (PKCE)", window, cx);
+        let auth_f3 = mk_in(r.ph_auth_client_region(), window, cx);
+        let auth_f4 = mk_in(r.ph_auth_secret_service(), window, cx);
+        let auth_f5 = mk_in(r.ph_auth_scope_token(), window, cx);
+        let auth_f6 = mk_in(r.ph_auth_pkce_url(), window, cx);
 
         let body_editor = mk_ed(CodeLanguage::Json, "", window, cx);
         let gql_vars_editor = mk_ed(CodeLanguage::Json, "{}", window, cx);
@@ -422,7 +422,7 @@ impl RequestsView {
             response_tasks: BTreeMap::new(),
             snippet_task: None,
             compare_est_task: None,
-            compare_stream_task: None,
+            compare_stream_tasks: BTreeMap::new(),
             tab_stream_tasks: BTreeMap::new(),
             _subscriptions: subs,
             pending_tasks: crate::bridge::TaskBag::default(),

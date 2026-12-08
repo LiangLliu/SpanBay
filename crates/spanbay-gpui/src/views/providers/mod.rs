@@ -13,6 +13,7 @@ pub mod actions_models;
 pub mod actions_provider;
 pub mod bench;
 pub mod bench_panels;
+mod bench_run;
 pub mod bench_table;
 pub mod detail;
 pub mod detail_config;
@@ -158,12 +159,14 @@ pub struct ProvidersView {
     pub sniff_modal: Option<Entity<sniff_sheet::SniffProviderSheet>>,
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<ProvidersHandoff>>,
+    pub(super) rendered_since_live_refresh: bool,
+    pub(super) live_dirty_while_hidden: bool,
     pub(super) llm_stream_task: Option<Task<()>>,
     pub(super) reload_seq: u64,
     pub(super) reload_snapshot_task: Option<Task<()>>,
     pub(super) reload_status_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl ProvidersView {
@@ -185,7 +188,7 @@ impl ProvidersView {
         let new_key_name_input = mk(pr.prov_providers_key_name(), false, window, cx);
         let new_key_secret_input = mk(pr.prov_providers_api_secret_sk(), true, window, cx);
         let new_key_group_input = mk(pr.prov_providers_group_optional(), false, window, cx);
-        let new_key_user_id_input = mk("New-Api-User (opt)", false, window, cx);
+        let new_key_user_id_input = mk(pr.prov_providers_new_api_user_opt(), false, window, cx);
         let edit_key_name_input = mk(pr.cfg_keys_name(), false, window, cx);
         let edit_key_group_input = mk(pr.prov_providers_group(), false, window, cx);
         let edit_key_notes_input = mk(pr.prov_providers_notes(), false, window, cx);
@@ -254,12 +257,14 @@ impl ProvidersView {
             sniff_modal: None,
             status_msg: None,
             pending_handoff: Cell::new(None),
+            rendered_since_live_refresh: true,
+            live_dirty_while_hidden: false,
             llm_stream_task: None,
             reload_seq: 0,
             reload_snapshot_task: None,
             reload_status_task: None,
             _subscriptions: vec![sub_s, sub_m],
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         view.ensure_llm_subscribed(cx);
         view.reload_all(cx);
@@ -329,8 +334,12 @@ impl ProvidersView {
 
 impl Render for ProvidersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.rendered_since_live_refresh = true;
+        if self.live_dirty_while_hidden {
+            self.live_dirty_while_hidden = false;
+            self.reload_all(cx);
+        }
         let p = palette(cx);
-
         if let LeftSelection::Provider(id) = self.selection.clone()
             && self.provider_tab == ProviderTab::Config
         {

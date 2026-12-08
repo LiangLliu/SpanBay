@@ -34,6 +34,7 @@ pub struct ModuleHost {
     pub(crate) settings: Option<Entity<SettingsView>>,
     active_workspace_id: Option<String>,
     active_environment_id: Option<String>,
+    pending_chat_session: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,8 +137,16 @@ impl ModuleHost {
     /// Opens a specific chat session when invoked from notifications, popover, or command palette.
     pub fn open_chat_session<V: 'static>(&mut self, session_id: String, cx: &mut Context<V>) {
         if let Some(v) = &self.chat {
+            self.pending_chat_session = None;
             v.update(cx, |c, cx| c.open_session(session_id, cx));
+        } else {
+            self.pending_chat_session = Some(session_id);
         }
+    }
+
+    /// Discards any deferred notification chat target (e.g. after navigating away or handing off).
+    pub fn clear_pending_chat_session(&mut self) {
+        self.pending_chat_session = None;
     }
 
     pub(super) fn ensure_requests<V: 'static>(
@@ -169,12 +178,16 @@ impl ModuleHost {
     ) -> Entity<ChatView> {
         let ws_id = self.active_workspace_id.clone();
         let env_id = self.active_environment_id.clone();
+        let pending_sid = self.pending_chat_session.take();
         ensure_watched(
             &mut self.chat,
             &mut self._subscriptions,
             |cx| {
                 let mut v = ChatView::new(window, cx);
                 v.set_active_binding(ws_id, env_id, cx);
+                if let Some(sid) = pending_sid {
+                    v.open_session(sid, cx);
+                }
                 v
             },
             |v| cell_has(&v.pending_handoff),
@@ -292,6 +305,7 @@ impl ModuleHost {
         window: &mut Window,
         cx: &mut Context<V>,
     ) {
+        self.pending_chat_session = None;
         let chat = self.ensure_chat(window, cx);
         chat.update(cx, |c, cx| c.open_session(session_id, cx));
     }
@@ -492,6 +506,7 @@ impl ModuleHost {
         window: &mut Window,
         cx: &mut Context<V>,
     ) {
+        self.pending_chat_session = None;
         let chat = self.ensure_chat(window, cx);
         chat.update(cx, |c, cx| {
             c.accept_handoff_draft(title, context_markdown, window, cx);
@@ -574,5 +589,67 @@ impl ModuleHost {
                 .ensure_settings(settings_section, theme_prefs, window, cx)
                 .into_any_element(),
         }
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod pending_chat_tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
+    use spanbay_desktop::runtime::DesktopRuntime;
+    use spanbay_desktop::state::NavModule;
+
+    use super::ModuleHost;
+    use crate::bridge::CoreBridge;
+
+    struct HostHarness {
+        host: ModuleHost,
+    }
+
+    impl Render for HostHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn handoff_and_non_chat_navigation_clear_stale_pending_chat_session(cx: &mut TestAppContext) {
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+        });
+        let (view, visual) = cx.add_window_view(|_, _| HostHarness {
+            host: ModuleHost::default(),
+        });
+
+        // 1. Navigating away clears deferred notification target before Chat mounts.
+        visual.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                this.host.open_chat_session("ses-stale".into(), cx);
+                assert_eq!(this.host.pending_chat_session.as_deref(), Some("ses-stale"));
+                this.host.clear_pending_chat_session();
+                assert!(this.host.pending_chat_session.is_none());
+                let _ = NavModule::Requests;
+            });
+        });
+
+        // 2. handoff_to_chat clears pending_chat_session before ensure_chat so the handoff draft
+        // does not land inside the deferred notification session.
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.host.open_chat_session("ses-old".into(), cx);
+                this.host
+                    .handoff_to_chat("Ask".into(), "ctx".into(), window, cx);
+                assert!(this.host.pending_chat_session.is_none());
+                let chat = this.host.chat.as_ref().expect("chat mounted");
+                assert!(
+                    chat.read(cx).thread.session_id.is_empty(),
+                    "handoff_to_chat must not load stale pending_chat_session"
+                );
+            });
+        });
     }
 }

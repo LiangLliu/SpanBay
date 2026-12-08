@@ -120,7 +120,7 @@ impl ChatView {
     }
 
     fn open_external_url(&mut self, url: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |_| system_open_external_impl(&url),
             |this, res, cx| {
@@ -130,7 +130,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     /// Toggles Fit / Actual size in an open image viewer modal.
@@ -147,7 +146,7 @@ impl ChatView {
         source: ImageViewerSource,
         cx: &mut Context<Self>,
     ) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| match source {
                 ImageViewerSource::Attachment(id) => agent_attachment_open_impl(state, &id),
@@ -162,7 +161,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 }
 

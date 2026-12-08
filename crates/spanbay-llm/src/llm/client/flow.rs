@@ -13,12 +13,13 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
 
+use crate::llm::capture::redact_text;
 use crate::llm::failover::first_byte_timeout;
 use crate::llm::failure::FailureKind;
 use crate::llm::health::Outcome;
 use crate::llm::hub::{HubEvent, HubFinish, HubRequest};
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::upstream::{AttemptError, UpstreamStream};
+use crate::llm::upstream::{AttemptError, UpstreamStream, carries_content};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 
@@ -34,8 +35,30 @@ use super::{
 /// restart it (`UpstreamStream::next_chunk`).
 const CHAT_IDLE_CAP: Duration = Duration::from_secs(90);
 
+/// Static placeholder used when the secret store cannot be read to redact an upstream error.
+pub(super) const CLIENT_ERROR_WITHHELD: &str =
+    "upstream returned an error (details withheld because secret redaction is unavailable)";
+
+/// Redacts `text` with the runtime's active secret needles, or returns [`CLIENT_ERROR_WITHHELD`]
+/// when the secret store cannot be read.
+pub(super) async fn redact_client_error(runtime: &Arc<LlmRuntime>, text: &str) -> String {
+    let secrets = Arc::clone(runtime.secrets());
+    match tokio::task::spawn_blocking(move || secrets.try_active_redaction_needles()).await {
+        Ok(Ok(needles)) => redact_text(text, &needles).0,
+        _ => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "llm.client",
+                "secret store unreadable, upstream error text withheld",
+            );
+            CLIENT_ERROR_WITHHELD.to_owned()
+        }
+    }
+}
+
 /// A committed stream.
 pub(super) struct Flow {
+    runtime: Arc<LlmRuntime>,
     stream: Box<UpstreamStream>,
     pending: VecDeque<HubEvent>,
     guard: HealthGuard,
@@ -89,19 +112,6 @@ pub(super) fn events(
     .boxed()
 }
 
-/// Whether `event` is content (text, reasoning or a tool call), as opposed to bookkeeping.
-fn carries_content(event: &HubEvent) -> bool {
-    matches!(
-        event,
-        HubEvent::TextDelta { .. }
-            | HubEvent::ReasoningDelta { .. }
-            | HubEvent::ReasoningItem { .. }
-            | HubEvent::RedactedReasoning { .. }
-            | HubEvent::ToolCallStart { .. }
-            | HubEvent::ServerToolStart { .. }
-    )
-}
-
 async fn step(state: State) -> Option<(Item, State)> {
     match state {
         State::Done => None,
@@ -129,14 +139,16 @@ async fn step(state: State) -> Option<(Item, State)> {
         },
         State::Flowing(mut flow) => loop {
             if let Some(event) = flow.pending.pop_front() {
-                match relay(&mut flow, event) {
+                match relay(&mut flow, event).await {
                     Ok(event) => return Some((Ok(event), State::Flowing(flow))),
                     Err(error) => return Some((Err(error), State::Done)),
                 }
             }
             match flow.stream.next_chunk().await {
                 Some(Ok(chunk)) => flow.pending.extend(chunk.events),
-                Some(Err(error)) => return Some((Err(broke(&mut flow, &error)), State::Done)),
+                Some(Err(error)) => {
+                    return Some((Err(broke(&mut flow, &error).await), State::Done));
+                }
                 None => return end(flow),
             }
         },
@@ -144,7 +156,7 @@ async fn step(state: State) -> Option<(Item, State)> {
 }
 
 /// Passes one event on, noting what it means for the row and the typed failures.
-fn relay(flow: &mut Flow, event: HubEvent) -> Result<HubEvent, ChatError> {
+async fn relay(flow: &mut Flow, event: HubEvent) -> Result<HubEvent, ChatError> {
     match &event {
         HubEvent::Error { message, .. } => {
             let kind = if flow.content_seen {
@@ -152,7 +164,6 @@ fn relay(flow: &mut Flow, event: HubEvent) -> Result<HubEvent, ChatError> {
             } else {
                 ChatErrorKind::Failed
             };
-            let text = format!("upstream stream error: {message}");
             let assessed = crate::llm::failure::FailureObservation {
                 status: None,
                 transport: Some(crate::llm::failure::Transport::StreamError),
@@ -160,6 +171,8 @@ fn relay(flow: &mut Flow, event: HubEvent) -> Result<HubEvent, ChatError> {
                 retry_after_ms: None,
             }
             .assess();
+            let safe = redact_client_error(&flow.runtime, message).await;
+            let text = format!("upstream stream error: {safe}");
             flow.guard.finish(Outcome::Failure);
             flow.journal.end(&Ended::Failed {
                 status: 200,
@@ -215,7 +228,7 @@ fn end(mut flow: Flow) -> Option<(Item, State)> {
 }
 
 /// Reading the stream failed after it was committed.
-fn broke(flow: &mut Flow, error: &AttemptError) -> ChatError {
+async fn broke(flow: &mut Flow, error: &AttemptError) -> ChatError {
     if matches!(error, AttemptError::Cancelled) {
         flow.guard.finish(Outcome::Canceled);
         flow.journal.end(&Ended::Canceled);
@@ -228,10 +241,11 @@ fn broke(flow: &mut Flow, error: &AttemptError) -> ChatError {
             format!("the upstream sent nothing for {} s", flow.idle.as_secs()),
         )
     } else {
+        let safe = redact_client_error(&flow.runtime, &error.message()).await;
         (
             ChatErrorKind::MidStream,
             error.kind(),
-            format!("the stream broke off: {}", error.message()),
+            format!("the stream broke off: {safe}"),
         )
     };
     flow.guard.finish(if error.retryable() {
@@ -334,6 +348,7 @@ async fn open(
                     attempts: std::mem::take(&mut run.not_served),
                 });
                 return Ok(Flow {
+                    runtime: Arc::clone(runtime),
                     stream: Box::new(stream),
                     pending,
                     guard: attempt.guard,
@@ -344,13 +359,13 @@ async fn open(
                 });
             }
             Err(error) => {
-                if let Some(error) = run.failed(attempt, spent, error) {
+                if let Some(error) = run.failed(attempt, spent, error).await {
                     return Err(error);
                 }
             }
         }
     }
-    Err(run.exhausted())
+    Err(run.exhausted().await)
 }
 
 type Primed = (UpstreamStream, VecDeque<HubEvent>);

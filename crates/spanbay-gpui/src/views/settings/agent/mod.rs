@@ -57,6 +57,8 @@ pub struct AgentSettingsView {
     pub model_choices: Vec<ModelChoice>,
     pub roles: Vec<AgentRoleStatus>,
     pub tools: Vec<AgentToolEntry>,
+    /// Built-in, user-visible tools pre-sorted once per load so rendering never re-sorts.
+    pub builtin_tools: Vec<AgentToolEntry>,
     pub trusted_folders: Vec<TrustedFolderRow>,
     pub permission_rules: Vec<PermissionRuleView>,
     pub rules_page: usize,
@@ -263,6 +265,7 @@ impl AgentSettingsView {
             model_choices: Vec::new(),
             roles: Vec::new(),
             tools: Vec::new(),
+            builtin_tools: Vec::new(),
             trusted_folders: Vec::new(),
             permission_rules: Vec::new(),
             rules_page: 0,

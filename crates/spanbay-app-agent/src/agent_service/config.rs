@@ -5,7 +5,6 @@
 //! connecting resolves them. The secret store is never called while `state.store()` is held. The
 //! status, restart, log and subscribe use-cases expose what `agent::mcp::McpManager` knows.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -13,10 +12,10 @@ use std::time::Instant;
 use super::tools::{builtin_available, builtin_specs, list_mcp_tools};
 use crate::agent::mcp::{
     AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpStreamEvent,
-    McpTool, McpTransportConfig, McpTrustState, TEST_ID_PREFIX, check_stdio_executable,
-    config_fingerprint, delete_server_secrets, effective_hints, externalize_transport,
-    mcp_name_key, mcp_policy_key, mcp_tool_name, prune_server_secrets,
-    resolve_transport_with_globals, tool_fingerprint, transport_secret_hints,
+    McpTool, McpTransportConfig, McpTrustState, TEST_ID_PREFIX, config_fingerprint,
+    delete_server_secrets, effective_hints, externalize_transport, mcp_name_key, mcp_policy_key,
+    mcp_tool_name, prune_server_secrets, resolve_transport_with_globals, tool_fingerprint,
+    transport_secret_hints,
 };
 use crate::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
 use crate::agent::skills::{MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill};
@@ -628,20 +627,6 @@ pub fn agent_mcp_subscribe_impl(
 /// Ends an [`agent_mcp_subscribe_impl`] subscription; returns whether it existed.
 pub fn agent_mcp_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
     state.agent.mcp.unsubscribe(subscription_id)
-}
-
-/// Checks whether a stdio MCP `command` exists as an executable file on `env["PATH"]` or the
-/// user's login-shell `PATH`, returning the resolved path string.
-///
-/// Blocking I/O: call off UI and async executor threads.
-///
-/// # Errors
-/// [`AppError::Validation`] if `command` is empty; [`AppError::Io`] if not found or not executable.
-pub fn agent_mcp_check_executable_impl(
-    command: &str,
-    env: &BTreeMap<String, String>,
-) -> Result<String, AppError> {
-    check_stdio_executable(command, env).map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Resolves `transport`'s `{{secret:mcp.*}}` and `{{global.KEY}}` placeholders on a blocking

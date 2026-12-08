@@ -106,14 +106,6 @@ pub fn messages_in_last_turns(messages: &[HubMessage], turns: usize) -> usize {
     tail_from_nth(&roles, turns, HubRole::User)
 }
 
-/// How many messages at the end of `messages` make up the last `steps` tool steps: from the
-/// `steps`-th most recent Assistant message to the end (everything when there are fewer).
-#[must_use]
-pub fn messages_in_last_steps(messages: &[HubMessage], steps: usize) -> usize {
-    let roles: Vec<HubRole> = messages.iter().map(|message| message.role).collect();
-    tail_from_nth(&roles, steps, HubRole::Assistant)
-}
-
 /// The length of the tail of `roles` that starts at the `n`-th most recent `role` (all of it when
 /// there are fewer, none for `n == 0`).
 fn tail_from_nth(roles: &[HubRole], n: usize, role: HubRole) -> usize {
@@ -407,15 +399,7 @@ pub fn prune_calls(messages: &mut [HubMessage], state: &ContextState) {
     }
 }
 
-/// The full text of the result of `call_id` in `history`, for keeping it on disk before it is
-/// pruned; `None` when it is small or was already kept when it was first cut.
-#[must_use]
-pub fn full_result_text(history: &[HubMessage], call_id: &str) -> Option<String> {
-    let refs: Vec<&HubMessage> = history.iter().collect();
-    full_result_text_by_ref(&refs, call_id)
-}
-
-/// Borrowed-slice variant of [`full_result_text`] avoiding cloning `Vec<HubMessage>`.
+/// The full text of `call_id`'s result, for keeping it on disk before pruning.
 #[must_use]
 pub fn full_result_text_by_ref(history: &[&HubMessage], call_id: &str) -> Option<String> {
     history

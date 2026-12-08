@@ -119,8 +119,13 @@ impl AgentTool for ListEnvironmentsTool {
             {
                 return error_output(&error, &[]);
             }
-            list(crate::agent_tools::app_state(ctx), ctx.session_id)
-                .unwrap_or_else(|error| error_output(&error, &[]))
+            let session = ctx.session_id.to_owned();
+            crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
+                list(state, &session)
+            })
+            .await
+            .and_then(|result| result)
+            .unwrap_or_else(|error| error_output(&error, &[]))
         })
     }
 }

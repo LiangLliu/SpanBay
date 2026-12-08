@@ -1,8 +1,8 @@
 //! Who is calling: token extraction, client lookup and the identity a request runs under.
 //!
 //! Single responsibility: client token authentication. The token is read from `Authorization: Bearer`,
-//! `x-api-key`, `x-goog-api-key` or `?key=` (a repeated header presents nothing), hashed once and
-//! compared with every cached client hash in constant time ([`crate::llm::store::match_token`]).
+//! `x-api-key`, `x-goog-api-key` or `?key=`; ambiguous or malformed credentials are rejected. It is
+//! hashed once and compared with cached client hashes in constant time ([`crate::llm::store::match_token`]).
 //! The outcome is an [`Identity`] or a refusal; a missing, unknown and revoked token are told
 //! apart only in the log (`errors::Refusal`). Presented tokens that no active client owns are
 //! rate limited (`limiter`), and a client's `last_used` is written at most once per 30 s.
@@ -127,37 +127,55 @@ impl SeenTokens {
     }
 }
 
-/// The access token a request carries: Bearer, `x-api-key`, `x-goog-api-key`, or `?key=`.
-/// A request that repeats one of the three headers is ambiguous and presents nothing.
-pub(super) fn presented_token(request: &hyper::http::request::Parts) -> Option<String> {
-    let header = |name: &str| {
-        request
-            .headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-    };
-    let repeated = ["authorization", "x-api-key", "x-goog-api-key"]
-        .iter()
-        .any(|name| request.headers.get_all(*name).iter().nth(1).is_some());
-    if repeated {
-        return None;
+/// A missing credential differs from one that was presented but cannot be authenticated.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PresentedToken {
+    Missing,
+    Token(String),
+    Malformed,
+}
+
+/// Reads exactly one credential carrier. Ambiguous, empty or invalid carriers are never anonymous.
+pub(super) fn presented_token(request: &hyper::http::request::Parts) -> PresentedToken {
+    let mut token = None;
+    for name in ["authorization", "x-api-key", "x-goog-api-key"] {
+        let mut values = request.headers.get_all(name).iter();
+        let Some(value) = values.next() else {
+            continue;
+        };
+        if token.is_some() || values.next().is_some() {
+            return PresentedToken::Malformed;
+        }
+        let Ok(value) = value.to_str() else {
+            return PresentedToken::Malformed;
+        };
+        let value = value.trim();
+        let value = if name == "authorization" {
+            match (value.get(..7), value.get(7..)) {
+                (Some(scheme), Some(value)) if scheme.eq_ignore_ascii_case("bearer ") => {
+                    value.trim()
+                }
+                _ => return PresentedToken::Malformed,
+            }
+        } else {
+            value
+        };
+        if value.is_empty() {
+            return PresentedToken::Malformed;
+        }
+        token = Some(value.to_owned());
     }
-    if let Some(auth) = header("authorization") {
-        let auth = auth.trim();
-        if auth.len() > 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
-            return Some(auth[7..].trim().to_owned());
+    if let Some(query) = request.uri.query() {
+        for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            if name == "key" {
+                if token.is_some() || value.trim().is_empty() {
+                    return PresentedToken::Malformed;
+                }
+                token = Some(value.into_owned());
+            }
         }
     }
-    if let Some(key) = header("x-api-key").or_else(|| header("x-goog-api-key")) {
-        return Some(key.trim().to_owned());
-    }
-    request
-        .uri
-        .query()
-        .and_then(|query| {
-            url::form_urlencoded::parse(query.as_bytes()).find(|(name, _)| name == "key")
-        })
-        .map(|(_, value)| value.into_owned())
+    token.map_or(PresentedToken::Missing, PresentedToken::Token)
 }
 
 /// Writes `last_used` of `client_id` on the blocking pool without waiting for it: the request
@@ -185,10 +203,10 @@ fn is_verify_request(context: &Context, parts: &hyper::http::request::Parts) -> 
 /// Authenticates the request of `context`: sets its identity, or returns the refusal response.
 ///
 /// A token that matches no active client (unknown, rotated away, revoked) is a 401 whatever
-/// `require_token` says; only a request that presents no token at all (an empty bearer value
-/// counts as none) is the anonymous caller when `require_token` is off. Refusals of a presented
-/// token are counted per (peer, token hash) on loopback and per peer in LAN mode; a request
-/// without a token is refused without counting, and a valid token is never throttled.
+/// `require_token` says; only a request that presents no credential at all is anonymous when
+/// it is off. Malformed credentials are counted and refused like an unknown token. Refusals of a
+/// presented token are counted per (peer, token hash) on loopback and per peer in LAN mode; a
+/// request without a token is refused without counting, and a valid token is never throttled.
 pub(super) async fn authorize(
     context: &Context,
     parts: &hyper::http::request::Parts,
@@ -197,10 +215,11 @@ pub(super) async fn authorize(
     let family = route.family();
     // Extra allowed hosts require tokens whatever `require_token` says.
     let require = context.llm.settings().ai.gateway.token_required();
-    let token = presented_token(parts).filter(|token| !token.is_empty());
+    let token = presented_token(parts);
     let outcome = match &token {
-        None => Ok(Err(Reason::Missing)),
-        Some(token) => context.llm.client_hashes().await.map(|hashes| {
+        PresentedToken::Missing => Ok(Err(Reason::Missing)),
+        PresentedToken::Malformed => Ok(Err(Reason::Unknown)),
+        PresentedToken::Token(token) => context.llm.client_hashes().await.map(|hashes| {
             match store::match_token(&hashes, token) {
                 TokenLookup::Active(client) => Ok(client),
                 TokenLookup::Revoked => Err(Reason::Revoked),
@@ -214,7 +233,7 @@ pub(super) async fn authorize(
     };
     let reason = match outcome {
         Ok(client) => {
-            if let Some(token) = &token {
+            if let PresentedToken::Token(token) = &token {
                 context.shared.seen_tokens.note(token);
             }
             if is_verify_request(context, parts) {
@@ -240,16 +259,16 @@ pub(super) async fn authorize(
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let peer = context.peer.ip();
     // The key never holds the token itself, only its hash.
-    let key = token.as_deref().map(|token| {
-        if context.shared.lan {
-            peer.to_string()
-        } else {
-            format!(
-                "{peer}#{}",
-                spanbay_base::crypto::sha256_hex(token.as_bytes())
-            )
-        }
-    });
+    let key = match &token {
+        PresentedToken::Missing => None,
+        PresentedToken::Malformed if context.shared.lan => Some(peer.to_string()),
+        PresentedToken::Malformed => Some(format!("{peer}#malformed")),
+        PresentedToken::Token(_) if context.shared.lan => Some(peer.to_string()),
+        PresentedToken::Token(token) => Some(format!(
+            "{peer}#{}",
+            spanbay_base::crypto::sha256_hex(token.as_bytes())
+        )),
+    };
     let verdict = context
         .shared
         .throttle
@@ -284,34 +303,43 @@ mod tests {
     }
 
     #[test]
-    fn the_token_comes_from_each_carrier_and_repeats_present_nothing() {
+    fn the_token_comes_from_each_carrier_and_repeats_are_malformed() {
         let bearer = parts(
             hyper::Request::get("/v1/models")
                 .header("authorization", "Bearer  pd_x ")
                 .body(())
                 .unwrap(),
         );
-        assert_eq!(presented_token(&bearer).as_deref(), Some("pd_x"));
+        assert_eq!(
+            presented_token(&bearer),
+            PresentedToken::Token("pd_x".into())
+        );
         let api_key = parts(
             hyper::Request::get("/v1/models")
                 .header("x-api-key", "pd_y")
                 .body(())
                 .unwrap(),
         );
-        assert_eq!(presented_token(&api_key).as_deref(), Some("pd_y"));
+        assert_eq!(
+            presented_token(&api_key),
+            PresentedToken::Token("pd_y".into())
+        );
         let goog = parts(
             hyper::Request::get("/v1beta/models")
                 .header("x-goog-api-key", "pd_z")
                 .body(())
                 .unwrap(),
         );
-        assert_eq!(presented_token(&goog).as_deref(), Some("pd_z"));
+        assert_eq!(presented_token(&goog), PresentedToken::Token("pd_z".into()));
         let query = parts(
             hyper::Request::get("/v1beta/models?a=1&key=pd_q%2B")
                 .body(())
                 .unwrap(),
         );
-        assert_eq!(presented_token(&query).as_deref(), Some("pd_q+"));
+        assert_eq!(
+            presented_token(&query),
+            PresentedToken::Token("pd_q+".into())
+        );
         let repeated = parts(
             hyper::Request::get("/v1/models")
                 .header("x-api-key", "a")
@@ -319,9 +347,9 @@ mod tests {
                 .body(())
                 .unwrap(),
         );
-        assert_eq!(presented_token(&repeated), None);
+        assert_eq!(presented_token(&repeated), PresentedToken::Malformed);
         let none = parts(hyper::Request::get("/v1/models").body(()).unwrap());
-        assert_eq!(presented_token(&none), None);
+        assert_eq!(presented_token(&none), PresentedToken::Missing);
     }
 
     #[test]

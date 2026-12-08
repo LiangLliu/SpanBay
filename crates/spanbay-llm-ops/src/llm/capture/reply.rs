@@ -1,5 +1,5 @@
 //! The merged reply of the debug drawer: the assistant output reassembled from a stored response
-//! body or stored frames with the hub decoders of `spanbay-llm-protocol`, so the webview never
+//! body or stored frames with the hub decoders of `spanbay-llm-protocol`, so the UI never
 //! decodes a protocol itself. Pure; works on redacted, possibly cut or elided captures.
 
 use serde::{Deserialize, Serialize};
@@ -190,6 +190,8 @@ fn embedding_reply(body: &CapturedBody) -> MergedReply {
     let values = json
         .pointer("/data/0/embedding")
         .or_else(|| json.pointer("/embedding/values"))
+        // Gemini `batchEmbedContents`: show the first vector instead of nothing.
+        .or_else(|| json.pointer("/embeddings/0/values"))
         .and_then(Value::as_array);
     let Some(values) = values else {
         return MergedReply::failed("The response holds no embedding vector");

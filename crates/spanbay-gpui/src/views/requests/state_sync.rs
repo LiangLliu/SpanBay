@@ -443,6 +443,14 @@ impl RequestsView {
         })
     }
 
+    /// Mutable access to a tab's response/execution fields without bumping `draft_version`.
+    pub fn tab_req_response_mut(&mut self, tab_id: &str) -> Option<&mut RequestTabState> {
+        self.tabs.iter_mut().find_map(|t| match t {
+            OpenTab::Request(r) if r.tab_id == tab_id => Some(r.as_mut()),
+            _ => None,
+        })
+    }
+
     pub fn mark_active_dirty(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active_tab_id.as_deref() else {
             return;

@@ -198,7 +198,7 @@ impl SettingsInputs {
             ),
             proxy_url: new_input(
                 masked_custom_proxy(&net.proxy_url),
-                "http://127.0.0.1:7890 or socks5h://127.0.0.1:1080",
+                crate::ui::tr(cx).settings().ph_proxy_url(),
                 window,
                 cx,
             ),
@@ -214,7 +214,7 @@ impl SettingsInputs {
             mock_log_capacity: new_input(mock.log_capacity.to_string(), "200", window, cx),
             mock_host_add: new_input(
                 String::new(),
-                "host.docker.internal or 10.0.2.2",
+                crate::ui::tr(cx).settings().ph_mock_host_add(),
                 window,
                 cx,
             ),

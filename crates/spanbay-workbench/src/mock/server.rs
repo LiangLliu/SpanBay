@@ -486,9 +486,7 @@ impl MockServerManager {
     /// [`MockLogEvent::Batch`] per 33 ms window, the first entry after a quiet spell at once),
     /// returning the subscription id. The subscription ends on [`unsubscribe_logs`], when the
     /// server stops (its last pending batch is delivered first), or when the sink reports
-    /// `false`. At most [`MAX_LOG_SUBSCRIBERS`] subscriptions are live per server; a
-    /// sink that went away is only noticed on its next emit, so a leaked subscription holds a
-    /// place until the server logs again or stops.
+    /// `false`. At most [`MAX_LOG_SUBSCRIBERS`] live subscriptions are accepted per server.
     ///
     /// Entries logged before this call are not replayed: read [`logs`](Self::logs) afterwards and
     /// de-duplicate by entry id.
@@ -821,24 +819,26 @@ fn host_allowed(headers: &http::HeaderMap, bound: SocketAddr, extra: &[String]) 
 /// `host` with `port` (`None`: no port in the header). An entry without a port accepts no port or
 /// the bound port; one with a port (a forwarded port in front of the mock) accepts only it.
 fn extra_host_matches(entry: &str, host: &str, port: Option<u16>, bound_port: u16) -> bool {
-    let entry = entry.trim();
-    let (entry_host, entry_port) = match entry.strip_prefix('[') {
-        Some(rest) => match rest.split_once(']') {
-            Some((name, tail)) => (name, tail.strip_prefix(':')),
-            None => return false,
-        },
-        None => match entry.rsplit_once(':') {
-            Some((name, port)) if !name.contains(':') => (name, Some(port)),
-            _ => (entry, None),
-        },
+    let Some((entry_host, entry_port)) = spanbay_model::validation::parse_host_port(entry.trim())
+    else {
+        return false;
     };
     let port_ok = match entry_port {
-        Some(wanted) => wanted
-            .parse::<u16>()
-            .is_ok_and(|wanted| port == Some(wanted)),
+        Some(wanted) => port == Some(wanted),
         None => port.is_none_or(|port| port == bound_port),
     };
-    port_ok && entry_host.eq_ignore_ascii_case(host.trim_matches(['[', ']']))
+    if !port_ok {
+        return false;
+    }
+    let bare_host = host.trim_matches(['[', ']']);
+    if let (Ok(entry_ip), Ok(host_ip)) = (
+        entry_host.parse::<std::net::Ipv6Addr>(),
+        bare_host.parse::<std::net::Ipv6Addr>(),
+    ) {
+        entry_ip == host_ip
+    } else {
+        entry_host.eq_ignore_ascii_case(bare_host)
+    }
 }
 
 /// A buffered response as a [`ReplyBody`].

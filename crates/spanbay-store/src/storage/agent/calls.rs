@@ -94,8 +94,8 @@ impl WorkspaceStore {
     /// never erased by a later partial one; a later value still wins. `requested_ms` keeps the
     /// first value written (when the card first appeared). The session must exist.
     pub fn upsert_tool_call(&self, call: &AgentToolCallRecord) -> Result<(), StorageError> {
-        self.connection.execute(
-            &format!(
+        self.connection
+            .prepare_cached(&format!(
                 "INSERT INTO agent_tool_calls ({CALL_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                          ?17, ?18, ?19)
@@ -112,8 +112,8 @@ impl WorkspaceStore {
                      spill_ref = COALESCE(excluded.spill_ref, spill_ref),
                      decided_by = COALESCE(excluded.decided_by, decided_by),
                      requested_ms = COALESCE(requested_ms, excluded.requested_ms)"
-            ),
-            params![
+            ))?
+            .execute(params![
                 call.session_id,
                 call.call_id,
                 call.run_id,
@@ -133,8 +133,7 @@ impl WorkspaceStore {
                 to_i64(call.output_bytes),
                 call.spill_ref,
                 call.requested_ms,
-            ],
-        )?;
+            ])?;
         Ok(())
     }
 
@@ -167,7 +166,9 @@ impl WorkspaceStore {
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
-    /// Tool calls across `run_ids` in the order they were first recorded.
+    /// Tool calls across `run_ids` in the order they were first recorded. The session of each
+    /// run narrows the scan to the `(session_id, call_id)` primary key: `agent_tool_calls` has no
+    /// index on `run_id` alone.
     pub fn list_runs_tool_calls(
         &self,
         run_ids: &[String],
@@ -178,6 +179,8 @@ impl WorkspaceStore {
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT {CALL_COLUMNS} FROM agent_tool_calls
              WHERE run_id IN (SELECT value FROM json_each(?1))
+               AND session_id IN (SELECT session_id FROM agent_runs
+                                  WHERE id IN (SELECT value FROM json_each(?1)))
              ORDER BY rowid"
         ))?;
         let rows = statement.query_map(params![serde_json::to_string(run_ids)?], call_from_row)?;
@@ -202,12 +205,12 @@ impl WorkspaceStore {
 
     /// Appends a row to the file-change journal. The session must exist.
     pub fn insert_file_change(&self, change: &FileChange) -> Result<(), StorageError> {
-        self.connection.execute(
-            &format!(
+        self.connection
+            .prepare_cached(&format!(
                 "INSERT INTO agent_file_changes ({CHANGE_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
-            ),
-            params![
+            ))?
+            .execute(params![
                 change.id,
                 change.session_id,
                 change.run_id,
@@ -221,8 +224,7 @@ impl WorkspaceStore {
                 change.status.as_str(),
                 change.created_at_ms,
                 change.folder,
-            ],
-        )?;
+            ])?;
         Ok(())
     }
 

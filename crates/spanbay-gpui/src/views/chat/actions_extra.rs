@@ -19,7 +19,6 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::services::{FilePickerSpec, HostDialog, RfdDialog};
 use spanbay_desktop::state::RunError;
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::ChatView;
@@ -102,7 +101,7 @@ impl ChatView {
         } else {
             explicit_env
         };
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let target = explicit_target.or_else(|| resolve_fallback_target(state));
@@ -138,7 +137,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
     pub fn set_sidebar_mode(&mut self, mode: ChatSidebarMode, cx: &mut Context<Self>) {
         self.sidebar_mode = mode;
@@ -151,7 +149,7 @@ impl ChatView {
 
     pub fn load_trash(&mut self, cx: &mut Context<Self>) {
         self.trash_loading_more = false;
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             |state| {
                 let filter = AgentSessionFilter {
@@ -168,11 +166,10 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn restore_session(&mut self, session_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_session_restore_impl(state, &session_id),
             |this, res, cx| {
@@ -191,7 +188,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_plan_mode(&mut self, cx: &mut Context<Self>) {
@@ -258,7 +254,7 @@ impl ChatView {
             self.question_other_inputs.remove(&call_id);
         }
         let cid_check = call_id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_question_answer_impl(state, &run_id, &call_id, answer),
             move |this, res, cx| {
@@ -277,7 +273,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn enqueue_turn(
@@ -295,7 +290,7 @@ impl ChatView {
         }
         let sid_check = sid.clone();
         let parts = attachment_parts(&backup.attachments, &text);
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 agent_queue_add_impl(&state, &sid, parts, skills, &contexts).await
@@ -322,7 +317,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     /// Steers the run behind the first waiting plan/question gate (the core settles that gate as a
@@ -355,7 +349,7 @@ impl ChatView {
             .update(cx, |c, cx| c.set_value("", window, cx));
         self.reset_composer_placeholder(window, cx);
         let sid_check = self.thread.session_id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_run_steer_impl(state, &run_id, &text, &att_ids, skills, &contexts),
             move |this, res, cx| {
@@ -385,7 +379,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
     pub fn queue_resume(&mut self, cx: &mut Context<Self>) {
         let sid = self.thread.session_id.clone();
@@ -393,7 +386,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { agent_queue_resume_impl(&state, &sid).await },
             move |this, res, cx| {
@@ -408,7 +401,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn queue_steer(&mut self, queue_id: String, cx: &mut Context<Self>) {
@@ -417,7 +409,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { agent_queue_steer_impl(&state, &sid, &queue_id).await },
             move |this, res, cx| {
@@ -439,12 +431,11 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn pick_attachments(&mut self, cx: &mut Context<Self>) {
         let sid_check = self.thread.session_id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let paths = RfdDialog.pick_files(&FilePickerSpec::default());
@@ -470,7 +461,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn bind_workspace_env(
@@ -486,7 +476,7 @@ impl ChatView {
         }
         let sid_check = sid.clone();
         let ws_for_envs = workspace_id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let updated = agent_session_bind_spanbay_impl(state, &sid, &workspace_id, env_id)?;
@@ -508,7 +498,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn bind_folder_path(&mut self, dir: String, cx: &mut Context<Self>) {
@@ -526,7 +515,7 @@ impl ChatView {
     }
 
     pub fn pick_bound_folder(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |_state| {
                 RfdDialog
@@ -539,6 +528,5 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 }

@@ -191,12 +191,23 @@ pub fn all_secrets(store: &WorkspaceStore) -> Result<Vec<NamedSecret>, AppError>
     Ok(secrets)
 }
 
+/// Static notice substituted when the secret store cannot be read and free text cannot be
+/// safely redacted before persisting or delivering it to the model or UI.
+pub const REDACTION_UNAVAILABLE_NOTICE: &str =
+    "[output withheld: secret store could not be read for redaction]";
+
 /// Expanded Vault secret needles for model-bound redaction (same vocabulary as the agent tools'
 /// redactor: global profile secrets, LLM provider API keys, proxy passwords, OAuth tokens, MCP
 /// secrets, and workspace secrets). Must be called without holding `state.store()`.
-#[must_use]
-pub fn vault_redaction_needles(state: &AppState) -> Vec<String> {
-    crate::agent::secret_guard::expand_needles(state.secrets().active_redaction_needles())
+///
+/// # Errors
+/// [`AppError`] when the secret store cannot be read; callers must fail closed and withhold
+/// unredacted free text.
+pub fn vault_redaction_needles(state: &AppState) -> Result<Vec<String>, AppError> {
+    state
+        .secrets()
+        .try_active_redaction_needles()
+        .map(crate::agent::secret_guard::expand_needles)
 }
 
 /// The collections and folders of a workspace, to name the place of a request.

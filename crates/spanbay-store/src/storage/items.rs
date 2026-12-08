@@ -25,11 +25,8 @@ impl WorkspaceStore {
     ) -> Result<(), StorageError> {
         let owner: Option<String> = self
             .connection
-            .query_row(
-                &format!("SELECT workspace_id FROM {table} WHERE id = ?1"),
-                params![id],
-                |row| row.get(0),
-            )
+            .prepare_cached(&format!("SELECT workspace_id FROM {table} WHERE id = ?1"))?
+            .query_row(params![id], |row| row.get(0))
             .optional()?;
 
         match owner {

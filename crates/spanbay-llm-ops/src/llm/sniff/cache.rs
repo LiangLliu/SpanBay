@@ -1,6 +1,6 @@
 //! The report cache behind `llm_provider_create_from_sniff`.
 //!
-//! It keeps the last 8 reports for 10 minutes by `report_id`, so the webview can only create a
+//! It keeps the last 8 reports for 10 minutes by `report_id`, so the UI can only create a
 //! provider from a report core produced itself. Pure: the clock is injected.
 
 use std::{

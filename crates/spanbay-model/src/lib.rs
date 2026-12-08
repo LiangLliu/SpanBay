@@ -61,7 +61,7 @@ pub use models::{
     ExecutionHistoryResultKind, Folder, FolderId, FormPart, GlobalProfile, GlobalProfileId,
     HistoryCheckSummary, HistoryEntryId, HistoryOrigin, HistoryOriginRef, HistorySource,
     HttpMethod, KeyValue, NetworkField, NetworkOptions, OAuth2ClientAuth, OAuth2GrantType,
-    ProfileProxyMode, ProtocolKind, RawLanguage, Request, RequestBody, RequestBodyFilePickResult,
+    ProfileProxyMode, ProtocolKind, RawLanguage, Request, RequestBody,
     RequestBodyFileValidationResult, RequestId, TlsCertificate, Workspace, WorkspaceId,
 };
 pub use models::{

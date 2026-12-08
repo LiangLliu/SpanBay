@@ -318,24 +318,6 @@ pub fn compute_all_selectable_child_indices<T>(
     indices
 }
 
-/// Filters all candidate models by `query` (case-insensitive across provider, model id, and
-/// capability labels) and groups them by provider while preserving original provider order.
-#[must_use]
-pub fn filter_and_group_models<'a>(
-    items: &'a [ModelPickerItem],
-    query: &str,
-) -> Vec<(&'a str, Vec<&'a ModelPickerItem>)> {
-    filter_and_group_model_indices(items, query)
-        .into_iter()
-        .map(|(provider, indices)| {
-            (
-                provider,
-                indices.into_iter().map(|index| &items[index]).collect(),
-            )
-        })
-        .collect()
-}
-
 fn filter_and_group_model_indices<'a>(
     items: &'a [ModelPickerItem],
     query: &str,
@@ -946,6 +928,21 @@ mod tests {
             tools: true,
             vision,
         }
+    }
+
+    fn filter_and_group_models<'a>(
+        items: &'a [ModelPickerItem],
+        query: &str,
+    ) -> Vec<(&'a str, Vec<&'a ModelPickerItem>)> {
+        filter_and_group_model_indices(items, query)
+            .into_iter()
+            .map(|(provider, indices)| {
+                (
+                    provider,
+                    indices.into_iter().map(|index| &items[index]).collect(),
+                )
+            })
+            .collect()
     }
 
     #[test]

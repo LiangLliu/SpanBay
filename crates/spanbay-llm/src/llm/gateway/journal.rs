@@ -95,6 +95,11 @@ impl Journal {
         self.capture.is_some() && self.request_bytes <= HUB_CAPTURE_MAX_BYTES
     }
 
+    /// The request context (for loading redaction needles on in-stream errors).
+    pub(super) fn context(&self) -> &Context {
+        &self.context
+    }
+
     /// Notes the targets the plan left out (`skipped: disabled`...).
     pub(super) fn planned(&mut self, plan: &Plan) {
         self.core.skipped_targets(&plan.skipped);

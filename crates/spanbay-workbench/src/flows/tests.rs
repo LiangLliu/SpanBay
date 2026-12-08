@@ -12,6 +12,7 @@ use crate::workspace::{Assertion, MockRule, MockRuleOperator, MockRuleTarget};
 async fn direct_step(
     request: Request,
     variables: Vec<EnvironmentVariable>,
+    _prepared: Option<()>,
 ) -> Result<ExecutionResult, AppError> {
     let mut execution = execute_request_with_scopes(
         &request,
@@ -28,8 +29,8 @@ async fn direct_step(
 async fn direct_scopes(
     _request: Option<Request>,
     variables: Vec<EnvironmentVariable>,
-) -> VariableScopes {
-    VariableScopes::new().with_local_vars(variables)
+) -> Result<(VariableScopes, ()), AppError> {
+    Ok((VariableScopes::new().with_local_vars(variables), ()))
 }
 
 fn request(id: &str, url: String, headers: Vec<KeyValue>) -> Request {
@@ -490,7 +491,7 @@ async fn a_skipped_step_does_not_wait_and_a_broken_condition_fails_the_step() {
         &input,
         &FlowRun::new("run_cond", 0),
         direct_scopes,
-        |_request: Request, _variables: Vec<EnvironmentVariable>| {
+        |_request: Request, _variables: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             sent.set(sent.get() + 1);
             async move { Ok(exec(200, "ok")) }
         },
@@ -548,7 +549,7 @@ async fn script_locals_and_secret_extractions_carry_through_the_run() {
         &input,
         &FlowRun::new("run_local", 0),
         direct_scopes,
-        |_request: Request, variables: Vec<EnvironmentVariable>| {
+        |_request: Request, variables: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             let call = seen.borrow().len();
             let mut snapshot: Seen = variables
                 .iter()
@@ -669,7 +670,7 @@ async fn a_cancelled_step_ends_the_flow_and_steps_see_the_flow_variables() {
         &input,
         &FlowRun::new("run_test", 0),
         direct_scopes,
-        |_request: Request, variables: Vec<EnvironmentVariable>| {
+        |_request: Request, variables: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             seen.borrow_mut()
                 .extend(variables.into_iter().map(|variable| variable.key));
             async { Err::<ExecutionResult, _>(AppError::cancelled()) }
@@ -728,7 +729,7 @@ async fn run_with_outcomes(
             ..FlowRun::new("run_test", 0)
         },
         direct_scopes,
-        |request: Request, _variables: Vec<EnvironmentVariable>| {
+        |request: Request, _variables: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             let mut timeouts = timeouts.borrow_mut();
             let outcome = outcomes[timeouts.len().min(outcomes.len() - 1)]
                 .clone()
@@ -871,7 +872,7 @@ async fn observer_explanation_and_step_serde_defaults_hold() {
             ..FlowRun::new("run_42", 1_700_000_000_000)
         },
         direct_scopes,
-        |_request: Request, _variables: Vec<EnvironmentVariable>| {
+        |_request: Request, _variables: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             let outcome = outcomes[calls.get()].clone();
             calls.set(calls.get() + 1);
             async move { Ok(outcome) }
@@ -955,7 +956,7 @@ async fn the_saved_requests_own_assertions_judge_the_step_unless_it_opts_out() {
                 &FlowRunInput::default(),
                 &FlowRun::new("run_fw1", 0),
                 direct_scopes,
-                |request: Request, _variables: Vec<EnvironmentVariable>| async move {
+                |request: Request, _variables: Vec<EnvironmentVariable>, _prepared: Option<()>| async move {
                     let mut execution = exec(200, "ok");
                     execution.assertion_results =
                         evaluate_assertions(&request.assertions, &execution);
@@ -1021,7 +1022,7 @@ async fn only_step_sends_one_request_and_is_summarized_at_its_own_index() {
         &input,
         &FlowRun::new("run_only", 0),
         direct_scopes,
-        |request: Request, _variables: Vec<EnvironmentVariable>| {
+        |request: Request, _variables: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             sent.borrow_mut().push(request.url.clone());
             async move { Ok(exec(200, "ok")) }
         },
@@ -1102,7 +1103,7 @@ async fn dag_parallel_branches_join_and_merge_variables_deterministically() {
         &FlowRunInput::default(),
         &FlowRun::new("run_dag_1", 0),
         direct_scopes,
-        |req: Request, vars: Vec<EnvironmentVariable>| {
+        |req: Request, vars: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             let scopes = VariableScopes::new().with_local_vars(vars);
             let resolved = crate::workspace::resolve_template_lenient(&req.url, &scopes);
             seen_urls.lock().unwrap().push(resolved.clone());
@@ -1192,7 +1193,7 @@ async fn dag_condition_router_matches_branch_and_skips_unmatched_subtree() {
         &FlowRunInput::default(),
         &FlowRun::new("run_dag_cond", 0),
         direct_scopes,
-        |req: Request, _| {
+        |req: Request, _, _| {
             sent.lock().unwrap().push(req.url.clone());
             async move { Ok(exec(200, r#"{"tier":"vip"}"#)) }
         },
@@ -1225,6 +1226,15 @@ async fn dag_condition_router_matches_branch_and_skips_unmatched_subtree() {
             .unwrap()
             .skipped
     );
+    let summary = summarize_run(&res, 1);
+    for step in &summary.steps {
+        let original = dag_flow
+            .steps
+            .iter()
+            .position(|candidate| candidate.id == step.step_id)
+            .unwrap();
+        assert_eq!(step.index, original, "{}", step.step_id);
+    }
 }
 
 #[test]
@@ -1242,4 +1252,234 @@ fn dag_cycle_detection_rejects_cyclic_flows_before_running() {
     let cyc = flow("f_cyc", vec![a, b]);
     let err = validate_runnable(&cyc, &HashMap::new(), &FlowRunInput::default()).unwrap_err();
     assert!(err.message().contains("cycle"), "{}", err.message());
+}
+
+#[tokio::test]
+async fn dag_halt_stops_later_ready_control_nodes() {
+    use crate::workspace::items::{FlowBranch, FlowStepKind};
+    let first = FlowStep {
+        step_kind: FlowStepKind::Condition,
+        branches: vec![FlowBranch {
+            id: "b".into(),
+            label: "bad".into(),
+            expression: "abc > 1".into(),
+            target_step_ids: Vec::new(),
+        }],
+        ..step("first", "", 0)
+    };
+    let second = FlowStep {
+        step_kind: FlowStepKind::Condition,
+        ..step("second", "", 1)
+    };
+    let result = run_flow(
+        &flow("halt", vec![first, second]),
+        &HashMap::new(),
+        &FlowRunInput::default(),
+        &FlowRun::new("run", 0),
+        direct_scopes,
+        |_: Request, _: Vec<EnvironmentVariable>, _: Option<()>| async { Ok(exec(200, "ok")) },
+    )
+    .await;
+    assert!(!result.passed);
+    assert_eq!(
+        result
+            .steps
+            .iter()
+            .map(|s| s.step_id.as_str())
+            .collect::<Vec<_>>(),
+        ["first"]
+    );
+}
+
+#[tokio::test]
+async fn prepared_context_passes_once_on_true_condition_and_stays_isolated_across_retries_and_dag()
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let next_token = AtomicUsize::new(1);
+    let seen_tokens = std::sync::Mutex::new(Vec::<(String, Option<usize>)>::new());
+
+    // Linear: conditional+retrying step gets prepared only on attempt 1; unconditional step gets
+    // None; skipped step drops its prepared token and never calls execute_step.
+    let mut cond_retry = retrying(1, vec![FlowRetryOn::Status5xx]);
+    cond_retry.id = "cond_retry".into();
+    cond_retry.condition_expression = "{{run}} == yes".into();
+    let mut cond_skip = step("cond_skip", "req_a", 1);
+    cond_skip.condition_expression = "{{run}} == no".into();
+    let uncond = step("uncond", "req_a", 2);
+
+    let linear_flow = flow("f_prep_linear", vec![cond_retry, cond_skip, uncond]);
+    let input = FlowRunInput {
+        initial_variables: std::collections::BTreeMap::from([("run".into(), "yes".into())]),
+        ..FlowRunInput::default()
+    };
+    let calls = AtomicUsize::new(0);
+    let res = run_flow(
+        &linear_flow,
+        &stub_requests(),
+        &input,
+        &FlowRun::new("run_prep_linear", 0),
+        |_req: Option<Request>, vars: Vec<EnvironmentVariable>| {
+            let tok = next_token.fetch_add(1, Ordering::SeqCst);
+            async move { Ok((VariableScopes::new().with_local_vars(vars), tok)) }
+        },
+        |req: Request, _vars: Vec<EnvironmentVariable>, prepared: Option<usize>| {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            seen_tokens
+                .lock()
+                .unwrap()
+                .push((format!("call_{call}_{}", req.id.as_str()), prepared));
+            async move {
+                if call == 0 {
+                    Ok(exec(503, "retry"))
+                } else {
+                    Ok(exec(200, "ok"))
+                }
+            }
+        },
+    )
+    .await;
+    assert!(res.passed, "{:?}", res.steps);
+    // call 0 (cond_retry attempt 1) -> Some(1); call 1 (cond_retry retry) -> None;
+    // cond_skip minted token 2 and dropped it; call 2 (uncond) -> None.
+    assert_eq!(
+        *seen_tokens.lock().unwrap(),
+        vec![
+            ("call_0_req_a".into(), Some(1)),
+            ("call_1_req_a".into(), None),
+            ("call_2_req_a".into(), None),
+        ]
+    );
+
+    // Parallel DAG branches sharing the same request_id each carry their own distinct token.
+    let root = FlowStep {
+        url_override: Some("http://stub/root".into()),
+        ..step("root", "", 0)
+    };
+    let mut branch_a = FlowStep {
+        depends_on: vec!["root".into()],
+        url_override: Some("http://stub/a".into()),
+        ..step("branch_a", "req_a", 1)
+    };
+    branch_a.condition_expression = "{{run}} == yes".into();
+    let mut branch_b = FlowStep {
+        depends_on: vec!["root".into()],
+        url_override: Some("http://stub/b".into()),
+        ..step("branch_b", "req_a", 2)
+    };
+    branch_b.condition_expression = "{{run}} == yes".into();
+    let dag_flow = flow("f_prep_dag", vec![root, branch_a, branch_b]);
+    let dag_seen = std::sync::Mutex::new(Vec::<(String, Option<String>)>::new());
+    let dag_res = run_flow(
+        &dag_flow,
+        &stub_requests(),
+        &input,
+        &FlowRun::new("run_prep_dag", 0),
+        |req: Option<Request>, vars: Vec<EnvironmentVariable>| {
+            let tag = req.map(|r| r.url).unwrap_or_default();
+            async move { Ok((VariableScopes::new().with_local_vars(vars), tag)) }
+        },
+        |req: Request, _vars: Vec<EnvironmentVariable>, prepared: Option<String>| {
+            dag_seen.lock().unwrap().push((req.url.clone(), prepared));
+            async move { Ok(exec(200, "ok")) }
+        },
+    )
+    .await;
+    assert!(dag_res.passed, "{:?}", dag_res.steps);
+    let mut dag_seen = dag_seen.into_inner().unwrap();
+    dag_seen.sort();
+    assert_eq!(
+        dag_seen,
+        vec![
+            ("http://stub/a".into(), Some("http://stub/a".into())),
+            ("http://stub/b".into(), Some("http://stub/b".into())),
+            ("http://stub/root".into(), None),
+        ]
+    );
+
+    // Prepare error fails the conditional step closed without calling execute_step (instead of
+    // silently falling back to flow variables and skipping).
+    let sender_called = AtomicUsize::new(0);
+    let mut gated = step("gated", "req_a", 0);
+    gated.condition_expression = "{{missing}} == yes".into();
+    let err_flow = flow("f_prep_err", vec![gated, step("after_err", "req_a", 1)]);
+    let err_res = run_flow(
+        &err_flow,
+        &stub_requests(),
+        &FlowRunInput::default(),
+        &FlowRun::new("run_prep_err", 0),
+        |_req: Option<Request>, _vars: Vec<EnvironmentVariable>| async {
+            Err::<(VariableScopes, ()), _>(AppError::not_found("environment was deleted"))
+        },
+        |_req: Request, _vars: Vec<EnvironmentVariable>, _prepared: Option<()>| {
+            sender_called.fetch_add(1, Ordering::SeqCst);
+            async { Ok(exec(200, "ok")) }
+        },
+    )
+    .await;
+    assert!(!err_res.passed);
+    assert_eq!(sender_called.load(Ordering::SeqCst), 0);
+    assert_eq!(err_res.steps.len(), 1);
+    assert!(!err_res.steps[0].passed && !err_res.steps[0].skipped);
+    assert_eq!(err_res.steps[0].attempts, 0);
+    assert_eq!(
+        err_res.steps[0].error.as_deref(),
+        Some("environment was deleted")
+    );
+}
+
+#[tokio::test]
+async fn dag_stops_when_preparation_or_sending_is_cancelled() {
+    use crate::workspace::items::FlowStepKind;
+
+    let router = FlowStep {
+        step_kind: FlowStepKind::Condition,
+        ..step("router", "", 0)
+    };
+    let router_flow = flow("cancel_router", vec![router]);
+    let requests = stub_requests();
+    let input = FlowRunInput::default();
+    let run = FlowRun::new("cancel_router", 0);
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_flow(
+            &router_flow,
+            &requests,
+            &input,
+            &run,
+            |_: Option<Request>, _: Vec<EnvironmentVariable>| async {
+                tokio::task::yield_now().await;
+                Err::<(VariableScopes, ()), _>(AppError::cancelled())
+            },
+            |_: Request, _: Vec<EnvironmentVariable>, _: Option<()>| async {
+                Ok(exec(200, "unexpected send"))
+            },
+        ),
+    )
+    .await
+    .expect("cancelled router must stop");
+    assert!(result.cancelled && result.steps.is_empty());
+
+    let child = FlowStep {
+        depends_on: vec!["root".into()],
+        ..step("child", "req_a", 1)
+    };
+    let request_flow = flow("cancel_send", vec![step("root", "req_a", 0), child]);
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_flow(
+            &request_flow,
+            &requests,
+            &input,
+            &run,
+            direct_scopes,
+            |_: Request, _: Vec<EnvironmentVariable>, _: Option<()>| async {
+                tokio::task::yield_now().await;
+                Err::<ExecutionResult, _>(AppError::cancelled())
+            },
+        ),
+    )
+    .await
+    .expect("cancelled send must stop");
+    assert!(result.cancelled && result.steps.is_empty());
 }

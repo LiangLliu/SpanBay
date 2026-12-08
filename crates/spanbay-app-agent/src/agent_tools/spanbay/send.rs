@@ -17,7 +17,7 @@
 //! jar in memory: cookies a response of the run sets are sent by its later sends and are gone
 //! with the run.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashSet, VecDeque};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -77,8 +77,8 @@ const CARD_HOSTS: usize = 8;
 const ERROR_TEXT_CAP: usize = 2 * 1024;
 /// Deepest nesting a shape spells out; below it a value is named by its type only.
 const SHAPE_DEPTH: usize = 8;
-/// Runs whose cookie jars and approved targets are kept before the oldest are dropped.
-const RUNS_KEPT: usize = 256;
+/// Runs and inspected calls retained before the least recently used entry is dropped.
+pub(super) const RUNS_KEPT: usize = 256;
 /// Cookies one run's jar holds; the oldest go first.
 const RUN_JAR_COOKIES: usize = 300;
 /// The placeholder name a credential value the send carried is masked with.
@@ -89,9 +89,9 @@ pub struct SendRequestTool {
     spec: ToolSpec,
     limit: RunLimit,
     /// Each run's own cookie jar, by run id.
-    jars: Mutex<HashMap<String, Vec<CookieJarEntry>>>,
+    jars: Mutex<VecDeque<(String, Vec<CookieJarEntry>)>>,
     /// The target each inspected call was shown with on its card, by [`approval_key`].
-    approved: Mutex<HashMap<String, String>>,
+    approved: Mutex<VecDeque<(String, String)>>,
 }
 
 /// Locks `mutex`, recovering from poisoning.
@@ -145,8 +145,8 @@ impl SendRequestTool {
                 }),
             ),
             limit: RunLimit::new(SENDS_PER_RUN),
-            jars: Mutex::new(HashMap::new()),
-            approved: Mutex::new(HashMap::new()),
+            jars: Mutex::new(VecDeque::new()),
+            approved: Mutex::new(VecDeque::new()),
         }
     }
 }
@@ -508,8 +508,18 @@ async fn check_resolved_host(
     match net_guard::resolve_and_validate(bare, port, true).await {
         Ok((HostClass::Public, _)) => Ok(()),
         Ok(_) => {
-            if prepared.strict && !is_declared(&declared(state, prepared)?, host) {
-                Err(private_blocked(host))
+            let strict = prepared.strict;
+            let state = state.clone();
+            let workspace = prepared.scope.workspace.id.clone();
+            let environment = prepared.environment.clone();
+            let untrusted = prepared.untrusted.clone();
+            let host = host.to_owned();
+            let declared = crate::agent_service::host::blocking(&state, move |state| {
+                declared_hosts(state, &workspace, environment.as_ref(), &untrusted)
+            })
+            .await??;
+            if strict && !is_declared(&declared, &host) {
+                Err(private_blocked(&host))
             } else {
                 Ok(())
             }
@@ -684,11 +694,16 @@ fn body_json(prepared: &Prepared, result: &ExecutionResult, secrets: &[NamedSecr
         return json!({"binary": true, "content_type": content_type, "size_bytes": result.body_size_bytes});
     }
     let size = result.body_size_bytes;
-    let parsed = serde_json::from_str::<Value>(&result.body_text).ok();
+    if prepared.view == BodyView::None {
+        return json!({"view": "none", "size_bytes": size, "content_type": content_type});
+    }
+    let parsed = (prepared.view == BodyView::Shape || prepared.path.is_some())
+        .then(|| serde_json::from_str::<Value>(&result.body_text).ok())
+        .flatten();
     let selected = match (&prepared.path, &parsed) {
-        (None, _) => parsed.clone(),
+        (None, root) => root.as_ref().map(std::borrow::Cow::Borrowed),
         (Some(path), Some(root)) => match json_path_value(root, path) {
-            Ok(found) => Some(found.map_or(Value::Null, std::borrow::Cow::into_owned)),
+            Ok(found) => Some(found.unwrap_or(std::borrow::Cow::Owned(Value::Null))),
             Err(error) => {
                 return json!({"view": prepared.view.as_str(), "size_bytes": size, "path_error": error});
             }
@@ -717,8 +732,8 @@ fn body_json(prepared: &Prepared, result: &ExecutionResult, secrets: &[NamedSecr
         }
         BodyView::Text => {
             let text = match (&prepared.path, selected) {
-                (Some(_), Some(value)) => value.to_string(),
-                _ => result.body_text.clone(),
+                (Some(_), Some(value)) => std::borrow::Cow::Owned(value.to_string()),
+                _ => std::borrow::Cow::Borrowed(result.body_text.as_str()),
             };
             json!({
                 "text": redact_for_model(&sanitize_untrusted(&text), secrets, BODY_CAP),
@@ -804,33 +819,43 @@ fn result_json(
 async fn send(
     tool: &SendRequestTool,
     ctx: &ToolContext<'_>,
-    mut prepared: Prepared,
+    prepared: Box<Prepared>,
     carried: &SentCredentials,
     approval_key: &str,
 ) -> Result<ToolOutput, AppError> {
-    let scopes = prepared.context.scopes();
-    // The card the user approved named a target; a call that would now go elsewhere (a variable
-    // or the saved request changed meanwhile) sends nothing.
-    if let Some(approved) = lock(&tool.approved).remove(approval_key)
-        && approved != approved_target(&prepared, &scopes)
-    {
-        return Err(AppError::validation(format!(
-            "The request changed after it was approved; nothing was sent. It is now: {}. Call \
-             send_request again to ask for approval.",
-            approved_target(&prepared, &scopes)
-        )));
+    let approved = {
+        let mut inspected = lock(&tool.approved);
+        let index = inspected.iter().position(|(key, _)| key == approval_key);
+        index
+            .and_then(|index| inspected.remove(index))
+            .map(|(_, target)| target)
     }
-    check_secret_hosts(crate::agent_tools::app_state(ctx), &prepared, &scopes)?;
-    let (host, needs_dns) =
-        check_literal_host(crate::agent_tools::app_state(ctx), &prepared, &scopes)?;
+    .ok_or_else(|| {
+        AppError::validation(
+            "The inspected request is no longer available; call send_request again before sending.",
+        )
+    })?;
+    let (mut prepared, host, needs_dns) = crate::agent_service::host::blocking(
+        crate::agent_tools::app_state(ctx),
+        move |state| {
+            let mut prepared = prepared;
+            let scopes = prepared.context.scopes();
+            if approved != approved_target(&prepared, &scopes) {
+                return Err(AppError::validation(format!(
+                    "The request changed after it was approved; nothing was sent. It is now: {}. Call send_request again to ask for approval.",
+                    approved_target(&prepared, &scopes)
+                )));
+            }
+            check_secret_hosts(state, &prepared, &scopes)?;
+            let (host, needs_dns) = check_literal_host(state, &prepared, &scopes)?;
+            if prepared.view == BodyView::Text && guarded_owner(state, &prepared, &host)?.is_some() {
+                prepared.view = BodyView::Shape;
+            }
+            Ok::<_, AppError>((prepared, host, needs_dns))
+        },
+    ).await??;
     if needs_dns {
         check_resolved_host(crate::agent_tools::app_state(ctx), &prepared, &host).await?;
-    }
-    // A host of another guarded environment gets the guarded view too.
-    if prepared.view == BodyView::Text
-        && guarded_owner(crate::agent_tools::app_state(ctx), &prepared, &host)?.is_some()
-    {
-        prepared.view = BodyView::Shape;
     }
     if !tool.limit.take(ctx.run_id) {
         return Err(AppError::validation(format!(
@@ -850,11 +875,19 @@ async fn send(
     } else {
         Persistence::Unrecorded(origin)
     };
-    let mut context = prepared.context.clone();
-    context.cookie_jar = lock(&tool.jars)
-        .get(ctx.run_id)
-        .cloned()
-        .unwrap_or_default();
+    let mut context = std::mem::take(&mut prepared.context);
+    context.cookie_jar = {
+        let mut jars = lock(&tool.jars);
+        let index = jars.iter().position(|(run, _)| run == ctx.run_id);
+        match index.and_then(|index| jars.remove(index)) {
+            Some(entry) => {
+                let cookies = entry.1.clone();
+                jars.push_back(entry);
+                cookies
+            }
+            None => Vec::new(),
+        }
+    };
     // A guarded environment always asks (`forced_ask`), so a call that runs there was approved:
     // the approval answers the production guard for the main request and for what its
     // pre-request scripts send, as Send's confirmation does.
@@ -865,14 +898,14 @@ async fn send(
         .then_some(true);
     let sent = tokio::time::timeout(
         Duration::from_secs(SEND_TIMEOUT_SECS),
-        execute_request_pipeline_traced(
+        Box::pin(execute_request_pipeline_traced(
             crate::agent_tools::app_state(ctx),
             prepared.request.clone(),
             context,
             ExecutionMeta::confirmed(confirmed).reporting_credentials(carried.clone()),
             Some(ctx.cancel),
             persistence,
-        ),
+        )),
     )
     .await;
     let (result, history_id) = match sent {
@@ -886,9 +919,11 @@ async fn send(
         );
     }
     let secrets = with_sent_credentials(&prepared.secrets, carried);
-    let value = result_json(&prepared, &result, history_id.as_deref(), &secrets);
-    // The response is the server's text: external data for the model.
-    Ok(json_output(&value, &secrets, RESULT_CAP).external())
+    crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |_| {
+        let value = result_json(&prepared, &result, history_id.as_deref(), &secrets);
+        json_output(&value, &secrets, RESULT_CAP).external()
+    })
+    .await
 }
 
 /// The call a card was shown for: its id and its exact arguments.
@@ -915,10 +950,12 @@ impl SendRequestTool {
             return;
         }
         let mut jars = lock(&self.jars);
-        if jars.len() >= RUNS_KEPT && !jars.contains_key(run_id) {
-            jars.clear();
-        }
-        let jar = jars.entry(run_id.to_owned()).or_default();
+        let existing = jars
+            .iter()
+            .position(|(run, _)| run == run_id)
+            .and_then(|index| jars.remove(index));
+        let mut entry = existing.unwrap_or_else(|| (run_id.to_owned(), Vec::new()));
+        let jar = &mut entry.1;
         for cookie in cookies {
             jar.retain(|old| {
                 !(old.name == cookie.name
@@ -929,15 +966,21 @@ impl SendRequestTool {
         }
         let excess = jar.len().saturating_sub(RUN_JAR_COOKIES);
         jar.drain(..excess);
+        if jars.len() >= RUNS_KEPT {
+            jars.pop_front();
+        }
+        jars.push_back(entry);
     }
 
     /// Remembers the target the card of the call under `key` showed.
-    fn remember_target(&self, key: String, target: String) {
+    pub(super) fn remember_target(&self, key: String, target: String) {
         let mut approved = lock(&self.approved);
-        if approved.len() >= RUNS_KEPT && !approved.contains_key(&key) {
-            approved.clear();
+        if let Some(index) = approved.iter().position(|(existing, _)| *existing == key) {
+            approved.remove(index);
+        } else if approved.len() >= RUNS_KEPT {
+            approved.pop_front();
         }
-        approved.insert(key, target);
+        approved.push_back((key, target));
     }
 }
 
@@ -997,7 +1040,13 @@ impl AgentTool for SendRequestTool {
                 Ok(args) => args,
                 Err(error) => return error_output(&error, &[]),
             };
-            let prepared = match prepare(crate::agent_tools::app_state(ctx), ctx.session_id, &args)
+            let session = ctx.session_id.to_owned();
+            let prepared = match crate::agent_service::host::blocking(
+                crate::agent_tools::app_state(ctx),
+                move |state| prepare(state, &session, &args).map(Box::new),
+            )
+            .await
+            .and_then(|result| result)
             {
                 Ok(prepared) => prepared,
                 Err(error) => return error_output(&error, &[]),

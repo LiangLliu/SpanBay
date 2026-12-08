@@ -17,7 +17,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::ChatThreadState;
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
+use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::ChatView;
@@ -145,7 +145,7 @@ impl ChatView {
     ) {
         let sid_for_cb = session_id.clone();
         let automatic = expected_current_title.is_some();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 agent_session_generate_title_impl(
@@ -167,7 +167,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn refresh_after_turn(&mut self, cx: &mut Context<Self>) {
@@ -177,7 +176,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let detail = agent_session_get_impl(state, &sid, AgentPageRequest::default());
@@ -249,7 +248,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn open_session(&mut self, session_id: String, cx: &mut Context<Self>) {
@@ -417,7 +415,7 @@ impl ChatView {
         let active_ws = self.active_workspace_id.clone();
         let active_env = self.active_environment_id.clone();
         let epoch = self.stream_epoch;
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let target = patch
@@ -459,7 +457,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn patch_session_by_id(
@@ -476,7 +473,7 @@ impl ChatView {
             self.session_patch_seq = self.session_patch_seq.wrapping_add(1);
             self.session_patch_seq
         });
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let updated = agent_session_update_impl(state, &sid, patch)?;
@@ -518,7 +515,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn request_permission_mode(&mut self, mode: ToolApproval, cx: &mut Context<Self>) {

@@ -150,16 +150,29 @@ pub(super) fn strip_signature_tags(protocol: Protocol, json: &mut Value) -> bool
     let mut removed = false;
     match protocol {
         Protocol::AnthropicMessages => {
-            let messages = json.get_mut("messages").and_then(Value::as_array_mut);
-            for message in messages.into_iter().flatten() {
+            let Some(messages) = json.get_mut("messages").and_then(Value::as_array_mut) else {
+                return false;
+            };
+            for message in messages.iter_mut() {
                 if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
                     let before = blocks.len();
                     blocks.retain(|block| {
-                        !(foreign(block.get("signature")) || foreign(block.get("data")))
+                        let kind = block.get("type").and_then(Value::as_str);
+                        !(kind == Some("thinking") && foreign(block.get("signature"))
+                            || kind == Some("redacted_thinking") && foreign(block.get("data")))
                     });
                     removed |= blocks.len() != before;
                 }
             }
+            // A reasoning-only turn left empty would be refused by the upstream.
+            let before = messages.len();
+            messages.retain(|message| {
+                message
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .is_none_or(|blocks| !blocks.is_empty())
+            });
+            removed |= messages.len() != before;
         }
         Protocol::Gemini => {
             let contents = json.get_mut("contents").and_then(Value::as_array_mut);
@@ -178,6 +191,168 @@ pub(super) fn strip_signature_tags(protocol: Protocol, json: &mut Value) -> bool
         _ => {}
     }
     removed
+}
+
+/// Maximum Anthropic content-block nesting depth inspected for `cache_control` markers.
+/// Legal Anthropic nesting (`message -> tool_result/search_result/document -> text`) is 2–4
+/// levels deep; this explicit bound prevents stack overflow on synthetic deep `Value` trees.
+const MAX_BLOCK_DEPTH: usize = 16;
+
+/// Whether an Anthropic content block (or any protocol-defined nested block inside `tool_result`,
+/// `search_result`, or `document.source.content`) carries a `cache_control` marker. Never enters
+/// `tool_use.input` or `tools[].input_schema`.
+fn block_has_cache_control(block: &Value, depth: usize) -> bool {
+    if depth >= MAX_BLOCK_DEPTH {
+        return false;
+    }
+    let Some(obj) = block.as_object() else {
+        return false;
+    };
+    if obj.contains_key("cache_control") {
+        return true;
+    }
+    match obj.get("type").and_then(Value::as_str) {
+        Some("tool_result" | "search_result") => obj
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|inner| {
+                inner
+                    .iter()
+                    .any(|item| block_has_cache_control(item, depth + 1))
+            }),
+        Some("document") => obj
+            .get("source")
+            .and_then(Value::as_object)
+            .and_then(|source| source.get("content"))
+            .and_then(Value::as_array)
+            .is_some_and(|inner| {
+                inner
+                    .iter()
+                    .any(|item| block_has_cache_control(item, depth + 1))
+            }),
+        _ => false,
+    }
+}
+
+/// Strips `cache_control` from an Anthropic content block and its protocol-defined nested content
+/// blocks (`tool_result.content`, `search_result.content`, `document.source.content`).
+fn strip_block_cache_control(block: &mut Value, depth: usize) -> bool {
+    if depth >= MAX_BLOCK_DEPTH {
+        return false;
+    }
+    let Some(obj) = block.as_object_mut() else {
+        return false;
+    };
+    let mut removed = obj.remove("cache_control").is_some();
+    match obj.get("type").and_then(Value::as_str) {
+        Some("tool_result" | "search_result") => {
+            if let Some(inner) = obj.get_mut("content").and_then(Value::as_array_mut) {
+                for item in inner {
+                    removed |= strip_block_cache_control(item, depth + 1);
+                }
+            }
+        }
+        Some("document") => {
+            if let Some(inner) = obj
+                .get_mut("source")
+                .and_then(Value::as_object_mut)
+                .and_then(|source| source.get_mut("content"))
+                .and_then(Value::as_array_mut)
+            {
+                for item in inner {
+                    removed |= strip_block_cache_control(item, depth + 1);
+                }
+            }
+        }
+        _ => {}
+    }
+    removed
+}
+/// Whether `value` carries a protocol cache-hint marker in any protocol-defined position.
+/// Never inspects arbitrary user data (`tools[].input_schema`, `tool_use.input`, etc.).
+#[must_use]
+pub(super) fn has_cache_control(protocol: Protocol, value: &Value) -> bool {
+    let Some(root) = value.as_object() else {
+        return false;
+    };
+    match protocol {
+        Protocol::AnthropicMessages => {
+            if root.contains_key("cache_control") {
+                return true;
+            }
+            if root
+                .get("system")
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|item| block_has_cache_control(item, 0)))
+                || root
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| {
+                        items.iter().any(|item| {
+                            item.as_object()
+                                .is_some_and(|m| m.contains_key("cache_control"))
+                        })
+                    })
+            {
+                return true;
+            }
+            root.get("messages")
+                .and_then(Value::as_array)
+                .is_some_and(|messages| {
+                    messages.iter().any(|message| {
+                        message
+                            .get("content")
+                            .and_then(Value::as_array)
+                            .is_some_and(|blocks| {
+                                blocks.iter().any(|b| block_has_cache_control(b, 0))
+                            })
+                    })
+                })
+        }
+        Protocol::OpenaiChat | Protocol::OpenaiResponses => root.contains_key("prompt_cache_key"),
+        _ => false,
+    }
+}
+
+/// Removes protocol cache-hint markers from `value` in protocol-defined positions only (a provider
+/// that refused cache hints this session gets none, same-protocol requests included), leaving
+/// user data such as `tools[].input_schema` and `tool_use.input` untouched. Returns whether any
+/// marker was removed.
+pub(super) fn strip_cache_control(protocol: Protocol, value: &mut Value) -> bool {
+    let Some(root) = value.as_object_mut() else {
+        return false;
+    };
+    match protocol {
+        Protocol::AnthropicMessages => {
+            let mut removed = root.remove("cache_control").is_some();
+            if let Some(system) = root.get_mut("system").and_then(Value::as_array_mut) {
+                for item in system {
+                    removed |= strip_block_cache_control(item, 0);
+                }
+            }
+            if let Some(tools) = root.get_mut("tools").and_then(Value::as_array_mut) {
+                for item in tools {
+                    if let Some(obj) = item.as_object_mut() {
+                        removed |= obj.remove("cache_control").is_some();
+                    }
+                }
+            }
+            if let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) {
+                for message in messages {
+                    if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
+                        for block in blocks {
+                            removed |= strip_block_cache_control(block, 0);
+                        }
+                    }
+                }
+            }
+            removed
+        }
+        Protocol::OpenaiChat | Protocol::OpenaiResponses => {
+            root.remove("prompt_cache_key").is_some()
+        }
+        _ => false,
+    }
 }
 
 /// `raw` with the values of top-level keys replaced where `edit` (given the key and the raw value
@@ -424,5 +599,146 @@ mod tests {
             cap_output(Protocol::AnthropicMessages, &step1, &json, 8192).unwrap();
         assert_eq!((field, asked), ("max_tokens", 64000));
         assert_eq!(single, step2);
+    }
+
+    #[test]
+    fn strip_cache_control_only_touches_protocol_slots_and_preserves_user_data() {
+        let mut body = serde_json::json!({
+            "model": "claude-x",
+            "cache_control": {"type": "ephemeral"},
+            "system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}],
+            "tools": [{
+                "name": "configure",
+                "cache_control": {"type": "ephemeral"},
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "cache_control": {"type": "string", "description": "HTTP Cache-Control header"}
+                    }
+                }
+            }],
+            "messages": [
+                {"role": "assistant", "content": [{
+                    "type": "tool_use",
+                    "id": "t1",
+                    "name": "configure",
+                    "cache_control": {"type": "ephemeral"},
+                    "input": {
+                        "cache_control": "no-store",
+                        "nested": {"cache_control": true}
+                    }
+                }]},
+                {"role": "user", "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "t1",
+                    "cache_control": {"type": "ephemeral"},
+                    "content": [{"type": "text", "text": "ok", "cache_control": {"type": "ephemeral"}}]
+                }]}
+            ]
+        });
+        assert!(has_cache_control(Protocol::AnthropicMessages, &body));
+        assert!(strip_cache_control(Protocol::AnthropicMessages, &mut body));
+        assert!(!has_cache_control(Protocol::AnthropicMessages, &body));
+        assert!(body.get("cache_control").is_none());
+        assert!(body["system"][0].get("cache_control").is_none());
+        assert!(body["tools"][0].get("cache_control").is_none());
+        assert!(
+            body["messages"][0]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+        assert!(
+            body["messages"][1]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+        assert!(
+            body["messages"][1]["content"][0]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+        // Schema properties and tool call arguments with the same key name stay untouched.
+        assert_eq!(
+            body["tools"][0]["input_schema"]["properties"]["cache_control"]["type"],
+            "string"
+        );
+        assert_eq!(
+            body["messages"][0]["content"][0]["input"]["cache_control"],
+            "no-store"
+        );
+        assert_eq!(
+            body["messages"][0]["content"][0]["input"]["nested"]["cache_control"],
+            true
+        );
+        // A second pass is a no-op and does not mutate user fields.
+        assert!(!strip_cache_control(Protocol::AnthropicMessages, &mut body));
+
+        // OpenAI/Responses: only top-level prompt_cache_key is touched, not tool schemas.
+        let mut openai = serde_json::json!({
+            "model": "gpt-x",
+            "prompt_cache_key": "sess-1",
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "f",
+                    "parameters": {"properties": {"prompt_cache_key": {"type": "string"}}}
+                }
+            }]
+        });
+        assert!(has_cache_control(Protocol::OpenaiChat, &openai));
+        assert!(strip_cache_control(Protocol::OpenaiChat, &mut openai));
+        assert!(!has_cache_control(Protocol::OpenaiChat, &openai));
+        assert!(openai.get("prompt_cache_key").is_none());
+        assert_eq!(
+            openai["tools"][0]["function"]["parameters"]["properties"]["prompt_cache_key"]["type"],
+            "string"
+        );
+
+        // Nested search_result.content and document.source.content blocks are detected and stripped.
+        let mut nested = serde_json::json!({
+            "model": "claude-x",
+            "messages": [{"role": "user", "content": [
+                {
+                    "type": "search_result",
+                    "source": "https://example.com",
+                    "title": "t",
+                    "content": [{"type": "text", "text": "hit", "cache_control": {"type": "ephemeral"}}]
+                },
+                {
+                    "type": "document",
+                    "source": {
+                        "type": "content",
+                        "content": [{"type": "text", "text": "doc", "cache_control": {"type": "ephemeral"}}]
+                    }
+                }
+            ]}]
+        });
+        assert!(has_cache_control(Protocol::AnthropicMessages, &nested));
+        assert!(strip_cache_control(
+            Protocol::AnthropicMessages,
+            &mut nested
+        ));
+        assert!(!has_cache_control(Protocol::AnthropicMessages, &nested));
+        assert!(
+            nested["messages"][0]["content"][0]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+        assert!(
+            nested["messages"][0]["content"][1]["source"]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn nested_cache_control_stops_at_max_block_depth() {
+        let mut block = serde_json::json!({"type": "text", "text": "leaf", "cache_control": {"type": "ephemeral"}});
+        for _ in 0..=MAX_BLOCK_DEPTH {
+            block = serde_json::json!({"type": "tool_result", "content": [block]});
+        }
+        let mut body = serde_json::json!({"model": "claude-x", "messages": [{"role": "user", "content": [block]}]});
+        assert!(!has_cache_control(Protocol::AnthropicMessages, &body));
+        assert!(!strip_cache_control(Protocol::AnthropicMessages, &mut body));
     }
 }

@@ -23,27 +23,6 @@ const AI_APPROVAL_TIMEOUT_DEFAULT_S: u32 = 600;
 /// Characters `ai.agent.global_instructions` may hold once trimmed.
 const AI_GLOBAL_INSTRUCTIONS_MAX_CHARS: usize = 4000;
 
-/// Whether `value` is a plain `host` or `host:port` (a bracketed IPv6 literal may carry a port
-/// too): no whitespace, control characters, scheme, path, user info or empty parts.
-fn is_host_port(value: &str) -> bool {
-    let (host, port) = match value.strip_prefix('[') {
-        Some(rest) => match rest.split_once(']') {
-            Some((host, "")) => (host, None),
-            Some((host, tail)) => (host, tail.strip_prefix(':')),
-            None => return false,
-        },
-        None => match value.split_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (value, None),
-        },
-    };
-    let host_ok = !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'));
-    host_ok && port.is_none_or(|port| port.parse::<u16>().is_ok_and(|port| port != 0))
-}
-
 /// A list of at most `max_items` entries, each 1 to `max_bytes` bytes without control characters.
 fn string_list(
     field: &str,
@@ -583,7 +562,7 @@ impl MockSettings {
         match self
             .extra_allowed_hosts
             .iter()
-            .find(|host| !is_host_port(host))
+            .find(|host| crate::validation::parse_host_port(host).is_none())
         {
             Some(host) => Err(AppError::validation(format!(
                 "mock.extra_allowed_hosts entries must be host or host:port: {}",
@@ -730,7 +709,7 @@ impl AiGatewaySettings {
         if let Some(host) = self
             .extra_allowed_hosts
             .iter()
-            .find(|host| !is_host_port(host))
+            .find(|host| crate::validation::parse_host_port(host).is_none())
         {
             return Err(AppError::validation(format!(
                 "ai.gateway.extra_allowed_hosts entries must be host or host:port: {}",
@@ -1486,6 +1465,21 @@ pub(super) trait Validate {
     fn extend_patch_schema(_schema: &mut serde_json::Value) {}
 }
 
+fn drop_invalid_stored_hosts(field: &str, hosts: &mut Vec<String>) {
+    hosts.retain(|host| {
+        let valid = crate::validation::parse_host_port(host).is_some();
+        if !valid {
+            let preview: String = host.chars().filter(|c| !c.is_control()).take(80).collect();
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "settings",
+                &format!("dropped invalid stored {field} entry `{preview}`"),
+            );
+        }
+        valid
+    });
+}
+
 impl Validate for MockSettings {
     fn check(&self) -> Result<(), AppError> {
         self.validate()
@@ -1495,6 +1489,7 @@ impl Validate for MockSettings {
         self.log_capacity = self
             .log_capacity
             .clamp(MOCK_LOG_CAPACITY_MIN, MOCK_LOG_CAPACITY_MAX);
+        drop_invalid_stored_hosts("mock.extra_allowed_hosts", &mut self.extra_allowed_hosts);
     }
 
     fn extend_patch_schema(schema: &mut serde_json::Value) {
@@ -1546,6 +1541,10 @@ impl Validate for AiSettings {
         if self.agent.default_permission_mode == ToolApproval::AutoAll {
             self.agent.default_permission_mode = ToolApproval::AutoReadOnly;
         }
+        drop_invalid_stored_hosts(
+            "ai.gateway.extra_allowed_hosts",
+            &mut self.gateway.extra_allowed_hosts,
+        );
         if self.gateway.forces_token() {
             self.gateway.require_token = true;
         }

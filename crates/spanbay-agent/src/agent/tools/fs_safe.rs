@@ -33,7 +33,7 @@ pub struct FileIdentity {
 
 /// The pair of an already open file; `None` where the platform has none.
 #[cfg(unix)]
-fn identity_of(meta: &std::fs::Metadata) -> Option<FileIdentity> {
+pub(crate) fn identity_of(meta: &std::fs::Metadata) -> Option<FileIdentity> {
     use std::os::unix::fs::MetadataExt;
     Some(FileIdentity {
         device: meta.dev(),
@@ -42,7 +42,7 @@ fn identity_of(meta: &std::fs::Metadata) -> Option<FileIdentity> {
 }
 
 #[cfg(not(unix))]
-fn identity_of(_meta: &std::fs::Metadata) -> Option<FileIdentity> {
+pub(crate) fn identity_of(_meta: &std::fs::Metadata) -> Option<FileIdentity> {
     None
 }
 

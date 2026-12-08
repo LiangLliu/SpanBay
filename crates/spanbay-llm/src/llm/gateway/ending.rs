@@ -102,10 +102,15 @@ pub(super) fn plan_failed(
     )
 }
 
+/// Fixed client-facing error text used when the secret store cannot be read to redact upstream
+/// free text (fail closed: never echo potentially secret-bearing provider text).
+pub(super) const UPSTREAM_ERROR_WITHHELD: &str =
+    "upstream returned an error (details withheld because secret redaction is unavailable)";
+
 /// The answer after the walk was stopped by `stop`. Text of upstream origin is redacted before
-/// the client reads it; an upstream error in the client's own dialect keeps its status and body
-/// but not its content type (see [`upstream_error`]), one in another dialect keeps its status and
-/// message in the client's error shape.
+/// the client reads it (or withheld if the secret store is unreadable); an upstream error in the
+/// client's own dialect keeps its status and body but not its content type (see [`upstream_error`]),
+/// one in another dialect keeps its status and message in the client's error shape.
 pub(super) async fn stopped(
     journal: &mut Journal,
     context: &Context,
@@ -120,9 +125,19 @@ pub(super) async fn stopped(
         }
         Stop::Answer { error, upstream } => match &error {
             AttemptError::Status { status, body, .. } => {
-                let shown = redact_text(body, &context.redaction_needles().await).0;
-                let message = provider_message(&shown);
                 let kind = error.kind();
+                let Some(needles) = context.redaction_needles().await else {
+                    return fail(
+                        journal,
+                        protocol,
+                        *status,
+                        UPSTREAM_ERROR_WITHHELD,
+                        None,
+                        kind,
+                    );
+                };
+                let shown = redact_text(body, &needles).0;
+                let message = provider_message(&shown);
                 // Another dialect's error body would not parse in the client's SDK.
                 if upstream.is_some_and(|spoken| spoken != protocol) {
                     return fail(journal, protocol, *status, &message, None, kind);
@@ -147,9 +162,13 @@ pub(super) async fn stopped(
     }
 }
 
-/// `text` with the stored secrets and seen client tokens removed.
+/// `text` with the stored secrets and seen client tokens removed, or a fixed placeholder when the
+/// secret store could not be read.
 async fn redacted(context: &Context, text: &str) -> String {
-    redact_text(text, &context.redaction_needles().await).0
+    match context.redaction_needles().await {
+        Some(needles) => redact_text(text, &needles).0,
+        None => UPSTREAM_ERROR_WITHHELD.to_owned(),
+    }
 }
 
 /// What a client reads of a failed attempt: the provider's own words, redacted, except for a
@@ -174,11 +193,23 @@ pub(super) async fn exhausted(
 ) -> Response<GatewayBody> {
     if let Some(error) = walk.take_last() {
         let status = exhausted_status(error.status());
-        let needles = context.redaction_needles().await;
-        let shown = format!(
-            "every upstream attempt failed; last: {}",
-            client_message(&error, &needles)
-        );
+        let (shown, logged) = match context.redaction_needles().await {
+            Some(needles) => (
+                format!(
+                    "every upstream attempt failed; last: {}",
+                    client_message(&error, &needles)
+                ),
+                format!("every upstream attempt failed; last: {}", error.message()),
+            ),
+            None => {
+                let detail = match error.status() {
+                    Some(401 | 403) => client_message(&error, &[]),
+                    _ => UPSTREAM_ERROR_WITHHELD.to_owned(),
+                };
+                let text = format!("every upstream attempt failed; last: {detail}");
+                (text.clone(), text)
+            }
+        };
         // A client that is told when to come back does not hammer a resting account.
         let retry_after = matches!(status, 429 | 503)
             .then(|| {
@@ -196,7 +227,7 @@ pub(super) async fn exhausted(
         let response = answer(journal, protocol, status, &shown, retry_after);
         journal.end(&Ended::Failed {
             status,
-            error: format!("every upstream attempt failed; last: {}", error.message()),
+            error: logged,
             kind: error.kind(),
         });
         return response;

@@ -40,7 +40,27 @@ fn a_full_exchange_holds_no_secret_anywhere() {
         assert!(!text.contains(secret), "{secret} leaked: {text}");
     }
     assert_eq!(count, stored.redacted_count);
-    assert_eq!(count, 6);
+    // Four body/url/frame values, two hub strings, and the three masked headers of the fixture.
+    assert_eq!(count, 9);
+    assert_eq!(
+        stored
+            .upstream_req_headers
+            .iter()
+            .filter(|header| header.redacted)
+            .count()
+            + stored
+                .client_req_headers
+                .iter()
+                .filter(|header| header.redacted)
+                .count()
+            + stored
+                .upstream_resp_headers
+                .iter()
+                .filter(|header| header.redacted)
+                .count(),
+        3,
+        "a masked header is a removed value"
+    );
 }
 
 /// Every stored text summed field by field: header names and values, URL, body texts, frame

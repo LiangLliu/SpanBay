@@ -32,6 +32,7 @@ impl McpSettingsView {
         self.field_errors.clear();
         self.json_error = None;
         self.json_preview = None;
+        self.testing_id = None;
         self.test_error = None;
         self.tools_page = 0;
         self.logs_open = false;
@@ -43,6 +44,8 @@ impl McpSettingsView {
     pub fn open_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.route = McpPageRoute::New;
         self.edit_mode = McpEditMode::Form;
+        self.testing_id = None;
+        self.test_error = None;
         self.clear_form_fields(window, cx);
         self.validate_json_live(cx);
         self.notify_parent(cx);
@@ -52,6 +55,8 @@ impl McpSettingsView {
     pub fn open_new_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.route = McpPageRoute::New;
         self.edit_mode = McpEditMode::Json;
+        self.testing_id = None;
+        self.test_error = None;
         self.clear_form_fields(window, cx);
         self.validate_json_live(cx);
         self.notify_parent(cx);
@@ -65,6 +70,9 @@ impl McpSettingsView {
             .find(|s| s.server.id == server_id)
             .cloned()
         {
+            if self.testing_id.as_deref() != Some(server_id.as_str()) {
+                self.testing_id = None;
+            }
             self.route = McpPageRoute::Detail(server_id.clone());
             self.edit_mode = McpEditMode::Form;
             self.tools_page = 0;
@@ -417,8 +425,9 @@ impl McpSettingsView {
     pub fn add_env_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_row_id;
         self.next_row_id = self.next_row_id.wrapping_add(1);
-        let key_input = cx.new(|cx| InputState::new(window, cx).placeholder("KEY"));
-        let val_input = cx.new(|cx| InputState::new(window, cx).placeholder("value"));
+        let sh = crate::ui::tr(cx).shared();
+        let key_input = cx.new(|cx| InputState::new(window, cx).placeholder(sh.key()));
+        let val_input = cx.new(|cx| InputState::new(window, cx).placeholder(sh.value()));
         self.env_rows.push(KvInputRow {
             id,
             key_input,

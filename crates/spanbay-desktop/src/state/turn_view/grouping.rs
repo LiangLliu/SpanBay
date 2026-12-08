@@ -416,6 +416,18 @@ fn build_single_assistant_turn(
     let mut all_turn_call_ids: Vec<String> = Vec::new();
     let mut min_call_start: Option<i64> = None;
     let mut max_call_end: Option<i64> = None;
+    let last_tool_step = slice.iter().rposition(|message| {
+        message.role == AgentRole::Assistant
+            && message
+                .parts
+                .iter()
+                .any(|part| matches!(part, HubPart::ToolCall { .. }))
+    });
+    let unsaved_live_tool = attach_live
+        && thread
+            .tool_calls
+            .iter()
+            .any(|call| !saved_call_ids.contains(call.call_id.as_str()));
 
     for (rel_ix, msg) in slice.iter().enumerate() {
         let abs_ix = slice_offset + rel_ix;
@@ -559,18 +571,8 @@ fn build_single_assistant_turn(
                 }
 
                 let has_tools_in_or_after = !step_tool_calls.is_empty()
-                    || slice[rel_ix + 1..].iter().any(|later| {
-                        later.role == AgentRole::Assistant
-                            && later
-                                .parts
-                                .iter()
-                                .any(|p| matches!(p, HubPart::ToolCall { .. }))
-                    })
-                    || (attach_live
-                        && thread
-                            .tool_calls
-                            .iter()
-                            .any(|c| !saved_call_ids.contains(c.call_id.as_str())));
+                    || last_tool_step.is_some_and(|index| index > rel_ix)
+                    || unsaved_live_tool;
 
                 if !joined_text.is_empty() {
                     if has_tools_in_or_after {

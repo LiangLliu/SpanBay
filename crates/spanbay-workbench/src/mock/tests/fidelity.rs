@@ -255,7 +255,12 @@ fn extra_allowed_hosts_open_the_host_guard_only_for_the_listed_names() {
     assert_eq!(with_host("10.0.2.2:1"), 403);
     assert_eq!(with_host(&format!("host.docker.internal:{port}")), 403);
     assert_eq!(with_host(&format!("evil10.0.2.2:{port}")), 403);
-
+    // Invalid bracket suffixes must not silently authorize the enclosed host.
+    manager.set_extra_allowed_hosts(vec!["[2001:db8::1]junk".into()]);
+    assert_eq!(with_host(&format!("[2001:db8::1]:{port}")), 403);
+    manager.set_extra_allowed_hosts(vec!["[2001:0db8::0001]".into()]);
+    assert_eq!(with_host(&format!("[2001:db8::1]:{port}")), 200);
+    assert_eq!(with_host(&format!("[2001:0db8:0:0:0:0:0:1]:{port}")), 200);
     manager.set_extra_allowed_hosts(Vec::new());
     assert_eq!(with_host(&format!("10.0.2.2:{port}")), 403);
 }

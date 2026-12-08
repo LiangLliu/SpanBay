@@ -7,7 +7,7 @@ use gpui_kit::{
 use spanbay_desktop::core::app::agent_context_breakdown_impl;
 use spanbay_desktop::state::ChatNotice;
 
-use crate::bridge::{runtime, spawn_async_into};
+use crate::bridge::runtime;
 use crate::ui::{
     Anchor, Disableable as _, StatusShape, btn_secondary, h_row, palette, popover,
     popover_trigger_btn, progress_bar, section_heading, status_indicator, to_hsla, v_col,
@@ -27,7 +27,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { agent_context_breakdown_impl(&state, &sid).await },
             move |this, res, cx| {
@@ -37,7 +37,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 }
 

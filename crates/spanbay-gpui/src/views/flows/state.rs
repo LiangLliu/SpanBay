@@ -144,6 +144,7 @@ pub struct FlowsView {
 
     // Execution & history playback state
     pub running: bool,
+    pub(super) running_flow_key: Option<(String, String)>,
     pub cancel_token: Option<String>,
     pub live_total: usize,
     pub live_steps: HashMap<String, FlowStepSummary>,
@@ -211,10 +212,20 @@ impl FlowsView {
         self.draft.as_mut()?.steps.iter_mut().find(|s| s.id == sid)
     }
 
+    #[must_use]
+    pub fn is_selected_flow_running(&self) -> bool {
+        flow_is_running(
+            self.running,
+            self.running_flow_key.as_ref(),
+            self.workspace_id.as_deref(),
+            self.selected_flow_id.as_deref(),
+        )
+    }
+
     /// Resolves which execution data source is currently projected onto the canvas/timeline.
     #[must_use]
     pub fn active_overlay_source(&self) -> FlowOverlaySource<'_> {
-        if self.running {
+        if self.is_selected_flow_running() {
             return FlowOverlaySource::Live {
                 steps: &self.live_steps,
             };
@@ -233,6 +244,7 @@ impl FlowsView {
         FlowOverlaySource::DesignOnly
     }
 
+    /// Runs a workspace-scoped blocking task and drops stale callbacks if the workspace changed.
     pub(super) fn run_blocking<T, Work, Done>(
         &mut self,
         cx: &mut Context<Self>,
@@ -243,7 +255,14 @@ impl FlowsView {
         Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
         Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        self.pending_tasks.spawn_blocking(cx, work, done);
+        let expected_ws = self.workspace_id.clone();
+        self.pending_tasks
+            .spawn_blocking(cx, work, move |this, res, cx| {
+                if this.workspace_id != expected_ws {
+                    return;
+                }
+                done(this, res, cx);
+            });
     }
 
     #[must_use]
@@ -267,7 +286,7 @@ impl FlowsView {
 
     #[must_use]
     pub fn step_summary_of(&self, step_id: &str) -> Option<&FlowStepSummary> {
-        if self.running {
+        if self.is_selected_flow_running() {
             return self.live_steps.get(step_id);
         }
         self.active_past_summary()?
@@ -447,7 +466,7 @@ impl FlowsView {
     }
 
     pub fn handle_stop_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.running {
+        if !self.is_selected_flow_running() {
             return false;
         }
         self.cancel_run(cx);
@@ -500,5 +519,52 @@ impl FlowsView {
         });
         cx.notify();
         true
+    }
+}
+
+/// A run counts as the selected flow only when it belongs to the current workspace and flow.
+fn flow_is_running(
+    running: bool,
+    running_flow_key: Option<&(String, String)>,
+    workspace_id: Option<&str>,
+    selected_flow_id: Option<&str>,
+) -> bool {
+    running
+        && running_flow_key.is_some_and(|(workspace, flow)| {
+            workspace_id == Some(workspace.as_str()) && selected_flow_id == Some(flow.as_str())
+        })
+}
+
+#[cfg(test)]
+mod flow_scope_tests {
+    use super::flow_is_running;
+
+    #[test]
+    fn a_run_only_marks_its_own_workspace_and_flow_as_running() {
+        let key = ("ws-a".to_owned(), "flow-1".to_owned());
+        assert!(flow_is_running(
+            true,
+            Some(&key),
+            Some("ws-a"),
+            Some("flow-1")
+        ));
+        assert!(!flow_is_running(
+            true,
+            Some(&key),
+            Some("ws-b"),
+            Some("flow-1")
+        ));
+        assert!(!flow_is_running(
+            true,
+            Some(&key),
+            Some("ws-a"),
+            Some("flow-2")
+        ));
+        assert!(!flow_is_running(
+            false,
+            Some(&key),
+            Some("ws-a"),
+            Some("flow-1")
+        ));
     }
 }

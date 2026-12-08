@@ -24,6 +24,7 @@ use crate::events::{EventSink, Sequenced};
 use crate::llm::hub::{HubImage, HubPart, HubUsage, text_of};
 
 use super::host::{blocking, new_message, persist_run, store_user_message};
+use super::model_info::resolve_model;
 use super::roles::role_target;
 use super::run::{finish, initial_summary, prepare};
 use super::sessions::load_session;
@@ -194,10 +195,16 @@ fn begin(
         }
         existing.target = Some(target.clone());
         existing.permission_mode = source.permission_mode;
-        existing.workspace_dir = source.workspace_dir.clone();
-        existing.disabled_tools = source.disabled_tools.clone();
-        existing.disabled_skills = source.disabled_skills.clone();
+        existing.workspace_dir.clone_from(&source.workspace_dir);
+        existing.disabled_tools.clone_from(&source.disabled_tools);
+        existing.disabled_skills.clone_from(&source.disabled_skills);
         existing.web_enabled = source.web_enabled;
+        existing
+            .spanbay_workspace_id
+            .clone_from(&source.spanbay_workspace_id);
+        existing
+            .spanbay_environment_id
+            .clone_from(&source.spanbay_environment_id);
         existing.parent_run_id = Some(parent.run_id.clone());
         existing.updated_at_ms = now;
         state
@@ -306,7 +313,27 @@ async fn execute(
     if run.cancel.is_cancelled() {
         return Err(AppError::cancelled());
     }
-    let prepared = prepare(state, run, &begun.session, None, Role::Subagent(kind)).await?;
+    let target = begun
+        .session
+        .target
+        .as_ref()
+        .ok_or_else(super::sessions::no_model)?;
+    let model = resolve_model(state, target).await;
+    let prepared = prepare(
+        state,
+        run,
+        &begun.session,
+        None,
+        Role::Subagent(kind),
+        model,
+        &begun.user.meta.skills,
+    )
+    .await?;
+    if !prepared.connecting.is_empty() {
+        run.emit(AgentEvent::McpConnecting {
+            server_names: prepared.connecting,
+        });
+    }
     let outcome = run_agent(
         &state.llm_client().for_session(&begun.session.id),
         &prepared.host,
@@ -352,6 +379,14 @@ async fn last_text(state: &AppState, session_id: &str) -> String {
         .unwrap_or_default()
 }
 
+struct ActiveChild(Arc<ActiveRun>);
+
+impl Drop for ActiveChild {
+    fn drop(&mut self) {
+        self.0.end_child();
+    }
+}
+
 /// Runs the child to its end and reports to the parent. Spawned so that it also finishes (row,
 /// terminal event, `SubagentFinished`) when the parent's call is abandoned after a stop.
 async fn drive(
@@ -361,6 +396,7 @@ async fn drive(
     kind: SubagentKind,
     begun: Begun,
     role: Option<RoleModel>,
+    _child: ActiveChild,
 ) -> ChildReport {
     let run = Arc::clone(&begun.run);
     parent.emit(AgentEvent::SubagentStarted {
@@ -376,7 +412,6 @@ async fn drive(
         )
         .ok();
     let session_id = begun.session.id.clone();
-    parent.begin_child();
     // A panic inside the loop (a dependency's) must still end the child's run and report.
     let loop_state = state.clone();
     let looped = tokio::spawn(async move { execute(&loop_state, &begun, kind).await }).await;
@@ -384,7 +419,6 @@ async fn drive(
         looped.unwrap_or_else(|_| Err(AppError::internal("the sub-agent stopped unexpectedly")));
     let end = end_of(&outcome);
     finish(&state, &run, outcome).await;
-    parent.end_child();
     if let Some(id) = forwarding {
         run.hub.unsubscribe(id);
     }
@@ -423,6 +457,18 @@ pub(crate) async fn run_subagent(
         brief,
         role,
     } = request;
+    parent.begin_child();
+    let child = ActiveChild(Arc::clone(&parent));
+    if !parent
+        .ensure_slot(
+            &state.agent.runs,
+            || usize::from(state.settings().ai.agent.max_concurrent_runs),
+            &parent.cancel,
+        )
+        .await
+    {
+        return Err(AppError::cancelled());
+    }
     let role = match role {
         Some(role) => {
             let (target, label) = role_target(state, role).await?;
@@ -441,14 +487,28 @@ pub(crate) async fn run_subagent(
         })
         .await??
     };
-    tokio::spawn(drive(
+    let report = tokio::spawn(drive(
         state.clone(),
-        parent,
+        Arc::clone(&parent),
         call_id,
         brief.kind,
         begun,
         role,
+        child,
     ))
     .await
-    .map_err(|_| AppError::internal("the sub-agent stopped unexpectedly"))
+    .map_err(|_| AppError::internal("the sub-agent stopped unexpectedly"))?;
+    // If the child freed the tree's slot while waiting on an approval/gate and was then cancelled
+    // alone (or superseded by a parent steer), the parent must reacquire a slot before continuing.
+    if !parent
+        .ensure_slot(
+            &state.agent.runs,
+            || usize::from(state.settings().ai.agent.max_concurrent_runs),
+            &parent.cancel,
+        )
+        .await
+    {
+        return Err(AppError::cancelled());
+    }
+    Ok(report)
 }

@@ -151,7 +151,7 @@ pub struct UsageQuery {
     /// Sources to count; empty means [`DEFAULT_SOURCES`].
     #[serde(default)]
     pub sources: Vec<UsageSource>,
-    /// Webview UTC offset in minutes (east positive).
+    /// UI UTC offset in minutes (east positive).
     #[serde(default)]
     pub tz_offset_minutes: i16,
     /// Minute-rollup mode: `Some(n)` reads `llm_usage_minute` for exactly `[from_ms, to_ms)` (by

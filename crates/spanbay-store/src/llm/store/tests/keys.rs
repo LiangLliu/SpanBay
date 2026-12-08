@@ -184,6 +184,55 @@ fn last_use_is_the_newest_row_per_key() {
 }
 
 #[test]
+fn last_use_falls_back_to_daily_rollup_for_disabled_keys() {
+    let c = connection();
+    seeded(&c, "p1", "k1");
+    let mut disabled = key("k2", "p1");
+    disabled.enabled = false;
+    save_key(&c, &disabled, Some("sk-disabled-0123456789abcdef"), 1).unwrap();
+
+    let day_ts = 1_760_000_000_000_i64;
+    for (key_id, ts) in [("k1", day_ts + 5_000), ("k2", day_ts)] {
+        let mut entry = RequestLogEntry {
+            ts_ms: ts,
+            protocol_in: "openai_chat".into(),
+            requested_model: "m".into(),
+            provider_id: Some("p1".into()),
+            key_id: Some(key_id.into()),
+            status: 200,
+            outcome: "success".into(),
+            source: "gateway".into(),
+            ..RequestLogEntry::default()
+        };
+        let delta = crate::llm::store::book_entry(
+            &mut entry,
+            &crate::llm::usage::PriceResolution::default(),
+            None,
+            0,
+        );
+        insert_log(
+            &c,
+            &LogWrite {
+                entry: &entry,
+                capture: None,
+                rollup: Some(&delta),
+            },
+        )
+        .unwrap();
+    }
+    // Prune only the disabled key's log row while every enabled key still has one.
+    c.execute("DELETE FROM llm_request_log WHERE key_id = 'k2'", [])
+        .unwrap();
+
+    let used = key_last_used(&c, 0).unwrap();
+    assert_eq!(used.get("k1"), Some(&(day_ts + 5_000)));
+    assert!(
+        used.contains_key("k2"),
+        "disabled key with daily rollup history must still report its last-use day"
+    );
+}
+
+#[test]
 fn key_names_and_notes_are_validated_and_trimmed() {
     let c = connection();
     seeded(&c, "p1", "k1");

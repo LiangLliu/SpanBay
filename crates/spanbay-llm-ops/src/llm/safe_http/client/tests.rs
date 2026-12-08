@@ -104,6 +104,7 @@ async fn the_system_route_resolver_validates_the_target_name_only() {
     let resolver = GuardedResolver {
         target: "localhost".into(),
         allow_private: false,
+        timeout: std::time::Duration::from_secs(5),
         refusal: Arc::clone(&refusal),
     };
     let name = reqwest::dns::Name::from_str("localhost").unwrap();
@@ -118,6 +119,7 @@ async fn the_system_route_resolver_validates_the_target_name_only() {
     let resolver = GuardedResolver {
         target: "api.example".into(),
         allow_private: false,
+        timeout: std::time::Duration::from_secs(5),
         refusal: RefusalSlot::default(),
     };
     let name = reqwest::dns::Name::from_str("localhost").unwrap();

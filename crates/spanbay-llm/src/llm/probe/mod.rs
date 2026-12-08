@@ -46,7 +46,7 @@ use crate::llm::hub::{HubRequest, HubResponse, HubUsage};
 use crate::llm::router::Target;
 use crate::llm::runtime::{LlmRuntime, now_ms};
 use crate::llm::store::new_request_id;
-use crate::llm::upstream::{AttemptError, Call, read_json, send_measured};
+use crate::llm::upstream::{AttemptError, Call, read_json, remaining_timeout, send_measured};
 use crate::llm::wire::Protocol;
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
@@ -454,7 +454,7 @@ async fn send_and_decode(
     timeout: Duration,
     started: Instant,
 ) -> Result<(HubResponse, u64), AttemptError> {
-    let response = send_measured(&Call {
+    let (sent, meta) = send_measured(&Call {
         runtime: ctx.runtime,
         target: ctx.target,
         protocol,
@@ -464,9 +464,14 @@ async fn send_and_decode(
         timeout,
         cancel: ctx.cancel,
     })
-    .await
-    .0?;
-    let json = read_json(response, ctx.cancel).await?;
+    .await;
+    let response = sent?;
+    let json = read_json(
+        response,
+        remaining_timeout(timeout, meta.started()),
+        ctx.cancel,
+    )
+    .await?;
     let codec = codec(protocol).ok_or_else(|| {
         AttemptError::Invalid(AppError::unsupported(format!(
             "{} is not a chat protocol",
@@ -490,7 +495,7 @@ async fn post_json(
     let started_ms = now_ms();
     let started = Instant::now();
     let outcome = async {
-        let response = send_measured(&Call {
+        let (sent, meta) = send_measured(&Call {
             runtime: ctx.runtime,
             target: ctx.target,
             protocol,
@@ -500,9 +505,14 @@ async fn post_json(
             timeout,
             cancel: ctx.cancel,
         })
+        .await;
+        let response = sent?;
+        read_json(
+            response,
+            remaining_timeout(timeout, meta.started()),
+            ctx.cancel,
+        )
         .await
-        .0?;
-        read_json(response, ctx.cancel).await
     }
     .await;
     ctx.log.record(

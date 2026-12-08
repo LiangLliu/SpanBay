@@ -890,6 +890,11 @@ fn extra_allowed_hosts_are_host_or_host_port_even_with_lan_off() {
         "gw:99999",
         "user@gw",
         "[::1",
+        "[::1]evil",
+        "[::1]:",
+        "[::1]:notaport",
+        "[not-ipv6]",
+        "a:b:c",
     ] {
         let error = patch(json!([bad])).expect_err(bad);
         assert!(
@@ -1240,4 +1245,96 @@ fn general_language_defaults_to_system_and_loads_legacy_values() {
     assert_eq!(load(r#"{"language": "zh-CN"}"#), LanguagePreference::ZhCn);
     assert_eq!(load(r#"{"language": "en"}"#), LanguagePreference::En);
     assert_eq!(load(r#"{"language": "fr-FR"}"#), LanguagePreference::System);
+}
+
+#[test]
+fn disconnected_settings_subscribers_release_slots_without_a_change() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Sink(AtomicBool);
+    impl EventSink<SettingsEvent> for Sink {
+        fn emit(&self, _: SettingsEvent) -> bool {
+            true
+        }
+        fn is_gone(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+    let hub = SettingsHub::new(Settings::default());
+    let sink = Arc::new(Sink(AtomicBool::new(false)));
+    for _ in 0..MAX_SUBSCRIBERS {
+        hub.subscribe(sink.clone()).unwrap();
+    }
+    assert!(
+        hub.subscribe(Arc::new(Sink(AtomicBool::new(false))))
+            .is_err()
+    );
+    sink.0.store(true, Ordering::SeqCst);
+    assert!(
+        hub.subscribe(Arc::new(Sink(AtomicBool::new(false))))
+            .is_ok()
+    );
+}
+
+#[test]
+fn invalid_stored_extra_allowed_hosts_are_dropped_without_resetting_other_fields() {
+    let settings = Settings::from_rows(&[
+        StoredSetting {
+            section: "mock".to_owned(),
+            version: SETTINGS_VERSION,
+            value_json: r#"{
+                "first_port": 9123,
+                "default_latency_ms": 42,
+                "extra_allowed_hosts": ["[10.0.2.2]", "host.docker.internal", "[not-ipv6]"]
+            }"#
+            .to_owned(),
+        },
+        StoredSetting {
+            section: "ai".to_owned(),
+            version: SETTINGS_VERSION,
+            value_json: r#"{
+                "gateway": {
+                    "port": 14567,
+                    "require_token": false,
+                    "extra_allowed_hosts": ["[10.0.2.2]", "gateway.local:8443", "[not-ipv6]"]
+                },
+                "agent": {
+                    "max_subagents": 6,
+                    "cost_cap_usd": 2.5
+                }
+            }"#
+            .to_owned(),
+        },
+    ]);
+    assert_eq!(settings.mock.first_port, 9123);
+    assert_eq!(settings.mock.default_latency_ms, 42);
+    assert_eq!(
+        settings.mock.extra_allowed_hosts,
+        vec!["host.docker.internal".to_owned()]
+    );
+    assert_eq!(settings.ai.gateway.port, 14567);
+    assert!(settings.ai.gateway.require_token);
+    assert_eq!(
+        settings.ai.gateway.extra_allowed_hosts,
+        vec!["gateway.local:8443".to_owned()]
+    );
+    assert_eq!(settings.ai.agent.max_subagents, 6);
+    assert_eq!(settings.ai.agent.cost_cap_usd, Some(2.5));
+
+    // New patches still strictly reject malformed IPv6 bracket entries.
+    assert!(
+        Settings::default()
+            .patched(
+                SettingsSection::Mock,
+                &serde_json::json!({"extra_allowed_hosts": ["[10.0.2.2]"]}),
+            )
+            .is_err()
+    );
+    assert!(
+        Settings::default()
+            .patched(
+                SettingsSection::Ai,
+                &serde_json::json!({"gateway": {"extra_allowed_hosts": ["[not-ipv6]"]}}),
+            )
+            .is_err()
+    );
 }

@@ -180,6 +180,73 @@ async fn a_mapped_unknown_name_is_logged_as_asked_and_named_in_a_header() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_passthrough_that_is_refused_its_cache_hints_is_retried_without_them() {
+    let up = Fake::start(|attempt, _| {
+        if attempt == 0 {
+            Reply::Json(
+                400,
+                json!({"error": {"message": "cache_control is not supported here", "type": "invalid_request_error"}}),
+            )
+        } else {
+            Reply::Json(200, canned_json(MSG, "claude", &Canned::text(&["ok"])))
+        }
+    })
+    .await;
+    let h = Harness::start(|_| {});
+    h.add_provider("a", up.port, &[MSG], &["ka"], &["claude"]);
+    let bearer = format!("Bearer {TOKEN}");
+    let sent = r#"{"model":"a/claude","max_tokens":5,"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}"#;
+    let r = h
+        .send_raw(
+            "POST",
+            "/v1/messages",
+            &[("authorization", &bearer)],
+            Some(sent.as_bytes().to_vec()),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let requests = up.requests();
+    assert_eq!(requests.len(), 2, "the same target is tried once more");
+    assert!(String::from_utf8_lossy(&requests[0].raw).contains("cache_control"));
+    assert!(
+        !String::from_utf8_lossy(&requests[1].raw).contains("cache_control"),
+        "the retry drops the hints"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gemini_path_model_is_mapped_to_the_client_default_too() {
+    let gem =
+        Fake::start(|_, _| Reply::Json(200, canned_json(GEM, "gem", &Canned::text(&["ok"])))).await;
+    let h = Harness::start(|_| {});
+    h.add_provider("a", gem.port, &[GEM], &["ka"], &["gem"]);
+    let grant = store::ModelGrant {
+        default_model: Some("a/gem".into()),
+        extend: Vec::new(),
+        unknown_model_to_default: Some(true),
+    };
+    store::grant_model(&h.db, "gc_base", &grant).unwrap();
+    h.llm.touch();
+    let bearer = format!("Bearer {TOKEN}");
+    let body = json!({"contents": [{"role": "user", "parts": [{"text": "hi"}]}]});
+    let r = h
+        .send(
+            "POST",
+            "/v1beta/models/gemini-old:generateContent",
+            &[("authorization", &bearer)],
+            Some(&body),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.headers["x-spanbay-model-mapped"], "gemini-old -> a/gem");
+    assert!(
+        gem.requests()[0]
+            .path
+            .contains("/models/gem:generateContent")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn token_counts_are_forwarded_to_messages_targets_and_marked_when_estimated() {
     let msg = Fake::start(|_, req| {
         if req.path.ends_with("/messages/count_tokens") {

@@ -4,8 +4,8 @@
 //! tool category + risk level — never commands, paths, or arguments.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use spanbay_core::{
@@ -16,7 +16,7 @@ use spanbay_core::{
         settings_get_impl, window_focused,
     },
     logging::{LogLevel, log_line},
-    model::events::{EventSink, Sequenced},
+    model::events::Sequenced,
     model::settings::{Language, NotifyWhenAway},
 };
 
@@ -28,6 +28,25 @@ const COALESCE_MS: u128 = 30_000;
 const MAX_AWAITED: usize = 8;
 
 static AWAITED: AtomicUsize = AtomicUsize::new(0);
+
+struct NotificationSlot(&'static AtomicUsize);
+
+impl NotificationSlot {
+    fn acquire(counter: &'static AtomicUsize, limit: usize) -> Option<Self> {
+        counter
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < limit).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self(counter))
+    }
+}
+
+impl Drop for NotificationSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlertKind {
@@ -125,23 +144,34 @@ pub fn plan(
     alerts
 }
 
-/// Keeps only alerts whose chat had no notification in the last 30 seconds.
-pub fn coalesce(
+/// Reserves notification slots and records a chat's cooldown only after a successful spawn.
+fn spawn_alerts(
     alerts: Vec<Alert>,
     sent: &mut HashMap<String, Instant>,
     now: Instant,
-) -> Vec<Alert> {
+    counter: &'static AtomicUsize,
+    mut spawn: impl FnMut(Alert, NotificationSlot) -> std::io::Result<()>,
+) {
     sent.retain(|_, at| now.duration_since(*at).as_millis() < COALESCE_MS);
-    alerts
-        .into_iter()
-        .filter(|alert| {
-            let fresh = !sent.contains_key(&alert.session_id);
-            if fresh {
-                sent.insert(alert.session_id.clone(), now);
+    for alert in alerts {
+        if sent.contains_key(&alert.session_id) {
+            continue;
+        }
+        let Some(slot) = NotificationSlot::acquire(counter, MAX_AWAITED) else {
+            continue;
+        };
+        let session_id = alert.session_id.clone();
+        match spawn(alert, slot) {
+            Ok(()) => {
+                sent.insert(session_id, now);
             }
-            fresh
-        })
-        .collect()
+            Err(error) => log_line(
+                LogLevel::Warn,
+                "notify",
+                &format!("notification not shown: {error}"),
+            ),
+        }
+    }
 }
 
 /// Formats `(title, body)` carrying only categories and chat name (never commands or paths).
@@ -185,45 +215,37 @@ pub fn format_text(kind: &AlertKind, chat: &str, language: Language) -> (String,
     }
 }
 
-#[derive(Default)]
-struct SinkState {
+struct NotifySink {
+    state: AppState,
+    window: Arc<dyn HostWindow>,
     previous: Option<AgentAttention>,
     sent: HashMap<String, Instant>,
 }
 
-struct NotifySink {
-    state: AppState,
-    window: Arc<dyn HostWindow>,
-    inner: Mutex<SinkState>,
-}
-
-impl EventSink<Sequenced<AgentAttention>> for NotifySink {
-    fn emit(&self, event: Sequenced<AgentAttention>) -> bool {
+impl NotifySink {
+    fn handle(&mut self, event: Sequenced<AgentAttention>) {
         let next = event.event;
         let focused = window_focused(&self.state);
         let mode = settings_get_impl(&self.state).general.notify_when_away;
-        let alerts = {
-            let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            let planned = plan(&next, inner.previous.as_ref(), focused, mode);
-            let coalesced = coalesce(planned, &mut inner.sent, Instant::now());
-            inner.previous = Some(next);
-            coalesced
-        };
-        for alert in alerts {
-            let app_state = self.state.clone();
-            let window = Arc::clone(&self.window);
-            let spawned = std::thread::Builder::new()
-                .name("spanbay-notify".to_owned())
-                .spawn(move || deliver(&app_state, &window, &alert));
-            if let Err(error) = spawned {
-                log_line(
-                    LogLevel::Warn,
-                    "notify",
-                    &format!("notification not shown: {error}"),
-                );
-            }
-        }
-        true
+        let alerts = plan(&next, self.previous.as_ref(), focused, mode);
+        self.previous = Some(next);
+        spawn_alerts(
+            alerts,
+            &mut self.sent,
+            Instant::now(),
+            &AWAITED,
+            |alert, slot| {
+                let app_state = self.state.clone();
+                let window = Arc::clone(&self.window);
+                std::thread::Builder::new()
+                    .name("spanbay-notify".to_owned())
+                    .spawn(move || {
+                        let _slot = slot;
+                        deliver(&app_state, &window, &alert);
+                    })
+                    .map(drop)
+            },
+        );
     }
 }
 
@@ -248,18 +270,12 @@ fn deliver(state: &AppState, window: &Arc<dyn HostWindow>, alert: &Alert) {
             return;
         }
     };
-    if AWAITED.fetch_add(1, Ordering::SeqCst) >= MAX_AWAITED {
-        AWAITED.fetch_sub(1, Ordering::SeqCst);
-        drop(handle);
-        return;
-    }
     handle.wait_for_action(|action| {
         if action == "default" {
             window.show_and_focus();
             window.request_open_chat(&alert.session_id);
         }
     });
-    AWAITED.fetch_sub(1, Ordering::SeqCst);
 }
 
 /// Subscribes OS away-from-window notifications to the core attention feed. Never fatal.
@@ -283,17 +299,23 @@ pub fn start_notifications(
     set_window_focused(runtime.state(), window.is_focused());
     let state = runtime.state_cloned();
     runtime.spawn_async(async move {
-        let sink = Arc::new(NotifySink {
-            state: state.clone(),
-            window,
-            inner: Mutex::new(SinkState::default()),
-        });
-        if let Err(error) = agent_attention_subscribe_impl(&state, None, sink) {
+        let (channel, mut events) = crate::streams::channel_sink();
+        if let Err(error) = agent_attention_subscribe_impl(&state, None, channel) {
             log_line(
                 LogLevel::Error,
                 "notify",
                 &format!("notifications did not start: {}", error.message()),
             );
+            return;
+        }
+        let mut sink = NotifySink {
+            state,
+            window,
+            previous: None,
+            sent: HashMap::new(),
+        };
+        while let Some(event) = events.recv().await {
+            sink.handle(event);
         }
     });
 }
@@ -303,6 +325,19 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn notification_slots_are_bounded_and_released_on_unwind() {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let slot = NotificationSlot::acquire(&COUNTER, 1).unwrap();
+        assert!(NotificationSlot::acquire(&COUNTER, 1).is_none());
+        let _ = std::panic::catch_unwind(|| {
+            let _slot = slot;
+            panic!("simulated notification failure");
+        });
+        assert_eq!(COUNTER.load(Ordering::SeqCst), 0);
+        assert!(NotificationSlot::acquire(&COUNTER, 1).is_some());
+    }
 
     fn approval(session: &str, call: &str) -> PendingApprovalSummary {
         PendingApprovalSummary {
@@ -339,26 +374,49 @@ mod tests {
     }
 
     #[test]
-    fn coalesces_per_chat_for_thirty_seconds() {
+    fn notifications_only_coalesce_after_successful_spawns() {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let mut sent = HashMap::new();
         let start = Instant::now();
         let alert = |s: &str| Alert {
             session_id: s.into(),
             kind: AlertKind::Finished { failed: false },
         };
-        assert_eq!(coalesce(vec![alert("a")], &mut sent, start).len(), 1);
-        assert_eq!(
-            coalesce(
-                vec![alert("a"), alert("b")],
-                &mut sent,
-                start + Duration::from_secs(29)
-            )
-            .len(),
-            1
+        let slots: Vec<_> = (0..MAX_AWAITED)
+            .map(|_| NotificationSlot::acquire(&COUNTER, MAX_AWAITED).unwrap())
+            .collect();
+        let mut shown = Vec::new();
+        spawn_alerts(vec![alert("a")], &mut sent, start, &COUNTER, |alert, _| {
+            shown.push(alert.session_id);
+            Ok(())
+        });
+        assert!(shown.is_empty() && sent.is_empty());
+        drop(slots);
+
+        spawn_alerts(vec![alert("a")], &mut sent, start, &COUNTER, |_, _| {
+            Err(std::io::Error::other("thread spawn failed"))
+        });
+        assert!(sent.is_empty());
+        let mut spawn = |alert: Alert, _slot| {
+            shown.push(alert.session_id);
+            Ok(())
+        };
+        spawn_alerts(vec![alert("a")], &mut sent, start, &COUNTER, &mut spawn);
+        spawn_alerts(
+            vec![alert("a"), alert("b")],
+            &mut sent,
+            start + Duration::from_secs(29),
+            &COUNTER,
+            &mut spawn,
         );
-        assert_eq!(
-            coalesce(vec![alert("a")], &mut sent, start + Duration::from_secs(30)).len(),
-            1
+        spawn_alerts(
+            vec![alert("a")],
+            &mut sent,
+            start + Duration::from_secs(30),
+            &COUNTER,
+            &mut spawn,
         );
+        assert_eq!(shown, ["a", "b", "a"]);
+        assert_eq!(COUNTER.load(Ordering::SeqCst), 0);
     }
 }

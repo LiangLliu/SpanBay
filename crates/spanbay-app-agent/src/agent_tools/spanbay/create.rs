@@ -26,6 +26,7 @@ use crate::agent::tools::{
 };
 use crate::agent_service::request_changes::{RequestChangeKey, journal_request_write, put_before};
 use crate::app::{AppState, command_error, current_time_ms};
+use crate::cancel::CancelToken;
 use crate::error::AppError;
 use crate::secrets::redact_secrets;
 use crate::workspace::models::{Collection, Folder, NetworkOptions, Request};
@@ -662,22 +663,29 @@ fn diff_text(plan: &Plan) -> String {
 
 /// Writes the plan in one transaction: missing folders, the request, its agent marker and its
 /// journal row. The before state is the request as stored when the transaction starts.
-fn apply(ctx: &ToolContext<'_>, mut plan: Plan) -> Result<ToolOutput, AppError> {
-    let state = crate::agent_tools::app_state(ctx);
+fn apply(
+    state: &AppState,
+    key: &RequestChangeKey<'_>,
+    mut plan: Plan,
+    cancel: &CancelToken,
+) -> Result<(ToolOutput, Option<ToolEvent>), AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::cancelled());
+    }
     let workspace_id = plan.scope.workspace.id.as_str().to_owned();
-    let key = RequestChangeKey {
-        session_id: ctx.session_id,
-        run_id: ctx.run_id,
-        call_id: ctx.call_id,
-    };
     // The before blob goes to the blob store first; without one the write is not journaled.
     let before_blob = put_before(state, plan.existing.as_ref());
     let summary;
     let journaled;
     {
         let store = state.store();
-        let (place, row) = store.with_transaction(
+        let (place, row, tree) = store.with_transaction(
             |_| {
+                // Re-check after acquiring the store mutex and write transaction lock so a
+                // cancellation that arrived while waiting leaves zero database side effects.
+                if cancel.is_cancelled() {
+                    return Err(AppError::cancelled());
+                }
                 let before = match &plan.existing {
                     Some(existing) => store
                         .get_request(&plan.scope.workspace.id, &existing.id)
@@ -727,7 +735,7 @@ fn apply(ctx: &ToolContext<'_>, mut plan: Plan) -> Result<ToolOutput, AppError> 
                         journal_request_write(
                             state,
                             &store,
-                            &key,
+                            key,
                             before.as_ref(),
                             before_sha256.clone(),
                             &after,
@@ -737,12 +745,15 @@ fn apply(ctx: &ToolContext<'_>, mut plan: Plan) -> Result<ToolOutput, AppError> 
                     }
                     Err(_) => None,
                 };
-                Ok((place, row))
+                // If cancelled before commit, return Err so SQLite rolls back the transaction.
+                if cancel.is_cancelled() {
+                    return Err(AppError::cancelled());
+                }
+                Ok((place, row, tree))
             },
             |error| AppError::database(error.to_string()),
         )?;
         journaled = row;
-        let tree = Tree::load(&store, &plan.scope.workspace.id)?;
         summary = match &plan.existing {
             None => format!(
                 "Created {} ({}) in {place}",
@@ -771,18 +782,16 @@ fn apply(ctx: &ToolContext<'_>, mut plan: Plan) -> Result<ToolOutput, AppError> 
             }
         };
     }
-    if let (Some(row), Some(events)) = (&journaled, ctx.events) {
-        events(ToolEvent::FileChanged {
-            path: row.path.clone(),
-            kind: if plan.existing.is_some() {
-                crate::agent::tools::FileChangeKind::Edit
-            } else {
-                crate::agent::tools::FileChangeKind::Create
-            },
-            added: row.added,
-            removed: row.removed,
-        });
-    }
+    let event = journaled.as_ref().map(|row| ToolEvent::FileChanged {
+        path: row.path.clone(),
+        kind: if plan.existing.is_some() {
+            crate::agent::tools::FileChangeKind::Edit
+        } else {
+            crate::agent::tools::FileChangeKind::Create
+        },
+        added: row.added,
+        removed: row.removed,
+    });
     state.sync.notify_changed();
     let mut value = json!({
         "message": summary,
@@ -800,7 +809,7 @@ fn apply(ctx: &ToolContext<'_>, mut plan: Plan) -> Result<ToolOutput, AppError> 
     if journaled.is_none() {
         value["undo"] = json!("not recorded: this change cannot be undone from the Changes tab");
     }
-    Ok(json_output(&value, &plan.secrets, RESULT_CAP))
+    Ok((json_output(&value, &plan.secrets, RESULT_CAP), event))
 }
 
 impl AgentTool for CreateRequestTool {
@@ -834,16 +843,45 @@ impl AgentTool for CreateRequestTool {
 
     fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
+            if ctx.cancel.is_cancelled() {
+                return error_output(&AppError::cancelled(), &[]);
+            }
             let args: CreateArgs = match parse_args(&self.spec.input_schema, &arguments) {
                 Ok(args) => args,
                 Err(error) => return error_output(&error, &[]),
             };
-            let plan = match plan(crate::agent_tools::app_state(ctx), ctx.session_id, &args) {
-                Ok(plan) => plan,
-                Err(error) => return error_output(&error, &[]),
-            };
-            let secrets = plan.secrets.clone();
-            apply(ctx, plan).unwrap_or_else(|error| error_output(&error, &secrets))
+            let (session_id, run_id, call_id, cancel) = (
+                ctx.session_id.to_owned(),
+                ctx.run_id.to_owned(),
+                ctx.call_id.to_owned(),
+                ctx.cancel.clone(),
+            );
+            let result = crate::agent_service::host::blocking(
+                crate::agent_tools::app_state(ctx),
+                move |state| {
+                    if cancel.is_cancelled() {
+                        return Err(AppError::cancelled());
+                    }
+                    let plan = plan(state, &session_id, &args)?;
+                    let key = RequestChangeKey {
+                        session_id: &session_id,
+                        run_id: &run_id,
+                        call_id: &call_id,
+                    };
+                    apply(state, &key, plan, &cancel)
+                },
+            )
+            .await
+            .and_then(|result| result);
+            match result {
+                Ok((output, event)) => {
+                    if let (Some(event), Some(events)) = (event, ctx.events) {
+                        events(event);
+                    }
+                    output
+                }
+                Err(error) => error_output(&error, &[]),
+            }
         })
     }
 }

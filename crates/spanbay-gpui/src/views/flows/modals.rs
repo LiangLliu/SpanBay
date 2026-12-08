@@ -419,18 +419,17 @@ fn render_request_picker(
 ) -> AnyElement {
     let p = palette(cx);
     let fl = crate::ui::Tr(view.lang).flows();
-    let q = view
-        .req_picker_search
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
+    let search = view.req_picker_search.read(cx);
+    let raw_q = search.value();
+    let q = raw_q.trim();
     let mut list = v_col().w_full().gap(px(4.0));
     let matched: Vec<_> = view
         .requests
         .iter()
         .filter(|r| {
-            q.is_empty() || r.name.to_lowercase().contains(&q) || r.url.to_lowercase().contains(&q)
+            q.is_empty()
+                || spanbay_desktop::state::palette::contains_case_insensitive(&r.name, q)
+                || spanbay_desktop::state::palette::contains_case_insensitive(&r.url, q)
         })
         .collect();
     if matched.is_empty() {

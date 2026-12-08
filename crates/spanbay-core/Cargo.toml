@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-core"
-description = "Desktop runtime assembly: post-paint startup and shutdown orchestration across the use-case crates, the facade the Tauri shell imports, and the cross-crate integration tests."
+description = "Desktop runtime assembly: post-paint startup and shutdown orchestration across the use-case crates, the facade the desktop shell imports, and the cross-crate integration tests."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -35,4 +35,3 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [lib]
 doctest = false
-test = false

@@ -125,6 +125,41 @@ fn log_truncation_header_budget_capacity_shrink_and_subscriptions_work() {
 }
 
 #[test]
+fn disconnected_log_subscribers_release_idle_slots() {
+    use crate::events::{EventSink, MockLogEvent, NoEvents};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct Gone(AtomicBool);
+    impl EventSink<MockLogEvent> for Gone {
+        fn emit(&self, _: MockLogEvent) -> bool {
+            true
+        }
+        fn is_gone(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+    let manager = MockServerManager::new();
+    manager.start(server(Vec::new())).unwrap();
+    let sink = Arc::new(Gone(AtomicBool::new(false)));
+    for _ in 0..super::super::server::MAX_LOG_SUBSCRIBERS {
+        manager.subscribe_logs("mock_flow", sink.clone()).unwrap();
+    }
+    assert!(
+        manager
+            .subscribe_logs("mock_flow", Arc::new(NoEvents))
+            .is_err()
+    );
+    sink.0.store(true, Ordering::SeqCst);
+    assert!(
+        manager
+            .subscribe_logs("mock_flow", Arc::new(NoEvents))
+            .is_ok()
+    );
+}
+
+#[test]
 fn timing_phases_and_serde_backward_compatibility_hold() {
     let upstream_manager = MockServerManager::new();
     let mut upstream = server(vec![route(

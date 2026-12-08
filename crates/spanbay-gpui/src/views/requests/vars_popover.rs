@@ -222,7 +222,9 @@ pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsVi
                     v.var_pop_edit_val.clone(),
                 )
             };
-            let q = search_input_ent.read(pop_cx).value().trim().to_lowercase();
+            let search = search_input_ent.read(pop_cx);
+            let raw_q = search.value();
+            let q = raw_q.trim();
 
             let mut col = v_col().w(px(380.0)).max_h(px(420.0)).gap(px(6.0));
             let ent_m = ent.clone();
@@ -365,10 +367,10 @@ pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsVi
                 })
                 .filter(|v| {
                     q.is_empty()
-                        || contains_case_insensitive(&v.name, &q)
+                        || contains_case_insensitive(&v.name, q)
                         || v.value
                             .as_deref()
-                            .is_some_and(|val| contains_case_insensitive(val, &q))
+                            .is_some_and(|val| contains_case_insensitive(val, q))
                 })
                 .collect();
 

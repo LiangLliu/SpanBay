@@ -33,6 +33,25 @@ const NON_CONTENT_FIELDS: [&str; 9] = [
     "revision",
 ];
 
+/// Sorts JSON object keys recursively so [`content_revision`] is deterministic regardless of
+/// `serde_json/preserve_order` feature unification (where `Map::remove` uses `swap_remove`).
+fn canonicalize_json(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map
+                .into_iter()
+                .map(|(k, v)| (k, canonicalize_json(v)))
+                .collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            serde_json::Value::Object(entries.into_iter().collect())
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(canonicalize_json).collect())
+        }
+        other => other,
+    }
+}
+
 /// The first 8 bytes (hex) of the SHA-256 of `item`'s JSON without [`NON_CONTENT_FIELDS`]. Stable
 /// across launches (a restored tab keeps a valid revision) and equal for equal content. A request
 /// or folder holds nothing the webview does not already see, so a plain digest reveals nothing.
@@ -43,7 +62,8 @@ fn content_revision(item: &impl serde::Serialize) -> String {
             fields.remove(key);
         }
     }
-    hex_lower(&sha256(value.to_string().as_bytes())[..8])
+    let canonical = canonicalize_json(value);
+    hex_lower(&sha256(canonical.to_string().as_bytes())[..8])
 }
 
 /// The revision of a saved request (see [`content_revision`]).
@@ -231,9 +251,10 @@ pub fn folder_save_checked_impl(
     Ok(with_folder_revision(folder))
 }
 
+#[cfg(test)]
 /// Lists the folders of a workspace's collection; an unknown collection, or one owned by another
 /// workspace, is `NotFound`.
-pub fn folder_list_impl(
+pub(crate) fn folder_list_impl(
     state: &AppState,
     workspace_id: String,
     collection_id: String,

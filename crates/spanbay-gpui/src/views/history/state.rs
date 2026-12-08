@@ -99,6 +99,8 @@ pub struct HistoryView {
 
     // Active server-side query filter
     pub filter: HistoryFilter,
+    /// Cached `data.history_retention`; re-read only when settings change, never per frame.
+    pub history_retention: u32,
     pub search_input: Entity<InputState>,
     pub search_debounce: SearchDebounceState,
     pub loading: bool,

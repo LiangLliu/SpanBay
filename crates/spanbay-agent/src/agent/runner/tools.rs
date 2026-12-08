@@ -468,7 +468,7 @@ impl<H: RunHost> CallRun<'_, H> {
         call: &ToolCall,
         parts: Vec<HubPart>,
         own_cap: Option<usize>,
-    ) -> (Vec<HubPart>, Kept) {
+    ) -> (Vec<HubPart>, Kept, bool) {
         let host_cap = self
             .learned_cap
             .map_or(self.host.result_cap_bytes(), |learned| {
@@ -479,7 +479,7 @@ impl<H: RunHost> CallRun<'_, H> {
             .find(|(name, _)| *name == call.name)
             .map_or(host_cap, |(_, short)| host_cap.min(*short));
         let cap = own_cap.map_or(cap, |own| cap.min(own));
-        let parts = self.host.redact(parts);
+        let (parts, withheld) = self.host.redact(parts).await;
         let text = text_of(&parts);
         let output_bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
         // Check combined text across all text parts (not just individual parts), so multi-part
@@ -491,9 +491,10 @@ impl<H: RunHost> CallRun<'_, H> {
                 truncated: false,
                 spill_ref: None,
             };
-            return (parts, kept);
+            return (parts, kept, withheld);
         }
-        if !NO_SPILL.contains(&call.name.as_str())
+        if !withheld
+            && !NO_SPILL.contains(&call.name.as_str())
             && let Some(total) = self.host.spill_output(&call.id, text.clone()).await
         {
             let mut cut = vec![HubPart::text(head_with_marker(&text, cap, &call.id, total))];
@@ -507,14 +508,14 @@ impl<H: RunHost> CallRun<'_, H> {
                 truncated: true,
                 spill_ref: Some(call.id.clone()),
             };
-            return (cut, kept);
+            return (cut, kept, withheld);
         }
         let kept = Kept {
             output_bytes,
             truncated: true,
             spill_ref: None,
         };
-        (cap_text_parts(parts, cap), kept)
+        (cap_text_parts(parts, cap), kept, withheld)
     }
 
     /// Prepares capped, enveloped, progress-probed tool output before persistence.
@@ -522,10 +523,39 @@ impl<H: RunHost> CallRun<'_, H> {
         &self,
         call: &ToolCall,
         _plan: &ToolPlan,
-        settled: Settled,
+        mut settled: Settled,
     ) -> PreparedFinish {
         let ended_ms = now_ms();
-        let (parts, kept) = self.cap_result(call, settled.parts, settled.cap).await;
+        let skip_redact = matches!(
+            settled.status,
+            ToolCallStatus::Blocked
+                | ToolCallStatus::Denied
+                | ToolCallStatus::Superseded
+                | ToolCallStatus::Expired
+                | ToolCallStatus::ApprovalTimedOut
+        ) || (settled.status == ToolCallStatus::Cancelled
+            && settled.started_ms.is_none());
+        let (parts, kept, withheld) = if skip_redact {
+            let text = text_of(&settled.parts);
+            let kept = Kept {
+                output_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
+                truncated: false,
+                spill_ref: None,
+            };
+            (settled.parts, kept, false)
+        } else {
+            self.cap_result(call, settled.parts, settled.cap).await
+        };
+        if withheld {
+            settled.is_error = true;
+            if settled.status == ToolCallStatus::Ok {
+                settled.status = ToolCallStatus::Error;
+            }
+            self.host.emit(AgentEvent::notice(format!(
+                "Tool `{}` output was withheld because the secret store could not be read for redaction.",
+                call.name
+            )));
+        }
         let observed = text_of(&parts);
         // What the file tools and the shell read from a folder the user has not trusted is
         // external data like a web page: it is enveloped with its hidden characters shown.

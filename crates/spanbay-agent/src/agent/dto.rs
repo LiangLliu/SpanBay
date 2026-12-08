@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::attention::PendingApprovalSummary;
-use super::model::{AgentRunSummary, CurrencyTotal};
+use super::model::{AgentRunSummary, CurrencyCost};
 
 /// What the user sends to start a run: a turn in an existing chat.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,7 +187,7 @@ pub struct AgentBoard {
     /// Run limits in force.
     pub limits: BoardLimits,
     /// Cost of today's runs, per currency (never converted).
-    pub cost_today: Vec<CurrencyTotal>,
+    pub cost_today: Vec<CurrencyCost>,
     /// Tokens used today by every chat (local midnight).
     pub tokens_today: TokensToday,
     /// Background shell processes still running, over all chats.

@@ -24,7 +24,7 @@ use spanbay_desktop::streams::{
     coalesced_agent_sink,
 };
 
-use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{runtime, subscribe_stream_into};
 use crate::ui::Tone;
 
 use super::metrics::extract_inline_thinking;
@@ -117,7 +117,7 @@ impl ChatView {
         };
         // A chat opened without its session row loads the side panels in the same step.
         let first_load = self.session.is_none();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let detail = agent_session_get_impl(state, &sid, page);
@@ -155,7 +155,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     fn start_stream(&mut self, rx: StreamReceiver<AgentEnvelope>, cx: &mut Context<Self>) {
@@ -203,7 +202,7 @@ impl ChatView {
         self.thread.begin_resync();
         let epoch = self.stream_epoch;
         let sink = self.active_stream_sink.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let read = || agent_session_get_impl(state, &sid, AgentPageRequest::default());
@@ -224,7 +223,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     /// Applies a session snapshot to the view and the thread (history, live run, session facts).
@@ -507,7 +505,7 @@ impl ChatView {
         };
         session.notice = None;
         let sid = session.id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_session_dismiss_notice_impl(state, &sid),
             |this, res, cx| {
@@ -517,7 +515,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 }

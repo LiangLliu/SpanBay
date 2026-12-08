@@ -61,6 +61,8 @@ pub struct RunsView {
     pub stop_all_confirm: Option<Vec<(String, String)>>,
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<RunsHandoff>>,
+    rendered_since_tick: bool,
+    dirty_while_hidden: bool,
     tick_task: Option<Task<()>>,
     board_task: Option<Task<()>>,
     history_task: Option<Task<()>>,
@@ -90,6 +92,8 @@ impl RunsView {
             stop_all_confirm: None,
             status_msg: None,
             pending_handoff: Cell::new(None),
+            rendered_since_tick: true,
+            dirty_while_hidden: false,
             tick_task: None,
             board_task: None,
             history_task: None,
@@ -123,6 +127,7 @@ impl RunsView {
     }
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
+        self.dirty_while_hidden = false;
         self.load_board(cx);
         self.load_processes(cx);
         if self.scope == RunsScope::AllHistory {
@@ -289,6 +294,11 @@ impl RunsView {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 let keep_going = this
                     .update(cx, |view, cx| {
+                        if !view.rendered_since_tick {
+                            view.dirty_while_hidden = true;
+                            return false;
+                        }
+                        view.rendered_since_tick = false;
                         view.load_board(cx);
                         view.board.as_ref().is_some_and(|b| {
                             !b.running.is_empty()
@@ -316,6 +326,11 @@ pub fn all_board_rows(board: &AgentBoard) -> impl Iterator<Item = &AgentBoardRow
 
 impl Render for RunsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.rendered_since_tick = true;
+        if self.dirty_while_hidden {
+            self.dirty_while_hidden = false;
+            self.reload_all(cx);
+        }
         let mut root = div()
             .relative()
             .size_full()

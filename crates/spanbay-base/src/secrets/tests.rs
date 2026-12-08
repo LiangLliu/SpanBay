@@ -35,6 +35,18 @@ impl SecretStore for MapStore {
 }
 
 #[test]
+fn a_legacy_store_cannot_claim_to_have_enumerated_short_secrets() {
+    let store = MapStore::default();
+    store.put("short", "pinpin").unwrap();
+    store.put("long", "secret-eight-or-more").unwrap();
+    assert!(store.try_redaction_needles_at_least(4).is_err());
+    assert_eq!(
+        store.try_redaction_needles_at_least(8).unwrap(),
+        ["secret-eight-or-more"]
+    );
+}
+
+#[test]
 fn hints_never_reveal_the_middle_of_a_secret() {
     assert_eq!(mask_secret_hint(""), "");
     assert_eq!(mask_secret_hint("  "), "");

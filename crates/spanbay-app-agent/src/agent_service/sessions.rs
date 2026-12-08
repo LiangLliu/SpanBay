@@ -8,11 +8,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use crate::agent::model::MessageDeletion;
 use crate::agent::model::{
     AgentExportFormat, AgentMessage, AgentMessageMeta, AgentPathWindow, AgentRole, AgentRunSummary,
     AgentSession, AgentSessionDetail, AgentSessionFilter, AgentSessionInput, AgentSessionPage,
-    AgentSessionPatch, AgentTodoItem, AgentTodoStatus, LiveRunSnapshot, MessageDeletion,
-    ReasoningEffort, SessionSearchHit,
+    AgentSessionPatch, AgentTodoItem, AgentTodoStatus, LiveRunSnapshot, ReasoningEffort,
+    SessionSearchHit,
 };
 use crate::error::AppError;
 use crate::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart, HubUsage};
@@ -715,10 +717,11 @@ fn ensure_idle(state: &AppState, store: &WorkspaceStore, session_id: &str) -> Re
     }
 }
 
+#[cfg(test)]
 /// Switches the active branch to the one containing `message_id` (the head becomes the last
 /// message of that branch) and returns the session's newest page. Refused while a run is
 /// active; `NotFound` for a message of another chat.
-pub fn agent_session_set_head_impl(
+pub(crate) fn agent_session_set_head_impl(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -734,8 +737,9 @@ pub fn agent_session_set_head_impl(
     newest_page(state, &store, session)
 }
 
+#[cfg(test)]
 /// What deleting `message_id` would remove, for the confirmation text.
-pub fn agent_session_delete_message_preview_impl(
+pub(crate) fn agent_session_delete_message_preview_impl(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -1015,8 +1019,22 @@ fn redacted_export(
     format: AgentExportFormat,
 ) -> Result<(String, u32), AppError> {
     let raw = raw_export(state, session_id, format)?;
-    let needles =
-        crate::agent::secret_guard::expand_needles(state.secrets().active_redaction_needles());
+    let needles = match state.secrets().try_active_redaction_needles() {
+        Ok(raw_needles) => crate::agent::secret_guard::expand_needles(raw_needles),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.export",
+                &format!(
+                    "secret store unreadable, refusing redacted session export: {}",
+                    error.message()
+                ),
+            );
+            return Err(AppError::internal(
+                crate::agent_tools::spanbay::REDACTION_UNAVAILABLE_NOTICE,
+            ));
+        }
+    };
     Ok(crate::llm::capture::redact_text(&raw, &needles))
 }
 

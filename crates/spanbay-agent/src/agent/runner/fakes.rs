@@ -404,6 +404,7 @@ pub(super) struct FakeHost {
     result_cap: Option<usize>,
     /// `folder_untrusted`.
     untrusted_folder: bool,
+    withhold_redaction: bool,
 }
 
 impl FakeHost {
@@ -419,6 +420,7 @@ impl FakeHost {
             announce: false,
             result_cap: None,
             untrusted_folder: false,
+            withhold_redaction: false,
         }
     }
 
@@ -492,6 +494,11 @@ impl FakeHost {
 
     pub(super) fn redacting(mut self, needle: &str) -> Self {
         self.needles.push(needle.to_owned());
+        self
+    }
+
+    pub(super) fn withholding_redaction(mut self) -> Self {
+        self.withhold_redaction = true;
         self
     }
 
@@ -656,14 +663,27 @@ impl RunHost for FakeHost {
         Some(size)
     }
 
-    fn redact(&self, parts: Vec<HubPart>) -> Vec<HubPart> {
-        parts
-            .into_iter()
-            .map(|part| match part {
-                HubPart::Text { text, .. } => HubPart::text(redact_secrets(&text, &self.needles)),
-                other => other,
-            })
-            .collect()
+    async fn redact(&self, parts: Vec<HubPart>) -> (Vec<HubPart>, bool) {
+        if self.withhold_redaction {
+            return (
+                vec![HubPart::text(
+                    "[output withheld: secret store could not be read for redaction]",
+                )],
+                true,
+            );
+        }
+        (
+            parts
+                .into_iter()
+                .map(|part| match part {
+                    HubPart::Text { text, .. } => {
+                        HubPart::text(redact_secrets(&text, &self.needles))
+                    }
+                    other => other,
+                })
+                .collect(),
+            false,
+        )
     }
 
     async fn load_history(&self) -> Result<Vec<HistoryEntry>, AppError> {

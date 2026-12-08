@@ -74,6 +74,14 @@ impl SecretStore for McpSecrets<'_> {
     fn active_redaction_needles(&self) -> Vec<String> {
         self.store.active_redaction_needles()
     }
+
+    fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
+        self.store.try_active_redaction_needles()
+    }
+
+    fn try_redaction_needles_at_least(&self, min_chars: usize) -> Result<Vec<String>, AppError> {
+        self.store.try_redaction_needles_at_least(min_chars)
+    }
 }
 
 /// `config` with every `{{secret:mcp.<server_id>.*}}` placeholder replaced by its stored secret.
@@ -343,7 +351,26 @@ mod tests {
             })
         }
         fn active_redaction_needles(&self) -> Vec<String> {
-            self.0.lock().unwrap().values().cloned().collect()
+            self.0
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|v| v.chars().count() >= spanbay_base::secrets::MIN_REDACTION_CHARS)
+                .cloned()
+                .collect()
+        }
+        fn try_redaction_needles_at_least(
+            &self,
+            min_chars: usize,
+        ) -> Result<Vec<String>, AppError> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|v| v.chars().count() >= min_chars)
+                .cloned()
+                .collect())
         }
     }
 
@@ -466,5 +493,62 @@ mod tests {
         );
         prune_server_secrets(&store, "s2", &remote, Some(&slim)).unwrap();
         assert_eq!(store.get("mcp.s2.header.Authorization").unwrap(), None);
+    }
+
+    #[test]
+    fn mcp_secrets_propagates_try_active_redaction_needles_errors() {
+        struct FailingNeedlesStore;
+
+        impl SecretStore for FailingNeedlesStore {
+            fn get(&self, _: &str) -> Result<Option<String>, AppError> {
+                Ok(None)
+            }
+            fn put(&self, _: &str, _: &str) -> Result<SecretHint, AppError> {
+                Err(AppError::database("vault corrupted"))
+            }
+            fn delete(&self, _: &str) -> Result<bool, AppError> {
+                Ok(false)
+            }
+            fn hint(&self, _: &str) -> Result<SecretHint, AppError> {
+                Err(AppError::database("vault corrupted"))
+            }
+            fn active_redaction_needles(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
+                Err(AppError::database("vault corrupted"))
+            }
+            fn try_redaction_needles_at_least(&self, _: usize) -> Result<Vec<String>, AppError> {
+                Err(AppError::database("vault corrupted"))
+            }
+        }
+
+        let wrapped = McpSecrets::new(&FailingNeedlesStore, "s1");
+        let error = wrapped
+            .try_active_redaction_needles()
+            .expect_err("inner try_active_redaction_needles error must propagate");
+        let error_at_least = wrapped
+            .try_redaction_needles_at_least(4)
+            .expect_err("inner try_redaction_needles_at_least error must propagate");
+        assert!(
+            error_at_least.message().contains("vault corrupted"),
+            "{error_at_least:?}"
+        );
+        assert!(error.message().contains("vault corrupted"), "{error:?}");
+
+        let ok_store = MapStore::default();
+        ok_store.put("mcp.s1.short", "pin654").unwrap();
+        ok_store.put("mcp.s1.token", "secret-val-12345").unwrap();
+        let ok_wrapped = McpSecrets::new(&ok_store, "s1");
+        assert_eq!(
+            ok_wrapped.try_active_redaction_needles().unwrap(),
+            vec!["secret-val-12345".to_owned()]
+        );
+        let mut four_plus = ok_wrapped.try_redaction_needles_at_least(4).unwrap();
+        four_plus.sort();
+        assert_eq!(
+            four_plus,
+            vec!["pin654".to_owned(), "secret-val-12345".to_owned()]
+        );
     }
 }

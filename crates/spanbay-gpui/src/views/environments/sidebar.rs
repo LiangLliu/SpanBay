@@ -23,13 +23,15 @@ pub fn render_env_sidebar(
 ) -> AnyElement {
     let p = palette(cx);
     let ev = crate::ui::Tr(view.lang).environments();
-    let q = view.env_search_input.read(cx).value().trim().to_lowercase();
+    let search = view.env_search_input.read(cx);
+    let raw_q = search.value();
+    let q = raw_q.trim();
 
     let filtered: Vec<_> = view
         .environments
         .iter()
         .filter(|e| {
-            q.is_empty() || spanbay_desktop::state::palette::contains_case_insensitive(&e.name, &q)
+            q.is_empty() || spanbay_desktop::state::palette::contains_case_insensitive(&e.name, q)
         })
         .collect();
 

@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use spanbay_core::agent::dto::ContextRef;
+pub use spanbay_core::agent::model::parse_context_block;
 use spanbay_core::agent::model::{
-    AgentMessage, AgentSessionSummary, AgentSkill, QueuedTurn, context_block_label,
+    AgentMessage, AgentSessionSummary, AgentSkill, MessageContextRef, QueuedTurn,
 };
 use spanbay_core::app::{EnvironmentDto, WorkspaceEntryKind, WorkspaceSearchEntry};
 use spanbay_core::model::hub::{HubDocumentSource, HubImage, HubPart};
@@ -25,73 +26,14 @@ const MAX_OBJECT_ROWS_PER_GROUP: usize = 60;
 /// Atomic inline token backing text used for cold-cache or unmatched reconstructed chips so the
 /// composer buffer never contains synthetic human-readable placeholders like `@req · req-refu… `.
 pub const SYNTHETIC_CHIP_SENTINEL: &str = "\u{FFFC}";
-/// One structured mention parsed from a `<context kind="…" label="…">…</context>` part
-/// inside a persisted user message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserMessageMention {
-    pub kind: String,
-    pub id: Option<String>,
-    pub label: String,
-}
+/// One structured mention from a persisted user message.
+pub type UserMessageMention = MessageContextRef;
 
 /// User-authored text separated from attached `<context ...>...</context>` blocks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserMessageDisplay {
     pub user_text: String,
     pub mentions: Vec<UserMessageMention>,
-}
-
-/// Parses a single legacy `HubPart::Text` string if it matches the exact core-emitted
-/// `<context kind="…" [id="…"] label="…">\n…body…</context>` format.
-///
-/// Rejects user-typed prose such as unclosed `<context ...>\n...`, text trailing after
-/// `</context>`, unescaped internal `</context>`, unknown kinds, or empty labels/ids.
-#[must_use]
-pub fn parse_context_block(text: &str) -> Option<UserMessageMention> {
-    let (head, rest) = text.split_once('\n')?;
-    let body = rest.strip_suffix("</context>")?;
-    // Core's `context_payload::tagged` escapes internal `</context>` to `<\/context>`.
-    if body.contains("</context>") {
-        return None;
-    }
-    let label = context_block_label(text)?;
-    if label.is_empty() {
-        return None;
-    }
-    let after_kind = head.strip_prefix("<context kind=\"")?;
-    let (kind, tail) = after_kind.split_once('"')?;
-    if !matches!(
-        kind,
-        "file"
-            | "folder"
-            | "request"
-            | "history"
-            | "environment"
-            | "flow"
-            | "mock_server"
-            | "chat_session"
-            | "gateway"
-            | "probe"
-            | "assertion"
-    ) {
-        return None;
-    }
-    let id = if let Some(after_id) = tail.strip_prefix(" id=\"") {
-        let (id_val, after_id_close) = after_id.split_once('"')?;
-        if id_val.is_empty() || !after_id_close.starts_with(" label=\"") {
-            return None;
-        }
-        Some(id_val.to_owned())
-    } else if tail.starts_with(" label=\"") {
-        None
-    } else {
-        return None;
-    };
-    Some(UserMessageMention {
-        kind: kind.to_owned(),
-        id,
-        label: label.to_owned(),
-    })
 }
 
 /// Splits a persisted [`AgentMessage`] into user-authored text and structured mention chips.
@@ -104,60 +46,9 @@ pub fn split_agent_message_display(msg: &AgentMessage) -> UserMessageDisplay {
     if msg.meta.contexts.is_empty() {
         return split_user_message_parts(&msg.parts);
     }
-    let mentions: Vec<UserMessageMention> = msg
-        .meta
-        .contexts
-        .iter()
-        .map(|c| UserMessageMention {
-            kind: c.kind.clone(),
-            id: c.id.clone(),
-            label: c.label.clone(),
-        })
-        .collect();
-    let ctx_count = mentions.len();
-    let tail_start = msg.parts.len().saturating_sub(ctx_count);
-    let tail_matches = msg.parts.len() >= ctx_count
-        && msg.parts[tail_start..]
-            .iter()
-            .zip(mentions.iter())
-            .all(|(part, expected)| match part {
-                HubPart::Text { text, .. } => parse_context_block(text).as_ref() == Some(expected),
-                _ => false,
-            });
-
-    let user_text = if tail_matches {
-        msg.parts[..tail_start]
-            .iter()
-            .filter_map(|p| match p {
-                HubPart::Text { text, .. } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        // Fallback when parts layout differs: match at most one part per `meta.contexts` entry.
-        let mut remaining = mentions.clone();
-        msg.parts
-            .iter()
-            .filter_map(|p| match p {
-                HubPart::Text { text, .. } => {
-                    if let Some(parsed) = parse_context_block(text)
-                        && let Some(pos) = remaining.iter().position(|m| m == &parsed)
-                    {
-                        remaining.remove(pos);
-                        return None;
-                    }
-                    Some(text.as_str())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
     UserMessageDisplay {
-        user_text,
-        mentions,
+        user_text: msg.user_visible_text(),
+        mentions: msg.meta.contexts.clone(),
     }
 }
 
@@ -1484,6 +1375,19 @@ mod tests {
         assert_eq!(disp.user_text, user_prose);
         assert_eq!(disp.mentions.len(), 1);
         assert_eq!(disp.mentions[0].label, "src/real.rs");
+        assert_eq!(structured_msg.user_visible_text(), user_prose);
+        let mut reordered = structured_msg.clone();
+        reordered.parts.push(HubPart::Image {
+            image: HubImage::AttachmentRef {
+                attachment_id: "image".into(),
+                media_type: "image/png".into(),
+            },
+        });
+        assert_eq!(reordered.user_visible_text(), user_prose);
+        assert_eq!(
+            split_agent_message_display(&reordered).user_text,
+            user_prose
+        );
 
         // 2. Legacy message (no meta.contexts): unclosed multi-line `<context ...>\n...`,
         //    prose after `</context>`, and unknown kinds are NOT swallowed.

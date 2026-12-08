@@ -4,9 +4,10 @@ use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as
 use spanbay_desktop::core::model::ai_request::{AI_PROTOCOLS, AiTarget};
 
 use crate::ui::{
-    Anchor, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, Popover, UiIcon, btn_danger,
-    btn_primary, btn_secondary, h_row, icon_xs, menu_option, model_picker_popover, palette,
-    popover, segmented_toggle, select_pill, text_input, to_hsla, toolbar_strip, v_col,
+    Anchor, Disableable as _, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, Popover,
+    UiIcon, btn_danger, btn_primary, btn_secondary, h_row, icon_xs, menu_option,
+    model_picker_popover, palette, popover, segmented_toggle, select_pill, text_input, to_hsla,
+    toolbar_strip, v_col,
 };
 
 use super::RequestsView;
@@ -22,7 +23,7 @@ pub fn render_ai_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) 
         .map(|a| a.protocol)
         .unwrap_or(spanbay_desktop::core::llm::wire::Protocol::OpenaiChat);
     let is_provider = matches!(ai.map(|a| &a.target), Some(AiTarget::Provider { .. }));
-    let sending = tab.sending;
+    let sending = tab.sending || tab.ai_compare_running;
 
     let ent_p = cx.entity().clone();
     let proto_picker = popover("ai-proto-pop")
@@ -134,6 +135,7 @@ pub fn render_ai_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) 
                 "ai-compare-btn",
                 crate::ui::tr(cx).requests().editor_ai_bar_compare(),
             )
+            .disabled(sending)
             .on_click(cx.listener(|this, _, _, cx| this.open_compare_models_modal(cx))),
         )
         .child(send_btn)

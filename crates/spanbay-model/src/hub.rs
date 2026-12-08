@@ -818,6 +818,8 @@ pub struct HubEventCollector {
     id: String,
     model: String,
     content: Vec<HubPart>,
+    text_bytes: usize,
+    reasoning_bytes: usize,
     finish: HubFinish,
     usage: HubUsage,
     // Index of the tool-call part for each stream index.
@@ -834,6 +836,8 @@ impl Default for HubEventCollector {
             id: String::new(),
             model: String::new(),
             content: Vec::new(),
+            text_bytes: 0,
+            reasoning_bytes: 0,
             finish: HubFinish::Stop,
             usage: HubUsage::default(),
             calls: Vec::new(),
@@ -860,23 +864,20 @@ impl HubEventCollector {
             HubEvent::Served { .. } => {}
             // A signed text part is closed: Gemini says never to merge it with unsigned text.
             HubEvent::TextDelta { text } => {
+                self.text_bytes = self.text_bytes.saturating_add(text.len());
+                if self.text_bytes > MAX_TEXT_BYTES {
+                    self.error = Some(too_large("answer text", MAX_TEXT_BYTES));
+                    return;
+                }
                 match self.content.last_mut() {
                     Some(HubPart::Text {
                         text: current,
                         signature: None,
                         ..
                     }) => {
-                        if current.len() + text.len() > MAX_TEXT_BYTES {
-                            self.error = Some(too_large("answer text", MAX_TEXT_BYTES));
-                            return;
-                        }
                         current.push_str(&text);
                     }
                     _ => {
-                        if text.len() > MAX_TEXT_BYTES {
-                            self.error = Some(too_large("answer text", MAX_TEXT_BYTES));
-                            return;
-                        }
                         self.content.push(HubPart::text(text));
                     }
                 }
@@ -904,21 +905,18 @@ impl HubEventCollector {
             // Only an unfinished block takes more text: once a block has its signature, item id or
             // encrypted payload it is closed and the next delta starts a new block.
             HubEvent::ReasoningDelta { text } => {
+                self.reasoning_bytes = self.reasoning_bytes.saturating_add(text.len());
+                if self.reasoning_bytes > MAX_REASONING_BYTES {
+                    self.error = Some(too_large("reasoning text", MAX_REASONING_BYTES));
+                    return;
+                }
                 match self.content.last_mut() {
                     Some(part @ HubPart::Reasoning { .. }) if is_open_reasoning(part) => {
                         if let HubPart::Reasoning { text: current, .. } = part {
-                            if current.len() + text.len() > MAX_REASONING_BYTES {
-                                self.error = Some(too_large("reasoning text", MAX_REASONING_BYTES));
-                                return;
-                            }
                             current.push_str(&text);
                         }
                     }
                     _ => {
-                        if text.len() > MAX_REASONING_BYTES {
-                            self.error = Some(too_large("reasoning text", MAX_REASONING_BYTES));
-                            return;
-                        }
                         self.content.push(HubPart::Reasoning {
                             text,
                             signature: None,
@@ -1086,12 +1084,10 @@ impl HubEventCollector {
         self.error.is_some()
     }
 
-    /// The text and reasoning parts produced so far (empty once an error was recorded).
+    /// The text and reasoning parts produced so far (preserved across stream or size-limit
+    /// errors, matching [`Self::finish_with_partial`]).
     #[must_use]
     pub fn partial_parts(&self) -> Vec<HubPart> {
-        if self.error.is_some() {
-            return Vec::new();
-        }
         self.content
             .iter()
             .filter(|part| matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }))
@@ -1116,6 +1112,28 @@ impl HubEventCollector {
     pub fn finish(self) -> Result<HubResponse, String> {
         if let Some(error) = self.error {
             return Err(error);
+        }
+        Ok(HubResponse {
+            id: self.id,
+            model: self.model,
+            content: self.content,
+            finish: self.finish,
+            usage: self.usage,
+        })
+    }
+
+    /// Finalizes the accumulated stream into a [`HubResponse`], or returns the recorded error
+    /// alongside any text and reasoning parts collected before the failure (moved without
+    /// cloning).
+    ///
+    /// # Errors
+    /// Returns `(error_message, partial_parts)` when the stream carried an error or exceeded a
+    /// size limit.
+    pub fn finish_with_partial(mut self) -> Result<HubResponse, (String, Vec<HubPart>)> {
+        if let Some(error) = self.error {
+            self.content
+                .retain(|part| matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }));
+            return Err((error, self.content));
         }
         Ok(HubResponse {
             id: self.id,
@@ -1374,6 +1392,31 @@ mod tests {
             collect_events(&one_big)
                 .unwrap_err()
                 .contains("answer text")
+        );
+    }
+
+    #[test]
+    fn stream_limits_apply_across_signed_parts() {
+        let text = "x".repeat(MAX_TEXT_BYTES / 2 + 1);
+        let events = [
+            HubEvent::TextDelta { text: text.clone() },
+            HubEvent::TextSignature {
+                signature: "sig".into(),
+            },
+            HubEvent::TextDelta { text: text.clone() },
+        ];
+        assert!(collect_events(&events).unwrap_err().contains("answer text"));
+        let events = [
+            HubEvent::ReasoningDelta { text: text.clone() },
+            HubEvent::ReasoningSignature {
+                signature: "sig".into(),
+            },
+            HubEvent::ReasoningDelta { text },
+        ];
+        assert!(
+            collect_events(&events)
+                .unwrap_err()
+                .contains("reasoning text")
         );
     }
 
@@ -1697,5 +1740,99 @@ mod tests {
         assert!(collector.has_error());
         assert!(collector.partial_parts().is_empty());
         assert!(collector.finish().is_err());
+    }
+
+    #[test]
+    fn finish_with_partial_moves_collected_text_and_reasoning_on_error() {
+        let mut ok_collector = HubEventCollector::default();
+        ok_collector.push(HubEvent::ReasoningDelta {
+            text: "plan".into(),
+        });
+        ok_collector.push(HubEvent::TextDelta {
+            text: "answer".into(),
+        });
+        let ok = ok_collector
+            .finish_with_partial()
+            .expect("clean stream succeeds");
+        assert_eq!(ok.content.len(), 2);
+
+        // Tool-call argument overflow after reasoning + text keeps reasoning/text and drops the
+        // incomplete tool call.
+        let mut overflow = HubEventCollector::default();
+        overflow.push(HubEvent::ReasoningDelta {
+            text: "check".into(),
+        });
+        overflow.push(HubEvent::TextDelta {
+            text: "partial ".into(),
+        });
+        overflow.push(HubEvent::ToolCallStart {
+            index: 0,
+            id: "c1".into(),
+            name: "read_file".into(),
+            signature: None,
+        });
+        overflow.push(HubEvent::ToolCallDelta {
+            index: 0,
+            arguments: "a".repeat(MAX_TOOL_ARGUMENT_BYTES + 1),
+        });
+        overflow.push(HubEvent::TextDelta {
+            text: "ignored after error".into(),
+        });
+        assert_eq!(
+            overflow.partial_parts(),
+            vec![
+                HubPart::Reasoning {
+                    text: "check".into(),
+                    signature: None,
+                    encrypted: None,
+                    id: None,
+                    origin: None,
+                },
+                HubPart::text("partial "),
+            ]
+        );
+        let (err, partial) = overflow
+            .finish_with_partial()
+            .expect_err("overflow must fail");
+        assert!(err.contains("tool-call arguments"));
+        assert_eq!(
+            partial,
+            vec![
+                HubPart::Reasoning {
+                    text: "check".into(),
+                    signature: None,
+                    encrypted: None,
+                    id: None,
+                    origin: None,
+                },
+                HubPart::text("partial "),
+            ]
+        );
+
+        // Stream Error event after text preserves collected text.
+        let mut stream_err = HubEventCollector::default();
+        stream_err.push(HubEvent::TextDelta {
+            text: "before drop".into(),
+        });
+        stream_err.push(HubEvent::Error {
+            kind: None,
+            message: "upstream reset".into(),
+        });
+        let (err, partial) = stream_err
+            .finish_with_partial()
+            .expect_err("error event must fail");
+        assert_eq!(err, "upstream reset");
+        assert_eq!(partial, vec![HubPart::text("before drop")]);
+
+        // Overflow on first event yields empty partial parts.
+        let mut first_overflow = HubEventCollector::default();
+        first_overflow.push(HubEvent::TextDelta {
+            text: "x".repeat(MAX_TEXT_BYTES + 1),
+        });
+        let (err, partial) = first_overflow
+            .finish_with_partial()
+            .expect_err("first-event overflow must fail");
+        assert!(err.contains("answer text"));
+        assert!(partial.is_empty());
     }
 }

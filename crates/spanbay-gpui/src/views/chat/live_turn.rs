@@ -441,7 +441,7 @@ pub fn render_plan_block(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
-    let parsed = serde_json::from_str::<serde_json::Value>(args).ok();
+    let parsed = super::metrics::cached_tool_args(args);
     let title = parsed
         .as_ref()
         .and_then(|v| v.get("title"))

@@ -22,12 +22,9 @@ pub fn render_models_tab(
     let p = palette(cx);
     let prov = &pv.provider;
     let prov_id = prov.id.clone();
-    let query = view
-        .model_search_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
+    let search = view.model_search_input.read(cx);
+    let raw_query = search.value();
+    let query = raw_query.trim();
 
     let all_prov_models: Vec<_> = view
         .models
@@ -67,7 +64,8 @@ pub fn render_models_tab(
         .iter()
         .copied()
         .filter(|m| {
-            if !query.is_empty() && !m.model.model_id.to_lowercase().contains(&query) {
+            if !query.is_empty() && !crate::ui::contains_case_insensitive(&m.model.model_id, query)
+            {
                 return false;
             }
             match view.model_filter {

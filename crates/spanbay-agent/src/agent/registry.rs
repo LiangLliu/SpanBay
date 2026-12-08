@@ -96,10 +96,12 @@ fn keep_output_tail(text: &mut String) {
 
 /// Folds `next` into `prev` when both are the same kind of text fragment of the same stream; a
 /// folded command output keeps only its tail ([`FOLDED_OUTPUT_TAIL`]).
-fn merge_events(prev: &mut AgentEvent, next: &AgentEvent) -> bool {
+fn merge_events(prev: &mut AgentEvent, next: &AgentEvent, shrink_bytes_only: bool) -> bool {
     match (prev, next) {
         (AgentEvent::TextDelta { text }, AgentEvent::TextDelta { text: more })
-        | (AgentEvent::ReasoningDelta { text }, AgentEvent::ReasoningDelta { text: more }) => {
+        | (AgentEvent::ReasoningDelta { text }, AgentEvent::ReasoningDelta { text: more })
+            if !shrink_bytes_only =>
+        {
             text.push_str(more);
             true
         }
@@ -125,7 +127,7 @@ fn merge_events(prev: &mut AgentEvent, next: &AgentEvent) -> bool {
                 call_id: next_call,
                 arguments: more,
             },
-        ) if call_id == next_call => {
+        ) if !shrink_bytes_only && call_id == next_call => {
             arguments.push_str(more);
             true
         }
@@ -192,6 +194,7 @@ pub struct ActiveRun {
     /// The top-level slot a top-level run holds; freed while anything in its tree waits for the
     /// user.
     slot: Mutex<Option<SlotGuard>>,
+    slot_resumption: tokio::sync::Mutex<()>,
     holds_slot: AtomicBool,
     waits: AtomicU32,
     /// Number of currently running child sub-agents attached to this top-level run.
@@ -208,7 +211,8 @@ pub struct ActiveRun {
     superseded: Mutex<HashSet<String>>,
     /// The failure class the run loop reported just before it failed.
     failure: Mutex<Option<AgentFailure>>,
-    /// The unstored part of the answer; locked around every `hub.emit` (see [`ActiveRun::emit`]).
+    /// The unstored part of the answer; folded inside the hub's commit lock (see
+    /// [`ActiveRun::emit`]).
     live: Mutex<LiveAcc>,
 }
 
@@ -235,6 +239,7 @@ impl ActiveRun {
             spend: Mutex::new(Vec::new()),
             ledger: Mutex::default(),
             slot: Mutex::new(None),
+            slot_resumption: tokio::sync::Mutex::new(()),
             holds_slot: AtomicBool::new(false),
             waits: AtomicU32::new(0),
             active_children: AtomicU32::new(0),
@@ -251,21 +256,20 @@ impl ActiveRun {
     }
 
     /// Publishes `event` to the run's hub and stamps the run's last-event time. The live view
-    /// folds the event under the lock a snapshot takes, so `live_snapshot` never sees one without
-    /// the other.
+    /// folds the event with the hub's committed sequence inside the commit lock; subscriber
+    /// delivery then runs with every lock released, so a sink may read the run again.
     pub fn emit(&self, event: AgentEvent) -> u64 {
         lock(&self.summary).last_event_ms = Some(spanbay_base::time::now_ms());
-        let mut live = lock(&self.live);
-        live.apply(&event);
-        self.hub.emit(event)
+        self.hub.emit_with(event, |seq, event| {
+            lock(&self.live).apply(seq, event);
+        })
     }
 
     /// What the run has streamed that no stored message holds yet, with the position of the last
     /// event it includes: subscribing from that `seq` continues it without a gap or a duplicate.
     #[must_use]
     pub fn live_snapshot(&self) -> LiveRunSnapshot {
-        let live = lock(&self.live);
-        live.snapshot(&self.run_id, self.hub.last_seq())
+        lock(&self.live).snapshot(&self.run_id)
     }
 
     /// The run as the UI sees it, with the live `last_seq`.
@@ -473,31 +477,35 @@ impl ActiveRun {
 
     /// Keeps the top-level slot the run took.
     pub fn hold_slot(&self, guard: SlotGuard) {
-        *lock(&self.slot) = Some(guard);
+        let mut slot = lock(&self.slot);
         self.holds_slot.store(true, Ordering::SeqCst);
+        *slot = Some(guard);
     }
 
     /// Frees the run's slot for good (the run is over).
     pub fn drop_slot(&self) {
+        let mut slot = lock(&self.slot);
         self.holds_slot.store(false, Ordering::SeqCst);
-        lock(&self.slot).take();
+        slot.take();
     }
 
     /// Marks one child sub-agent as actively executing under this top-level run.
     pub fn begin_child(&self) {
+        let _slot = lock(&self.slot);
         self.active_children.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Marks one child sub-agent as finished; if every remaining branch in the tree is paused on
     /// a user gate, releases the top-level concurrency slot.
     pub fn end_child(&self) {
+        let mut slot = lock(&self.slot);
         let remaining = self
             .active_children
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .map_or(0, |before| before - 1);
         let waits = self.waits.load(Ordering::SeqCst);
         if waits > 0 && waits >= remaining.max(1) {
-            lock(&self.slot).take();
+            slot.take();
         }
     }
 
@@ -506,10 +514,11 @@ impl ActiveRun {
     /// drops immediately on wait 1; two parallel sub-agents keep the slot while one is still
     /// running and drop it once both wait).
     pub fn begin_wait(&self) {
+        let mut slot = lock(&self.slot);
         let after = self.waits.fetch_add(1, Ordering::SeqCst) + 1;
         let active = self.active_children.load(Ordering::SeqCst).max(1);
         if after >= active {
-            lock(&self.slot).take();
+            slot.take();
         }
     }
 
@@ -517,6 +526,7 @@ impl ActiveRun {
     /// the tree must reacquire a top-level slot before resuming.
     #[must_use]
     pub fn end_wait(&self) -> bool {
+        let slot = lock(&self.slot);
         let before = self
             .waits
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |waits| {
@@ -528,7 +538,45 @@ impl ActiveRun {
         }
         let after = before - 1;
         let active = self.active_children.load(Ordering::SeqCst).max(1);
-        after < active && self.holds_slot.load(Ordering::SeqCst) && lock(&self.slot).is_none()
+        after < active && self.holds_slot.load(Ordering::SeqCst) && slot.is_none()
+    }
+
+    /// Reacquires this tree's single slot once, even when several children resume together.
+    /// Does not take a slot while every active branch in the tree is still waiting on a user gate.
+    pub async fn ensure_slot(
+        &self,
+        registry: &RunRegistry,
+        limit: impl Fn() -> usize,
+        cancel: &CancelToken,
+    ) -> bool {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        let _turn = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return false,
+            guard = self.slot_resumption.lock() => guard,
+        };
+        let all_waiting = || {
+            self.waits.load(Ordering::SeqCst) >= self.active_children.load(Ordering::SeqCst).max(1)
+        };
+        {
+            let slot = lock(&self.slot);
+            if !self.holds_slot.load(Ordering::SeqCst) || slot.is_some() || all_waiting() {
+                return !cancel.is_cancelled();
+            }
+        }
+        let Some(guard) = registry.acquire_slot(limit, cancel).await else {
+            return false;
+        };
+        let mut slot = lock(&self.slot);
+        if !self.holds_slot.load(Ordering::SeqCst) || cancel.is_cancelled() {
+            return false;
+        }
+        if slot.is_none() && !all_waiting() {
+            *slot = Some(guard);
+        }
+        true
     }
 
     /// Gives back a `task` call counted by [`ActiveRun::claim_subagent`] whose sub-agent never
@@ -817,9 +865,8 @@ impl RunRegistry {
     /// Forgets finished runs older than [`RETAIN_FINISHED`] at `now`, and subscriptions whose
     /// consumer is gone.
     fn prune(state: &mut State, now: Instant) {
-        // A subscription whose consumer is gone (a reloaded webview never unsubscribes) would
-        // otherwise keep its run Arcs for as long as the app lives; each hub drops its own dead
-        // sink on its next emit.
+        // A detached consumer would otherwise keep run Arcs for the lifetime of the app;
+        // each hub drops its own dead sink on its next emit.
         state.subs.retain(|_, sub| {
             if sub.sink.is_gone() {
                 sub.watch.die();
@@ -859,9 +906,10 @@ impl RunRegistry {
     /// The run `run_id` while it is active or retained.
     #[must_use]
     pub fn get(&self, run_id: &str) -> Option<Arc<ActiveRun>> {
-        let mut state = self.state();
-        Self::prune(&mut state, Instant::now());
-        state.runs.get(run_id).cloned()
+        let state = self.state();
+        let run = state.runs.get(run_id)?;
+        let expired = lock(&run.finished_at).is_some_and(|at| at.elapsed() >= RETAIN_FINISHED);
+        (!expired).then(|| Arc::clone(run))
     }
 
     /// The active run of `session_id`.

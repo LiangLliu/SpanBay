@@ -98,7 +98,7 @@ impl ExecutionMeta {
 /// Everything one execution reads: the environment, cookie jar, collection and
 /// folder chain, workspace globals, active global profile & app-global vault, and TLS
 /// certificates, plus script-local variables.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct ExecutionContext {
     pub environment: Option<Environment>,
     pub cookie_jar: Vec<CookieJarEntry>,
@@ -404,6 +404,18 @@ fn execution_context_for_inner(
         local_secrets: BTreeSet::new(),
         data: BTreeMap::new(),
     })
+}
+
+/// Fills the cookie jar and TLS certificates of a scopes-only context, so a flow step whose
+/// condition already loaded the scopes does not read them twice.
+pub(crate) fn with_transport(
+    store: &WorkspaceStore,
+    workspace_id: &str,
+    context: &mut ExecutionContext,
+) -> Result<(), AppError> {
+    context.cookie_jar = store.list_cookie_jar(workspace_id).map_err(command_error)?;
+    context.certificates = enabled_certificates(store, workspace_id)?;
+    Ok(())
 }
 
 /// Lists the enabled TLS client certificates of a workspace.

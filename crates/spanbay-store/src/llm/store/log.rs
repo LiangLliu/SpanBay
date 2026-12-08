@@ -577,6 +577,8 @@ fn clear_batch(
             .map_err(db)?
     };
     {
+        // Not every connection enforces foreign keys, so the captures of the deleted rows go
+        // explicitly.
         let mut stmt = transaction
             .prepare(&format!(
                 "DELETE FROM llm_debug_captures WHERE request_log_id IN \

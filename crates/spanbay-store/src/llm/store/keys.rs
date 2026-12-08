@@ -470,11 +470,12 @@ pub fn set_key_balance(
     let report = balance.last_good.as_ref().map(json_text).transpose()?;
     let error = balance.error.as_ref().map(json_text).transpose()?;
     let updated = connection
-        .execute(
+        .prepare_cached(
             "UPDATE llm_keys SET balance_json = ?2, balance_error_json = ?3, \
                  balance_attempt_ms = ?4 WHERE id = ?1",
-            params![key_id, report, error, attempt_ms],
         )
+        .map_err(db)?
+        .execute(params![key_id, report, error, attempt_ms])
         .map_err(db)?;
     if updated == 0 {
         return Err(AppError::not_found(format!("key {key_id} not found")));
@@ -495,22 +496,7 @@ pub fn key_last_used(
     tz_offset_minutes: i16,
 ) -> Result<BTreeMap<String, i64>, AppError> {
     let mut last_used = BTreeMap::new();
-    let mut days = connection
-        .prepare_cached(
-            "SELECT key_id, MAX(day) FROM llm_usage_daily WHERE key_id <> '' GROUP BY key_id",
-        )
-        .map_err(db)?;
-    for row in days
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(db)?
-    {
-        let (id, day) = row.map_err(db)?;
-        if let Some(at_ms) = crate::llm::usage::local_midnight_ms(&day, tz_offset_minutes) {
-            last_used.insert(id, at_ms);
-        }
-    }
+    let mut missing = false;
     let mut statement = connection
         .prepare_cached(
             "SELECT id, (SELECT MAX(ts_ms) FROM llm_request_log WHERE key_id = llm_keys.id) \
@@ -523,8 +509,34 @@ pub fn key_last_used(
         })
         .map_err(db)?;
     for row in rows {
-        if let (id, Some(at_ms)) = row.map_err(db)? {
-            last_used.insert(id, at_ms);
+        match row.map_err(db)? {
+            (id, Some(at_ms)) => {
+                last_used.insert(id, at_ms);
+            }
+            (_, None) => {
+                missing = true;
+            }
+        }
+    }
+    // The rollup only fills in keys (enabled or disabled) that the log no longer holds.
+    // `llm_usage_daily` has no `key_id` prefix index, so its scan is skipped while every key
+    // still has a log row.
+    if missing {
+        let mut days = connection
+            .prepare_cached(
+                "SELECT key_id, MAX(day) FROM llm_usage_daily WHERE key_id <> '' GROUP BY key_id",
+            )
+            .map_err(db)?;
+        for row in days
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(db)?
+        {
+            let (id, day) = row.map_err(db)?;
+            if let Some(at_ms) = crate::llm::usage::local_midnight_ms(&day, tz_offset_minutes) {
+                last_used.entry(id).or_insert(at_ms);
+            }
         }
     }
     Ok(last_used)

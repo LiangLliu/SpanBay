@@ -84,6 +84,41 @@ pub fn validate_url(value: &str) -> Result<String, WorkspaceError> {
     }
 }
 
+/// Parses a plain host with an optional nonzero port. IPv6 literals must be bracketed.
+#[must_use]
+pub fn parse_host_port(value: &str) -> Option<(&str, Option<u16>)> {
+    let (host, port) = if let Some(rest) = value.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']')?;
+        host.parse::<std::net::Ipv6Addr>().ok()?;
+        let port = if tail.is_empty() {
+            None
+        } else {
+            Some(tail.strip_prefix(':')?)
+        };
+        (host, port)
+    } else {
+        let (host, port) = value
+            .split_once(':')
+            .map_or((value, None), |(host, port)| (host, Some(port)));
+        if host.is_empty()
+            || !host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+        {
+            return None;
+        }
+        (host, port)
+    };
+    let port = match port {
+        Some(port) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(port.parse::<u16>().ok().filter(|port| *port != 0)?)
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    Some((host, port))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +128,21 @@ mod tests {
         let error = validate_variable_key("   ").expect_err("blank variable keys are invalid");
 
         assert_eq!(error, WorkspaceError::BlankVariableKey);
+    }
+
+    #[test]
+    fn parse_host_port_requires_ascii_digit_ports_and_bracketed_ipv6() {
+        assert_eq!(
+            parse_host_port("host.docker.internal:8080"),
+            Some(("host.docker.internal", Some(8080)))
+        );
+        assert_eq!(
+            parse_host_port("[2001:db8::1]:443"),
+            Some(("2001:db8::1", Some(443)))
+        );
+        assert_eq!(parse_host_port("example.com:+8080"), None);
+        assert_eq!(parse_host_port("[::1]:+443"), None);
+        assert_eq!(parse_host_port("example.com:0"), None);
+        assert_eq!(parse_host_port("[10.0.2.2]"), None);
     }
 }

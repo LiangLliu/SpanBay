@@ -30,7 +30,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::time::{sleep, sleep_until, timeout};
 
-use crate::agent::tools::process::{BackgroundProcess, ProcessState};
+use crate::agent::tools::process::{BackgroundProcess, ProcessState, StartOutcome};
 pub use crate::agent::tools::shell_meta::{
     KILL_GRACE, SHELL, SHELL_KILL, SHELL_OUTPUT, TERM_GRACE, incomplete_tail_len, signal_group,
     valid_call_id,
@@ -82,7 +82,8 @@ fn secret_in_url_query(command: &str, needles: &[String]) -> bool {
             .unwrap_or(rest.len());
         rest[..end].split_once('?').is_some_and(|(_, query)| {
             let query = query.split('#').next().unwrap_or(query);
-            crate::secrets::redact_secrets(query, needles) != query
+            crate::agent::secret_guard::contains_secret(query, needles)
+                || crate::secrets::redact_secrets(query, needles) != query
         })
     })
 }
@@ -186,9 +187,8 @@ struct HostPaths {
 }
 
 impl HostPaths {
-    /// The locations of this process and the app behind `ctx`; with `with_tmp` the session's temp
-    /// directory is created and included.
-    fn of(ctx: &ToolContext<'_>, with_tmp: bool) -> Result<Self, AppError> {
+    /// The process locations; with `with_tmp`, creates the session's private temp directory.
+    fn of(data_root: Option<&Path>, session_id: &str, with_tmp: bool) -> Result<Self, AppError> {
         let home = ["HOME", "USERPROFILE"]
             .iter()
             .filter_map(std::env::var_os)
@@ -196,10 +196,8 @@ impl HostPaths {
             .find(|path| path.is_absolute());
         Ok(Self {
             home: home.as_deref().map(canonical_or_raw),
-            data_root: ctx.data_root.map(canonical_or_raw),
-            tmp_dir: with_tmp
-                .then(|| session_temp_dir(ctx.session_id))
-                .transpose()?,
+            data_root: data_root.map(canonical_or_raw),
+            tmp_dir: with_tmp.then(|| session_temp_dir(session_id)).transpose()?,
         })
     }
 }
@@ -380,7 +378,7 @@ impl<'a> Pump<'a> {
     /// in the lanes for [`Pump::finish_lane`].
     async fn run(&mut self, stdout: ChildStdout, stderr: ChildStderr) {
         let (mut out_pipe, mut err_pipe) = (Some(stdout), Some(stderr));
-        let (mut out_buf, mut err_buf) = ([0_u8; READ_CHUNK], [0_u8; READ_CHUNK]);
+        let (mut out_buf, mut err_buf) = (vec![0_u8; READ_CHUNK], vec![0_u8; READ_CHUNK]);
         while out_pipe.is_some() || err_pipe.is_some() {
             let due = [self.out.due(), self.err.due()].into_iter().flatten().min();
             tokio::select! {
@@ -525,6 +523,9 @@ async fn run_command(
     sink: Option<OutputSink<'_>>,
     events: Option<ToolEventSink<'_>>,
 ) -> ToolOutput {
+    if cancel.is_cancelled() {
+        return ToolOutput::error("Cancelled.");
+    }
     let (mut command, program) = request.build();
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -632,24 +633,129 @@ fn exit_note(status: ExitStatus) -> String {
     )
 }
 
+/// Owns a newly started background process in transit back to `start_background`. If the caller's
+/// future is dropped (e.g. cancelled past `CANCEL_GRACE`) before accepting it, tears down the
+/// process group and removes its registry entry so no ghost process survives.
+struct PendingBackground {
+    registry: crate::agent::tools::process::ProcessRegistry,
+    handle: tokio::runtime::Handle,
+    process: Option<BackgroundProcess>,
+}
+
+impl PendingBackground {
+    fn take(&mut self) -> Option<BackgroundProcess> {
+        self.process.take()
+    }
+}
+
+impl Drop for PendingBackground {
+    fn drop(&mut self) {
+        if let Some(process) = self.process.take() {
+            let registry = self.registry.clone();
+            let id = process.id;
+            self.handle.spawn(async move {
+                registry.kill_and_forget(&id).await;
+            });
+        }
+    }
+}
+
+enum StartTransfer {
+    Started(PendingBackground),
+    Cancelled(Option<tokio::task::JoinHandle<()>>),
+}
+
 /// Starts the command in the background; the result names the process.
-fn start_background(
+async fn start_background(
     registry: &crate::agent::tools::process::ProcessRegistry,
     session_id: &str,
     request: &RunRequest<'_>,
+    cancel: &CancelToken,
 ) -> ToolOutput {
+    if cancel.is_cancelled() {
+        return ToolOutput::error("Cancelled before starting the background command.");
+    }
     let (mut command, _) = request.build();
-    match registry.start(session_id, request.command, request.ledger.clone(), || {
-        command.spawn()
-    }) {
-        Ok(process) => ToolOutput::text(format!(
-            "Started background process {} (pid {}). Use shell_output to read its output and shell_kill to stop it.",
-            process.id,
-            process
-                .pid
-                .map_or_else(|| "unknown".to_owned(), |pid| pid.to_string())
-        )),
-        Err(error) => ToolOutput::error(error.message()),
+    let handle = tokio::runtime::Handle::current();
+    let (registry, cleanup_registry, session, text, ledger, workspace, cancel_bg) = (
+        registry.clone(),
+        registry.clone(),
+        session_id.to_owned(),
+        request.command.to_owned(),
+        request.ledger.clone(),
+        request.workspace.to_path_buf(),
+        cancel.clone(),
+    );
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<StartTransfer, AppError>>();
+    let handle_bg = handle.clone();
+    let _spawn_handle = tokio::task::spawn_blocking(move || {
+        let outcome = registry.start_in_cancellable(
+            &session,
+            &text,
+            ledger,
+            Some(&workspace),
+            Some(&cancel_bg),
+            || command.spawn(),
+        );
+        match outcome {
+            Ok(StartOutcome::Started(process)) => {
+                let mut pending = PendingBackground {
+                    registry: cleanup_registry,
+                    handle: handle_bg,
+                    process: Some(process),
+                };
+                if cancel_bg.is_cancelled() {
+                    if let Some(process) = pending.take() {
+                        let reg = pending.registry.clone();
+                        let id = process.id;
+                        let cleanup = pending.handle.spawn(async move {
+                            reg.kill_and_forget(&id).await;
+                        });
+                        let _ = tx.send(Ok(StartTransfer::Cancelled(Some(cleanup))));
+                    }
+                } else {
+                    // If `rx` was already dropped, `Err` drops `pending` and kills the process.
+                    let _ = tx.send(Ok(StartTransfer::Started(pending)));
+                }
+            }
+            Ok(StartOutcome::Cancelled(cleanup)) => {
+                let _ = tx.send(Ok(StartTransfer::Cancelled(cleanup)));
+            }
+            Err(error) => {
+                let _ = tx.send(Err(error));
+            }
+        }
+    });
+    match rx.await {
+        Ok(Ok(StartTransfer::Started(mut pending))) => {
+            let Some(process) = pending.take() else {
+                return ToolOutput::error("The background command failed to start.");
+            };
+            if cancel.is_cancelled() {
+                let reg = pending.registry.clone();
+                let id = process.id;
+                let cleanup = handle.spawn(async move {
+                    reg.kill_and_forget(&id).await;
+                });
+                let _ = cleanup.await;
+                return ToolOutput::error("Cancelled before starting the background command.");
+            }
+            ToolOutput::text(format!(
+                "Started background process {} (pid {}). Use shell_output to read its output and shell_kill to stop it.",
+                process.id,
+                process
+                    .pid
+                    .map_or_else(|| "unknown".to_owned(), |pid| pid.to_string())
+            ))
+        }
+        Ok(Ok(StartTransfer::Cancelled(cleanup))) => {
+            if let Some(cleanup) = cleanup {
+                let _ = cleanup.await;
+            }
+            ToolOutput::error("Cancelled before starting the background command.")
+        }
+        Ok(Err(error)) => ToolOutput::error(error.message()),
+        Err(_) => ToolOutput::error("The background command failed to start: worker exited"),
     }
 }
 
@@ -757,7 +863,10 @@ impl AgentTool for ShellTool {
         arguments: &Value,
     ) -> Result<CallInspection, AppError> {
         let args = ShellArgs::parse(arguments)?;
-        let cwd = validate_workspace(ctx.workspace_dir, &HostPaths::of(ctx, false)?)?;
+        let cwd = validate_workspace(
+            ctx.workspace_dir,
+            &HostPaths::of(ctx.data_root, ctx.session_id, false)?,
+        )?;
         Ok(CallInspection {
             read_only: false,
             destructive: true,
@@ -765,13 +874,28 @@ impl AgentTool for ShellTool {
                 cmd: args.command.clone(),
                 cwd: crate::platform::normalize_display_path(&cwd),
             }),
-            hard_block: secret_in_url_query(
-                &args.command,
-                &crate::agent_tools::app_state(ctx)
-                    .secrets()
-                    .active_redaction_needles(),
-            )
-            .then(|| SECRET_BLOCK.to_owned()),
+            hard_block: match crate::agent_tools::app_state(ctx)
+                .secrets()
+                .try_redaction_needles_at_least(crate::agent::secret_guard::MIN_SECRET_CHARS)
+            {
+                Ok(needles) => {
+                    secret_in_url_query(&args.command, &needles).then(|| SECRET_BLOCK.to_owned())
+                }
+                Err(error) => {
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Warn,
+                        "agent.shell",
+                        &format!(
+                            "secret store unreadable, blocking shell command secret check: {}",
+                            error.message()
+                        ),
+                    );
+                    Some(
+                        "Blocked: command cannot be checked for secrets because the secret store could not be read."
+                            .to_owned(),
+                    )
+                }
+            },
             arg_subject: Some(args.command),
             ..CallInspection::default()
         })
@@ -779,20 +903,41 @@ impl AgentTool for ShellTool {
 
     fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
+            if ctx.cancel.is_cancelled() {
+                return ToolOutput::error("Cancelled.");
+            }
             let args = match ShellArgs::parse(&arguments) {
                 Ok(args) => args,
                 Err(error) => return ToolOutput::error(error.message()),
             };
-            let host = match HostPaths::of(ctx, true) {
-                Ok(host) => host,
-                Err(error) => return ToolOutput::error(error.message()),
-            };
-            let workspace = match validate_workspace(ctx.workspace_dir, &host) {
-                Ok(workspace) => workspace,
+            let (data_root, session, workspace, cancel) = (
+                ctx.data_root.map(Path::to_path_buf),
+                ctx.session_id.to_owned(),
+                ctx.workspace_dir.map(Path::to_path_buf),
+                ctx.cancel.clone(),
+            );
+            let prepared = crate::agent_service::host::blocking(
+                crate::agent_tools::app_state(ctx),
+                move |_| {
+                    if cancel.is_cancelled() {
+                        return Err(AppError::cancelled());
+                    }
+                    let host = HostPaths::of(data_root.as_deref(), &session, true)?;
+                    let workspace = validate_workspace(workspace.as_deref(), &host)?;
+                    Ok::<_, AppError>((host, workspace))
+                },
+            )
+            .await
+            .and_then(|result| result);
+            let (host, workspace) = match prepared {
+                Ok(prepared) => prepared,
                 Err(error) => return ToolOutput::error(error.message()),
             };
             let limits = limits(ctx.settings);
             let login_path = resolved_path().await;
+            if ctx.cancel.is_cancelled() {
+                return ToolOutput::error("Cancelled.");
+            }
             let env = scrub_env(
                 std::env::vars_os()
                     .filter(|(name, _)| name != "PATH")
@@ -812,7 +957,7 @@ impl AgentTool for ShellTool {
                 label: ctx.call_id,
             };
             if args.background {
-                return start_background(ctx.processes, ctx.session_id, &request);
+                return start_background(ctx.processes, ctx.session_id, &request, ctx.cancel).await;
             }
             run_command(&request, ctx.cancel, ctx.output, ctx.events).await
         })

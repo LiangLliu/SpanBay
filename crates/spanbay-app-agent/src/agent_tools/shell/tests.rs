@@ -304,3 +304,52 @@ async fn unix_execution_streams_truncates_scrubs_env_and_kills_process_groups() 
             && env_out.text_content().contains(tmp.to_str().unwrap())
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelled_background_shell_spawns_nothing_and_drop_cleans_up_in_transit_process() {
+    let scratch = Scratch::new("bg-cancel");
+    let ws = scratch.dir("ws");
+    let registry = crate::agent::tools::process::ProcessRegistry::new();
+    let env = env_vars();
+    let request = RunRequest {
+        command: "sleep 30",
+        workspace: &ws,
+        timeout: Duration::from_secs(10),
+        env: &env,
+        output_cap: CAP,
+        ledger: None,
+        label: "bg-cancel",
+    };
+
+    // 1. Pre-cancelled token: returns cancelled error and never spawns or registers.
+    let pre_cancel = CancelToken::new();
+    pre_cancel.cancel();
+    let out = start_background(&registry, "s1", &request, &pre_cancel).await;
+    assert!(out.is_error, "{}", out.text_content());
+    assert!(registry.list(None).is_empty());
+
+    // 2. Dropping an in-transit PendingBackground tears down its process group and entry.
+    let (mut command, _) = request.build();
+    let started = registry
+        .start_in("s1", "sleep 30", None, Some(&ws), || command.spawn())
+        .unwrap();
+    let pid = started.pid.expect("spawned pid");
+    let pending = PendingBackground {
+        registry: registry.clone(),
+        handle: tokio::runtime::Handle::current(),
+        process: Some(started),
+    };
+    drop(pending);
+    assert_group_gone(pid).await;
+    for _ in 0..100 {
+        if registry.list(None).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        registry.list(None).is_empty(),
+        "dropped PendingBackground must remove the registry entry"
+    );
+}

@@ -64,16 +64,121 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn code_lines_before_tests(content: &str) -> usize {
-    let mut count = 0usize;
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed == "#[cfg(test)]" {
+fn is_test_only_cfg(trimmed: &str) -> bool {
+    let Some(inner) = trimmed
+        .strip_prefix("#[cfg(")
+        .and_then(|s| s.strip_suffix(")]"))
+        .map(str::trim)
+    else {
+        return false;
+    };
+    if inner == "test" {
+        return true;
+    }
+    let Some(all_args) = inner.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    all_args.split(',').any(|arg| arg.trim() == "test")
+}
+
+fn is_mod_decl(trimmed: &str) -> bool {
+    if trimmed.starts_with("mod ") {
+        return true;
+    }
+    let Some(rest) = trimmed.strip_prefix("pub") else {
+        return false;
+    };
+    if rest.starts_with(" mod ") {
+        return true;
+    }
+    rest.strip_prefix('(')
+        .and_then(|s| s.split_once(')'))
+        .is_some_and(|(_, tail)| tail.trim_start().starts_with("mod "))
+}
+
+/// Returns the 0-based line index where the first `#[cfg(test)]` or `#[cfg(all(test, ...))]`
+/// attribute attached to a `mod` declaration begins.
+fn test_module_start_line(content: &str) -> Option<usize> {
+    let lines: Vec<&str> = content.lines().collect();
+    for (idx, line) in lines.iter().enumerate() {
+        if !is_test_only_cfg(line.trim()) {
+            continue;
+        }
+        let mut cursor = idx + 1;
+        let mut in_attr = false;
+        while cursor < lines.len() {
+            let next = lines[cursor].trim();
+            if in_attr {
+                if next.ends_with(']') {
+                    in_attr = false;
+                }
+                cursor += 1;
+                continue;
+            }
+            if next.is_empty() || next.starts_with("//") {
+                cursor += 1;
+                continue;
+            }
+            if next.starts_with("#[") {
+                if !next.ends_with(']') {
+                    in_attr = true;
+                }
+                cursor += 1;
+                continue;
+            }
+            if is_mod_decl(next) {
+                return Some(idx);
+            }
             break;
         }
-        count += 1;
     }
-    count
+    None
+}
+
+fn code_lines_before_tests(content: &str) -> usize {
+    test_module_start_line(content).unwrap_or_else(|| content.lines().count())
+}
+
+fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
+    let code_lines = code_lines_before_tests(content);
+    if code_lines > MAX_VIEW_LINES {
+        problems.push(format!(
+            "{}: {code_lines} non-test lines exceeds limit {MAX_VIEW_LINES}",
+            rel.display()
+        ));
+    }
+    for (idx, line) in content.lines().take(code_lines).enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        for (needle, reason) in [
+            (
+                "gpui_kit::component",
+                "views must use `crate::ui::*` adapter instead of `gpui_kit::component` directly",
+            ),
+            (
+                "gpui_component::",
+                "views must use `crate::ui::*` adapter instead of `gpui_component` directly",
+            ),
+            (
+                "spanbay_core::storage",
+                "views must go through `spanbay_desktop` instead of `spanbay_core::storage`",
+            ),
+            (
+                "tokio::spawn",
+                "views must schedule async work through `crate::bridge` / `spanbay_desktop`",
+            ),
+            (
+                ".store()",
+                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*_impl` instead of accessing `.store()` directly",
+            ),
+        ] {
+            if trimmed.contains(needle) {
+                problems.push(format!("{}:{}: {reason}", rel.display(), idx + 1));
+            }
+        }
+    }
 }
 
 fn check_crate_deps(
@@ -154,44 +259,7 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
                 continue;
             };
             let rel = file.strip_prefix(root).unwrap_or(&file);
-            let lines = code_lines_before_tests(&content);
-            if lines > MAX_VIEW_LINES {
-                problems.push(format!(
-                    "{}: {lines} non-test lines exceeds limit {MAX_VIEW_LINES}",
-                    rel.display()
-                ));
-            }
-            for (idx, line) in content.lines().enumerate() {
-                let trimmed = line.trim();
-                if trimmed == "#[cfg(test)]" {
-                    break;
-                }
-                if trimmed.starts_with("//") {
-                    continue;
-                }
-                for (needle, reason) in [
-                    (
-                        "gpui_kit::component",
-                        "views must use `crate::ui::*` adapter instead of `gpui_kit::component` directly",
-                    ),
-                    (
-                        "gpui_component::",
-                        "views must use `crate::ui::*` adapter instead of `gpui_component` directly",
-                    ),
-                    (
-                        "spanbay_core::storage",
-                        "views must go through `spanbay_desktop` instead of `spanbay_core::storage`",
-                    ),
-                    (
-                        "tokio::spawn",
-                        "views must schedule async work through `crate::bridge` / `spanbay_desktop`",
-                    ),
-                ] {
-                    if trimmed.contains(needle) {
-                        problems.push(format!("{}:{}: {reason}", rel.display(), idx + 1));
-                    }
-                }
-            }
+            check_view_source(rel, &content, &mut problems);
         }
     }
 
@@ -236,5 +304,55 @@ mod tests {
     fn workspace_obeys_layer_isolation() {
         let n = check_all(&repo_root()).expect("workspace crates must obey layer isolation");
         assert!(n >= 17, "expected at least 17 core crates, got {n}");
+    }
+
+    #[test]
+    fn test_support_item_attr_does_not_bypass_view_boundary_checks() {
+        let src = r#"
+#[cfg(any(test, feature = "test-support"))]
+use crate::bridge::runtime;
+
+fn prod_code(state: &AppState) {
+    let _ = state.store();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+// test module comment
+#[allow(dead_code)]
+mod ui_tests {
+    fn allowed_in_test_mod(state: &AppState) {
+        let _ = state.store();
+    }
+}
+"#;
+        let mut problems = Vec::new();
+        check_view_source(Path::new("views/sample.rs"), src, &mut problems);
+        assert_eq!(
+            problems.len(),
+            1,
+            "expected only prod_code `.store()` to fail, got: {problems:?}"
+        );
+        assert!(
+            problems[0].contains(":6:"),
+            "expected violation on line 6, got: {}",
+            problems[0]
+        );
+        assert_eq!(code_lines_before_tests(src), 8);
+    }
+
+    #[test]
+    fn cfg_test_non_mod_item_does_not_truncate_scan() {
+        let src = r#"
+#[cfg(test)]
+fn helper() {}
+
+fn prod_after_helper() {
+    let _ = tokio::spawn(async {});
+}
+"#;
+        let mut problems = Vec::new();
+        check_view_source(Path::new("views/sample.rs"), src, &mut problems);
+        assert_eq!(problems.len(), 1, "got: {problems:?}");
+        assert!(problems[0].contains(":6:"), "got: {}", problems[0]);
     }
 }

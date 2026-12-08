@@ -272,7 +272,9 @@ impl StreamEncoder for Encoder {
         }
         match event {
             HubEvent::Start { id, model } => {
-                self.id = Some(id.clone());
+                if !id.is_empty() {
+                    self.id = Some(id.clone());
+                }
                 self.model.clone_from(model);
             }
             HubEvent::Origin { protocol } => self.origin = Some(*protocol),

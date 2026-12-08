@@ -59,10 +59,10 @@ impl EnvironmentsView {
             variables: self.globals_draft.iter().map(row_to_input).collect(),
             base_revision,
         };
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| globals_save_impl(state, input),
-            |this, res, cx| {
+            move |this, res, cx| {
                 match res {
                     Ok(dto) => {
                         this.globals_draft =
@@ -120,7 +120,7 @@ impl EnvironmentsView {
         };
         let val = self.cookie_edit_val.read(cx).value().to_string();
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_update_value_impl(state, ws_id, id, val),
             move |this, res, cx| {
@@ -154,7 +154,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| {
                 cookie_jar_update_flags_impl(state, ws_id, id, secure, http_only, same_site)
@@ -180,7 +180,7 @@ impl EnvironmentsView {
             .cloned()
             .collect();
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_delete_many_impl(state, ws_id, vec![id]),
             move |this, res, cx| {
@@ -211,7 +211,7 @@ impl EnvironmentsView {
             .collect();
         let count = ids.len();
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_delete_many_impl(state, ws_id, ids),
             move |this, res, cx| {
@@ -240,7 +240,7 @@ impl EnvironmentsView {
         else {
             return;
         };
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_restore_many_impl(state, entries),
             move |this, res, cx| {
@@ -267,7 +267,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_delete_expired_impl(state, ws_id),
             move |this, res, cx| {
@@ -318,7 +318,7 @@ impl EnvironmentsView {
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.ck_value_input
             .update(cx, |s, cx| s.set_value("", window, cx));
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_import_impl(state, ws_id, line),
             move |this, res, cx| {
@@ -354,7 +354,7 @@ impl EnvironmentsView {
             starting_dir: None,
         });
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_import_open_file_from_path_impl(state, ws_id, path),
             move |this, res, cx| {
@@ -391,7 +391,7 @@ impl EnvironmentsView {
             }],
             starting_dir: None,
         });
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| cookie_jar_export_save_to_path_impl(state, ws_id, path),
             |this, res, cx| {
@@ -467,7 +467,7 @@ impl EnvironmentsView {
         };
         self.cert_pass_input
             .update(cx, |s, cx| s.set_value("", window, cx));
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| certificate_save_impl(state, dto),
             move |this, res, cx| {
@@ -496,7 +496,7 @@ impl EnvironmentsView {
         };
         cert.enabled = !cert.enabled;
         cert.passphrase = None;
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| certificate_save_impl(state, cert),
             move |this, res, cx| {
@@ -514,7 +514,7 @@ impl EnvironmentsView {
             return;
         };
         let ws_reload = ws_id.clone();
-        self.run_blocking(
+        self.run_blocking_for_ws(
             cx,
             move |state| certificate_delete_impl(state, ws_id, cert_id),
             move |this, res, cx| {

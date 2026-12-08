@@ -264,6 +264,39 @@ fn an_error_ends_the_stream_and_finish_adds_nothing() {
 }
 
 #[test]
+fn non_object_error_field_decodes_to_hub_error_while_null_is_ignored() {
+    let string_err = test_support::decode_sse_text(
+        &GeminiGenerate,
+        "data: {\"error\":\"bad key sk-secret-123\"}\n\n",
+    );
+    assert_eq!(
+        string_err,
+        vec![HubEvent::Error {
+            message: "bad key sk-secret-123".into(),
+            kind: None,
+        }]
+    );
+    let num_err = test_support::decode_sse_text(&GeminiGenerate, "data: {\"error\":429}\n\n");
+    assert_eq!(
+        num_err,
+        vec![HubEvent::Error {
+            message: "429".into(),
+            kind: None,
+        }]
+    );
+    let null_err = test_support::decode_sse_text(
+        &GeminiGenerate,
+        "data: {\"error\":null,\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}]}\n\n",
+    );
+    assert!(
+        !null_err
+            .iter()
+            .any(|event| matches!(event, HubEvent::Error { .. })),
+        "{null_err:?}"
+    );
+}
+
+#[test]
 fn an_untouched_encoder_writes_nothing() {
     assert_eq!(encode_events(&[]), "");
 }

@@ -49,62 +49,54 @@ impl MockView {
         let settings = settings_get_impl(runtime(cx).state());
         let lang = crate::ui::resolve_language(settings.general.language);
         let m_tr = crate::ui::tr(cx).mock();
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(m_tr.ph_filter_servers()));
-        let route_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(m_tr.ph_filter_routes()));
-        let new_srv_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Payment Mock API"));
-        let new_srv_port_input = cx.new(|cx| InputState::new(window, cx).placeholder("3001"));
-        let srv_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Local mock"));
-        let srv_port_input = cx.new(|cx| InputState::new(window, cx).placeholder("3001"));
-        let srv_prefix_input = cx.new(|cx| InputState::new(window, cx).placeholder("/api"));
-        let srv_latency_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let route_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/users/:id"));
-        let route_desc_input = cx.new(|cx| InputState::new(window, cx).placeholder("Description…"));
-        let route_crud_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("id"));
-        let resp_label_input = cx.new(|cx| InputState::new(window, cx).placeholder("200 OK"));
-        let resp_status_input = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
-        let resp_latency_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(w, cx).placeholder(ph))
+        };
+        let search_input = mk_in(m_tr.ph_filter_servers(), window, cx);
+        let route_search_input = mk_in(m_tr.ph_filter_routes(), window, cx);
+        let new_srv_name_input = mk_in(m_tr.ph_new_server_name(), window, cx);
+        let new_srv_port_input = mk_in("3001", window, cx);
+        let srv_name_input = mk_in(m_tr.ph_server_name(), window, cx);
+        let srv_port_input = mk_in("3001", window, cx);
+        let srv_prefix_input = mk_in("/api", window, cx);
+        let srv_latency_input = mk_in("0", window, cx);
+        let route_path_input = mk_in("/users/:id", window, cx);
+        let route_desc_input = mk_in(m_tr.ph_description(), window, cx);
+        let route_crud_id_input = mk_in("id", window, cx);
+        let resp_label_input = mk_in("200 OK", window, cx);
+        let resp_status_input = mk_in("200", window, cx);
+        let resp_latency_input = mk_in("0", window, cx);
         let resp_body_editor =
             crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
         resp_body_editor.update(cx, |ed, cx| {
             ed.set_placeholder("{\n  \"ok\": true\n}", window, cx);
         });
-        let resp_file_input = cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/file"));
-        let stream_interval_input = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
-        let stream_ev_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("event (optional)"));
-        let stream_ev_data_input = cx.new(|cx| InputState::new(window, cx).placeholder("data…"));
-        let kv_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Header name"));
-        let kv_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Header value"));
-        let proxy_res_kv_key =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Response header name"));
-        let proxy_res_kv_val =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Response header value"));
-        let rule_mod_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Key / JSON path (e.g. $.role)"));
-        let rule_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Expected value"));
-        let bucket_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("items"));
-        let bucket_doc_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Bucket notes…"));
+        let resp_file_input = mk_in(m_tr.ph_file_path(), window, cx);
+        let stream_interval_input = mk_in("200", window, cx);
+        let stream_ev_name_input = mk_in(m_tr.ph_sse_event(), window, cx);
+        let stream_ev_data_input = mk_in(m_tr.ph_sse_data(), window, cx);
+        let kv_key_input = mk_in(m_tr.ph_header_name(), window, cx);
+        let kv_val_input = mk_in(m_tr.ph_header_value(), window, cx);
+        let proxy_res_kv_key = mk_in(m_tr.ph_response_header_name(), window, cx);
+        let proxy_res_kv_val = mk_in(m_tr.ph_response_header_value(), window, cx);
+        let rule_mod_input = mk_in(m_tr.ph_rule_key(), window, cx);
+        let rule_val_input = mk_in(m_tr.ph_expected_value(), window, cx);
+        let bucket_name_input = mk_in("items", window, cx);
+        let bucket_doc_input = mk_in(m_tr.ph_bucket_notes(), window, cx);
         let bucket_json_editor =
             crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
         bucket_json_editor.update(cx, |ed, cx| ed.set_placeholder("[]", window, cx));
-        let cb_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Webhook"));
-        let cb_url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/hook"));
-        let cb_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let cb_name_input = mk_in(m_tr.ph_callback_name(), window, cx);
+        let cb_url_input = mk_in("https://example.com/hook", window, cx);
+        let cb_delay_input = mk_in("0", window, cx);
         let cb_body_editor =
             crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
-        let proxy_url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com"));
-        let traffic_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(m_tr.ph_filter_traffic()));
+        let proxy_url_input = mk_in("https://api.example.com", window, cx);
+        let traffic_search_input = mk_in(m_tr.ph_filter_traffic(), window, cx);
         let import_editor =
             crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
         import_editor.update(cx, |ed, cx| {
-            ed.set_placeholder("Paste SpanBay / Mockoon / OpenAPI document…", window, cx);
+            ed.set_placeholder(m_tr.ph_import_document(), window, cx);
         });
 
         let mut subs = Vec::new();
@@ -131,14 +123,29 @@ impl MockView {
             subs.push(cx.subscribe(inp, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) && !this.syncing {
                     this.dirty = true;
+                    this.draft_version = this.draft_version.wrapping_add(1);
                     cx.notify();
                 }
             }));
         }
-        for ed in [&resp_body_editor, &bucket_json_editor, &cb_body_editor] {
+        subs.push(
+            cx.subscribe(&resp_body_editor, |this, ed, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let val = ed.read(cx).value();
+                    this.refresh_resp_body_json(&val);
+                    if !this.syncing {
+                        this.dirty = true;
+                        this.draft_version = this.draft_version.wrapping_add(1);
+                        cx.notify();
+                    }
+                }
+            }),
+        );
+        for ed in [&bucket_json_editor, &cb_body_editor] {
             subs.push(cx.subscribe(ed, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) && !this.syncing {
                     this.dirty = true;
+                    this.draft_version = this.draft_version.wrapping_add(1);
                     cx.notify();
                 }
             }));
@@ -220,6 +227,8 @@ impl MockView {
             resp_latency_input,
             resp_body_editor,
             resp_file_input,
+            resp_body_json_cache: (0, 0, false),
+            resp_body_non_empty: false,
             stream_interval_input,
             stream_ev_name_input,
             stream_ev_data_input,
@@ -239,7 +248,9 @@ impl MockView {
             proxy_url_input,
             traffic_search_input,
             import_editor,
+            draft_version: 0,
             try_it_busy: false,
+            callback_test_busy: false,
             try_it_result: None,
             active_modal: None,
             focus_handle: cx.focus_handle(),
@@ -277,10 +288,12 @@ impl MockView {
         self.selected_id = None;
         self.draft = None;
         self.dirty = false;
+        self.draft_version = self.draft_version.wrapping_add(1);
         self.logs.clear();
         self.traffic_page = 0;
         self.live_data = None;
         self.try_it_busy = false;
+        self.callback_test_busy = false;
         self.try_it_result = None;
         self.active_modal = None;
         self.modal_return_focus = None;

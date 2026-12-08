@@ -8,8 +8,9 @@ use spanbay_desktop::state::models_settings::{
 };
 
 use crate::ui::{
-    Tone, btn_ghost, btn_primary, btn_secondary, card, h_row, inline_tag, mono_font_family,
-    number_field, palette, section_heading, tab_bar_segmented, tab_item, to_hsla, v_col,
+    Disableable as _, Tone, btn_ghost, btn_primary, btn_secondary, card, h_row, inline_tag,
+    mono_font_family, number_field, palette, section_heading, tab_bar_segmented, tab_item, to_hsla,
+    v_col,
 };
 
 use super::CatalogSettingsView;
@@ -96,6 +97,7 @@ pub fn render_providers_override_card(
                             SharedString::from(format!("cat-pm-unlink-{idx}")),
                             s.drawer_unlink_alias(),
                         )
+                        .disabled(view.saving_detail)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.unlink_provider_alias(pid_un.clone(), mid_un.clone(), cx);
                         }))
@@ -146,6 +148,7 @@ pub fn render_providers_override_card(
                             SharedString::from(format!("cat-pm-rst-{idx}")),
                             s.drawer_forms_reset(),
                         )
+                        .disabled(view.saving_detail)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.reset_provider_override(pid_rst.clone(), mid_rst.clone(), cx);
                         }))
@@ -304,6 +307,7 @@ fn render_inline_override_editor(
                 )
                 .child(
                     btn_primary(SharedString::from(format!("cat-ov-save-{idx}")), cm.save())
+                        .disabled(view.saving_detail)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.save_provider_override(
                                 pid.clone(),

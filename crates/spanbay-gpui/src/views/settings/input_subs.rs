@@ -2,12 +2,12 @@
 //! for [`SettingsView`], keeping [`super::SettingsView`] free of redundant per-field Apply buttons
 //! and matching the prototype's instant-save Settings behavior.
 
-use gpui_kit::{Context, Entity, Subscription, Window};
+use gpui_kit::{Context, Subscription, Window};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::state::SettingsSection;
 use spanbay_desktop::theme::{AccentChoice, PaletteId, SyntaxThemeId};
 
-use crate::ui::{InputEvent, InputState};
+use crate::ui::InputEvent;
 
 use super::SettingsView;
 use super::state_inputs::{ProxyModeChoice, SettingsInputs, masked_custom_proxy};
@@ -507,6 +507,3 @@ impl SettingsView {
         }
     }
 }
-
-#[allow(dead_code)]
-fn _assert_input_entity(_: &Entity<InputState>) {}

@@ -5,6 +5,7 @@
 pub mod about;
 pub mod actions_core;
 pub mod actions_data;
+mod actions_network;
 pub mod actions_sync;
 pub mod agent;
 pub mod appearance;

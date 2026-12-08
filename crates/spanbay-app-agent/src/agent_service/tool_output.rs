@@ -53,8 +53,27 @@ pub fn agent_tool_output_read_impl(
         })?;
     touch_session(&root, session_id);
     // Kept files are redacted when written. This covers any secret saved since; a secret cut by
-    // a page boundary is not matched here, which the write side handles.
-    let needles = expand_needles(state.secrets().active_redaction_needles());
+    // a page boundary is not matched here, which the write side handles. If the secret store
+    // cannot be read, fail closed and return a static notice rather than unredacted text.
+    let needles = match state.secrets().try_active_redaction_needles() {
+        Ok(needles) => expand_needles(needles),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.tool_output",
+                &format!(
+                    "secret store unreadable, kept tool output withheld: {}",
+                    error.message()
+                ),
+            );
+            return Ok(ToolOutputChunk {
+                text: crate::agent_tools::spanbay::REDACTION_UNAVAILABLE_NOTICE.to_owned(),
+                next_offset: chunk.total,
+                eof: true,
+                ..chunk
+            });
+        }
+    };
     chunk.text = redact_secrets(&chunk.text, &needles);
     Ok(chunk)
 }
@@ -92,8 +111,23 @@ pub(crate) fn agent_tool_output_read_all_impl(
         _ => AppError::internal(format!("reading kept output failed: {error}")),
     })?;
     touch_session(&root, session_id);
+    let needles = match state.secrets().try_active_redaction_needles() {
+        Ok(needles) => expand_needles(needles),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.tool_output",
+                &format!(
+                    "secret store unreadable, kept tool output withheld: {}",
+                    error.message()
+                ),
+            );
+            return Err(AppError::internal(
+                crate::agent_tools::spanbay::REDACTION_UNAVAILABLE_NOTICE,
+            ));
+        }
+    };
     let raw = String::from_utf8_lossy(&bytes);
-    let needles = expand_needles(state.secrets().active_redaction_needles());
     Ok(redact_secrets(&raw, &needles))
 }
 

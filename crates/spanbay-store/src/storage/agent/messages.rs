@@ -135,15 +135,17 @@ pub(super) fn insert_row(
     parent_id: Option<&str>,
     branch_index: i64,
 ) -> Result<(), StorageError> {
-    connection.execute(
-        "
+    connection
+        .prepare_cached(
+            "
         INSERT INTO agent_messages (
             id, session_id, seq, role, parts_json, usage_json, model, error, search_text,
             created_at_ms, run_id, cost_micro_usd, cost_currency, parent_id, branch_index,
             partial, meta_json
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
         ",
-        params![
+        )?
+        .execute(params![
             message.id,
             message.session_id,
             seq,
@@ -165,8 +167,7 @@ pub(super) fn insert_row(
             branch_index,
             message.partial,
             serde_json::to_string(&message.meta)?,
-        ],
-    )?;
+        ])?;
     link_part_attachments(connection, &message.id, &message.parts)
 }
 
@@ -176,15 +177,17 @@ fn finish_partial_in_place(
     connection: &Connection,
     message: &AgentMessage,
 ) -> Result<(), StorageError> {
-    connection.execute(
-        "
+    connection
+        .prepare_cached(
+            "
         UPDATE agent_messages
         SET role = ?2, parts_json = ?3, usage_json = ?4, model = ?5, error = ?6,
             search_text = ?7, run_id = ?8, cost_micro_usd = ?9,
             partial = ?10, meta_json = ?11, cost_currency = ?12
         WHERE id = ?1
         ",
-        params![
+        )?
+        .execute(params![
             message.id,
             message.role.as_str(),
             serde_json::to_string(&message.parts)?,
@@ -201,8 +204,7 @@ fn finish_partial_in_place(
             message.partial,
             serde_json::to_string(&message.meta)?,
             message.cost_currency,
-        ],
-    )?;
+        ])?;
     link_part_attachments(connection, &message.id, &message.parts)
 }
 
@@ -303,17 +305,33 @@ impl WorkspaceStore {
         self.atomic(|transaction| store_at_head(transaction, message))
     }
 
+    /// Whether `session_id` already holds any user message (a resumed chat has one; a fresh
+    /// session does not).
+    ///
+    /// # Errors
+    /// [`StorageError::Sqlite`] on a failed query.
+    pub fn agent_session_has_user_messages(&self, session_id: &str) -> Result<bool, StorageError> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM agent_messages
+                               WHERE session_id = ?1 AND role = 'user')",
+            )?
+            .query_row(params![session_id], |row| row.get::<_, bool>(0))?)
+    }
+
     /// Records why the run ended on the last assistant message it stored (`meta.stop_reason`).
     pub fn set_message_stop_reason(
         &self,
         message_id: &str,
         stop_reason: AgentStopReason,
     ) -> Result<(), StorageError> {
-        self.connection.execute(
-            "UPDATE agent_messages SET meta_json = json_set(meta_json, '$.stop_reason', ?2)
-             WHERE id = ?1",
-            params![message_id, stop_reason.as_str()],
-        )?;
+        self.connection
+            .prepare_cached(
+                "UPDATE agent_messages SET meta_json = json_set(meta_json, '$.stop_reason', ?2)
+                 WHERE id = ?1",
+            )?
+            .execute(params![message_id, stop_reason.as_str()])?;
         Ok(())
     }
 
@@ -522,10 +540,9 @@ impl WorkspaceStore {
         message_id: &str,
         currency: &str,
     ) -> Result<(), StorageError> {
-        self.connection.execute(
-            "UPDATE agent_messages SET cost_currency = ?2 WHERE id = ?1",
-            params![message_id, currency],
-        )?;
+        self.connection
+            .prepare_cached("UPDATE agent_messages SET cost_currency = ?2 WHERE id = ?1")?
+            .execute(params![message_id, currency])?;
         Ok(())
     }
 }

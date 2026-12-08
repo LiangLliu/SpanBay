@@ -17,20 +17,30 @@ use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
 
 use crate::llm::adapters::StreamEncoder;
+use crate::llm::capture::redact_text;
 use crate::llm::client::HealthGuard;
 use crate::llm::failure::{FailureKind, classify};
 use crate::llm::health::Outcome;
 use crate::llm::hub::HubEvent;
-use crate::llm::upstream::{AttemptError, Chunk, UpstreamStream};
+use crate::llm::upstream::{AttemptError, Chunk, UpstreamStream, carries_content};
 
+use super::ending::UPSTREAM_ERROR_WITHHELD;
 use super::exchange::FrameTap;
 use super::journal::{Ended, Journal};
-use super::server::GatewayBody;
+use super::server::{Context, GatewayBody};
 
+/// Redacts an upstream stream error message with the active needles, or withholds it when the
+/// secret store cannot be read.
+async fn redact_stream_error(context: Context, message: &str) -> String {
+    match context.redaction_needles().await {
+        Some(needles) => redact_text(message, &needles).0,
+        None => UPSTREAM_ERROR_WITHHELD.to_owned(),
+    }
+}
 /// The frame recorders of a captured stream.
 struct Taps {
     client: FrameTap,
-    /// Only for a translated stream; a verbatim one has the same frames on both sides.
+    /// Original frames are retained separately because error frames may be rewritten.
     upstream: Option<FrameTap>,
 }
 
@@ -45,7 +55,7 @@ pub(super) struct Pump {
     guard: HealthGuard,
     journal: Journal,
     taps: Option<Taps>,
-    stream_error: Option<String>,
+    stream_error: Option<(String, FailureKind)>,
     finished: bool,
     /// The health outcome and the log entry have been recorded.
     logged: bool,
@@ -65,7 +75,7 @@ impl Pump {
         let started = Instant::now();
         let taps = journal.capturing().then(|| Taps {
             client: FrameTap::new(started),
-            upstream: encoder.is_some().then(|| FrameTap::new(started)),
+            upstream: Some(FrameTap::new(started)),
         });
         Self {
             upstream,
@@ -91,15 +101,16 @@ impl Pump {
     }
 
     fn observe(&mut self, event: &HubEvent) {
+        if carries_content(event) {
+            self.journal.first_content();
+        }
         match event {
             HubEvent::TextDelta { text } | HubEvent::ReasoningDelta { text } => {
-                self.journal.first_content();
                 self.journal.generated(text);
             }
-            HubEvent::ToolCallStart { .. } => self.journal.first_content(),
             HubEvent::ToolCallDelta { arguments, .. } => self.journal.generated(arguments),
             HubEvent::Usage { usage } => self.journal.add_usage(usage),
-            HubEvent::Error { message, .. } => self.stream_error = Some(message.clone()),
+            HubEvent::Error { .. } => {}
             _ => {}
         }
     }
@@ -118,35 +129,57 @@ impl Pump {
 
     async fn next_bytes(&mut self) -> Option<Bytes> {
         while !self.finished {
-            let chunk = match self.buffered.pop_front() {
+            if self.stream_error.is_some() {
+                return self.complete();
+            }
+            let mut chunk = match self.buffered.pop_front() {
                 Some(chunk) => chunk,
                 None => match self.upstream.next_chunk().await {
                     Some(Ok(chunk)) => chunk,
-                    Some(Err(error)) => return self.fail(&error),
+                    Some(Err(error)) => return self.fail(&error).await,
                     None => return self.complete(),
                 },
             };
-            let out_bytes = if self.encoder.is_some() {
-                let mut out: Vec<u8> = Vec::new();
+            if let Some(Taps {
+                upstream: Some(tap),
+                ..
+            }) = &mut self.taps
+            {
+                tap.feed(&chunk.raw);
+            }
+            for event in &mut chunk.events {
+                self.observe(event);
+                if let HubEvent::Error { message, kind } = event {
+                    let failure = classify(None, message);
+                    let context = self.journal.context().clone();
+                    let safe = redact_stream_error(context, message).await;
+                    self.stream_error = Some((safe.clone(), failure));
+                    *message = safe;
+                    *kind = Some("upstream_error".to_owned());
+                    break;
+                }
+            }
+            let out_bytes = if let Some(encoder) = &mut self.encoder {
+                let mut out = Vec::new();
                 for event in &chunk.events {
-                    self.observe(event);
-                    if let Some(encoder) = &mut self.encoder {
-                        out.extend(encoder.push(event));
+                    out.extend(encoder.push(event));
+                    if matches!(event, HubEvent::Error { .. }) {
+                        break;
                     }
                 }
-                if let Some(Taps {
-                    upstream: Some(tap),
-                    ..
-                }) = &mut self.taps
-                {
-                    tap.feed(&chunk.raw);
+                Bytes::from(out)
+            } else if let Some((raw_range, event_range)) = chunk.error_frames.into_iter().next() {
+                // Preserve every ordinary frame byte-for-byte, replacing only the complete error
+                // frame. No prefix of a split error frame has been sent yet.
+                let mut out = Vec::from(&chunk.raw[..raw_range.start]);
+                for event in &chunk.events[event_range] {
+                    out.extend(self.error_encoder.push(event));
+                    if matches!(event, HubEvent::Error { .. }) {
+                        break;
+                    }
                 }
                 Bytes::from(out)
             } else {
-                for event in &chunk.events {
-                    self.observe(event);
-                }
-                // Passthrough: zero-copy forward of the upstream `Bytes` chunk.
                 chunk.raw
             };
             if let Some(bytes) = self.deliver(out_bytes) {
@@ -165,11 +198,11 @@ impl Pump {
             .map(|encoder| encoder.finish())
             .unwrap_or_default();
         let bytes = self.deliver(Bytes::from(tail));
-        match self.stream_error.clone() {
-            Some(message) => self.finalize(
+        match self.stream_error.take() {
+            Some((message, kind)) => self.finalize(
                 Outcome::Failure,
                 Ended::Failed {
-                    kind: classify(None, &message),
+                    kind,
                     error: message,
                     status: 200,
                 },
@@ -180,9 +213,10 @@ impl Pump {
     }
 
     /// The upstream broke mid-stream: tell the client in its own protocol and log.
-    fn fail(&mut self, error: &AttemptError) -> Option<Bytes> {
+    async fn fail(&mut self, error: &AttemptError) -> Option<Bytes> {
         self.finished = true;
-        let message = error.message();
+        let context = self.journal.context().clone();
+        let message = redact_stream_error(context, &error.message()).await;
         let event = HubEvent::Error {
             message: message.clone(),
             kind: Some("upstream_error".to_owned()),

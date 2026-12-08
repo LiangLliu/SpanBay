@@ -97,9 +97,11 @@ pub(super) fn read_file(
     if cancel.is_cancelled() {
         return Err(AppError::cancelled());
     }
+    let mut media_hash = None;
     let output = match media_of(&path) {
         Some(Media::Image(media_type)) => {
-            let data = read_media(&mut file, &rel, len, MAX_IMAGE_BYTES)?;
+            let (data, hash) = read_media(&mut file, &rel, len, MAX_IMAGE_BYTES)?;
+            media_hash = hash;
             ToolOutput {
                 parts: vec![HubPart::Image {
                     image: HubImage::Base64 {
@@ -115,7 +117,8 @@ pub(super) fn read_file(
             }
         }
         Some(Media::Pdf) => {
-            let data = read_media(&mut file, &rel, len, MAX_PDF_BYTES)?;
+            let (data, hash) = read_media(&mut file, &rel, len, MAX_PDF_BYTES)?;
+            media_hash = hash;
             ToolOutput {
                 parts: vec![HubPart::Document {
                     document: HubDocument {
@@ -137,14 +140,24 @@ pub(super) fn read_file(
         None => read_text(&mut file, &rel, args.offset, args.limit, cancel)?,
     };
     // What the model just saw is the baseline `write_file` and `edit_file` compare against.
-    if let Some(sha256) = hash_open(&mut file) {
+    if let Some(sha256) = media_hash.or_else(|| {
+        media_of(&path)
+            .is_none()
+            .then(|| hash_open(&mut file, cancel))
+            .flatten()
+    }) {
         env.hashes.record(&env.session_id, &path, sha256);
     }
     Ok(output)
 }
 
 /// The base64 of a media file of at most `limit` bytes.
-fn read_media(file: &mut File, rel: &str, len: u64, limit: u64) -> Result<String, AppError> {
+fn read_media(
+    file: &mut File,
+    rel: &str,
+    len: u64,
+    limit: u64,
+) -> Result<(String, Option<String>), AppError> {
     if len > limit {
         return Err(AppError::validation(format!(
             "'{rel}' is {len} bytes; the limit for this file type is {limit} bytes"
@@ -152,10 +165,16 @@ fn read_media(file: &mut File, rel: &str, len: u64, limit: u64) -> Result<String
     }
     let mut bytes = Vec::new();
     file.by_ref()
-        .take(limit)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| io_error(rel, &error))?;
-    Ok(STANDARD.encode(bytes))
+    if bytes.len() as u64 > limit {
+        return Err(AppError::validation(format!(
+            "'{rel}' grew past the file-size limit"
+        )));
+    }
+    let hash = (bytes.len() <= MAX_WRITE_BYTES).then(|| sha256_hex(&bytes));
+    Ok((STANDARD.encode(bytes), hash))
 }
 
 /// Reads one line of at most [`MAX_LINE_READ_BYTES`] into `buf` (cleared first), skipping the rest
@@ -292,15 +311,32 @@ pub(super) fn apply_edit(
 
 /// The SHA-256 of the open file's content from the start, or `None` when it is unreadable or
 /// larger than [`MAX_WRITE_BYTES`] (such a file can be neither overwritten nor edited).
-fn hash_open(file: &mut File) -> Option<String> {
+fn hash_open(file: &mut File, cancel: &CancelToken) -> Option<String> {
+    use sha2::Digest as _;
     use std::io::{Seek, SeekFrom};
     if file.metadata().ok()?.len() > MAX_WRITE_BYTES as u64 {
         return None;
     }
     file.seek(SeekFrom::Start(0)).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    Some(sha256_hex(&bytes))
+    let mut reader = file.take(MAX_WRITE_BYTES as u64 + 1);
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut read_bytes = 0;
+    loop {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let count = reader.read(&mut buffer).ok()?;
+        if count == 0 {
+            break;
+        }
+        read_bytes += count;
+        if read_bytes > MAX_WRITE_BYTES {
+            return None;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Some(spanbay_base::crypto::hex_lower(&hasher.finalize()))
 }
 
 /// The bytes and permissions of the existing regular file `path`, read from one confirmed
@@ -309,7 +345,7 @@ pub(super) fn read_existing_file(
     env: &Env,
     path: &Path,
     rel: &str,
-) -> Result<(Vec<u8>, fs::Permissions), AppError> {
+) -> Result<(Vec<u8>, fs::Permissions, Option<fs_safe::FileIdentity>), AppError> {
     let file = open_read(env, path, rel)?;
     let meta = file.metadata().map_err(|error| io_error(rel, &error))?;
     if !meta.is_file() {
@@ -321,6 +357,7 @@ pub(super) fn read_existing_file(
         )));
     }
     let permissions = meta.permissions();
+    let identity = fs_safe::identity_of(&meta);
     let mut bytes = Vec::new();
     file.take(MAX_WRITE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
@@ -330,7 +367,7 @@ pub(super) fn read_existing_file(
             "'{rel}' is larger than {MAX_WRITE_BYTES} bytes"
         )));
     }
-    Ok((bytes, permissions))
+    Ok((bytes, permissions, identity))
 }
 
 /// The bytes of the existing regular file `path`, at most [`MAX_WRITE_BYTES`] long.
@@ -435,13 +472,12 @@ pub(super) fn write_file(
     if path.is_dir() {
         return Err(AppError::validation(format!("'{rel}' is a directory")));
     }
-    let seen = fs_safe::identity(&path)?;
-    let before = if path.exists() {
-        let bytes = read_existing_bytes(env, &path, &rel)?;
+    let (before, seen) = if path.exists() {
+        let (bytes, _, identity) = read_existing_file(env, &path, &rel)?;
         require_fresh_read(env, &path, &rel, &sha256_hex(&bytes))?;
-        Some(bytes)
+        (Some(bytes), identity)
     } else {
-        None
+        (None, None)
     };
     if cancel.is_cancelled() {
         return Err(AppError::cancelled());
@@ -494,11 +530,11 @@ pub(super) fn edit_file(
 ) -> Result<AppliedWrite, AppError> {
     let path = env.resolve(&args.path, false)?;
     let rel = env.relative(&path);
-    let seen = fs_safe::identity(&path)?;
-    let bytes = read_existing_bytes(env, &path, &rel)?;
+    let (bytes, _, seen) = read_existing_file(env, &path, &rel)?;
     require_fresh_read(env, &path, &rel, &sha256_hex(&bytes))?;
-    let content = utf8(bytes.clone(), &rel)?;
-    let (edited, count) = apply_edits(&content, args)
+    let content = std::str::from_utf8(&bytes)
+        .map_err(|_| AppError::validation(format!("'{rel}' is not valid UTF-8 text")))?;
+    let (edited, count) = apply_edits(content, args)
         .map_err(|message| AppError::validation(format!("{rel}: {message}")))?;
     if edited.len() > MAX_WRITE_BYTES {
         return Err(AppError::validation(format!(

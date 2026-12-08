@@ -420,22 +420,37 @@ impl McpConnection {
                 ..
             } => {
                 let path = login_path().await;
-                StdioTransport::spawn(
-                    command,
-                    args,
-                    env,
-                    env_allow,
-                    cwd,
-                    temp_dir,
-                    proxy,
-                    path.as_deref(),
-                    log,
+                let (command, args, env, env_allow, cwd, temp_dir, proxy, signals) = (
+                    command.clone(),
+                    args.clone(),
+                    env.clone(),
+                    env_allow.clone(),
+                    cwd.map(Path::to_path_buf),
+                    temp_dir.map(Path::to_path_buf),
+                    proxy.map(str::to_owned),
                     Arc::clone(&signals),
-                )
+                );
+                tokio::task::spawn_blocking(move || {
+                    StdioTransport::spawn(
+                        &command,
+                        &args,
+                        &env,
+                        &env_allow,
+                        cwd.as_deref(),
+                        temp_dir.as_deref(),
+                        proxy.as_deref(),
+                        path.as_deref(),
+                        log,
+                        signals,
+                    )
+                })
+                .await
+                .map_err(|error| AppError::internal(format!("MCP spawn task failed: {error}")))?
                 .map(Transport::Stdio)
             }
             McpTransportConfig::Http { url, headers } => {
                 HttpTransport::new(url, headers, network, Arc::clone(&signals))
+                    .await
                     .map(|http| Transport::Http(Box::new(http)))
             }
             McpTransportConfig::Sse { url, headers } => {

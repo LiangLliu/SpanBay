@@ -17,7 +17,7 @@ use spanbay_desktop::state::{
     resolve_context_ref_metas, strip_synthetic_chip_ranges,
 };
 
-use crate::bridge::{runtime, spawn_blocking_into};
+use crate::bridge::runtime;
 use crate::ui::{
     InlineToken, InputContent, textarea_has_selection, textarea_is_composing,
     textarea_replace_utf8_range,
@@ -282,7 +282,7 @@ impl ChatView {
         let epoch = self.triggers.queue_edit_lookup_epoch;
         let sid_check = self.thread.session_id.clone();
         let lang = crate::ui::active_language(cx);
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let metas = if unresolved_refs.is_empty() {
@@ -323,7 +323,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn upgrade_composer_chip_metas(&mut self, cx: &mut Context<Self>) {

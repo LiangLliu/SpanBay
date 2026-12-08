@@ -49,7 +49,7 @@ impl HostOs {
     }
 }
 
-/// Data directory name of debug builds (`tauri dev`, `cargo run`), kept apart from the release
+/// Data directory name of debug builds (`cargo run`), kept apart from the release
 /// directory so a development build never opens or migrates the everyday database.
 pub const DEV_DATA_DIR_NAME: &str = "com.spanbay.desktop.dev";
 

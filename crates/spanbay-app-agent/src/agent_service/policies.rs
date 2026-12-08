@@ -4,6 +4,8 @@
 //! Single responsibility: store-backed reads and edits for Settings › AI › Tools. The decision
 //! itself is `agent::permissions`; the run reads these tables per call.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agent::model::AgentToolPolicy;
@@ -84,7 +86,13 @@ pub fn agent_permission_rule_list_impl(
         .list_permission_rules(session_id)
         .map_err(command_error)?;
     if let Some(dir) = workspace_dir {
-        rules.retain(|rule| rule.workspace_dir.as_deref().is_none_or(|own| own == dir));
+        let target = crate::platform::normalize_display_path(Path::new(dir));
+        rules.retain(|rule| {
+            rule.workspace_dir.as_deref().is_none_or(|own| {
+                Path::new(&crate::platform::normalize_display_path(Path::new(own)))
+                    == Path::new(&target)
+            })
+        });
     }
     Ok(rules)
 }
@@ -213,6 +221,29 @@ mod tests {
                 .iter()
                 .all(|rule| rule.workspace_dir.as_deref() != Some("/work/b"))
         );
+        // Windows verbatim `\\?\` prefix matches plain drive-letter spellings in either direction
+        // (inserted directly so the normalization path is verified on non-Windows hosts too).
+        for (id, dir) in [
+            ("win-plain", r"C:\work\win"),
+            ("win-verbatim", r"\\?\C:\work\win2"),
+        ] {
+            state
+                .store()
+                .connection()
+                .execute(
+                    "INSERT INTO agent_permission_rules \
+                     (id, session_id, workspace_dir, tool_pattern, arg_pattern, action, created_at_ms) \
+                     VALUES (?1, NULL, ?2, 'shell', 'cargo test *', 'allow', 1)",
+                    [id, dir],
+                )
+                .unwrap();
+        }
+        let for_win = list(Some(r"\\?\C:\work\win"));
+        assert_eq!(for_win.len(), 1);
+        assert_eq!(for_win[0].id, "win-plain");
+        let for_win2 = list(Some(r"C:\work\win2"));
+        assert_eq!(for_win2.len(), 1);
+        assert_eq!(for_win2[0].id, "win-verbatim");
         assert!(agent_permission_rule_delete_impl(&state, &first.id).unwrap());
         assert!(!agent_permission_rule_delete_impl(&state, &first.id).unwrap());
     }

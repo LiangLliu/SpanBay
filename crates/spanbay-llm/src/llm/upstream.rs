@@ -7,6 +7,7 @@
 //! upstream's request id, the response headers worth capturing, and the connection facts of Spike
 //! S1 (see `timing`).
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -22,7 +23,7 @@ use crate::llm::failure::{FailureKind, is_retryable_status};
 use crate::llm::hub::HubEvent;
 use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::sse::{SseEvent, SseParser};
+use crate::llm::sse::{OVERFLOW_EVENT, SseEvent, SseParser};
 use crate::llm::wire::{Protocol, request_headers};
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
@@ -36,6 +37,19 @@ pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// Longest error body kept (64 KiB).
 const MAX_ERROR_BYTES: usize = 64 * 1024;
 
+/// Longest no-progress silence allowed when reading an error body, non-SSE preview, or probe
+/// error response. Streaming calls carry no total timeout, so these auxiliary reads cap idle
+/// stalls without cutting off slow legitimate non-streaming answers (which use the request's
+/// remaining deadline via [`read_body`]).
+pub(crate) const ERROR_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// Hard total ceiling on reading an error body or non-SSE preview so a slow 1-byte-per-14s
+/// drip cannot hold a streaming connection open for days.
+pub(crate) const ERROR_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Remaining budget of a request that began at `started` with total limit `timeout`.
+#[must_use]
+pub(crate) fn remaining_timeout(timeout: Duration, started: Instant) -> Duration {
+    timeout.saturating_sub(started.elapsed())
+}
 /// The `kind` of the [`AttemptError::Stream`] of a stream that ended before any content.
 const EMPTY_STREAM: &str = "empty_stream";
 /// The `kind` of [`AttemptError::Stream`] for a stream that closed cleanly without its end
@@ -503,7 +517,13 @@ async fn dispatch(
     let status = response.status().as_u16();
     if !response.status().is_success() {
         let retry_after_ms = retry_after_ms(response.headers());
-        let body = read_text(response, MAX_ERROR_BYTES, call.cancel).await;
+        let (idle, total) = if call.stream {
+            (ERROR_READ_TIMEOUT, ERROR_TOTAL_TIMEOUT)
+        } else {
+            let left = remaining_timeout(call.timeout, meta.started);
+            (ERROR_READ_TIMEOUT.min(left), ERROR_TOTAL_TIMEOUT.min(left))
+        };
+        let body = read_text(response, MAX_ERROR_BYTES, idle, total, call.cancel).await;
         return Err(AttemptError::Status {
             status,
             body: redact_echo(&body, call.target),
@@ -518,7 +538,14 @@ async fn dispatch(
             .unwrap_or("")
             .to_ascii_lowercase();
         if !content_type.contains("text/event-stream") {
-            let preview = read_text(response, 2048, call.cancel).await;
+            let preview = read_text(
+                response,
+                2048,
+                ERROR_READ_TIMEOUT,
+                ERROR_TOTAL_TIMEOUT,
+                call.cancel,
+            )
+            .await;
             return Err(AttemptError::NotSse {
                 status,
                 content_type,
@@ -529,36 +556,62 @@ async fn dispatch(
     Ok(response)
 }
 
-/// Reads at most `limit` bytes of a body as lossy UTF-8 (errors become the empty string).
-async fn read_text(
+/// Reads at most `limit` bytes of a body as lossy UTF-8; transfer errors, `idle` silence without
+/// non-empty bytes, or `total` elapsed time end the text.
+pub(crate) async fn read_text(
     response: reqwest::Response,
     limit: usize,
+    idle: Duration,
+    total: Duration,
     cancel: Option<&CancelToken>,
 ) -> String {
-    let mut stream = response.bytes_stream();
+    read_text_stream(response.bytes_stream().boxed(), limit, idle, total, cancel).await
+}
+
+async fn read_text_stream(
+    mut stream: BoxStream<'static, Result<Bytes, reqwest::Error>>,
+    limit: usize,
+    idle: Duration,
+    total: Duration,
+    cancel: Option<&CancelToken>,
+) -> String {
     let mut buffer: Vec<u8> = Vec::new();
     let reading = async {
-        while let Some(Ok(chunk)) = stream.next().await {
+        let total_deadline = tokio::time::Instant::now() + total;
+        let mut deadline = (tokio::time::Instant::now() + idle).min(total_deadline);
+        while let Ok(Some(Ok(chunk))) = tokio::time::timeout_at(deadline, stream.next()).await {
+            if chunk.is_empty() {
+                continue;
+            }
             buffer.extend_from_slice(&chunk);
             if buffer.len() >= limit {
                 break;
             }
+            deadline = (tokio::time::Instant::now() + idle).min(total_deadline);
         }
     };
     let _ = until_cancelled(cancel, reading).await;
     buffer.truncate(limit);
     String::from_utf8_lossy(&buffer).into_owned()
 }
-
-/// Reads a whole response body (at most [`MAX_BODY_BYTES`]).
+/// Reads a whole response body (at most [`MAX_BODY_BYTES`]), bounded by `timeout` for the
+/// remaining request deadline.
 ///
 /// # Errors
-/// [`AttemptError`] for transfer failures, cancellation or an oversized body.
+/// [`AttemptError`] for transfer failures, timeout, cancellation or an oversized body.
 pub async fn read_body(
     response: reqwest::Response,
+    timeout: Duration,
     cancel: Option<&CancelToken>,
 ) -> Result<Bytes, AttemptError> {
-    let mut stream = response.bytes_stream();
+    read_body_stream(response.bytes_stream().boxed(), timeout, cancel).await
+}
+
+async fn read_body_stream(
+    mut stream: BoxStream<'static, Result<Bytes, reqwest::Error>>,
+    timeout: Duration,
+    cancel: Option<&CancelToken>,
+) -> Result<Bytes, AttemptError> {
     let mut buffer: Vec<u8> = Vec::new();
     let reading = async {
         while let Some(chunk) = stream.next().await {
@@ -572,12 +625,16 @@ pub async fn read_body(
         }
         Ok(())
     };
-    until_cancelled(cancel, reading)
+    let bounded = async {
+        tokio::time::timeout(timeout, reading)
+            .await
+            .unwrap_or(Err(AttemptError::Timeout))
+    };
+    until_cancelled(cancel, bounded)
         .await
         .ok_or(AttemptError::Cancelled)??;
     Ok(Bytes::from(buffer))
 }
-
 /// Parses the JSON of a response body read with [`read_body`].
 ///
 /// # Errors
@@ -594,18 +651,23 @@ pub fn parse_json(body: &[u8]) -> Result<Value, AttemptError> {
 /// [`AttemptError`] for transfer failures, an oversized body or invalid JSON.
 pub async fn read_json(
     response: reqwest::Response,
+    timeout: Duration,
     cancel: Option<&CancelToken>,
 ) -> Result<Value, AttemptError> {
-    parse_json(&read_body(response, cancel).await?)
+    parse_json(&read_body(response, timeout, cancel).await?)
 }
 
 /// One network chunk of a stream: the raw bytes plus the hub events decoded from them.
 #[derive(Debug, Clone, Default)]
 pub struct Chunk {
-    /// Bytes exactly as received (empty for the closing chunk).
+    /// Bytes exactly as received; passthrough holds incomplete SSE frames until a delimiter or EOF.
     pub raw: Bytes,
     /// Events decoded from the SSE frames this chunk completed.
     pub events: Vec<HubEvent>,
+    /// Complete error frames and the hub events they decoded to, for selective passthrough
+    /// replacement without re-encoding unrelated frames.
+    pub(crate) error_frames: Vec<(Range<usize>, Range<usize>)>,
+    received_bytes: usize,
 }
 
 /// `data: [DONE]`: the end of an OpenAI-style stream. Decoders read it as no event, and some
@@ -633,6 +695,8 @@ pub struct UpstreamStream {
     /// An event the decoder cannot read is skipped, not an error: a same-protocol pass-through
     /// forwards the upstream's bytes and only watches them.
     lenient: bool,
+    /// Only passthrough needs raw frame assembly; unsplit frames remain zero-copy slices.
+    raw_carry: Vec<u8>,
 }
 
 impl UpstreamStream {
@@ -673,6 +737,7 @@ impl UpstreamStream {
             ended: false,
             pending: None,
             lenient: false,
+            raw_carry: Vec::new(),
         })
     }
 
@@ -703,21 +768,89 @@ impl UpstreamStream {
         };
         match next {
             Some(Ok(raw)) => {
+                let received_bytes = raw.len();
+                let carried = self.raw_carry.len();
+                let mut last_end = 0;
                 let mut events = Vec::new();
-                let frames = self.parser.feed(&raw);
-                if !frames.is_empty() {
+                let mut error_frames = Vec::new();
+                let mut failure = None;
+                let mut progressed = false;
+                let lenient = self.lenient;
+                let decoder = &mut self.decoder;
+                let ended = &mut self.ended;
+                self.parser.feed_frames(&raw, |end, sse| {
+                    let frame_start = if last_end == 0 { 0 } else { carried + last_end };
+                    let frame_end = carried + end;
+                    last_end = end;
+                    if failure.is_some() {
+                        return;
+                    }
+                    if lenient && frame_end - frame_start > MAX_BODY_BYTES {
+                        failure = Some(AttemptError::BadBody(
+                            "the upstream SSE frame is larger than 32 MiB".to_owned(),
+                        ));
+                        return;
+                    }
+                    let Some(sse) = sse else {
+                        return;
+                    };
+                    progressed = true;
+                    *ended |= is_done_marker(&sse);
+                    let start = events.len();
+                    let is_error_sse = is_error_event_frame(&sse);
+                    match decoder.push(&sse) {
+                        Ok(mut decoded) => events.append(&mut decoded),
+                        Err(_) if lenient && sse.event.as_deref() != Some(OVERFLOW_EVENT) => {}
+                        Err(error) => failure = Some(bad_body(&error)),
+                    }
+                    if lenient {
+                        let mut has_error = events[start..]
+                            .iter()
+                            .any(|event| matches!(event, HubEvent::Error { .. }));
+                        if !has_error && is_error_sse {
+                            events.truncate(start);
+                            events.push(fallback_error_event(&sse));
+                            has_error = true;
+                        }
+                        if has_error {
+                            error_frames.push((frame_start..frame_end, start..events.len()));
+                        }
+                    }
+                });
+                if let Some(error) = failure {
+                    return Some(Err(error));
+                }
+                if progressed {
                     self.progress = tokio::time::Instant::now();
                 }
-                for sse in frames {
-                    self.ended |= is_done_marker(&sse);
-                    match self.decoder.push(&sse) {
-                        Ok(mut decoded) => events.append(&mut decoded),
-                        Err(_) if self.lenient => {}
-                        Err(error) => return Some(Err(bad_body(&error))),
+                self.ended |= events.iter().any(is_terminal);
+                let raw = if !lenient {
+                    raw
+                } else {
+                    let pending_bytes =
+                        raw.len() - last_end + if last_end == 0 { carried } else { 0 };
+                    if pending_bytes > MAX_BODY_BYTES {
+                        return Some(Err(AttemptError::BadBody(
+                            "the upstream SSE frame is larger than 32 MiB".to_owned(),
+                        )));
                     }
-                }
-                self.ended |= events.iter().any(is_finish);
-                Some(Ok(Chunk { raw, events }))
+                    let complete = if last_end == 0 {
+                        Bytes::new()
+                    } else if carried == 0 {
+                        raw.slice(..last_end)
+                    } else {
+                        self.raw_carry.extend_from_slice(&raw[..last_end]);
+                        Bytes::from(std::mem::take(&mut self.raw_carry))
+                    };
+                    self.raw_carry.extend_from_slice(&raw[last_end..]);
+                    complete
+                };
+                Some(Ok(Chunk {
+                    raw,
+                    events,
+                    error_frames,
+                    received_bytes,
+                }))
             }
             Some(Err(error)) => Some(Err(map_reqwest(error, false))),
             None => {
@@ -725,13 +858,24 @@ impl UpstreamStream {
                 let mut events = Vec::new();
                 for sse in self.parser.finish() {
                     self.ended |= is_done_marker(&sse);
+                    let start = events.len();
+                    let is_error_sse = is_error_event_frame(&sse);
                     match self.decoder.push(&sse) {
                         Ok(mut decoded) => events.append(&mut decoded),
-                        Err(_) if self.lenient => {}
+                        Err(_) if self.lenient && sse.event.as_deref() != Some(OVERFLOW_EVENT) => {}
                         Err(error) => return Some(Err(bad_body(&error))),
                     }
+                    if self.lenient
+                        && is_error_sse
+                        && !events[start..]
+                            .iter()
+                            .any(|event| matches!(event, HubEvent::Error { .. }))
+                    {
+                        events.truncate(start);
+                        events.push(fallback_error_event(&sse));
+                    }
                 }
-                self.ended |= events.iter().any(is_finish);
+                self.ended |= events.iter().any(is_terminal);
                 match self.decoder.finish() {
                     Ok(mut decoded) => {
                         // A finish the decoder makes up at the close means the upstream never
@@ -747,9 +891,21 @@ impl UpstreamStream {
                     }
                     Err(error) => return Some(Err(bad_body(&error))),
                 }
+                let raw = Bytes::from(std::mem::take(&mut self.raw_carry));
+                let error_frames = if self.lenient
+                    && events
+                        .iter()
+                        .any(|event| matches!(event, HubEvent::Error { .. }))
+                {
+                    vec![(0..raw.len(), 0..events.len())]
+                } else {
+                    Vec::new()
+                };
                 Some(Ok(Chunk {
-                    raw: Bytes::new(),
+                    raw,
                     events,
+                    error_frames,
+                    received_bytes: 0,
                 }))
             }
         }
@@ -780,23 +936,24 @@ impl UpstreamStream {
                 });
             };
             let chunk = chunk?;
-            let mut decided = false;
+            let mut content = false;
+            let mut finished = false;
             for event in &chunk.events {
                 match event {
-                    HubEvent::Error { message, kind } => {
+                    HubEvent::Error { message, kind } if !content => {
                         return Err(AttemptError::Stream {
                             message: message.clone(),
                             kind: kind.clone(),
                         });
                     }
-                    // Bookkeeping, not content: the target is committed at the first content event.
-                    HubEvent::Start { .. } | HubEvent::Origin { .. } | HubEvent::Usage { .. } => {}
-                    _ => decided = true,
+                    HubEvent::Finish { .. } => finished = true,
+                    event if carries_content(event) => content = true,
+                    _ => {}
                 }
             }
-            bytes += chunk.raw.len();
+            bytes += chunk.received_bytes;
             buffered.push(chunk);
-            if decided {
+            if content || finished {
                 return Ok(buffered);
             }
             if buffered.len() >= MAX_PRIME_CHUNKS || bytes >= MAX_PRIME_BYTES {
@@ -811,6 +968,48 @@ impl UpstreamStream {
 
 fn is_finish(event: &HubEvent) -> bool {
     matches!(event, HubEvent::Finish { .. })
+}
+
+fn is_terminal(event: &HubEvent) -> bool {
+    is_finish(event) || matches!(event, HubEvent::Error { .. })
+}
+
+/// Whether an SSE frame carries `event: error` (case-insensitive).
+fn is_error_event_frame(sse: &SseEvent) -> bool {
+    sse.event
+        .as_deref()
+        .is_some_and(|name| name.trim().eq_ignore_ascii_case("error"))
+}
+
+/// Turns a lenient `event: error` frame that did not decode into a [`HubEvent::Error`] (non-JSON
+/// body, non-standard JSON shape, or empty data) into one so passthrough always redacts or
+/// withholds it instead of forwarding raw bytes.
+fn fallback_error_event(sse: &SseEvent) -> HubEvent {
+    let message = sse.data.trim();
+    HubEvent::Error {
+        message: if message.is_empty() {
+            "upstream stream error".to_owned()
+        } else {
+            message.to_owned()
+        },
+        kind: Some("upstream_error".to_owned()),
+    }
+}
+
+/// Content whose delivery commits the stream to its current target.
+pub(crate) fn carries_content(event: &HubEvent) -> bool {
+    matches!(
+        event,
+        HubEvent::TextDelta { .. }
+            | HubEvent::ReasoningDelta { .. }
+            | HubEvent::ReasoningItem { .. }
+            | HubEvent::RedactedReasoning { .. }
+            | HubEvent::ToolCallStart { .. }
+            | HubEvent::ToolCallDelta { .. }
+            | HubEvent::ServerToolStart { .. }
+            | HubEvent::ServerToolResult { .. }
+            | HubEvent::Citation { .. }
+    )
 }
 
 /// An upstream answer the decoder cannot read is the upstream's fault, not ours.

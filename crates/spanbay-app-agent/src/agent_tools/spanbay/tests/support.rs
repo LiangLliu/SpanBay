@@ -237,6 +237,16 @@ pub(super) fn refused(tool: &dyn AgentTool, world: &World, args: Value) -> AppEr
 /// Calls `tool` with `args` in the bound chat.
 pub(super) async fn call(tool: &dyn AgentTool, world: &World, args: Value) -> ToolOutput {
     let ctx = world.ctx();
+    if tool.spec().name == super::super::send::SEND_REQUEST {
+        match tool.inspect(&ctx, &args) {
+            Ok(inspection) => {
+                if let Some(reason) = inspection.hard_block {
+                    return ToolOutput::error(reason);
+                }
+            }
+            Err(error) => return ToolOutput::error(error.message()),
+        }
+    }
     tool.call(&ctx, args).await
 }
 

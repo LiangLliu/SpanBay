@@ -141,11 +141,11 @@ fn str_field(value: &Value, camel: &str) -> String {
         .to_owned()
 }
 
-/// The `message` of a Gemini error object, or the whole object as JSON text.
+/// The `message` of a Gemini error value (object, plain string, or raw JSON fallback).
 fn error_message(error: &Value) -> String {
     error
-        .get("message")
-        .and_then(Value::as_str)
+        .as_str()
+        .or_else(|| error.get("message").and_then(Value::as_str))
         .map_or_else(|| error.to_string(), str::to_owned)
 }
 

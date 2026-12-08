@@ -89,6 +89,7 @@ pub use keys::{
 };
 #[cfg(test)]
 pub use ledger::delete_applied;
+pub use ledger::has_applied_client_config;
 pub use ledger::{
     HISTORY_WRITES_KEPT, LedgerEntry, delete_applied_for_app, delete_applied_for_client,
     delete_applied_ids, latest_applied, latest_applied_for_app, prune_history, record_applied,

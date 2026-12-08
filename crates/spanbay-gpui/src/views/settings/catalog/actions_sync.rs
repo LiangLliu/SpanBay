@@ -1,20 +1,24 @@
 //! Catalog sync scheduling: interval, auto-sync toggle, manual sync, and cancel.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use gpui_kit::Context;
+
+static SYNC_TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
 use spanbay_desktop::core::app::{
     current_time_ms, llm_model_catalog_config_save_impl, llm_model_catalog_sync_impl,
     settings_update_impl,
 };
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::bridge::runtime;
 use crate::ui::Tone;
 
 use super::CatalogSettingsView;
 
 impl CatalogSettingsView {
     pub fn select_interval(&mut self, days: u16, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_model_catalog_config_save_impl(state, days),
             move |this, res, cx| match res {
@@ -25,13 +29,12 @@ impl CatalogSettingsView {
                 Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_auto_sync(&mut self, cx: &mut Context<Self>) {
         let next = !self.status.as_ref().is_some_and(|s| s.auto_sync);
         let patch = serde_json::json!({ "providers": { "catalog_auto_refresh": next } });
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSection::Ai, &patch),
             move |this, res, cx| match res {
@@ -39,23 +42,27 @@ impl CatalogSettingsView {
                 Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn start_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
         }
-        let token = format!("catalog-{}", current_time_ms());
+        let seq = SYNC_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
+        let token = format!("catalog-{}-{seq}", current_time_ms());
+        let expected_token = token.clone();
         self.syncing = true;
         self.sync_error = None;
         self.last_sync_report = None;
         self.sync_cancel_token = Some(token.clone());
         cx.notify();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { llm_model_catalog_sync_impl(&state, Some(token)).await },
             move |this, res, cx| {
+                if this.sync_cancel_token.as_deref() != Some(expected_token.as_str()) {
+                    return;
+                }
                 this.syncing = false;
                 this.sync_cancel_token = None;
                 match res {
@@ -71,7 +78,6 @@ impl CatalogSettingsView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn cancel_sync(&mut self, cx: &mut Context<Self>) {

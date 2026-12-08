@@ -22,9 +22,8 @@ use gpui_kit::{
     Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    GlobalContextSnapshotDto, ProxyTestDto, agent_attention_subscribe_impl,
-    global_context_get_impl, llm_subscribe_impl, set_window_focused, settings_get_impl,
-    settings_subscribe_impl, workspace_list_impl,
+    GlobalContextSnapshotDto, ProxyTestDto, agent_attention_subscribe_impl, llm_subscribe_impl,
+    set_window_focused, settings_get_impl, settings_subscribe_impl, workspace_list_impl,
 };
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::model::events::Sequenced;
@@ -81,6 +80,7 @@ pub struct AppShell {
     pub(crate) window_handle: AnyWindowHandle,
     pub(crate) allow_close: Arc<AtomicBool>,
     pub(crate) quit_confirm: Option<quit_guard::QuitConfirmState>,
+    last_ui_font_size: u8,
     _subscriptions: Vec<Subscription>,
     pub(crate) _stream_tasks: Vec<Task<()>>,
     pub(crate) prov_status_task: Option<Task<()>>,
@@ -187,7 +187,9 @@ impl AppShell {
                 if let Some(last) = batches.into_iter().last() {
                     this.state.attention = last.event;
                     this.refresh_running_work(cx);
-                    this.modules.refresh_runs_if_mounted(cx);
+                    if this.state.active_module == NavModule::Runs {
+                        this.modules.refresh_runs_if_mounted(cx);
+                    }
                     if this.workflow_modal.read(cx).is_open() {
                         this.workflow_modal.update(cx, |m, cx| m.reload_all(cx));
                     }
@@ -319,7 +321,7 @@ impl AppShell {
             }
         });
 
-        let global_context = global_context_get_impl(rt.state()).ok();
+        let initial_ui_font_size = state.settings.appearance.ui_font_size;
         let modules = ModuleHost::with_active_binding(
             state.active_workspace_id.clone(),
             state.active_environment_id.clone(),
@@ -340,13 +342,14 @@ impl AppShell {
             proxy_url_input,
             proxy_testing: false,
             proxy_test_result: None,
-            global_context,
+            global_context: None,
             provider_attention_count: 0,
             running_mock_summary: Vec::new(),
             workspace_counts: HashMap::new(),
             window_handle: window.window_handle(),
             allow_close: Arc::new(AtomicBool::new(false)),
             quit_confirm: None,
+            last_ui_font_size: initial_ui_font_size,
             _subscriptions: vec![act_sub, app_sub, pal_sub, sc_ov_sub, io_sub, wf_sub],
             _stream_tasks: tasks,
             prov_status_task: None,
@@ -356,6 +359,7 @@ impl AppShell {
             pending_tasks: TaskBag::default(),
         };
         shell.refresh_running_work(cx);
+        shell.refresh_global_context(cx);
         shell
     }
 
@@ -408,6 +412,9 @@ impl AppShell {
 
     pub fn navigate(&mut self, module: NavModule, cx: &mut Context<Self>) {
         self.close_inactive_module_popovers(module, cx);
+        if module != NavModule::Chat {
+            self.modules.clear_pending_chat_session();
+        }
         self.state.navigate(module);
         self.modules.on_enter_module(module, cx);
         self.refresh_running_work(cx);
@@ -419,6 +426,7 @@ impl AppShell {
 
     pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.close_inactive_module_popovers(NavModule::Settings, cx);
+        self.modules.clear_pending_chat_session();
         self.state.active_settings_section = section;
         self.modules.set_settings_section(section, cx);
         self.state.navigate(NavModule::Settings);
@@ -513,7 +521,11 @@ impl Render for AppShell {
         self.poll_all_handoffs(window, cx);
 
         let p = active_palette(cx);
-        sync_window_scale(&self.state.settings.appearance, window);
+        let font_sz = self.state.settings.appearance.ui_font_size;
+        if self.last_ui_font_size != font_sz {
+            self.last_ui_font_size = font_sz;
+            sync_window_scale(&self.state.settings.appearance, window);
+        }
         let main_view = self.render_main_content(window, cx);
 
         let mut right_col = v_col().flex_1().min_w_0().h_full().pr(px(8.0)).pb(px(8.0));

@@ -199,7 +199,9 @@ pub fn summarize_run(result: &FlowRunResult, finished_at_ms: i64) -> FlowRunSumm
             .steps
             .iter()
             .enumerate()
-            .map(|(offset, step)| step_summary(first_index + offset, step))
+            .map(|(offset, step)| {
+                step_summary(step.step_index.unwrap_or(first_index + offset), step)
+            })
             .collect(),
         scope: result.scope,
         environment_id: result.environment_id.clone(),

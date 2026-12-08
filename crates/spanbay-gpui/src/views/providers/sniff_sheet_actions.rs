@@ -2,6 +2,9 @@
 //! cancellation, quick preset creation, unverified creation, save/apply re-sniff, and duplicate key add.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static SNIFF_TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use gpui_kit::{Context, Focusable as _, Window};
 use spanbay_desktop::core::app::{
@@ -15,7 +18,7 @@ use spanbay_desktop::core::llm::sniff::{SniffEvent, SniffInput, SniffWarning};
 use spanbay_desktop::core::llm::wire::Protocol;
 use spanbay_desktop::streams::ChannelSink;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{runtime, subscribe_stream_into};
 use crate::ui::Tone;
 
 use super::sniff_sheet::{LiveRow, SniffProviderSheet};
@@ -51,6 +54,9 @@ impl SniffProviderSheet {
     }
 
     pub(crate) fn start_sniff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scanning || self.saving {
+            return;
+        }
         let name = self.name_input.read(cx).value().trim().to_owned();
         if name.is_empty() && self.resniff_provider_id.is_none() {
             self.flash = Some((
@@ -92,7 +98,9 @@ impl SniffProviderSheet {
         input.confirm_private = true;
         input.confirm_key_send = true;
 
-        let token = format!("sniff-{}", super::format::now_ms());
+        let seq = SNIFF_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
+        let token = format!("sniff-{}-{seq}", super::format::now_ms());
+        let expected_token = token.clone();
         self.step = 2;
         self.scanning = true;
         self.cancel_token = Some(token.clone());
@@ -141,7 +149,7 @@ impl SniffProviderSheet {
         let _ = window;
         let api_key_for_dup = (!key_raw.is_empty()).then_some(key_raw);
         let is_resniff = self.resniff_provider_id.is_some();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 let res = llm_provider_sniff_impl(&state, input, Some(token), &sink).await;
@@ -156,7 +164,10 @@ impl SniffProviderSheet {
                 };
                 (res, dup)
             },
-            |this, (res, dup), cx| {
+            move |this, (res, dup), cx| {
+                if this.cancel_token.as_deref() != Some(expected_token.as_str()) {
+                    return;
+                }
                 this.scanning = false;
                 this.cancel_token = None;
                 this._stream_task = None;
@@ -190,7 +201,6 @@ impl SniffProviderSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn cancel_sniff(&mut self, cx: &mut Context<Self>) {
@@ -210,6 +220,9 @@ impl SniffProviderSheet {
     }
 
     pub(super) fn create_preset_direct(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let Some(preset_id) = self.selected_preset_id.clone() else {
             return;
         };
@@ -233,7 +246,7 @@ impl SniffProviderSheet {
         self.saving = true;
         cx.notify();
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_create_from_preset_impl(state, input),
             move |this, res, cx| {
@@ -263,10 +276,12 @@ impl SniffProviderSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(crate) fn create_unverified(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let name_raw = self.name_input.read(cx).value().trim().to_owned();
         if name_raw.is_empty() {
             self.flash = Some((
@@ -293,7 +308,7 @@ impl SniffProviderSheet {
         self.saving = true;
         cx.notify();
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 llm_provider_create_unverified_impl(
@@ -334,10 +349,12 @@ impl SniffProviderSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn save_from_sniff(&mut self, allow_duplicate: bool, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let Some(rep) = &self.report else {
             return;
         };
@@ -383,7 +400,7 @@ impl SniffProviderSheet {
         cx.notify();
 
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| match resniff_id {
                 Some(pid) => llm_provider_apply_resniff_impl(state, &report_id, &pid, selection),
@@ -423,19 +440,24 @@ impl SniffProviderSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn add_key_to_existing(&mut self, existing_id: String, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let key_raw = self.key_input.read(cx).value().trim().to_owned();
         if key_raw.is_empty() {
             return;
         }
+        self.saving = true;
+        cx.notify();
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_add_key_from_sniff_impl(state, &existing_id, &key_raw, None),
             move |this, res, cx| {
+                this.saving = false;
                 match res {
                     Ok(k) => {
                         this.flash = Some((
@@ -455,7 +477,6 @@ impl SniffProviderSheet {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }
 

@@ -28,7 +28,7 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window, div, px,
 };
-use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::app::{execution_cancel_impl, settings_get_impl};
 use spanbay_desktop::core::model::items::FlowExtractionSource;
 use spanbay_desktop::state::flow_graph::flow_graph_layout_fingerprint;
 use spanbay_desktop::state::{FlowViewMode, build_flow_graph_layout};
@@ -50,45 +50,37 @@ impl FlowsView {
         let settings = settings_get_impl(runtime(cx).state());
         let lang = crate::ui::resolve_language(settings.general.language);
         let f_tr = crate::ui::tr(cx).flows();
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_filter_flows()));
-        let flow_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Flow name"));
-        let flow_desc_input = cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_desc()));
-        let step_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Step name"));
-        let step_url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com/..."));
+        let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(w, cx).placeholder(ph))
+        };
+        let search_input = mk_in(f_tr.ph_filter_flows(), window, cx);
+        let flow_name_input = mk_in(f_tr.ph_flow_name(), window, cx);
+        let flow_desc_input = mk_in(f_tr.ph_desc(), window, cx);
+        let step_name_input = mk_in(f_tr.ph_step_name(), window, cx);
+        let step_url_input = mk_in("https://api.example.com/...", window, cx);
         let step_body_editor =
             crate::ui::new_code_editor_state(crate::ui::CodeLanguage::Json, window, cx);
         step_body_editor.update(cx, |ed, cx| {
-            ed.set_placeholder("Optional body override (JSON / text)…", window, cx);
+            ed.set_placeholder(f_tr.ph_body_override(), window, cx);
         });
-        let step_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let step_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("inherit"));
-        let step_cond_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. {{status}} == active"));
-        let step_retries_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let step_retry_wait_input = cx.new(|cx| InputState::new(window, cx).placeholder("500"));
-        let kv_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Header name"));
-        let kv_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Header value"));
-        let ext_var_input = cx.new(|cx| InputState::new(window, cx).placeholder("var_name"));
-        let ext_expr_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("$.data.token / Header name"));
-        let assert_path_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Header key / JSONPath"));
-        let assert_val_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Expected value (e.g. 200)"));
-        let seed_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("Variable key"));
-        let seed_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Seed value"));
-        let lane_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_lane_name()));
-        let branch_label_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_branch_label()));
-        let branch_expr_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("{{tier}} == vip (blank = Else)"));
-        let req_picker_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_search_requests()));
-        let new_flow_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(f_tr.ph_new_flow_name()));
+        let step_delay_input = mk_in("0", window, cx);
+        let step_timeout_input = mk_in(f_tr.ph_inherit(), window, cx);
+        let step_cond_input = mk_in(f_tr.ph_condition_example(), window, cx);
+        let step_retries_input = mk_in("0", window, cx);
+        let step_retry_wait_input = mk_in("500", window, cx);
+        let kv_key_input = mk_in(f_tr.ph_header_name(), window, cx);
+        let kv_val_input = mk_in(f_tr.ph_header_value(), window, cx);
+        let ext_var_input = mk_in("var_name", window, cx);
+        let ext_expr_input = mk_in(f_tr.ph_extract_expr(), window, cx);
+        let assert_path_input = mk_in(f_tr.ph_assert_path(), window, cx);
+        let assert_val_input = mk_in(f_tr.ph_expected_value(), window, cx);
+        let seed_key_input = mk_in(f_tr.ph_variable_key(), window, cx);
+        let seed_val_input = mk_in(f_tr.ph_seed_value(), window, cx);
+        let lane_name_input = mk_in(f_tr.ph_lane_name(), window, cx);
+        let branch_label_input = mk_in(f_tr.ph_branch_label(), window, cx);
+        let branch_expr_input = mk_in(f_tr.ph_branch_condition(), window, cx);
+        let req_picker_search = mk_in(f_tr.ph_search_requests(), window, cx);
+        let new_flow_name_input = mk_in(f_tr.ph_new_flow_name(), window, cx);
 
         let mut subs = Vec::new();
         for inp in [
@@ -157,6 +149,7 @@ impl FlowsView {
             alignment_guides: Vec::new(),
             drag_suppress_click: false,
             running: false,
+            running_flow_key: None,
             cancel_token: None,
             live_total: 0,
             live_steps: HashMap::new(),
@@ -213,6 +206,15 @@ impl FlowsView {
         if self.workspace_id == workspace_id {
             return;
         }
+        if let Some(tok) = self.cancel_token.take() {
+            let _ = execution_cancel_impl(runtime(cx).state(), tok);
+        }
+        self.flow_run_task = None;
+        self.flow_stream_task = None;
+        self.running = false;
+        self.running_flow_key = None;
+        self.live_total = 0;
+        self.live_steps.clear();
         self.reload_task = None;
         self.past_runs_task = None;
         self.graph_layout_cache = None;
@@ -228,9 +230,7 @@ impl FlowsView {
         self.selected_env_id = None;
         self.workspace_active_env_id = None;
         self.env_pinned = false;
-        self.live_steps.clear();
         self.last_result = None;
-        self.past_runs.clear();
         self.active_history_run_id = None;
         self.drag_state = None;
         self.alignment_guides.clear();
@@ -290,7 +290,12 @@ impl Render for FlowsView {
 
         if let Some(flow) = self.draft.as_ref() {
             let overlay = self.active_overlay_source();
-            let fp = flow_graph_layout_fingerprint(flow, &self.requests, overlay, self.running);
+            let fp = flow_graph_layout_fingerprint(
+                flow,
+                &self.requests,
+                overlay,
+                self.is_selected_flow_running(),
+            );
             if self
                 .graph_layout_cache
                 .as_ref()
@@ -300,7 +305,7 @@ impl Render for FlowsView {
                     flow,
                     &self.requests,
                     overlay,
-                    self.running,
+                    self.is_selected_flow_running(),
                 ));
                 self.graph_layout_cache = Some((fp, built));
             }
@@ -489,7 +494,7 @@ impl Render for FlowsView {
             };
 
             let mut detail = v_col().size_full().min_h_0().child(top_bar).child(view_bar);
-            if self.running {
+            if self.is_selected_flow_running() {
                 let pct = if self.live_total > 0 {
                     (self.live_steps.len() as f32 / self.live_total as f32) * 100.0
                 } else {
@@ -577,5 +582,58 @@ impl Render for FlowsView {
                     .child(resizable_panel().child(right)),
             )
             .children(modals::render_modal(self, window, cx))
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod workspace_cancel_tests {
+    use std::sync::Arc;
+
+    use gpui_kit::TestAppContext;
+    use spanbay_desktop::core::app::{settings_get_impl, workspace_create_impl};
+    use spanbay_desktop::runtime::DesktopRuntime;
+    use spanbay_desktop::theme::PaletteId;
+
+    use crate::bridge::CoreBridge;
+    use crate::ui::apply_palette;
+    use crate::views::flows::FlowsView;
+
+    #[gpui_kit::test]
+    fn switching_workspace_cancels_active_flow_and_unlocks_new_workspace(cx: &mut TestAppContext) {
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        workspace_create_impl(rt.state(), "ws-a".into(), "A".into()).unwrap();
+        workspace_create_impl(rt.state(), "ws-b".into(), "B".into()).unwrap();
+        let guard = rt
+            .state()
+            .cancellations
+            .register(Some("flow-run-ws-a"))
+            .unwrap();
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) =
+            cx.add_window_view(|window, cx| FlowsView::new(Some("ws-a".into()), window, cx));
+        visual.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                this.running = true;
+                this.running_flow_key = Some(("ws-a".into(), "flow-1".into()));
+                this.cancel_token = Some("flow-run-ws-a".into());
+                this.set_workspace(Some("ws-b".into()), cx);
+                assert!(
+                    !this.running,
+                    "set_workspace must reset running so new workspace is not locked"
+                );
+                assert!(this.running_flow_key.is_none());
+                assert!(this.cancel_token.is_none());
+            });
+        });
+        assert!(
+            guard.token().is_cancelled(),
+            "set_workspace must cancel the in-flight flow run token"
+        );
     }
 }

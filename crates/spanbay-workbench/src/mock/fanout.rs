@@ -188,6 +188,9 @@ impl LogHub {
     /// Registers `sink` under `id`; `false` when [`MAX_LOG_SUBSCRIBERS`] streams are live.
     pub(super) fn subscribe(&self, id: u64, sink: LogSink) -> bool {
         let mut inner = lock(&self.inner);
+        inner
+            .subscribers
+            .retain(|subscriber| !subscriber.sink.is_gone());
         if inner.subscribers.len() >= MAX_LOG_SUBSCRIBERS {
             return false;
         }

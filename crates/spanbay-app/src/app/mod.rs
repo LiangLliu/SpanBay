@@ -67,6 +67,7 @@ pub mod tree_copy_service;
 pub mod tree_service;
 pub mod undo_store;
 pub mod unresolved_scan;
+pub mod workspace_read_service;
 pub mod workspace_service;
 
 #[cfg(test)]
@@ -122,19 +123,23 @@ pub use global_context_service::{
     global_profile_activate_impl, global_profile_delete_impl, global_profile_save_impl,
     notify_global_context_changed, scan_global_references,
 };
+#[cfg(test)]
+pub(crate) use history_cookies_service::history_export_har_impl;
 pub use history_cookies_service::{
     HISTORY_EXPORT_FILE_NAME, HistoryExportResult, HistoryExportScope,
     cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl, cookie_jar_export_impl,
     cookie_jar_export_save_suggested_filename, cookie_jar_export_save_to_path_impl,
     cookie_jar_import_impl, cookie_jar_import_open_file_from_path_impl, cookie_jar_list_impl,
     cookie_jar_restore_many_impl, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
-    history_clear_filtered_impl, history_export_har_impl, history_export_save_to_path_impl,
-    history_get_impl, history_restore_many_impl,
+    history_clear_filtered_impl, history_export_save_to_path_impl, history_get_impl,
+    history_restore_many_impl,
 };
+#[cfg(test)]
+pub(crate) use import_export_service::postman_export_suggested_filename;
 pub use import_export_service::{
     collection_import_text_impl, environment_export_impl, environment_import_text_impl,
-    postman_export_impl, postman_export_save_to_path_impl, postman_export_suggested_filename,
-    postman_import_text_impl, response_save_bytes_to_path_impl, response_save_handle_to_path_impl,
+    postman_export_impl, postman_export_save_to_path_impl, postman_import_text_impl,
+    response_save_bytes_to_path_impl, response_save_handle_to_path_impl,
     response_save_to_path_impl, response_suggested_file_name,
 };
 pub use import_service::{
@@ -186,12 +191,18 @@ pub use unresolved_scan::{
     UnresolvedCollectionDto, UnresolvedRequestDto, UnresolvedVariableDto,
     environment_unresolved_scan_impl,
 };
+pub use workspace_read_service::{
+    request_get_any_workspace_impl, request_get_impl, request_get_with_revision_impl,
+    request_sidebar_rows_impl, workspace_folder_list_impl,
+};
+#[cfg(test)]
+pub(crate) use workspace_service::folder_list_impl;
 pub use workspace_service::{
-    collection_list_impl, collection_save_checked_impl, collection_save_impl, folder_list_impl,
-    folder_revision, folder_save_checked_impl, folder_save_impl, globals_get_impl,
-    globals_save_impl, request_list_impl, request_move_impl, request_revision,
-    request_save_checked_impl, request_save_impl, workspace_create_impl, workspace_delete_impl,
-    workspace_item_counts_impl, workspace_list_impl, workspace_touch_impl,
+    collection_list_impl, collection_save_checked_impl, collection_save_impl, folder_revision,
+    folder_save_checked_impl, folder_save_impl, globals_get_impl, globals_save_impl,
+    request_list_impl, request_move_impl, request_revision, request_save_checked_impl,
+    request_save_impl, workspace_create_impl, workspace_delete_impl, workspace_item_counts_impl,
+    workspace_list_impl, workspace_touch_impl,
 };
 
 // Cross-module helpers the services share through `super::`.

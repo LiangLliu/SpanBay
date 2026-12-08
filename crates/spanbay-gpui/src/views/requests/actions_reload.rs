@@ -6,11 +6,12 @@ use spanbay_desktop::core::app::request_model_service::{
     EffectiveAuthInput, request_effective_auth,
 };
 use spanbay_desktop::core::app::tab_session_service::tab_session_load;
-use spanbay_desktop::core::app::workspace_service::with_folder_revision;
 use spanbay_desktop::core::app::{
     ai_config_get_impl, collection_list_impl, environment_list_impl,
-    environment_resolved_list_impl, settings_get_impl,
+    environment_resolved_list_impl, request_get_with_revision_impl, request_sidebar_rows_impl,
+    settings_get_impl, workspace_folder_list_impl,
 };
+use spanbay_desktop::core::logging::{LogLevel, log_line};
 use spanbay_desktop::core::model::{NetworkOptions, Request};
 
 use super::RequestsView;
@@ -25,6 +26,20 @@ impl RequestsView {
         restore_tabs: bool,
         cx: &mut Context<Self>,
     ) {
+        self.reload_workspace_inner(workspace_id, restore_tabs, cx);
+    }
+
+    pub fn reload_workspace_no_window(&mut self, workspace_id: String, cx: &mut Context<Self>) {
+        let restore = self.pending_restore_tabs && self.tabs.is_empty();
+        self.reload_workspace_inner(workspace_id, restore, cx);
+    }
+
+    fn reload_workspace_inner(
+        &mut self,
+        workspace_id: String,
+        restore_tabs: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.workspace_id.as_deref() != Some(workspace_id.as_str()) {
             return;
         }
@@ -33,22 +48,39 @@ impl RequestsView {
         }
         let expected_workspace = workspace_id.clone();
         let active_env = self.active_env_id.clone();
+        let active_col = (!restore_tabs)
+            .then(|| {
+                self.active_req().and_then(|t| {
+                    t.draft
+                        .collection_id
+                        .as_ref()
+                        .map(|c| c.as_str().to_owned())
+                })
+            })
+            .flatten();
+        let expected_col = active_col.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| {
                 let settings = settings_get_impl(state);
                 let cols = collection_list_impl(state, workspace_id.clone()).unwrap_or_default();
-                let folders = spanbay_desktop::core::model::WorkspaceId::new(&workspace_id)
-                    .ok()
-                    .and_then(|ws| state.store().list_workspace_folders(&ws).ok())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(with_folder_revision)
-                    .collect::<Vec<_>>();
-                let reqs = spanbay_desktop::core::model::WorkspaceId::new(&workspace_id)
-                    .ok()
-                    .and_then(|ws| state.store().list_request_sidebar_rows(&ws).ok())
-                    .unwrap_or_default();
+                let folders =
+                    workspace_folder_list_impl(state, &workspace_id).unwrap_or_else(|e| {
+                        log_line(
+                            LogLevel::Warn,
+                            "requests",
+                            &format!("folder list failed: {e}"),
+                        );
+                        Vec::new()
+                    });
+                let reqs = request_sidebar_rows_impl(state, &workspace_id).unwrap_or_else(|e| {
+                    log_line(
+                        LogLevel::Warn,
+                        "requests",
+                        &format!("sidebar rows failed: {e}"),
+                    );
+                    Vec::new()
+                });
                 let envs = environment_list_impl(state, workspace_id.clone()).unwrap_or_default();
                 let restored = if restore_tabs {
                     tab_session_load(state, &workspace_id).ok().flatten()
@@ -56,22 +88,35 @@ impl RequestsView {
                     None
                 };
                 let first = if restore_tabs && restored.as_ref().is_none_or(|s| s.tabs.is_empty()) {
-                    let ws = spanbay_desktop::core::model::WorkspaceId::new(&workspace_id).ok();
-                    let id = reqs
-                        .first()
-                        .and_then(|r| spanbay_desktop::core::model::RequestId::new(&r.id).ok());
-                    ws.zip(id)
-                        .and_then(|(ws, id)| state.store().get_request(&ws, &id).ok().flatten())
-                        .map(spanbay_desktop::core::app::workspace_service::with_request_revision)
+                    reqs.first().and_then(|r| {
+                        request_get_with_revision_impl(state, &workspace_id, &r.id).unwrap_or_else(
+                            |e| {
+                                log_line(
+                                    LogLevel::Warn,
+                                    "requests",
+                                    &format!("first request load failed: {e}"),
+                                );
+                                None
+                            },
+                        )
+                    })
                 } else {
                     None
                 };
                 let eff_env = active_env
                     .filter(|id| envs.iter().any(|e| &e.id == id))
-                    .or_else(|| envs.first().map(|e| e.id.clone()));
-                let resolved =
-                    environment_resolved_list_impl(state, workspace_id, eff_env.clone(), None)
-                        .unwrap_or_default();
+                    .or_else(|| {
+                        restore_tabs
+                            .then(|| envs.first().map(|e| e.id.clone()))
+                            .flatten()
+                    });
+                let resolved = environment_resolved_list_impl(
+                    state,
+                    workspace_id,
+                    eff_env.clone(),
+                    active_col,
+                )
+                .unwrap_or_default();
                 (
                     settings, cols, folders, reqs, envs, eff_env, resolved, restored, first,
                 )
@@ -89,9 +134,19 @@ impl RequestsView {
                 this.requests = reqs;
                 this.rebuild_tree_index();
                 this.environments = envs;
-                this.active_env_id = eff_env;
-                this.resolved_vars = resolved;
-                this.unresolved_cache.borrow_mut().take();
+                if restore_tabs || this.active_env_id.is_some() {
+                    this.active_env_id = eff_env;
+                }
+                let current_col = this.active_req().and_then(|t| {
+                    t.draft
+                        .collection_id
+                        .as_ref()
+                        .map(|c| c.as_str().to_owned())
+                });
+                if current_col == expected_col {
+                    this.resolved_vars = resolved;
+                    this.unresolved_cache.borrow_mut().take();
+                }
 
                 if restore_tabs && this.tabs.is_empty() {
                     if let Some(session) = restored
@@ -136,75 +191,16 @@ impl RequestsView {
                     }
                     this.pending_hydrate = true;
                     this.refresh_effective_auth(cx);
+                    if this
+                        .active_req()
+                        .is_some_and(|t| t.draft.collection_id.is_some())
+                    {
+                        this.reload_resolved_vars(cx);
+                    }
                 }
                 if restore_tabs || !this.tabs.is_empty() {
                     this.pending_restore_tabs = false;
                 }
-                cx.notify();
-            },
-        );
-        self.reload_task = Some(task);
-    }
-
-    pub fn reload_workspace_no_window(&mut self, workspace_id: String, cx: &mut Context<Self>) {
-        if self.workspace_id.as_deref() != Some(workspace_id.as_str()) {
-            return;
-        }
-        if self.pending_restore_tabs && self.tabs.is_empty() {
-            self.reload_workspace(workspace_id, true, cx);
-            return;
-        }
-        let expected_workspace = workspace_id.clone();
-        let active_env = self.active_env_id.clone();
-        let active_col = self.active_req().and_then(|t| {
-            t.draft
-                .collection_id
-                .as_ref()
-                .map(|c| c.as_str().to_owned())
-        });
-        let task = spawn_blocking_into(
-            cx,
-            move |state| {
-                let settings = settings_get_impl(state);
-                let cols = collection_list_impl(state, workspace_id.clone()).unwrap_or_default();
-                let folders = spanbay_desktop::core::model::WorkspaceId::new(&workspace_id)
-                    .ok()
-                    .and_then(|ws| state.store().list_workspace_folders(&ws).ok())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(with_folder_revision)
-                    .collect::<Vec<_>>();
-                let reqs = spanbay_desktop::core::model::WorkspaceId::new(&workspace_id)
-                    .ok()
-                    .and_then(|ws| state.store().list_request_sidebar_rows(&ws).ok())
-                    .unwrap_or_default();
-                let envs = environment_list_impl(state, workspace_id.clone()).unwrap_or_default();
-                let eff_env = active_env.filter(|id| envs.iter().any(|e| &e.id == id));
-                let resolved = environment_resolved_list_impl(
-                    state,
-                    workspace_id,
-                    eff_env.clone(),
-                    active_col,
-                )
-                .unwrap_or_default();
-                (settings, cols, folders, reqs, envs, eff_env, resolved)
-            },
-            move |this, (settings, cols, folders, reqs, envs, eff_env, resolved), cx| {
-                this.reload_task = None;
-                if this.workspace_id.as_deref() != Some(expected_workspace.as_str()) {
-                    return;
-                }
-                this.settings = settings;
-                this.collections = cols;
-                this.folders = folders;
-                this.requests = reqs;
-                this.rebuild_tree_index();
-                this.environments = envs;
-                if this.active_env_id.is_some() {
-                    this.active_env_id = eff_env;
-                }
-                this.resolved_vars = resolved;
-                this.unresolved_cache.borrow_mut().take();
                 cx.notify();
             },
         );

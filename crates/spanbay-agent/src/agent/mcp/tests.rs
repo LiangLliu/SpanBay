@@ -1389,6 +1389,7 @@ struct FakeSse {
     redirect_to: Arc<Mutex<Option<String>>>,
     log: Arc<Mutex<Vec<Logged>>>,
     stream_closer: Arc<Mutex<Option<std::sync::mpsc::Sender<Option<String>>>>>,
+    hold_replies: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl FakeSse {
@@ -1401,24 +1402,27 @@ impl FakeSse {
         let log: Arc<Mutex<Vec<Logged>>> = Arc::default();
         let stream_closer: Arc<Mutex<Option<std::sync::mpsc::Sender<Option<String>>>>> =
             Arc::default();
-        let (ep, rej, redir, shared_log, closer) = (
+        let hold_replies = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (ep, rej, redir, shared_log, closer, hold) = (
             Arc::clone(&endpoint_override),
             Arc::clone(&reject),
             Arc::clone(&redirect_to),
             Arc::clone(&log),
             Arc::clone(&stream_closer),
+            Arc::clone(&hold_replies),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (ep, rej, redir, shared_log, closer) = (
+                let (ep, rej, redir, shared_log, closer, hold) = (
                     Arc::clone(&ep),
                     Arc::clone(&rej),
                     Arc::clone(&redir),
                     Arc::clone(&shared_log),
                     Arc::clone(&closer),
+                    Arc::clone(&hold),
                 );
                 std::thread::spawn(move || {
-                    serve_sse(stream, &ep, &rej, &redir, &shared_log, &closer);
+                    serve_sse(stream, &ep, &rej, &redir, &shared_log, &closer, &hold);
                 });
             }
         });
@@ -1429,6 +1433,7 @@ impl FakeSse {
             redirect_to,
             log,
             stream_closer,
+            hold_replies,
         }
     }
 
@@ -1445,6 +1450,12 @@ impl FakeSse {
     fn close_stream(&self) {
         if let Some(tx) = lock(&self.stream_closer).take() {
             let _ = tx.send(None);
+        }
+    }
+
+    fn push_frame(&self, frame: &str) {
+        if let Some(tx) = lock(&self.stream_closer).as_ref() {
+            let _ = tx.send(Some(frame.to_owned()));
         }
     }
 
@@ -1468,6 +1479,7 @@ fn serve_sse(
     redirect_to: &Mutex<Option<String>>,
     log: &Mutex<Vec<Logged>>,
     stream_closer: &Mutex<Option<std::sync::mpsc::Sender<Option<String>>>>,
+    hold_replies: &std::sync::atomic::AtomicBool,
 ) {
     let Ok(clone) = stream.try_clone() else {
         return;
@@ -1561,6 +1573,14 @@ fn serve_sse(
 
     if verb == "POST" && path == "/messages?session=s1" {
         let method = body["method"].as_str().unwrap_or_default();
+        if method.is_empty() && hold_replies.load(std::sync::atomic::Ordering::SeqCst) {
+            for _ in 0..200 {
+                if !hold_replies.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         let id = body["id"].clone();
         let reply = match method {
             "initialize" => Some(json!({
@@ -1694,6 +1714,94 @@ async fn sse_round_trip_rejects_cross_origin_redirects_and_tracks_liveness() {
         .expect_err("401 must fail");
     assert!(!err.message().contains("sse-secret-token-998877"));
     assert_eq!(manager.status("sse-401"), McpServerStatus::NeedsAuth);
+}
+
+#[tokio::test]
+async fn sse_server_requests_queue_beyond_concurrency_limit_and_disconnect_on_overload() {
+    // 1. Burst beyond the 4-request concurrency limit: every server request still gets its reply.
+    let server = FakeSse::start();
+    let conn = McpConnection::connect(&server.config_with(&[]), None, None, LONG)
+        .await
+        .unwrap();
+    for id in 100..108 {
+        let frame = if id < 106 {
+            format!(
+                "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"ping\"}}\n\n"
+            )
+        } else {
+            format!(
+                "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"unknown/op\"}}\n\n"
+            )
+        };
+        server.push_frame(&frame);
+    }
+    let reply_ids = || {
+        server
+            .logged("POST")
+            .into_iter()
+            .filter(|entry| entry.body.get("method").is_none())
+            .filter_map(|entry| entry.body.get("id").and_then(Value::as_u64))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        wait_until(|| reply_ids().len() == 8).await,
+        "all 8 server requests must receive replies, got {:?}",
+        reply_ids()
+    );
+    let replies: Vec<Value> = server
+        .logged("POST")
+        .into_iter()
+        .filter(|entry| entry.body.get("method").is_none())
+        .map(|entry| entry.body)
+        .collect();
+    for id in 100..106 {
+        assert!(
+            replies
+                .iter()
+                .any(|body| body["id"] == id && body.get("result").is_some()),
+            "missing ping result for id {id}"
+        );
+    }
+    for id in 106..108 {
+        assert!(
+            replies
+                .iter()
+                .any(|body| body["id"] == id && body["error"]["code"] == -32601),
+            "missing -32601 error for id {id}"
+        );
+    }
+    conn.shutdown();
+    server.close_stream();
+
+    // 2. Flood beyond the bounded queue while replies are stalled: disconnect cleanly with error.
+    let flood = FakeSse::start();
+    let flood_conn = McpConnection::connect(&flood.config_with(&[]), None, None, LONG)
+        .await
+        .unwrap();
+    flood
+        .hold_replies
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    for id in 1..=(sse::MAX_QUEUED_REPLIES + 12) {
+        flood.push_frame(&format!(
+            "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"ping\"}}\n\n"
+        ));
+    }
+    assert!(
+        wait_until(|| !flood_conn.is_alive()).await,
+        "overloaded SSE stream must disconnect rather than silently dropping requests"
+    );
+    let err = flood_conn
+        .call_tool("ping_tool", json!({}), LONG, None)
+        .await
+        .expect_err("overloaded connection must report failure");
+    assert!(
+        err.message().contains("too many concurrent requests"),
+        "{err}"
+    );
+    flood
+        .hold_replies
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    flood.close_stream();
 }
 
 #[test]

@@ -228,7 +228,7 @@ impl McpManager {
     ///
     /// # Errors
     /// [`AppError::Io`] when the default directory cannot be created or the temp root is unsafe.
-    pub fn working_dir(
+    pub(super) fn working_dir(
         server_id: &str,
         config: &McpTransportConfig,
     ) -> Result<Option<PathBuf>, AppError> {
@@ -255,15 +255,24 @@ impl McpManager {
         proxy: Option<&str>,
         timeout: Duration,
     ) -> Result<Arc<McpConnection>, AppError> {
-        let temp_dir = matches!(config, McpTransportConfig::Stdio { .. })
-            .then(|| Self::server_temp_dir(server_id))
-            .transpose()?;
-        let cwd = match config {
-            McpTransportConfig::Stdio { cwd: Some(dir), .. } if !dir.trim().is_empty() => {
-                Some(PathBuf::from(dir))
-            }
-            McpTransportConfig::Stdio { .. } => temp_dir.clone(),
-            McpTransportConfig::Http { .. } | McpTransportConfig::Sse { .. } => None,
+        let (temp_dir, cwd) = if matches!(config, McpTransportConfig::Stdio { .. }) {
+            let (id, config) = (server_id.to_owned(), config.clone());
+            tokio::task::spawn_blocking(move || {
+                let cwd = Self::working_dir(&id, &config)?;
+                let temp_dir = match &config {
+                    McpTransportConfig::Stdio { cwd: Some(dir), .. } if !dir.trim().is_empty() => {
+                        Some(Self::server_temp_dir(&id)?)
+                    }
+                    _ => cwd.clone(),
+                };
+                Ok::<_, AppError>((temp_dir, cwd))
+            })
+            .await
+            .map_err(|error| {
+                AppError::internal(format!("MCP temp-directory task failed: {error}"))
+            })??
+        } else {
+            (None, None)
         };
         let key = Key {
             server_id: server_id.to_owned(),

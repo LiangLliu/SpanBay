@@ -259,33 +259,6 @@ impl RawLanguage {
     }
 }
 
-/// Outcome of the file picker for a binary request body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RequestBodyFilePickResult {
-    pub opened: bool,
-    pub path: Option<String>,
-}
-
-impl RequestBodyFilePickResult {
-    /// Reports that the user selected the file at `path`.
-    #[must_use]
-    pub fn selected(path: impl Into<String>) -> Self {
-        Self {
-            opened: true,
-            path: Some(path.into()),
-        }
-    }
-
-    /// Reports that the picker was canceled.
-    #[must_use]
-    pub fn canceled() -> Self {
-        Self {
-            opened: false,
-            path: None,
-        }
-    }
-}
-
 /// Readiness state of the file referenced by a binary request body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RequestBodyFileValidationStatus {

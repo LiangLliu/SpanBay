@@ -326,13 +326,19 @@ impl AgentTool for GetTraceTool {
                 Ok(args) => args,
                 Err(error) => return error_output(&error, &[]),
             };
-            match load(crate::agent_tools::app_state(ctx), ctx.session_id, &args) {
-                Ok(loaded) => {
-                    let section = args.section.as_deref().unwrap_or("summary");
-                    json_output(&render(&loaded, section), &loaded.secrets, RESULT_CAP)
-                }
-                Err(error) => error_output(&error, &[]),
-            }
+            let session = ctx.session_id.to_owned();
+            crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
+                let loaded = load(state, &session, &args)?;
+                let section = args.section.as_deref().unwrap_or("summary");
+                Ok::<_, AppError>(json_output(
+                    &render(&loaded, section),
+                    &loaded.secrets,
+                    RESULT_CAP,
+                ))
+            })
+            .await
+            .and_then(|result| result)
+            .unwrap_or_else(|error| error_output(&error, &[]))
         })
     }
 }

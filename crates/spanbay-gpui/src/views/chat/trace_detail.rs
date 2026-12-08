@@ -535,7 +535,7 @@ pub(super) fn format_tech_details(
 }
 
 pub(super) fn summarize_tool_args(args: &str) -> String {
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(args)
+    if let Some(val) = super::metrics::cached_tool_args(args)
         && let Some(obj) = val.as_object()
     {
         for key in [

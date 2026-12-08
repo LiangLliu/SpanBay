@@ -16,7 +16,6 @@ use spanbay_desktop::core::model::model_catalog::{
     ModelCatalogFamily, RelayPricing, SUPPORTED_CURRENCIES,
 };
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::{
     Anchor, Disableable as _, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_primary,
     btn_secondary, card, field_row, h_row, icon_xs, menu_option, palette, popover, section_heading,
@@ -86,7 +85,7 @@ impl ProviderConfigForm {
         self.saving_pricing = true;
         self.pricing_flash = None;
         cx.notify();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 llm_provider_pricing_save_impl(&state, pid, catalog_family).await
@@ -117,7 +116,6 @@ impl ProviderConfigForm {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_relay_pricing_only(&mut self, cx: &mut Context<Self>) {
@@ -135,7 +133,7 @@ impl ProviderConfigForm {
         self.saving_pricing = true;
         self.pricing_flash = None;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 // Re-read the persisted provider so unrelated unsaved edits in other Config cards
@@ -190,7 +188,6 @@ impl ProviderConfigForm {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }
 

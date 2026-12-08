@@ -321,7 +321,6 @@ struct Shared<'a> {
     token: Option<&'a str>,
     all: &'a CancelToken,
     permits: Arc<Semaphore>,
-    sink: &'a dyn EventSink<AiCompareEvent>,
     frames: &'a LiveFrames<'a>,
 }
 
@@ -340,7 +339,7 @@ impl Shared<'_> {
         let name = self.provider_name(entry);
         let row = self.run_row(index, entry, &name).await;
         self.frames.finish_row(index);
-        self.sink.emit(AiCompareEvent::RowDone {
+        let _ = self.frames.emit_event(AiCompareEvent::RowDone {
             index,
             row: Box::new(row.clone()),
         });
@@ -348,6 +347,15 @@ impl Shared<'_> {
     }
 
     async fn run_row(&self, index: usize, entry: &CompareModel, name: &str) -> AiCompareRow {
+        if self.all.is_cancelled() || self.frames.is_closed() {
+            return idle_row(
+                index,
+                entry,
+                name,
+                AiRunStatus::Stopped,
+                "Stopped before it started".to_owned(),
+            );
+        }
         if self.base.provider_id.is_some()
             && let Some(reason) = skip_reason(self.snapshot, &entry.provider_id, self.base.protocol)
         {
@@ -368,6 +376,9 @@ impl Shared<'_> {
             }
         };
         let row_token = guard.token().clone();
+        if self.all.is_cancelled() || self.frames.is_closed() {
+            row_token.cancel();
+        }
         let forward = {
             let all = self.all.clone();
             let row_token = row_token.clone();
@@ -382,7 +393,13 @@ impl Shared<'_> {
         )
         .await;
         let row = match permit {
-            Some(Ok(_permit)) => self.call(index, entry, name, &row_token).await,
+            Some(Ok(_permit))
+                if !self.all.is_cancelled()
+                    && !row_token.is_cancelled()
+                    && !self.frames.is_closed() =>
+            {
+                self.call(index, entry, name, &row_token).await
+            }
             _ => idle_row(
                 index,
                 entry,
@@ -402,15 +419,34 @@ impl Shared<'_> {
         name: &str,
         cancel: &CancelToken,
     ) -> AiCompareRow {
-        self.sink.emit(AiCompareEvent::RowStarted {
+        if !self.frames.emit_event(AiCompareEvent::RowStarted {
             index,
             provider_id: entry.provider_id.clone(),
             model: entry.model.clone(),
-        });
+        }) || cancel.is_cancelled()
+            || self.all.is_cancelled()
+        {
+            return idle_row(
+                index,
+                entry,
+                name,
+                AiRunStatus::Stopped,
+                "Stopped before it started".to_owned(),
+            );
+        }
         let spec = match self.base.for_model(entry) {
             Ok(call) => make_spec(self.state, &call, self.run_id, self.keep_exchange).await,
             Err(error) => Err(error),
         };
+        if cancel.is_cancelled() || self.all.is_cancelled() || self.frames.is_closed() {
+            return idle_row(
+                index,
+                entry,
+                name,
+                AiRunStatus::Stopped,
+                "Stopped before it started".to_owned(),
+            );
+        }
         let spec = match spec {
             Ok(spec) => spec,
             Err(error) => {
@@ -423,8 +459,8 @@ impl Shared<'_> {
                 );
             }
         };
-        let outcome =
-            run_ai_request(&self.state.llm, spec, &self.frames.row_sink(index), cancel).await;
+        let row_sink = self.frames.row_sink(index, cancel.clone());
+        let outcome = run_ai_request(&self.state.llm, spec, &row_sink, cancel).await;
         let dto = outcome.result;
         let origin = HistoryOrigin {
             run_id: Some(self.run_id.to_owned()),
@@ -475,11 +511,11 @@ pub async fn ai_compare_run_impl(
     let base = resolve_call(&request, &context, dropped)?;
     let snapshot = state.llm.snapshot().await?;
     let run_id = new_run_id();
-    sink.emit(AiCompareEvent::Started {
+    let frames = LiveFrames::new(sink, guard.token());
+    let _ = frames.emit_event(AiCompareEvent::Started {
         run_id: run_id.clone(),
         total: input.models.len(),
     });
-    let frames = LiveFrames::new(sink);
     let shared = Shared {
         state,
         request: &request,
@@ -491,7 +527,6 @@ pub async fn ai_compare_run_impl(
         token: cancel_token.as_deref(),
         all: guard.token(),
         permits: Arc::new(Semaphore::new(usize::from(input.concurrency))),
-        sink,
         frames: &frames,
     };
     let rows = join_all(
@@ -516,7 +551,7 @@ pub async fn ai_compare_run_impl(
         request_body,
         rows,
     };
-    sink.emit(AiCompareEvent::Done {
+    let _ = frames.emit_event(AiCompareEvent::Done {
         result: Box::new(result.clone()),
     });
     Ok(result)

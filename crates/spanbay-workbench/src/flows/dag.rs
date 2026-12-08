@@ -119,7 +119,7 @@ enum NodeExecState {
 /// multi-exit routing, automatic skip propagation for unmatched branches, and deterministic
 /// variable merging in `position` order.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn run_flow_dag<Step, StepFuture, Sent, Scopes, ScopesFuture>(
+pub(super) async fn run_flow_dag<Step, StepFuture, Sent, Scopes, ScopesFuture, Prepared>(
     flow: &Flow,
     requests: &HashMap<String, Request>,
     input: &FlowRunInput,
@@ -130,11 +130,11 @@ pub(super) async fn run_flow_dag<Step, StepFuture, Sent, Scopes, ScopesFuture>(
     execute_step: Step,
 ) -> FlowRunResult
 where
-    Step: Fn(Request, Vec<EnvironmentVariable>) -> StepFuture,
+    Step: Fn(Request, Vec<EnvironmentVariable>, Option<Prepared>) -> StepFuture,
     StepFuture: Future<Output = Result<Sent, AppError>>,
     Sent: Into<StepOutput>,
     Scopes: Fn(Option<Request>, Vec<EnvironmentVariable>) -> ScopesFuture,
-    ScopesFuture: Future<Output = VariableScopes>,
+    ScopesFuture: Future<Output = Result<(VariableScopes, Prepared), AppError>>,
 {
     let cancel = run.cancel;
     let mut steps: Vec<&FlowStep> = flow.steps.iter().collect();
@@ -188,7 +188,7 @@ where
             cancelled = true;
             break;
         }
-        if halted {
+        if cancelled || halted {
             break;
         }
 
@@ -263,39 +263,48 @@ where
                 FlowStepKind::Condition => {
                     let step_started = Instant::now();
                     let offset = elapsed_ms(started);
-                    let scopes = condition_scopes(None, flow_variables.clone()).await;
                     let mut matched_id: Option<String> = None;
                     let mut matched_targets: HashSet<usize> = HashSet::new();
                     let mut eval_error: Option<String> = None;
                     let mut matched_expr: Option<String> = None;
-
-                    for branch in &step.branches {
-                        let expr = branch.expression.trim();
-                        let matched = if expr.is_empty() {
-                            Ok(true)
-                        } else {
-                            evaluate_condition(expr, &scopes)
-                        };
-                        match matched {
-                            Ok(true) => {
-                                matched_id = Some(branch.id.clone());
-                                matched_expr =
-                                    (!expr.is_empty()).then(|| render_condition(expr, &scopes));
-                                for target in &branch.target_step_ids {
-                                    if let Some(&v) = id_to_idx.get(target.as_str()) {
-                                        matched_targets.insert(v);
+                    match condition_scopes(None, flow_variables.clone()).await {
+                        Ok((scopes, _prepared)) => {
+                            for branch in &step.branches {
+                                let expr = branch.expression.trim();
+                                let matched = if expr.is_empty() {
+                                    Ok(true)
+                                } else {
+                                    evaluate_condition(expr, &scopes)
+                                };
+                                match matched {
+                                    Ok(true) => {
+                                        matched_id = Some(branch.id.clone());
+                                        matched_expr = (!expr.is_empty())
+                                            .then(|| render_condition(expr, &scopes));
+                                        for target in &branch.target_step_ids {
+                                            if let Some(&v) = id_to_idx.get(target.as_str()) {
+                                                matched_targets.insert(v);
+                                            }
+                                        }
+                                        break;
+                                    }
+                                    Ok(false) => {}
+                                    Err(reason) => {
+                                        eval_error = Some(format!(
+                                            "branch \"{}\" condition: {reason}",
+                                            branch.label
+                                        ));
+                                        break;
                                     }
                                 }
-                                break;
                             }
-                            Ok(false) => {}
-                            Err(reason) => {
-                                eval_error = Some(format!(
-                                    "branch \"{}\" condition: {reason}",
-                                    branch.label
-                                ));
-                                break;
-                            }
+                        }
+                        Err(error) if error.is_cancelled() => {
+                            cancelled = true;
+                            break;
+                        }
+                        Err(error) => {
+                            eval_error = Some(error.to_string());
                         }
                     }
 
@@ -323,9 +332,15 @@ where
                     record(&mut results, run, idx, res);
                 }
             }
+            if cancelled || halted {
+                break;
+            }
         }
 
-        if halted || request_wave.is_empty() {
+        if cancelled || halted {
+            break;
+        }
+        if request_wave.is_empty() {
             continue;
         }
 

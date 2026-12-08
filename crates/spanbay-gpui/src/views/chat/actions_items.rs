@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 use gpui_kit::Context;
 use spanbay_desktop::core::agent::model::AgentSessionFilter;
@@ -26,7 +25,7 @@ impl ChatView {
         if sid.is_empty() {
             return;
         }
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_session_branch_impl(state, &sid, &message_id, None),
             |this, res, cx| {
@@ -44,7 +43,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_message(&mut self, message_id: String, cx: &mut Context<Self>) {
@@ -54,7 +52,7 @@ impl ChatView {
         }
         self.context_breakdown = None;
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_session_delete_message_impl(state, &sid, &message_id),
             move |this, res, cx| {
@@ -76,7 +74,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn open_tool_output(
@@ -118,7 +115,7 @@ impl ChatView {
             return;
         }
         let cid = call_id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_tool_output_read_impl(state, &sid, &cid, 0, 32_768),
             move |this, res, cx| {
@@ -154,7 +151,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn load_more_tool_output(
@@ -173,7 +169,7 @@ impl ChatView {
         let sid_check = sid.clone();
         let cid = call_id.clone();
         self.tool_output_loading_more = true;
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_tool_output_read_impl(state, &sid, &cid, next_offset, 32_768),
             move |this, res, cx| {
@@ -197,14 +193,13 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn open_workspace_file_external(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(ws_dir) = self.session.as_ref().and_then(|s| s.workspace_dir.clone()) else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let target = resolve_workspace_open_target(Path::new(&ws_dir), &path)?;
@@ -217,13 +212,12 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn keep_changes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let sid = self.thread.session_id.clone();
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 agent_change_keep_impl(state, &ids)?;
@@ -247,13 +241,12 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn undo_change(&mut self, change_id: String, cx: &mut Context<Self>) {
         let sid = self.thread.session_id.clone();
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 agent_change_undo_impl(state, &[change_id], false)?;
@@ -281,13 +274,12 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn kill_process(&mut self, process_id: String, cx: &mut Context<Self>) {
         let sid = self.thread.session_id.clone();
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 agent_process_kill_impl(state, &process_id)?;
@@ -303,7 +295,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn compact_context(&mut self, cx: &mut Context<Self>) {
@@ -318,7 +309,7 @@ impl ChatView {
             crate::ui::tr(cx).chat().act_compacting().into(),
         ));
         cx.notify();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { agent_context_compact_impl(&state, &sid).await },
             move |this, res, cx| {
@@ -338,7 +329,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn load_more_sessions(&mut self, cx: &mut Context<Self>) {
@@ -355,7 +345,7 @@ impl ChatView {
         let filter_epoch = self.catalog_filter_epoch;
         self.sessions_loading_more = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let filter = AgentSessionFilter {
@@ -384,7 +374,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn load_earlier_messages(&mut self, cx: &mut Context<Self>) {
@@ -401,7 +390,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.loading_earlier_messages = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 agent_session_get_impl(
@@ -428,7 +417,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     /// Pages forward from a mid-history window opened around a search hit (`has_later_messages`).
@@ -446,7 +434,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.loading_later_messages = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 agent_session_get_impl(
@@ -495,7 +483,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn load_more_trash(&mut self, cx: &mut Context<Self>) {
@@ -507,7 +494,7 @@ impl ChatView {
         };
         self.trash_loading_more = true;
         cx.notify();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let filter = AgentSessionFilter {
@@ -533,7 +520,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn queue_remove(&mut self, queue_id: String, cx: &mut Context<Self>) {
@@ -542,7 +528,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_queue_remove_impl(state, &sid, &queue_id),
             move |this, res, cx| {
@@ -556,7 +542,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn queue_clear(&mut self, cx: &mut Context<Self>) {
@@ -565,7 +550,7 @@ impl ChatView {
             return;
         }
         let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_queue_clear_impl(state, &sid),
             move |this, res, cx| {
@@ -579,6 +564,5 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 }

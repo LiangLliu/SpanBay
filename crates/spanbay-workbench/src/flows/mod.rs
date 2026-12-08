@@ -102,13 +102,17 @@ impl FlowRun<'_> {
 /// extractions and seeds with their names are flagged secret); it takes both by value so its
 /// future needs no borrowed arguments (and stays `Send`). It returns a [`StepOutput`] (or a bare
 /// [`ExecutionResult`]), and [`AppError::Cancelled`] as its error when the run was cancelled,
-/// which ends the flow as cancelled. `condition_scopes` builds, for a step with a condition, the variable scopes the
-/// condition is interpolated against, from the step's resolved request (when it resolves) and the
-/// current flow variables; the caller backs it with the same context `execute_step` uses, so a
-/// condition never sees an older view than the step's request does. `run.cancel` is checked
-/// before every step and raced against delays and retry waits. The condition is evaluated before
-/// the step's delay, so a skipped step does not wait; a condition that cannot be evaluated (see
-/// [`check_condition`]) fails the step.
+/// which ends the flow as cancelled. `condition_scopes` builds, for a step with a condition, the
+/// variable scopes the condition is interpolated against and a one-shot `Prepared` context for
+/// that step, from the step's resolved request (when it resolves) and the current flow variables;
+/// when `condition_scopes` returns `Err`, the step fails closed without calling `execute_step` (or
+/// ends the run if the error is `AppError::Cancelled`). When the condition evaluates to `true`,
+/// `Some(Prepared)` is handed to `execute_step` once on the step's first send attempt (`None` for
+/// unconditional steps and retries), so a condition never sees an older view than the step's
+/// request does without rebuilding base scopes.
+/// `run.cancel` is checked before every step and raced against delays and retry waits. The
+/// condition is evaluated before the step's delay, so a skipped step does not wait; a condition
+/// that cannot be evaluated (see [`check_condition`]) fails the step.
 ///
 /// A step is judged by its saved request's assertions followed by its own (unless
 /// `ignore_request_assertions`), read from the execution: `execute_step` must evaluate
@@ -120,7 +124,7 @@ impl FlowRun<'_> {
 /// `retries` more times and `retry_wait_ms` apart, while the attempt failed with a selected class
 /// (see [`FlowRetryOn`]); the result keeps the last attempt's data and `attempts` counts the
 /// sends. The step's `elapsed_ms` spans all attempts and waits.
-pub async fn run_flow<Step, StepFuture, Sent, Scopes, ScopesFuture>(
+pub async fn run_flow<Step, StepFuture, Sent, Scopes, ScopesFuture, Prepared>(
     flow: &Flow,
     requests: &HashMap<String, Request>,
     input: &FlowRunInput,
@@ -129,11 +133,11 @@ pub async fn run_flow<Step, StepFuture, Sent, Scopes, ScopesFuture>(
     execute_step: Step,
 ) -> FlowRunResult
 where
-    Step: Fn(Request, Vec<EnvironmentVariable>) -> StepFuture,
+    Step: Fn(Request, Vec<EnvironmentVariable>, Option<Prepared>) -> StepFuture,
     StepFuture: Future<Output = Result<Sent, AppError>>,
     Sent: Into<StepOutput>,
     Scopes: Fn(Option<Request>, Vec<EnvironmentVariable>) -> ScopesFuture,
-    ScopesFuture: Future<Output = VariableScopes>,
+    ScopesFuture: Future<Output = Result<(VariableScopes, Prepared), AppError>>,
 {
     let started = Instant::now();
     let cancel = run.cancel;
@@ -274,7 +278,14 @@ pub(super) enum SingleStepOutcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn execute_single_request_step<Step, StepFuture, Sent, Scopes, ScopesFuture>(
+pub(super) async fn execute_single_request_step<
+    Step,
+    StepFuture,
+    Sent,
+    Scopes,
+    ScopesFuture,
+    Prepared,
+>(
     flow: &Flow,
     step: &FlowStep,
     index: usize,
@@ -286,24 +297,43 @@ pub(super) async fn execute_single_request_step<Step, StepFuture, Sent, Scopes, 
     execute_step: &Step,
 ) -> SingleStepOutcome
 where
-    Step: Fn(Request, Vec<EnvironmentVariable>) -> StepFuture,
+    Step: Fn(Request, Vec<EnvironmentVariable>, Option<Prepared>) -> StepFuture,
     StepFuture: Future<Output = Result<Sent, AppError>>,
     Sent: Into<StepOutput>,
     Scopes: Fn(Option<Request>, Vec<EnvironmentVariable>) -> ScopesFuture,
-    ScopesFuture: Future<Output = VariableScopes>,
+    ScopesFuture: Future<Output = Result<(VariableScopes, Prepared), AppError>>,
 {
     let step_started = Instant::now();
     let offset = Some(elapsed_ms(run_started));
 
+    let mut resolved_before_delay: Option<Result<Request, StepIssue>> = None;
+    let mut prepared: Option<Prepared> = None;
     if !step.condition_expression.trim().is_empty() {
-        let step_scopes = condition_scopes(
-            resolve_step_request(flow, step, requests).ok(),
-            flow_variables.clone(),
-        )
-        .await;
+        let resolved = resolve_step_request(flow, step, requests);
+        let (step_scopes, step_prepared) =
+            match condition_scopes(resolved.as_ref().ok().cloned(), flow_variables.clone()).await {
+                Ok(pair) => pair,
+                Err(error) if error.is_cancelled() => return SingleStepOutcome::Cancelled,
+                Err(error) => {
+                    let mut failed = FlowStepResult {
+                        passed: false,
+                        error: Some(error.to_string()),
+                        ..blank_result(step, elapsed_ms(step_started), offset)
+                    };
+                    failed.explanation = explain_failure(step, &[], &failed, None);
+                    return SingleStepOutcome::Finished {
+                        result: Box::new(failed),
+                        local_updates: None,
+                        extracted: Vec::new(),
+                    };
+                }
+            };
         let rendered = || Some(render_condition(&step.condition_expression, &step_scopes));
         match evaluate_condition(&step.condition_expression, &step_scopes) {
-            Ok(true) => {}
+            Ok(true) => {
+                prepared = Some(step_prepared);
+                resolved_before_delay = Some(resolved);
+            }
             Ok(false) => {
                 let skipped = FlowStepResult {
                     skipped: true,
@@ -337,21 +367,22 @@ where
         return SingleStepOutcome::Cancelled;
     }
 
-    let mut request = match resolve_step_request(flow, step, requests) {
-        Ok(request) => request,
-        Err(issue) => {
-            return SingleStepOutcome::Finished {
-                result: Box::new(FlowStepResult {
-                    passed: false,
-                    error: Some(issue.message(index, step)),
-                    explanation: issue.explanation(index, step),
-                    ..blank_result(step, elapsed_ms(step_started), offset)
-                }),
-                local_updates: None,
-                extracted: Vec::new(),
-            };
-        }
-    };
+    let mut request =
+        match resolved_before_delay.unwrap_or_else(|| resolve_step_request(flow, step, requests)) {
+            Ok(request) => request,
+            Err(issue) => {
+                return SingleStepOutcome::Finished {
+                    result: Box::new(FlowStepResult {
+                        passed: false,
+                        error: Some(issue.message(index, step)),
+                        explanation: issue.explanation(index, step),
+                        ..blank_result(step, elapsed_ms(step_started), offset)
+                    }),
+                    local_updates: None,
+                    extracted: Vec::new(),
+                };
+            }
+        };
 
     let request_assertion_count = if step.ignore_request_assertions {
         request.assertions.clear();
@@ -379,7 +410,7 @@ where
         attempts += 1;
         let attempt_started = Instant::now();
         let outcome: Result<StepOutput, AppError> =
-            execute_step(request.clone(), flow_variables.clone())
+            execute_step(request.clone(), flow_variables.clone(), prepared.take())
                 .await
                 .map(Into::into);
         let execution = outcome.as_ref().map(|output| &output.execution);
@@ -522,6 +553,7 @@ pub(super) fn blank_result(
 ) -> FlowStepResult {
     FlowStepResult {
         step_id: step.id.clone(),
+        step_index: None,
         step_name: step_name(step).to_owned(),
         request_id: step.request_id.clone(),
         status_code: None,
@@ -571,8 +603,9 @@ pub(super) fn record(
     results: &mut Vec<FlowStepResult>,
     run: &FlowRun<'_>,
     index: usize,
-    result: FlowStepResult,
+    mut result: FlowStepResult,
 ) {
+    result.step_index = Some(index);
     if let Some(on_step) = run.on_step {
         on_step(index, &result);
     }

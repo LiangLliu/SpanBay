@@ -28,7 +28,9 @@ const QUICK_PRESET_IDS: [&str; 8] = [
 pub fn render_sidebar(view: &ProvidersView, cx: &mut Context<ProvidersView>) -> gpui_kit::Div {
     let p = palette(cx);
     let pr = crate::ui::tr(cx).providers();
-    let query = view.search_input.read(cx).value().trim().to_lowercase();
+    let search = view.search_input.read(cx);
+    let raw_query = search.value();
+    let query = raw_query.trim();
 
     let mut left_list = v_col()
         .flex_1()
@@ -45,9 +47,9 @@ pub fn render_sidebar(view: &ProvidersView, cx: &mut Context<ProvidersView>) -> 
                 return true;
             }
             let pr_rec = &pv.provider;
-            pr_rec.name.to_lowercase().contains(&query)
-                || pr_rec.base_url.to_lowercase().contains(&query)
-                || pr_rec.category.to_lowercase().contains(&query)
+            crate::ui::contains_case_insensitive(&pr_rec.name, query)
+                || crate::ui::contains_case_insensitive(&pr_rec.base_url, query)
+                || crate::ui::contains_case_insensitive(&pr_rec.category, query)
         })
         .collect();
 

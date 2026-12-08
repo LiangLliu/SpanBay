@@ -40,7 +40,9 @@ use std::sync::Arc;
 
 use crate::agent::tools::ToolRegistry;
 
-pub use common::{all_secrets, vault_redaction_needles, workspace_secrets};
+pub use common::{
+    REDACTION_UNAVAILABLE_NOTICE, all_secrets, vault_redaction_needles, workspace_secrets,
+};
 pub use create::CreateRequestTool;
 pub use environments::ListEnvironmentsTool;
 pub use gateway::QueryGatewayLogTool;

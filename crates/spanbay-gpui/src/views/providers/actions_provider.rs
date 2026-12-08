@@ -12,7 +12,6 @@ use spanbay_desktop::core::llm::providers::KeyStrategy;
 use spanbay_desktop::core::llm::store::ProviderKey;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
-use crate::bridge::{spawn_async_into, spawn_blocking_into};
 use crate::ui::Tone;
 
 use super::ProvidersView;
@@ -21,7 +20,7 @@ impl ProvidersView {
     pub fn set_balance_refresh_min(&mut self, mins: u16, cx: &mut Context<Self>) {
         self.balance_refresh_min = mins;
         let patch = serde_json::json!({ "providers": { "balance_refresh_min": mins } });
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSection::Ai, &patch),
             |this, res, cx| {
@@ -43,7 +42,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 
@@ -57,7 +55,7 @@ impl ProvidersView {
             return;
         };
         prov.enabled = enabled;
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_save_impl(state, prov),
             move |this, res, cx| {
@@ -77,7 +75,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn update_provider_key_policy(
@@ -101,7 +98,7 @@ impl ProvidersView {
         if let Some(c) = cooldown {
             prov.key_cooldown = Some(c);
         }
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_save_impl(state, prov),
             move |this, res, cx| match res {
@@ -117,11 +114,10 @@ impl ProvidersView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn mark_provider_reviewed(&mut self, pid: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_provider_mark_reviewed_impl(state, &pid),
             move |this, res, cx| {
@@ -141,7 +137,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn add_provider_key(&mut self, pid: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -195,7 +190,7 @@ impl ProvidersView {
             group_name: (!group.is_empty()).then_some(group),
             protocols: None,
         };
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_key_save_guarded_impl(state, input, None),
             move |this, res, cx| {
@@ -215,7 +210,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_key_enabled(&mut self, key: ProviderKey, cx: &mut Context<Self>) {
@@ -233,7 +227,7 @@ impl ProvidersView {
             protocols: key.protocols,
         };
         let ver = Some(key.updated_at_ms);
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_key_save_guarded_impl(state, input, ver),
             move |this, res, cx| match res {
@@ -249,7 +243,6 @@ impl ProvidersView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn save_edited_key(
@@ -283,7 +276,7 @@ impl ProvidersView {
         self.edit_key_secret_input
             .update(cx, |s, cx| s.set_value("", window, cx));
         let ver = Some(key.updated_at_ms);
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_key_save_guarded_impl(state, input, ver),
             move |this, res, cx| {
@@ -303,7 +296,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn toggle_reveal_key(&mut self, key_id: String, cx: &mut Context<Self>) {
@@ -317,7 +309,7 @@ impl ProvidersView {
             return;
         }
         let kid = key_id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_key_reveal_impl(state, &kid),
             move |this, res, cx| {
@@ -335,11 +327,10 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn clear_key_cooldown(&mut self, key_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 llm_key_clear_cooldown_impl(state, &key_id);
@@ -355,11 +346,10 @@ impl ProvidersView {
                 this.reload_all(cx);
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn delete_provider_key(&mut self, key_id: String, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_key_delete_impl(state, &key_id),
             move |this, res, cx| {
@@ -379,13 +369,12 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn refresh_provider_balance(&mut self, pid: String, cx: &mut Context<Self>) {
         self.refreshing_balance = true;
         cx.notify();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { llm_provider_balance_impl(&state, &pid, None, true, None).await },
             move |this, res, cx| {
@@ -403,7 +392,6 @@ impl ProvidersView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn reset_provider_circuits(&mut self, pid: String, cx: &mut Context<Self>) {
@@ -413,7 +401,7 @@ impl ProvidersView {
             .filter(|k| k.provider_id == pid)
             .map(|k| k.id.clone())
             .collect();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 for kid in key_ids {
@@ -431,6 +419,5 @@ impl ProvidersView {
                 this.reload_all(cx);
             },
         );
-        self._tasks.push(task);
     }
 }

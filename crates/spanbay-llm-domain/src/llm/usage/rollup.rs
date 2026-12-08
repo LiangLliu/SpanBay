@@ -129,7 +129,7 @@ impl RequestOutcome {
 pub struct RollupInput<'a> {
     /// When the request arrived, Unix ms (picks the local day).
     pub ts_ms: i64,
-    /// Webview UTC offset in minutes (east positive).
+    /// UI UTC offset in minutes (east positive).
     pub tz_offset_minutes: i16,
     /// Who made the request.
     pub source: UsageSource,

@@ -89,7 +89,7 @@ impl RequestsView {
 
     pub fn handle_stop_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
         match self.active_tab() {
-            Some(OpenTab::Request(t)) if t.sending => {
+            Some(OpenTab::Request(t)) if t.sending || t.ai_compare_running => {
                 self.stop_active_request(cx);
                 true
             }

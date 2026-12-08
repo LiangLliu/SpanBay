@@ -88,7 +88,9 @@ fn render_no_matches(cx: &mut Context<RequestsView>) -> gpui_kit::Div {
 
 pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> impl IntoElement {
     let p = palette(cx);
-    let query = view.search_input.read(cx).value().trim().to_lowercase();
+    let search = view.search_input.read(cx);
+    let raw_query = search.value();
+    let query = raw_query.trim();
     let agent_touched_count = view.tree_index.agent_touched_count;
     let active_req_id = view.active_req().and_then(|t| t.saved_request_id.clone());
     let dirty_req_ids: HashSet<String> = view
@@ -109,7 +111,7 @@ pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> im
             view.sidebar_list_state.remeasure_items(0..cache.rows.len());
             cache.metrics = Some(metrics);
         }
-        if cache.query.as_deref() != Some(query.as_str())
+        if cache.query.as_deref() != Some(query)
             || cache.touched_only != view.agent_touched_only
             || cache.undo_label.as_deref() != undo_label
         {
@@ -118,7 +120,7 @@ pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> im
                 requests: &view.requests,
                 index: &view.tree_index,
                 collapsed: &view.collapsed_nodes,
-                query: &query,
+                query,
                 touched_only: view.agent_touched_only,
             };
             let (mut rows, visible_total) = tree.build(&view.collections);
@@ -151,7 +153,7 @@ pub fn render_sidebar(view: &RequestsView, cx: &mut Context<RequestsView>) -> im
             if undo_label.is_some() {
                 view.sidebar_list_state.remeasure_items(0..1);
             }
-            cache.query = Some(query.clone());
+            cache.query = Some(query.to_owned());
             cache.touched_only = view.agent_touched_only;
             cache.undo_label = undo_label.map(str::to_owned);
             cache.rows = rows.into();

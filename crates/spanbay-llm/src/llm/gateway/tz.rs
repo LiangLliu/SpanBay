@@ -1,7 +1,7 @@
 //! The local UTC offset the usage rollup cuts days with.
 //!
 //! Single responsibility: [`TzOffset`], a cell holding the offset in minutes east of UTC. The
-//! shell may set it (the webview knows the user's zone); until then it is read from the OS,
+//! shell may set it (the UI knows the user's zone); until then it is read from the OS,
 //! cached and re-read hourly so a daylight-saving change is followed.
 
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI64, Ordering};

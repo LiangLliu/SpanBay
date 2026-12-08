@@ -102,7 +102,7 @@ impl Default for RunProbeTool {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct ProbeArgs {
     provider: String,
     models: Vec<String>,
@@ -256,15 +256,20 @@ async fn run(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(ctx.call_id);
-    let (input, (provider, provider_id)) =
-        bench_input(crate::agent_tools::app_state(ctx), args, approved)?;
+    let args = args.clone();
+    let (input, (provider, provider_id), secrets) =
+        crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
+            let (input, provider) = bench_input(state, &args, approved)?;
+            let secrets = all_secrets(&state.store())?;
+            Ok::<_, AppError>((input, provider, secrets))
+        })
+        .await??;
     if !tool.limit.take(ctx.run_id) {
         return Err(AppError::validation(format!(
             "At most {} probes per turn.",
             tool.limit.limit()
         )));
     }
-    let secrets = all_secrets(&crate::agent_tools::app_state(ctx).store())?;
     // The bench's own estimate prices what the probe spends against the run's cost cap.
     let estimate = llm_probe_estimate_impl(crate::agent_tools::app_state(ctx), input.clone())
         .await

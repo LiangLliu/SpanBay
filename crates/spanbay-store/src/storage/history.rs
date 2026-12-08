@@ -252,7 +252,7 @@ impl WorkspaceStore {
 
     /// Re-inserts previously deleted history entries, skipping ids that already exist.
     ///
-    /// The rows come from the webview, so each one is re-bounded like a live row
+    /// The rows come from the UI, so each one is re-bounded like a live row
     /// (`bound_restored_entry`) and the touched workspaces and sources are pruned to their
     /// retention afterwards. Only the ids that were really inserted *and* survived the prune are
     /// reported.
@@ -550,7 +550,7 @@ fn scrub_json_strings(node: &mut serde_json::Value, value: &str, replacement: &s
     walk(node, value, replacement);
 }
 
-/// Re-applies the live-row size limits to an entry the webview sent back: response body preview,
+/// Re-applies the live-row size limits to an entry the UI sent back: response body preview,
 /// masked and capped response headers, sent request, and drops a request snapshot or call chain
 /// that exceeds its stored limit.
 fn bound_restored_entry(entry: &mut ExecutionHistoryEntry) {

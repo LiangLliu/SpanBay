@@ -487,9 +487,11 @@ fn matches_query(rule: &PermissionRule, query: &PermissionQuery<'_>) -> bool {
         .as_deref()
         .is_none_or(|session| session == query.session_id)
         && rule.workspace_dir.as_deref().is_none_or(|dir| {
-            query
-                .workspace_dir
-                .is_some_and(|workspace| Path::new(dir) == workspace)
+            query.workspace_dir.is_some_and(|workspace| {
+                Path::new(&spanbay_base::platform::normalize_display_path(Path::new(
+                    dir,
+                ))) == Path::new(&spanbay_base::platform::normalize_display_path(workspace))
+            })
         })
         && glob_match(&rule.tool_pattern, query.tool_name)
         && rule.arg_pattern.as_deref().is_none_or(|pattern| {
@@ -500,9 +502,11 @@ fn matches_query(rule: &PermissionRule, query: &PermissionQuery<'_>) -> bool {
                 .is_some_and(|subject| {
                     if query.tool_name == SHELL {
                         scope::shell_pattern_covers(pattern, subject)
-                    } else if query.tool_name == "fetch_url" && !pattern.contains(['*', ':']) {
-                        // A host rule: compared by host in the re-check.
-                        true
+                    } else if query.tool_name == "fetch_url"
+                        && !pattern.contains('*')
+                        && !pattern.contains("://")
+                    {
+                        scope::fetch_host_matches(pattern, subject)
                     } else {
                         glob_match(pattern, subject) || pattern.trim_matches('*').is_empty()
                     }

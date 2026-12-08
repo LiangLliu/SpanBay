@@ -15,7 +15,7 @@ mod changes;
 mod config;
 mod context_breakdown;
 mod context_payload;
-mod host;
+pub(crate) mod host;
 mod model_info;
 mod plan;
 mod policies;
@@ -54,8 +54,7 @@ pub use branch_state::on_head_moved;
 pub(crate) use catalog::tool_entries;
 pub use catalog::{
     AgentSkillEntry, AgentToolEntry, PermissionRuleView, RuleInactive,
-    agent_permission_rule_views_all_impl, agent_permission_rule_views_impl,
-    agent_skill_entries_impl, agent_tool_entries_impl,
+    agent_permission_rule_views_all_impl, agent_skill_entries_impl, agent_tool_entries_impl,
 };
 pub use change_diff::{ChangeDiff, agent_change_diff_impl, agent_change_net_diff_impl};
 pub use changes::{
@@ -63,12 +62,12 @@ pub use changes::{
     agent_changes_list_impl,
 };
 pub use config::{
-    agent_mcp_check_executable_impl, agent_mcp_last_seq, agent_mcp_server_delete_impl,
-    agent_mcp_server_list_impl, agent_mcp_server_log_impl, agent_mcp_server_restart_impl,
-    agent_mcp_server_save_from_sync_impl, agent_mcp_server_save_impl, agent_mcp_server_test_impl,
-    agent_mcp_subscribe_impl, agent_mcp_tool_review_impl, agent_mcp_unsubscribe_impl,
-    agent_skill_import_impl, agent_skill_list_impl, agent_skill_remove_impl,
-    agent_skill_set_enabled_impl, agent_tool_list_impl,
+    agent_mcp_last_seq, agent_mcp_server_delete_impl, agent_mcp_server_list_impl,
+    agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_from_sync_impl,
+    agent_mcp_server_save_impl, agent_mcp_server_test_impl, agent_mcp_subscribe_impl,
+    agent_mcp_tool_review_impl, agent_mcp_unsubscribe_impl, agent_skill_import_impl,
+    agent_skill_list_impl, agent_skill_remove_impl, agent_skill_set_enabled_impl,
+    agent_tool_list_impl,
 };
 pub use context_breakdown::{ContextBreakdown, agent_context_breakdown_impl};
 pub use context_payload::{
@@ -95,11 +94,12 @@ pub use sessions::{
     AgentPageRequest, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
     agent_session_bind_spanbay_impl, agent_session_branch_impl, agent_session_create_impl,
     agent_session_delete_impl, agent_session_delete_message_impl,
-    agent_session_delete_message_preview_impl, agent_session_dismiss_notice_impl,
-    agent_session_export_redacted_impl, agent_session_get_impl, agent_session_list_impl,
-    agent_session_restore_impl, agent_session_search_impl, agent_session_set_head_impl,
+    agent_session_dismiss_notice_impl, agent_session_export_redacted_impl, agent_session_get_impl,
+    agent_session_list_impl, agent_session_restore_impl, agent_session_search_impl,
     agent_session_update_impl,
 };
+#[cfg(test)]
+pub(crate) use sessions::{agent_session_delete_message_preview_impl, agent_session_set_head_impl};
 pub(crate) use subagent::run_subagent;
 pub use task_recovery::agent_task_node_recover_impl;
 pub use title::agent_session_generate_title_impl;

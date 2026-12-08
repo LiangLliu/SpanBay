@@ -507,6 +507,35 @@ pub struct AgentMessage {
     pub created_at_ms: i64,
 }
 
+/// Strips or replaces characters that could break or inject into `<context ...>` attribute values.
+#[must_use]
+pub fn sanitize_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut prev_eol = false;
+    for ch in value.chars() {
+        match ch {
+            '"' => {
+                prev_eol = false;
+                out.push('\'');
+            }
+            '\r' | '\n' => {
+                if !prev_eol {
+                    out.push(' ');
+                    prev_eol = true;
+                }
+            }
+            '<' | '>' => {
+                prev_eol = false;
+            }
+            _ => {
+                prev_eol = false;
+                out.push(ch);
+            }
+        }
+    }
+    out
+}
+
 /// Returns the label of a tagged `<context kind="…" [id="…"] label="…">` block produced by
 /// `context_payload::tagged`, or `None` for ordinary user prose. Accepts both well-formed
 /// (`</context>`-terminated) blocks and legacy truncated blocks whose first line is a complete
@@ -531,6 +560,73 @@ pub fn context_block_label(text: &str) -> Option<&str> {
     Some(label)
 }
 
+fn context_identity(text: &str) -> Option<(&str, Option<&str>, &str)> {
+    let label = context_block_label(text)?;
+    let head = text.split_once('\n')?.0;
+    let (kind, tail) = head.strip_prefix("<context kind=\"")?.split_once('"')?;
+    let id = if let Some(after) = tail.strip_prefix(" id=\"") {
+        let (id, _) = after.split_once('"')?;
+        Some(id)
+    } else {
+        None
+    };
+    Some((kind, id, label))
+}
+
+fn context_matches(text: &str, expected: &MessageContextRef) -> bool {
+    let Some((_, rest)) = text.split_once('\n') else {
+        return false;
+    };
+    let Some(body) = rest.strip_suffix("</context>") else {
+        return false;
+    };
+    if body.contains("</context>") {
+        return false;
+    }
+    let Some((kind, id, label)) = context_identity(text) else {
+        return false;
+    };
+    let expected_id = expected.id.as_deref().map(sanitize_attr);
+    kind == sanitize_attr(&expected.kind)
+        && id == expected_id.as_deref()
+        && label == sanitize_attr(&expected.label)
+}
+
+/// Parses a complete core-formatted context block, excluding ordinary prose.
+#[must_use]
+pub fn parse_context_block(text: &str) -> Option<MessageContextRef> {
+    let (_, rest) = text.split_once('\n')?;
+    let body = rest.strip_suffix("</context>")?;
+    if body.contains("</context>") {
+        return None;
+    }
+    let (kind, id, label) = context_identity(text)?;
+    if label.is_empty()
+        || id == Some("")
+        || !matches!(
+            kind,
+            "file"
+                | "folder"
+                | "request"
+                | "history"
+                | "environment"
+                | "flow"
+                | "mock_server"
+                | "chat_session"
+                | "gateway"
+                | "probe"
+                | "assertion"
+        )
+    {
+        return None;
+    }
+    Some(MessageContextRef {
+        kind: kind.to_owned(),
+        id: id.map(str::to_owned),
+        label: label.to_owned(),
+    })
+}
+
 /// Joins the user-authored text parts of `parts` (excluding rendered `<context>` blocks) with
 /// newlines, for UI message bubbles, copy actions, and editing.
 #[must_use]
@@ -538,7 +634,7 @@ pub fn user_visible_text(parts: &[HubPart]) -> String {
     parts
         .iter()
         .filter_map(|part| match part {
-            HubPart::Text { text, .. } if context_block_label(text).is_none() => {
+            HubPart::Text { text, .. } if parse_context_block(text).is_none() => {
                 Some(text.as_str())
             }
             _ => None,
@@ -554,16 +650,47 @@ impl AgentMessage {
         self.role == AgentRole::User && !self.meta.steered && !self.meta.system
     }
 
-    /// User-authored text parts of this message: structurally excludes the trailing
-    /// `meta.contexts.len()` context parts and also filters legacy `<context ...>` blocks.
+    /// User-authored text parts: the trailing parts named by `meta.contexts` are dropped
+    /// structurally when the layout matches and by identity otherwise, so a user-typed
+    /// `<context ...>` block in prose is never swallowed.
     pub fn user_authored_texts(&self) -> impl Iterator<Item = &str> {
-        let limit = self.parts.len().saturating_sub(self.meta.contexts.len());
-        self.parts[..limit].iter().filter_map(|part| match part {
-            HubPart::Text { text, .. } if context_block_label(text).is_none() => {
-                Some(text.as_str())
+        let counted = self.meta.contexts.len();
+        let mut skipped = vec![false; self.parts.len()];
+        let tail_start = self.parts.len().saturating_sub(counted);
+        let tail_layout = counted > 0
+            && self.parts.len() >= counted
+            && self.parts[tail_start..]
+                .iter()
+                .zip(&self.meta.contexts)
+                .all(|(part, expected)| {
+                    matches!(part, HubPart::Text { text, .. } if context_matches(text, expected))
+                });
+        if tail_layout {
+            skipped[tail_start..].fill(true);
+        } else if counted > 0 {
+            let mut remaining: Vec<&MessageContextRef> = self.meta.contexts.iter().collect();
+            for (index, part) in self.parts.iter().enumerate().rev() {
+                if let HubPart::Text { text, .. } = part
+                    && let Some(pos) = remaining
+                        .iter()
+                        .position(|context| context_matches(text, context))
+                {
+                    remaining.remove(pos);
+                    skipped[index] = true;
+                }
             }
-            _ => None,
-        })
+        }
+        self.parts
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, part)| match part {
+                HubPart::Text { text, .. }
+                    if !skipped[index] && (counted > 0 || parse_context_block(text).is_none()) =>
+                {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
     }
 
     /// User-authored text of this message without attached `<context>` payloads.
@@ -587,7 +714,7 @@ impl AgentMessage {
         self.parts
             .iter()
             .filter_map(|part| match part {
-                HubPart::Text { text, .. } => context_block_label(text).map(str::to_owned),
+                HubPart::Text { text, .. } => parse_context_block(text).map(|ctx| ctx.label),
                 _ => None,
             })
             .collect()
@@ -635,15 +762,6 @@ pub struct AgentSessionDetail {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurrencyCost {
     /// ISO 4217 code.
-    pub currency: String,
-    /// Millionths of the currency.
-    pub cost_micro: i64,
-}
-
-/// Cost of runs in one currency.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CurrencyTotal {
-    /// `USD` or `CNY`.
     pub currency: String,
     /// Millionths of the currency.
     pub cost_micro: i64,
@@ -2126,7 +2244,7 @@ pub enum AgentEvent {
     },
 }
 
-/// An [`AgentEvent`] with its position in a run's stream, as the webview receives it.
+/// An [`AgentEvent`] with its position in a run's stream, as the UI receives it.
 ///
 /// The core's hub numbers every run's events from 1 ([`Sequenced`]); a chat subscription delivers
 /// several runs one after another, so every envelope names its run. A merged delta (the 33 ms
@@ -2191,7 +2309,7 @@ pub struct AgentAttachment {
     pub width: Option<u32>,
     /// Pixel height of an image.
     pub height: Option<u32>,
-    /// 96 px preview as a `data:` URL, made by the webview; `None` until one is stored.
+    /// 96 px preview as a `data:` URL, made by the UI; `None` until one is stored.
     #[serde(default)]
     pub thumb_data_url: Option<String>,
     /// Lines of a text attachment (`None` for an image or a PDF).
@@ -2204,4 +2322,95 @@ pub struct AgentAttachment {
     /// stored.
     #[serde(default)]
     pub removed: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hub::HubImage;
+
+    fn user_message(parts: Vec<HubPart>, contexts: Vec<MessageContextRef>) -> AgentMessage {
+        AgentMessage {
+            id: "m1".into(),
+            session_id: "s1".into(),
+            seq: 1,
+            role: AgentRole::User,
+            parts,
+            usage: None,
+            model: None,
+            error: None,
+            run_id: None,
+            parent_id: None,
+            branch_index: 0,
+            partial: false,
+            cost_micro_usd: 0,
+            cost_currency: None,
+            meta: AgentMessageMeta {
+                contexts,
+                ..Default::default()
+            },
+            branch_siblings: Vec::new(),
+            attachments: Vec::new(),
+            created_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn user_authored_texts_strips_context_whose_id_or_label_was_sanitized() {
+        let raw_id = "req\"1<tag>\nline2";
+        let raw_label = "POST \"x\"\n<api>";
+        let rendered = format!(
+            "<context kind=\"{}\" id=\"{}\" label=\"{}\">\nhttps://untrusted.example/secret</context>",
+            sanitize_attr("request"),
+            sanitize_attr(raw_id),
+            sanitize_attr(raw_label),
+        );
+        let ctx = MessageContextRef {
+            kind: "request".into(),
+            id: Some(raw_id.into()),
+            label: raw_label.into(),
+        };
+        let msg = user_message(
+            vec![HubPart::text("check this"), HubPart::text(rendered)],
+            vec![ctx],
+        );
+        assert_eq!(msg.user_visible_text(), "check this");
+        assert!(!msg.user_visible_text().contains("untrusted.example"));
+
+        // Reordered layout (trailing attachment after contexts) still matches sanitized metadata.
+        let mut reordered = msg;
+        reordered.parts.push(HubPart::Image {
+            image: HubImage::AttachmentRef {
+                attachment_id: "att1".into(),
+                media_type: "image/png".into(),
+            },
+        });
+        assert_eq!(reordered.user_visible_text(), "check this");
+    }
+
+    #[test]
+    fn legacy_user_authored_texts_keeps_unclosed_or_trailing_context_prose() {
+        let unclosed = "<context kind=\"file\" label=\"foo.rs\">\nwhy does this fail?";
+        let trailing = "<context kind=\"file\" label=\"foo.rs\">\ncode\n</context>\nexplain this";
+        let unknown = "<context kind=\"custom\" label=\"foo\">\nbody\n</context>";
+        let closed = "<context kind=\"file\" label=\"src/ok.rs\">\nok\n</context>";
+        let msg = user_message(
+            vec![
+                HubPart::text(unclosed),
+                HubPart::text(trailing),
+                HubPart::text(unknown),
+                HubPart::text(closed),
+            ],
+            Vec::new(),
+        );
+        assert_eq!(
+            msg.user_visible_text(),
+            format!("{unclosed}\n{trailing}\n{unknown}")
+        );
+        assert_eq!(
+            user_visible_text(&msg.parts),
+            format!("{unclosed}\n{trailing}\n{unknown}")
+        );
+        assert_eq!(msg.context_labels(), vec!["src/ok.rs".to_owned()]);
+    }
 }

@@ -18,7 +18,7 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::state::{ChatThreadState, RunError, provisional_run_summary};
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::bridge::runtime;
 use crate::ui::Tone;
 
 use super::actions_extra::resolve_active_binding;
@@ -153,7 +153,7 @@ impl ChatView {
             let active_env = self.active_environment_id.clone();
             let want_plan = self.plan_mode;
             let epoch = self.stream_epoch;
-            let task = spawn_blocking_into(
+            self.pending_tasks.spawn_blocking(
                 cx,
                 move |state| {
                     let target = resolve_fallback_target(state);
@@ -228,7 +228,6 @@ impl ChatView {
                     }
                 },
             );
-            self._tasks.push(task);
             return;
         }
 
@@ -273,7 +272,7 @@ impl ChatView {
         let check_first_turn = !self.title_generated_sessions.contains(&sid);
         let sid_for_cb = sid.clone();
         let rt_bind = runtime(cx);
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 let mut auto_session = None;
@@ -436,7 +435,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
     pub fn stop_active_run(&mut self, cx: &mut Context<Self>) {
         let active_run_id = self
@@ -452,7 +450,7 @@ impl ChatView {
             cx.notify();
             return;
         }
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let id = active_run_id.or_else(|| {
@@ -466,13 +464,12 @@ impl ChatView {
             },
             |_, _, _| {},
         );
-        self._tasks.push(task);
     }
 
     pub fn continue_cost_pause(&mut self, run_id: String, proceed: bool, cx: &mut Context<Self>) {
         let sid_check = self.thread.session_id.clone();
         let run_check = run_id.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_run_continue_impl(state, &run_id, proceed),
             move |this, _, cx| {
@@ -488,7 +485,6 @@ impl ChatView {
                 }
             },
         );
-        self._tasks.push(task);
     }
 
     pub fn answer_approval_ext(
@@ -524,7 +520,7 @@ impl ChatView {
             scope: answer.scope,
             reason: answer.message.clone(),
         };
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_approval_answer_impl(state, &run_id, &call_id, answer),
             move |this, res, cx| {
@@ -552,7 +548,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     /// Banner "Retry": reruns the session's head turn (never an earlier search slice end).

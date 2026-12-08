@@ -135,7 +135,7 @@ pub struct UsageView {
     pub pending_handoff: Cell<Option<UsageHandoff>>,
     pub llm_stream_task: Option<Task<()>>,
     pub tasks: UsageTaskState,
-    pub _subscriptions: Vec<Subscription>,
+    pub(super) _subscriptions: Vec<Subscription>,
 }
 
 impl UsageView {

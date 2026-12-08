@@ -372,7 +372,7 @@ async fn attempt<B: ChatBackend, H: RunHost>(
     }
     drop(stream);
     let ended = host.clock().now();
-    match collector.finish() {
+    match collector.finish_with_partial() {
         Ok(response) => Attempt::Done(TurnOutcome {
             content: response.content,
             usage: response.usage,
@@ -381,9 +381,9 @@ async fn attempt<B: ChatBackend, H: RunHost>(
             stream_ms: first_content.map(|first| millis(ended.saturating_duration_since(first))),
             served,
         }),
-        Err(message) => Attempt::Failed(failure(
+        Err((message, partial)) => Attempt::Failed(failure(
             AppError::network(message),
-            Vec::new(),
+            partial,
             content_started,
         )),
     }

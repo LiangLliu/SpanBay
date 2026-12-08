@@ -730,6 +730,47 @@ async fn cancelled_streams_keep_partial_text_and_steers_supersede_pending_calls(
 }
 
 #[tokio::test]
+async fn collector_limit_failure_saves_finished_prose_as_a_failed_message() {
+    let clock = ManualClock::new();
+    let backend = FakeBackend::new(&clock).script(vec![
+        start(),
+        Step::Event(HubEvent::ReasoningDelta {
+            text: "plan".into(),
+        }),
+        text("partial answer"),
+        Step::Event(HubEvent::ToolCallStart {
+            index: 0,
+            id: "unfinished".into(),
+            name: "read".into(),
+            signature: None,
+        }),
+        Step::Event(HubEvent::ToolCallDelta {
+            index: 0,
+            arguments: "x".repeat(spanbay_llm::llm::hub::MAX_TOOL_ARGUMENT_BYTES + 1),
+        }),
+        finish(HubFinish::ToolCalls),
+    ]);
+    let host = FakeHost::new(&clock).say(AgentRole::User, "hi");
+    let error = run(&backend, &host, base()).await.unwrap_err();
+    assert!(error.message().contains("tool-call arguments"));
+    let assistant = host.messages().pop().unwrap();
+    assert_eq!(
+        spanbay_llm::llm::hub::text_of(&assistant.parts),
+        "partial answer"
+    );
+    assert!(!assistant.partial && assistant.error.is_some());
+    assert!(
+        assistant
+            .parts
+            .iter()
+            .all(|part| { matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }) })
+    );
+    assert!(has_event(&host, |event| matches!(event,
+        AgentEvent::MessageSaved { message } if !message.partial && message.error.is_some()
+    )));
+}
+
+#[tokio::test]
 async fn failed_streams_store_only_finished_prose_and_auto_compaction_precedes_the_call() {
     for provider_event in [false, true] {
         let clock = ManualClock::new();
@@ -1154,4 +1195,72 @@ async fn the_token_cap_pauses_the_run_and_each_call_carries_the_run_key() {
         && meta.purpose == spanbay_llm::llm::client::CallPurpose::Step
         && meta.message_id.is_some()));
     assert_ne!(metas[0].message_id, metas[1].message_id);
+}
+
+#[tokio::test]
+async fn withheld_tool_output_marks_call_failed_and_notifies_user() {
+    let clock = ManualClock::new();
+    let backend = FakeBackend::new(&clock)
+        .script(call_turn(&[("c1", "read", READ_ARGS)]))
+        .script(text_turn("done"));
+    let host = read_host(&clock).withholding_redaction();
+    let _ = run(&backend, &host, &input()).await.unwrap();
+    assert_eq!(
+        host.result_text("c1").as_deref(),
+        Some("[output withheld: secret store could not be read for redaction]")
+    );
+    assert!(has_event(&host, |event| matches!(
+        event,
+        AgentEvent::ToolResult {
+            call_id,
+            status: ToolCallStatus::Error,
+            ..
+        } if call_id == "c1"
+    )));
+    assert!(has_event(&host, |event| matches!(
+        event,
+        AgentEvent::Notice { text, .. } if text.contains("withheld") && text.contains("secret store")
+    )));
+    assert_eq!(
+        host.state.audits.lock().unwrap().last().unwrap().state,
+        "output-error"
+    );
+}
+
+#[tokio::test]
+async fn unexecuted_blocked_or_denied_calls_skip_redact_even_when_redaction_fails() {
+    let clock = ManualClock::new();
+    let backend = FakeBackend::new(&clock)
+        .script(call_turn(&[("c1", "blocked_tool", "{}")]))
+        .script(text_turn("done"));
+    let host = FakeHost::new(&clock)
+        .tool(
+            "blocked_tool",
+            ToolClass::Network,
+            false,
+            Verdict::Refuse("Blocked by policy".into()),
+            says("never executed"),
+        )
+        .withholding_redaction()
+        .say(AgentRole::User, "go");
+    let _ = run(&backend, &host, &input()).await.unwrap();
+    assert_eq!(
+        host.result_text("c1").as_deref(),
+        Some("Not run: Blocked by policy.")
+    );
+    assert!(has_event(&host, |event| matches!(
+        event,
+        AgentEvent::ToolResult {
+            call_id,
+            status: ToolCallStatus::Blocked,
+            ..
+        } if call_id == "c1"
+    )));
+    assert!(
+        !has_event(&host, |event| matches!(
+            event,
+            AgentEvent::Notice { text, .. } if text.contains("withheld")
+        )),
+        "blocked call should not emit a spurious withheld notice"
+    );
 }

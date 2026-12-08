@@ -155,21 +155,23 @@ fn check_assertion(
             Some(value) => Checked::of(true, format!("Header {key} is {value}")),
             None => Checked::of(false, format!("Header {key} is missing")),
         },
-        Assertion::HeaderEquals { key, value } => match header_value(&result.headers, key) {
-            Some(actual) if actual == value.trim() => Checked::compared(
-                true,
-                format!("Header {key} is {actual}"),
-                value.trim(),
-                actual,
-            ),
-            Some(actual) => Checked::compared(
-                false,
-                format!("Expected header {key} to be {value}, got {actual}"),
-                value.trim(),
-                actual,
-            ),
-            None => Checked::of(false, format!("Header {key} is missing")),
-        },
+        Assertion::HeaderEquals { key, value } => {
+            match header_value(&result.headers, key).as_deref().map(str::trim) {
+                Some(actual) if actual == value.trim() => Checked::compared(
+                    true,
+                    format!("Header {key} is {actual}"),
+                    value.trim(),
+                    actual,
+                ),
+                Some(actual) => Checked::compared(
+                    false,
+                    format!("Expected header {key} to be {}, got {actual}", value.trim()),
+                    value.trim(),
+                    actual,
+                ),
+                None => Checked::of(false, format!("Header {key} is missing")),
+            }
+        }
         Assertion::JsonPathExists { path } => match lookup_body_json(result, parsed_body, path) {
             Ok(Some(_)) => Checked::of(true, format!("Found JSON path {path}")),
             Ok(None) => Checked::of(false, format!("JSON path {path} was not found")),
@@ -380,11 +382,10 @@ fn with_view(
 
 /// The first 200 characters of `text`, quoted.
 fn preview(text: &str) -> String {
-    let mut shown: String = text.chars().take(200).collect();
-    if shown.len() < text.len() {
-        shown.push('…');
+    match text.char_indices().nth(200) {
+        Some((end, _)) => format!("{:?}", format!("{}…", &text[..end])),
+        None => format!("{text:?}"),
     }
-    format!("{shown:?}")
 }
 
 fn assertion_label(assertion: &Assertion) -> String {
@@ -825,6 +826,30 @@ mod tests {
             input_tokens: Some(9),
             output_tokens: Some(2),
         }
+    }
+
+    #[test]
+    fn header_equality_ignores_outer_http_whitespace_and_reports_the_compared_values() {
+        let mut result = response();
+        result.headers = vec![ExecutionHeader {
+            key: "X-Test".into(),
+            value: "\t actual \t".into(),
+        }];
+        let assertions = [
+            Assertion::HeaderEquals {
+                key: "x-test".into(),
+                value: " actual ".into(),
+            },
+            Assertion::HeaderEquals {
+                key: "x-test".into(),
+                value: " expected ".into(),
+            },
+        ];
+        let checked = evaluate_assertions(&assertions, &result);
+        assert!(checked[0].passed);
+        assert!(!checked[1].passed);
+        assert_eq!(checked[1].actual.as_deref(), Some("actual"));
+        assert_eq!(checked[1].expected.as_deref(), Some("expected"));
     }
 
     #[test]

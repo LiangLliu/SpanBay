@@ -145,7 +145,9 @@ impl ResponsesEncoder {
     /// `Start`: the first one names the response; every one opens the stream if it is not open.
     fn on_start(&mut self, out: &mut Vec<u8>, id: &str, model: &str) {
         if !self.started {
-            id.clone_into(&mut self.id);
+            if !id.is_empty() {
+                id.clone_into(&mut self.id);
+            }
             model.clone_into(&mut self.model);
         }
         self.start(out);

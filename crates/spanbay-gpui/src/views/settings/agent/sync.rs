@@ -4,6 +4,8 @@
 use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
 use crate::ui::InputState;
 use gpui_kit::{Context, Entity, Window};
+use spanbay_desktop::core::agent::tools::ToolClass;
+use spanbay_desktop::core::app::AgentToolEntry;
 use spanbay_desktop::core::app::{
     AppState, agent_folder_trust_list_impl, agent_permission_rule_views_all_impl,
     agent_roles_get_impl, agent_skill_entries_impl, agent_tool_entries_impl,
@@ -14,6 +16,19 @@ use super::widgets::collect_model_choices;
 use super::{AgentSettingsView, TrustedFolderRow};
 
 impl AgentSettingsView {
+    /// Stores the tool catalog and refreshes the pre-sorted built-in list used by the Tools page.
+    pub(super) fn set_tools(&mut self, tools: Vec<AgentToolEntry>) {
+        self.builtin_tools = tools
+            .iter()
+            .filter(|e| e.info.source == "builtin" && e.class != ToolClass::Internal)
+            .cloned()
+            .collect();
+        self.builtin_tools.sort_by(|a, b| {
+            (!a.info.read_only, &a.info.name).cmp(&(!b.info.read_only, &b.info.name))
+        });
+        self.tools = tools;
+    }
+
     /// Returns `true` when any field-type input has an unsaved edit or active validation error
     /// (excluding `Personalization`, whose explicit Save draft is preserved across tab switches).
     pub(super) fn has_uncommitted_drafts(&self, cx: &gpui_kit::App) -> bool {
@@ -106,14 +121,14 @@ impl AgentSettingsView {
                         this.blocked_rules = c.blocked.clone();
                         this.skill_folders = c.skill_folders.clone();
                         if tools.is_err() {
-                            this.tools = c.tools.clone();
+                            this.set_tools(c.tools.clone());
                         }
                         this.config = Some(c);
                     }
                     Err(err) => err_msg = Some(err.message().to_owned()),
                 }
                 match tools {
-                    Ok(t) => this.tools = t,
+                    Ok(t) => this.set_tools(t),
                     Err(err) if err_msg.is_none() => err_msg = Some(err.message().to_owned()),
                     Err(_) => {}
                 }

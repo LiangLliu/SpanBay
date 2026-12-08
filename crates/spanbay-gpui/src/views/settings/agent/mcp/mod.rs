@@ -5,6 +5,7 @@
 //! streaming via `agent_mcp_subscribe_impl`, and centered confirmation modals.
 
 mod actions;
+mod actions_tools;
 mod detail;
 mod form;
 mod form_state;
@@ -135,6 +136,9 @@ pub struct McpSettingsView {
     _status_task: Option<Task<()>>,
     status_sub_id: Option<u64>,
     state_ref: AppState,
+    pub(super) reload_gen: u64,
+    pub(super) reload_servers_task: Option<Task<()>>,
+    pub(super) reload_tools_task: Option<Task<()>>,
     pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
@@ -281,6 +285,9 @@ impl McpSettingsView {
             _status_task: None,
             status_sub_id: None,
             state_ref,
+            reload_gen: 0,
+            reload_servers_task: None,
+            reload_tools_task: None,
             pending_tasks: crate::bridge::TaskBag::default(),
         };
         view.start_status_stream(cx);
@@ -352,6 +359,7 @@ impl McpSettingsView {
         self.modal = None;
         self.pending_stdio_save = None;
         self.flash = None;
+        self.testing_id = None;
         self.test_error = None;
         cx.notify();
     }

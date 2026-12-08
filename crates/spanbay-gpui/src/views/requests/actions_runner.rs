@@ -143,7 +143,13 @@ impl RequestsView {
         self.run_async(
             cx,
             move |state| async move {
-                run_collection_impl(&state, input, Some(cancel_id), sink.as_ref()).await
+                Box::pin(run_collection_impl(
+                    &state,
+                    input,
+                    Some(cancel_id),
+                    sink.as_ref(),
+                ))
+                .await
             },
             move |this, res, cx| {
                 if let Some(OpenTab::Runner(r)) = this.tabs.iter_mut().find(|t| t.tab_id() == tid_r)

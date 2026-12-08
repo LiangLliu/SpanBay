@@ -34,7 +34,8 @@ use crate::llm::hub::{CacheBreakpoint, CacheHint, HubEvent, HubRequest, HubUsage
 use crate::llm::router::{PlanError, RequestNeeds, Target};
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::upstream::{
-    AttemptError, Call, UpstreamStream, bad_body, parse_json, read_body, send_measured_bytes,
+    AttemptError, Call, UpstreamStream, bad_body, carries_content, parse_json, read_body,
+    remaining_timeout, send_measured_bytes,
 };
 use crate::llm::wire::{Protocol, rewrite_model};
 use spanbay_base::cancel::CancelToken;
@@ -46,7 +47,9 @@ use super::fields::{
     BETA_HEADER, conform, dropped_header, drops, feature_of_error, refusal, refusal_message,
 };
 use super::journal::{Ended, Journal};
-use super::passthrough::{cap_output, rewrite_model_and_cap, strip_signature_tags};
+use super::passthrough::{
+    cap_output, has_cache_control, rewrite_model_and_cap, strip_cache_control, strip_signature_tags,
+};
 use super::pump::Pump;
 use super::reply::{bytes_response, with_dropped};
 use super::server::{Context, GatewayBody, status_of};
@@ -189,13 +192,23 @@ impl Preparer<'_> {
     fn verbatim(&self, protocol: Protocol, target: &Target) -> Prep {
         let inbound = self.inbound;
         // Signatures another protocol produced would be refused by this upstream: only those
-        // blocks go, the rest of the body (its `cache_control` too) is forwarded as it is.
-        let stripped = inbound.tagged.then(|| {
+        // blocks go, the rest of the body (its `cache_control` too) is forwarded as it is. A
+        // provider that already refused cache hints this session gets none from a passthrough
+        // either (docs/architecture.md §8).
+        let strip_cache = protocol == Protocol::AnthropicMessages
+            && cache_refused(self.llm, &target.provider_id)
+            && has_cache_control(protocol, &inbound.json);
+        let rewritten = (inbound.tagged || strip_cache).then(|| {
             let mut json = inbound.json.clone();
-            strip_signature_tags(protocol, &mut json);
+            if inbound.tagged {
+                strip_signature_tags(protocol, &mut json);
+            }
+            if strip_cache {
+                strip_cache_control(protocol, &mut json);
+            }
             json
         });
-        let (bytes, json) = match &stripped {
+        let (bytes, json) = match &rewritten {
             Some(json) => (
                 Bytes::from(serde_json::to_vec(json).unwrap_or_default()),
                 json,
@@ -233,7 +246,11 @@ impl Preparer<'_> {
                 body
             }
         };
-        let changed = stripped.is_some() || !notes.is_empty();
+        let changed = rewritten.is_some() || !notes.is_empty();
+        // A passthrough that carries cache hints may still be refused them by the upstream; the
+        // hint flag lets the one retry without them (`docs/architecture.md` §8).
+        let hinted =
+            protocol == Protocol::AnthropicMessages && has_cache_control(protocol, &inbound.json);
         Prep::Ready(Prepared {
             protocol,
             bounded: (self.capture && changed).then(|| bound_body(&body)),
@@ -243,7 +260,7 @@ impl Preparer<'_> {
             hub: None,
             beta: self.beta_for(protocol),
             version: self.version_for(protocol),
-            hinted: false,
+            hinted,
         })
     }
 
@@ -589,6 +606,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
             Err(error) => Err(error),
             Ok(response) => {
                 let reply_codec = codec(out);
+                let body_timeout = remaining_timeout(REQUEST_TIMEOUT, meta.started());
                 read_answer(
                     response,
                     stream,
@@ -599,6 +617,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                     &requested,
                     failover.idle,
                     first_byte,
+                    body_timeout,
                     cancel,
                 )
                 .await
@@ -632,18 +651,10 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                     }
                     Delivered::Stream(upstream, buffered) => {
                         journal.serving(&permitted.target, Some(out), meta, sent);
-                        let committed =
-                            buffered
-                                .iter()
-                                .flat_map(|chunk| &chunk.events)
-                                .any(|event| {
-                                    matches!(
-                                        event,
-                                        HubEvent::TextDelta { .. }
-                                            | HubEvent::ReasoningDelta { .. }
-                                            | HubEvent::ToolCallStart { .. }
-                                    )
-                                });
+                        let committed = buffered
+                            .iter()
+                            .flat_map(|chunk| &chunk.events)
+                            .any(carries_content);
                         if committed {
                             journal.first_content();
                         }
@@ -710,6 +721,7 @@ async fn read_answer(
     requested: &str,
     idle: Duration,
     first_byte: Duration,
+    body_timeout: Duration,
     cancel: Option<&CancelToken>,
 ) -> Result<Delivered, AttemptError> {
     if stream {
@@ -720,7 +732,7 @@ async fn read_answer(
         let buffered = upstream.prime(first_byte).await?;
         return Ok(Delivered::Stream(upstream, buffered));
     }
-    let raw = read_body(response, cancel).await?;
+    let raw = read_body(response, body_timeout, cancel).await?;
     let json = parse_json(&raw)?;
     let decoded = reply_codec
         .map(|codec| codec.decode_response(&json))

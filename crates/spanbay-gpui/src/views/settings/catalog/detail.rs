@@ -6,9 +6,9 @@ use spanbay_desktop::state::models_settings::format_tokens_compact;
 use spanbay_desktop::time::format_local_date;
 
 use crate::ui::{
-    Tone, UiIcon, btn_danger, btn_ghost, btn_primary, card, checkbox, h_row, icon_xs, inline_tag,
-    mono_font_family, palette, section_heading, tab_bar_segmented, tab_item, text_input, to_hsla,
-    v_col,
+    Disableable as _, Tone, UiIcon, btn_danger, btn_ghost, btn_primary, card, checkbox, h_row,
+    icon_xs, inline_tag, mono_font_family, palette, section_heading, tab_bar_segmented, tab_item,
+    text_input, to_hsla, v_col,
 };
 
 use super::CatalogSettingsView;
@@ -181,6 +181,7 @@ fn render_specs_card(
                     .child(section_heading(s.catalog_sec_specs(), cx))
                     .child(
                         btn_primary("cat-save-user-specs", s.catalog_save_specs())
+                            .disabled(view.saving_detail)
                             .on_click(cx.listener(|this, _, _, cx| this.save_custom_specs(cx))),
                     ),
             )

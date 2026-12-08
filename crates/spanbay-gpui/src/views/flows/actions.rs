@@ -96,7 +96,9 @@ impl FlowsView {
         self.dirty = false;
         self.selected_step_id = None;
         self.inspector_open = false;
-        self.live_steps.clear();
+        if !self.running {
+            self.live_steps.clear();
+        }
         self.last_result = None;
         self.past_runs.clear();
         self.active_history_run_id = None;
@@ -193,15 +195,18 @@ impl FlowsView {
             return;
         };
         let ws_reload = self.workspace_id.clone();
+        let expected_id = self.selected_flow_id.clone();
         self.run_blocking(
             cx,
             move |state| flow_save_impl(state, flow),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
-                        this.draft = Some(saved.clone());
-                        this.dirty = false;
-                        this.pending_sync = true;
+                        if this.selected_flow_id == expected_id {
+                            this.draft = Some(saved.clone());
+                            this.dirty = false;
+                            this.pending_sync = true;
+                        }
                         this.status_msg = Some((
                             Tone::Success,
                             crate::ui::Tr(this.lang)
@@ -260,6 +265,7 @@ impl FlowsView {
             return;
         };
         let ws_reload = ws_id.clone();
+        let deleted_id = flow_id.clone();
         self.run_blocking(
             cx,
             move |state| flow_delete_impl(state, ws_id, flow_id),
@@ -267,9 +273,11 @@ impl FlowsView {
                 this.active_modal = None;
                 match res {
                     Ok(()) => {
-                        this.selected_flow_id = None;
-                        this.draft = None;
-                        this.dirty = false;
+                        if this.selected_flow_id.as_deref() == Some(deleted_id.as_str()) {
+                            this.selected_flow_id = None;
+                            this.draft = None;
+                            this.dirty = false;
+                        }
                         this.status_msg = Some((
                             Tone::Success,
                             crate::ui::Tr(this.lang)
@@ -434,6 +442,7 @@ impl FlowsView {
         let cookie_session = Some(flow.options.cookie_session);
 
         self.running = true;
+        self.running_flow_key = Some((ws_id.clone(), flow_id.clone()));
         self.cancel_token = Some(token.clone());
         self.live_steps.clear();
         self.live_total = flow.steps.len();
@@ -445,8 +454,11 @@ impl FlowsView {
         let stream_ws = ws_id.clone();
         let stream_flow = flow_id.clone();
         let stream_task = subscribe_stream_into(cx, rx, 16, move |this, events, cx| {
-            if this.workspace_id.as_deref() != Some(stream_ws.as_str())
-                || this.selected_flow_id.as_deref() != Some(stream_flow.as_str())
+            if !this.running
+                || this
+                    .running_flow_key
+                    .as_ref()
+                    .is_none_or(|(ws, flow)| ws != &stream_ws || flow != &stream_flow)
             {
                 return;
             }
@@ -461,7 +473,9 @@ impl FlowsView {
                     FlowEvent::RunFinished { .. } => {}
                 }
             }
-            cx.notify();
+            if this.is_selected_flow_running() {
+                cx.notify();
+            }
         });
         self.flow_stream_task = Some(stream_task);
 
@@ -473,7 +487,7 @@ impl FlowsView {
                 if let Some(f) = dirty_save {
                     let _ = flow_save_async_impl(&state, f).await?;
                 }
-                flow_run_impl(
+                Box::pin(flow_run_impl(
                     &state,
                     ws_id,
                     flow_id,
@@ -485,11 +499,12 @@ impl FlowsView {
                     Some(token),
                     confirmed,
                     sink.as_ref(),
-                )
+                ))
                 .await
             },
             move |this, res, cx| {
                 this.running = false;
+                this.running_flow_key = None;
                 this.cancel_token = None;
                 if this.workspace_id.as_deref() != Some(ws_reload.as_str())
                     || this.selected_flow_id.as_deref() != Some(fid_reload.as_str())
@@ -557,6 +572,9 @@ impl FlowsView {
     }
 
     pub fn cancel_run(&mut self, cx: &mut Context<Self>) {
+        if !self.is_selected_flow_running() {
+            return;
+        }
         if let Some(tok) = self.cancel_token.clone() {
             let _ = execution_cancel_impl(runtime(cx).state(), tok);
             self.status_msg = Some((

@@ -165,8 +165,8 @@ fn two_split_secrets_in_one_channel_count_twice() {
         "rqponmlkjihgfedcba98 end",
     ]));
     let (stored, count) = redact_exchange(exchange, &[]);
-    assert_eq!(count, 2);
-    assert_eq!(stored.redacted_count, 2);
+    assert_eq!(count, 5);
+    assert_eq!(stored.redacted_count, 5);
     assert_eq!(
         datas(stored.client_frames.as_ref().unwrap()),
         [
@@ -185,7 +185,7 @@ fn an_unverifiable_split_mapping_blanks_every_part_of_the_channel() {
     let mut exchange = raw();
     exchange.client_frames = Some(frames_of(&["see abc-x-", "defghij-x"]));
     let (stored, count) = redact_exchange(exchange, &["abc-x-defghij".to_owned()]);
-    assert_eq!(count, 2);
+    assert_eq!(count, 5);
     assert_eq!(
         datas(stored.client_frames.as_ref().unwrap()),
         [chat_data(REDACTED), chat_data(REDACTED)]
@@ -251,6 +251,7 @@ fn a_split_secret_counts_like_the_same_secret_in_one_frame() {
     split.client_frames = Some(frames_of(&[&text[..13], &text[13..50], &text[50..]]));
     let whole = redact_exchange(whole, &[]).1;
     let split = redact_exchange(split, &[]).1;
-    assert_eq!(whole, 2);
+    // Two frame secrets and the fixture's three masked headers.
+    assert_eq!(whole, 5);
     assert_eq!(split, whole);
 }

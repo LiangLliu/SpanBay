@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 
-//! Desktop runtime assembly and the single dependency of the Tauri shell.
+//! Desktop runtime assembly and the single dependency of the desktop shell.
 //!
 //! * [`lifecycle`] — the post-paint startup phase and shutdown, which span the use-case crates
 //!   ([`AppLifecycleExt`]); the composition root itself is `spanbay_app::app::AppState`;
 //! * [`app`] — the use-case entry points the IPC commands call (`*_impl`), merged from
 //!   `spanbay-app`, `spanbay-app-llm`, `spanbay-app-agent` and `spanbay-app-sync`;
 //! * every other path re-exports one module of another crate ([`model`] is the whole shared
-//!   vocabulary crate), so `src-tauri` reaches every type through one dependency. [`llm`] and
+//!   vocabulary crate), so `spanbay-desktop` reaches every type through one dependency. [`llm`] and
 //!   [`agent`] are the facades of their crates: besides their own code they re-export the model,
 //!   store and LLM leaf modules they build on (`llm::wire`, `llm::store`, `agent::model`), so a
 //!   type owned by `spanbay-model` can be named through them as well as through [`model`].

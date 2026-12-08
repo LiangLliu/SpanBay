@@ -4,6 +4,7 @@
 //! and manage the workspace cookie jar (list, export, import, edit, expire).
 
 use std::{
+    collections::{BTreeMap, HashSet},
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -446,37 +447,51 @@ pub fn cookie_jar_restore_many_impl(
     state: &AppState,
     entries: Vec<CookieJarEntry>,
 ) -> Result<Vec<String>, AppError> {
-    let mut entries = entries
+    let entries = entries
         .into_iter()
         .map(validated_cookie_jar_restore_entry)
         .collect::<Result<Vec<_>, _>>()?;
     let store = state.store();
-    let mut restorable_entries = Vec::new();
-
-    for mut entry in entries.drain(..) {
-        if store
-            .get_workspace(&entry.workspace_id)
-            .map_err(command_error)?
-            .is_none()
+    let live_workspaces: HashSet<_> = store
+        .list_workspaces()
+        .map_err(command_error)?
+        .into_iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    let mut requested: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for entry in &entries {
+        if live_workspaces.contains(&entry.workspace_id)
+            && let Some(id) = &entry.source_request_id
         {
-            continue;
+            requested
+                .entry(entry.workspace_id.as_str())
+                .or_default()
+                .push(id.as_str().to_owned());
         }
-
-        let clear_source_request_id = if let Some(request_id) = entry.source_request_id.as_ref() {
-            store
-                .get_request(&entry.workspace_id, request_id)
-                .map_err(command_error)?
-                .is_none()
-        } else {
-            false
-        };
-
-        if clear_source_request_id {
-            entry.source_request_id = None;
-        }
-
-        restorable_entries.push(entry);
     }
+    let mut live_requests = HashSet::new();
+    for (workspace, mut ids) in requested {
+        ids.sort();
+        ids.dedup();
+        for request in store
+            .get_requests_by_ids(workspace, &ids)
+            .map_err(command_error)?
+        {
+            live_requests.insert((request.workspace_id, request.id));
+        }
+    }
+    let restorable_entries: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| live_workspaces.contains(&entry.workspace_id))
+        .map(|mut entry| {
+            if entry.source_request_id.as_ref().is_some_and(|id| {
+                !live_requests.contains(&(entry.workspace_id.clone(), id.clone()))
+            }) {
+                entry.source_request_id = None;
+            }
+            entry
+        })
+        .collect();
 
     store
         .restore_cookie_jar_entries(&restorable_entries)
@@ -579,12 +594,13 @@ pub struct HistoryExportResult {
 /// File name the HAR save dialog offers.
 pub const HISTORY_EXPORT_FILE_NAME: &str = "spanbay-history.har";
 
+#[cfg(test)]
 /// Renders the scope's rows as HAR 1.2 JSON and returns it with the entry count. Credentials are
 /// masked with the core's rules (`spanbay_base::secrets`): secret headers by name, userinfo and
 /// secret query values in URLs, known token shapes in bodies. Bodies are the stored preview; a cut
 /// one says so in `comment` and `_spanbay.truncated`. `_spanbay.manifest` holds the entry count
 /// and the SHA-256 of the serialized `entries` array, so an edited file can be told apart.
-pub fn history_export_har_impl(
+pub(crate) fn history_export_har_impl(
     state: &AppState,
     workspace_id: String,
     scope: HistoryExportScope,
@@ -682,16 +698,20 @@ fn for_each_export_entry(
     Ok(())
 }
 
-struct DigestWriter<'a>(&'a mut Sha256);
+struct DigestWriter<'a, W> {
+    writer: &'a mut W,
+    digest: &'a mut Sha256,
+}
 
-impl Write for DigestWriter<'_> {
+impl<W: Write> Write for DigestWriter<'_, W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
+        let written = self.writer.write(bytes)?;
+        self.digest.update(&bytes[..written]);
+        Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.writer.flush()
     }
 }
 
@@ -715,15 +735,15 @@ fn write_har_stream(
             writer.write_all(b",\n").map_err(command_error)?;
         }
         let entry = har_entry(row);
-        serde_json::to_writer(DigestWriter(&mut digest), &entry).map_err(command_error)?;
-        let pretty = serde_json::to_string_pretty(&entry).map_err(command_error)?;
-        for (i, line) in pretty.lines().enumerate() {
-            if i != 0 {
-                writer.write_all(b"\n").map_err(command_error)?;
-            }
-            writer.write_all(b"      ").map_err(command_error)?;
-            writer.write_all(line.as_bytes()).map_err(command_error)?;
-        }
+        writer.write_all(b"      ").map_err(command_error)?;
+        serde_json::to_writer(
+            DigestWriter {
+                writer: &mut *writer,
+                digest: &mut digest,
+            },
+            &entry,
+        )
+        .map_err(command_error)?;
         count += 1;
         Ok(())
     })?;

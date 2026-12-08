@@ -8,9 +8,9 @@ use spanbay_desktop::core::model::model_catalog::{PricingMode, SUPPORTED_CURRENC
 use spanbay_desktop::state::models_settings::{format_effective_price, format_effective_source};
 
 use crate::ui::{
-    Tone, UiIcon, btn_danger, btn_ghost, btn_primary, btn_secondary, card, checkbox, h_row,
-    icon_xs, inline_tag, mono_font_family, palette, search_input, section_heading, select_dropdown,
-    tab_bar_segmented, tab_item, to_hsla, toned_modal_dialog, v_col,
+    Disableable as _, Tone, UiIcon, btn_danger, btn_ghost, btn_primary, btn_secondary, card,
+    checkbox, h_row, icon_xs, inline_tag, mono_font_family, palette, search_input, section_heading,
+    select_dropdown, tab_bar_segmented, tab_item, to_hsla, toned_modal_dialog, v_col,
 };
 
 use super::CatalogSettingsView;
@@ -217,6 +217,7 @@ fn render_mapping_card(
                 )
                 .child(
                     btn_primary("cat-unl-map-save", s.drawer_forms_extra_use())
+                        .disabled(view.saving_detail)
                         .on_click(cx.listener(|this, _, _, cx| this.apply_unlisted_mapping(cx))),
                 ),
         )
@@ -316,6 +317,7 @@ fn render_direct_card(
                 .child(
                     h_row().w_full().justify_end().child(
                         btn_primary("cat-unl-price-save", s.drawer_forms_extra_save_changes())
+                            .disabled(view.saving_detail)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save_unlisted_direct_price(cx);
                             })),
@@ -418,6 +420,7 @@ pub fn render_delete_modal(
         .child(btn_secondary("cat-del-cancel", c.cancel()).on_click(on_close.clone()))
         .child(
             btn_danger("cat-del-confirm", s.drawer_confirm_delete_btn())
+                .disabled(view.saving_detail)
                 .on_click(cx.listener(|this, _, _, cx| this.delete_user_model(cx))),
         )
         .into_any_element();

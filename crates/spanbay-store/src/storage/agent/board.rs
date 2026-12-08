@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use rusqlite::params;
 
-use spanbay_model::agent::{AgentTodoItem, AgentTodoStatus, CurrencyCost, CurrencyTotal};
+use spanbay_model::agent::{AgentTodoItem, AgentTodoStatus, CurrencyCost};
 use spanbay_model::hub::HubPart;
 
 use super::super::{StorageError, WorkspaceStore};
@@ -125,13 +125,19 @@ impl WorkspaceStore {
         awake_ms: u64,
         approval_timed_out: bool,
     ) -> Result<(), StorageError> {
-        self.connection.execute(
-            "UPDATE agent_runs
-             SET cost_currency = COALESCE(?2, cost_currency), awake_ms = ?3,
-                 approval_timed_out = approval_timed_out OR ?4
-             WHERE id = ?1",
-            params![run_id, cost_currency, to_i64(awake_ms), approval_timed_out],
-        )?;
+        self.connection
+            .prepare_cached(
+                "UPDATE agent_runs
+                 SET cost_currency = COALESCE(?2, cost_currency), awake_ms = ?3,
+                     approval_timed_out = approval_timed_out OR ?4
+                 WHERE id = ?1",
+            )?
+            .execute(params![
+                run_id,
+                cost_currency,
+                to_i64(awake_ms),
+                approval_timed_out
+            ])?;
         Ok(())
     }
 
@@ -142,29 +148,30 @@ impl WorkspaceStore {
         session_id: &str,
         now_ms: i64,
     ) -> Result<usize, StorageError> {
-        Ok(self.connection.execute(
-            &format!(
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
                 "UPDATE agent_runs SET seen_at_ms = ?2
                  WHERE seen_at_ms IS NULL
                    AND status NOT IN {ACTIVE_RUN_STATUSES}
                    AND (session_id = ?1
                         OR session_id IN (SELECT id FROM agent_sessions
                                           WHERE parent_session_id = ?1))"
-            ),
-            params![session_id, now_ms],
-        )?)
+            ))?
+            .execute(params![session_id, now_ms])?)
     }
 
     /// Marks one ended run as seen; returns whether it changed.
     pub fn mark_agent_run_seen(&self, run_id: &str, now_ms: i64) -> Result<bool, StorageError> {
-        Ok(self.connection.execute(
-            &format!(
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
                 "UPDATE agent_runs SET seen_at_ms = ?2
                  WHERE id = ?1 AND seen_at_ms IS NULL
                    AND status NOT IN {ACTIVE_RUN_STATUSES}"
-            ),
-            params![run_id, now_ms],
-        )? > 0)
+            ))?
+            .execute(params![run_id, now_ms])?
+            > 0)
     }
 
     /// The ended top-level runs (a sub-agent's end is never news) the user has not opened.
@@ -448,14 +455,14 @@ impl WorkspaceStore {
 
     /// Cost of the runs started at or after `since_ms`, per currency (a run without a recorded
     /// currency predates the column and was priced in USD).
-    pub fn agent_cost_since(&self, since_ms: i64) -> Result<Vec<CurrencyTotal>, StorageError> {
+    pub fn agent_cost_since(&self, since_ms: i64) -> Result<Vec<CurrencyCost>, StorageError> {
         let mut statement = self.connection.prepare_cached(
             "SELECT COALESCE(cost_currency, 'USD'), SUM(cost_micro_usd) FROM agent_runs
              WHERE started_at_ms >= ?1 AND cost_micro_usd > 0
              GROUP BY COALESCE(cost_currency, 'USD') ORDER BY 1",
         )?;
         let rows = statement.query_map(params![since_ms], |row| {
-            Ok(CurrencyTotal {
+            Ok(CurrencyCost {
                 currency: row.get(0)?,
                 cost_micro: row.get(1)?,
             })

@@ -37,8 +37,11 @@ pub(super) struct Decoder {
 struct ToolSlot {
     block: u64,
     tool: u32,
+    /// Initial input object, emitted on close only when no JSON delta arrives.
+    initial_input: Option<Value>,
+    /// Whether any `input_json_delta` fragment arrived for this block.
+    saw_delta: bool,
 }
-
 /// A server tool call whose input is still streaming.
 struct PendingServerTool {
     /// The upstream block index.
@@ -60,14 +63,12 @@ impl Decoder {
         }
     }
 
-    fn tool_index(&self, block_index: u64) -> Option<u32> {
+    fn tool_slot_mut(&mut self, block_index: u64) -> Option<&mut ToolSlot> {
         self.tools
-            .iter()
+            .iter_mut()
             .rev()
             .find(|slot| slot.block == block_index)
-            .map(|slot| slot.tool)
     }
-
     /// The closing `Finish`, carrying the last stop reason (`Stop` when there was none).
     fn finish_event(&mut self) -> HubEvent {
         self.finished = true;
@@ -98,6 +99,19 @@ impl Decoder {
         }
     }
 
+    fn flush_pending_tool_inputs(&mut self, out: &mut Vec<HubEvent>) {
+        for slot in &mut self.tools {
+            if !slot.saw_delta
+                && let Some(arguments) = slot.initial_input.take()
+            {
+                out.push(HubEvent::ToolCallDelta {
+                    index: slot.tool,
+                    arguments: arguments.to_string(),
+                });
+            }
+        }
+    }
+
     fn on_block_start(
         &mut self,
         value: &mut Value,
@@ -124,7 +138,19 @@ impl Decoder {
             Some("tool_use") => {
                 let tool = self.next_tool;
                 self.next_tool += 1;
-                self.tools.push(ToolSlot { block: index, tool });
+                // A relay may hand the whole input (`{}` for a parameterless tool, or a populated
+                // object) at `content_block_start` and send no `input_json_delta`, or send both.
+                // Hold the initial input object and emit it on close only when no delta arrives.
+                let initial_input = block
+                    .get_mut("input")
+                    .map(Value::take)
+                    .filter(Value::is_object);
+                self.tools.push(ToolSlot {
+                    block: index,
+                    tool,
+                    initial_input,
+                    saw_delta: false,
+                });
                 out.push(HubEvent::ToolCallStart {
                     index: tool,
                     id: take_str(&mut block, "id").unwrap_or_default(),
@@ -242,16 +268,19 @@ impl Decoder {
                 )));
             }
             call.json.push_str(&arguments);
-        } else if let Some(tool) = self.tool_index(index) {
+        } else if let Some(slot) = self.tool_slot_mut(index) {
+            slot.saw_delta = true;
+            slot.initial_input = None;
             out.push(HubEvent::ToolCallDelta {
-                index: tool,
+                index: slot.tool,
                 arguments,
             });
         }
         Ok(())
     }
 
-    /// Emits any buffered thinking signature or server tool call once its block closes.
+    /// Emits any buffered thinking signature, deferred tool input, or server tool call once its
+    /// block closes.
     fn on_block_stop(&mut self, index: u64, out: &mut Vec<HubEvent>) -> Result<(), AppError> {
         if let Some(pos) = self
             .pending_signatures
@@ -260,6 +289,15 @@ impl Decoder {
         {
             let (_, signature) = self.pending_signatures.remove(pos);
             out.push(HubEvent::ReasoningSignature { signature });
+        }
+        if let Some(slot) = self.tool_slot_mut(index)
+            && !slot.saw_delta
+            && let Some(arguments) = slot.initial_input.take()
+        {
+            out.push(HubEvent::ToolCallDelta {
+                index: slot.tool,
+                arguments: arguments.to_string(),
+            });
         }
         let Some(at) = self.pending.iter().position(|p| p.block == index) else {
             return Ok(());
@@ -296,6 +334,9 @@ impl Decoder {
         self.finished = true;
         self.pending.clear();
         self.pending_signatures.clear();
+        for slot in &mut self.tools {
+            slot.initial_input = None;
+        }
         let mut error = value.get_mut("error").map(Value::take).unwrap_or_default();
         out.push(HubEvent::Error {
             message: take_str(&mut error, "message").unwrap_or_else(|| "upstream error".to_owned()),
@@ -325,6 +366,7 @@ impl StreamDecoder for Decoder {
             "message_delta" => self.on_message_delta(&value, &mut out),
             "message_stop" => {
                 self.flush_pending_signatures(&mut out);
+                self.flush_pending_tool_inputs(&mut out);
                 out.push(self.finish_event());
             }
             "error" => self.on_error(&mut value, &mut out),
@@ -337,12 +379,16 @@ impl StreamDecoder for Decoder {
         if !self.pending.is_empty() {
             self.pending.clear();
             self.pending_signatures.clear();
+            for slot in &mut self.tools {
+                slot.initial_input = None;
+            }
             return Err(AppError::network(
                 "anthropic stream ended inside a server tool call",
             ));
         }
         let mut out = Vec::new();
         self.flush_pending_signatures(&mut out);
+        self.flush_pending_tool_inputs(&mut out);
         if self.started && !self.finished {
             out.push(self.finish_event());
         }

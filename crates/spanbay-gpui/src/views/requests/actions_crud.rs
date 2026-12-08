@@ -364,21 +364,29 @@ impl RequestsView {
                 self.run_blocking(
                     cx,
                     move |state| {
-                        let ws = spanbay_desktop::core::model::WorkspaceId::new(&ws_id).ok()?;
-                        let rid = spanbay_desktop::core::model::RequestId::new(&id).ok()?;
-                        let mut req = state.store().get_request(&ws, &rid).ok()??;
+                        let Some(mut req) =
+                            spanbay_desktop::core::app::request_get_impl(state, &ws_id, &id)?
+                        else {
+                            return Ok(None);
+                        };
                         req.name = name_for_save;
                         let input =
                             RequestTabState::from_request("tmp".into(), req, true).to_save_input();
-                        request_save_impl(state, input).ok()
+                        request_save_impl(state, input).map(Some)
                     },
                     move |this, res, cx| {
-                        if let Some(saved) = res {
-                            this.upsert_sidebar_request(&saved);
-                            this.active_modal = None;
-                            let msg = tr(cx).requests().act_renamed(&trimmed);
-                            this.status_msg = Some((Tone::Success, msg));
-                            this.reload_workspace_no_window(ws_reload, cx);
+                        match res {
+                            Ok(Some(saved)) => {
+                                this.upsert_sidebar_request(&saved);
+                                this.active_modal = None;
+                                let msg = tr(cx).requests().act_renamed(&trimmed);
+                                this.status_msg = Some((Tone::Success, msg));
+                                this.reload_workspace_no_window(ws_reload, cx);
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                            }
                         }
                         cx.notify();
                     },

@@ -389,8 +389,12 @@ impl AgentTool for QueryGatewayLogTool {
                 Ok(args) => args,
                 Err(error) => return error_output(&error, &[]),
             };
-            query(crate::agent_tools::app_state(ctx), &args)
-                .unwrap_or_else(|error| error_output(&error, &[]))
+            crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
+                query(state, &args)
+            })
+            .await
+            .and_then(|result| result)
+            .unwrap_or_else(|error| error_output(&error, &[]))
         })
     }
 }

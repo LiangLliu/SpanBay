@@ -283,6 +283,7 @@ mod tests {
     fn failed(status_code: Option<u16>, error: Option<&str>) -> FlowStepResult {
         FlowStepResult {
             step_id: "refund".into(),
+            step_index: None,
             step_name: "Refund".into(),
             request_id: String::new(),
             status_code,

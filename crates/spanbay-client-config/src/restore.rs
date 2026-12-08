@@ -203,9 +203,9 @@ fn read_previous(entry: &AppliedFile) -> Result<Option<String>, AppError> {
         .backup_path
         .as_deref()
         .ok_or_else(|| AppError::io(format!("the ledger holds no backup for {}", entry.path)))?;
-    fs::read_to_string(backup)
+    super::read_optional(Path::new(backup))?
         .map(Some)
-        .map_err(|e| AppError::io(format!("failed to read the backup {backup}: {e}")))
+        .ok_or_else(|| AppError::io(format!("the backup {backup} is missing")))
 }
 
 /// Whether the file still holds exactly what SpanBay wrote.
@@ -289,11 +289,8 @@ pub fn restore_original(
         let current = read_optional(&check_target(&display(&target), &target)?)?;
         let (backup_path, existed_before) = match original {
             Original::Content(path) => {
-                let kept = fs::read_to_string(&path).map_err(|e| {
-                    AppError::io(format!(
-                        "failed to read the original {}: {e}",
-                        display(&path)
-                    ))
+                let kept = super::read_optional(&path)?.ok_or_else(|| {
+                    AppError::io(format!("the original {} is missing", display(&path)))
                 })?;
                 if current.as_deref() == Some(kept.as_str()) {
                     continue;

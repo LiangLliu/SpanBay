@@ -7,9 +7,9 @@ use gpui_kit::{
 use spanbay_desktop::core::llm::wire::{MaxTokensField, ReasoningStyle};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
-    field_row, h_row, palette, section_heading, select_dropdown, tab_bar_segmented, tab_item,
-    text_input, to_hsla, toggle_switch, v_col,
+    Disableable as _, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary,
+    btn_secondary, card, field_row, h_row, palette, section_heading, select_dropdown,
+    tab_bar_segmented, tab_item, text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::detail_config::ProviderConfigForm;
@@ -335,6 +335,7 @@ pub(super) fn render_extra_cards(
                             .providers()
                             .prov_detail_config_extra_confirm_host_change_disable_keys(),
                     )
+                    .disabled(form.saving)
                     .on_click(cx.listener(|this, _, _, cx| this.save(true, cx)))
                 }))
                 .child(
@@ -350,6 +351,7 @@ pub(super) fn render_extra_cards(
                                 .prov_detail_config_extra_save_configuration()
                         },
                     )
+                    .disabled(form.saving)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.saving {
                             this.save(false, cx);
@@ -423,6 +425,7 @@ pub(super) fn render_extra_cards(
                                             .providers()
                                             .prov_detail_config_extra_confirm_delete(),
                                     )
+                                    .disabled(form.saving)
                                     .on_click(cx.listener(|this, _, _, cx| this.delete_now(cx))),
                                 )
                                 .into_any_element()

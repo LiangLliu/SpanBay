@@ -48,13 +48,19 @@ impl ProvidersView {
                     )
                 });
                 if relevant {
-                    this.reload_all(cx);
+                    if !this.rendered_since_live_refresh {
+                        this.live_dirty_while_hidden = true;
+                    } else {
+                        this.rendered_since_live_refresh = false;
+                        this.reload_all(cx);
+                    }
                 }
             }));
         }
     }
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
+        self.live_dirty_while_hidden = false;
         self.reload_seq = self.reload_seq.wrapping_add(1);
         let seq = self.reload_seq;
         let selected_pid = match &self.selection {

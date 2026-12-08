@@ -331,3 +331,46 @@ async fn a_character_split_across_reads_is_held_back_until_whole() {
     assert_eq!(second.text, "é\n");
     registry.kill_all().await;
 }
+
+#[tokio::test]
+async fn start_in_cancellable_skips_pre_cancelled_and_reaps_mid_spawn_cancel() {
+    let registry = ProcessRegistry::new();
+
+    // Already cancelled before spawn: closure never runs and nothing is registered.
+    let pre_cancel = CancelToken::new();
+    pre_cancel.cancel();
+    let spawned = std::sync::atomic::AtomicBool::new(false);
+    let outcome = registry
+        .start_in_cancellable("s", "sleep 30", None, None, Some(&pre_cancel), || {
+            spawned.store(true, std::sync::atomic::Ordering::SeqCst);
+            sh("sleep 30")()
+        })
+        .unwrap();
+    assert!(matches!(outcome, StartOutcome::Cancelled(None)));
+    assert!(!spawned.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(registry.list(None).is_empty());
+
+    // Cancelled during `spawn()`: child process group is terminated and never registered.
+    let mid_cancel = CancelToken::new();
+    let pid_seen = Arc::new(Mutex::new(None));
+    let pid_capture = Arc::clone(&pid_seen);
+    let cancel_trigger = mid_cancel.clone();
+    let outcome = registry
+        .start_in_cancellable("s", "sleep 30", None, None, Some(&mid_cancel), move || {
+            let child = sh("sleep 30")()?;
+            *pid_capture.lock().unwrap() = child.id();
+            cancel_trigger.cancel();
+            Ok(child)
+        })
+        .unwrap();
+    let StartOutcome::Cancelled(Some(cleanup)) = outcome else {
+        panic!("expected Cancelled with cleanup task");
+    };
+    cleanup.await.unwrap();
+    let pid = pid_seen.lock().unwrap().expect("child pid captured");
+    assert!(!alive(pid), "aborted process group {pid} must be reaped");
+    assert!(
+        registry.list(None).is_empty(),
+        "cancelled start must not register an entry"
+    );
+}

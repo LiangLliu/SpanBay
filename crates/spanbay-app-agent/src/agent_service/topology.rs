@@ -12,8 +12,9 @@ use crate::agent::dto::{
     SessionRunHistoryItem, TopologySubagent, TopologyToolStep,
 };
 use crate::agent::model::{
-    AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentTodoStatus,
-    AgentToolCallRecord, FileChange, LiveRunSnapshot, LiveToolState, ToolCallStatus,
+    AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSession,
+    AgentTodoStatus, AgentToolCallRecord, FileChange, LiveRunSnapshot, LiveToolState,
+    ToolCallStatus,
 };
 use crate::agent_tools::subagent::TASK;
 use crate::error::AppError;
@@ -30,15 +31,29 @@ const PROMPT_PREVIEW_MAX_CHARS: usize = 1_600;
 const REASONING_PREVIEW_MAX_CHARS: usize = 3_200;
 const REPORT_PREVIEW_MAX_CHARS: usize = 12_000;
 
-/// Returns the full execution topology (serial waves, parallel sub-agent fan-outs, tool steps,
-/// and waterfall timestamps) of one top-level run.
-///
-/// # Errors
-/// [`AppError::NotFound`] when `run_id` does not exist; [`AppError::Database`] on store error.
-pub fn agent_run_topology_impl(
-    state: &AppState,
-    run_id: &str,
-) -> Result<AgentRunTopology, AppError> {
+type ChildRunSnapshots = HashMap<String, (AgentRunSummary, String, u64, Option<LiveRunSnapshot>)>;
+
+struct TopologySnapshot {
+    snapshot_ms: i64,
+    parent_summary: AgentRunSummary,
+    parent_live_snap: Option<LiveRunSnapshot>,
+    session: Option<AgentSession>,
+    awake_ms: u64,
+    cost_currency: Option<String>,
+    pending_changes: BoardChanges,
+    last_answer: Option<String>,
+    queued_turns: u32,
+    queue_paused: bool,
+    children_map: ChildRunSnapshots,
+    child_order: Vec<String>,
+    calls_by_run: HashMap<String, Vec<AgentToolCallRecord>>,
+    approvals_by_run: HashMap<String, PendingApprovalSummary>,
+    parent_messages: Vec<AgentMessage>,
+    child_messages_by_run: HashMap<String, Vec<AgentMessage>>,
+    chat_file_changes: Vec<FileChange>,
+}
+
+fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, AppError> {
     let snapshot_ms = current_time_ms();
     let live_parent = state.agent.runs.get(run_id);
     let store = state.store();
@@ -74,8 +89,7 @@ pub fn agent_run_topology_impl(
 
     // Load persisted child sub-agents and overlay live in-memory runs.
     let stored_children = store.list_child_agent_runs(run_id).map_err(command_error)?;
-    let mut children_map: HashMap<String, (AgentRunSummary, String, u64, Option<LiveRunSnapshot>)> =
-        HashMap::new();
+    let mut children_map: ChildRunSnapshots = HashMap::new();
     let mut child_order: Vec<String> = Vec::new();
     for (summary, title) in stored_children {
         let cid = summary.run_id.clone();
@@ -149,12 +163,72 @@ pub fn agent_run_topology_impl(
             parent_summary.started_at_ms,
         )
         .unwrap_or_default();
-    let mut child_messages_by_run = store.list_runs_messages(&child_order).unwrap_or_default();
+    let child_messages_by_run = store.list_runs_messages(&child_order).unwrap_or_default();
     let chat_file_changes = store
         .list_chat_file_changes(&parent_summary.session_id)
         .unwrap_or_default();
     // Release the global store mutex before narrative extraction and DAG wave assembly.
+    let awake_ms = live_parent
+        .as_ref()
+        .map_or(extra.awake_ms, |r| r.awake_ms());
+    let cost_currency = extra
+        .cost_currency
+        .or_else(|| parent_summary.cost_currency.clone());
     drop(store);
+
+    Ok(TopologySnapshot {
+        snapshot_ms,
+        parent_summary,
+        parent_live_snap,
+        session,
+        awake_ms,
+        cost_currency,
+        pending_changes: BoardChanges {
+            files: changes.files,
+            added: changes.added,
+            removed: changes.removed,
+        },
+        last_answer,
+        queued_turns,
+        queue_paused,
+        children_map,
+        child_order,
+        calls_by_run,
+        approvals_by_run,
+        parent_messages,
+        child_messages_by_run,
+        chat_file_changes,
+    })
+}
+
+/// Returns the full execution topology (serial waves, parallel sub-agent fan-outs, tool steps,
+/// and waterfall timestamps) of one top-level run.
+///
+/// # Errors
+/// [`AppError::NotFound`] when `run_id` does not exist; [`AppError::Database`] on store error.
+pub fn agent_run_topology_impl(
+    state: &AppState,
+    run_id: &str,
+) -> Result<AgentRunTopology, AppError> {
+    let TopologySnapshot {
+        snapshot_ms,
+        parent_summary,
+        parent_live_snap,
+        session,
+        awake_ms,
+        cost_currency,
+        pending_changes,
+        last_answer,
+        queued_turns,
+        queue_paused,
+        children_map,
+        child_order,
+        mut calls_by_run,
+        approvals_by_run,
+        parent_messages,
+        child_messages_by_run,
+        chat_file_changes,
+    } = load_topology(state, run_id)?;
 
     let parent_outputs = collect_tool_outputs(&parent_messages);
     let (user_prompt, mut reasoning_preview, mut full_answer) =
@@ -167,10 +241,7 @@ pub fn agent_run_topology_impl(
             full_answer = extract_live_text(snap);
         }
     }
-    let changes_by_call: HashMap<String, FileChange> = chat_file_changes
-        .into_iter()
-        .map(|fc| (fc.call_id.clone(), fc))
-        .collect();
+    let changes_by_call = index_changes(chat_file_changes);
 
     // Parent tool call args lookup by call_id so subagents can read `kind` / `resume` / `description`.
     let parent_records = calls_by_run.remove(run_id).unwrap_or_default();
@@ -188,13 +259,113 @@ pub fn agent_run_topology_impl(
         }
     }
 
-    // Assemble TopologySubagent nodes and aggregate counts.
+    let SubagentTopology {
+        subagent_counts,
+        mut subagents_by_parent_call,
+        orphan_subagents,
+        child_approval_fallback,
+    } = assemble_subagents(
+        &child_order,
+        children_map,
+        &mut calls_by_run,
+        child_messages_by_run,
+        &approvals_by_run,
+        &parent_args_by_call,
+        &changes_by_call,
+    );
+
+    let waves = build_execution_waves(
+        &parent_records,
+        parent_live_snap.as_ref(),
+        &parent_outputs,
+        &changes_by_call,
+        &mut subagents_by_parent_call,
+        orphan_subagents,
+    );
+
+    let pending_approval = approvals_by_run
+        .get(run_id)
+        .cloned()
+        .or(child_approval_fallback);
+    let wait = if pending_approval.is_some() {
+        Some(BoardWait::Approval)
+    } else if parent_summary.status == AgentRunStatus::WaitingApproval
+        && parent_summary.last_step.as_deref() == Some(COST_LIMIT_STEP)
+    {
+        Some(BoardWait::CostLimit)
+    } else {
+        None
+    };
+
+    let task_graph = session
+        .as_ref()
+        .map(|sess| overlay_task_graph_runtime(&sess.todos, &waves))
+        .unwrap_or_default();
+
+    let (plan_done, plan_total) = session.as_ref().map_or((0, 0), |sess| {
+        let counted = sess
+            .todos
+            .iter()
+            .filter(|t| t.status != AgentTodoStatus::Cancelled);
+        let done = counted
+            .clone()
+            .filter(|t| t.status == AgentTodoStatus::Completed)
+            .count();
+        (
+            u32::try_from(done).unwrap_or(u32::MAX),
+            u32::try_from(counted.count()).unwrap_or(u32::MAX),
+        )
+    });
+
+    Ok(AgentRunTopology {
+        waiting_for_slot: parent_summary.status == AgentRunStatus::Queued,
+        title: session
+            .as_ref()
+            .map_or_else(String::new, |s| s.title.clone()),
+        folder: session.as_ref().and_then(|s| s.workspace_dir.clone()),
+        run: parent_summary,
+        awake_ms,
+        snapshot_ms,
+        wait,
+        pending_approval,
+        pending_changes,
+        plan_done,
+        plan_total,
+        cost_currency,
+        last_answer,
+        queued_turns,
+        queue_paused,
+        waves,
+        subagent_counts,
+        task_graph,
+        user_prompt,
+        reasoning_preview,
+        full_answer,
+    })
+}
+
+struct SubagentTopology {
+    subagent_counts: BoardSubagentCounts,
+    subagents_by_parent_call: HashMap<String, TopologySubagent>,
+    orphan_subagents: Vec<TopologySubagent>,
+    child_approval_fallback: Option<PendingApprovalSummary>,
+}
+
+fn assemble_subagents(
+    child_order: &[String],
+    mut children_map: ChildRunSnapshots,
+    calls_by_run: &mut HashMap<String, Vec<AgentToolCallRecord>>,
+    mut child_messages_by_run: HashMap<String, Vec<AgentMessage>>,
+    approvals_by_run: &HashMap<String, PendingApprovalSummary>,
+    parent_args_by_call: &HashMap<String, String>,
+    changes_by_call: &HashMap<String, FileChange>,
+) -> SubagentTopology {
     let mut subagent_counts = BoardSubagentCounts::default();
     let mut subagents_by_parent_call: HashMap<String, TopologySubagent> = HashMap::new();
     let mut orphan_subagents: Vec<TopologySubagent> = Vec::new();
     let mut child_approval_fallback: Option<PendingApprovalSummary> = None;
 
-    for cid in &child_order {
+    for cid in child_order {
         let Some((summary, title, awake_ms, snap)) = children_map.remove(cid) else {
             continue;
         };
@@ -218,7 +389,7 @@ pub fn agent_run_topology_impl(
             }
         }
         let child_approval = approvals_by_run.get(&summary.run_id).cloned();
-        if let Some(ref ca) = child_approval {
+        if let Some(ca) = &child_approval {
             match &child_approval_fallback {
                 Some(prev) if prev.requested_ms <= ca.requested_ms => {}
                 _ => child_approval_fallback = Some(ca.clone()),
@@ -240,8 +411,11 @@ pub fn agent_run_topology_impl(
             &child_records,
             snap.as_ref(),
             &child_outputs,
-            &changes_by_call,
-        );
+            changes_by_call,
+        )
+        .into_iter()
+        .map(|item| item.step)
+        .collect();
         let parent_call_id = summary.parent_call_id.clone().unwrap_or_default();
         let parsed = parent_args_by_call
             .get(&parent_call_id)
@@ -297,86 +471,12 @@ pub fn agent_run_topology_impl(
             orphan_subagents.push(node);
         }
     }
-
-    let waves = build_execution_waves(
-        &parent_records,
-        parent_live_snap.as_ref(),
-        &parent_outputs,
-        &changes_by_call,
-        &mut subagents_by_parent_call,
-        orphan_subagents,
-    );
-
-    let pending_approval = approvals_by_run
-        .get(run_id)
-        .cloned()
-        .or(child_approval_fallback);
-    let wait = if pending_approval.is_some() {
-        Some(BoardWait::Approval)
-    } else if parent_summary.status == AgentRunStatus::WaitingApproval
-        && parent_summary.last_step.as_deref() == Some(COST_LIMIT_STEP)
-    {
-        Some(BoardWait::CostLimit)
-    } else {
-        None
-    };
-
-    let task_graph = session
-        .as_ref()
-        .map(|sess| overlay_task_graph_runtime(&sess.todos, &waves))
-        .unwrap_or_default();
-
-    let (plan_done, plan_total) = session.as_ref().map_or((0, 0), |sess| {
-        let counted = sess
-            .todos
-            .iter()
-            .filter(|t| t.status != AgentTodoStatus::Cancelled);
-        let done = counted
-            .clone()
-            .filter(|t| t.status == AgentTodoStatus::Completed)
-            .count();
-        (
-            u32::try_from(done).unwrap_or(u32::MAX),
-            u32::try_from(counted.count()).unwrap_or(u32::MAX),
-        )
-    });
-
-    let awake_ms = live_parent
-        .as_ref()
-        .map_or(extra.awake_ms, |r| r.awake_ms());
-    let cost_currency = extra
-        .cost_currency
-        .or_else(|| parent_summary.cost_currency.clone());
-
-    Ok(AgentRunTopology {
-        waiting_for_slot: parent_summary.status == AgentRunStatus::Queued,
-        title: session
-            .as_ref()
-            .map_or_else(String::new, |s| s.title.clone()),
-        folder: session.as_ref().and_then(|s| s.workspace_dir.clone()),
-        run: parent_summary,
-        awake_ms,
-        snapshot_ms,
-        wait,
-        pending_approval,
-        pending_changes: BoardChanges {
-            files: changes.files,
-            added: changes.added,
-            removed: changes.removed,
-        },
-        plan_done,
-        plan_total,
-        cost_currency,
-        last_answer,
-        queued_turns,
-        queue_paused,
-        waves,
+    SubagentTopology {
         subagent_counts,
-        task_graph,
-        user_prompt,
-        reasoning_preview,
-        full_answer,
-    })
+        subagents_by_parent_call,
+        orphan_subagents,
+        child_approval_fallback,
+    }
 }
 
 /// Binds matching runtime sub-agents onto structured Task Graph nodes (`run_id` or normalized
@@ -754,6 +854,28 @@ fn collect_tool_outputs(messages: &[AgentMessage]) -> HashMap<String, String> {
     map
 }
 
+fn index_changes(rows: Vec<FileChange>) -> HashMap<String, FileChange> {
+    use std::collections::hash_map::Entry;
+    let mut indexed: HashMap<String, FileChange> = HashMap::new();
+    for change in rows {
+        match indexed.entry(change.call_id.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(change);
+            }
+            Entry::Occupied(mut entry) => {
+                let added = entry.get().added.saturating_add(change.added);
+                let removed = entry.get().removed.saturating_add(change.removed);
+                if change.kind == crate::agent::model::FileChangeKind::Create {
+                    *entry.get_mut() = change;
+                }
+                entry.get_mut().added = added;
+                entry.get_mut().removed = removed;
+            }
+        }
+    }
+    indexed
+}
+
 fn extract_run_narrative(
     messages: &[AgentMessage],
     run_id: &str,
@@ -1068,16 +1190,19 @@ fn merge_tool_steps(
     live: Option<&LiveRunSnapshot>,
     outputs: &HashMap<String, String>,
     changes: &HashMap<String, FileChange>,
-) -> Vec<TopologyToolStep> {
+) -> Vec<ParentCallItem> {
     let is_live = live.is_some();
-    let mut steps: Vec<TopologyToolStep> = stored
+    let mut steps: Vec<ParentCallItem> = stored
         .iter()
-        .map(|rec| record_to_step(rec, outputs, changes, is_live))
+        .map(|rec| ParentCallItem {
+            message_id: rec.message_id.clone(),
+            step: record_to_step(rec, outputs, changes, is_live),
+        })
         .collect();
     let mut seen: HashMap<String, usize> = steps
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.call_id.clone(), i))
+        .map(|(i, item)| (item.step.call_id.clone(), i))
         .collect();
     if let Some(snap) = live {
         let mut live_args: HashMap<&str, &str> = HashMap::new();
@@ -1092,12 +1217,13 @@ fn merge_tool_steps(
                 continue;
             }
             if let Some(&idx) = seen.get(&tc.call_id) {
-                if matches!(steps[idx].status.as_str(), "running" | "waiting_approval") {
-                    steps[idx].status =
+                let step = &mut steps[idx].step;
+                if matches!(step.status.as_str(), "running" | "waiting_approval") {
+                    step.status =
                         normalize_live_status(tc.state, tc.result.as_ref().map(|r| r.status))
                             .to_owned();
-                    if steps[idx].duration_ms.is_none() {
-                        steps[idx].duration_ms = tc.result.as_ref().map(|r| r.duration_ms);
+                    if step.duration_ms.is_none() {
+                        step.duration_ms = tc.result.as_ref().map(|r| r.duration_ms);
                     }
                 }
                 continue;
@@ -1114,96 +1240,7 @@ fn merge_tool_steps(
                         .and_then(|r| format_output_preview(&r.summary, class))
                 });
             let fc = changes.get(&tc.call_id);
-            steps.push(TopologyToolStep {
-                call_id: tc.call_id.clone(),
-                name: tc.name.clone(),
-                class: class.to_owned(),
-                summary: summarize_args(args),
-                status: normalize_live_status(tc.state, tc.result.as_ref().map(|r| r.status))
-                    .to_owned(),
-                started_ms: None,
-                ended_ms: None,
-                duration_ms: tc.result.as_ref().map(|r| r.duration_ms),
-                exit_code: None,
-                parallel_safe: is_parallel_safe_tool(&tc.name, class),
-                args_preview: format_args_preview(args),
-                output_preview: out_prev,
-                file_change_id: fc.map(|c| c.id.clone()),
-                file_path: fc.map(|c| c.path.clone()),
-                file_added: fc.map_or(0, |c| c.added),
-                file_removed: fc.map_or(0, |c| c.removed),
-                ..TopologyToolStep::default()
-            });
-        }
-    }
-    steps
-}
-
-struct ParentCallItem {
-    message_id: Option<String>,
-    step: TopologyToolStep,
-}
-
-/// Groups parent tool calls into deterministic serial waves and parallel fan-out batches.
-fn build_execution_waves(
-    stored: &[AgentToolCallRecord],
-    live: Option<&LiveRunSnapshot>,
-    outputs: &HashMap<String, String>,
-    changes: &HashMap<String, FileChange>,
-    subagents_by_call: &mut HashMap<String, TopologySubagent>,
-    mut orphan_subagents: Vec<TopologySubagent>,
-) -> Vec<ExecutionWave> {
-    let is_live = live.is_some();
-    let mut items: Vec<ParentCallItem> = stored
-        .iter()
-        .map(|rec| ParentCallItem {
-            message_id: rec.message_id.clone(),
-            step: record_to_step(rec, outputs, changes, is_live),
-        })
-        .collect();
-    let mut seen: HashMap<String, usize> = items
-        .iter()
-        .enumerate()
-        .map(|(i, it)| (it.step.call_id.clone(), i))
-        .collect();
-    if let Some(snap) = live {
-        let mut live_args: HashMap<&str, &str> = HashMap::new();
-        for part in &snap.parts {
-            if let HubPart::ToolCall { id, arguments, .. } = part {
-                live_args.insert(id.as_str(), arguments.as_str());
-            }
-        }
-        for tc in &snap.tools {
-            if tc.child_run_id.is_some() && tc.approval.is_some() && tc.name != TASK {
-                continue;
-            }
-            if let Some(&idx) = seen.get(&tc.call_id) {
-                if matches!(
-                    items[idx].step.status.as_str(),
-                    "running" | "waiting_approval"
-                ) {
-                    items[idx].step.status =
-                        normalize_live_status(tc.state, tc.result.as_ref().map(|r| r.status))
-                            .to_owned();
-                    if items[idx].step.duration_ms.is_none() {
-                        items[idx].step.duration_ms = tc.result.as_ref().map(|r| r.duration_ms);
-                    }
-                }
-                continue;
-            }
-            seen.insert(tc.call_id.clone(), items.len());
-            let args = live_args.get(tc.call_id.as_str()).copied().unwrap_or("");
-            let class = if tc.name == TASK { "internal" } else { "tool" };
-            let out_prev = outputs
-                .get(&tc.call_id)
-                .and_then(|s| format_output_preview(s, class))
-                .or_else(|| {
-                    tc.result
-                        .as_ref()
-                        .and_then(|r| format_output_preview(&r.summary, class))
-                });
-            let fc = changes.get(&tc.call_id);
-            items.push(ParentCallItem {
+            steps.push(ParentCallItem {
                 message_id: None,
                 step: TopologyToolStep {
                     call_id: tc.call_id.clone(),
@@ -1228,6 +1265,24 @@ fn build_execution_waves(
             });
         }
     }
+    steps
+}
+
+struct ParentCallItem {
+    message_id: Option<String>,
+    step: TopologyToolStep,
+}
+
+/// Groups parent tool calls into deterministic serial waves and parallel fan-out batches.
+fn build_execution_waves(
+    stored: &[AgentToolCallRecord],
+    live: Option<&LiveRunSnapshot>,
+    outputs: &HashMap<String, String>,
+    changes: &HashMap<String, FileChange>,
+    subagents_by_call: &mut HashMap<String, TopologySubagent>,
+    mut orphan_subagents: Vec<TopologySubagent>,
+) -> Vec<ExecutionWave> {
+    let items = merge_tool_steps(stored, live, outputs, changes);
 
     let mut waves = Vec::new();
     let mut wave_index = 0u32;

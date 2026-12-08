@@ -150,7 +150,7 @@ impl StreamDecoder for GeminiStreamDecoder {
         let Some(chunk) = parse_sse_json(event, "Gemini stream chunk")? else {
             return Ok(Vec::new());
         };
-        if let Some(error) = chunk.get("error").filter(|e| e.is_object()) {
+        if let Some(error) = chunk.get("error").filter(|e| !e.is_null()) {
             self.finished = true;
             return Ok(vec![error_event(error)]);
         }

@@ -52,6 +52,8 @@ pub(super) type RefusalSlot = Arc<Mutex<Option<SafeTransportError>>>;
 pub(super) struct GuardedResolver {
     pub(super) target: String,
     pub(super) allow_private: bool,
+    /// Connection-setup limit: a stuck resolver must not outlive it.
+    pub(super) timeout: Duration,
     pub(super) refusal: RefusalSlot,
 }
 
@@ -60,26 +62,42 @@ impl reqwest::dns::Resolve for GuardedResolver {
         let name = name.as_str().to_owned();
         let guarded = name.eq_ignore_ascii_case(&self.target);
         let allow_private = self.allow_private;
+        let timeout = self.timeout;
         let refusal = Arc::clone(&self.refusal);
         Box::pin(async move {
-            // Port 0: reqwest substitutes the URL's port.
-            let addrs: Vec<std::net::SocketAddr> = if guarded {
-                match net_guard::resolve_and_validate(&name, 0, allow_private).await {
-                    Ok((_, addrs)) => addrs,
-                    Err(error) => {
+            let resolved = async {
+                // Port 0: reqwest substitutes the URL's port.
+                if guarded {
+                    net_guard::resolve_and_validate(&name, 0, allow_private)
+                        .await
+                        .map(|(_, addrs)| addrs)
+                } else {
+                    tokio::net::lookup_host((name.as_str(), 0))
+                        .await
+                        .map(|addrs| addrs.collect())
+                        .map_err(|error| AppError::network(error.to_string()))
+                }
+            };
+            let addrs: Vec<std::net::SocketAddr> =
+                match tokio::time::timeout(timeout, resolved).await {
+                    Err(_) => {
                         *refusal.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(guard_error(&error, None));
+                            Some(SafeTransportError::Timeout);
+                        return Err(Box::new(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "the name lookup timed out",
+                        ))
+                            as Box<dyn std::error::Error + Send + Sync>);
+                    }
+                    Ok(Err(error)) => {
+                        if guarded {
+                            *refusal.lock().unwrap_or_else(PoisonError::into_inner) =
+                                Some(guard_error(&error, None));
+                        }
                         return Err(Box::new(error) as Box<dyn std::error::Error + Send + Sync>);
                     }
-                }
-            } else {
-                tokio::net::lookup_host((name.as_str(), 0))
-                    .await
-                    .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
-                        Box::new(error)
-                    })?
-                    .collect()
-            };
+                    Ok(Ok(addrs)) => addrs,
+                };
             Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
         })
     }
@@ -123,6 +141,7 @@ pub(super) async fn prepare(
             &transport.route,
             &target,
             request.allow_private,
+            request.connect_timeout,
             &refusal,
         )?;
         (builder, None)
@@ -201,6 +220,7 @@ fn admit_via_proxy_or_system(
     route: &ProxyRoute,
     target: &Target<'_>,
     allow_private: bool,
+    timeout: Duration,
     refusal: &RefusalSlot,
 ) -> Result<reqwest::ClientBuilder, SafeTransportError> {
     if let Some(class) = target.literal_class {
@@ -220,6 +240,7 @@ fn admit_via_proxy_or_system(
         return Ok(builder.dns_resolver(Arc::new(GuardedResolver {
             target: target.host.to_owned(),
             allow_private,
+            timeout,
             refusal: Arc::clone(refusal),
         })));
     }

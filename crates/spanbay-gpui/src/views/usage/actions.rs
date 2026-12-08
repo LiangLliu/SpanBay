@@ -71,10 +71,16 @@ impl UsageView {
                     }
                 }
                 if from_config_change {
-                    this.reload_analytics_only(cx);
-                    if this.tasks.live_needs_logs {
-                        this.tasks.live_needs_logs = false;
-                        this.reload_logs_page(false, cx);
+                    if !this.tasks.rendered_since_live_refresh {
+                        this.tasks.live_needs_analytics = true;
+                        this.tasks.live_dirty_while_hidden = true;
+                    } else {
+                        this.tasks.rendered_since_live_refresh = false;
+                        this.reload_analytics_only(cx);
+                        if this.tasks.live_needs_logs {
+                            this.tasks.live_needs_logs = false;
+                            this.reload_logs_page(false, cx);
+                        }
                     }
                 } else if need_summary_refresh || incoming_logs > 0 {
                     this.tasks.live_needs_analytics |= need_summary_refresh;

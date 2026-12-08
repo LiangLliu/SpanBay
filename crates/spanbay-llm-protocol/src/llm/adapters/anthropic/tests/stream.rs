@@ -55,6 +55,64 @@ fn stream_round_trip_preserves_events() {
 }
 
 #[test]
+fn a_tool_use_block_that_carries_its_input_up_front_keeps_its_arguments() {
+    let raw = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"c\",\"usage\":{\"input_tokens\":1}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"f\",\"input\":{\"city\":\"Paris\"}}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+    let events = decode_stream(raw);
+    let arguments: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            HubEvent::ToolCallDelta { arguments, .. } => Some(arguments.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(arguments, [r#"{"city":"Paris"}"#]);
+}
+
+#[test]
+fn a_tool_use_block_with_initial_input_and_deltas_does_not_duplicate_arguments() {
+    let raw = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"c\",\"usage\":{\"input_tokens\":1}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"f\",\"input\":{\"city\":\"Paris\"}}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"Paris\\\"}\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+    let response = collect_events(&decode_stream(raw)).unwrap();
+    assert_eq!(response.tool_calls(), [("t1", "f", r#"{"city":"Paris"}"#)]);
+}
+
+#[test]
+fn a_parameterless_tool_use_with_empty_initial_input_and_no_delta_emits_empty_object() {
+    let raw = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"c\",\"usage\":{\"input_tokens\":1}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"ping\",\"input\":{}}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+    let response = collect_events(&decode_stream(raw)).unwrap();
+    assert_eq!(response.tool_calls(), [("t1", "ping", "{}")]);
+}
+
+#[test]
+fn an_empty_upstream_id_does_not_erase_the_synthetic_message_id() {
+    let events = [
+        HubEvent::Start {
+            id: String::new(),
+            model: "c".into(),
+        },
+        HubEvent::TextDelta { text: "hi".into() },
+    ];
+    let (text, _) = reencode(&events);
+    assert!(text.contains("\"id\":\"msg_"), "{text}");
+}
+
+#[test]
 fn stream_duplicate_fields_keep_escaped_fragments_usage_and_errors() {
     let raw = concat!(
         "event: message_start\ndata: ",

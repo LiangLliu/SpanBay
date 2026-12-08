@@ -136,6 +136,17 @@ pub(super) fn build_http_client(
     Ok((client, url, map))
 }
 
+pub(super) async fn build_http_client_async(
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    network: Option<&spanbay_model::settings::NetworkSettings>,
+) -> Result<(reqwest::Client, url::Url, HeaderMap), AppError> {
+    let (url, headers, network) = (url.to_owned(), headers.clone(), network.cloned());
+    tokio::task::spawn_blocking(move || build_http_client(&url, &headers, network.as_ref()))
+        .await
+        .map_err(|error| AppError::internal(format!("MCP HTTP client task failed: {error}")))?
+}
+
 /// A streamable-HTTP MCP endpoint.
 pub(super) struct HttpTransport {
     client: reqwest::Client,
@@ -155,13 +166,13 @@ impl HttpTransport {
     /// Validates `url` (http/https) and `headers`; makes no network call.
     /// Applies effective outbound proxy (`no_proxy` + global profile/settings) and extra trusted
     /// CA roots while always enforcing TLS certificate verification.
-    pub(super) fn new(
+    pub(super) async fn new(
         url: &str,
         headers: &BTreeMap<String, String>,
         network: Option<&spanbay_model::settings::NetworkSettings>,
         signals: Arc<Signals>,
     ) -> Result<Self, AppError> {
-        let (client, url, headers) = build_http_client(url, headers, network)?;
+        let (client, url, headers) = build_http_client_async(url, headers, network).await?;
         Ok(Self {
             client,
             url,
@@ -214,7 +225,7 @@ impl HttpTransport {
         Ok(response)
     }
 
-    /// Ends the session with a best-effort `DELETE` on a helper thread (2 s limit); never blocks.
+    /// Ends the session with a best-effort `DELETE` (2 s limit); never blocks the caller.
     pub(super) fn shutdown(&self) {
         let Some(session) = lock(&self.session_id).take() else {
             return;
@@ -227,6 +238,12 @@ impl HttpTransport {
             request = request.header("MCP-Protocol-Version", version);
         }
         let request = request.header("Mcp-Session-Id", session);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, request.send()).await;
+            });
+            return;
+        }
         let _ = std::thread::Builder::new()
             .name("mcp-http-close".to_owned())
             .spawn(move || {
@@ -334,11 +351,6 @@ impl HttpTransport {
             });
         }
         let mut parser = SseParser::new();
-        let matches = |data: &str| {
-            serde_json::from_str::<Value>(data).ok().filter(|value| {
-                value.get("method").is_none() && value.get("id") == Some(&Value::from(id))
-            })
-        };
         loop {
             let (events, ended) = match response.chunk().await {
                 Ok(Some(chunk)) => (parser.feed(&chunk), false),
@@ -360,19 +372,28 @@ impl HttpTransport {
                     overflow.data
                 )));
             }
-            for ping in events.iter().filter_map(|event| ping_id(&event.data)) {
-                let reply = json!({"jsonrpc": "2.0", "id": ping, "result": {}});
-                let _ = self.post(&reply).await;
-            }
-            for event in &events {
-                if let Ok(message) = serde_json::from_str::<Value>(&event.data)
-                    && message.get("method").is_some()
-                    && message.get("id").is_none()
-                {
-                    self.signals.notice(&message);
+            let mut found = None;
+            for event in events {
+                let Ok(message) = serde_json::from_str::<Value>(&event.data) else {
+                    continue;
+                };
+                match (
+                    message.get("method").and_then(Value::as_str),
+                    message.get("id"),
+                ) {
+                    (Some("ping"), Some(ping)) => {
+                        let reply = json!({"jsonrpc": "2.0", "id": ping, "result": {}});
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(5), self.post(&reply)).await;
+                    }
+                    (Some(_), None) => self.signals.notice(&message),
+                    (None, Some(reply_id)) if reply_id.as_u64() == Some(id) && found.is_none() => {
+                        found = Some(message);
+                    }
+                    _ => {}
                 }
             }
-            if let Some(found) = events.iter().find_map(|event| matches(&event.data)) {
+            if let Some(found) = found {
                 return Ok(found);
             }
             if ended {
@@ -382,12 +403,4 @@ impl HttpTransport {
             }
         }
     }
-}
-
-/// The id of a server-to-client `ping` request carried by an SSE event.
-fn ping_id(data: &str) -> Option<Value> {
-    let value = serde_json::from_str::<Value>(data).ok()?;
-    (value.get("method").and_then(Value::as_str) == Some("ping"))
-        .then(|| value.get("id").cloned())
-        .flatten()
 }

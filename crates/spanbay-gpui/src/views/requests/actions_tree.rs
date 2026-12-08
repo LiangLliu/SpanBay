@@ -185,13 +185,18 @@ impl RequestsView {
 
     pub fn force_close_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let was_active = self.active_tab_id.as_deref() == Some(tab_id);
+        if let Some(tab) = self.tabs.iter().find(|t| t.tab_id() == tab_id) {
+            self.cancel_tab_execution(tab, cx);
+        }
         self.tabs.retain(|t| t.tab_id() != tab_id);
         self.tab_stream_tasks.remove(tab_id);
+        self.compare_stream_tasks.remove(tab_id);
         self.response_tasks.remove(tab_id);
         if was_active {
             self.active_tab_id = self.tabs.last().map(|t| t.tab_id().to_owned());
             self.hydrate_active_tab(window, cx);
             self.refresh_effective_auth(cx);
+            self.reload_resolved_vars(cx);
         }
         self.persist_tab_session(cx);
         cx.notify();

@@ -414,7 +414,6 @@ pub(super) fn carries_signature_tag(body: &[u8]) -> bool {
 /// The calling client's default model when the body names a bare model this gateway cannot
 /// resolve and the client maps unknown names; `None` otherwise.
 async fn unknown_model_default(context: &Context, route: &Route, json: &Value) -> Option<String> {
-    let model = json.get("model").and_then(Value::as_str)?;
     if !matches!(
         route,
         Route::Chat { .. }
@@ -422,9 +421,12 @@ async fn unknown_model_default(context: &Context, route: &Route, json: &Value) -
             | Route::Completions
             | Route::Rerank
             | Route::Decision(_)
+            | Route::GeminiEmbed { .. }
     ) {
         return None;
     }
+    // Gemini names its model in the path, not in the body.
+    let model = requested_model(route, json)?;
     let client = {
         let identity = context.identity();
         let client = identity.client()?;
@@ -433,7 +435,7 @@ async fn unknown_model_default(context: &Context, route: &Route, json: &Value) -
     };
     let snapshot = context.llm.snapshot().await.ok()?;
     client
-        .unknown_model_target(model, &|name: &str| snapshot.resolve_ref(name).is_some())
+        .unknown_model_target(&model, &|name: &str| snapshot.resolve_ref(name).is_some())
         .map(str::to_owned)
 }
 

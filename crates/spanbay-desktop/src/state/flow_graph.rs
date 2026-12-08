@@ -14,12 +14,12 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use spanbay_core::flows::has_dag_topology;
-use spanbay_core::model::Request;
 use spanbay_core::model::items::{
     Flow, FlowLayoutDirectionPref, FlowRunResult, FlowRunSummary, FlowStep, FlowStepKind,
     FlowStepResult, FlowStepSummary,
 };
 use spanbay_core::model::models::PhaseTiming;
+use spanbay_core::model::{Request, RequestBody};
 
 use super::process_graph::{
     CrossAlignment, DataFlowVisibility, LayoutDirection, LayoutPolicy, PositionedPort,
@@ -195,16 +195,23 @@ pub fn flow_graph_layout_fingerprint(
             b.target_step_ids.hash(&mut h);
         }
     }
-    requests.len().hash(&mut h);
-    for request in requests {
-        request.id.hash(&mut h);
-        request.method.as_str().hash(&mut h);
-        request.url.hash(&mut h);
-        for kv in request.headers.iter().chain(&request.query_params) {
-            kv.enabled.hash(&mut h);
-            if kv.enabled {
-                kv.value.hash(&mut h);
+    let requests_by_id: HashMap<&str, &Request> = requests
+        .iter()
+        .map(|request| (request.id.as_str(), request))
+        .collect();
+    for step in &flow.steps {
+        if let Some(request) = requests_by_id.get(step.request_id.trim()) {
+            request.id.hash(&mut h);
+            request.method.as_str().hash(&mut h);
+            request.url.hash(&mut h);
+            for kv in request.headers.iter().chain(&request.query_params) {
+                kv.enabled.hash(&mut h);
+                if kv.enabled {
+                    kv.value.hash(&mut h);
+                }
             }
+            std::mem::discriminant(&request.body).hash(&mut h);
+            visit_linked_body_templates(step, &request.body, &mut |text| text.hash(&mut h));
         }
     }
     running.hash(&mut h);
@@ -212,10 +219,14 @@ pub fn flow_graph_layout_fingerprint(
         FlowOverlaySource::DesignOnly => 0u8.hash(&mut h),
         FlowOverlaySource::Live { steps } => {
             1u8.hash(&mut h);
-            steps.len().hash(&mut h);
-            for (k, v) in steps {
-                k.hash(&mut h);
-                hash_step_summary(v, &mut h);
+            for step in &flow.steps {
+                step.id.hash(&mut h);
+                if let Some(summary) = steps.get(&step.id) {
+                    true.hash(&mut h);
+                    hash_step_summary(summary, &mut h);
+                } else {
+                    false.hash(&mut h);
+                }
             }
         }
         FlowOverlaySource::Result(r) => {
@@ -824,6 +835,9 @@ fn collect_step_template_vars(step: &FlowStep, linked: Option<&Request>) -> Vec<
     if let Some(body) = &step.body_override {
         scan(body);
     }
+    if let Some(req) = linked {
+        visit_linked_body_templates(step, &req.body, &mut scan);
+    }
     for kv in &step.headers_override {
         if kv.enabled {
             scan(&kv.value);
@@ -851,6 +865,66 @@ fn collect_step_template_vars(step: &FlowStep, linked: Option<&Request>) -> Vec<
         scan(&br.expression);
     }
     out
+}
+
+fn visit_linked_body_templates(step: &FlowStep, body: &RequestBody, visit: &mut impl FnMut(&str)) {
+    if step.body_override.is_none() {
+        visit_body_templates(body, visit);
+    } else if step.body_override_kind.is_none()
+        && let RequestBody::Graphql {
+            variables_json,
+            operation_name,
+            ..
+        } = body
+    {
+        if let Some(vars) = variables_json {
+            visit(vars);
+        }
+        if let Some(name) = operation_name {
+            visit(name);
+        }
+    }
+}
+
+fn visit_body_templates(body: &RequestBody, visit: &mut impl FnMut(&str)) {
+    match body {
+        RequestBody::None => {}
+        RequestBody::RawText { content, .. } | RequestBody::Json { content } => visit(content),
+        RequestBody::FormUrlEncoded { fields } => {
+            for field in fields.iter().filter(|field| field.enabled) {
+                visit(&field.key);
+                visit(&field.value);
+            }
+        }
+        RequestBody::Multipart { parts } => {
+            for part in parts.iter().filter(|part| part.enabled) {
+                visit(&part.key);
+                if let Some(path) = part
+                    .file_path
+                    .as_deref()
+                    .filter(|path| !path.trim().is_empty())
+                {
+                    visit(path);
+                } else {
+                    visit(&part.value);
+                }
+            }
+        }
+        RequestBody::Graphql {
+            query,
+            variables_json,
+            operation_name,
+        } => {
+            visit(query);
+            if let Some(vars) = variables_json {
+                visit(vars);
+            }
+            if let Some(name) = operation_name {
+                visit(name);
+            }
+        }
+        RequestBody::Binary { file_path, .. } => visit(file_path),
+    }
 }
 
 fn extract_template_vars(text: &str, seen: &mut HashSet<String>, out: &mut Vec<String>) {
@@ -1125,5 +1199,276 @@ mod tests {
             layout.node("one").unwrap().overlay.started_offset_ms,
             Some(20)
         );
+    }
+
+    #[test]
+    fn graph_fingerprint_tracks_linked_body_and_ignores_live_map_order() {
+        let mut producer = mk_step("producer", "Producer", 0, "https://example.test");
+        producer.extractions.push(FlowExtraction {
+            variable_name: "token".into(),
+            source: FlowExtractionSource::BodyJsonPath,
+            expression: "$.token".into(),
+            secret: None,
+        });
+        let mut consumer = mk_step("consumer", "Consumer", 1, "");
+        consumer.url_override = None;
+        consumer.request_id = "request".into();
+        let flow = Flow {
+            id: "flow-body".into(),
+            workspace_id: WorkspaceId::new("ws").unwrap(),
+            name: "Flow".into(),
+            description: String::new(),
+            steps: vec![producer, consumer],
+            updated_at_ms: 0,
+            options: FlowOptions::default(),
+        };
+        let mut request = Request::new("request", "ws", "Request", "https://example.test").unwrap();
+        let before = flow_graph_layout_fingerprint(
+            &flow,
+            std::slice::from_ref(&request),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        request.body = RequestBody::Json {
+            content: "{\"token\":\"{{token}}\"}".into(),
+        };
+        let after = flow_graph_layout_fingerprint(
+            &flow,
+            std::slice::from_ref(&request),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert_ne!(before, after);
+        let layout = build_flow_graph_layout(
+            &flow,
+            &[request.clone()],
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert!(
+            layout
+                .geometry
+                .edges
+                .iter()
+                .any(|e| e.layer == ProcessEdgeLayer::DataFlow
+                    && e.from_node == "producer"
+                    && e.to_node == "consumer")
+        );
+        let make = |id: &str| {
+            serde_json::from_value::<FlowStepSummary>(serde_json::json!({"index":0,"step_id":id,"step_name":id,"elapsed_ms":1,"passed":true,"skipped":false,"attempts":1})).unwrap()
+        };
+        let a = HashMap::from([
+            ("producer".to_owned(), make("producer")),
+            ("consumer".to_owned(), make("consumer")),
+        ]);
+        let b = HashMap::from([
+            ("consumer".to_owned(), make("consumer")),
+            ("producer".to_owned(), make("producer")),
+        ]);
+        assert_eq!(
+            flow_graph_layout_fingerprint(
+                &flow,
+                std::slice::from_ref(&request),
+                FlowOverlaySource::Live { steps: &a },
+                true
+            ),
+            flow_graph_layout_fingerprint(
+                &flow,
+                &[request],
+                FlowOverlaySource::Live { steps: &b },
+                true
+            )
+        );
+    }
+
+    #[test]
+    fn graph_fingerprint_and_edges_trim_request_id_and_match_sent_body_branches() {
+        use spanbay_core::model::{FormPart, KeyValue};
+
+        let mut producer = mk_step("producer", "Producer", 0, "https://example.test");
+        for var in [
+            "form_k",
+            "mp_k",
+            "mp_file",
+            "stale_val",
+            "gql_var",
+            "gql_op",
+        ] {
+            producer.extractions.push(FlowExtraction {
+                variable_name: var.into(),
+                source: FlowExtractionSource::BodyJsonPath,
+                expression: format!("$.{var}"),
+                secret: None,
+            });
+        }
+
+        // 1. Padded request_id must match trimmed lookup in fingerprint and layout.
+        let mut padded_step = mk_step("padded", "Padded", 1, "");
+        padded_step.url_override = None;
+        padded_step.request_id = "  req_form  ".into();
+        let mut req_form =
+            Request::new("req_form", "ws", "Form", "https://example.test/form").unwrap();
+        req_form.body = RequestBody::FormUrlEncoded {
+            fields: vec![KeyValue {
+                key: "plain".into(),
+                value: "v".into(),
+                enabled: true,
+                description: None,
+            }],
+        };
+        let padded_flow = Flow {
+            id: "f_padded".into(),
+            workspace_id: WorkspaceId::new("ws").unwrap(),
+            name: "Padded".into(),
+            description: String::new(),
+            steps: vec![producer.clone(), padded_step.clone()],
+            updated_at_ms: 0,
+            options: FlowOptions::default(),
+        };
+        let fp_before = flow_graph_layout_fingerprint(
+            &padded_flow,
+            std::slice::from_ref(&req_form),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        req_form.body = RequestBody::FormUrlEncoded {
+            fields: vec![KeyValue {
+                key: "{{form_k}}".into(),
+                value: "v".into(),
+                enabled: true,
+                description: None,
+            }],
+        };
+        let fp_after = flow_graph_layout_fingerprint(
+            &padded_flow,
+            std::slice::from_ref(&req_form),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert_ne!(
+            fp_before, fp_after,
+            "trimmed request_id must track form key edits"
+        );
+        let form_layout = build_flow_graph_layout(
+            &padded_flow,
+            &[req_form],
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert!(form_layout.geometry.edges.iter().any(|e| {
+            e.layer == ProcessEdgeLayer::DataFlow
+                && e.from_node == "producer"
+                && e.to_node == "padded"
+        }));
+
+        // 2. Multipart file part scans key & file_path, NOT stale text value.
+        let mut req_mp = Request::new("req_mp", "ws", "MP", "https://example.test/mp").unwrap();
+        req_mp.body = RequestBody::Multipart {
+            parts: vec![FormPart {
+                key: "upload".into(),
+                value: "{{stale_val}}".into(),
+                file_path: Some("/tmp/fixed.bin".into()),
+                enabled: true,
+            }],
+        };
+        let mut mp_step = mk_step("mp", "MP", 1, "");
+        mp_step.url_override = None;
+        mp_step.request_id = "req_mp".into();
+        let mp_flow = Flow {
+            id: "f_mp".into(),
+            workspace_id: WorkspaceId::new("ws").unwrap(),
+            name: "MP".into(),
+            description: String::new(),
+            steps: vec![producer.clone(), mp_step],
+            updated_at_ms: 0,
+            options: FlowOptions::default(),
+        };
+        let mp_layout_no_edge = build_flow_graph_layout(
+            &mp_flow,
+            std::slice::from_ref(&req_mp),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert!(
+            !mp_layout_no_edge.geometry.edges.iter().any(|e| {
+                e.layer == ProcessEdgeLayer::DataFlow
+                    && e.from_node == "producer"
+                    && e.to_node == "mp"
+            }),
+            "multipart file part must not scan unused text value"
+        );
+        let mp_fp_before = flow_graph_layout_fingerprint(
+            &mp_flow,
+            std::slice::from_ref(&req_mp),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        req_mp.body = RequestBody::Multipart {
+            parts: vec![FormPart {
+                key: "{{mp_k}}".into(),
+                value: String::new(),
+                file_path: Some("{{mp_file}}".into()),
+                enabled: true,
+            }],
+        };
+        let mp_fp_after = flow_graph_layout_fingerprint(
+            &mp_flow,
+            std::slice::from_ref(&req_mp),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert_ne!(mp_fp_before, mp_fp_after);
+        let mp_layout_edge =
+            build_flow_graph_layout(&mp_flow, &[req_mp], FlowOverlaySource::DesignOnly, false);
+        assert!(mp_layout_edge.geometry.edges.iter().any(|e| {
+            e.layer == ProcessEdgeLayer::DataFlow && e.from_node == "producer" && e.to_node == "mp"
+        }));
+
+        // 3. GraphQL query override (body_override_kind == None) still scans inherited vars/op.
+        let mut req_gql = Request::new("req_gql", "ws", "GQL", "https://example.test/gql").unwrap();
+        req_gql.body = RequestBody::Graphql {
+            query: "{ ping }".into(),
+            variables_json: Some("{\"x\":\"plain\"}".into()),
+            operation_name: Some("Op".into()),
+        };
+        let mut gql_step = mk_step("gql", "GQL", 1, "");
+        gql_step.url_override = None;
+        gql_step.request_id = "req_gql".into();
+        gql_step.body_override = Some("{ overridden }".into());
+        let gql_flow = Flow {
+            id: "f_gql".into(),
+            workspace_id: WorkspaceId::new("ws").unwrap(),
+            name: "GQL".into(),
+            description: String::new(),
+            steps: vec![producer, gql_step],
+            updated_at_ms: 0,
+            options: FlowOptions::default(),
+        };
+        let gql_fp_before = flow_graph_layout_fingerprint(
+            &gql_flow,
+            std::slice::from_ref(&req_gql),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        req_gql.body = RequestBody::Graphql {
+            query: "{ ping }".into(),
+            variables_json: Some("{\"x\":\"{{gql_var}}\"}".into()),
+            operation_name: Some("{{gql_op}}".into()),
+        };
+        let gql_fp_after = flow_graph_layout_fingerprint(
+            &gql_flow,
+            std::slice::from_ref(&req_gql),
+            FlowOverlaySource::DesignOnly,
+            false,
+        );
+        assert_ne!(
+            gql_fp_before, gql_fp_after,
+            "GraphQL override without kind must still hash inherited variables_json/operation_name"
+        );
+        let gql_layout =
+            build_flow_graph_layout(&gql_flow, &[req_gql], FlowOverlaySource::DesignOnly, false);
+        assert!(gql_layout.geometry.edges.iter().any(|e| {
+            e.layer == ProcessEdgeLayer::DataFlow && e.from_node == "producer" && e.to_node == "gql"
+        }));
     }
 }

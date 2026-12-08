@@ -196,3 +196,52 @@ fn a_state_without_a_data_folder_has_no_output_to_read() {
     let error = agent_tool_output_read_impl(&state, &chat.id, "call-1", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::Unsupported { .. }), "{error:?}");
 }
+
+#[test]
+fn unreadable_secret_store_withholds_tool_output_instead_of_leaking_raw_secret() {
+    let secret = "sk-live-secret-token-778899";
+    let (_root, state, owner) = spilled(&format!("Authorization: Bearer {secret}\n"), "call-1");
+    state.secrets().put("env.test.token", secret).unwrap();
+
+    // Healthy store: secret is redacted from kept output.
+    let redacted = agent_tool_output_read_impl(&state, &owner.id, "call-1", 0, 200).unwrap();
+    assert!(!redacted.text.contains(secret), "{}", redacted.text);
+
+    // Break the vault table so `try_active_redaction_needles` fails closed.
+    state
+        .store()
+        .connection()
+        .execute_batch("DROP TABLE vault.secrets")
+        .unwrap();
+
+    let chunk = agent_tool_output_read_impl(&state, &owner.id, "call-1", 0, 200).unwrap();
+    assert!(
+        !chunk.text.contains(secret),
+        "paged tool output must never leak raw secret: {}",
+        chunk.text
+    );
+    assert_eq!(
+        chunk.text,
+        crate::agent_tools::spanbay::REDACTION_UNAVAILABLE_NOTICE
+    );
+    assert!(chunk.eof);
+
+    let read_all_err =
+        crate::agent_service::agent_tool_output_read_all_impl(&state, &owner.id, "call-1")
+            .expect_err("read_all must fail closed when secret store is unreadable");
+    assert!(!read_all_err.message().contains(secret), "{read_all_err:?}");
+
+    assert!(
+        crate::agent_tools::spanbay::vault_redaction_needles(&state).is_err(),
+        "vault_redaction_needles must propagate secret store read errors"
+    );
+
+    let export_err = crate::agent_service::agent_session_export_redacted_impl(
+        &state,
+        &owner.id,
+        crate::agent::model::AgentExportFormat::Markdown,
+        None,
+    )
+    .expect_err("redacted session export must fail closed when secret store is unreadable");
+    assert!(!export_err.message().contains(secret), "{export_err:?}");
+}

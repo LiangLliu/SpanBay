@@ -38,8 +38,8 @@ pub use change::{
 pub use diff::unified_diff;
 pub use hashes::ReadHashes;
 pub use paths::{
-    PathGuard, approval_reason, canonical_workspace, check_workspace, relative_display,
-    resolve_workspace_path,
+    PathGuard, ResolvedPath, approval_reason, canonical_workspace, check_workspace,
+    relative_display, resolve_workspace_path,
 };
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
@@ -225,21 +225,31 @@ impl Env {
         self.guard.resolve(&self.workspace, candidate, for_write)
     }
 
+    fn resolve_path(&self, candidate: &str, for_write: bool) -> Result<ResolvedPath, AppError> {
+        self.guard
+            .resolve_with_requested(&self.workspace, candidate, for_write)
+    }
+
     /// The workspace-relative spelling of a resolved path.
     fn relative(&self, path: &Path) -> String {
         paths::relative_display(&self.workspace, path)
     }
 
-    /// The classification every call on `path` shares: its subject and approval reason.
-    fn inspection(&self, path: &Path, for_write: bool) -> CallInspection {
-        let relative = self.relative(path);
-        // A write under `.git/` is refused outright, in every mode and without a card.
-        let hard_block = (for_write
-            && relative
+    /// The classification every call on `path` shares: its subject, hard block and approval
+    /// reason. Both the requested spelling and the canonical target are checked so a symlink alias
+    /// inside the workspace cannot hide a protected name or `.git/` write.
+    fn inspection(&self, path: &ResolvedPath, for_write: bool) -> CallInspection {
+        let relative = self.relative(&path.canonical);
+        let is_git = |candidate: &Path| {
+            self.relative(candidate)
                 .split(['/', '\\'])
-                .any(|part| part.eq_ignore_ascii_case(".git")))
-        .then(|| "Blocked: the file tools never write under .git/.".to_owned());
-        let always_ask = paths::approval_reason(&self.workspace, path, for_write);
+                .any(|part| part.eq_ignore_ascii_case(".git"))
+        };
+        // A write under `.git/` is refused outright, in every mode and without a card.
+        let hard_block = (for_write && (is_git(&path.requested) || is_git(&path.canonical)))
+            .then(|| "Blocked: the file tools never write under .git/.".to_owned());
+        let always_ask = paths::approval_reason(&self.workspace, &path.requested, for_write)
+            .or_else(|| paths::approval_reason(&self.workspace, &path.canonical, for_write));
         CallInspection {
             read_only: !for_write,
             hard_block,
@@ -293,11 +303,16 @@ impl FsTool {
     }
 
     /// The write/edit approval classification with `diff` as the preview.
-    fn inspect_change(env: &Env, path: &Path, diff: String, destructive: bool) -> CallInspection {
+    fn inspect_change(
+        env: &Env,
+        path: &ResolvedPath,
+        diff: String,
+        destructive: bool,
+    ) -> CallInspection {
         CallInspection {
             destructive,
             preview: Some(ToolApprovalPreview::Diff {
-                path: env.relative(path),
+                path: env.relative(&path.canonical),
                 unified_diff: if diff.is_empty() {
                     "(no changes)".to_owned()
                 } else {
@@ -479,24 +494,24 @@ impl AgentTool for FsTool {
         match self.kind {
             Kind::Read => {
                 let args: ReadArgs = parse(arguments)?;
-                Ok(env.inspection(&env.resolve(&args.path, false)?, false))
+                Ok(env.inspection(&env.resolve_path(&args.path, false)?, false))
             }
             Kind::List => {
                 let args: ListArgs = parse(arguments)?;
-                let path = env.resolve(args.path.as_deref().unwrap_or("."), false)?;
+                let path = env.resolve_path(args.path.as_deref().unwrap_or("."), false)?;
                 Ok(env.inspection(&path, false))
             }
             Kind::Glob => {
                 let args: GlobArgs = parse(arguments)?;
                 search::Glob::new(&args.pattern)?;
-                let path = env.resolve(args.path.as_deref().unwrap_or("."), false)?;
+                let path = env.resolve_path(args.path.as_deref().unwrap_or("."), false)?;
                 Ok(env.inspection(&path, false))
             }
             Kind::Grep => {
                 let args: GrepArgs = parse(arguments)?;
                 search::compile_regex(&args.pattern, args.case_insensitive)?;
                 args.glob.as_deref().map(search::Glob::new).transpose()?;
-                let path = env.resolve(args.path.as_deref().unwrap_or("."), false)?;
+                let path = env.resolve_path(args.path.as_deref().unwrap_or("."), false)?;
                 Ok(env.inspection(&path, false))
             }
             Kind::Write => {
@@ -507,13 +522,13 @@ impl AgentTool for FsTool {
                         args.content.len()
                     )));
                 }
-                let path = env.resolve(&args.path, true)?;
-                let rel = env.relative(&path);
-                if path.is_dir() {
+                let path = env.resolve_path(&args.path, true)?;
+                let rel = env.relative(&path.canonical);
+                if path.canonical.is_dir() {
                     return Err(AppError::validation(format!("'{rel}' is a directory")));
                 }
-                let existing = path.exists();
-                let diff = match ops::read_existing_text(&env, &path, &rel) {
+                let existing = path.canonical.exists();
+                let diff = match ops::read_existing_text(&env, &path.canonical, &rel) {
                     Ok(old) => diff::unified_diff(&rel, Some(&old), &args.content, MAX_PREVIEW_BYTES),
                     Err(_) if existing => "(the existing file is binary or larger than 5 MiB; its content will be replaced)".to_owned(),
                     Err(_) => diff::unified_diff(&rel, None, &args.content, MAX_PREVIEW_BYTES),
@@ -522,9 +537,9 @@ impl AgentTool for FsTool {
             }
             Kind::Edit => {
                 let args: EditArgs = parse(arguments)?;
-                let path = env.resolve(&args.path, false)?;
-                let rel = env.relative(&path);
-                let old = ops::read_existing_text(&env, &path, &rel)?;
+                let path = env.resolve_path(&args.path, false)?;
+                let rel = env.relative(&path.canonical);
+                let old = ops::read_existing_text(&env, &path.canonical, &rel)?;
                 let (edited, _) = ops::apply_edits(&old, &args)
                     .map_err(|message| AppError::validation(format!("{rel}: {message}")))?;
                 let diff = diff::unified_diff(&rel, Some(&old), &edited, MAX_PREVIEW_BYTES);
@@ -532,10 +547,10 @@ impl AgentTool for FsTool {
             }
             Kind::Delete => {
                 let args: DeleteArgs = parse(arguments)?;
-                let path = env.resolve(&args.path, false)?;
-                let rel = env.relative(&path);
-                manage::check_deletable(&path, &rel)?;
-                let diff = match ops::read_existing_text(&env, &path, &rel) {
+                let path = env.resolve_path(&args.path, false)?;
+                let rel = env.relative(&path.canonical);
+                manage::check_deletable(&path.canonical, &rel)?;
+                let diff = match ops::read_existing_text(&env, &path.canonical, &rel) {
                     Ok(old) => diff::unified_diff(&rel, Some(&old), "", MAX_PREVIEW_BYTES),
                     Err(_) => format!("(deletes {rel})"),
                 };
@@ -543,12 +558,13 @@ impl AgentTool for FsTool {
             }
             Kind::Move => {
                 let args: MoveArgs = parse(arguments)?;
-                let from = env.resolve(&args.from, false)?;
-                let to = env.resolve(&args.to, true)?;
-                let (from_rel, to_rel) = (env.relative(&from), env.relative(&to));
-                manage::check_movable(&from, &from_rel, &to, &to_rel)?;
-                // The stricter of the two paths decides (a protected destination asks, a
-                // destination under `.git/` is refused).
+                let from = env.resolve_path(&args.from, false)?;
+                let to = env.resolve_path(&args.to, true)?;
+                let (from_rel, to_rel) =
+                    (env.relative(&from.canonical), env.relative(&to.canonical));
+                manage::check_movable(&from.canonical, &from_rel, &to.canonical, &to_rel)?;
+                // The stricter of the two paths (and their symlink aliases) decides: a protected
+                // alias or destination asks, a write under `.git/` is refused.
                 let source = env.inspection(&from, true);
                 let target = env.inspection(&to, true);
                 Ok(CallInspection {

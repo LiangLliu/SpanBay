@@ -4,8 +4,8 @@ use spanbay_desktop::core::model::model_catalog::{
 };
 
 use crate::ui::{
-    Tone, btn_ghost, btn_primary, card, h_row, inline_tag, palette, section_heading,
-    select_dropdown, tab_bar_segmented, tab_item, to_hsla, v_col,
+    Disableable as _, Tone, btn_ghost, btn_primary, card, h_row, inline_tag, palette,
+    section_heading, select_dropdown, tab_bar_segmented, tab_item, to_hsla, v_col,
 };
 
 use super::CatalogSettingsView;
@@ -225,6 +225,7 @@ pub(super) fn render_default_pricing_card(
     if has_global {
         actions = actions.child(
             btn_ghost("cat-restore-def-price", s.drawer_restore_global_default())
+                .disabled(view.saving_detail)
                 .on_click(cx.listener(|this, _, _, cx| this.restore_default_pricing(cx))),
         );
     }
@@ -237,6 +238,7 @@ pub(super) fn render_default_pricing_card(
                 s.drawer_forms_extra_save_changes()
             },
         )
+        .disabled(view.saving_detail)
         .on_click(cx.listener(|this, _, _, cx| this.save_default_pricing(cx))),
     );
 

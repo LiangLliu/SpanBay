@@ -17,6 +17,15 @@ use std::path::{Component, Path, PathBuf};
 use crate::agent::model::{ToolErrorCode, coded_error_text};
 use spanbay_base::error::AppError;
 
+/// Both the canonical target and the workspace-anchored requested spelling of a confined path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPath {
+    /// Canonicalized target on disk (deepest existing ancestor canonicalized for new files).
+    pub canonical: PathBuf,
+    /// Requested path normalized lexically without following symlinks inside the workspace.
+    pub requested: PathBuf,
+}
+
 /// The directories a path may never be inside, whatever the workspace is.
 #[derive(Debug, Clone, Default)]
 pub struct PathGuard {
@@ -64,6 +73,21 @@ impl PathGuard {
         candidate: &str,
         for_write: bool,
     ) -> Result<PathBuf, AppError> {
+        self.resolve_with_requested(workspace, candidate, for_write)
+            .map(|resolved| resolved.canonical)
+    }
+
+    /// As [`PathGuard::resolve`], also preserving the requested spelling before symlink
+    /// canonicalization inside `workspace` so approval and `.git/` guards see alias names too.
+    ///
+    /// # Errors
+    /// The same as [`PathGuard::resolve`].
+    pub fn resolve_with_requested(
+        &self,
+        workspace: &Path,
+        candidate: &str,
+        for_write: bool,
+    ) -> Result<ResolvedPath, AppError> {
         match self.confine_coded(workspace, candidate, for_write)? {
             Ok(path) => Ok(path),
             Err((true, reason)) => Err(AppError::validation(coded_error_text(
@@ -86,8 +110,23 @@ impl PathGuard {
         candidate: &str,
         for_write: bool,
     ) -> Result<PathBuf, AppError> {
-        self.confine(workspace, candidate, for_write)?
-            .map_err(AppError::validation)
+        self.resolve_plain_with_requested(workspace, candidate, for_write)
+            .map(|resolved| resolved.canonical)
+    }
+
+    /// As [`PathGuard::resolve_plain`], also preserving the requested spelling before symlink
+    /// canonicalization inside `workspace`.
+    ///
+    /// # Errors
+    /// The same as [`PathGuard::resolve_plain`].
+    pub fn resolve_plain_with_requested(
+        &self,
+        workspace: &Path,
+        candidate: &str,
+        for_write: bool,
+    ) -> Result<ResolvedPath, AppError> {
+        self.confine_coded(workspace, candidate, for_write)?
+            .map_err(|(_, reason)| AppError::validation(reason))
     }
 
     /// As [`PathGuard::resolve`], but a path outside the workspace or in a denied location is
@@ -105,6 +144,7 @@ impl PathGuard {
     ) -> Result<Result<PathBuf, String>, AppError> {
         Ok(self
             .confine_coded(workspace, candidate, for_write)?
+            .map(|resolved| resolved.canonical)
             .map_err(|(_, reason)| reason))
     }
 
@@ -116,12 +156,12 @@ impl PathGuard {
         workspace: &Path,
         candidate: &str,
         for_write: bool,
-    ) -> Result<Result<PathBuf, (bool, String)>, AppError> {
+    ) -> Result<Result<ResolvedPath, (bool, String)>, AppError> {
         if candidate.contains('\0') {
             return Err(AppError::validation("The path contains a NUL byte"));
         }
         let candidate = if candidate.is_empty() { "." } else { candidate };
-        let (resolved, exists) = resolve_lenient(workspace, Path::new(candidate))?;
+        let (resolved, requested, exists) = resolve_lenient(workspace, Path::new(candidate))?;
         if !path_starts_with(&resolved, workspace) {
             return Ok(Err((
                 true,
@@ -144,7 +184,10 @@ impl PathGuard {
                 "'{candidate}' does not exist"
             )));
         }
-        Ok(Ok(resolved))
+        Ok(Ok(ResolvedPath {
+            canonical: resolved,
+            requested,
+        }))
     }
 }
 
@@ -238,36 +281,57 @@ pub fn resolve_workspace_path(
 }
 
 /// Walks `candidate` (resolved against `base` when relative) component by component, canonicalizing
-/// each existing prefix. Returns the resolved path and whether all of it exists.
-fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, bool), AppError> {
+/// each existing prefix while also keeping the lexically normalized requested path (re-anchored to
+/// `base` once an absolute path enters the workspace through a symlinked ancestor). Returns
+/// `(canonical, requested, all_components_exist)`.
+fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, PathBuf, bool), AppError> {
     let mut resolved = PathBuf::new();
+    let mut requested = PathBuf::new();
     let mut missing_depth = 0usize;
     if candidate.is_relative() {
         resolved.push(base);
+        requested.push(base);
     }
     for component in candidate.components() {
         match component {
             Component::Prefix(_) | Component::RootDir => {
                 resolved.push(component.as_os_str());
+                requested.push(component.as_os_str());
                 missing_depth = 0;
             }
             Component::CurDir => {}
             Component::ParentDir => {
                 resolved.pop();
+                requested.pop();
                 if missing_depth > 0 {
                     missing_depth -= 1;
                 } else if let Ok(real) = fs::canonicalize(&resolved) {
                     resolved = real;
                 }
+                // If `..` popped `requested` above `base` across a deep in-workspace symlink while
+                // `resolved` is still inside `base`, re-anchor `requested` to `resolved`.
+                if !path_starts_with(&requested, base) && path_starts_with(&resolved, base) {
+                    requested = resolved.clone();
+                }
             }
             Component::Normal(name) => {
                 resolved.push(name);
+                requested.push(name);
                 if missing_depth > 0 {
                     missing_depth += 1;
                     continue;
                 }
                 match fs::canonicalize(&resolved) {
-                    Ok(real) => resolved = real,
+                    Ok(real) => {
+                        resolved = real;
+                        // Re-anchor an absolute path entered via a symlinked ancestor of the
+                        // workspace (e.g. `/var/...` -> `/private/var/...` or a link into a subdir)
+                        // once `resolved` enters `base`, without stripping aliases inside `base`.
+                        if !path_starts_with(&requested, base) && path_starts_with(&resolved, base)
+                        {
+                            requested = resolved.clone();
+                        }
+                    }
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
                         if fs::symlink_metadata(&resolved).is_ok() {
                             return Err(AppError::validation(format!(
@@ -287,7 +351,7 @@ fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, bool), App
             }
         }
     }
-    Ok((resolved, missing_depth == 0))
+    Ok((resolved, requested, missing_depth == 0))
 }
 
 /// Component-wise prefix check: ASCII case-insensitive on macOS and Windows.
@@ -327,11 +391,36 @@ pub fn relative_display(workspace: &Path, path: &Path) -> String {
     }
 }
 
-/// Credential files that ask on a read: well-known names (`.git-credentials`, `.npmrc`, `.pypirc`,
+/// Credential files that ask on access: well-known names (`.git-credentials`, `.npmrc`, `.pypirc`,
 /// `.netrc`).
 const CREDENTIAL_FILES: [&str; 4] = [".git-credentials", ".npmrc", ".pypirc", ".netrc"];
 
-/// Extensions of key and certificate bundles that ask on a read.
+/// Common OpenSSH private key filenames (`id_*`; `.pub` public keys and unrelated `id_*` files
+/// such as `id_card.png` or `id_generator.rs` are excluded).
+const SSH_PRIVATE_KEYS: [&str; 7] = [
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ecdsa_sk",
+    "id_ed25519",
+    "id_ed25519_sk",
+    "id_xmss",
+];
+
+/// Whether a lowercased filename is a common OpenSSH private key (`id_rsa`, `id_ed25519`, … or a
+/// suffixed variant like `id_ed25519_work`, `id_rsa-deploy`, `id_rsa.key`, excluding `.pub`).
+fn is_ssh_private_key(lower_name: &str) -> bool {
+    if lower_name.ends_with(".pub") {
+        return false;
+    }
+    SSH_PRIVATE_KEYS.iter().any(|key| {
+        lower_name == *key
+            || lower_name
+                .strip_prefix(key)
+                .is_some_and(|rest| rest.starts_with(['_', '-', '.']))
+    })
+}
+/// Extensions of key and certificate bundles that ask on access.
 const CREDENTIAL_EXTENSIONS: [&str; 3] = [".pem", ".p12", ".pfx"];
 
 /// Why a call on `path` (canonical, inside `workspace`) needs an explicit approval even under
@@ -363,21 +452,22 @@ pub fn approval_reason(workspace: &Path, path: &Path, for_write: bool) -> Option
             relative_display(workspace, path)
         ));
     }
-    if !for_write {
-        let name = last.to_ascii_lowercase();
-        let credential = CREDENTIAL_FILES.contains(&name.as_str())
-            || (name.starts_with("id_") && !name.ends_with(".pub"))
-            || CREDENTIAL_EXTENSIONS.iter().any(|ext| name.ends_with(ext))
-            || names.windows(2).any(|pair| {
-                (is(pair[0], ".git") && is(pair[1], "config"))
-                    || (is(pair[0], ".docker") && is(pair[1], "config.json"))
-            });
-        return credential.then(|| {
-            format!(
-                "'{}' may hold credentials",
-                relative_display(workspace, path)
-            )
+    let name = last.to_ascii_lowercase();
+    let credential = CREDENTIAL_FILES.contains(&name.as_str())
+        || is_ssh_private_key(&name)
+        || CREDENTIAL_EXTENSIONS.iter().any(|ext| name.ends_with(ext))
+        || names.windows(2).any(|pair| {
+            (is(pair[0], ".git") && is(pair[1], "config"))
+                || (is(pair[0], ".docker") && is(pair[1], "config.json"))
         });
+    if credential {
+        return Some(format!(
+            "'{}' may hold credentials",
+            relative_display(workspace, path)
+        ));
+    }
+    if !for_write {
+        return None;
     }
     let protected = names.iter().enumerate().any(|(index, name)| {
         let next = names.get(index + 1);

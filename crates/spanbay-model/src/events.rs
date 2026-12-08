@@ -2,12 +2,12 @@
 //!
 //! Single responsibility: define how the core tells a shell about progress while an operation is
 //! still running. A shell passes an [`EventSink`] (a plain trait object or closure, e.g. one that
-//! forwards to a Tauri `Channel`, a WebSocket or a terminal) and receives typed event enums; the
+//! forwards to a channel, a WebSocket or a terminal) and receives typed event enums; the
 //! core never learns what is on the other side.
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -102,8 +102,16 @@ pub struct Sequenced<E> {
     pub event: E,
 }
 
-/// A registered subscriber of an [`EventHub`] and its id.
-type Subscription<E> = (u64, Arc<dyn EventSink<Sequenced<E>>>);
+/// A registered subscriber of an [`EventHub`] and the first sequence number eligible for live
+/// delivery (earlier events were already replayed or intentionally skipped on registration).
+struct Subscriber<E> {
+    id: u64,
+    min_seq: u64,
+    sink: Arc<dyn EventSink<Sequenced<E>>>,
+}
+
+/// One target copied out of [`HubState::subscribers`] for out-of-lock delivery.
+type DeliveryTarget<E> = (u64, Arc<dyn EventSink<Sequenced<E>>>);
 
 /// One slot of the replay ring: an event, or adjacent mergeable events folded into one. A folded
 /// slot covers sequence numbers `first_seq..=envelope.seq` and carries the last one.
@@ -119,13 +127,22 @@ struct HubState<E> {
     ring: VecDeque<RingEntry<E>>,
     ring_bytes: usize,
     emits_since_compaction: usize,
+    bytes_since_compaction: usize,
+    #[cfg(test)]
+    compactions: usize,
     max_events: usize,
     max_bytes: usize,
     size_of: fn(&E) -> usize,
-    merge: Option<fn(&mut E, &E) -> bool>,
+    merge: Option<fn(&mut E, &E, bool) -> bool>,
     max_subscribers: usize,
     next_subscription: u64,
-    subscribers: Vec<Subscription<E>>,
+    subscribers: Vec<Subscriber<E>>,
+    /// Committed envelopes awaiting serialized out-of-lock delivery.
+    pending_delivery: VecDeque<Sequenced<E>>,
+    /// The thread delivering events, if any. Other emitters wait instead of building a backlog.
+    draining: Option<std::thread::ThreadId>,
+    /// Scratch target buffer reused across deliveries to avoid per-emit Vec allocation.
+    deliver_buf: Vec<DeliveryTarget<E>>,
 }
 
 impl<E> HubState<E> {
@@ -143,9 +160,15 @@ impl<E> HubState<E> {
             envelope,
         });
         self.emits_since_compaction += 1;
-        // Throttled so a ring of unmergeable events is not rescanned on every emit.
-        if self.over_limit() && self.emits_since_compaction > self.ring.len() / 4 {
-            self.compact();
+        self.bytes_since_compaction = self.bytes_since_compaction.saturating_add(bytes);
+        let event_pressure =
+            self.ring.len() > self.max_events && self.emits_since_compaction > self.ring.len() / 4;
+        let byte_pressure = self.ring_bytes > self.max_bytes
+            && (self.bytes_since_compaction > self.max_bytes / 4
+                || self.emits_since_compaction > self.ring.len() / 4);
+        if event_pressure || byte_pressure {
+            // Under byte pressure only shrinking folds may change the replay spans.
+            self.compact(!event_pressure);
         }
         while self.over_limit() {
             let Some(oldest) = self.ring.pop_front() else {
@@ -156,9 +179,15 @@ impl<E> HubState<E> {
     }
 
     /// Folds adjacent mergeable events in the older half of the ring; the newest half stays
-    /// unfolded so a client that reconnects with a recent `from_seq` can still resume.
-    fn compact(&mut self) {
+    /// unfolded so a client that reconnects with a recent `from_seq` can still resume. When
+    /// `shrink_bytes_only` is set, a merge is kept only when it reduces byte usage.
+    fn compact(&mut self, shrink_bytes_only: bool) {
         self.emits_since_compaction = 0;
+        self.bytes_since_compaction = 0;
+        #[cfg(test)]
+        {
+            self.compactions += 1;
+        }
         let Some(merge) = self.merge else { return };
         let take = self.ring.len() / 2;
         if take < 2 {
@@ -167,15 +196,19 @@ impl<E> HubState<E> {
         let mut folded: Vec<RingEntry<E>> = Vec::with_capacity(take);
         for entry in self.ring.drain(..take) {
             if let Some(prev) = folded.last_mut()
-                && merge(&mut prev.envelope.event, &entry.envelope.event)
+                && merge(
+                    &mut prev.envelope.event,
+                    &entry.envelope.event,
+                    shrink_bytes_only,
+                )
             {
                 prev.envelope.first_seq = Some(prev.first_seq);
                 prev.envelope.seq = entry.envelope.seq;
                 prev.envelope.ts_ms = entry.envelope.ts_ms;
                 prev.bytes = (self.size_of)(&prev.envelope.event);
-            } else {
-                folded.push(entry);
+                continue;
             }
+            folded.push(entry);
         }
         for entry in folded.into_iter().rev() {
             self.ring.push_front(entry);
@@ -187,12 +220,33 @@ impl<E> HubState<E> {
 /// A broadcast hub: numbers every event, keeps the newest ones in a bounded ring and delivers to
 /// any number of subscribers, replaying the ring to a late one.
 ///
-/// Delivery happens under the hub's lock so order and replay are gap-free: a sink must be
-/// non-blocking (a channel send), and must not call back into the hub.
+/// Event numbering, optional companion commits ([`EventHub::emit_with`]), and replay-ring updates
+/// happen inside the hub's commit lock in strict sequence order. Live delivery to external sinks
+/// happens outside the hub and companion locks, serialized in sequence order. Concurrent emitters
+/// wait for delivery; an emit from a sink callback is queued until the current delivery finishes.
+/// Sinks should remain non-blocking (for example, a channel send). `subscribe` replay still holds
+/// the hub lock to stay atomic with registration.
 pub struct EventHub<E: Clone + Send + Sync + 'static> {
     state: Mutex<HubState<E>>,
+    delivery_finished: Condvar,
     /// The same estimator as [`HubState::size_of`], callable without the lock.
     size_of: fn(&E) -> usize,
+}
+
+/// Resets [`HubState::draining`] if an external sink panics while the hub lock is released.
+struct DrainGuard<'a, E: Clone + Send + Sync + 'static> {
+    hub: &'a EventHub<E>,
+    active: bool,
+}
+
+impl<E: Clone + Send + Sync + 'static> Drop for DrainGuard<'_, E> {
+    fn drop(&mut self) {
+        if self.active {
+            let mut state = self.hub.lock();
+            state.draining = None;
+            self.hub.delivery_finished.notify_all();
+        }
+    }
 }
 
 impl<E: Clone + Send + Sync + 'static> EventHub<E> {
@@ -205,10 +259,10 @@ impl<E: Clone + Send + Sync + 'static> EventHub<E> {
 
     /// A hub whose replay ring holds at most `ring_events` events and about `ring_bytes` bytes
     /// (`size_of` estimates one event). When a limit is exceeded, adjacent events that `merge`
-    /// accepts in the older half of the ring are folded first (`merge(prev, next)` appends `next`
-    /// to `prev` and returns `true`, or returns `false` and leaves `prev` untouched), then the
-    /// oldest events are evicted.
-    ///
+    /// accepts in the older half of the ring are folded first (`merge(prev, next, shrink_only)`
+    /// appends `next` to `prev` and returns `true`, or returns `false` and leaves `prev`
+    /// untouched; when `shrink_only` is `true`, only folds that shrink byte usage may return
+    /// `true`), then the oldest events are evicted.
     /// A folded replay event carries the sequence number of the last event it absorbed and, in
     /// [`Sequenced::first_seq`], the first one, so a replay can skip numbers without looking like
     /// a loss. A subscriber resuming from a number *inside* a folded span gets
@@ -219,15 +273,19 @@ impl<E: Clone + Send + Sync + 'static> EventHub<E> {
         ring_events: usize,
         ring_bytes: usize,
         size_of: fn(&E) -> usize,
-        merge: Option<fn(&mut E, &E) -> bool>,
+        merge: Option<fn(&mut E, &E, bool) -> bool>,
     ) -> Self {
         Self {
+            delivery_finished: Condvar::new(),
             size_of,
             state: Mutex::new(HubState {
                 next_seq: 1,
                 ring: VecDeque::new(),
                 ring_bytes: 0,
                 emits_since_compaction: 0,
+                bytes_since_compaction: 0,
+                #[cfg(test)]
+                compactions: 0,
                 max_events: ring_events,
                 max_bytes: ring_bytes,
                 size_of,
@@ -235,6 +293,9 @@ impl<E: Clone + Send + Sync + 'static> EventHub<E> {
                 max_subscribers,
                 next_subscription: 1,
                 subscribers: Vec::new(),
+                pending_delivery: VecDeque::new(),
+                draining: None,
+                deliver_buf: Vec::new(),
             }),
         }
     }
@@ -246,25 +307,119 @@ impl<E: Clone + Send + Sync + 'static> EventHub<E> {
     /// Numbers `event`, remembers it and delivers it to every subscriber (dropping those whose
     /// consumer is gone). Returns its sequence number.
     pub fn emit(&self, event: E) -> u64 {
+        self.emit_with(event, |_, _| {})
+    }
+
+    /// Numbers `event`, runs `commit(seq, &event)` inside the hub's minimal commit lock, records
+    /// the event in the replay ring, and releases the hub lock before notifying subscribers in
+    /// strict sequence order.
+    ///
+    /// `size_of(&event)` still runs before acquiring the hub lock. `commit` runs in exact sequence
+    /// order so companion state can record the committed `seq` atomically with the hub; `commit`
+    /// must be fast and must not call back into the hub.
+    pub fn emit_with(&self, event: E, commit: impl FnOnce(u64, &E)) -> u64 {
         // Sized before the lock: measuring a big event must not stall every subscriber and
         // emitter of the hub.
         let bytes = (self.size_of)(&event);
         let mut state = self.lock();
+        let emitter = std::thread::current().id();
+        while state.draining.is_some_and(|owner| owner != emitter) {
+            state = self
+                .delivery_finished
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        let seq = state.next_seq;
+        commit(seq, &event);
+        state.next_seq += 1;
         let envelope = Sequenced {
-            seq: state.next_seq,
+            seq,
             ts_ms: now_ms(),
             first_seq: None,
             event,
         };
-        state.next_seq += 1;
+        let idle_and_empty = state.draining.is_none()
+            && state.subscribers.is_empty()
+            && state.pending_delivery.is_empty();
         if state.max_events > 0 {
+            if idle_and_empty {
+                state.remember(envelope, bytes);
+                return seq;
+            }
             state.remember(envelope.clone(), bytes);
+        } else if idle_and_empty {
+            return seq;
         }
-        let seq = envelope.seq;
-        state
-            .subscribers
-            .retain(|(_, sink)| sink.emit(envelope.clone()));
+        if state.draining.is_some() {
+            state.pending_delivery.push_back(envelope);
+            return seq;
+        }
+        state.draining = Some(emitter);
+        let first = if let Some(front) = state.pending_delivery.pop_front() {
+            state.pending_delivery.push_back(envelope);
+            front
+        } else {
+            envelope
+        };
+        self.drain_pending(state, first);
         seq
+    }
+
+    fn drain_pending<'a>(
+        &'a self,
+        mut state: std::sync::MutexGuard<'a, HubState<E>>,
+        first: Sequenced<E>,
+    ) {
+        let mut guard = DrainGuard {
+            hub: self,
+            active: false,
+        };
+        let mut targets = std::mem::take(&mut state.deliver_buf);
+        let mut dead: Vec<u64> = Vec::new();
+        let mut removed_sinks: Vec<Arc<dyn EventSink<Sequenced<E>>>> = Vec::new();
+        let mut next = Some(first);
+        while let Some(envelope) = next {
+            targets.clear();
+            for sub in &state.subscribers {
+                if envelope.seq >= sub.min_seq {
+                    targets.push((sub.id, Arc::clone(&sub.sink)));
+                }
+            }
+            drop(state);
+            guard.active = true;
+            removed_sinks.clear();
+            dead.clear();
+            if let Some((last_id, last_sink)) = targets.pop() {
+                for (id, sink) in targets.drain(..) {
+                    if !sink.emit(envelope.clone()) {
+                        dead.push(id);
+                    }
+                }
+                if !last_sink.emit(envelope) {
+                    dead.push(last_id);
+                }
+            }
+            guard.active = false;
+
+            state = self.lock();
+            if !dead.is_empty() {
+                state.subscribers.retain(|sub| {
+                    if dead.contains(&sub.id) {
+                        removed_sinks.push(Arc::clone(&sub.sink));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            next = state.pending_delivery.pop_front();
+        }
+        targets.clear();
+        state.deliver_buf = targets;
+        state.draining = None;
+        self.delivery_finished.notify_all();
+        drop(state);
+        drop(removed_sinks);
     }
 
     /// The sequence number of the latest event, or 0 before the first.
@@ -326,7 +481,7 @@ impl<E: Clone + Send + Sync + 'static> EventHub<E> {
         let mut state = self.lock();
         // A consumer that is gone but was never emitted to (a reloaded page) must not hold a
         // slot: probe before counting.
-        state.subscribers.retain(|(_, sink)| !sink.is_gone());
+        state.subscribers.retain(|sub| !sub.sink.is_gone());
         if state.subscribers.len() >= state.max_subscribers {
             return Err(AppError::conflict("too many subscribers"));
         }
@@ -376,7 +531,8 @@ impl<E: Clone + Send + Sync + 'static> EventHub<E> {
         }
         let id = state.next_subscription;
         state.next_subscription += 1;
-        state.subscribers.push((id, sink));
+        let min_seq = state.next_seq;
+        state.subscribers.push(Subscriber { id, min_seq, sink });
         Ok(id)
     }
 
@@ -385,15 +541,23 @@ impl<E: Clone + Send + Sync + 'static> EventHub<E> {
     /// # Errors
     /// [`AppError::Conflict`] when the hub has too many subscribers.
     pub fn subscribe_live(&self, sink: Arc<dyn EventSink<Sequenced<E>>>) -> Result<u64, AppError> {
-        let last = self.last_seq();
-        self.subscribe(Some(last), sink)
+        let mut state = self.lock();
+        state.subscribers.retain(|sub| !sub.sink.is_gone());
+        if state.subscribers.len() >= state.max_subscribers {
+            return Err(AppError::conflict("too many subscribers"));
+        }
+        let id = state.next_subscription;
+        state.next_subscription += 1;
+        let min_seq = state.next_seq;
+        state.subscribers.push(Subscriber { id, min_seq, sink });
+        Ok(id)
     }
 
     /// Ends a subscription; returns whether it was still active.
     pub fn unsubscribe(&self, subscription_id: u64) -> bool {
         let mut state = self.lock();
         let before = state.subscribers.len();
-        state.subscribers.retain(|(id, _)| *id != subscription_id);
+        state.subscribers.retain(|sub| sub.id != subscription_id);
         state.subscribers.len() != before
     }
 }
@@ -616,7 +780,10 @@ mod tests {
         }
     }
 
-    fn merge_ref(prev: &mut Ev, next: &Ev) -> bool {
+    fn merge_ref(prev: &mut Ev, next: &Ev, shrink_only: bool) -> bool {
+        if shrink_only {
+            return false;
+        }
         match (prev, next) {
             (Ev::Text(a), Ev::Text(b)) | (Ev::Reason(a), Ev::Reason(b)) => {
                 a.push_str(b);
@@ -661,6 +828,104 @@ mod tests {
         let error = hub.subscribe(Some(2), ev_collector().1).unwrap_err();
         assert!(matches!(error, AppError::Conflict { .. }), "{error:?}");
         assert!(hub.lock().ring_bytes <= 20);
+    }
+
+    #[test]
+    fn byte_pressure_evicts_oldest_entries_without_folding_away_extra_history() {
+        let hub = EventHub::<Ev>::with_limits(4, 100, 5, size_of, Some(merge_ref));
+        for chunk in ["a", "b", "c", "d", "e", "f"] {
+            hub.emit(text(chunk));
+        }
+        let (seen, sink) = ev_collector();
+        hub.subscribe(Some(1), sink).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (2, text("b")),
+                (3, text("c")),
+                (4, text("d")),
+                (5, text("e")),
+                (6, text("f"))
+            ]
+        );
+    }
+
+    #[test]
+    fn byte_pressure_still_folds_shrinking_output_deltas_to_preserve_earlier_events() {
+        fn merge_tail_capped(prev: &mut Ev, next: &Ev, _shrink_only: bool) -> bool {
+            if let (Ev::Text(a), Ev::Text(b)) = (prev, next) {
+                a.push_str(b);
+                if a.len() > 10 {
+                    let cut = a.len() - 10;
+                    a.drain(..cut);
+                }
+                true
+            } else {
+                false
+            }
+        }
+
+        // Ring holds up to 100 events and 60 bytes; an initial Mark(1) (8 B) followed by eight
+        // 8-byte output chunks (64 B raw) exceeds the byte cap without exceeding the event cap.
+        // Shrinking folds keep the older half within 10 B so Mark(1) at seq 1 survives.
+        let hub = EventHub::<Ev>::with_limits(4, 100, 60, size_of, Some(merge_tail_capped));
+        hub.emit(Ev::Mark(1));
+        for i in 0..8_u32 {
+            hub.emit(Ev::Text(format!("{i:08}")));
+        }
+        let (seen, sink) = ev_collector();
+        hub.subscribe(None, sink).unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.first(), Some(&(1, Ev::Mark(1))));
+        assert!(hub.lock().ring_bytes <= 60);
+    }
+
+    #[test]
+    fn steady_state_byte_pressure_throttles_compaction_and_skips_non_shrinking_merges() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static MERGE_CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn merge_tracked(prev: &mut Ev, next: &Ev, shrink_only: bool) -> bool {
+            MERGE_CALLS.fetch_add(1, Ordering::Relaxed);
+            merge_ref(prev, next, shrink_only)
+        }
+
+        MERGE_CALLS.store(0, Ordering::Relaxed);
+        // 20-slot, 80-byte ring filled with 8-byte unmergeable marks (10 marks = 80 B) plus
+        // non-shrinking 4-byte text deltas. Once at capacity, 200 further 4-byte emits (800 B =
+        // 10x max_bytes) must compact only once per quarter-ring of bytes/events instead of on
+        // every emit, and never clone or mutate under `shrink_only`.
+        let hub = EventHub::<Ev>::with_limits(4, 20, 80, size_of, Some(merge_tracked));
+        for n in 0..10 {
+            hub.emit(Ev::Mark(n));
+        }
+        let baseline = hub.lock().compactions;
+        for _ in 0..200 {
+            hub.emit(text("abcd"));
+        }
+        let compactions = hub.lock().compactions - baseline;
+        assert!(
+            (1..=45).contains(&compactions),
+            "expected throttled compactions, got {compactions}"
+        );
+        assert!(hub.lock().ring_bytes <= 80);
+        assert!(MERGE_CALLS.load(Ordering::Relaxed) > 0);
+    }
+
+    #[test]
+    fn live_subscriptions_succeed_while_a_zero_capacity_ring_is_emitting() {
+        let hub = Arc::new(EventHub::new(1, 0));
+        std::thread::scope(|scope| {
+            let producer = hub.clone();
+            scope.spawn(move || {
+                for _ in 0..20_000 {
+                    producer.emit("event");
+                }
+            });
+            for _ in 0..500 {
+                let id = hub.subscribe_live(collector().1).unwrap();
+                assert!(hub.unsubscribe(id));
+            }
+        });
     }
 
     #[test]
@@ -834,5 +1099,124 @@ mod tests {
             })
             .collect();
         assert_eq!(joined, expected);
+    }
+
+    #[test]
+    fn emit_with_commits_under_hub_lock_and_allows_reentrant_callbacks() {
+        let size_called_unlocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hub = Arc::new(EventHub::<&'static str>::new(4, 16));
+        let live: Arc<Mutex<(u64, Vec<&'static str>)>> = Arc::default();
+        let observed: Arc<Mutex<Vec<(u64, u64, u64)>>> = Arc::default();
+
+        let hub_cb = Arc::clone(&hub);
+        let live_cb = Arc::clone(&live);
+        let observed_cb = Arc::clone(&observed);
+        let reentered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reentered_cb = Arc::clone(&reentered);
+        let flag_cb = Arc::clone(&size_called_unlocked);
+        hub.subscribe_live(Arc::new(move |event: Sequenced<&'static str>| {
+            // Both hub and companion locks are released before sink.emit runs.
+            let live_seq = live_cb.lock().unwrap().0;
+            let hub_seq = hub_cb.last_seq();
+            observed_cb
+                .lock()
+                .unwrap()
+                .push((event.seq, live_seq, hub_seq));
+            if event.event == "first"
+                && !reentered_cb.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                let live_inner = Arc::clone(&live_cb);
+                let seq2 = hub_cb.emit_with("second", |seq, ev| {
+                    let mut guard = live_inner.lock().unwrap();
+                    guard.0 = seq;
+                    guard.1.push(*ev);
+                });
+                assert_eq!(seq2, 2);
+                flag_cb.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            true
+        }))
+        .unwrap();
+
+        let live_outer = Arc::clone(&live);
+        let seq1 = hub.emit_with("first", |seq, ev| {
+            let mut guard = live_outer.lock().unwrap();
+            guard.0 = seq;
+            guard.1.push(*ev);
+        });
+        assert_eq!(seq1, 1);
+        assert!(size_called_unlocked.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(*live.lock().unwrap(), (2, vec!["first", "second"]));
+        // Delivery stays strictly ordered: first (seq 1) completes before second (seq 2).
+        assert_eq!(*observed.lock().unwrap(), vec![(1, 1, 1), (2, 2, 2)]);
+    }
+
+    #[test]
+    fn concurrent_emit_with_keeps_commit_and_delivery_strictly_ordered() {
+        let hub = Arc::new(EventHub::<u64>::new(4, 64));
+        let committed: Arc<Mutex<Vec<u64>>> = Arc::default();
+        let delivered: Arc<Mutex<Vec<u64>>> = Arc::default();
+        let delivered_cb = Arc::clone(&delivered);
+        let hub_cb = Arc::clone(&hub);
+        hub.subscribe_live(Arc::new(move |event: Sequenced<u64>| {
+            // Reentrant read of hub.last_seq() while other threads emit concurrently.
+            assert!(hub_cb.last_seq() >= event.seq);
+            delivered_cb.lock().unwrap().push(event.seq);
+            true
+        }))
+        .unwrap();
+
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let hub = Arc::clone(&hub);
+                let committed = Arc::clone(&committed);
+                scope.spawn(move || {
+                    for i in 0..50_u64 {
+                        hub.emit_with(i, |seq, _| {
+                            committed.lock().unwrap().push(seq);
+                        });
+                    }
+                });
+            }
+        });
+
+        let expected: Vec<u64> = (1..=200).collect();
+        assert_eq!(*committed.lock().unwrap(), expected);
+        assert_eq!(*delivered.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn concurrent_emit_waits_for_the_previous_delivery() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+
+        let hub = Arc::new(EventHub::new(1, 4));
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let release_rx = Mutex::new(release_rx);
+        hub.subscribe_live(Arc::new(move |event: Sequenced<u64>| {
+            if event.seq == 1 {
+                entered_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+            true
+        }))
+        .unwrap();
+
+        let first_hub = Arc::clone(&hub);
+        let first = std::thread::spawn(move || first_hub.emit(1));
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (started_tx, started_rx) = channel();
+        let (finished_tx, finished_rx) = channel();
+        let second = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            finished_tx.send(hub.emit(2)).unwrap();
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let early = finished_rx.recv_timeout(Duration::from_millis(50));
+        release_tx.send(()).unwrap();
+        assert_eq!(first.join().unwrap(), 1);
+        second.join().unwrap();
+        assert_eq!(early, Err(RecvTimeoutError::Timeout));
+        assert_eq!(finished_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 2);
     }
 }

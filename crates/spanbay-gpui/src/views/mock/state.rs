@@ -164,6 +164,10 @@ pub struct MockView {
     pub resp_latency_input: Entity<InputState>,
     pub resp_body_editor: Entity<EditorState>,
     pub resp_file_input: Entity<InputState>,
+    /// `(fnv1a(body), byte_len, is_valid_json)` refreshed on editor Change / `sync_inputs`,
+    /// avoiding per-frame String allocation and hashing during `render()`.
+    pub(super) resp_body_json_cache: (u64, usize, bool),
+    pub(super) resp_body_non_empty: bool,
     pub stream_interval_input: Entity<InputState>,
     pub stream_ev_name_input: Entity<InputState>,
     pub stream_ev_data_input: Entity<InputState>,
@@ -185,7 +189,9 @@ pub struct MockView {
     pub import_editor: Entity<EditorState>,
 
     // Modal, feedback, sync flags, handoff
+    pub draft_version: u64,
     pub try_it_busy: bool,
+    pub callback_test_busy: bool,
     pub try_it_result: Option<(u16, u64, String, String)>,
     pub active_modal: Option<MockModal>,
     pub(super) focus_handle: FocusHandle,
@@ -203,6 +209,23 @@ pub struct MockView {
     pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 impl MockView {
+    /// Refreshes the cached JSON-validity badge state from `body` without per-frame allocations.
+    pub(super) fn refresh_resp_body_json(&mut self, body: &str) {
+        self.resp_body_non_empty = !body.trim().is_empty();
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in body.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let len = body.len();
+        if self.resp_body_json_cache.0 == hash && self.resp_body_json_cache.1 == len {
+            return;
+        }
+        let valid =
+            self.resp_body_non_empty && serde_json::from_str::<serde::de::IgnoredAny>(body).is_ok();
+        self.resp_body_json_cache = (hash, len, valid);
+    }
+
     #[must_use]
     pub fn status_of(&self, server_id: &str) -> Option<&MockServerStatusDto> {
         self.statuses.get(server_id)
@@ -213,6 +236,7 @@ impl MockView {
         self.statuses.get(server_id).is_some_and(|s| s.running)
     }
 
+    /// Runs a workspace-scoped blocking task and drops stale callbacks if workspace changed.
     pub(super) fn run_blocking<T, Work, Done>(
         &mut self,
         cx: &mut Context<Self>,
@@ -223,9 +247,17 @@ impl MockView {
         Work: FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
         Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        self.pending_tasks.spawn_blocking(cx, work, done);
+        let expected_ws = self.workspace_id.clone();
+        self.pending_tasks
+            .spawn_blocking(cx, work, move |this, res, cx| {
+                if this.workspace_id != expected_ws {
+                    return;
+                }
+                done(this, res, cx);
+            });
     }
 
+    /// Runs a workspace-scoped async task and drops stale callbacks if workspace changed.
     pub(super) fn run_async<T, Fut, Work, Done>(
         &mut self,
         cx: &mut Context<Self>,
@@ -237,9 +269,15 @@ impl MockView {
         Work: FnOnce(spanbay_desktop::core::app::AppState) -> Fut + Send + 'static,
         Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     {
-        self.pending_tasks.spawn_async(cx, work, done);
+        let expected_ws = self.workspace_id.clone();
+        self.pending_tasks
+            .spawn_async(cx, work, move |this, res, cx| {
+                if this.workspace_id != expected_ws {
+                    return;
+                }
+                done(this, res, cx);
+            });
     }
-
     #[must_use]
     pub fn selected_route(&self) -> Option<&MockRoute> {
         let srv = self.draft.as_ref()?;
@@ -518,8 +556,10 @@ impl MockView {
                     cx,
                 );
             });
+            let body_for_editor = if is_file { String::new() } else { rp.body };
+            self.refresh_resp_body_json(&body_for_editor);
             self.resp_body_editor.update(cx, |s, cx| {
-                s.set_value(if is_file { String::new() } else { rp.body }, window, cx);
+                s.set_value(body_for_editor, window, cx);
             });
             let interval = rp
                 .stream
@@ -548,5 +588,83 @@ impl MockView {
                 .update(cx, |s, cx| s.set_value(c.body, window, cx));
         }
         self.syncing = false;
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod mock_guard_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use gpui_kit::TestAppContext;
+    use spanbay_desktop::core::app::factory_service::mock_server_new;
+    use spanbay_desktop::core::app::{
+        mock_server_save_impl, settings_get_impl, workspace_create_impl,
+    };
+    use spanbay_desktop::runtime::DesktopRuntime;
+    use spanbay_desktop::theme::PaletteId;
+
+    use crate::bridge::CoreBridge;
+    use crate::ui::apply_palette;
+    use crate::views::mock::MockView;
+
+    #[gpui_kit::test]
+    fn save_draft_preserves_concurrent_edits_and_json_cache_tracks_length(cx: &mut TestAppContext) {
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        workspace_create_impl(rt.state(), "ws-mock".into(), "Mock WS".into()).unwrap();
+        let srv = mock_server_new(rt.state(), "ws-mock").unwrap();
+        let saved = mock_server_save_impl(rt.state(), srv).unwrap();
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) =
+            cx.add_window_view(|window, cx| MockView::new(Some("ws-mock".into()), window, cx));
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                // Verify (hash, len, valid) JSON cache without per-frame allocation.
+                this.refresh_resp_body_json(r#"{"ok":true}"#);
+                assert!(this.resp_body_non_empty);
+                assert!(this.resp_body_json_cache.2);
+                assert_eq!(this.resp_body_json_cache.1, 11);
+                this.refresh_resp_body_json("not json");
+                assert!(this.resp_body_non_empty);
+                assert!(!this.resp_body_json_cache.2);
+                assert_eq!(this.resp_body_json_cache.1, 8);
+
+                // Hydrate saved server and kick off save_draft, then mutate draft before callback lands.
+                this.selected_id = Some(saved.id.clone());
+                this.draft = Some(saved.clone());
+                this.sync_inputs(window, cx);
+                this.save_draft(cx);
+                if let Some(d) = this.draft.as_mut() {
+                    d.name = "Edited While Saving".to_owned();
+                }
+                this.dirty = true;
+                this.draft_version = this.draft_version.wrapping_add(1);
+            });
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.update(|_, cx| view.read(cx).pending_tasks.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        visual.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(
+                v.dirty,
+                "concurrent edit during save_draft must keep draft dirty"
+            );
+            assert_eq!(
+                v.draft.as_ref().map(|d| d.name.as_str()),
+                Some("Edited While Saving"),
+                "save_draft callback must not overwrite newer user edits"
+            );
+        });
     }
 }

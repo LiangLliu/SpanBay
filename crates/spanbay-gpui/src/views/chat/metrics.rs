@@ -10,6 +10,63 @@ use crate::ui::{h_row, mono_font_family, palette, popover, popover_trigger_btn, 
 
 use super::ChatView;
 
+/// One memoized tool-call argument parse: hash, byte length, raw text, and parsed value.
+type ToolArgsEntry = (u64, usize, std::rc::Rc<str>, std::rc::Rc<serde_json::Value>);
+
+thread_local! {
+    /// Bounded memo of parsed tool-call argument objects shared by render-time summaries.
+    /// Keyed by `(fnv1a, length)` and verified against the raw text to stay collision-free.
+    static TOOL_ARGS_CACHE: std::cell::RefCell<Vec<ToolArgsEntry>> =
+        std::cell::RefCell::new(Vec::with_capacity(64));
+}
+
+const TOOL_ARGS_CACHE_CAP: usize = 64;
+const TOOL_ARGS_CACHE_MAX_BYTES: usize = 16 * 1024;
+
+/// Parses a tool-call argument JSON string once per unique text; render loops reuse the cached DOM.
+///
+/// Payloads larger than 16 KiB bypass the process-wide cache so large write/edit tool arguments
+/// are not pinned in UI-thread memory, and cache hits promote entries to the tail (LRU).
+#[must_use]
+pub fn cached_tool_args(args: &str) -> Option<std::rc::Rc<serde_json::Value>> {
+    if args.len() > TOOL_ARGS_CACHE_MAX_BYTES {
+        return serde_json::from_str::<serde_json::Value>(args)
+            .ok()
+            .map(std::rc::Rc::new);
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in args.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    if let Some(hit) = TOOL_ARGS_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let pos = cache.iter().position(|(h, len, raw, _)| {
+            *h == hash && *len == args.len() && raw.as_ref() == args
+        })?;
+        let entry = cache.remove(pos);
+        let val = std::rc::Rc::clone(&entry.3);
+        cache.push(entry);
+        Some(val)
+    }) {
+        return Some(hit);
+    }
+    let parsed = std::rc::Rc::new(serde_json::from_str::<serde_json::Value>(args).ok()?);
+    TOOL_ARGS_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= TOOL_ARGS_CACHE_CAP {
+            cache.remove(0);
+        }
+        cache.push((
+            hash,
+            args.len(),
+            std::rc::Rc::from(args),
+            std::rc::Rc::clone(&parsed),
+        ));
+    });
+    Some(parsed)
+}
+
 /// Extracts inline `<think>...</think>` or `<thinking>...</thinking>` blocks from text.
 #[must_use]
 pub fn extract_inline_thinking(raw: &str, streaming: bool) -> (Vec<String>, String) {
@@ -318,6 +375,58 @@ mod tests {
         assert_eq!(
             format_cost_micro(15_000, Some("USD")).as_deref(),
             Some("US$0.015")
+        );
+    }
+}
+
+#[cfg(test)]
+mod tool_args_cache_tests {
+    use super::{TOOL_ARGS_CACHE_CAP, TOOL_ARGS_CACHE_MAX_BYTES, cached_tool_args};
+
+    #[test]
+    fn identical_tool_args_reuse_the_same_parsed_document() {
+        let args = r#"{"cmd":"ls -la","description":"list"}"#;
+        let first = cached_tool_args(args).expect("valid JSON parses");
+        let second = cached_tool_args(args).expect("cached JSON parses");
+        assert!(std::rc::Rc::ptr_eq(&first, &second));
+        assert_eq!(first["cmd"], "ls -la");
+
+        let other = cached_tool_args(r#"{"cmd":"pwd"}"#).expect("valid JSON parses");
+        assert!(!std::rc::Rc::ptr_eq(&first, &other));
+        assert!(cached_tool_args("not json").is_none());
+    }
+
+    #[test]
+    fn oversized_tool_args_bypass_cache() {
+        let big_val = "x".repeat(TOOL_ARGS_CACHE_MAX_BYTES + 64);
+        let big = format!(r#"{{"body":"{big_val}"}}"#);
+        assert!(big.len() > TOOL_ARGS_CACHE_MAX_BYTES);
+        let a = cached_tool_args(&big).expect("oversized JSON still parses");
+        let b = cached_tool_args(&big).expect("oversized JSON still parses");
+        assert!(
+            !std::rc::Rc::ptr_eq(&a, &b),
+            "arguments over 16 KiB must not be retained in the thread-local cache"
+        );
+    }
+
+    #[test]
+    fn cache_hits_promote_entries_for_lru_eviction() {
+        let hot = r#"{"lru":"hot-entry"}"#;
+        let hot_rc = cached_tool_args(hot).unwrap();
+        // Fill almost to cap, then touch `hot` so it moves to the tail.
+        for i in 0..(TOOL_ARGS_CACHE_CAP - 1) {
+            let s = format!(r#"{{"lru":"fill-{i}"}}"#);
+            assert!(cached_tool_args(&s).is_some());
+        }
+        let hot_again = cached_tool_args(hot).unwrap();
+        assert!(std::rc::Rc::ptr_eq(&hot_rc, &hot_again));
+
+        // Insert one more item: the oldest cold entry is evicted, while `hot` survives.
+        assert!(cached_tool_args(r#"{"lru":"overflow"}"#).is_some());
+        let hot_after = cached_tool_args(hot).unwrap();
+        assert!(
+            std::rc::Rc::ptr_eq(&hot_rc, &hot_after),
+            "recently hit entry must survive LRU eviction"
         );
     }
 }

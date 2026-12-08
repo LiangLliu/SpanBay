@@ -395,7 +395,9 @@ fn render_board_groups(
     cx: &mut Context<RunsView>,
 ) -> AnyElement {
     let ch = crate::ui::tr(cx).chat();
-    let query = view.search_input.read(cx).value().trim().to_lowercase();
+    let search = view.search_input.read(cx);
+    let raw_query = search.value();
+    let query = raw_query.trim();
     let now_ms = spanbay_desktop::core::app::current_time_ms();
 
     let matches_row = |row: &AgentBoardRow| -> bool {
@@ -422,17 +424,17 @@ fn render_board_groups(
         if query.is_empty() {
             return true;
         }
-        row.title.to_lowercase().contains(&query)
-            || row.run.model_label.to_lowercase().contains(&query)
+        crate::ui::contains_case_insensitive(&row.title, query)
+            || crate::ui::contains_case_insensitive(&row.run.model_label, query)
             || row
                 .run
                 .error
                 .as_deref()
-                .is_some_and(|e| e.to_lowercase().contains(&query))
+                .is_some_and(|e| crate::ui::contains_case_insensitive(e, query))
             || row
                 .pending_approval
                 .as_ref()
-                .is_some_and(|a| a.summary.to_lowercase().contains(&query))
+                .is_some_and(|a| crate::ui::contains_case_insensitive(&a.summary, query))
     };
 
     let needs_rows: Vec<&AgentBoardRow> =
@@ -504,7 +506,9 @@ fn render_board_groups(
 
 fn render_all_history_list(view: &RunsView, cx: &mut Context<RunsView>) -> AnyElement {
     let ch = crate::ui::tr(cx).chat();
-    let query = view.search_input.read(cx).value().trim().to_lowercase();
+    let search = view.search_input.read(cx);
+    let raw_query = search.value();
+    let query = raw_query.trim();
     let now_ms = spanbay_desktop::core::app::current_time_ms();
 
     let filtered: Vec<&SessionRunHistoryItem> = view
@@ -529,17 +533,17 @@ fn render_all_history_list(view: &RunsView, cx: &mut Context<RunsView>) -> AnyEl
             if query.is_empty() {
                 return true;
             }
-            item.title.to_lowercase().contains(&query)
-                || item.run.model_label.to_lowercase().contains(&query)
+            crate::ui::contains_case_insensitive(&item.title, query)
+                || crate::ui::contains_case_insensitive(&item.run.model_label, query)
                 || item
                     .prompt_preview
                     .as_deref()
-                    .is_some_and(|p| p.to_lowercase().contains(&query))
+                    .is_some_and(|p| crate::ui::contains_case_insensitive(p, query))
                 || item
                     .run
                     .error
                     .as_deref()
-                    .is_some_and(|e| e.to_lowercase().contains(&query))
+                    .is_some_and(|e| crate::ui::contains_case_insensitive(e, query))
         })
         .collect();
 

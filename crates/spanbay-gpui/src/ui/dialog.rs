@@ -94,36 +94,6 @@ pub fn modal_dialog_tracked(
     )
 }
 
-/// Renders a full-window modal dialog with a muted subtitle line below the title in the header.
-#[allow(clippy::too_many_arguments)]
-#[must_use]
-pub fn modal_dialog_with_subtitle(
-    id: impl Into<SharedString>,
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    width_px: f32,
-    body: AnyElement,
-    footer: AnyElement,
-    window: &Window,
-    cx: &App,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
-) -> AnyElement {
-    toned_modal_dialog_inner(
-        id.into(),
-        title.into(),
-        Some(subtitle.into()),
-        None,
-        true,
-        width_px,
-        body,
-        footer,
-        None,
-        window,
-        cx,
-        on_close,
-    )
-}
-
 /// Renders a full-window modal dialog with a subtitle while tracking `focus` on its backdrop.
 #[allow(clippy::too_many_arguments)]
 #[must_use]

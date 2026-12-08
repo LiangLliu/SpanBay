@@ -435,11 +435,14 @@ async fn at_most_twenty_sends_per_run_and_a_new_run_starts_fresh() {
     for _ in 0..20 {
         let out = {
             let ctx = world.ctx_in(SESSION, "run_x");
+            // A send runs only the call its inspection recorded.
+            crate::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
             crate::agent::tools::AgentTool::call(&tool, &ctx, args.clone()).await
         };
         assert!(!out.is_error, "{}", text(&out));
     }
     let ctx = world.ctx_in(SESSION, "run_x");
+    crate::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
     let refused = crate::agent::tools::AgentTool::call(&tool, &ctx, args.clone()).await;
     assert!(
         refused.is_error && text(&refused).contains("At most 20 sends per turn."),
@@ -448,6 +451,7 @@ async fn at_most_twenty_sends_per_run_and_a_new_run_starts_fresh() {
     );
     assert_eq!(world.fake.requests().len(), 20);
     let ctx = world.ctx_in(SESSION, "run_y");
+    crate::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
     assert!(
         !crate::agent::tools::AgentTool::call(&tool, &ctx, args)
             .await
@@ -902,9 +906,26 @@ async fn a_call_whose_target_changed_after_its_card_sends_nothing() {
         .unwrap();
     request.url = "{{base_url}}/elsewhere".into();
     world.state.store().save_request(&request).unwrap();
-    let out = call(&tool, &world, args).await;
+    let out = crate::agent::tools::AgentTool::call(&tool, &world.ctx(), args).await;
     assert!(out.is_error);
     assert!(text(&out).contains("changed after it was approved"));
+    assert!(world.fake.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_evicted_inspection_cannot_authorize_a_send() {
+    use crate::agent::tools::AgentTool;
+    let world = World::new().await;
+    let tool = SendRequestTool::new();
+    let args = json!({"request_id": "req_inv"});
+    let mut ctx = world.ctx();
+    ctx.call_id = "old";
+    tool.inspect(&ctx, &args).unwrap();
+    for i in 0..super::super::send::RUNS_KEPT {
+        tool.remember_target(format!("new-{i}"), "other".into());
+    }
+    let out = tool.call(&ctx, args).await;
+    assert!(out.is_error);
     assert!(world.fake.requests().is_empty());
 }
 

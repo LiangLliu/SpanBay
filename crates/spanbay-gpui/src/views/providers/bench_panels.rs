@@ -8,7 +8,6 @@ use spanbay_desktop::core::app::{settings_reset_section_impl, settings_update_im
 use spanbay_desktop::core::llm::store::ProviderKey;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
-use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     Anchor, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary, h_row,
     number_field, palette, popover, progress_bar, section_heading, select_dropdown, select_pill,
@@ -68,7 +67,7 @@ impl BenchView {
         let clamped = c.clamp(1, 2);
         self.concurrency = clamped;
         let patch = serde_json::json!({ "providers": { "probe_concurrency": clamped } });
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSection::Ai, &patch),
             |this, res, cx| {
@@ -78,7 +77,6 @@ impl BenchView {
                 }
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 
@@ -109,7 +107,7 @@ impl BenchView {
                 "default_test_prompt": prompt,
             }
         });
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update_impl(state, CoreSection::Ai, &patch),
             |this, res, cx| {
@@ -130,7 +128,6 @@ impl BenchView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
         true
     }
@@ -144,7 +141,7 @@ impl BenchView {
         self.probe_prompt_input.update(cx, |i, cx| {
             i.set_value(defaults.default_test_prompt.clone(), window, cx)
         });
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             |state| {
                 settings_reset_section_impl(
@@ -172,7 +169,6 @@ impl BenchView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
         cx.notify();
     }
 }

@@ -25,11 +25,64 @@ use crate::ui::Tone;
 use super::state::{MockImportFormat, MockModal, MockSubTab, MockView};
 
 impl MockView {
+    pub fn save_draft(&mut self, cx: &mut Context<Self>) {
+        self.snapshot_inputs(cx);
+        let Some(draft) = self.draft.clone() else {
+            return;
+        };
+        let expected_id = self.selected_id.clone();
+        let saved_version = self.draft_version;
+        let saved_snapshot = draft.clone();
+        self.run_blocking(
+            cx,
+            move |state| mock_server_save_impl(state, draft),
+            move |this, res, cx| {
+                match res {
+                    Ok(saved) => {
+                        if let Some(slot) = this.servers.iter_mut().find(|s| s.id == saved.id) {
+                            *slot = saved.clone();
+                        } else {
+                            this.servers.push(saved.clone());
+                        }
+                        if this.selected_id == expected_id {
+                            let edited_during_save = this.draft_version != saved_version
+                                || this.draft.as_ref() != Some(&saved_snapshot);
+                            if edited_during_save {
+                                if let Some(cur) = this.draft.as_mut() {
+                                    cur.updated_at_ms = saved.updated_at_ms;
+                                }
+                                this.dirty = true;
+                            } else {
+                                this.draft = Some(saved.clone());
+                                this.dirty = false;
+                                this.pending_sync = true;
+                            }
+                        }
+                        let msg = if this.is_running(&saved.id) {
+                            crate::ui::Tr(this.lang)
+                                .mock()
+                                .actions_saved_and_hot_reloaded_running()
+                        } else {
+                            crate::ui::Tr(this.lang).mock().actions_saved_mock_server()
+                        };
+                        this.status_msg = Some((Tone::Success, msg.to_owned()));
+                        if let Some(ws) = this.workspace_id.clone() {
+                            this.refresh_statuses(ws, cx);
+                        }
+                    }
+                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                }
+                cx.notify();
+            },
+        );
+    }
+
     pub fn save_recorded_routes(&mut self, cx: &mut Context<Self>) {
         self.snapshot_inputs(cx);
         let (Some(ws_id), Some(srv)) = (self.workspace_id.clone(), self.draft.clone()) else {
             return;
         };
+        let expected_id = self.selected_id.clone();
         self.run_blocking(
             cx,
             move |state| {
@@ -43,24 +96,26 @@ impl MockView {
                 let saved = mock_server_save_impl(state, updated)?;
                 Ok::<_, AppError>((saved, added, res.skipped))
             },
-            |this, res, cx| {
+            move |this, res, cx| {
                 match res {
                     Ok((saved, added, skipped)) => {
-                        this.draft = Some(saved.clone());
                         if let Some(slot) = this.servers.iter_mut().find(|s| s.id == saved.id) {
-                            *slot = saved;
+                            *slot = saved.clone();
                         }
-                        this.dirty = false;
-                        this.pending_sync = true;
+                        if this.selected_id == expected_id {
+                            this.draft = Some(saved);
+                            this.dirty = false;
+                            this.pending_sync = true;
+                            if added > 0 {
+                                this.active_tab = MockSubTab::Routes;
+                            }
+                        }
                         this.status_msg = Some((
                             Tone::Success,
                             crate::ui::Tr(this.lang)
                                 .mock()
                                 .actions_edit_generated_route_s_from_recording(added, skipped),
                         ));
-                        if added > 0 {
-                            this.active_tab = MockSubTab::Routes;
-                        }
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                 }
@@ -97,10 +152,14 @@ impl MockView {
         let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
             return;
         };
+        let expected_id = Some(sid.clone());
         self.run_blocking(
             cx,
             move |state| mock_server_clear_logs_impl(state, ws_id, sid),
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.selected_id != expected_id {
+                    return;
+                }
                 match res {
                     Ok(()) => {
                         this.logs.clear();
@@ -141,10 +200,14 @@ impl MockView {
         let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
             return;
         };
+        let expected_id = Some(sid.clone());
         self.run_blocking(
             cx,
             move |state| mock_server_data_reset_impl(state, ws_id, sid, bucket_id),
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.selected_id != expected_id {
+                    return;
+                }
                 match res {
                     Ok(data) => {
                         this.live_data = Some(data);
@@ -232,6 +295,7 @@ impl MockView {
             return;
         }
         let ws_reload = ws_id.clone();
+        let expected_ws = ws_id.clone();
         self.run_blocking(
             cx,
             move |state| match format {
@@ -253,6 +317,9 @@ impl MockView {
                 }
             },
             move |this, res, cx| {
+                if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
+                    return;
+                }
                 match res {
                     Ok((first_id, count, warnings)) => {
                         this.active_modal = None;
@@ -291,17 +358,35 @@ impl MockView {
         }) else {
             return;
         };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                self.import_editor
-                    .update(cx, |s, cx| s.set_value(text, window, cx));
+        let win = window.window_handle();
+        let expected_ws = self.workspace_id.clone();
+        self.run_blocking(
+            cx,
+            move |_| {
+                spanbay_desktop::core::app::import_export_service::read_capped(
+                    &path,
+                    spanbay_desktop::core::app::import_export_service::MAX_IMPORT_FILE_BYTES,
+                    "mock import file",
+                )
+            },
+            move |this, res, cx| {
+                if this.workspace_id != expected_ws {
+                    return;
+                }
+                match res {
+                    Ok(text) => {
+                        let editor = this.import_editor.clone();
+                        cx.defer(move |cx| {
+                            let _ = win.update(cx, |_, window, cx| {
+                                editor.update(cx, |s, cx| s.set_value(text, window, cx));
+                            });
+                        });
+                    }
+                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                }
                 cx.notify();
-            }
-            Err(e) => {
-                self.status_msg = Some((Tone::Danger, e.to_string()));
-                cx.notify();
-            }
-        }
+            },
+        );
     }
 
     pub fn add_route(&mut self, kind: &'static str, cx: &mut Context<Self>) {
@@ -454,70 +539,5 @@ impl MockView {
             format: MockImportFormat::SpanBayJson,
         });
         cx.notify();
-    }
-
-    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.workspace_id.is_none() {
-            return false;
-        }
-        self.open_create_server_modal(window, cx);
-        true
-    }
-
-    pub fn handle_save_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.draft.is_none() {
-            return false;
-        }
-        self.save_draft(cx);
-        true
-    }
-
-    pub fn handle_duplicate_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.active_tab == MockSubTab::Routes
-            && let Some(route_id) = self.selected_route_id.clone().or_else(|| {
-                self.draft
-                    .as_ref()
-                    .and_then(|s| s.routes.first())
-                    .map(|r| r.id.clone())
-            })
-        {
-            self.duplicate_route(route_id, cx);
-            return true;
-        }
-        if self.selected_id.is_some() {
-            self.duplicate_selected(cx);
-            return true;
-        }
-        false
-    }
-
-    pub fn handle_find_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.workspace_id.is_none() {
-            return false;
-        }
-        let target = if self.active_tab == MockSubTab::Traffic {
-            &self.traffic_search_input
-        } else {
-            &self.search_input
-        };
-        target.update(cx, |i, cx| {
-            i.focus(window, cx);
-            i.select_all(window, cx);
-        });
-        cx.notify();
-        true
-    }
-
-    pub fn handle_rename_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.draft.is_none() {
-            return false;
-        }
-        self.active_tab = MockSubTab::Settings;
-        self.srv_name_input.update(cx, |i, cx| {
-            i.focus(window, cx);
-            i.select_all(window, cx);
-        });
-        cx.notify();
-        true
     }
 }

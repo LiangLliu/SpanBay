@@ -153,6 +153,22 @@ pub fn latest_applied(
     )
 }
 
+/// Whether any live gateway client still has a written config in the ledger: the check that
+/// replaces reading every client's latest write to answer the same yes/no.
+///
+/// # Errors
+/// [`AppError::Database`] on SQLite failure.
+pub fn has_applied_client_config(connection: &Connection) -> Result<bool, AppError> {
+    connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM llm_client_applied AS entry
+                           WHERE entry.client_id IN (SELECT id FROM llm_gateway_clients))",
+        )
+        .map_err(db)?
+        .query_row([], |row| row.get(0))
+        .map_err(db)
+}
+
 /// The files of the newest write for `app` by any client (what "Restore previous config" of a
 /// tool undoes): the rows with the app's newest `applied_at_ms`.
 ///

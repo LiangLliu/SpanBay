@@ -11,7 +11,6 @@ use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::GraphNodeStatus;
 
 use crate::app::actions::{SkipGate, SubmitGate, ToggleGateOption, contexts, format_live_key};
-use crate::bridge::spawn_async_into;
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, WaitKind, badge, btn_ghost, btn_primary,
     btn_secondary, choice_chip, h_row, markdown_view, palette, segmented_toggle, status_badge,
@@ -52,7 +51,7 @@ impl ChatView {
             .update(cx, |c, cx| c.set_value("", window, cx));
         self.reset_composer_placeholder(window, cx);
         let sid_check = sid.clone();
-        let task = spawn_async_into(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { agent_plan_approve_impl(&state, &sid, Some(text), mode).await },
             move |this, res, cx| {
@@ -86,7 +85,6 @@ impl ChatView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     /// "Keep planning": the next composer text revises the plan (sent by ↵ while the gate waits).

@@ -10,9 +10,7 @@ use spanbay_core::error::AppError;
 use spanbay_core::logging::{LogLevel, log_line};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -247,19 +245,21 @@ impl ChatDraftsStore {
         store
     }
 
-    fn enforce_bounds(&mut self, keep_sid: Option<&str>) {
+    fn evict_excess(&mut self, keep_sid: Option<&str>) {
         while self.drafts.len() > MAX_CHAT_DRAFTS {
             let victim = self
                 .drafts
                 .keys()
-                .find(|k| keep_sid.is_none_or(|keep| k.as_str() != keep))
+                .find(|key| key.as_str() != "__new__" && keep_sid != Some(key.as_str()))
                 .cloned();
-            let Some(victim) = victim else {
-                break;
-            };
+            let Some(victim) = victim else { break };
             self.drafts.remove(&victim);
             self.draft_tokens.remove(&victim);
         }
+    }
+
+    fn enforce_bounds(&mut self, keep_sid: Option<&str>) {
+        self.evict_excess(keep_sid);
         for text in self.drafts.values_mut() {
             truncate_draft_text(text);
         }
@@ -305,7 +305,7 @@ impl ChatDraftsStore {
                 self.draft_tokens
                     .insert(session_id.to_owned(), clean_tokens);
             }
-            self.enforce_bounds(Some(session_id));
+            self.evict_excess(Some(session_id));
         }
     }
 
@@ -366,56 +366,16 @@ fn sanitize_draft_tokens(text: &str, tokens: Vec<PersistedDraftToken>) -> Vec<Pe
     out
 }
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
 fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent)
-            .map_err(|e| AppError::io(format!("create {}: {e}", parent.display())))?;
+            .map_err(|error| AppError::io(format!("create {}: {error}", parent.display())))?;
     }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("state.json");
-    let tmp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
-    let write_res = (|| -> Result<(), AppError> {
-        let mut file = open_private_file(&tmp)?;
-        file.write_all(bytes)
-            .map_err(|e| AppError::io(format!("write {}: {e}", tmp.display())))?;
-        file.sync_all()
-            .map_err(|e| AppError::io(format!("sync {}: {e}", tmp.display())))?;
-        drop(file);
-        fs::rename(&tmp, path)
-            .map_err(|e| AppError::io(format!("rename {}: {e}", path.display())))?;
-        Ok(())
-    })();
-    if write_res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    write_res
-}
-
-#[cfg(unix)]
-fn open_private_file(path: &Path) -> Result<fs::File, AppError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| AppError::io(format!("open {}: {e}", path.display())))
-}
-
-#[cfg(not(unix))]
-fn open_private_file(path: &Path) -> Result<fs::File, AppError> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)
-        .map_err(|e| AppError::io(format!("open {}: {e}", path.display())))
+    spanbay_core::platform::write_atomic(path, bytes, true)
+        .map_err(|error| AppError::io(format!("save {}: {error}", path.display())))
 }
 
 enum PersistCommand {
@@ -424,17 +384,26 @@ enum PersistCommand {
     Shutdown,
 }
 
+enum PendingWrite {
+    Ui(Arc<UiLocalState>),
+    Drafts(Arc<ChatDraftsStore>),
+}
+
 #[derive(Default)]
 struct PersistenceState {
-    ui: Option<UiLocalState>,
-    drafts: Option<ChatDraftsStore>,
-    pending: BTreeMap<PathBuf, String>,
+    ui: Option<Arc<UiLocalState>>,
+    drafts: Option<Arc<ChatDraftsStore>>,
+    pending: BTreeMap<PathBuf, PendingWrite>,
 }
 
 fn flush_pending(state: &Mutex<PersistenceState>) {
     let writes = std::mem::take(&mut state.lock().unwrap_or_else(PoisonError::into_inner).pending);
-    for (path, json) in writes {
-        if let Err(error) = atomic_write_private(&path, json.as_bytes()) {
+    for (path, value) in writes {
+        let result = match value {
+            PendingWrite::Ui(ui) => ui.save(&path),
+            PendingWrite::Drafts(drafts) => drafts.save(&path),
+        };
+        if let Err(error) = result {
             log_line(
                 LogLevel::Warn,
                 "persistence",
@@ -491,57 +460,39 @@ impl PersistenceWorker {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state
             .ui
-            .get_or_insert_with(|| UiLocalState::load_or_default(path))
+            .get_or_insert_with(|| Arc::new(UiLocalState::load_or_default(path)))
+            .as_ref()
             .clone()
     }
 
     pub fn save_ui_state(&self, path: PathBuf, ui: &UiLocalState) {
-        match serde_json::to_string_pretty(ui) {
-            Ok(json) => {
-                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.ui = Some(ui.clone());
-                state.pending.insert(path, json);
-                drop(state);
-                self.wake();
-            }
-            Err(error) => log_line(
-                LogLevel::Warn,
-                "persistence",
-                &format!("failed to serialize ui_state: {error}"),
-            ),
-        }
+        let ui = Arc::new(ui.clone());
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.ui = Some(Arc::clone(&ui));
+        state.pending.insert(path, PendingWrite::Ui(ui));
+        drop(state);
+        self.wake();
     }
 
     pub fn load_chat_drafts(&self, path: &Path) -> ChatDraftsStore {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state
             .drafts
-            .get_or_insert_with(|| ChatDraftsStore::load_or_default(path))
+            .get_or_insert_with(|| Arc::new(ChatDraftsStore::load_or_default(path)))
+            .as_ref()
             .clone()
     }
 
     pub fn save_chat_drafts(&self, path: PathBuf, drafts: &ChatDraftsStore) {
+        let drafts = Arc::new(drafts.clone());
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.drafts = Some(Arc::clone(&drafts));
         if drafts.preserve_unknown_version {
-            self.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drafts = Some(drafts.clone());
             return;
         }
-        match serde_json::to_string_pretty(drafts) {
-            Ok(json) => {
-                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.drafts = Some(drafts.clone());
-                state.pending.insert(path, json);
-                drop(state);
-                self.wake();
-            }
-            Err(error) => log_line(
-                LogLevel::Warn,
-                "persistence",
-                &format!("failed to serialize chat_drafts: {error}"),
-            ),
-        }
+        state.pending.insert(path, PendingWrite::Drafts(drafts));
+        drop(state);
+        self.wake();
     }
 
     fn wake(&self) {
@@ -835,6 +786,12 @@ mod validation_tests {
             );
         }
 
+        let mut drafts = ChatDraftsStore::default();
+        drafts.set("__new__", "unfinished new chat".into());
+        for i in 0..MAX_CHAT_DRAFTS {
+            drafts.set(&format!("sess-{i:04}"), format!("draft {i}"));
+        }
+        assert_eq!(drafts.get("__new__"), Some("unfinished new chat"));
         // Enforce draft count cap (retaining newly set draft), per-draft byte cap (UTF-8 safe), and token cap.
         let mut store = ChatDraftsStore::default();
         for i in 0..(MAX_CHAT_DRAFTS + 25) {

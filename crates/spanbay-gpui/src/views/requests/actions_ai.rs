@@ -326,7 +326,7 @@ impl RequestsView {
         let Some(tab) = self.active_req_mut() else {
             return;
         };
-        if tab.sending {
+        if tab.sending || tab.ai_compare_running {
             return;
         }
         let tid = tab.tab_id.clone();
@@ -354,12 +354,12 @@ impl RequestsView {
                 match ev {
                     AiRunEvent::Started { .. } => {}
                     AiRunEvent::Frames { items } => {
-                        if let Some(t) = this.tab_req_mut(&tid_stream) {
+                        if let Some(t) = this.tab_req_response_mut(&tid_stream) {
                             t.ai_live_frames.extend(items);
                         }
                     }
                     AiRunEvent::Done { result } => {
-                        if let Some(t) = this.tab_req_mut(&tid_stream) {
+                        if let Some(t) = this.tab_req_response_mut(&tid_stream) {
                             t.last_ai = Some(*result);
                         }
                     }
@@ -372,10 +372,16 @@ impl RequestsView {
         self.run_async(
             cx,
             move |state| async move {
-                ai_request_run_impl(&state, input, Some(cancel_id), sink.as_ref()).await
+                Box::pin(ai_request_run_impl(
+                    &state,
+                    input,
+                    Some(cancel_id),
+                    sink.as_ref(),
+                ))
+                .await
             },
             move |this, res, cx| {
-                if let Some(t) = this.tab_req_mut(&tid) {
+                if let Some(t) = this.tab_req_response_mut(&tid) {
                     t.sending = false;
                     t.cancel_token = None;
                 }
@@ -396,7 +402,7 @@ impl RequestsView {
                                 Some(c.source.clone()),
                             );
                         }
-                        if let Some(t) = this.tab_req_mut(&tid) {
+                        if let Some(t) = this.tab_req_response_mut(&tid) {
                             t.last_ai = Some(dto);
                         }
                     }
@@ -416,7 +422,7 @@ impl RequestsView {
                             err.message().to_owned(),
                             None,
                         );
-                        if let Some(t) = this.tab_req_mut(&tid) {
+                        if let Some(t) = this.tab_req_response_mut(&tid) {
                             t.failure = Some(RequestFailureInfo {
                                 kind_label: crate::ui::tr(cx).requests().act_ai_fail_kind().into(),
                                 message: err.message().to_owned(),

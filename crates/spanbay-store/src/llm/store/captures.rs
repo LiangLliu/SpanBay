@@ -203,9 +203,9 @@ pub fn get_capture(
     log_id: i64,
 ) -> Result<Option<CapturedExchange>, AppError> {
     connection
-        .query_row(GET_CAPTURE_SQL, params![log_id], |row| {
-            Ok(capture_from_row(row))
-        })
+        .prepare_cached(GET_CAPTURE_SQL)
+        .map_err(db)?
+        .query_row(params![log_id], |row| Ok(capture_from_row(row)))
         .optional()
         .map_err(db)?
         .transpose()

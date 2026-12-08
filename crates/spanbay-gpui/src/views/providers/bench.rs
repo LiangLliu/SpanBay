@@ -6,19 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::{AppContext as _, Context, Entity, IntoElement, Render, Subscription, Task, Window};
 use spanbay_desktop::core::app::{
-    ProbeApplyPreviewDto, ProbeCellDto, ProbeEstimateDto, ProbeEvent, ProbeExportFilter,
-    ProbeExportFormat, ProbeItem, ProbeRunInput, ProbeSummary, llm_key_list_impl,
-    llm_model_list_impl, llm_probe_apply_impl, llm_probe_apply_preview_impl,
-    llm_probe_apply_undo_impl, llm_probe_estimate_impl, llm_probe_export_impl,
-    llm_probe_results_impl, llm_probe_run_impl, llm_provider_list_impl, settings_get_impl,
+    ProbeApplyPreviewDto, ProbeCellDto, ProbeEstimateDto, ProbeExportFilter, ProbeExportFormat,
+    ProbeItem, ProbeRunInput, ProbeSummary, llm_key_list_impl, llm_model_list_impl,
+    llm_probe_apply_impl, llm_probe_apply_preview_impl, llm_probe_apply_undo_impl,
+    llm_probe_export_impl, llm_probe_results_impl, llm_provider_list_impl, settings_get_impl,
 };
 use spanbay_desktop::core::llm::probe::plan::{CheckSelection, CheckSet};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_desktop::core::llm::store::{ProbeResult, Provider, ProviderKey, ProviderModel};
 use spanbay_desktop::services::{FileFilter, HostDialog, RfdDialog, SaveFileSpec};
-use spanbay_desktop::streams::ChannelSink;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{InputEvent, InputState, Tone};
 
 use super::ProvidersView;
@@ -33,7 +31,7 @@ pub(super) enum BenchFilter {
 }
 
 pub struct BenchView {
-    parent: Entity<ProvidersView>,
+    pub(super) parent: Entity<ProvidersView>,
     pub(super) providers: Vec<Provider>,
     pub(super) keys: Vec<ProviderKey>,
     pub(super) models: Vec<ProviderModel>,
@@ -53,10 +51,13 @@ pub struct BenchView {
     /// `(model_id, test_name) -> ProbeCellDto` for the active or loaded run.
     pub(super) cells: BTreeMap<(String, String), ProbeCellDto>,
     pub(super) estimate: Option<ProbeEstimateDto>,
+    pub(super) estimate_task: Option<Task<()>>,
+    pub(super) reload_task: Option<Task<()>>,
+    pub(super) estimate_generation: u64,
     pub(super) pending_cost_confirm: Option<Option<String>>,
     pub(super) pending_apply_preview: Option<ProbeApplyPreviewDto>,
     pub(super) running: bool,
-    cancel_token: Option<String>,
+    pub(super) cancel_token: Option<String>,
     pub(super) run_id: Option<String>,
     pub(super) progress_done: u32,
     pub(super) progress_total: u32,
@@ -65,8 +66,8 @@ pub struct BenchView {
     pub(super) selected_cell: Option<(String, String)>,
     pub(super) flash: Option<(Tone, String)>,
     _subscriptions: Vec<Subscription>,
-    _stream_task: Option<Task<()>>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) _stream_task: Option<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl BenchView {
@@ -119,6 +120,9 @@ impl BenchView {
             selected_models: initial_models.into_iter().collect(),
             cells: BTreeMap::new(),
             estimate: None,
+            estimate_task: None,
+            reload_task: None,
+            estimate_generation: 0,
             pending_cost_confirm: None,
             pending_apply_preview: None,
             running: false,
@@ -132,7 +136,7 @@ impl BenchView {
             flash: None,
             _subscriptions: vec![sub],
             _stream_task: None,
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         view.reload(cx);
         view
@@ -156,6 +160,10 @@ impl BenchView {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.estimate_generation = self.estimate_generation.wrapping_add(1);
+        self.estimate_task = None;
+        self.estimate = None;
+        self.pending_cost_confirm = None;
         let task = spawn_blocking_into(
             cx,
             |state| {
@@ -166,6 +174,7 @@ impl BenchView {
                 (providers, keys, models, results)
             },
             |this, (providers, keys, models, results), cx| {
+                this.reload_task = None;
                 if this.selected_provider_id.is_none() {
                     this.selected_provider_id = providers.first().map(|p| p.id.clone());
                 }
@@ -177,7 +186,7 @@ impl BenchView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
+        self.reload_task = Some(task);
     }
 
     fn hydrate_stored_results(&mut self, results: &[ProbeResult]) {
@@ -239,7 +248,7 @@ impl BenchView {
         }
     }
 
-    fn build_run_input(
+    pub(super) fn build_run_input(
         &self,
         retry_of: Option<String>,
         confirmed_cost: bool,
@@ -295,126 +304,11 @@ impl BenchView {
         })
     }
 
-    pub(super) fn recompute_estimate(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = self.build_run_input(None, false) else {
-            self.estimate = None;
-            return;
-        };
-        let task = spawn_async_into(
-            cx,
-            move |state| async move { llm_probe_estimate_impl(&state, input).await.ok() },
-            |this, est, cx| {
-                this.estimate = est;
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn request_start_run(&mut self, retry_of: Option<String>, cx: &mut Context<Self>) {
-        if retry_of.is_none() && self.estimate.as_ref().is_some_and(|e| e.needs_confirmation) {
-            self.pending_cost_confirm = Some(retry_of);
-            cx.notify();
-            return;
-        }
-        self.start_run(retry_of, false, cx);
-    }
-
-    pub(super) fn start_run(
-        &mut self,
-        retry_of: Option<String>,
-        confirmed_cost: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.pending_cost_confirm = None;
-        let Some(input) = self.build_run_input(retry_of, confirmed_cost) else {
-            self.flash = Some((
-                Tone::Warning,
-                crate::ui::tr(cx)
-                    .providers()
-                    .prov_bench_need_key_and_model()
-                    .into(),
-            ));
-            cx.notify();
-            return;
-        };
-        let tok = format!("probe-{}", super::format::now_ms());
-        self.running = true;
-        self.cancel_token = Some(tok.clone());
-        self.progress_done = 0;
-        self.progress_total = 0;
-        self.last_summary = None;
-        self.flash = None;
-        cx.notify();
-
-        let (sink, rx) = ChannelSink::<ProbeEvent>::pair();
-        self._stream_task = Some(subscribe_stream_into(cx, rx, 24, |this, batch, cx| {
-            for ev in batch {
-                match ev {
-                    ProbeEvent::RunStarted { run_id, total, .. } => {
-                        this.run_id = Some(run_id);
-                        this.progress_total = total;
-                    }
-                    ProbeEvent::Cell { cell, .. } => {
-                        let key = (cell.model_id.clone(), test_key_name(cell.test).to_owned());
-                        this.cells.insert(key, cell);
-                    }
-                    ProbeEvent::Progress { done, total } => {
-                        this.progress_done = done;
-                        this.progress_total = total;
-                    }
-                    ProbeEvent::RunFinished { summary } => {
-                        this.run_id = Some(summary.run_id.clone());
-                        this.last_summary = Some(summary);
-                    }
-                }
-            }
-            cx.notify();
-        }));
-
-        let parent = self.parent.clone();
-        let task = spawn_async_into(
-            cx,
-            move |state| async move { llm_probe_run_impl(&state, input, Some(tok), &sink).await },
-            move |this, res, cx| {
-                this.running = false;
-                this.cancel_token = None;
-                this._stream_task = None;
-                match res {
-                    Ok(summary) => {
-                        this.run_id = Some(summary.run_id.clone());
-                        this.flash = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_bench_done_passed_failed_rate_limited(
-                                    summary.passed,
-                                    summary.failed,
-                                    summary.rate_limited,
-                                ),
-                        ));
-                        this.last_summary = Some(summary);
-                        parent.update(cx, |p, cx| p.reload_all(cx));
-                    }
-                    Err(err) => this.flash = Some((Tone::Danger, err.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-        self._tasks.push(task);
-    }
-
-    pub(super) fn stop_run(&mut self, cx: &mut Context<Self>) {
-        if let Some(tok) = self.cancel_token.clone() {
-            runtime(cx).state().cancellations.cancel(&tok);
-        }
-    }
-
     pub(super) fn open_apply_preview(&mut self, cx: &mut Context<Self>) {
         let Some(rid) = self.run_id.clone() else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_probe_apply_preview_impl(state, &rid),
             |this, res, cx| {
@@ -425,7 +319,6 @@ impl BenchView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn confirm_apply_results(&mut self, cx: &mut Context<Self>) {
@@ -435,7 +328,7 @@ impl BenchView {
         let rid = preview.run_id;
         let sel = preview.default_selection;
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_probe_apply_impl(state, &rid, &sel),
             move |this, res, cx| {
@@ -459,7 +352,6 @@ impl BenchView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn export_probe_results(
@@ -470,7 +362,7 @@ impl BenchView {
         let Some(rid) = self.run_id.clone() else {
             return;
         };
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let file =
@@ -508,7 +400,6 @@ impl BenchView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 
     pub(super) fn undo_apply(&mut self, cx: &mut Context<Self>) {
@@ -516,7 +407,7 @@ impl BenchView {
             return;
         };
         let parent = self.parent.clone();
-        let task = spawn_blocking_into(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_probe_apply_undo_impl(state, &aid),
             move |this, res, cx| {
@@ -536,7 +427,6 @@ impl BenchView {
                 cx.notify();
             },
         );
-        self._tasks.push(task);
     }
 }
 
@@ -567,7 +457,7 @@ fn parse_probe_test(s: &str) -> Option<ProbeTest> {
     }
 }
 
-const fn test_key_name(t: ProbeTest) -> &'static str {
+pub(super) const fn test_key_name(t: ProbeTest) -> &'static str {
     match t {
         ProbeTest::Connectivity => "connectivity",
         ProbeTest::Auth => "auth",

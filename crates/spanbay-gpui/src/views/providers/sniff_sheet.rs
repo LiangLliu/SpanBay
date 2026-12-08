@@ -64,7 +64,7 @@ pub struct SniffProviderSheet {
     pub(crate) flash: Option<(Tone, String)>,
     _subscriptions: Vec<Subscription>,
     pub(super) _stream_task: Option<Task<()>>,
-    pub(super) _tasks: Vec<Task<()>>,
+    pub(super) pending_tasks: crate::bridge::TaskBag,
 }
 
 impl SniffProviderSheet {
@@ -94,8 +94,8 @@ impl SniffProviderSheet {
             }
         }
         let url_input = cx.new(|cx| {
-            let mut st = InputState::new(window, cx)
-                .placeholder("https://api.deepseek.com or relay Base URL…");
+            let mut st =
+                InputState::new(window, cx).placeholder(tr(cx).providers().prov_sniff_url_ph());
             if !init_url.is_empty() {
                 st.set_value(init_url.clone(), window, cx);
             }
@@ -125,10 +125,12 @@ impl SniffProviderSheet {
             TextareaState::new(window, cx)
                 .placeholder(tr(cx).providers().prov_sniff_sheet_one_model_id_per_line())
         });
-        let adv_models_url =
-            cx.new(|cx| InputState::new(window, cx).placeholder("/v1/models (optional)"));
-        let adv_proxy_url =
-            cx.new(|cx| InputState::new(window, cx).placeholder("direct or http://127.0.0.1:7890"));
+        let adv_models_url = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(cx).providers().prov_sniff_models_url_ph())
+        });
+        let adv_proxy_url = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(cx).providers().prov_sniff_proxy_url_ph())
+        });
 
         let name_sub = cx.subscribe_in(
             &name_input,
@@ -225,7 +227,7 @@ impl SniffProviderSheet {
             flash: None,
             _subscriptions: vec![name_sub, url_sub, key_sub, filter_sub],
             _stream_task: None,
-            _tasks: Vec::new(),
+            pending_tasks: crate::bridge::TaskBag::default(),
         };
         if resniff_provider_id.is_some() {
             sheet.start_sniff(window, cx);
@@ -341,7 +343,11 @@ impl SniffProviderSheet {
                     )
                     .child(
                         btn_primary("sn-go", pr.prov_sniff_sheet_start_sniff())
-                            .disabled(self.resniff_provider_id.is_none() && missing_required)
+                            .disabled(
+                                self.scanning
+                                    || self.saving
+                                    || (self.resniff_provider_id.is_none() && missing_required),
+                            )
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.start_sniff(window, cx)),
                             ),
@@ -397,6 +403,7 @@ impl SniffProviderSheet {
                         .into_any_element()
                 } else {
                     btn_primary("sn-rescan", pr.prov_sniff_sheet_start_sniff())
+                        .disabled(self.scanning || self.saving)
                         .on_click(cx.listener(|this, _, window, cx| this.start_sniff(window, cx)))
                         .into_any_element()
                 };

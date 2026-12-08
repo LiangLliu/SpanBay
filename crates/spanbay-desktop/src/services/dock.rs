@@ -1,12 +1,12 @@
 //! Dock approval badge and attention bounce planner, decoupled from any GUI framework.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use spanbay_core::{
     agent::attention::AgentAttention,
     app::{AppState, agent_attention_subscribe_impl, settings_get_impl},
     logging::{LogLevel, log_line},
-    model::events::{EventSink, Sequenced},
+    model::events::Sequenced,
     model::settings::{GeneralSettings, NotifyWhenAway},
 };
 
@@ -51,17 +51,16 @@ struct DockSink {
     state: AppState,
     window: Arc<dyn HostWindow>,
     dock: Arc<dyn HostDock>,
-    previous: Mutex<Option<AgentAttention>>,
+    previous: Option<AgentAttention>,
 }
 
-impl EventSink<Sequenced<AgentAttention>> for DockSink {
-    fn emit(&self, event: Sequenced<AgentAttention>) -> bool {
+impl DockSink {
+    fn handle(&mut self, event: Sequenced<AgentAttention>) {
         let next = event.event;
-        let mut previous = self.previous.lock().unwrap_or_else(PoisonError::into_inner);
         let bounce_enabled = bounce_allowed(&settings_get_impl(&self.state).general);
         let dock_plan = plan(
             &next,
-            previous.as_ref(),
+            self.previous.as_ref(),
             self.window.is_focused(),
             bounce_enabled,
         );
@@ -71,8 +70,7 @@ impl EventSink<Sequenced<AgentAttention>> for DockSink {
         for _ in 0..dock_plan.bounces {
             self.dock.request_informational_attention();
         }
-        *previous = Some(next);
-        true
+        self.previous = Some(next);
     }
 }
 
@@ -80,18 +78,23 @@ impl EventSink<Sequenced<AgentAttention>> for DockSink {
 pub fn start_dock(runtime: &DesktopRuntime, window: Arc<dyn HostWindow>, dock: Arc<dyn HostDock>) {
     let state = runtime.state_cloned();
     runtime.spawn_async(async move {
-        let sink = Arc::new(DockSink {
-            state: state.clone(),
-            window,
-            dock,
-            previous: Mutex::new(None),
-        });
-        if let Err(error) = agent_attention_subscribe_impl(&state, None, sink) {
+        let (channel, mut events) = crate::streams::channel_sink();
+        if let Err(error) = agent_attention_subscribe_impl(&state, None, channel) {
             log_line(
                 LogLevel::Error,
                 "dock",
                 &format!("dock attention subscription failed: {}", error.message()),
             );
+            return;
+        }
+        let mut sink = DockSink {
+            state,
+            window,
+            dock,
+            previous: None,
+        };
+        while let Some(event) = events.recv().await {
+            sink.handle(event);
         }
     });
 }

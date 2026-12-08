@@ -244,15 +244,26 @@ impl Context {
     }
 
     /// What the client must not read in text of upstream origin: every stored secret and the
-    /// client tokens seen so far (the same needles the log writer redacts with).
-    pub(super) async fn redaction_needles(&self) -> Vec<String> {
+    /// client tokens seen so far (the same needles the log writer redacts with). Returns `None`
+    /// when the secret store cannot be read so callers fail closed and withhold upstream text.
+    pub(super) async fn redaction_needles(&self) -> Option<Vec<String>> {
         let llm = Arc::clone(&self.llm);
-        let mut needles =
-            tokio::task::spawn_blocking(move || llm.secrets().active_redaction_needles())
-                .await
-                .unwrap_or_default();
-        needles.extend(self.shared.seen_tokens.snapshot());
-        needles
+        let result =
+            tokio::task::spawn_blocking(move || llm.secrets().try_active_redaction_needles()).await;
+        match result {
+            Ok(Ok(mut needles)) => {
+                needles.extend(self.shared.seen_tokens.snapshot());
+                Some(needles)
+            }
+            _ => {
+                spanbay_base::logging::log_line(
+                    spanbay_base::logging::LogLevel::Warn,
+                    "gateway.redact",
+                    "secret store unreadable, upstream error text withheld",
+                );
+                None
+            }
+        }
     }
 
     /// Notes an attempt at `provider_id`/`model` (the response headers name the last one).

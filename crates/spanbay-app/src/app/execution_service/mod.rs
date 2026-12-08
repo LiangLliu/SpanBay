@@ -14,6 +14,7 @@ mod scripts;
 pub use context::{ExecutionContext, ExecutionMeta, SentCredentials, execution_context_for};
 pub(crate) use context::{
     blocking, execution_context, execution_scopes_context, execution_scopes_context_for,
+    with_transport,
 };
 pub use pipeline::response_cookie_entries;
 #[cfg(test)]

@@ -215,23 +215,10 @@ fn guess_mime(url: &str) -> &'static str {
     }
 }
 
-/// Escapes text for a double-quoted attribute of the `<document>` block.
-fn attribute(text: &str) -> String {
-    text.replace('&', "&amp;").replace('"', "&quot;")
-}
-
 /// A text document as a `<document name=".." type="..">` block; the name is left out when
 /// unknown.
 pub(super) fn document_text(document: &HubDocument, text: &str) -> String {
-    let name = document
-        .name
-        .as_deref()
-        .map(|name| format!(" name=\"{}\"", attribute(name)))
-        .unwrap_or_default();
-    format!(
-        "<document{name} type=\"{}\">\n{text}\n</document>",
-        attribute(&document.media_type)
-    )
+    crate::llm::adapters::document_markup(document, text, false)
 }
 
 pub(super) fn unresolved(kind: &str, attachment_id: &str) -> AppError {

@@ -37,10 +37,11 @@ use spanbay_model::items::{Flow, FlowStepKind, MockRouteType, MockServer};
 use crate::agent::attachments::{INLINE_TEXT_LIMIT, count_lines};
 use crate::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
 use crate::agent::model::{
-    AgentMessage, AgentRole, AgentSession, MessageContextRef, context_block_label,
+    AgentMessage, AgentRole, AgentSession, MessageContextRef, context_block_label, sanitize_attr,
 };
 use crate::agent::tools::fs::{
-    PathGuard, approval_reason, canonical_workspace, check_workspace, relative_display,
+    PathGuard, ResolvedPath, approval_reason, canonical_workspace, check_workspace,
+    relative_display,
 };
 use crate::agent::tools::fs_safe;
 use crate::agent::untrusted::{envelope_tags, sanitize_untrusted};
@@ -56,7 +57,7 @@ use crate::secrets::redact_secrets;
 use crate::workspace::models::{
     Environment, ExecutionHistoryEntry, FormPart, KeyValue, Request, RequestBody,
 };
-use crate::workspace::{EnvironmentId, HistoryEntryId, RequestId, WorkspaceId};
+use crate::workspace::{EnvironmentId, HistoryEntryId, RequestId, WorkspaceId, WorkspaceStore};
 
 /// Most bytes of a SpanBay object `@` mention.
 const MENTION_TOTAL: usize = 8 * 1024;
@@ -537,22 +538,104 @@ fn chat_session_text(session: &AgentSession, messages: &[AgentMessage], has_olde
     text
 }
 
+struct MentionWorkspace {
+    root: PathBuf,
+    guard: PathGuard,
+    trusted: bool,
+}
+
+impl MentionWorkspace {
+    fn new(state: &AppState, workspace_dir: Option<&str>) -> Result<Self, AppError> {
+        let dir = workspace_dir
+            .filter(|dir| !dir.trim().is_empty())
+            .ok_or_else(|| {
+                AppError::validation(
+                    "Cannot mention a workspace file or folder: this chat is not bound to a folder.",
+                )
+            })?;
+        let root = canonical_workspace(Path::new(dir))?;
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        check_workspace(&root, home.as_deref(), None)?;
+        let guard = PathGuard::for_process(state.data_dirs().map(|dirs| dirs.root.as_path()));
+        if guard.denies(&root) {
+            return Err(AppError::validation(
+                "The session workspace folder is a protected location and cannot be accessed.",
+            ));
+        }
+        let trusted = super::trust::folder_pinned(state, &root);
+        Ok(Self {
+            root,
+            guard,
+            trusted,
+        })
+    }
+}
+
+struct ContextBatch<'a> {
+    state: &'a AppState,
+    workspace_dir: Option<&'a str>,
+    bound_workspace_id: Option<&'a str>,
+    vault_needles: &'a [String],
+    workspace: Option<MentionWorkspace>,
+    workspace_secrets: Option<Vec<NamedSecret>>,
+    all_secrets: Option<Vec<NamedSecret>>,
+}
+
+impl<'a> ContextBatch<'a> {
+    fn new(
+        state: &'a AppState,
+        workspace_dir: Option<&'a str>,
+        bound_workspace_id: Option<&'a str>,
+        vault_needles: &'a [String],
+    ) -> Self {
+        Self {
+            state,
+            workspace_dir,
+            bound_workspace_id,
+            vault_needles,
+            workspace: None,
+            workspace_secrets: None,
+            all_secrets: None,
+        }
+    }
+
+    fn workspace(&mut self) -> Result<&MentionWorkspace, AppError> {
+        match &mut self.workspace {
+            Some(workspace) => Ok(workspace),
+            slot @ None => Ok(slot.insert(MentionWorkspace::new(self.state, self.workspace_dir)?)),
+        }
+    }
+
+    fn workspace_secrets(
+        &mut self,
+        store: &WorkspaceStore,
+        workspace_id: &str,
+    ) -> Result<&[NamedSecret], AppError> {
+        // Every workspace ref passes require_bound_workspace, so one snapshot covers the batch.
+        match &mut self.workspace_secrets {
+            Some(secrets) => Ok(secrets),
+            slot @ None => Ok(slot.insert(workspace_secrets(store, workspace_id)?)),
+        }
+    }
+
+    fn all_secrets(&mut self, store: &WorkspaceStore) -> Result<&[NamedSecret], AppError> {
+        match &mut self.all_secrets {
+            Some(secrets) => Ok(secrets),
+            slot @ None => Ok(slot.insert(all_secrets(store)?)),
+        }
+    }
+}
+
 /// Checks that `raw` is a non-absolute workspace-relative path, resolves and canonicalizes it
 /// inside the session's bound `workspace_dir`, and rejects escapes, symlinks out, and
 /// [`PathGuard`]-denied locations.
 fn confine_workspace_path(
-    state: &AppState,
-    workspace_dir: Option<&str>,
+    workspace: &MentionWorkspace,
     raw: &str,
     allow_root: bool,
-) -> Result<(std::path::PathBuf, std::path::PathBuf, PathGuard), AppError> {
-    let dir = workspace_dir
-        .filter(|dir| !dir.trim().is_empty())
-        .ok_or_else(|| {
-            AppError::validation(
-                "Cannot mention a workspace file or folder: this chat is not bound to a folder.",
-            )
-        })?;
+) -> Result<ResolvedPath, AppError> {
     if !allow_root && raw.is_empty() {
         return Err(AppError::validation("Mentioned file path cannot be empty."));
     }
@@ -562,19 +645,9 @@ fn confine_workspace_path(
             "Mentioned path '{raw}' must be relative to the session workspace folder."
         )));
     }
-    let canonical_root = canonical_workspace(Path::new(dir))?;
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
-    check_workspace(&canonical_root, home.as_deref(), None)?;
-    let guard = PathGuard::for_process(state.data_dirs().map(|dirs| dirs.root.as_path()));
-    if guard.denies(&canonical_root) {
-        return Err(AppError::validation(
-            "The session workspace folder is a protected location and cannot be accessed.",
-        ));
-    }
-    let resolved = guard.resolve_plain(&canonical_root, candidate, false)?;
-    Ok((canonical_root, resolved, guard))
+    workspace
+        .guard
+        .resolve_plain_with_requested(&workspace.root, candidate, false)
 }
 
 /// `Some(&str)` when `bytes` are valid UTF-8 with no NUL byte.
@@ -690,8 +763,7 @@ fn confirm_mention_open(
 }
 
 fn build_file(
-    state: &AppState,
-    workspace_dir: Option<&str>,
+    workspace: &MentionWorkspace,
     path: &str,
     line_start: Option<u32>,
     line_end: Option<u32>,
@@ -710,9 +782,11 @@ fn build_file(
             "line_start ({start}) cannot be greater than line_end ({end})."
         )));
     }
-    let (canonical_root, resolved, guard) =
-        confine_workspace_path(state, workspace_dir, path, false)?;
-    let rel = relative_display(&canonical_root, &resolved);
+    let resolved_path = confine_workspace_path(workspace, path, false)?;
+    let resolved = resolved_path.canonical;
+    let canonical_root = &workspace.root;
+    let guard = &workspace.guard;
+    let rel = relative_display(canonical_root, &resolved);
     // Stat via lstat BEFORE opening so FIFOs, sockets, and devices never block `File::open`.
     let pre_meta = std::fs::symlink_metadata(&resolved)
         .map_err(|error| AppError::io(format!("{rel}: {error}")))?;
@@ -726,11 +800,13 @@ fn build_file(
             "'{rel}' is not a regular file."
         )));
     }
-    let trusted = super::trust::folder_pinned(state, &canonical_root);
+    let trusted = workspace.trusted;
     let label = file_label(&rel, line_start, line_end);
     // Sensitive files (`.env*`, `.git/config`, `id_*`, `*.pem`, `.npmrc`, …) must never be
     // inlined via `@file`; withhold content so the model must use `read_file` (forced approval).
-    if let Some(reason) = approval_reason(&canonical_root, &resolved, false) {
+    if let Some(reason) = approval_reason(canonical_root, &resolved_path.requested, false)
+        .or_else(|| approval_reason(canonical_root, &resolved, false))
+    {
         let body = format!(
             "Path: {rel} (withheld: {reason}). Use the read_file tool to request access with user approval.\n"
         );
@@ -770,7 +846,7 @@ fn build_file(
 
     let mut file =
         File::open(&resolved).map_err(|error| AppError::io(format!("{rel}: {error}")))?;
-    confirm_mention_open(&file, &resolved, &canonical_root, &guard, &rel)?;
+    confirm_mention_open(&file, &resolved, canonical_root, guard, &rel)?;
     let meta = file
         .metadata()
         .map_err(|error| AppError::io(format!("{rel}: {error}")))?;
@@ -921,23 +997,19 @@ fn is_skipped_folder_name(name: &std::ffi::OsStr) -> bool {
         .any(|skip| name.eq_ignore_ascii_case(skip))
 }
 
-fn build_folder(
-    state: &AppState,
-    workspace_dir: Option<&str>,
-    path: &str,
-) -> Result<ContextPayload, AppError> {
-    build_folder_with_visit_cap(state, workspace_dir, path, FOLDER_MAX_VISITED)
+fn build_folder(workspace: &MentionWorkspace, path: &str) -> Result<ContextPayload, AppError> {
+    build_folder_with_visit_cap(workspace, path, FOLDER_MAX_VISITED)
 }
 
 fn build_folder_with_visit_cap(
-    state: &AppState,
-    workspace_dir: Option<&str>,
+    workspace: &MentionWorkspace,
     path: &str,
     max_visited: usize,
 ) -> Result<ContextPayload, AppError> {
-    let (canonical_root, resolved, guard) =
-        confine_workspace_path(state, workspace_dir, path, true)?;
-    let rel = relative_display(&canonical_root, &resolved);
+    let resolved_path = confine_workspace_path(workspace, path, true)?;
+    let resolved = resolved_path.canonical;
+    let canonical_root = &workspace.root;
+    let rel = relative_display(canonical_root, &resolved);
     let meta = std::fs::symlink_metadata(&resolved)
         .map_err(|error| AppError::io(format!("{rel}: {error}")))?;
     if !meta.file_type().is_dir() {
@@ -945,7 +1017,12 @@ fn build_folder_with_visit_cap(
     }
     // Reject directly selecting excluded dirs (`.git`, `node_modules`, `target` — case-insensitive),
     // sensitive dirs (`.env*`, …), or any gitignored directory below the workspace.
-    if let Ok(relative) = resolved.strip_prefix(&canonical_root) {
+    for candidate in [&resolved_path.requested, &resolved] {
+        let Ok(relative) = candidate.strip_prefix(canonical_root) else {
+            return Err(AppError::validation(format!(
+                "'{rel}' could not be verified inside the workspace and cannot be mentioned."
+            )));
+        };
         for component in relative.components() {
             if let Component::Normal(name) = component
                 && is_skipped_folder_name(name)
@@ -956,13 +1033,15 @@ fn build_folder_with_visit_cap(
             }
         }
     }
-    if approval_reason(&canonical_root, &resolved, false).is_some() {
+    if approval_reason(canonical_root, &resolved_path.requested, false).is_some()
+        || approval_reason(canonical_root, &resolved, false).is_some()
+    {
         return Err(AppError::validation(format!(
             "'{rel}' is a protected directory and cannot be mentioned."
         )));
     }
-    if resolved != canonical_root
-        && super::workspace_info::is_dir_ignored(&canonical_root, &resolved)
+    if resolved != *canonical_root
+        && super::workspace_info::is_dir_ignored(canonical_root, &resolved)
     {
         return Err(AppError::validation(format!(
             "'{rel}' is ignored by .gitignore and cannot be mentioned."
@@ -971,8 +1050,8 @@ fn build_folder_with_visit_cap(
 
     let visited = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&visited);
-    let filter_guard = guard.clone();
-    let filter_root = canonical_root.clone();
+    let filter_guard = workspace.guard.clone();
+    let filter_root = workspace.root.clone();
     let mut builder = super::workspace_info::workspace_walk_builder(&resolved);
     let walker = builder
         .max_depth(Some(FOLDER_MAX_DEPTH))
@@ -1035,7 +1114,6 @@ fn build_folder_with_visit_cap(
         entries.push(display);
     }
 
-    let trusted = super::trust::folder_pinned(state, &canonical_root);
     let label = if rel == "." {
         "Folder: .".to_owned()
     } else {
@@ -1062,36 +1140,8 @@ fn build_folder_with_visit_cap(
         "mention_folder",
         &label,
         body,
-        trusted,
+        workspace.trusted,
     ))
-}
-
-/// Strips or replaces characters that could break or inject into `<context ...>` attribute values.
-fn sanitize_attr(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut prev_eol = false;
-    for ch in value.chars() {
-        match ch {
-            '"' => {
-                prev_eol = false;
-                out.push('\'');
-            }
-            '\r' | '\n' => {
-                if !prev_eol {
-                    out.push(' ');
-                    prev_eol = true;
-                }
-            }
-            '<' | '>' => {
-                prev_eol = false;
-            }
-            _ => {
-                prev_eol = false;
-                out.push(ch);
-            }
-        }
-    }
-    out
 }
 
 /// A tagged text part around `text`; `id` names the stored object, so the model can read it again
@@ -1342,38 +1392,35 @@ fn ref_kind_and_id(reference: &ContextRef) -> (&'static str, Option<String>) {
 }
 
 /// Reads what `reference` names and renders its payload. Blocking (store or filesystem).
-/// `vault_needles` must be loaded before calling this (never while holding `state.store()`).
-fn build_with_budget(
-    state: &AppState,
-    workspace_dir: Option<&str>,
-    bound_workspace_id: Option<&str>,
+fn render_context(
+    batch: &mut ContextBatch<'_>,
+    store: &WorkspaceStore,
     reference: &ContextRef,
     usage: ContextUse,
-    vault_needles: &[String],
     remaining_file_budget: &mut usize,
 ) -> Result<ContextPayload, AppError> {
+    let bound_workspace_id = batch.bound_workspace_id;
+    let vault_needles = batch.vault_needles;
     match reference {
         ContextRef::File {
             path,
             line_start,
             line_end,
         } => build_file(
-            state,
-            workspace_dir,
+            batch.workspace()?,
             path,
             *line_start,
             *line_end,
             vault_needles,
             remaining_file_budget,
         ),
-        ContextRef::Folder { path } => build_folder(state, workspace_dir, path),
+        ContextRef::Folder { path } => build_folder(batch.workspace()?, path),
         ContextRef::Request {
             workspace_id,
             request_id,
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
-            let store = state.store();
-            let secrets = workspace_secrets(&store, workspace_id)?;
+            let secrets = batch.workspace_secrets(store, workspace_id)?;
             let id = RequestId::new(request_id.trim()).map_err(command_error)?;
             let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
             let request = store
@@ -1384,7 +1431,7 @@ fn build_with_budget(
                 reference,
                 Some(&request),
                 None,
-                &secrets,
+                secrets,
                 vault_needles,
                 usage,
             ))
@@ -1394,8 +1441,7 @@ fn build_with_budget(
             history_id,
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
-            let store = state.store();
-            let secrets = workspace_secrets(&store, workspace_id)?;
+            let secrets = batch.workspace_secrets(store, workspace_id)?;
             let id = HistoryEntryId::new(history_id.trim()).map_err(command_error)?;
             let entry = store
                 .get_execution_history(workspace_id, &id)
@@ -1405,7 +1451,7 @@ fn build_with_budget(
                 reference,
                 None,
                 Some(&entry),
-                &secrets,
+                secrets,
                 vault_needles,
                 usage,
             ))
@@ -1415,8 +1461,7 @@ fn build_with_budget(
             environment_id,
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
-            let store = state.store();
-            let secrets = workspace_secrets(&store, workspace_id)?;
+            let secrets = batch.workspace_secrets(store, workspace_id)?;
             let workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
             let id = EnvironmentId::new(environment_id.trim()).map_err(command_error)?;
             let env = store
@@ -1430,7 +1475,7 @@ fn build_with_budget(
                 Some(id.as_str()),
                 &label,
                 &body,
-                &secrets,
+                secrets,
                 vault_needles,
                 usage,
             ))
@@ -1440,8 +1485,7 @@ fn build_with_budget(
             flow_id,
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
-            let store = state.store();
-            let secrets = workspace_secrets(&store, workspace_id)?;
+            let secrets = batch.workspace_secrets(store, workspace_id)?;
             let _workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
             let trimmed = flow_id.trim();
             if trimmed.is_empty() {
@@ -1459,7 +1503,7 @@ fn build_with_budget(
                 Some(trimmed),
                 &label,
                 &body,
-                &secrets,
+                secrets,
                 vault_needles,
                 usage,
             ))
@@ -1469,8 +1513,7 @@ fn build_with_budget(
             mock_server_id,
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
-            let store = state.store();
-            let secrets = workspace_secrets(&store, workspace_id)?;
+            let secrets = batch.workspace_secrets(store, workspace_id)?;
             let _workspace = WorkspaceId::new(workspace_id).map_err(command_error)?;
             let trimmed = mock_server_id.trim();
             if trimmed.is_empty() {
@@ -1488,13 +1531,12 @@ fn build_with_budget(
                 Some(trimmed),
                 &label,
                 &body,
-                &secrets,
+                secrets,
                 vault_needles,
                 usage,
             ))
         }
         ContextRef::ChatSession { session_id } => {
-            let store = state.store();
             let trimmed = session_id.trim();
             if trimmed.is_empty() {
                 return Err(AppError::validation("Chat session id cannot be blank."));
@@ -1510,7 +1552,7 @@ fn build_with_budget(
             let (messages, has_older) = store
                 .list_active_path_page(trimmed, None, CHAT_SESSION_RECENT_TURNS)
                 .map_err(command_error)?;
-            let secrets = all_secrets(&store)?;
+            let secrets = batch.all_secrets(store)?;
             let label = format!("Chat: {}", session.title);
             let body = chat_session_text(&session, &messages, has_older);
             Ok(render_redacted(
@@ -1518,24 +1560,26 @@ fn build_with_budget(
                 Some(trimmed),
                 &label,
                 &body,
-                &secrets,
+                secrets,
                 vault_needles,
                 usage,
             ))
         }
         ContextRef::Gateway { .. } | ContextRef::Probe { .. } | ContextRef::Assertion { .. } => {
-            let store = state.store();
-            let secrets = all_secrets(&store)?;
-            Ok(render(
-                reference,
-                None,
-                None,
-                &secrets,
-                vault_needles,
-                usage,
-            ))
+            let secrets = batch.all_secrets(store)?;
+            Ok(render(reference, None, None, secrets, vault_needles, usage))
         }
     }
+}
+
+enum PreparedContext<'a> {
+    File {
+        path: &'a str,
+        line_start: Option<u32>,
+        line_end: Option<u32>,
+    },
+    Folder(&'a str),
+    Object(ContextPayload),
 }
 
 /// The text parts and structural [`MessageContextRef`] metadata of `references`, one per object,
@@ -1564,20 +1608,70 @@ pub(super) fn context_parts(
     if references.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let vault_needles = vault_redaction_needles(state);
+    let vault_needles = match vault_redaction_needles(state) {
+        Ok(needles) => needles,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.context",
+                &format!(
+                    "secret store unreadable, context attachments withheld: {}",
+                    error.message()
+                ),
+            );
+            return Err(AppError::internal(
+                crate::agent_tools::spanbay::REDACTION_UNAVAILABLE_NOTICE,
+            ));
+        }
+    };
+    let mut batch = ContextBatch::new(state, workspace_dir, bound_workspace_id, &vault_needles);
     let mut remaining_file_budget = MESSAGE_FILE_INLINE_BUDGET;
+    // Read object data and its named secrets under the same store lock; filesystem work follows.
+    let prepared = {
+        let store = state.store();
+        let mut prepared = Vec::with_capacity(references.len());
+        for reference in references {
+            prepared.push(match reference {
+                ContextRef::File {
+                    path,
+                    line_start,
+                    line_end,
+                } => PreparedContext::File {
+                    path,
+                    line_start: *line_start,
+                    line_end: *line_end,
+                },
+                ContextRef::Folder { path } => PreparedContext::Folder(path),
+                _ => PreparedContext::Object(render_context(
+                    &mut batch,
+                    &store,
+                    reference,
+                    usage,
+                    &mut remaining_file_budget,
+                )?),
+            });
+        }
+        prepared
+    };
     let mut parts = Vec::with_capacity(references.len());
     let mut metas = Vec::with_capacity(references.len());
-    for reference in references {
-        let payload = build_with_budget(
-            state,
-            workspace_dir,
-            bound_workspace_id,
-            reference,
-            usage,
-            &vault_needles,
-            &mut remaining_file_budget,
-        )?;
+    for (reference, prepared) in references.iter().zip(prepared) {
+        let payload = match prepared {
+            PreparedContext::File {
+                path,
+                line_start,
+                line_end,
+            } => build_file(
+                batch.workspace()?,
+                path,
+                line_start,
+                line_end,
+                &vault_needles,
+                &mut remaining_file_budget,
+            )?,
+            PreparedContext::Folder(path) => build_folder(batch.workspace()?, path)?,
+            PreparedContext::Object(payload) => payload,
+        };
         let (kind, id) = ref_kind_and_id(reference);
         metas.push(MessageContextRef {
             kind: kind.to_owned(),
@@ -1594,6 +1688,28 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    fn build_with_budget(
+        batch: &mut ContextBatch<'_>,
+        reference: &ContextRef,
+        usage: ContextUse,
+        remaining_file_budget: &mut usize,
+    ) -> Result<ContextPayload, AppError> {
+        if matches!(
+            reference,
+            ContextRef::File { .. } | ContextRef::Folder { .. }
+        ) {
+            batch.workspace()?;
+        }
+        let state = batch.state;
+        render_context(
+            batch,
+            &state.store(),
+            reference,
+            usage,
+            remaining_file_budget,
+        )
+    }
     use crate::workspace::models::HttpMethod;
 
     fn secrets() -> Vec<NamedSecret> {
@@ -1848,16 +1964,13 @@ mod tests {
         // Unbound workspace rejected.
         assert!(matches!(
             build_with_budget(
-                &state,
-                None,
-                None,
+                &mut ContextBatch::new(&state, None, None, &[]),
                 &ContextRef::File {
                     path: "ok.txt".into(),
                     line_start: None,
                     line_end: None,
                 },
                 ContextUse::Mention,
-                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -1873,16 +1986,13 @@ mod tests {
             assert!(
                 matches!(
                     build_with_budget(
-                        &state,
-                        Some(ws.path()),
-                        None,
+                        &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
                         &ContextRef::File {
                             path: bad.into(),
                             line_start: None,
                             line_end: None,
                         },
                         ContextUse::Mention,
-                        &[],
                         &mut budget,
                     ),
                     Err(AppError::Validation { .. })
@@ -1892,14 +2002,11 @@ mod tests {
         }
         assert!(matches!(
             build_with_budget(
-                &state,
-                Some(ws.path()),
-                None,
+                &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
                 &ContextRef::Folder {
                     path: "link_dir".into(),
                 },
                 ContextUse::Mention,
-                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -1910,16 +2017,13 @@ mod tests {
         let guarded_state = AppState::open(data_dir.join("spanbay.db")).unwrap();
         assert!(matches!(
             build_with_budget(
-                &guarded_state,
-                Some(ws.path()),
-                None,
+                &mut ContextBatch::new(&guarded_state, Some(ws.path()), None, &[]),
                 &ContextRef::File {
                     path: "app_data/spanbay.db".into(),
                     line_start: None,
                     line_end: None,
                 },
                 ContextUse::Mention,
-                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -1938,16 +2042,13 @@ mod tests {
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         // Small text file inlined with tag escaping.
         let small = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "src/lib.rs".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -1965,16 +2066,13 @@ mod tests {
 
         // Line range slicing (1-based inclusive).
         let sliced = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "src/lib.rs".into(),
                 line_start: Some(2),
                 line_end: Some(3),
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -1987,16 +2085,13 @@ mod tests {
         // Invalid line range rejected.
         assert!(matches!(
             build_with_budget(
-                &state,
-                Some(ws.path()),
-                None,
+                &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
                 &ContextRef::File {
                     path: "src/lib.rs".into(),
                     line_start: Some(4),
                     line_end: Some(2),
                 },
                 ContextUse::Mention,
-                &[],
                 &mut budget,
             ),
             Err(AppError::Validation { .. })
@@ -2004,16 +2099,13 @@ mod tests {
 
         // Over 100 KiB text file emits path + size + line-count note telling model to use read_file.
         let over = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "big.txt".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -2024,16 +2116,13 @@ mod tests {
 
         // Binary file emits binary note, not inlined.
         let bin = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "bin.dat".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -2100,12 +2189,9 @@ mod tests {
 
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         let payload = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::Folder { path: "src".into() },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -2249,19 +2335,16 @@ mod tests {
         );
         state.store().append_agent_message(&msg).unwrap();
 
-        let needles = vault_redaction_needles(&state);
+        let needles = vault_redaction_needles(&state).unwrap();
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         // Environment redacts secret variable, leaked copy, and proxy password.
         let env_payload = build_with_budget(
-            &state,
-            None,
-            Some("ws_ctx"),
+            &mut ContextBatch::new(&state, None, Some("ws_ctx"), &needles),
             &ContextRef::Environment {
                 workspace_id: "ws_ctx".into(),
                 environment_id: "env_prod".into(),
             },
             ContextUse::Mention,
-            &needles,
             &mut budget,
         )
         .unwrap();
@@ -2282,15 +2365,12 @@ mod tests {
 
         // Flow summary + cross-workspace isolation check.
         let flow_payload = build_with_budget(
-            &state,
-            None,
-            Some("ws_ctx"),
+            &mut ContextBatch::new(&state, None, Some("ws_ctx"), &needles),
             &ContextRef::Flow {
                 workspace_id: "ws_ctx".into(),
                 flow_id: "fl_1".into(),
             },
             ContextUse::Mention,
-            &needles,
             &mut budget,
         )
         .unwrap();
@@ -2298,15 +2378,12 @@ mod tests {
         assert!(flow_payload.text.contains("Create Order"));
         assert!(matches!(
             build_with_budget(
-                &state,
-                None,
-                Some("ws_other"),
+                &mut ContextBatch::new(&state, None, Some("ws_other"), &needles),
                 &ContextRef::Flow {
                     workspace_id: "ws_other".into(),
                     flow_id: "fl_1".into(),
                 },
                 ContextUse::Mention,
-                &needles,
                 &mut budget,
             ),
             Err(AppError::NotFound { .. })
@@ -2314,15 +2391,12 @@ mod tests {
 
         // Mock server summary + cross-workspace isolation check.
         let mock_payload = build_with_budget(
-            &state,
-            None,
-            Some("ws_ctx"),
+            &mut ContextBatch::new(&state, None, Some("ws_ctx"), &needles),
             &ContextRef::MockServer {
                 workspace_id: "ws_ctx".into(),
                 mock_server_id: "mk_1".into(),
             },
             ContextUse::Mention,
-            &needles,
             &mut budget,
         )
         .unwrap();
@@ -2330,15 +2404,12 @@ mod tests {
         assert!(mock_payload.text.contains("GET /health"));
         assert!(matches!(
             build_with_budget(
-                &state,
-                None,
-                Some("ws_other"),
+                &mut ContextBatch::new(&state, None, Some("ws_other"), &needles),
                 &ContextRef::MockServer {
                     workspace_id: "ws_other".into(),
                     mock_server_id: "mk_1".into(),
                 },
                 ContextUse::Mention,
-                &needles,
                 &mut budget,
             ),
             Err(AppError::NotFound { .. })
@@ -2346,14 +2417,11 @@ mod tests {
 
         // ChatSession summary includes title + recent turn and redacts secrets.
         let chat_payload = build_with_budget(
-            &state,
-            None,
-            Some("ws_ctx"),
+            &mut ContextBatch::new(&state, None, Some("ws_ctx"), &needles),
             &ContextRef::ChatSession {
                 session_id: session.id.clone(),
             },
             ContextUse::Mention,
-            &needles,
             &mut budget,
         )
         .unwrap();
@@ -2373,16 +2441,13 @@ mod tests {
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         // Untrusted workspace -> sanitized + wrapped in `<external_data>`.
         let file_untrusted = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "README.md".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -2403,12 +2468,9 @@ mod tests {
         assert!(file_untrusted.text.ends_with("</context>"));
 
         let dir_untrusted = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::Folder { path: "src".into() },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -2422,16 +2484,13 @@ mod tests {
         // Trusting the folder pins its digest -> no `<external_data>` fence.
         super::super::trust::agent_folder_trust_set_impl(&state, ws.path(), true).unwrap();
         let file_trusted = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "README.md".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -2440,16 +2499,13 @@ mod tests {
         // Editing AGENTS.md invalidates the trust digest -> fenced again.
         ws.file("AGENTS.md", b"mutated rules");
         let file_drifted = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "README.md".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -2552,16 +2608,13 @@ mod tests {
 
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         let res = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: "pipe.fifo".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         );
         assert!(
@@ -2939,7 +2992,10 @@ mod tests {
         for blocked in [".GIT", "node_modules", "target", ".env.d", "ignored_dir"] {
             assert!(
                 matches!(
-                    build_folder(&state, Some(ws.path()), blocked),
+                    build_folder(
+                        &MentionWorkspace::new(&state, Some(ws.path())).unwrap(),
+                        blocked
+                    ),
                     Err(AppError::Validation { .. })
                 ),
                 "build_folder must reject {blocked}"
@@ -2947,7 +3003,12 @@ mod tests {
         }
 
         // Small visit cap stops walking early and emits the omission note.
-        let capped = build_folder_with_visit_cap(&state, Some(ws.path()), "many", 5).unwrap();
+        let capped = build_folder_with_visit_cap(
+            &MentionWorkspace::new(&state, Some(ws.path())).unwrap(),
+            "many",
+            5,
+        )
+        .unwrap();
         assert!(
             capped.text.contains("more entries omitted"),
             "{}",
@@ -3277,16 +3338,13 @@ mod tests {
         // Direct file mention inside `.env.d/` is withheld rather than inlined.
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
         let nested = build_with_budget(
-            &state,
-            Some(ws.path()),
-            None,
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
                 path: ".env.d/secret".into(),
                 line_start: None,
                 line_end: None,
             },
             ContextUse::Mention,
-            &[],
             &mut budget,
         )
         .unwrap();
@@ -3322,5 +3380,56 @@ mod tests {
                 "expected Conflict error on swap-back race, got: {err2:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credential_symlink_alias_to_plain_file_is_withheld_on_mention() {
+        let state = AppState::open_in_memory().unwrap();
+        let ws = ScratchDir::new("alias-mention");
+        ws.file("config.txt", b"token=super-secret-value\n");
+        std::os::unix::fs::symlink(ws.0.join("config.txt"), ws.0.join(".npmrc")).unwrap();
+
+        let mut budget = MESSAGE_FILE_INLINE_BUDGET;
+        let payload = build_with_budget(
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
+            &ContextRef::File {
+                path: ".npmrc".into(),
+                line_start: None,
+                line_end: None,
+            },
+            ContextUse::Mention,
+            &mut budget,
+        )
+        .unwrap();
+        assert!(payload.text.contains("withheld:"), "{}", payload.text);
+        assert!(
+            !payload.text.contains("super-secret-value"),
+            "{}",
+            payload.text
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deep_symlink_parent_traversal_cannot_bypass_excluded_folder_mention() {
+        let state = AppState::open_in_memory().unwrap();
+        let ws = ScratchDir::new("deep-excluded-mention");
+        ws.file("a/b/keep.txt", b"ok\n");
+        ws.file("real_dir/item.txt", b"hello\n");
+        std::os::unix::fs::symlink(ws.0.join("a/b"), ws.0.join("deep")).unwrap();
+        std::os::unix::fs::symlink(ws.0.join("real_dir"), ws.0.join("node_modules")).unwrap();
+
+        let mut budget = MESSAGE_FILE_INLINE_BUDGET;
+        let err = build_with_budget(
+            &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
+            &ContextRef::Folder {
+                path: "deep/../../node_modules".into(),
+            },
+            ContextUse::Mention,
+            &mut budget,
+        )
+        .expect_err("deep/../../node_modules must be rejected as an excluded folder");
+        assert!(err.message().contains("excluded directory"), "{err:?}");
     }
 }

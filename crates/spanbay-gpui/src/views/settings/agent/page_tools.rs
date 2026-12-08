@@ -29,13 +29,8 @@ pub(super) fn render_tools(
         .map(|c| c.tool_policies.as_slice())
         .unwrap_or(&[]);
 
-    // Split built-ins vs internal tools vs MCP tools (built-ins live here; internal listed below).
-    let mut builtin_tools: Vec<_> = view
-        .tools
-        .iter()
-        .filter(|e| e.info.source == "builtin" && e.class != ToolClass::Internal)
-        .collect();
-    builtin_tools.sort_by_key(|e| (!e.info.read_only, e.info.name.clone()));
+    // Built-ins are pre-filtered and pre-sorted when the catalog loads (see `set_tools`).
+    let builtin_tools = &view.builtin_tools;
 
     let internal_names: Vec<&str> = view
         .tools

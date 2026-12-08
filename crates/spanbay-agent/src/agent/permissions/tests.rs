@@ -625,6 +625,79 @@ fn file_host_request_and_tool_rules_are_narrow() {
     assert_eq!(tool(false).outcome(), Outcome::Ask);
 }
 
+#[test]
+fn host_blocks_and_asks_apply_only_to_the_named_fetch_host() {
+    for action in [PermissionAction::Block, PermissionAction::Ask] {
+        let mut host_rule = rule("fetch_url", Some("bad.example"), true);
+        host_rule.action = action;
+        let call = |url| {
+            Call::new("fetch_url", ToolClass::Network, false, Some(url))
+                .mode(ToolApproval::AutoAll)
+                .rule(host_rule.clone())
+        };
+        assert_eq!(call("https://good.example/").outcome(), Outcome::Allow);
+        let expected = if action == PermissionAction::Block {
+            Outcome::Block
+        } else {
+            Outcome::Ask
+        };
+        assert_eq!(call("https://BAD.example/path").outcome(), expected);
+        assert_eq!(call("https://bad.example./").outcome(), expected);
+        assert_eq!(call("https://BAD.EXAMPLE.:8443/path").outcome(), expected);
+        assert_eq!(
+            call("https://bad.example.attacker.test/").outcome(),
+            Outcome::Allow
+        );
+
+        // Trailing dot in the stored rule pattern and unbracketed/non-canonical IPv6 also match.
+        let mut dotted_rule = rule("fetch_url", Some("bad.example."), true);
+        dotted_rule.action = action;
+        assert_eq!(
+            Call::new(
+                "fetch_url",
+                ToolClass::Network,
+                false,
+                Some("https://bad.example/")
+            )
+            .mode(ToolApproval::AutoAll)
+            .rule(dotted_rule)
+            .outcome(),
+            expected
+        );
+        let mut v6_rule = rule("fetch_url", Some("2001:0db8::1"), true);
+        v6_rule.action = action;
+        assert_eq!(
+            Call::new(
+                "fetch_url",
+                ToolClass::Network,
+                false,
+                Some("https://[2001:0DB8:0:0::1]:8443/")
+            )
+            .mode(ToolApproval::AutoAll)
+            .rule(v6_rule)
+            .outcome(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_folder_allow_cannot_cover_protected_writes() {
+    for path in [
+        "docs/.npmrc",
+        "docs/keys/id_rsa",
+        "docs/.vscode/tasks.json",
+        "docs/.cargo/config.toml",
+    ] {
+        let call = Call::new("write_file", ToolClass::Edit, false, Some(path)).rule(rule(
+            "write_file",
+            Some("docs/*"),
+            true,
+        ));
+        assert_eq!(call.outcome(), Outcome::Ask, "{path}");
+    }
+}
+
 fn ctx() -> SafetyContext<'static> {
     SafetyContext {
         folder: Some(Path::new("/work/app")),
@@ -1535,4 +1608,120 @@ fn safety_rules_catch_fd_redirects_chmod_normalized_paths_manifest_prefix_and_de
             .decide();
         assert_eq!(decision.outcome, Outcome::Ask, "{tool}: {decision:?}");
     }
+}
+
+#[test]
+fn stored_shell_rules_reject_credential_and_exec_config_paths() {
+    for (pattern, cmd) in [
+        ("cp *", "cp -f payload.txt .npmrc"),
+        ("cat *", "cat .npmrc"),
+        ("cat *", "cat pkg/.PYPIRC"),
+        ("cat *", "cat .netrc"),
+        ("cat *", "cat .git-credentials"),
+        ("cat *", "cat keys/id_rsa"),
+        ("cat *", "cat certs/server.pem"),
+        ("cat *", "cat certs/client.p12"),
+        ("cat *", "cat certs/bundle.PFX"),
+        ("cat *", "cat .docker/config.json"),
+        ("cat *", "cat .git/config"),
+        ("cp *", "cp a .git/sub/../config"),
+        ("cp *", "cp a .git/hooks/pre-commit"),
+        ("cp *", "cp a .vscode/tasks.json"),
+        ("cp *", "cp a .cargo/config.toml"),
+        ("cp *", "cp a .husky/pre-commit"),
+        ("cp *", "cp a .cursor/rules.md"),
+        ("cp *", "cp a .idea/workspace.xml"),
+        ("cp *", "cp a .envrc"),
+        ("cp *", "cp --target-directory=.npmrc a"),
+    ] {
+        let decision = Call::shell(cmd)
+            .rule(rule(SHELL, Some(pattern), true))
+            .decide();
+        assert_eq!(decision.outcome, Outcome::Ask, "{cmd}: {decision:?}");
+        assert!(
+            decision
+                .rule_not_used
+                .as_deref()
+                .is_some_and(|reason| reason.contains("protected path")),
+            "{cmd}: {decision:?}"
+        );
+    }
+    for word in [
+        ">.npmrc",
+        ">&.npmrc",
+        ">|.env",
+        ">|.npmrc",
+        "2>&.env",
+        "2>>.git/hooks/pre-commit",
+        "<.docker/config.json",
+        "&>.zshrc",
+        "keys/id_ed25519_sk",
+        "keys/id_ed25519_work",
+        "keys/id_rsa-deploy",
+        "keys/id_rsa.key",
+        "keys/id_ecdsa_sk",
+        "keys/id_dsa",
+    ] {
+        assert!(safety::is_protected_word(word), "{word}");
+    }
+    for non_secret in [
+        "2.env",
+        "id_card.png",
+        "src/id_generator.rs",
+        "id_validation",
+        "--filter=id_map",
+        "keys/id_rsa_work.pub",
+        "keys/id_ed25519_sk.pub",
+    ] {
+        assert!(!safety::is_protected_word(non_secret), "{non_secret}");
+    }
+    // Offering a persistent rule for a command touching credentials stays once-only.
+    assert_eq!(
+        card_of(&Call::shell("cat .npmrc")).offered_scopes,
+        [ApprovalScope::Once]
+    );
+    // Plain workspace files, non-SSH `id_*` names, and public keys continue to match stored rules.
+    for (pattern, cmd) in [
+        ("cp *", "cp -f sample.txt copy.txt"),
+        ("cat *", "cat keys/id_rsa.pub"),
+        ("cat *", "cat id_card.png"),
+        ("cat *", "cat src/id_generator.rs"),
+        ("cargo test *", "cargo test id_validation"),
+        ("cat *", "cat config.json"),
+        ("cat *", "cat .gitignore"),
+    ] {
+        assert_eq!(
+            Call::shell(cmd)
+                .rule(rule(SHELL, Some(pattern), true))
+                .outcome(),
+            Outcome::Allow,
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn workspace_dir_matching_normalizes_windows_verbatim_prefixes() {
+    let call = Call::shell("cargo test");
+    let stored = PermissionRule {
+        workspace_dir: Some(r"C:\work\app".into()),
+        ..rule(SHELL, Some("cargo test *"), false)
+    };
+    let mut query = call.query();
+    query.workspace_dir = Some(Path::new(r"\\?\C:\work\app"));
+    assert_eq!(
+        evaluate_permission(&[stored], &call.policies, &call.extra, &query).outcome,
+        Outcome::Allow
+    );
+
+    let verbatim_rule = PermissionRule {
+        workspace_dir: Some(r"\\?\C:\work\app".into()),
+        ..rule(SHELL, Some("cargo test *"), false)
+    };
+    let mut plain_query = call.query();
+    plain_query.workspace_dir = Some(Path::new(r"C:\work\app"));
+    assert_eq!(
+        evaluate_permission(&[verbatim_rule], &call.policies, &call.extra, &plain_query).outcome,
+        Outcome::Allow
+    );
 }
