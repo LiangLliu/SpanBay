@@ -260,7 +260,7 @@ fn summary_json(entry: &ExecutionHistoryEntry) -> Value {
         "history_id": entry.id.as_str(),
         "executed_at": entry.executed_at,
         "source": entry.source.as_str(),
-        "method": format!("{:?}", entry.method).to_ascii_uppercase(),
+        "method": entry.method.as_str(),
         "request_name": entry.request_name,
         "url_template": entry.request_url,
         "final_url": entry.final_url,

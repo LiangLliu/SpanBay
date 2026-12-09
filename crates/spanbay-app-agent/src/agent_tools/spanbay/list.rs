@@ -20,7 +20,7 @@ use crate::agent::tools::{
 };
 use crate::app::{AppState, current_time_ms, into_app_error};
 use crate::error::AppError;
-use crate::workspace::{HistoryCursor, HistoryFilter, HistorySource};
+use crate::workspace::{HistoryCursor, HistoryFilter, HistorySource, HttpMethod};
 
 /// Name of the tool.
 pub const LIST_REQUESTS: &str = "list_requests";
@@ -58,7 +58,7 @@ impl ListRequestsTool {
                         "query": {"type": "string", "description": "Text to look for in names and URLs"},
                         "collection": {"type": "string", "description": "Collection name (saved requests only)"},
                         "folder": {"type": "string", "description": "Folder name or path (saved requests only)"},
-                        "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], "description": "Only requests with this method"},
+                        "method": {"type": "string", "enum": HttpMethod::ALL.map(HttpMethod::as_str), "description": "Only requests with this method"},
                         "source": {"type": "string", "enum": ["saved", "history"], "description": "Saved requests or the send history"},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Most rows to return"},
                         "status": {"type": "string", "enum": ["2xx", "3xx", "4xx", "5xx", "failed"], "description": "History only: status class, or failed (no response, 400 and above, or a failed check)"},
@@ -150,7 +150,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
         .as_deref()
         .map(str::trim)
         .filter(|q| !q.is_empty());
-    let method = args.method.as_deref();
+    let method = args.method.as_deref().map(method_of).transpose()?;
     let store = state.store();
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let mut next_cursor = None;
@@ -217,8 +217,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
                     let location = location.to_ascii_lowercase();
                     location == wanted || location.ends_with(&format!("/{wanted}"))
                 });
-                let method_ok = method
-                    .is_none_or(|method| request.method.as_str().eq_ignore_ascii_case(method));
+                let method_ok = method.is_none_or(|method| request.method == method);
                 let query_ok = query.is_none_or(|query| {
                     contains(&request.name, query)
                         || contains(&request.url, query)

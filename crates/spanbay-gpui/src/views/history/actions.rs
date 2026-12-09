@@ -486,7 +486,7 @@ impl HistoryView {
                 .map(|s| s.url.clone())
                 .unwrap_or_else(|| entry.request_url.clone());
             let name = if entry.request_name.trim().is_empty() {
-                format!("{:?} {}", entry.method, url)
+                format!("{} {}", entry.method, url)
             } else {
                 entry.request_name.clone()
             };
@@ -507,7 +507,7 @@ impl HistoryView {
     }
 
     pub fn ask_agent(&mut self, entry: &ExecutionHistoryEntry, cx: &mut Context<Self>) {
-        let method = format!("{:?}", entry.method).to_uppercase();
+        let method = entry.method.as_str();
         let status = if entry.status_code > 0 {
             format!("{} {}", entry.status_code, entry.status_text)
         } else {
@@ -524,7 +524,7 @@ impl HistoryView {
             .map(|m| h.ask_agent_error_line(m))
             .unwrap_or_default();
         let md = h.ask_agent_prompt(
-            &method,
+            method,
             &entry.request_url,
             &status,
             entry.elapsed_ms,

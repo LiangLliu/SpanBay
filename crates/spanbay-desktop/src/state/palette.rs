@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use spanbay_core::model::HttpMethod;
 use spanbay_core::model::settings::Language;
 
 use crate::i18n::tr;
@@ -64,7 +65,7 @@ pub enum PaletteAction {
 /// Dynamic workspace and shared-AI entities indexed into the Command Palette.
 #[derive(Debug, Default, Clone)]
 pub struct PaletteDynamicItems {
-    pub requests: Vec<(String, String, String)>,
+    pub requests: Vec<(String, HttpMethod, String)>,
     pub chats: Vec<(String, String)>,
     pub mocks: Vec<(String, String, bool)>,
     pub flows: Vec<(String, String)>,
@@ -192,7 +193,7 @@ impl PaletteEngine {
                 category: PaletteCategory::Entity,
                 title: name.clone(),
                 subtitle: Some(sh.palette_entity_request().into()),
-                badge_label: Some(method.clone()),
+                badge_label: Some(method.as_str().to_owned()),
                 keywords: format!("{} {method} {name}", sh.palette_entity_request_kw()),
                 shortcut: None,
                 action: PaletteAction::OpenRequestById(req_id.clone()),
@@ -802,9 +803,9 @@ mod tests {
     fn precomputed_search_preserves_unicode_targets_and_frecency_order() {
         let dynamic = PaletteDynamicItems {
             requests: vec![
-                ("order-a".into(), "GET".into(), "Order Alpha".into()),
-                ("order-b".into(), "GET".into(), "Order Beta".into()),
-                ("unicode".into(), "GET".into(), "Éléphant".into()),
+                ("order-a".into(), HttpMethod::Get, "Order Alpha".into()),
+                ("order-b".into(), HttpMethod::Get, "Order Beta".into()),
+                ("unicode".into(), HttpMethod::Get, "Éléphant".into()),
             ],
             ..PaletteDynamicItems::default()
         };

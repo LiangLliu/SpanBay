@@ -20,7 +20,7 @@ fn imports_mockoon_environment_with_warnings_and_rejects_invalid_json() {
         "data": [{"uuid": "bucket_uuid", "name": "Pets", "value": "[{\"id\":1}]", "documentation": "Pets"}],
         "callbacks": [
             {"uuid": "callback_uuid", "name": "notify", "method": "POST", "endpoint": "http://example.test/hook", "body": "ok", "latency": 5, "headers": [{"key": "x-hook", "value": "1"}]},
-            {"uuid": "callback_bad", "name": "broken", "method": "TRACE", "endpoint": "http://example.test/hook"}
+            {"uuid": "callback_bad", "name": "broken", "method": "LINK", "endpoint": "http://example.test/hook"}
         ],
         "routes": [
             {
@@ -68,7 +68,7 @@ fn imports_mockoon_environment_with_warnings_and_rejects_invalid_json() {
     );
     for needle in [
         "proxy mode was disabled on import",
-        "TRACE",
+        "LINK",
         "1 callback(s) imported but not attached",
         "graphql",
     ] {
@@ -104,7 +104,7 @@ fn hostile_imports_and_unsupported_regex_rules_validate_cleanly() {
         "uuid": "", "name": "  ", "port": 3010, "latency": 9_999_999_999_u64,
         "data": [{"uuid": "", "name": "", "value": "[]"}],
         "routes": [
-            {"uuid": "", "type": "http", "method": "trace", "endpoint": "traced", "responses": [{"uuid": "", "statusCode": 200}]},
+            {"uuid": "", "type": "http", "method": "link", "endpoint": "linked", "responses": [{"uuid": "", "statusCode": 200}]},
             {"type": "http", "method": "propfind", "endpoint": "dav", "responses": [{"statusCode": 200}]},
             {"uuid": "", "type": "crud", "method": "all", "endpoint": "orphans", "databucketID": "", "responses": [{"statusCode": 200}]},
             {"uuid": "", "type": "crud", "method": "all", "endpoint": "pets", "databucketID": "bucket_uuid", "crudKey": "slug", "responses": [{"statusCode": 200}]},
@@ -147,7 +147,7 @@ fn hostile_imports_and_unsupported_regex_rules_validate_cleanly() {
         MockRuleTarget::RequestNumber
     );
     for needle in [
-        "'TRACE'",
+        "'LINK'",
         "'PROPFIND'",
         "no data bucket",
         "clamped",

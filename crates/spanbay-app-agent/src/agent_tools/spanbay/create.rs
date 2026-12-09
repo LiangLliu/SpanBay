@@ -32,7 +32,7 @@ use crate::secrets::redact_secrets;
 use crate::workspace::models::{Collection, Folder, NetworkOptions, Request};
 use crate::workspace::validation::{validate_name, validate_url};
 use crate::workspace::variables::uuid_v4;
-use crate::workspace::{FolderId, KeyValue, RequestBody, RequestId};
+use crate::workspace::{FolderId, HttpMethod, KeyValue, RequestBody, RequestId};
 
 /// Name of the tool.
 pub const CREATE_REQUEST: &str = "create_request";
@@ -77,7 +77,7 @@ impl CreateRequestTool {
                         "collection": {"type": "string", "minLength": 1, "description": "Collection name"},
                         "folder": {"type": "string", "description": "Folder path inside the collection, for example Invoices/Refunds"},
                         "name": {"type": "string", "minLength": 1, "description": "Request name shown in the tree"},
-                        "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], "description": "HTTP method"},
+                        "method": {"type": "string", "enum": HttpMethod::ALL.map(HttpMethod::as_str), "description": "HTTP method"},
                         "url": {"type": "string", "minLength": 1, "description": "URL template, for example {{base_url}}/refunds"},
                         "headers": {"type": "array", "items": pair, "description": "Replaces every header: the full list as {name, value}"},
                         "headers_add": {"type": "array", "items": pair, "description": "Headers to set: a header of the same name is replaced, others are kept"},

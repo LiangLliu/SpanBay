@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use serde_json::Value;
 
 use crate::workspace::items::{MockRoute, MockRouteType, MockServer, json_value_to_string};
+use crate::workspace::models::HttpMethod;
 
 use super::http::ParsedRequest;
 use super::logs::now_ms;
@@ -157,16 +158,17 @@ pub(super) fn crud_reply(
         );
     };
 
-    match (request.method.as_str(), item_id) {
-        ("GET", None) => {
+    let method = request.method.parse::<HttpMethod>().ok();
+    match (method, item_id) {
+        (Some(HttpMethod::Get), None) => {
             let filtered = filter_crud_items(items, &request.query);
             MockReply::json(200, &filtered, route_id)
         }
-        ("GET", Some(id)) => match find_crud_item(items, id_key, id) {
+        (Some(HttpMethod::Get), Some(id)) => match find_crud_item(items, id_key, id) {
             Some(index) => MockReply::json(200, &items[index], route_id),
             None => MockReply::json(404, &serde_json::json!({"error": "Not found"}), route_id),
         },
-        ("POST", None) => {
+        (Some(HttpMethod::Post), None) => {
             let Some(object) = body_json.and_then(Value::as_object) else {
                 return MockReply::json(
                     400,
@@ -199,7 +201,7 @@ pub(super) fn crud_reply(
             items.push(created.clone());
             MockReply::json(201, &created, route_id)
         }
-        ("PUT" | "PATCH", Some(id)) => {
+        (Some(HttpMethod::Put | HttpMethod::Patch), Some(id)) => {
             let Some(index) = find_crud_item(items, id_key, id) else {
                 return MockReply::json(404, &serde_json::json!({"error": "Not found"}), route_id);
             };
@@ -210,7 +212,7 @@ pub(super) fn crud_reply(
                     route_id,
                 );
             };
-            let updated = if request.method == "PATCH" {
+            let updated = if method == Some(HttpMethod::Patch) {
                 let mut merged = items[index].as_object().cloned().unwrap_or_default();
                 for (key, value) in object {
                     merged.insert(key.clone(), value.clone());
@@ -235,7 +237,7 @@ pub(super) fn crud_reply(
             items[index] = updated;
             MockReply::json(200, &items[index], route_id)
         }
-        ("DELETE", Some(id)) => match find_crud_item(items, id_key, id) {
+        (Some(HttpMethod::Delete), Some(id)) => match find_crud_item(items, id_key, id) {
             Some(index) => {
                 let removed = items.remove(index);
                 // The element plus one comma (a single-element array has none, and is now empty).

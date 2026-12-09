@@ -1,6 +1,6 @@
 //! Per-language rendering of a [`Prepared`] request: string quoting plus one emitter per client.
 
-use super::{Body, PROVIDER_KEY_VARIABLE, Part, Prepared, SnippetLanguage};
+use super::{Body, HttpMethod, PROVIDER_KEY_VARIABLE, Part, Prepared, SnippetLanguage};
 
 /// Renders `prepared` as `language`.
 pub(super) fn render(prepared: &Prepared, language: SnippetLanguage) -> String {
@@ -229,10 +229,16 @@ fn fetch(p: &Prepared) -> String {
         lines.push(READ_FILE_IMPORT.to_owned());
         lines.push(String::new());
     }
+    if p.method == HttpMethod::Trace {
+        lines.push(
+            "// fetch() rejects TRACE (a forbidden method in the Fetch standard); use cURL or another client."
+                .to_owned(),
+        );
+    }
     if let Body::Multipart(parts) = &p.body {
         lines.extend(form_data_lines(parts));
     }
-    let mut options = vec![format!("  method: {},", json_string(&p.method))];
+    let mut options = vec![format!("  method: {},", json_string(p.method.as_str()))];
     if !p.headers.is_empty() {
         options.push(format!(
             "  headers: {},",
@@ -264,7 +270,7 @@ fn axios(p: &Prepared) -> String {
         lines.extend(form_data_lines(parts));
     }
     lines.push("const response = await axios.request({".to_owned());
-    lines.push(format!("  method: {},", json_string(&p.method)));
+    lines.push(format!("  method: {},", json_string(p.method.as_str())));
     lines.push(format!("  url: {},", json_string(&p.url)));
     if !p.headers.is_empty() {
         lines.push(format!("  headers: {},", json_headers(&p.headers, 2)));
@@ -285,7 +291,7 @@ fn python(p: &Prepared) -> String {
     if !p.headers.is_empty() {
         lines.push(format!("headers = {}", json_headers(&p.headers, 4)));
     }
-    let mut args = vec![json_string(&p.method), json_string(&p.url)];
+    let mut args = vec![json_string(p.method.as_str()), json_string(&p.url)];
     if !p.headers.is_empty() {
         args.push("headers=headers".to_owned());
     }
@@ -338,7 +344,7 @@ fn go(p: &Prepared) -> String {
     lines.extend(imports.iter().map(|path| format!("  \"{path}\"")));
     lines.extend([")".to_owned(), String::new(), "func main() {".to_owned()]);
 
-    let method = json_string(&p.method);
+    let method = json_string(p.method.as_str());
     let url = json_string(&p.url);
     let mut content_type = None;
     let request = match &p.body {
@@ -497,7 +503,7 @@ fn java(p: &Prepared) -> String {
     }
     lines.push(format!(
         "    .method({}, {publisher})",
-        json_string(&p.method)
+        json_string(p.method.as_str())
     ));
     lines.extend(
         [
@@ -511,7 +517,7 @@ fn java(p: &Prepared) -> String {
 }
 
 fn csharp(p: &Prepared) -> String {
-    let method = title_case_method(&p.method);
+    let method = title_case_method(p.method.as_str());
     let mut lines = [
         "using System.Net.Http;",
         "using System.Text;",
@@ -593,7 +599,7 @@ fn ruby(p: &Prepared) -> String {
         format!("uri = URI({})", ruby_string(&p.url)),
         format!(
             "request = Net::HTTP::{}.new(uri)",
-            title_case_method(&p.method)
+            title_case_method(p.method.as_str())
         ),
     ];
     for (key, value) in &p.headers {
@@ -655,7 +661,7 @@ fn php(p: &Prepared) -> String {
     }
     lines.push(format!(
         "curl_setopt($ch, CURLOPT_CUSTOMREQUEST, {});",
-        php_string(&p.method)
+        php_string(p.method.as_str())
     ));
     match &p.body {
         Body::None => {}

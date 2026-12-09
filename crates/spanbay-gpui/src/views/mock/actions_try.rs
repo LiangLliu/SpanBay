@@ -59,7 +59,7 @@ impl MockView {
         let expected_server = srv.id.clone();
         let expected_route = route_id.to_owned();
         let req = mock_route_test_request(&srv, route);
-        let method = parse_method(&req.method);
+        let method = req.method;
         self.try_it_busy = true;
         self.try_it_result = None;
         cx.notify();
@@ -249,18 +249,6 @@ impl MockView {
         });
         cx.notify();
         true
-    }
-}
-
-fn parse_method(s: &str) -> HttpMethod {
-    match s.to_ascii_uppercase().as_str() {
-        "POST" => HttpMethod::Post,
-        "PUT" => HttpMethod::Put,
-        "PATCH" => HttpMethod::Patch,
-        "DELETE" => HttpMethod::Delete,
-        "HEAD" => HttpMethod::Head,
-        "OPTIONS" => HttpMethod::Options,
-        _ => HttpMethod::Get,
     }
 }
 

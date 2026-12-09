@@ -131,6 +131,7 @@
 .m-put { color: var(--m-put); font-family: var(--font-mono); font-weight: 600; font-size: 11px; }
 .m-patch { color: var(--m-patch); font-family: var(--font-mono); font-weight: 600; font-size: 11px; }
 .m-delete { color: var(--m-delete); font-family: var(--font-mono); font-weight: 600; font-size: 11px; }
+.m-head, .m-options, .m-trace { color: var(--ink-3); font-family: var(--font-mono); font-weight: 600; font-size: 11px; }
 
 /* List Rows (straight inset vertical pill, matching src/design/base.css) */
 .list-row {

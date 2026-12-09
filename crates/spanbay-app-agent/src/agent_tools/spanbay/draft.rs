@@ -55,16 +55,8 @@ pub(super) struct Draft {
 
 /// The method named `name`, in any case.
 pub(super) fn method_of(name: &str) -> Result<HttpMethod, AppError> {
-    Ok(match name.to_ascii_uppercase().as_str() {
-        "GET" => HttpMethod::Get,
-        "POST" => HttpMethod::Post,
-        "PUT" => HttpMethod::Put,
-        "PATCH" => HttpMethod::Patch,
-        "DELETE" => HttpMethod::Delete,
-        "HEAD" => HttpMethod::Head,
-        "OPTIONS" => HttpMethod::Options,
-        _ => return Err(AppError::validation(format!("unknown method {name}"))),
-    })
+    name.parse()
+        .map_err(|_| AppError::validation(format!("unknown method {name}")))
 }
 
 /// The rows as enabled key/value pairs.

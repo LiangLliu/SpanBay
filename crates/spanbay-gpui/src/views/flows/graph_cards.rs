@@ -140,7 +140,7 @@ pub(super) fn render_flow_graph_card(
                 h_row()
                     .w_full()
                     .gap(px(5.0))
-                    .child(method_badge(&node.method, cx))
+                    .child(method_badge(node.method, cx))
                     .child(
                         div()
                             .flex_1()

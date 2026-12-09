@@ -62,7 +62,8 @@ pub use models::{
     HistoryCheckSummary, HistoryEntryId, HistoryOrigin, HistoryOriginRef, HistorySource,
     HttpMethod, KeyValue, NetworkField, NetworkOptions, OAuth2ClientAuth, OAuth2GrantType,
     ProfileProxyMode, ProtocolKind, RawLanguage, Request, RequestBody,
-    RequestBodyFileValidationResult, RequestId, TlsCertificate, Workspace, WorkspaceId,
+    RequestBodyFileValidationResult, RequestId, TlsCertificate, UnknownHttpMethod, Workspace,
+    WorkspaceId,
 };
 pub use models::{
     HISTORY_BODY_PREVIEW_LIMIT_BYTES, RequestBodyFileValidationStatus, VariableResolutionSource,

@@ -85,8 +85,6 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
             )
             .into_any_element();
     };
-
-    let method_s = format!("{:?}", entry.method).to_uppercase();
     let checks_failed = entry.check_summary.as_ref().is_some_and(|c| c.failed > 0);
     let (st_text, st_tone) = if entry.status_code == 0 || entry.error_kind.is_some() {
         (
@@ -128,7 +126,7 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                     h_row()
                         .w_full()
                         .gap(px(6.0))
-                        .child(method_badge(&method_s, cx))
+                        .child(method_badge(entry.method, cx))
                         .child(badge(st_text, st_tone, cx))
                         .child(
                             div()

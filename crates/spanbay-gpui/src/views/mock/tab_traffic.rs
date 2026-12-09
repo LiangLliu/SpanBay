@@ -9,8 +9,8 @@ use spanbay_desktop::core::model::items::{MockLogOutcome, MockTransactionLog};
 use crate::ui::{
     PaginationBar, PayloadBlockOptions, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost,
     btn_primary, btn_secondary, card, choice_chip, empty_inline, empty_state, h_row, icon_xs,
-    kv_line, list_row, meta_pill, method_badge, page_slice, pagination_bar, palette, payload_block,
-    search_input, section_header, to_hsla, toolbar_strip, v_col,
+    kv_line, list_row, meta_pill, method_badge_raw, page_slice, pagination_bar, palette,
+    payload_block, search_input, section_header, to_hsla, toolbar_strip, v_col,
 };
 
 use super::state::{MockView, TrafficFilter};
@@ -173,7 +173,7 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
                     }),
                 )
                 .py(px(6.0))
-                .child(method_badge(&row.method, cx))
+                .child(method_badge_raw(&row.method, cx))
                 .child(badge(row.status_code.to_string(), tone, cx))
                 .child(
                     div()
@@ -295,7 +295,7 @@ fn render_log_inspector(
                             .flex_1()
                             .min_w_0()
                             .gap(px(6.0))
-                            .child(method_badge(&log.method, cx))
+                            .child(method_badge_raw(&log.method, cx))
                             .child(
                                 div()
                                     .flex_1()

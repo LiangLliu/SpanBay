@@ -189,16 +189,35 @@ pub(super) fn sent_body_preview(
     )
 }
 
-/// Attaches the REST request body to `builder` and records the content type and sent body.
+/// Attaches the REST request body to `builder` and records the content type and sent body. A
+/// TRACE request with content is refused: RFC 9110 §9.3.8 forbids a TRACE body.
 pub(super) async fn apply_http_rest_body(
+    builder: RequestBuilder,
+    request: &Request,
+    scopes: &VariableScopes,
+    content_type_header: Option<&str>,
+    sent_headers: &mut Vec<ExecutionHeader>,
+) -> Result<(RequestBuilder, Option<SentBody>), ExecutionError> {
+    let applied =
+        attach_http_rest_body(builder, request, scopes, content_type_header, sent_headers).await?;
+    if request.method == HttpMethod::Trace && applied.1.is_some() {
+        return Err(ExecutionError::TraceWithBody);
+    }
+    Ok(applied)
+}
+
+async fn attach_http_rest_body(
     mut builder: RequestBuilder,
     request: &Request,
     scopes: &VariableScopes,
     content_type_header: Option<&str>,
     sent_headers: &mut Vec<ExecutionHeader>,
 ) -> Result<(RequestBuilder, Option<SentBody>), ExecutionError> {
-    // GET/HEAD carry a body only when the editor holds actual content for one.
-    let skip_empty = matches!(request.method, HttpMethod::Get | HttpMethod::Head);
+    // GET/HEAD/TRACE carry a body only when the editor holds actual content for one.
+    let skip_empty = matches!(
+        request.method,
+        HttpMethod::Get | HttpMethod::Head | HttpMethod::Trace
+    );
     match &request.body {
         RequestBody::None => Ok((builder, None)),
         RequestBody::Json { content } => {

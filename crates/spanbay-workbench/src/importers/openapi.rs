@@ -283,7 +283,7 @@ pub fn import_openapi(text: &str, workspace_id: &str) -> Result<ImportedCollecti
     })
 }
 
-const OPENAPI_METHODS: [(&str, HttpMethod); 7] = [
+const OPENAPI_METHODS: [(&str, HttpMethod); 8] = [
     ("get", HttpMethod::Get),
     ("post", HttpMethod::Post),
     ("put", HttpMethod::Put),
@@ -291,6 +291,7 @@ const OPENAPI_METHODS: [(&str, HttpMethod); 7] = [
     ("delete", HttpMethod::Delete),
     ("head", HttpMethod::Head),
     ("options", HttpMethod::Options),
+    ("trace", HttpMethod::Trace),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

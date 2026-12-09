@@ -38,7 +38,9 @@ pub use logs::MOCK_LOG_CAPACITY;
 pub use mockoon::import_mockoon_environment;
 pub use recording::{MAX_RECORDING_BYTES, MAX_RECORDINGS, MockRecording};
 pub use reply::{decode_base64_body, encode_base64_body};
-pub use routing::{method_matches, normalized_prefix, route_answers, strip_prefix};
+pub use routing::{
+    method_matches, normalized_prefix, route_answers, route_method_supported, strip_prefix,
+};
 pub use server::{
     MockServerManager, MockServerStats, MockStartError, MockSubscribeError, RunningMockServer,
 };

@@ -556,6 +556,8 @@ pub enum ExecutionError {
     UnsupportedProtocol,
     #[error("only GraphQL POST execution is supported")]
     UnsupportedGraphqlMethod,
+    #[error("a TRACE request cannot carry a body; clear the body or pick another method")]
+    TraceWithBody,
     #[error(
         "only JSON, Raw Text, Form URL Encoded, Multipart Form Data, Binary, and GraphQL bodies are supported for execution"
     )]

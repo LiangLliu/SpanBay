@@ -15,7 +15,7 @@ use spanbay_desktop::core::model::ai_request::RequestMode;
 use spanbay_desktop::core::model::{Folder, SidebarRequest};
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewRequestKind, RequestsHandoff, TreeItemKind, method_str};
+use super::model::{ActiveModal, NewRequestKind, RequestsHandoff, TreeItemKind};
 
 pub(super) fn render_collection_row(
     view: &RequestsView,
@@ -191,7 +191,7 @@ pub(super) fn render_request_row(
             .child("AI")
             .into_any_element()
     } else {
-        method_badge(method_str(req.method), cx)
+        method_badge(req.method, cx)
             .w(px(42.0))
             .flex_shrink_0()
             .into_any_element()

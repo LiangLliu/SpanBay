@@ -2,7 +2,7 @@
 
 use crate::executor::send::await_or_cancel;
 use crate::executor::types::{ExecutionError, ExecutionResult, ExecutorOptions};
-use spanbay_model::{HttpMethod, Request};
+use spanbay_model::Request;
 use std::future::Future;
 use std::time::Duration;
 use tokio::time::sleep;
@@ -30,7 +30,7 @@ where
     Fut: Future<Output = Result<ExecutionResult, ExecutionError>>,
 {
     let max_retries = u32::from(request.network_options.retry_count).min(MAX_RETRIES);
-    let idempotent = is_idempotent(request.method);
+    let idempotent = request.method.is_idempotent();
     let mut attempt_count = 0_u32;
 
     loop {
@@ -56,17 +56,6 @@ where
 pub(super) fn retry_backoff(retry_number: u32) -> Duration {
     let exponent = retry_number.saturating_sub(1).min(5);
     (RETRY_BACKOFF_BASE * 2_u32.pow(exponent)).min(MAX_RETRY_BACKOFF)
-}
-
-fn is_idempotent(method: HttpMethod) -> bool {
-    matches!(
-        method,
-        HttpMethod::Get
-            | HttpMethod::Head
-            | HttpMethod::Options
-            | HttpMethod::Put
-            | HttpMethod::Delete
-    )
 }
 
 fn is_retryable_execution_error(error: &ExecutionError, idempotent: bool) -> bool {

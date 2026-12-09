@@ -348,15 +348,7 @@ impl AppShell {
                 &spanbay_desktop::core::app::settings_get_impl(crate::bridge::runtime(cx).state())
                     .network,
             );
-            req.method = match method.as_str() {
-                "POST" => spanbay_desktop::core::model::HttpMethod::Post,
-                "PUT" => spanbay_desktop::core::model::HttpMethod::Put,
-                "PATCH" => spanbay_desktop::core::model::HttpMethod::Patch,
-                "DELETE" => spanbay_desktop::core::model::HttpMethod::Delete,
-                "HEAD" => spanbay_desktop::core::model::HttpMethod::Head,
-                "OPTIONS" => spanbay_desktop::core::model::HttpMethod::Options,
-                _ => spanbay_desktop::core::model::HttpMethod::Get,
-            };
+            req.method = method;
             self.navigate(NavModule::Requests, cx);
             self.modules
                 .open_request_in_requests(Some(ws_id), req, window, cx);

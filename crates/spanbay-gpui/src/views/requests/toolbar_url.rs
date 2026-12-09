@@ -11,7 +11,7 @@ use crate::ui::{
 use crate::views::global_ref_picker::{env_color_dot, env_color_hsla};
 
 use super::RequestsView;
-use super::model::{ALL_METHODS, RequestsHandoff, method_str};
+use super::model::RequestsHandoff;
 pub use super::vars_popover::render_variables_popover;
 
 pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) -> gpui_kit::Div {
@@ -32,6 +32,7 @@ pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>
             HttpMethod::Delete => r.method_delete_desc(),
             HttpMethod::Head => r.method_head_desc(),
             HttpMethod::Options => r.method_options_desc(),
+            HttpMethod::Trace => r.method_trace_desc(),
         }
     };
 
@@ -39,15 +40,11 @@ pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>
         .p(px(6.0))
         .rounded(px(10.0))
         .anchor(Anchor::TopLeft)
-        .trigger(method_pill(
-            "req-method-trigger",
-            method_str(cur_method),
-            cx,
-        ))
+        .trigger(method_pill("req-method-trigger", cur_method, cx))
         .content(move |_, _, pop_cx| {
             let pop_p = palette(pop_cx);
             let mut list = v_col().w(px(196.0)).gap(px(2.0));
-            for m in ALL_METHODS {
+            for m in HttpMethod::ALL {
                 let sel = m == cur_method;
                 let ent = view_ref_m.clone();
                 let pop_h = pop_cx.entity().clone();
@@ -67,7 +64,7 @@ pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>
                             pop_h.update(cx, |st, cx| st.dismiss(window, cx));
                         },
                     )
-                    .child(method_badge(method_str(m), pop_cx))
+                    .child(method_badge(m, pop_cx))
                     .child(
                         div()
                             .flex_1()

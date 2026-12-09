@@ -144,12 +144,7 @@ impl Environment {
     /// is on and the method is not a safe one (or safe methods are guarded too).
     #[must_use]
     pub fn requires_confirmation(&self, method: HttpMethod) -> bool {
-        self.confirm_before_send
-            && (self.confirm_safe_methods
-                || !matches!(
-                    method,
-                    HttpMethod::Get | HttpMethod::Head | HttpMethod::Options
-                ))
+        self.confirm_before_send && (self.confirm_safe_methods || !method.is_safe())
     }
 }
 

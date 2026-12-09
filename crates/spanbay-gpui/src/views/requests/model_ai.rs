@@ -291,19 +291,6 @@ pub fn build_ai_body_json(
 }
 
 #[must_use]
-pub fn method_str(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-        HttpMethod::Head => "HEAD",
-        HttpMethod::Options => "OPTIONS",
-    }
-}
-
-#[must_use]
 pub fn ai_protocol_label(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::OpenaiChat => "Chat Completions",

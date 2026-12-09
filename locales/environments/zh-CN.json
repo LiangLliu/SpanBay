@@ -163,7 +163,7 @@
   "env.tab_analysis.add_host": "+ 添加主机",
   "env.tab_analysis.agent_authored_requests_carrying_secrets": "AI 智能体构建的请求携带机密变量时，仅允许发往此处声明的主机；用户手动发送请求不受限制。",
   "env.tab_analysis.all_across_saved_requests_resolve": "工作区所有已保存请求的 {{变量}} 在此环境下均可正常解析。",
-  "env.tab_analysis.also_guard_safe_methods_get": "同时拦截只读方法（GET / HEAD / OPTIONS）",
+  "env.tab_analysis.also_guard_safe_methods_get": "同时拦截只读方法（GET / HEAD / OPTIONS / TRACE）",
   "env.tab_analysis.applies_when_confirmation_guard_above": "仅当上方发送前确认开启时生效，保护高敏感生产查询。",
   "env.tab_analysis.compare_with": "对比目标:",
   "env.tab_analysis.confirm_before_sending_mutating_requests": "发送写请求前弹出二次确认",

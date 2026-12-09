@@ -124,7 +124,7 @@ impl SendRequestTool {
                             "description": "An unsaved request to send instead of a saved one",
                             "type": "object", "additionalProperties": false, "required": ["url"],
                             "properties": {
-                                "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]},
+                                "method": {"type": "string", "enum": HttpMethod::ALL.map(HttpMethod::as_str)},
                                 "url": {"type": "string", "minLength": 1},
                                 "headers": {"type": "array", "items": pair},
                                 "query": {"type": "array", "items": pair},
@@ -310,7 +310,9 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
     })
 }
 
-/// Whether `method` cannot change the server (GET, HEAD, OPTIONS).
+/// Whether `method` cannot change the server (GET, HEAD, OPTIONS). Narrower than
+/// [`HttpMethod::is_safe`]: a TRACE reply echoes the sent Authorization and cookies back to
+/// the model, so it is never auto-allowed.
 fn is_safe(method: HttpMethod) -> bool {
     matches!(
         method,

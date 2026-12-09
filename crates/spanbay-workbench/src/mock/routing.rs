@@ -10,6 +10,7 @@ use crate::workspace::items::{
     MockRuleTarget, MockRulesOperator, MockSelection, MockSelectionKind, MockServer,
     json_path_lookup, json_value_to_string,
 };
+use crate::workspace::models::HttpMethod;
 use crate::workspace::variables::next_random;
 
 use super::http::ParsedRequest;
@@ -158,6 +159,12 @@ pub fn route_answers(server: &MockServer, method: &str, path: &str) -> bool {
             && method_matches(&route.method, method)
             && match_path_pattern(&route.path, path).is_some()
     })
+}
+
+/// Whether a route may use `method`: a wildcard (`ANY`, `ALL`, `*`) or an [`HttpMethod`].
+#[must_use]
+pub fn route_method_supported(method: &str) -> bool {
+    method_matches(method, "") || method.parse::<HttpMethod>().is_ok()
 }
 
 /// `ANY`, `ALL` and `*` match every method; anything else matches exactly.

@@ -19,6 +19,9 @@ impl From<ExecutionError> for AppError {
             ExecutionError::UnsupportedGraphqlMethod => {
                 Self::unsupported(message).coded(ErrorCode::UnsupportedMethod, None)
             }
+            ExecutionError::TraceWithBody => {
+                Self::validation(message).coded(ErrorCode::UnsupportedBody, None)
+            }
             ExecutionError::UnsupportedBody => {
                 Self::unsupported(message).coded(ErrorCode::UnsupportedBody, None)
             }

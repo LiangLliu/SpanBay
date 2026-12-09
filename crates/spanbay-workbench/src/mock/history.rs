@@ -198,22 +198,8 @@ fn persist_rows(store: &Mutex<WorkspaceStore>, rows: &[ExecutionHistoryEntry]) {
     }
 }
 
-/// The `HttpMethod` spelled by an HTTP method token, if it is one of the seven SpanBay knows.
-fn history_method(method: &str) -> Option<HttpMethod> {
-    Some(match method {
-        "GET" => HttpMethod::Get,
-        "POST" => HttpMethod::Post,
-        "PUT" => HttpMethod::Put,
-        "PATCH" => HttpMethod::Patch,
-        "DELETE" => HttpMethod::Delete,
-        "HEAD" => HttpMethod::Head,
-        "OPTIONS" => HttpMethod::Options,
-        _ => return None,
-    })
-}
-
 /// The history row of one served request, or `None` when it cannot be recorded: a method that
-/// is not one of the seven [`HttpMethod`] variants (`TRACE`, `CONNECT`, custom verbs) has no
+/// is not one of the [`HttpMethod`] variants (`CONNECT`, custom verbs) has no
 /// representation in a history row, so such hits only appear in the live mock log.
 ///
 /// `request_name` is the matched route's `METHOD pattern`; an unmatched or proxied request is
@@ -228,7 +214,7 @@ pub(super) fn hit_row(
     elapsed_ms: u64,
 ) -> Option<ExecutionHistoryEntry> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let method = history_method(&request.method)?;
+    let method: HttpMethod = request.method.parse().ok()?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());

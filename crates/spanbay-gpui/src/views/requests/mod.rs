@@ -81,7 +81,7 @@ use crate::ui::{
     icon_xs, palette, resizable_panel, to_hsla, v_col, v_resizable,
 };
 
-pub use model::{ALL_METHODS, ActiveModal, NewMenuEntry, NewRequestKind, OpenTab, RequestsHandoff};
+pub use model::{ActiveModal, NewMenuEntry, NewRequestKind, OpenTab, RequestsHandoff};
 use model::{ConsoleRecord, RequestTabState};
 use state_sync::default_auth_for_kind;
 

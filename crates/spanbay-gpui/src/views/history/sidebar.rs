@@ -252,7 +252,6 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
             }
             let eid = entry.id.as_str().to_owned();
             let active = view.selected_id.as_deref() == Some(entry.id.as_str());
-            let method_s = format!("{:?}", entry.method).to_uppercase();
             let checks_failed = entry.check_summary.as_ref().is_some_and(|c| c.failed > 0);
             let (st_text, st_tone) = if entry.status_code == 0 || entry.error_kind.is_some() {
                 ("ERR".to_owned(), Tone::Danger)
@@ -296,7 +295,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
                                         .flex_1()
                                         .min_w_0()
                                         .gap(px(5.0))
-                                        .child(method_badge(&method_s, cx))
+                                        .child(method_badge(entry.method, cx))
                                         .child(badge(st_text, st_tone, cx))
                                         .children(checks_failed.then(|| {
                                             badge(

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use gpui_kit::{App, Bounds, Context, Pixels, ScrollHandle, SharedString, Task, Window};
 use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::WorkspaceSearchEntry;
+use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::state::{
     ActiveTrigger, CachedSpanBayObjects, ComposerChipMeta, DismissedTrigger, RankAtInput,
@@ -36,7 +37,7 @@ pub enum TriggerRowAction {
 pub struct TriggerDisplayRow {
     pub id_key: String,
     pub glyph: UiIcon,
-    pub http_method: Option<String>,
+    pub http_method: Option<HttpMethod>,
     pub name: String,
     pub highlight_indices: Vec<usize>,
     pub name_mono: bool,

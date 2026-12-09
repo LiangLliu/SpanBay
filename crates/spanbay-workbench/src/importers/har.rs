@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::helpers::{
-    Ids, RequestDraft, build_request, folder_for, http_method, json_body_like, parse_json,
-    query_pairs, request_name, scalar_string, split_url_query, take_authorization_auth, url_host,
+    Ids, RequestDraft, build_request, folder_for, json_body_like, parse_json, query_pairs,
+    request_name, scalar_string, split_url_query, take_authorization_auth, url_host,
 };
 use super::{ImportError, ImportedCollection};
 use crate::workspace::models::{
@@ -50,9 +50,9 @@ pub fn import_har(text: &str, workspace_id: &str) -> Result<ImportedCollection, 
             .and_then(Value::as_str)
             .map(|method| method.trim().to_ascii_uppercase())
         {
-            Some(name) => match http_method(&name) {
-                Some(method) => method,
-                None => {
+            Some(name) => match name.parse() {
+                Ok(method) => method,
+                Err(_) => {
                     warnings.push(format!("{label}: unsupported method '{name}'; using GET"));
                     HttpMethod::Get
                 }

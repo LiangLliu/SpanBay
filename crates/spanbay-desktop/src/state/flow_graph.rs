@@ -19,7 +19,7 @@ use spanbay_core::model::items::{
     FlowStepResult, FlowStepSummary,
 };
 use spanbay_core::model::models::PhaseTiming;
-use spanbay_core::model::{Request, RequestBody};
+use spanbay_core::model::{HttpMethod, Request, RequestBody};
 
 use super::process_graph::{
     CrossAlignment, DataFlowVisibility, LayoutDirection, LayoutPolicy, PositionedPort,
@@ -107,7 +107,8 @@ pub struct FlowGraphNode {
     pub h: f32,
     pub pinned: bool,
     pub ports: Vec<PositionedPort>,
-    pub method: String,
+    /// The request step's method; condition and join steps show none and carry GET.
+    pub method: HttpMethod,
     pub target_url: String,
     pub overlay: FlowStepRunOverlay,
     pub produces_vars: Vec<(String, bool)>,
@@ -359,7 +360,7 @@ pub fn build_flow_graph_layout(
     let mut node_specs = Vec::with_capacity(ordered_steps.len());
     let mut produces_by_step: Vec<Vec<(String, bool)>> = Vec::with_capacity(ordered_steps.len());
     let mut consumes_by_step: Vec<Vec<String>> = Vec::with_capacity(ordered_steps.len());
-    let mut method_urls: Vec<(String, String)> = Vec::with_capacity(ordered_steps.len());
+    let mut method_urls: Vec<(HttpMethod, String)> = Vec::with_capacity(ordered_steps.len());
 
     for (idx, step) in ordered_steps.iter().enumerate() {
         let linked = (!step.request_id.trim().is_empty())
@@ -369,10 +370,8 @@ pub fn build_flow_graph_layout(
             FlowStepKind::Request => step
                 .method_override
                 .or_else(|| linked.map(|r| r.method))
-                .map(|m| format!("{m:?}").to_uppercase())
-                .unwrap_or_else(|| "GET".to_owned()),
-            FlowStepKind::Condition => "IF".to_owned(),
-            FlowStepKind::Join => "JOIN".to_owned(),
+                .unwrap_or(HttpMethod::Get),
+            FlowStepKind::Condition | FlowStepKind::Join => HttpMethod::Get,
         };
         let target_url = step
             .url_override

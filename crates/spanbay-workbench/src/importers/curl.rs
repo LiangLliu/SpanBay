@@ -1,6 +1,6 @@
 use super::helpers::{
-    Ids, RequestDraft, body_from_text, build_request, collection_name_from_url, http_method,
-    non_empty_or, query_pairs, request_name, set_header, split_url_query, take_authorization_auth,
+    Ids, RequestDraft, body_from_text, build_request, collection_name_from_url, non_empty_or,
+    query_pairs, request_name, set_header, split_url_query, take_authorization_auth,
 };
 use super::{ImportError, ImportedCollection};
 use crate::workspace::models::{
@@ -161,9 +161,9 @@ pub fn import_curl(text: &str, workspace_id: &str) -> Result<ImportedCollection,
 
     let has_body = !matches!(body, RequestBody::None);
     let method = match command.method.as_deref() {
-        Some(raw) => match http_method(raw) {
-            Some(method) => method,
-            None => {
+        Some(raw) => match raw.parse() {
+            Ok(method) => method,
+            Err(_) => {
                 let fallback = if has_body {
                     HttpMethod::Post
                 } else {

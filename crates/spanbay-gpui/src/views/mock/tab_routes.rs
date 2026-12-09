@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::app::factory_service::mock_crud_endpoints;
+use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::items::{MockResponseMode, MockRouteType};
 
 use crate::ui::{
@@ -17,10 +18,6 @@ use crate::ui::{
 use super::state::MockView;
 use super::tab_route_detail::render_response_branches;
 use super::tab_route_strip::{render_live_traffic_strip, render_try_it_card};
-
-const HTTP_METHODS: [&str; 8] = [
-    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY",
-];
 
 pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElement {
     let p = palette(cx);
@@ -274,8 +271,10 @@ fn render_route_editor(
         .children((!is_crud).then(|| {
             let cur_m = route.method.to_uppercase();
             let ent_m = cx.entity().clone();
-            let m_opts: Vec<(SharedString, String)> = HTTP_METHODS
+            let m_opts: Vec<(SharedString, String)> = HttpMethod::ALL
                 .into_iter()
+                .map(HttpMethod::as_str)
+                .chain(["ANY"])
                 .map(|m| (SharedString::from(m), m.to_owned()))
                 .collect();
             v_col()
@@ -448,7 +447,7 @@ fn render_route_editor(
                     .child(ep.description);
                 ep_card = ep_card.child(
                     data_row(cx)
-                        .child(div().w(px(64.0)).child(method_badge(&ep.method, cx)))
+                        .child(div().w(px(64.0)).child(method_badge(ep.method, cx)))
                         .child(path_el)
                         .child(desc_el),
                 );

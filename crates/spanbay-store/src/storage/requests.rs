@@ -650,17 +650,8 @@ pub(super) fn http_method_from_storage(
     request_id: &str,
     method: &str,
 ) -> Result<HttpMethod, StorageError> {
-    match method {
-        "GET" => Ok(HttpMethod::Get),
-        "POST" => Ok(HttpMethod::Post),
-        "PUT" => Ok(HttpMethod::Put),
-        "PATCH" => Ok(HttpMethod::Patch),
-        "DELETE" => Ok(HttpMethod::Delete),
-        "HEAD" => Ok(HttpMethod::Head),
-        "OPTIONS" => Ok(HttpMethod::Options),
-        _ => Err(StorageError::InvalidHttpMethod {
-            request_id: request_id.to_owned(),
-            method: method.to_owned(),
-        }),
-    }
+    method.parse().map_err(|_| StorageError::InvalidHttpMethod {
+        request_id: request_id.to_owned(),
+        method: method.to_owned(),
+    })
 }

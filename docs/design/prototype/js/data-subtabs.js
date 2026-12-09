@@ -301,7 +301,7 @@ window.PD = window.PD || {};
             <div class="seg"><button class="active" data-action="seg-pick">无正文</button><button data-action="seg-pick">JSON</button><button data-action="seg-pick">Raw</button><button data-action="seg-pick">Form</button><button data-action="seg-pick">Multipart</button><button data-action="seg-pick">GraphQL</button><button data-action="seg-pick">Binary</button></div>
             <button class="btn btn-sm btn-ghost" data-toast="已格式化 JSON 请求体">格式化</button>
           </div>
-          <p class="set-row-desc">GET / HEAD 仅在正文非空时发送；支持 JSON、多语言 Raw、URL 编码表单、Multipart（含文件）、GraphQL（Query + Variables）与二进制文件校验。</p>
+          <p class="set-row-desc">GET / HEAD 仅在正文非空时发送，TRACE 带正文时拒绝发送；支持 JSON、多语言 Raw、URL 编码表单、Multipart（含文件）、GraphQL（Query + Variables）与二进制文件校验。</p>
         </div>`,
       assert: () => `
         <div class="col-stack-sm">

@@ -14,7 +14,7 @@ use crate::ui::{
 
 use super::RequestsView;
 pub use super::container_settings::render_container_settings_tab;
-use super::model::{OpenTab, method_str};
+use super::model::OpenTab;
 
 pub fn render_runner_tab(
     view: &RequestsView,
@@ -203,7 +203,7 @@ pub fn render_runner_tab(
                             }),
                         ),
                     )
-                    .child(method_badge(method_str(req.method), cx))
+                    .child(method_badge(req.method, cx))
                     .child(div().text_xs().child(SharedString::from(req.name.clone()))),
             );
         }
@@ -283,7 +283,7 @@ pub fn render_runner_tab(
                                         },
                                         cx,
                                     ))
-                                    .child(method_badge(method_str(item.method), cx))
+                                    .child(method_badge(item.method, cx))
                                     .child(
                                         div()
                                             .text_xs()

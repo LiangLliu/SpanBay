@@ -848,7 +848,7 @@ fn har_entry(entry: &ExecutionHistoryEntry) -> serde_json::Value {
             Some(sent.body_preview.as_str()).filter(|body| !body.is_empty()),
         ),
         None => (
-            format!("{:?}", entry.method).to_ascii_uppercase(),
+            entry.method.as_str().to_owned(),
             entry.request_url.clone(),
             entry
                 .request_snapshot

@@ -10,6 +10,7 @@ use spanbay_core::agent::model::{
     AgentMessage, AgentSessionSummary, AgentSkill, MessageContextRef, QueuedTurn,
 };
 use spanbay_core::app::{EnvironmentDto, WorkspaceEntryKind, WorkspaceSearchEntry};
+use spanbay_core::model::HttpMethod;
 use spanbay_core::model::hub::{HubDocumentSource, HubImage, HubPart};
 
 use crate::persistence::PersistedDraftToken;
@@ -312,7 +313,7 @@ pub enum RankedAtRowKind {
     },
     Object {
         group: SpanBayObjectGroup,
-        http_method: Option<String>,
+        http_method: Option<HttpMethod>,
         meta: ComposerChipMeta,
     },
 }
@@ -611,7 +612,7 @@ fn build_object_group_rows(
             (800 - (ix as i64), true, Vec::new())
         } else {
             let best_title = score_candidate(query, &it.name, "", false);
-            let method_kw = it.http_method.as_deref().unwrap_or("");
+            let method_kw = it.http_method.map_or("", HttpMethod::as_str);
             let best_detail = if !it.detail.is_empty() {
                 score_candidate(query, "", &it.detail, detail_strong)
             } else {
@@ -645,7 +646,7 @@ fn build_object_group_rows(
             id_key: stable_id,
             kind: RankedAtRowKind::Object {
                 group,
-                http_method: it.http_method.clone(),
+                http_method: it.http_method,
                 meta: it.meta.clone(),
             },
             name: it.name.clone(),
@@ -1146,7 +1147,7 @@ mod tests {
             vec![SpanBayObjectItem {
                 group: SpanBayObjectGroup::Requests,
                 name: "Refunds".into(),
-                http_method: Some("POST".into()),
+                http_method: Some(HttpMethod::Post),
                 detail: "https://api.acme.dev/v1/refunds".into(),
                 meta: ComposerChipMeta::Request {
                     workspace_id: "ws1".into(),
@@ -1234,7 +1235,7 @@ mod tests {
                 SpanBayObjectItem {
                     group: SpanBayObjectGroup::Requests,
                     name: "Create refund".into(),
-                    http_method: Some("POST".into()),
+                    http_method: Some(HttpMethod::Post),
                     detail: "https://api.acme.dev/refunds".into(),
                     meta: ComposerChipMeta::Request {
                         workspace_id: "ws1".into(),
@@ -1247,7 +1248,7 @@ mod tests {
                 SpanBayObjectItem {
                     group: SpanBayObjectGroup::Requests,
                     name: "List invoices".into(),
-                    http_method: Some("GET".into()),
+                    http_method: Some(HttpMethod::Get),
                     detail: "https://api.acme.dev/v1/invoices".into(),
                     meta: ComposerChipMeta::Request {
                         workspace_id: "ws1".into(),

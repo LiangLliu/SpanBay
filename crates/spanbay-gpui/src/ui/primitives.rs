@@ -22,6 +22,8 @@ use gpui_kit::{
     transparent_black,
 };
 
+use spanbay_desktop::core::model::HttpMethod;
+
 use super::code_editor::{CodeEditorSurface, code_editor_config};
 use super::icons::{UiIcon, icon, icon_px, icon_xs};
 use super::theme::{mcp_focus_ring_color, mono_font_family, palette, to_hsla};
@@ -999,15 +1001,30 @@ pub fn inline_tag_mono(text: impl Into<SharedString>, tone: Tone, cx: &App) -> D
 
 /// Colour-coded HTTP method badge matching SpanBay's `--m-*` OKLCH tokens.
 #[must_use]
-pub fn method_badge(method: &str, cx: &App) -> Div {
-    let upper = method.to_ascii_uppercase();
-    let fg: Hsla = super::menus::method_color(&upper, cx);
+pub fn method_badge(method: HttpMethod, cx: &App) -> Div {
+    method_label(method.as_str(), super::menus::method_color(method, cx))
+}
+
+/// Badge for a method as received or configured (mock traffic, mock routes): a known method is
+/// colour-coded like [`method_badge`]; a wildcard (`ANY`) or custom verb (`PROPFIND`) is muted.
+#[must_use]
+pub fn method_badge_raw(method: &str, cx: &App) -> Div {
+    match method.parse::<HttpMethod>() {
+        Ok(method) => method_badge(method, cx),
+        Err(_) => method_label(
+            method.trim().to_ascii_uppercase(),
+            to_hsla(palette(cx).muted),
+        ),
+    }
+}
+
+fn method_label(text: impl Into<SharedString>, fg: Hsla) -> Div {
     div()
         .w(px(54.0))
         .text_xs()
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(fg)
-        .child(SharedString::from(upper))
+        .child(text.into())
 }
 
 /// Compact keyboard shortcut keycap (`⌘K`, `⌘1`, etc.).

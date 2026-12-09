@@ -443,7 +443,6 @@ fn render_request_picker(
         for req in matched {
             let req_clone = req.clone();
             let between = insert_between.clone();
-            let method_s = format!("{:?}", req.method).to_uppercase();
             list = list.child(
                 list_row(
                     SharedString::from(format!("flow-pick-{}", req.id.as_str())),
@@ -465,7 +464,7 @@ fn render_request_picker(
                         }
                     }),
                 )
-                .child(method_badge(&method_s, cx))
+                .child(method_badge(req.method, cx))
                 .child(
                     div()
                         .w(px(160.0))

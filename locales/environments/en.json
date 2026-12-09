@@ -163,7 +163,7 @@
   "env.tab_analysis.add_host": "+ Add Host",
   "env.tab_analysis.agent_authored_requests_carrying_secrets": "Agent-authored requests carrying secrets may only target declared hosts below; manual sends are unrestricted.",
   "env.tab_analysis.all_across_saved_requests_resolve": "All {{variables}} across saved requests resolve cleanly in this environment.",
-  "env.tab_analysis.also_guard_safe_methods_get": "Also guard safe methods (GET / HEAD / OPTIONS)",
+  "env.tab_analysis.also_guard_safe_methods_get": "Also guard safe methods (GET / HEAD / OPTIONS / TRACE)",
   "env.tab_analysis.applies_when_confirmation_guard_above": "Applies when confirmation guard above is enabled.",
   "env.tab_analysis.compare_with": "Compare with:",
   "env.tab_analysis.confirm_before_sending_mutating_requests": "Confirm before sending mutating requests",

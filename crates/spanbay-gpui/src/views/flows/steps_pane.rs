@@ -101,7 +101,7 @@ pub fn render_steps_view(
             };
 
             let kind_badge: AnyElement = match step.step_kind {
-                FlowStepKind::Request => method_badge(&node.method, cx).into_any_element(),
+                FlowStepKind::Request => method_badge(node.method, cx).into_any_element(),
                 FlowStepKind::Condition => {
                     badge(fl.kind_condition(), Tone::Accent, cx).into_any_element()
                 }

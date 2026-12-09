@@ -204,6 +204,7 @@
   "req.method.patch_desc": "Partial update",
   "req.method.post_desc": "Create / submit",
   "req.method.put_desc": "Full replace",
+  "req.method.trace_desc": "Echo request",
   "req.model_tabs.run": "Run · {target}",
   "req.model_tabs.settings": "Settings · {name}",
   "req.model_tabs.untitled": "Untitled",

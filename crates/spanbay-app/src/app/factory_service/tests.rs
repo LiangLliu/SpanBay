@@ -162,7 +162,7 @@ fn factory_unique_defaults_and_rejections() {
         "Validation"
     );
     assert_eq!(
-        kind(mock_route_new("TRACE", 0).expect_err("unknown")),
+        kind(mock_route_new("PROPFIND", 0).expect_err("unknown")),
         "Validation"
     );
 }

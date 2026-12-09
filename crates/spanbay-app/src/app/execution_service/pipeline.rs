@@ -924,6 +924,7 @@ fn execution_error_kind(error: &ExecutionError) -> &'static str {
         ExecutionError::UnsupportedProtocol => "UnsupportedProtocol",
         ExecutionError::UnsupportedGraphqlMethod => "UnsupportedGraphqlMethod",
         ExecutionError::UnsupportedBody => "UnsupportedBody",
+        ExecutionError::TraceWithBody => "TraceWithBody",
         ExecutionError::UnresolvedVariable { .. } => "UnresolvedVariable",
         ExecutionError::RedirectHostNotDeclared { .. } => "RedirectHostNotDeclared",
         ExecutionError::GuardRefused { .. } => "GuardRefused",

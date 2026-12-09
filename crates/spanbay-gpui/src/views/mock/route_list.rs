@@ -4,7 +4,7 @@ use gpui_kit::{Context, Div, ParentElement as _, SharedString, Stateful, Styled 
 use spanbay_desktop::core::model::items::{MockRoute, MockRouteType};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_icon, checkbox, h_row, list_row, method_badge, palette, to_hsla,
+    Tone, UiIcon, badge, btn_icon, checkbox, h_row, list_row, method_badge_raw, palette, to_hsla,
 };
 
 use super::state::MockView;
@@ -55,7 +55,7 @@ pub(super) fn render_route_row(
     .child(if is_crud {
         badge("CRUD", Tone::Accent, cx)
     } else {
-        method_badge(&route.method, cx)
+        method_badge_raw(&route.method, cx)
     })
     .child(
         div()

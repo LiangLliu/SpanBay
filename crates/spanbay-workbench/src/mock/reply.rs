@@ -14,7 +14,7 @@ use crate::workspace::items::{
     MockBodySource, MockCallbackResult, MockFault, MockLogOutcome, MockResponse, MockRoute,
     MockRouteType, MockSelection, MockServer, MockStream, MockStreamEnd,
 };
-use crate::workspace::models::KeyValue;
+use crate::workspace::models::{HttpMethod, KeyValue};
 
 use super::callbacks::{PendingCallback, prepare_callbacks};
 use super::crud::{BucketSnapshot, crud_reply, find_crud_route};
@@ -204,7 +204,7 @@ pub(super) async fn build_reply(
             return reply;
         }
         if let Some((route, item_id)) = find_crud_route(config, &request.method, path) {
-            if request.method == "OPTIONS" && config.cors_enabled {
+            if request.method.parse() == Ok(HttpMethod::Options) && config.cors_enabled {
                 return preflight_reply(request);
             }
             let reply = crud_reply(
@@ -243,7 +243,7 @@ pub(super) async fn build_reply(
         return reply;
     }
 
-    if request.method == "OPTIONS" && config.cors_enabled {
+    if request.method.parse() == Ok(HttpMethod::Options) && config.cors_enabled {
         return preflight_reply(request);
     }
 
@@ -628,16 +628,13 @@ fn preflight_reply(request: &ParsedRequest) -> MockReply {
     )
 }
 
-/// Whether a request other than `GET`/`HEAD`/`OPTIONS` comes from another website: its
-/// `Origin` is not loopback (`null` included), or it has no `Origin` and says
+/// Whether a request with an unsafe method (not `GET`/`HEAD`/`OPTIONS`/`TRACE`) comes from
+/// another website: its `Origin` is not loopback (`null` included), or it has no `Origin` and says
 /// `Sec-Fetch-Site: cross-site`. A page can send such a request without a preflight (a form,
 /// or `fetch` with a `text/plain` body), so withholding CORS alone would not stop the write.
 /// A loopback page (a local front end under development) keeps working.
 fn is_cross_site_write(method: &str, headers: &[(String, String)]) -> bool {
-    if ["GET", "HEAD", "OPTIONS"]
-        .iter()
-        .any(|safe| method.eq_ignore_ascii_case(safe))
-    {
+    if method.parse().is_ok_and(HttpMethod::is_safe) {
         return false;
     }
     match header_value(headers, "origin") {

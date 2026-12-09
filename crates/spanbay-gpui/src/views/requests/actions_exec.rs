@@ -23,7 +23,7 @@ use crate::ui::Tone;
 use spanbay_desktop::state::palette::contains_case_insensitive;
 
 use super::RequestsView;
-use super::model::{ActiveModal, OpenTab, RequestFailureInfo, method_str};
+use super::model::{ActiveModal, OpenTab, RequestFailureInfo};
 
 impl RequestsView {
     pub fn send_active_request(
@@ -47,7 +47,7 @@ impl RequestsView {
         tab.failure = None;
         let save_input = tab.to_save_input();
         self.response_tasks.remove(&tid);
-        let method_lbl = method_str(save_input.method);
+        let method_lbl = save_input.method.as_str();
         let url_lbl = save_input.url.clone();
         let env_id = self.active_env_id.clone();
         let input = ExecuteDraftRequestInput {

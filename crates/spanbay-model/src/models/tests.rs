@@ -669,3 +669,19 @@ fn secret5_history_masks_every_credential_header_and_keeps_version_headers() {
         ]
     );
 }
+
+#[test]
+fn http_method_parses_any_case_round_trips_and_rejects_connect() {
+    for method in HttpMethod::ALL {
+        assert_eq!(method.as_str().parse(), Ok(method));
+        assert_eq!(method.to_string(), method.as_str());
+    }
+    assert_eq!(" trace ".parse(), Ok(HttpMethod::Trace));
+    assert_eq!("Patch".parse(), Ok(HttpMethod::Patch));
+    for rejected in ["CONNECT", "PROPFIND", ""] {
+        assert_eq!(
+            rejected.parse::<HttpMethod>(),
+            Err(UnknownHttpMethod(rejected.to_owned()))
+        );
+    }
+}

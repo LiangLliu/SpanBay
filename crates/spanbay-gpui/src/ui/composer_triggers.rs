@@ -19,6 +19,8 @@ use gpui_kit::{
     point, px,
 };
 
+use spanbay_desktop::core::model::HttpMethod;
+
 use super::icons::{UiIcon, icon_sized, icon_xs};
 use super::menus::method_color;
 use super::primitives::{h_row, ime_escape_guarded, v_col};
@@ -190,7 +192,7 @@ pub fn inline_chip_element(
     ctx: &InlineTokenContext,
     kind: ChipVisualKind,
     glyph: Option<UiIcon>,
-    http_method: Option<&str>,
+    http_method: Option<HttpMethod>,
     label: SharedString,
     range_suffix: Option<SharedString>,
     cx: &App,
@@ -247,14 +249,13 @@ pub fn inline_chip_element(
     }
 
     if let Some(method) = http_method {
-        let upper = method.to_ascii_uppercase();
         chip = chip.child(
             div()
                 .flex_shrink_0()
                 .text_size(px(10.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(method_color(&upper, cx))
-                .child(SharedString::from(upper)),
+                .text_color(method_color(method, cx))
+                .child(method.as_str()),
         );
     } else if let Some(ico) = glyph {
         chip = chip.child(
@@ -530,7 +531,7 @@ pub struct TriggerRowProps<'a> {
     pub id: ElementId,
     pub active: bool,
     pub glyph: UiIcon,
-    pub http_method: Option<&'a str>,
+    pub http_method: Option<HttpMethod>,
     pub name: &'a str,
     pub highlight_indices: &'a [usize],
     pub name_mono: bool,
@@ -616,15 +617,14 @@ pub fn trigger_popup_row(
         .text_color(to_hsla(p.ink));
 
     if let Some(method) = props.http_method {
-        let upper = method.to_ascii_uppercase();
         name_col = name_col.child(
             div()
                 .flex_shrink_0()
                 .text_size(px(10.5))
                 .font_family(mono_font_family(cx))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(method_color(&upper, cx))
-                .child(SharedString::from(upper)),
+                .text_color(method_color(method, cx))
+                .child(method.as_str()),
         );
     }
     name_col = name_col.child(highlighted_label(

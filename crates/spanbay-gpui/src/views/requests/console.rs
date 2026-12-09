@@ -197,7 +197,7 @@ pub fn render_footer_bar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
             if let Some(resp) = &t.last_http {
                 format!(
                     "{} {} → {}",
-                    model::method_str(t.draft.method),
+                    t.draft.method.as_str(),
                     resp.url,
                     resp.status_code
                 )
@@ -210,7 +210,7 @@ pub fn render_footer_bar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
                     .unwrap_or("AI");
                 format!("{proto} · {}", t.draft.url)
             } else {
-                format!("{} {}", model::method_str(t.draft.method), t.draft.url)
+                format!("{} {}", t.draft.method.as_str(), t.draft.url)
             }
         }
         Some(OpenTab::Runner(r)) => crate::ui::tr(cx)

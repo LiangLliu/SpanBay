@@ -12,6 +12,7 @@ use spanbay_core::app::{
     mock_server_list_impl, mock_server_status_list_impl, request_list_impl,
 };
 use spanbay_core::logging::{LogLevel, log_line};
+use spanbay_core::model::HttpMethod;
 use spanbay_core::model::history_filter::HistoryFilter;
 use spanbay_core::model::settings::Language;
 
@@ -30,7 +31,7 @@ const RESOLVE_FALLBACK_MAX: usize = 2_000;
 pub struct SpanBayObjectItem {
     pub group: SpanBayObjectGroup,
     pub name: String,
-    pub http_method: Option<String>,
+    pub http_method: Option<HttpMethod>,
     pub detail: String,
     pub meta: ComposerChipMeta,
 }
@@ -247,7 +248,7 @@ fn load_history_items(
                 dropped_tail = true;
                 break;
             }
-            let method = format!("{:?}", h.method).to_ascii_uppercase();
+            let method = h.method.as_str();
             let clean_name = sanitize_token_field(&h.request_name);
             let clean_url = sanitize_token_field(&h.request_url);
             let target = if clean_name.is_empty() {
@@ -297,7 +298,7 @@ fn load_workspace_objects(
                 let list = reqs
                     .into_iter()
                     .map(|r| {
-                        let method = format!("{:?}", r.method).to_ascii_uppercase();
+                        let method = r.method;
                         let raw_name = sanitize_token_field(&r.name);
                         let detail = sanitize_token_field(&r.url);
                         let name = if raw_name.is_empty() {
@@ -308,7 +309,7 @@ fn load_workspace_objects(
                         let meta = ComposerChipMeta::Request {
                             workspace_id: wid.to_owned(),
                             request_id: r.id.as_str().to_owned(),
-                            method: method.clone(),
+                            method: method.as_str().to_owned(),
                             name: name.clone(),
                             detail: detail.clone(),
                         };

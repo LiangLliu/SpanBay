@@ -231,19 +231,13 @@ pub(super) fn parse_method(
         return HttpMethod::Get;
     };
 
-    match method.to_ascii_uppercase().as_str() {
-        "GET" => HttpMethod::Get,
-        "POST" => HttpMethod::Post,
-        "PUT" => HttpMethod::Put,
-        "PATCH" => HttpMethod::Patch,
-        "DELETE" => HttpMethod::Delete,
-        "HEAD" => HttpMethod::Head,
-        "OPTIONS" => HttpMethod::Options,
-        other => {
-            warnings.push(format!("{label}: unsupported method '{other}'; using GET"));
-            HttpMethod::Get
-        }
-    }
+    method.parse().unwrap_or_else(|_| {
+        warnings.push(format!(
+            "{label}: unsupported method '{}'; using GET",
+            method.to_ascii_uppercase()
+        ));
+        HttpMethod::Get
+    })
 }
 
 /// Warning emitted once per request whose literal local file path was discarded on import.

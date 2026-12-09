@@ -3,10 +3,11 @@
 use gpui_kit::{
     AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px,
 };
+use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::items::MockServer;
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_ghost, btn_icon, card, h_row, meta_pill, method_badge, palette,
+    Tone, UiIcon, badge, btn_ghost, btn_icon, card, h_row, meta_pill, method_badge_raw, palette,
     to_hsla, v_col,
 };
 
@@ -129,7 +130,9 @@ pub fn render_live_traffic_strip(
                 ),
         );
     for log in view.logs.iter().take(3) {
-        let m = log.method.clone();
+        // A logged custom verb (`PROPFIND`) has no `HttpMethod`; its draft starts as GET.
+        let m: HttpMethod = log.method.parse().unwrap_or(HttpMethod::Get);
+        let label = log.method.clone();
         let full_url = format!("{base_url}{}", log.path);
         let tone = if log.status_code >= 500 {
             Tone::Danger
@@ -142,7 +145,7 @@ pub fn render_live_traffic_strip(
             h_row()
                 .w_full()
                 .gap(px(6.0))
-                .child(method_badge(&log.method, cx))
+                .child(method_badge_raw(&log.method, cx))
                 .child(badge(log.status_code.to_string(), tone, cx))
                 .child(
                     div()
@@ -161,8 +164,8 @@ pub fn render_live_traffic_strip(
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pending_handoff.set(Some(MockHandoff::OpenTestRequest {
-                            name: format!("Mock {m}"),
-                            method: m.clone(),
+                            name: format!("Mock {label}"),
+                            method: m,
                             url: full_url.clone(),
                         }));
                         cx.notify();

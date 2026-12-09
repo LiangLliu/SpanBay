@@ -273,8 +273,7 @@ impl Part {
 
 /// A request reduced to what every language needs.
 struct Prepared {
-    /// Upper-case method name.
-    method: String,
+    method: HttpMethod,
     url: String,
     /// Wire headers in send order: explicit, auth, then the implicit `Content-Type`. A multipart
     /// request carries no `Content-Type`: each client generates it with its own boundary.
@@ -450,7 +449,7 @@ fn prepare(request: &Request) -> Prepared {
 
     let (curl_flags, curl_options) = curl_transport(&request.network_options);
     Prepared {
-        method: request.method.as_str().to_owned(),
+        method: request.method,
         url: request_url(request, api_key_query),
         headers,
         body,
@@ -467,8 +466,11 @@ fn or_default<'a>(value: &'a str, default: &'a str) -> &'a str {
 
 /// The body plus the `Content-Type` the executor adds when no header sets one.
 fn prepare_body(request: &Request) -> (Body, Option<String>) {
-    // GET/HEAD carry a body only when the editor holds actual content for one.
-    let skip_empty = matches!(request.method, HttpMethod::Get | HttpMethod::Head);
+    // GET/HEAD/TRACE carry a body only when the editor holds actual content for one.
+    let skip_empty = matches!(
+        request.method,
+        HttpMethod::Get | HttpMethod::Head | HttpMethod::Trace
+    );
     let text = |content: String, content_type: &str| {
         if skip_empty && content.is_empty() {
             (Body::None, None)

@@ -170,14 +170,16 @@ fn render_request_tab(
     let fl = crate::ui::Tr(view.lang).flows();
     let p = palette(cx);
     let linked = view.request_of(&step.request_id);
+    // Overrides cover the chained-call methods; a linked request keeps any other method.
     let methods = [
-        (None, "Inherit"),
-        (Some(HttpMethod::Get), "GET"),
-        (Some(HttpMethod::Post), "POST"),
-        (Some(HttpMethod::Put), "PUT"),
-        (Some(HttpMethod::Patch), "PATCH"),
-        (Some(HttpMethod::Delete), "DELETE"),
-    ];
+        None,
+        Some(HttpMethod::Get),
+        Some(HttpMethod::Post),
+        Some(HttpMethod::Put),
+        Some(HttpMethod::Patch),
+        Some(HttpMethod::Delete),
+    ]
+    .map(|m| (m, m.map_or("Inherit", HttpMethod::as_str)));
 
     let method_opts: Vec<(SharedString, Option<HttpMethod>)> = methods
         .iter()

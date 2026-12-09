@@ -13,7 +13,7 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewRequestKind, OpenTab, RequestsHandoff, method_str};
+use super::model::{ActiveModal, NewRequestKind, OpenTab, RequestsHandoff};
 pub use super::toolbar_url::render_http_url_strip;
 use super::toolbar_url::render_variables_popover;
 
@@ -36,7 +36,7 @@ pub fn render_doc_tabbar(view: &RequestsView, cx: &mut Context<RequestsView>) ->
 
         let prefix: gpui_kit::AnyElement = match tab {
             OpenTab::Request(r) if r.is_ai() => badge("AI", Tone::Accent, cx).into_any_element(),
-            OpenTab::Request(r) => method_badge(method_str(r.draft.method), cx)
+            OpenTab::Request(r) => method_badge(r.draft.method, cx)
                 .w(px(40.0))
                 .into_any_element(),
             OpenTab::Runner(_) => div()

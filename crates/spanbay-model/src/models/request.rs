@@ -1,4 +1,8 @@
+use std::fmt;
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::ai_request::{AiRequestConfig, RequestMode};
 use crate::validation::{WorkspaceError, validate_name, validate_url};
@@ -177,8 +181,9 @@ pub enum ProtocolKind {
     Grpc,
 }
 
-/// HTTP method of a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// HTTP method of a request. CONNECT is deliberately absent: it opens a tunnel rather than
+/// asking a resource for a response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HttpMethod {
     Get,
     Post,
@@ -187,9 +192,27 @@ pub enum HttpMethod {
     Delete,
     Head,
     Options,
+    Trace,
 }
 
+/// A method name that is not one of the [`HttpMethod`]s SpanBay sends.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("unsupported HTTP method '{0}'")]
+pub struct UnknownHttpMethod(pub String);
+
 impl HttpMethod {
+    /// Every method, in method-picker order.
+    pub const ALL: [Self; 8] = [
+        Self::Get,
+        Self::Post,
+        Self::Put,
+        Self::Patch,
+        Self::Delete,
+        Self::Head,
+        Self::Options,
+        Self::Trace,
+    ];
+
     /// Upper-case wire name of the HTTP method.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -201,7 +224,39 @@ impl HttpMethod {
             Self::Delete => "DELETE",
             Self::Head => "HEAD",
             Self::Options => "OPTIONS",
+            Self::Trace => "TRACE",
         }
+    }
+
+    /// Whether the method is safe (read-only) per RFC 9110 §9.2.1.
+    #[must_use]
+    pub const fn is_safe(self) -> bool {
+        matches!(self, Self::Get | Self::Head | Self::Options | Self::Trace)
+    }
+
+    /// Whether repeating the method has the effect of sending it once (RFC 9110 §9.2.2).
+    #[must_use]
+    pub const fn is_idempotent(self) -> bool {
+        self.is_safe() || matches!(self, Self::Put | Self::Delete)
+    }
+}
+
+impl FromStr for HttpMethod {
+    type Err = UnknownHttpMethod;
+
+    /// Parses a method name in any case, ignoring surrounding whitespace.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        let name = name.trim();
+        Self::ALL
+            .into_iter()
+            .find(|method| method.as_str().eq_ignore_ascii_case(name))
+            .ok_or_else(|| UnknownHttpMethod(name.to_owned()))
+    }
+}
+
+impl fmt::Display for HttpMethod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

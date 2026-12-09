@@ -17,11 +17,6 @@ use crate::workspace::models::{
 use super::super::{AppState, ensure_workspace_exists, into_app_error};
 use super::new_entity_id;
 
-/// Route kinds the workbench offers: the HTTP methods, `ANY` and the `CRUD` route type.
-const ROUTE_KINDS: [&str; 9] = [
-    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY", "CRUD",
-];
-
 /// Builds an assertion of `kind` with sensible defaults.
 pub fn assertion_new(kind: &str) -> Result<Assertion, AppError> {
     Ok(match kind {
@@ -220,7 +215,7 @@ pub fn mock_response_new(position: usize) -> MockResponse {
 /// validation error. The route starts with one default response.
 pub fn mock_route_new(kind: &str, position: usize) -> Result<MockRoute, AppError> {
     let kind = kind.trim().to_ascii_uppercase();
-    if !ROUTE_KINDS.contains(&kind.as_str()) {
+    if !matches!(kind.as_str(), "ANY" | "CRUD") && kind.parse::<HttpMethod>().is_err() {
         return Err(AppError::validation(format!(
             "unknown mock route kind {kind:?}"
         )));

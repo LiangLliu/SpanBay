@@ -204,6 +204,7 @@
   "req.method.patch_desc": "局部更新",
   "req.method.post_desc": "创建 / 提交",
   "req.method.put_desc": "全量替换",
+  "req.method.trace_desc": "回显请求",
   "req.model_tabs.run": "运行 · {target}",
   "req.model_tabs.settings": "设置 · {name}",
   "req.model_tabs.untitled": "未命名请求",

@@ -344,7 +344,6 @@ pub fn render_checks_tab(
         for child in &view.run_children {
             let cid = child.id.as_str().to_owned();
             let active = entry.id == child.id;
-            let method_s = format!("{:?}", child.method).to_uppercase();
             run_card = run_card.child(
                 list_row(
                     SharedString::from(format!("hist-child-{}", child.id.as_str())),
@@ -354,7 +353,7 @@ pub fn render_checks_tab(
                         this.select_entry(cid.clone(), cx);
                     }),
                 )
-                .child(method_badge(&method_s, cx))
+                .child(method_badge(child.method, cx))
                 .child(badge(
                     child.status_code.to_string(),
                     if child.status_code > 0 && child.status_code < 400 {

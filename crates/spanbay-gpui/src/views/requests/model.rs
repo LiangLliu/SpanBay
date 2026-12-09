@@ -3,22 +3,12 @@
 use std::collections::HashMap;
 
 use spanbay_desktop::core::model::ai_request::RequestMode;
-use spanbay_desktop::core::model::{AuthConfig, Folder, HttpMethod, RequestBody, SidebarRequest};
+use spanbay_desktop::core::model::{AuthConfig, Folder, RequestBody, SidebarRequest};
 pub use spanbay_desktop::core::response_viewer::ALL_RESPONSE_FORMATS;
 use spanbay_desktop::state::palette::contains_case_insensitive;
 
 pub use super::model_ai::*;
 pub use super::model_tabs::*;
-
-pub const ALL_METHODS: [HttpMethod; 7] = [
-    HttpMethod::Get,
-    HttpMethod::Post,
-    HttpMethod::Put,
-    HttpMethod::Patch,
-    HttpMethod::Delete,
-    HttpMethod::Head,
-    HttpMethod::Options,
-];
 
 /// HTTP request editor sub-tabs (matching SpanBay prototype & `TabSession::EditorTab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -419,7 +409,7 @@ pub fn matches_sidebar_request(
     }
     contains_case_insensitive(&req.name, query_lower)
         || contains_case_insensitive(&req.url, query_lower)
-        || contains_case_insensitive(method_str(req.method), query_lower)
+        || contains_case_insensitive(req.method.as_str(), query_lower)
 }
 
 #[cfg(test)]

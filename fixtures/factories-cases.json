@@ -3416,7 +3416,7 @@
         "id": "log_1",
         "server_id": "mock_1",
         "timestamp_ms": 3723000,
-        "method": "TRACE",
+        "method": "PROPFIND",
         "path": "/other",
         "query": "a=1",
         "request_headers": [],
@@ -3638,7 +3638,7 @@
         "position": 0
       },
       "expected": {
-        "method": "GET",
+        "method": "Get",
         "url": "http://127.0.0.1:3001/users"
       }
     },
@@ -3696,7 +3696,7 @@
         "position": 0
       },
       "expected": {
-        "method": "POST",
+        "method": "Post",
         "url": "http://127.0.0.1:3105/api/users"
       }
     },
@@ -3754,7 +3754,7 @@
         "position": 0
       },
       "expected": {
-        "method": "GET",
+        "method": "Get",
         "url": "http://127.0.0.1:3002/api/a"
       }
     },
@@ -3812,7 +3812,7 @@
         "position": 0
       },
       "expected": {
-        "method": "DELETE",
+        "method": "Delete",
         "url": "http://127.0.0.1:3003/d"
       }
     },
@@ -3870,7 +3870,7 @@
         "position": 0
       },
       "expected": {
-        "method": "PUT",
+        "method": "Put",
         "url": "http://127.0.0.1:3004/api/p"
       }
     },
@@ -3928,7 +3928,7 @@
         "position": 0
       },
       "expected": {
-        "method": "GET",
+        "method": "Get",
         "url": "http://127.0.0.1:3001/c"
       }
     }

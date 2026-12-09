@@ -544,3 +544,32 @@ fn params_rows_follow_the_encode_switch() {
     let raw = crate::executor::request::request_url(&request, &scopes).unwrap();
     assert_eq!(raw.query(), Some("keep=a%2Fb&q=a/b+c"));
 }
+
+/// TRACE never carries content (RFC 9110 §9.3.8): a body is refused before anything is sent,
+/// and an empty editor body is dropped instead.
+#[tokio::test]
+async fn trace_refuses_a_body_and_sends_without_an_empty_one() {
+    let server = TestServer::spawn_sequence(vec![TestServerAction::Respond(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".into(),
+    )]);
+    let mut trace =
+        Request::new("req_trace", "ws_billing", "Trace", server.base_url.clone()).unwrap();
+    trace.method = HttpMethod::Trace;
+    trace.body = RequestBody::Json {
+        content: "{\"probe\":1}".into(),
+    };
+    let err = execute_request(&trace, None, ExecutorOptions::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ExecutionError::TraceWithBody), "{err:?}");
+
+    trace.body = RequestBody::Json {
+        content: String::new(),
+    };
+    execute_request(&trace, None, ExecutorOptions::default())
+        .await
+        .unwrap();
+    let received = server.received_requests(1);
+    assert!(received[0].starts_with("trace "), "{}", received[0]);
+    assert!(!received[0].contains("content-type"), "{}", received[0]);
+}

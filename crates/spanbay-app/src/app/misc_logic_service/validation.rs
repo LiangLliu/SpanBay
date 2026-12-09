@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::AppError,
     flows::{check_condition, check_flow_dag_cycles, has_dag_topology},
+    mock::route_method_supported,
     regex::regex_check,
     workspace::{
         MockRouteType,
@@ -102,10 +103,7 @@ pub fn validate_mock_server(server: &MockServer) -> Vec<ValidationIssue> {
                 format!("mock route {} path must start with '/'", route.id),
             ));
         }
-        if !matches!(
-            route.method.to_ascii_uppercase().as_str(),
-            "ANY" | "ALL" | "*" | "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
-        ) {
+        if !route_method_supported(&route.method) {
             issues.push(issue(
                 format!("{at}.method"),
                 format!(

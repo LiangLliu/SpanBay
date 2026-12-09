@@ -184,18 +184,10 @@ pub(super) fn handle_operation(
             let method = payload
                 .get("method")
                 .and_then(Value::as_str)
-                .unwrap_or("GET")
-                .to_ascii_uppercase();
-            host.request.method = match method.as_str() {
-                "GET" => HttpMethod::Get,
-                "POST" => HttpMethod::Post,
-                "PUT" => HttpMethod::Put,
-                "PATCH" => HttpMethod::Patch,
-                "DELETE" => HttpMethod::Delete,
-                "HEAD" => HttpMethod::Head,
-                "OPTIONS" => HttpMethod::Options,
-                other => return Err(format!("unsupported method {other}")),
-            };
+                .unwrap_or("GET");
+            host.request.method = method
+                .parse()
+                .map_err(|_| format!("unsupported method {}", method.to_ascii_uppercase()))?;
             Ok("null".to_owned())
         }
         "request.header.get" => {
@@ -529,12 +521,7 @@ fn push_console(host: &mut HostState, level: ConsoleLevel, message: &str) {
 
 /// The guard's view of a script request method; anything unknown counts as unsafe.
 fn guarded_method(method: &str) -> HttpMethod {
-    match method {
-        "GET" => HttpMethod::Get,
-        "HEAD" => HttpMethod::Head,
-        "OPTIONS" => HttpMethod::Options,
-        _ => HttpMethod::Post,
-    }
+    method.parse().unwrap_or(HttpMethod::Post)
 }
 
 /// `{"text": …}` as UTF-8 bytes or `{"hex": …}` decoded.
@@ -618,7 +605,7 @@ fn header_pair(payload: &Value) -> Result<(String, String), String> {
 
 fn request_payload(request: &Request) -> Value {
     json!({
-        "method": format!("{:?}", request.method).to_uppercase(),
+        "method": request.method.as_str(),
         "url": request.url,
         "headers": request.headers.iter().map(|header| json!({
             "key": header.key,
@@ -911,6 +898,10 @@ pub(super) fn script_http_request(
         .to_ascii_uppercase();
     let method = reqwest::Method::from_bytes(method.as_bytes())
         .map_err(|error| format!("invalid method: {error}"))?;
+    // CONNECT turns the connection into a tunnel instead of fetching a response.
+    if method == reqwest::Method::CONNECT {
+        return Err("pm.sendRequest cannot send CONNECT".to_owned());
+    }
     let parsed = url::Url::parse(url).ok();
     if let Some(parsed) = parsed.as_ref() {
         crate::executor::ensure_script_target_allowed(parsed)?;

@@ -5,7 +5,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::app::HostSource;
-use spanbay_desktop::core::model::VariableResolutionSource;
+use spanbay_desktop::core::model::{HttpMethod, VariableResolutionSource};
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_icon, btn_secondary, card,
@@ -260,12 +260,12 @@ pub fn render_protection_tab(
                     .text_color(to_hsla(p.muted))
                     .child(ev.tab_analysis_guarded_methods()),
             );
-            for m in ["POST", "PUT", "PATCH", "DELETE"] {
-                pills = pills.child(badge(m, Tone::Warning, cx));
+            for m in HttpMethod::ALL.into_iter().filter(|m| !m.is_safe()) {
+                pills = pills.child(badge(m.as_str(), Tone::Warning, cx));
             }
             if view.env_draft_confirm_safe {
-                for m in ["GET", "HEAD", "OPTIONS"] {
-                    pills = pills.child(badge(m, Tone::Accent, cx));
+                for m in HttpMethod::ALL.into_iter().filter(|m| m.is_safe()) {
+                    pills = pills.child(badge(m.as_str(), Tone::Accent, cx));
                 }
             }
             pills

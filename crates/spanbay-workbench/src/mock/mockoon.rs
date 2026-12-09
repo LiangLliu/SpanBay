@@ -13,6 +13,7 @@ use crate::workspace::models::{HttpMethod, KeyValue, WorkspaceId};
 
 use super::logs::now_ms;
 use super::reply::MAX_LATENCY_MS;
+use super::routing::route_method_supported;
 use super::template::unknown_helpers;
 
 /// Converts a Mockoon environment document into a mock server draft.
@@ -157,7 +158,7 @@ pub fn import_mockoon_environment(
         } else {
             method
         };
-        if !SUPPORTED_METHODS.contains(&method.as_str()) {
+        if !route_method_supported(&method) {
             warnings.push(format!(
                 "route '{label}': method '{method}' is not supported and the route was skipped"
             ));
@@ -340,19 +341,13 @@ fn import_mockoon_callback(
     let method = callback
         .get("method")
         .and_then(Value::as_str)
-        .unwrap_or("post")
-        .to_ascii_uppercase();
-    let method = match method.as_str() {
-        "GET" => HttpMethod::Get,
-        "POST" => HttpMethod::Post,
-        "PUT" => HttpMethod::Put,
-        "PATCH" => HttpMethod::Patch,
-        "DELETE" => HttpMethod::Delete,
-        "HEAD" => HttpMethod::Head,
-        "OPTIONS" => HttpMethod::Options,
-        other => {
+        .unwrap_or("post");
+    let method: HttpMethod = match method.parse() {
+        Ok(method) => method,
+        Err(_) => {
             warnings.push(format!(
-                "callback {index}: method '{other}' is not supported; it was skipped"
+                "callback {index}: method '{}' is not supported; it was skipped",
+                method.to_ascii_uppercase()
             ));
             return None;
         }
@@ -665,11 +660,6 @@ fn supported_rule(
         position: i64::try_from(position).unwrap_or(0),
     })
 }
-
-/// Methods a route may use (the set the save validation accepts).
-const SUPPORTED_METHODS: [&str; 10] = [
-    "ANY", "ALL", "*", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
-];
 
 /// The string at `value` unless it is missing or blank.
 fn non_blank(value: Option<&Value>) -> Option<&str> {

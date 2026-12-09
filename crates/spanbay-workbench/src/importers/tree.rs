@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::helpers::{Ids, RequestDraft, build_request, http_method, non_empty_or};
+use super::helpers::{Ids, RequestDraft, build_request, non_empty_or};
 use super::{ImportError, ImportedCollection};
 use crate::workspace::models::{Collection, Folder, FolderId, HttpMethod, KeyValue, Request};
 
@@ -85,7 +85,7 @@ pub(super) fn method_or_get(raw: &str, warnings: &mut Vec<String>, label: &str) 
     if raw.trim().is_empty() {
         return HttpMethod::Get;
     }
-    http_method(raw).unwrap_or_else(|| {
+    raw.parse().unwrap_or_else(|_| {
         warnings.push(format!(
             "{label}: unsupported method '{}'; using GET",
             raw.trim()

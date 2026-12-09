@@ -7,31 +7,32 @@ use gpui_kit::{
     App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use spanbay_desktop::core::model::HttpMethod;
 
 use super::icons::{UiIcon, icon_xs};
 use super::primitives::{h_row, v_col};
 use super::theme::{palette, to_hsla};
 use super::widgets::text_tooltip;
-/// Semantic OKLCH foreground color for an HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, ...).
+/// Semantic OKLCH foreground color for an HTTP method: GET, POST, PUT, PATCH and DELETE have
+/// their own `--m-*` token; the read-only rest (HEAD, OPTIONS, TRACE) is muted.
 #[must_use]
-pub(super) fn method_color(method: &str, cx: &App) -> Hsla {
+pub(super) fn method_color(method: HttpMethod, cx: &App) -> Hsla {
     let p = palette(cx);
-    match method.to_ascii_uppercase().as_str() {
-        "GET" => to_hsla(p.m_get),
-        "POST" => to_hsla(p.m_post),
-        "PUT" => to_hsla(p.m_put),
-        "PATCH" => to_hsla(p.m_patch),
-        "DELETE" => to_hsla(p.m_delete),
-        _ => to_hsla(p.muted),
-    }
+    to_hsla(match method {
+        HttpMethod::Get => p.m_get,
+        HttpMethod::Post => p.m_post,
+        HttpMethod::Put => p.m_put,
+        HttpMethod::Patch => p.m_patch,
+        HttpMethod::Delete => p.m_delete,
+        HttpMethod::Head | HttpMethod::Options | HttpMethod::Trace => p.muted,
+    })
 }
 
 /// Bordered HTTP method dropdown trigger pill preserving each HTTP verb's OKLCH semantic color.
 #[must_use]
-pub fn method_pill(id: impl Into<ElementId>, method: &str, cx: &App) -> Button {
+pub fn method_pill(id: impl Into<ElementId>, method: HttpMethod, cx: &App) -> Button {
     let p = palette(cx);
-    let upper = method.to_ascii_uppercase();
-    let fg = method_color(&upper, cx);
+    let fg = method_color(method, cx);
     let bg = to_hsla(p.sunken);
     let hover_bg = to_hsla(p.hover.composite_over(p.sunken));
     let border = to_hsla(p.line_strong.composite_over(p.sunken));
@@ -60,7 +61,7 @@ pub fn method_pill(id: impl Into<ElementId>, method: &str, cx: &App) -> Button {
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(fg)
-                        .child(SharedString::from(upper)),
+                        .child(method.as_str()),
                 )
                 .child(
                     div()

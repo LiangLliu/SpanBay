@@ -5,26 +5,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::mock::{
-    MockRecording, encode_base64_body, method_matches, normalized_prefix, route_answers,
-    strip_prefix,
+    MockRecording, encode_base64_body, normalized_prefix, route_answers, strip_prefix,
 };
 use crate::workspace::items::{
     MockBodySource, MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRulesOperator,
     MockServer, MockTransactionLog,
 };
-use crate::workspace::models::KeyValue;
+use crate::workspace::models::{HttpMethod, KeyValue};
 
 use super::defaults::{mock_bucket_new, mock_route_new, to_position};
 use super::new_entity_id;
 
-/// HTTP methods a route created from a log keeps; any other logged method becomes `ANY`.
-const LOGGED_METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-
 /// Method and URL to open a request tab that exercises a route.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MockRouteTestRequest {
-    /// Upper-case HTTP method (`GET` for `ANY` and CRUD routes).
-    pub method: String,
+    /// HTTP method (`GET` for wildcard and CRUD routes).
+    pub method: HttpMethod,
     /// `http://127.0.0.1:<port><endpoint prefix><route path>`.
     pub url: String,
 }
@@ -33,7 +29,7 @@ pub struct MockRouteTestRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MockCrudEndpoint {
     /// HTTP method.
-    pub method: String,
+    pub method: HttpMethod,
     /// Full path including the server's endpoint prefix.
     pub path: String,
     /// What the endpoint does.
@@ -200,14 +196,13 @@ fn logged_route(
     description: String,
     position: usize,
 ) -> MockRoute {
-    let method = logged.method.to_ascii_uppercase();
     MockRoute {
         id: new_entity_id("route"),
-        method: if LOGGED_METHODS.contains(&method.as_str()) {
-            method
-        } else {
-            "ANY".to_owned()
-        },
+        // A logged method that is not an `HttpMethod` (a custom verb) becomes `ANY`.
+        method: logged
+            .method
+            .parse::<HttpMethod>()
+            .map_or_else(|_| "ANY".to_owned(), |method| method.as_str().to_owned()),
         path: rooted(path_without_prefix(server, logged.path)),
         enabled: true,
         description,
@@ -258,13 +253,12 @@ fn rooted(path: &str) -> String {
 /// or a wildcard method) against the server's loopback URL plus endpoint prefix.
 #[must_use]
 pub fn mock_route_test_request(server: &MockServer, route: &MockRoute) -> MockRouteTestRequest {
-    // `method_matches` is true for `ANY`/`ALL`/`*` with any request method, so "" probes wildcards.
-    let wildcard = method_matches(&route.method, "");
     MockRouteTestRequest {
-        method: if route.route_type == MockRouteType::Crud || wildcard {
-            "GET".to_owned()
+        // Wildcard routes (`ANY`, `ALL`, `*`) answer GET too, so they are probed with GET.
+        method: if route.route_type == MockRouteType::Crud {
+            HttpMethod::Get
         } else {
-            route.method.trim().to_ascii_uppercase()
+            route.method.parse().unwrap_or(HttpMethod::Get)
         },
         url: format!("{}{}", base_url(server), rooted(&route.path)),
     }
@@ -294,26 +288,26 @@ pub fn mock_crud_endpoints(
         rooted(path)
     );
     let item = format!("{base}/:id");
-    let endpoint = |method: &str, path: &str, description: &str| MockCrudEndpoint {
-        method: method.to_owned(),
+    let endpoint = |method: HttpMethod, path: &str, description: &str| MockCrudEndpoint {
+        method,
         path: path.to_owned(),
         description: description.to_owned(),
     };
     Ok(vec![
         endpoint(
-            "GET",
+            HttpMethod::Get,
             &base,
             "List everything; ?name=ann filters, ?_limit=10 limits",
         ),
-        endpoint("GET", &item, "Read one"),
+        endpoint(HttpMethod::Get, &item, "Read one"),
         endpoint(
-            "POST",
+            HttpMethod::Post,
             &base,
             "Create, with an id filled in when the body has none",
         ),
-        endpoint("PUT", &item, "Replace"),
-        endpoint("PATCH", &item, "Merge"),
-        endpoint("DELETE", &item, "Remove"),
+        endpoint(HttpMethod::Put, &item, "Replace"),
+        endpoint(HttpMethod::Patch, &item, "Merge"),
+        endpoint(HttpMethod::Delete, &item, "Remove"),
     ])
 }
 

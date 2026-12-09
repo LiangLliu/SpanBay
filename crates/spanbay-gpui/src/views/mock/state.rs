@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use gpui_kit::{Context, Entity, FocusHandle, Subscription, Task, Window};
 use spanbay_desktop::core::app::{EnvironmentDto, MockLiveDataDto, MockServerStatusDto};
+use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::items::{
     MockCallback, MockDataBucket, MockResponse, MockRoute, MockRuleOperator, MockRuleTarget,
     MockServer, MockTransactionLog,
@@ -109,7 +110,7 @@ pub enum MockModal {
 pub enum MockHandoff {
     OpenTestRequest {
         name: String,
-        method: String,
+        method: HttpMethod,
         url: String,
     },
 }

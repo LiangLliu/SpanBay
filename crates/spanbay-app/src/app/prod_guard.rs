@@ -121,7 +121,12 @@ mod tests {
             Some(false)
         )));
         assert!(guard_request(Some(&production), HttpMethod::Post, Some(true)).is_ok());
-        for safe in [HttpMethod::Get, HttpMethod::Head, HttpMethod::Options] {
+        for safe in [
+            HttpMethod::Get,
+            HttpMethod::Head,
+            HttpMethod::Options,
+            HttpMethod::Trace,
+        ] {
             assert!(guard_request(Some(&production), safe, None).is_ok());
         }
     }

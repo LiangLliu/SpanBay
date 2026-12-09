@@ -19,7 +19,7 @@ use crate::bridge::spawn_blocking_into;
 use crate::ui::{Tone, tr};
 
 use super::RequestsView;
-use super::model::{ActiveModal, RequestsHandoff, method_str};
+use super::model::{ActiveModal, RequestsHandoff};
 
 impl RequestsView {
     pub fn pick_binary_body_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -289,7 +289,7 @@ impl RequestsView {
             return;
         };
         let r = crate::ui::tr(cx).requests();
-        let mut ctx = r.act_ask_agent_http_intro(method_str(tab.draft.method), &tab.draft.url);
+        let mut ctx = r.act_ask_agent_http_intro(tab.draft.method.as_str(), &tab.draft.url);
         if let Some(resp) = &tab.last_http {
             let preview: String = resp.body_text.chars().take(1800).collect();
             ctx.push_str(&r.act_ask_agent_http_resp(

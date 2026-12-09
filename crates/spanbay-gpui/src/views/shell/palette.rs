@@ -12,6 +12,7 @@ use spanbay_desktop::core::app::{
     agent_session_list_impl, flow_list_impl, llm_provider_list_impl, mock_server_list_impl,
     mock_server_status_list_impl, request_list_impl,
 };
+use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::tr as tr_lang;
 use spanbay_desktop::shortcuts::ShortcutOs;
@@ -232,11 +233,8 @@ impl Render for CommandPaletteView {
                 let id = item.id.clone();
                 let action = item.action.clone();
                 let badge_el = item.badge_label.as_deref().map(|lbl| {
-                    if matches!(
-                        lbl,
-                        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
-                    ) {
-                        method_badge(lbl, cx).into_any_element()
+                    if let Ok(method) = lbl.parse::<HttpMethod>() {
+                        method_badge(method, cx).into_any_element()
                     } else {
                         let tone = if lbl == "LIVE" {
                             Tone::Success
@@ -366,7 +364,7 @@ impl super::AppShell {
                     .map(|r| {
                         (
                             r.id.as_str().to_owned(),
-                            format!("{:?}", r.method).to_uppercase(),
+                            r.method,
                             if r.name.trim().is_empty() {
                                 r.url
                             } else {

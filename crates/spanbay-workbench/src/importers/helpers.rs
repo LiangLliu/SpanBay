@@ -78,19 +78,6 @@ pub(super) fn parse_json_or_yaml(text: &str) -> Result<Value, ImportError> {
     })
 }
 
-pub(super) fn http_method(name: &str) -> Option<HttpMethod> {
-    match name.trim().to_ascii_uppercase().as_str() {
-        "GET" => Some(HttpMethod::Get),
-        "POST" => Some(HttpMethod::Post),
-        "PUT" => Some(HttpMethod::Put),
-        "PATCH" => Some(HttpMethod::Patch),
-        "DELETE" => Some(HttpMethod::Delete),
-        "HEAD" => Some(HttpMethod::Head),
-        "OPTIONS" => Some(HttpMethod::Options),
-        _ => None,
-    }
-}
-
 pub(super) fn request_name(method: HttpMethod, base_url: &str) -> String {
     let path = url_path(base_url);
     let label = if path.is_empty() {
