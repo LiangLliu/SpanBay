@@ -35,8 +35,6 @@ unsafe_code = "forbid"
 dbg_macro = "deny"
 expect_used = "deny"
 panic = "deny"
-# stderr is invisible in a packaged GUI: failures go through `spanbay_base::logging::log_line`,
-# which writes the diagnostic log (and stderr when no log file is open or in debug builds).
 print_stderr = "deny"
 todo = "deny"
 unimplemented = "deny"
@@ -45,15 +43,13 @@ unwrap_used = "deny"
 
 [workspace.dependencies]
 arboard = { version = "3.7", default-features = false }
-base64 = "0.23.1"
+base64 = "0.23"
 bytes = "1"
 boa_engine = { version = "0.22", default-features = false }
-# Floor from cargo-deny: cap-std / cap-primitives >= 4.0.3 (pulls rustix >= 1.1.6).
-cap-std = "4.0.3"
+cap-std = "4.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 cookie = "0.18"
-dom_query = { version = "0.30.0", default-features = false }
-# Response charsets (GBK, Shift_JIS, ISO-8859-1, ...); already in the tree through serde-saphyr.
+dom_query = { version = "0.30", default-features = false }
 encoding_rs = "0.8"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -80,7 +76,7 @@ gpui-kit = { version = "0.13", default-features = false, features = [
     "tree-sitter-typescript",
     "tree-sitter-yaml",
 ] }
-hmac = "0.13.0"
+hmac = "0.13"
 http = "1"
 http-body-util = "0.1"
 httpdate = "1.0.3"
@@ -88,52 +84,39 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 if-addrs = "0.16"
 ignore = "0.4"
-# Client config writers edit JSONC (comments, trailing commas) in place, keeping key order and comments.
 jsonc-parser = { version = "0.34", default-features = false, features = ["cst", "serde"] }
-# Offline only: the `resolve-http` and `resolve-file` defaults would let a `$ref` reach the network or disk.
-jsonschema = { version = "=0.64", default-features = false }
-md-5 = "0.11.0"
+jsonschema = { version = "0.65", default-features = false }
+md-5 = "0.11"
 memchr = "2.8"
-nix = { version = "0.32.0", default-features = false, features = ["signal"] }
+nix = { version = "0.32", default-features = false, features = ["signal"] }
 notify-rust = "4.19"
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSCell", "NSControl", "NSDockTile", "NSImage", "NSImageView", "NSResponder", "NSView", "std"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSString", "std"] }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSCell", "NSControl", "NSDockTile", "NSImage", "NSImageView", "NSResponder", "NSView", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSString", "std"] }
 percent-encoding = "2.3"
-# Client certificates: PKCS#12 bundles (legacy 3DES/RC2 and PBES2 AES) and passphrase-protected
-# PKCS#8 keys; both stay on the RustCrypto 0.11 line.
-p12-keystore = "0.4.1"
-pkcs8 = { version = "0.11.0", features = ["encryption", "pem", "std"] }
+p12-keystore = "0.4"
+pkcs8 = { version = "0.11", features = ["encryption", "pem", "std"] }
 psl = "2.1"
-regex = "1"
-rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
-# Every response coding a browser or an imported cURL may ask for is decoded (`Accept-Encoding: br, zstd`).
-reqwest = { version = "0.13.5", features = ["gzip", "brotli", "deflate", "zstd", "multipart", "stream", "blocking", "socks"] }
-rusqlite = { version = "0.43.0", features = ["bundled", "functions"] }
+regex = "1.13"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+reqwest = { version = "0.13", features = ["gzip", "brotli", "deflate", "zstd", "multipart", "stream", "blocking", "socks"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize"] }
-# CryptoJS.SHA1 / HmacSHA1 in scripts; already in the graph through p12-keystore.
-sha1 = "0.11.0"
-sha2 = "0.11.1"
-similar = "3.2.1"
-# OS preferred locale detection; already in the graph through cosmic-text and gpui-component.
-sys-locale = "0.3.2"
+sha1 = "0.11"
+sha2 = "0.11"
+similar = "3.2"
+sys-locale = "0.3"
 thiserror = "2.0"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "macros", "net", "sync", "io-util", "process", "signal"] }
-tokio-util = { version = "0.7.20", default-features = false }
+tokio = { version = "1.54", features = ["rt-multi-thread", "time", "macros", "net", "sync", "io-util", "process", "signal"] }
+tokio-util = { version = "0.7", default-features = false }
 toml_edit = "0.25"
 tower = { version = "0.5", default-features = false }
-tray-icon = { version = "0.28.0", default-features = false }
-url = "2.5.8"
+tray-icon = { version = "0.28", default-features = false }
+url = "2.5"
 uuid = { version = "1.29", default-features = false }
 
-# Dev/test builds keep line tables only and light opt-level = 1:
-# - Full DWARF was ~77% of object size and dominated link time and disk (panics/backtraces still
-#   resolve file:line; set `CARGO_PROFILE_DEV_DEBUG=2` for a step-debugger session).
-# - opt-level = 1 across workspace crates eliminates un-inlined GPUI builder/drop-glue bloat so
-#   macOS dev/test `__eh_frame` stays well below ld64's 16 MiB compact-unwind limit while keeping
-#   debug assertions, overflow checks, unwind panics, and fast incremental rebuilds intact.
 [profile.dev]
 debug = "line-tables-only"
 opt-level = 1
@@ -142,7 +125,6 @@ opt-level = 1
 debug = false
 opt-level = 1
 
-# Keep GPUI and component layout/rendering smooth (120fps) even in debug builds.
 [profile.dev.package.gpui-pre]
 opt-level = 2
 [profile.dev.package.gpui-base]
@@ -150,9 +132,6 @@ opt-level = 2
 [profile.dev.package.gpui-component]
 opt-level = 2
 
-# Thin LTO + single codegen unit cut cross-crate/CGU monomorphization bloat in the 19-crate
-# workspace. Keep `opt-level = 3` (default) for GPUI frame-time/parser speed and
-# `panic = "unwind"` (default) so background Tokio task panics stay contained.
 [profile.release]
 lto = "thin"
 codegen-units = 1
