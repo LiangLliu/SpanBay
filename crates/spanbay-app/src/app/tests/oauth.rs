@@ -6,6 +6,8 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::Duration;
 
+use spanbay_store::{workspace, write};
+
 use super::support::TestServer;
 use crate::app::oauth_service::{BrowserOpener, fetch_with};
 use crate::app::{
@@ -314,7 +316,10 @@ async fn store_as_variable_writes_a_secret_and_keeps_every_other_variable() {
         EnvironmentVariable::masked("keep", "kept-secret-value").expect("masked"),
         EnvironmentVariable::plain("access", "stale").expect("plain"),
     ];
-    state.store().save_environment(&environment).expect("saved");
+    state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
+        .expect("saved");
     let mut input = input(auth(
         OAuth2GrantType::ClientCredentials,
         &format!("{}/token", server.base_url),
@@ -333,14 +338,13 @@ async fn store_as_variable_writes_a_secret_and_keeps_every_other_variable() {
     oauth_token_store_as_impl(&state, &input, "access").expect("stored as variable");
     oauth_token_store_as_impl(&state, &input, "fresh").expect("stored as new variable");
 
-    let saved = state
-        .store()
-        .get_environment(
-            &crate::workspace::WorkspaceId::new("ws_oauth").expect("id"),
-            &crate::workspace::EnvironmentId::new("env_a").expect("id"),
-        )
-        .expect("read")
-        .expect("environment");
+    let saved = workspace::get_environment(
+        &state.db().conn().unwrap(),
+        &crate::workspace::WorkspaceId::new("ws_oauth").expect("id"),
+        &crate::workspace::EnvironmentId::new("env_a").expect("id"),
+    )
+    .expect("read")
+    .expect("environment");
     let variable = |key: &str| {
         saved
             .variables
@@ -381,7 +385,10 @@ async fn a_send_uses_the_stored_token_and_history_never_holds_it() {
     )
     .expect("request");
     request.auth = pkce.clone();
-    state.store().save_request(&request).expect("saved");
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &request))
+        .expect("saved");
     let send = || {
         request_execute_impl(
             &state,
@@ -451,7 +458,7 @@ async fn an_agent_send_never_carries_a_stored_oauth_token_to_an_undeclared_host(
     .expect("request");
     request.auth = oauth;
     let context = {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         crate::app::execution_context(&store, &request, None).expect("context")
     };
 
@@ -494,11 +501,9 @@ fn the_token_card_resolves_collection_variables_like_the_send_path() {
         Request::new("req_scoped", "ws_oauth", "Scoped", "https://api.example/").expect("request");
     request.collection_id = Some(collection.id.clone());
     {
-        let store = state.store();
-        store
-            .save_collection(&collection)
-            .expect("collection saved");
-        store.save_request(&request).expect("request saved");
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &collection)).expect("collection saved");
+        write(&store, |tx| workspace::save_request(tx, &request)).expect("request saved");
     }
     let mut config = auth(OAuth2GrantType::ClientCredentials, "{{token_url}}");
     if let AuthConfig::OAuth2 { client_id, .. } = &mut config {

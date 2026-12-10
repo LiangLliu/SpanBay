@@ -6,9 +6,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::routing::{fallbacks_of, list_fallbacks, set_model_fallbacks};
-use super::{ModelRef, db, json_text};
-use crate::llm::providers::FORMER_NAME_DAYS;
-use spanbay_base::error::AppError;
+use super::{ModelRef, json_text};
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::providers::FORMER_NAME_DAYS;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -23,50 +23,43 @@ pub struct FormerName {
 /// The unexpired former names, oldest expiry first.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_former_names(
     connection: &Connection,
     now_ms: i64,
-) -> Result<Vec<FormerName>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT name, provider_id, expires_at_ms FROM llm_provider_former_names \
+) -> Result<Vec<FormerName>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT name, provider_id, expires_at_ms FROM llm_provider_former_names \
              WHERE expires_at_ms > ?1 ORDER BY expires_at_ms, name",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![now_ms], |row| {
-            Ok(FormerName {
-                name: row.get(0)?,
-                provider_id: row.get(1)?,
-                expires_at_ms: row.get(2)?,
-            })
+    )?;
+    let rows = statement.query_map(params![now_ms], |row| {
+        Ok(FormerName {
+            name: row.get(0)?,
+            provider_id: row.get(1)?,
+            expires_at_ms: row.get(2)?,
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// The id of the provider other than `id` whose name, id or unexpired former name equals `name`
 /// (trimmed, case-insensitive): any would make a model reference ambiguous.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn provider_name_holder(
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub(crate) fn provider_name_holder(
     connection: &Connection,
     id: &str,
     name: &str,
-) -> Result<Option<String>, AppError> {
+) -> Result<Option<String>, StorageError> {
     let wanted = name.trim().to_lowercase();
-    let mut statement = connection
-        .prepare_cached("SELECT id, name FROM llm_providers WHERE id <> ?1")
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(db)?;
+    let mut statement =
+        connection.prepare_cached("SELECT id, name FROM llm_providers WHERE id <> ?1")?;
+    let rows = statement.query_map(params![id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     for row in rows {
-        let (other_id, other_name) = row.map_err(db)?;
+        let (other_id, other_name) = row?;
         if other_id.to_lowercase() == wanted || other_name.trim().to_lowercase() == wanted {
             return Ok(Some(other_id));
         }
@@ -79,12 +72,12 @@ pub fn provider_name_holder(
 /// [`provider_name_holder`]); for names the app picked itself, not ones the user typed.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn unique_provider_name(
     connection: &Connection,
     id: &str,
     base: &str,
-) -> Result<String, AppError> {
+) -> Result<String, StorageError> {
     let base = base.trim();
     let mut candidate = base.to_owned();
     let mut counter = 2;
@@ -101,46 +94,41 @@ pub(super) fn former_name_holder(
     id: &str,
     name: &str,
     now_ms: i64,
-) -> Result<Option<String>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT provider_id FROM llm_provider_former_names \
+) -> Result<Option<String>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT provider_id FROM llm_provider_former_names \
              WHERE name = ?1 AND provider_id <> ?2 AND expires_at_ms > ?3",
-        )
-        .map_err(db)?;
-    let mut rows = statement
-        .query(params![name.trim(), id, now_ms])
-        .map_err(db)?;
-    rows.next()
-        .map_err(db)?
+    )?;
+    let mut rows = statement.query(params![name.trim(), id, now_ms])?;
+    rows.next()?
         .map(|row| row.get(0))
         .transpose()
-        .map_err(db)
+        .map_err(StorageError::from)
 }
 
 /// Keeps `old_name` resolving to `provider_id` for [`FORMER_NAME_DAYS`] days, and forgets former
 /// names that expired or that the provider took back.
 pub(super) fn rename_recorded(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     old_name: Option<&str>,
     new_name: &str,
     now_ms: i64,
-) -> Result<(), AppError> {
-    connection
-        .execute(
-            "DELETE FROM llm_provider_former_names WHERE expires_at_ms <= ?1 OR name = ?2",
-            params![now_ms, new_name.trim()],
-        )
-        .map_err(db)?;
+) -> Result<(), StorageError> {
+    tx.execute(
+        "DELETE FROM llm_provider_former_names WHERE expires_at_ms <= ?1 OR name = ?2",
+        params![now_ms, new_name.trim()],
+    )?;
     if let Some(old) = old_name.map(str::trim).filter(|old| !old.is_empty()) {
-        connection
-            .execute(
-                "INSERT OR REPLACE INTO llm_provider_former_names (name, provider_id, expires_at_ms) \
+        tx.execute(
+            "INSERT OR REPLACE INTO llm_provider_former_names (name, provider_id, expires_at_ms) \
                  VALUES (?1, ?2, ?3)",
-                params![old, provider_id, now_ms.saturating_add(FORMER_NAME_DAYS * DAY_MS)],
-            )
-            .map_err(db)?;
+            params![
+                old,
+                provider_id,
+                now_ms.saturating_add(FORMER_NAME_DAYS * DAY_MS)
+            ],
+        )?;
     }
     Ok(())
 }
@@ -148,22 +136,19 @@ pub(super) fn rename_recorded(
 /// The ids of deleted providers, lower case: a new provider never takes one.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn tombstone_ids(connection: &Connection) -> Result<Vec<String>, AppError> {
-    let mut statement = connection
-        .prepare_cached("SELECT lower(id) FROM llm_provider_tombstones")
-        .map_err(db)?;
-    let rows = statement.query_map([], |row| row.get(0)).map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn tombstone_ids(connection: &Connection) -> Result<Vec<String>, StorageError> {
+    let mut statement =
+        connection.prepare_cached("SELECT lower(id) FROM llm_provider_tombstones")?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
-pub(super) fn bury(connection: &Connection, id: &str) -> Result<(), AppError> {
-    connection
-        .execute(
-            "INSERT OR REPLACE INTO llm_provider_tombstones (id) VALUES (?1)",
-            params![id],
-        )
-        .map_err(db)?;
+pub(super) fn bury(tx: &Tx<'_>, id: &str) -> Result<(), StorageError> {
+    tx.execute(
+        "INSERT OR REPLACE INTO llm_provider_tombstones (id) VALUES (?1)",
+        params![id],
+    )?;
     Ok(())
 }
 
@@ -185,24 +170,19 @@ fn names(entry: &str, provider_id: &str, model: Option<&str>) -> bool {
 }
 
 fn purge_allowlists(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     model: Option<&str>,
-) -> Result<Vec<String>, AppError> {
-    let mut statement = connection
-        .prepare_cached("SELECT id, allowed_models_json, default_model FROM llm_gateway_clients")
-        .map_err(db)?;
+) -> Result<Vec<String>, StorageError> {
+    let mut statement = tx
+        .prepare_cached("SELECT id, allowed_models_json, default_model FROM llm_gateway_clients")?;
     let rows: Vec<(String, String, Option<String>)> = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-        .map_err(db)?
-        .collect::<Result<_, _>>()
-        .map_err(db)?;
-    let mut update = connection
-        .prepare_cached(
-            "UPDATE llm_gateway_clients SET allowed_models_json = ?2, \
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut update = tx.prepare_cached(
+        "UPDATE llm_gateway_clients SET allowed_models_json = ?2, \
                  default_model = CASE WHEN ?3 THEN NULL ELSE default_model END WHERE id = ?1",
-        )
-        .map_err(db)?;
+    )?;
     let mut touched = Vec::new();
     for (id, json, default_model) in rows {
         // An allow-list that does not parse is left as it is: the gateway reads it the same way.
@@ -219,9 +199,7 @@ fn purge_allowlists(
         if kept.len() == models.len() && !default_gone {
             continue;
         }
-        update
-            .execute(params![id, json_text(&kept)?, default_gone])
-            .map_err(db)?;
+        update.execute(params![id, json_text(&kept)?, default_gone])?;
         touched.push(id);
     }
     Ok(touched)
@@ -233,28 +211,24 @@ fn purge_allowlists(
 /// it.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn purge_references(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     model: Option<&str>,
-) -> Result<Purged, AppError> {
+) -> Result<Purged, StorageError> {
     let by_model = "AND (?2 IS NULL OR model_id = ?2)";
     for table in ["model_pricing", "model_alias"] {
-        connection
-            .execute(
-                &format!("DELETE FROM {table} WHERE provider_id = ?1 {by_model}"),
-                params![provider_id, model],
-            )
-            .map_err(db)?;
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE provider_id = ?1 {by_model}"),
+            params![provider_id, model],
+        )?;
     }
     if model.is_none() {
-        connection
-            .execute(
-                "DELETE FROM provider_pricing WHERE provider_id = ?1",
-                params![provider_id],
-            )
-            .map_err(db)?;
+        tx.execute(
+            "DELETE FROM provider_pricing WHERE provider_id = ?1",
+            params![provider_id],
+        )?;
     }
     let mut purged = Purged::default();
     if let Some(model) = model {
@@ -262,12 +236,12 @@ pub fn purge_references(
             provider_id: provider_id.to_owned(),
             model: model.to_owned(),
         };
-        if !fallbacks_of(connection, provider_id, model)?.is_empty() {
-            set_model_fallbacks(connection, &primary, &[])?;
+        if !fallbacks_of(tx, provider_id, model)?.is_empty() {
+            set_model_fallbacks(tx, &primary, &[])?;
             purged.chains.push(primary);
         }
     }
-    for (primary, chain) in list_fallbacks(connection)? {
+    for (primary, chain) in list_fallbacks(tx)? {
         let kept: Vec<ModelRef> = chain
             .iter()
             .filter(|target| {
@@ -276,38 +250,35 @@ pub fn purge_references(
             .cloned()
             .collect();
         if kept.len() != chain.len() {
-            set_model_fallbacks(connection, &primary, &kept)?;
+            set_model_fallbacks(tx, &primary, &kept)?;
             purged.chains.push(primary);
         }
     }
-    purged.clients = purge_allowlists(connection, provider_id, model)?;
+    purged.clients = purge_allowlists(tx, provider_id, model)?;
     Ok(purged)
 }
 
 /// Clears the "imported, not reviewed" mark. Returns whether one was set.
 ///
 /// # Errors
-/// [`AppError::NotFound`] for an unknown provider, [`AppError::Database`] otherwise.
-pub fn mark_reviewed(connection: &Connection, provider_id: &str) -> Result<bool, AppError> {
-    let exists: Option<i64> = connection
+/// [`StorageError::NotFound`] for an unknown provider, [`StorageError::Sqlite`] otherwise.
+pub fn mark_reviewed(tx: &Tx<'_>, provider_id: &str) -> Result<bool, StorageError> {
+    let exists: Option<i64> = tx
         .query_row(
             "SELECT 1 FROM llm_providers WHERE id = ?1",
             params![provider_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(db)?;
+        .optional()?;
     if exists.is_none() {
-        return Err(AppError::not_found(format!(
+        return Err(StorageError::not_found(format!(
             "provider {provider_id} not found"
         )));
     }
-    let cleared = connection
-        .execute(
-            "UPDATE llm_providers SET review_pending_since_ms = NULL \
+    let cleared = tx.execute(
+        "UPDATE llm_providers SET review_pending_since_ms = NULL \
              WHERE id = ?1 AND review_pending_since_ms IS NOT NULL",
-            params![provider_id],
-        )
-        .map_err(db)?;
+        params![provider_id],
+    )?;
     Ok(cleared > 0)
 }

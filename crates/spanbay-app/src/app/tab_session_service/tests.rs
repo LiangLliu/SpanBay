@@ -2,6 +2,7 @@
 //! persistence.
 
 use serde_json::{Value, json};
+use spanbay_store::workspace;
 
 use super::*;
 use crate::app::{AppState, workspace_create_impl};
@@ -254,8 +255,8 @@ fn state_with_request() -> AppState {
     let state = AppState::open_in_memory().unwrap();
     workspace_create_impl(&state, "ws_s".into(), "S".into()).unwrap();
     state
-        .store()
-        .save_request(&request("req_live", "Live"))
+        .db()
+        .write(|tx| workspace::save_request(tx, &request("req_live", "Live")))
         .unwrap();
     state
 }

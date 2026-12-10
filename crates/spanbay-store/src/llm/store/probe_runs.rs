@@ -8,19 +8,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::log::{LogWrite, insert_log};
-use super::{
-    ProbeApplyRecord, RequestLogEntry, atomic, book_entry, db, from_json, json_text, to_u64,
-};
-use crate::llm::failure::FailureKind;
-use crate::llm::probe::ProbeRequest;
-use crate::llm::probe::apply::ApplyReport;
-use crate::llm::probe::run::RequestRecord;
-use crate::llm::usage::CostUsage;
-use crate::sqlite::i64_from_usize;
-use spanbay_base::error::AppError;
+use super::{ProbeApplyRecord, RequestLogEntry, book_entry, from_json, json_text, to_u64};
+use crate::sql::i64_from_usize;
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::ProbeRequest;
+use spanbay_llm_domain::llm::probe::apply::ApplyReport;
+use spanbay_llm_domain::llm::probe::run::RequestRecord;
+use spanbay_llm_domain::llm::usage::CostUsage;
 
 /// Applies the log keeps; older ones can no longer be undone.
-pub const MAX_APPLY_LOG: usize = 5;
+pub(crate) const MAX_APPLY_LOG: usize = 5;
 
 /// One row of `llm_probe_runs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,22 +61,21 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<ProbeRunRow> {
 }
 
 /// # Errors
-/// [`AppError::Database`] on SQLite failure (a run id that exists already is refused).
+/// [`StorageError::Sqlite`] on SQLite failure (a run id that exists already is refused).
 pub fn start_probe_run(
-    connection: &Connection,
+    tx: &Tx<'_>,
     run_id: &str,
     provider_id: Option<&str>,
     check_set: &str,
     previous_run_id: Option<&str>,
     now_ms: i64,
-) -> Result<(), AppError> {
-    connection
+) -> Result<(), StorageError> {
+    tx
         .execute(
             "INSERT INTO llm_probe_runs (run_id, provider_id, check_set, started_at_ms, previous_run_id) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![run_id, provider_id, check_set, now_ms, previous_run_id],
-        )
-        .map_err(db)?;
+        )?;
     Ok(())
 }
 
@@ -86,20 +83,20 @@ pub fn start_probe_run(
 /// resumed).
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the run was never started, [`AppError::Database`] otherwise.
+/// [`StorageError::NotFound`] when the run was never started, [`StorageError::Sqlite`] otherwise.
 pub fn set_probe_run_summary(
-    connection: &Connection,
+    tx: &Tx<'_>,
     run_id: &str,
     summary: &Value,
-) -> Result<(), AppError> {
-    let updated = connection
-        .execute(
-            "UPDATE llm_probe_runs SET summary_json = ?2 WHERE run_id = ?1",
-            params![run_id, json_text(summary)?],
-        )
-        .map_err(db)?;
+) -> Result<(), StorageError> {
+    let updated = tx.execute(
+        "UPDATE llm_probe_runs SET summary_json = ?2 WHERE run_id = ?1",
+        params![run_id, json_text(summary)?],
+    )?;
     if updated == 0 {
-        return Err(AppError::not_found(format!("probe run {run_id} not found")));
+        return Err(StorageError::not_found(format!(
+            "probe run {run_id} not found"
+        )));
     }
     Ok(())
 }
@@ -108,38 +105,34 @@ pub fn set_probe_run_summary(
 /// Test-only: the statements are not one transaction.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure (the statements before it stay applied).
+/// [`StorageError::Sqlite`] on SQLite failure (the statements before it stay applied).
 #[cfg(feature = "test-support")]
 pub fn reopen_probe_run(
-    connection: &Connection,
+    tx: &Tx<'_>,
     run_id: &str,
     summary: &Value,
     dropped_tests: &[&str],
-) -> Result<(), AppError> {
-    connection
-        .execute(
-            "UPDATE llm_probe_runs SET finished_at_ms = NULL, passed = 0, total = 0, \
+) -> Result<(), StorageError> {
+    tx.execute(
+        "UPDATE llm_probe_runs SET finished_at_ms = NULL, passed = 0, total = 0, \
              summary_json = ?2 WHERE run_id = ?1",
-            params![run_id, json_text(summary)?],
-        )
-        .map_err(db)?;
+        params![run_id, json_text(summary)?],
+    )?;
     for test in dropped_tests {
-        connection
-            .execute(
-                "DELETE FROM llm_probe_history WHERE run_id = ?1 AND test = ?2",
-                params![run_id, test],
-            )
-            .map_err(db)?;
+        tx.execute(
+            "DELETE FROM llm_probe_history WHERE run_id = ?1 AND test = ?2",
+            params![run_id, test],
+        )?;
     }
     Ok(())
 }
 
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_probe_run(
     connection: &Connection,
     run_id: &str,
-) -> Result<Option<ProbeRunRow>, AppError> {
+) -> Result<Option<ProbeRunRow>, StorageError> {
     connection
         .query_row(
             &format!("SELECT {RUN_COLUMNS} FROM llm_probe_runs WHERE run_id = ?1"),
@@ -147,45 +140,43 @@ pub fn get_probe_run(
             run_from_row,
         )
         .optional()
-        .map_err(db)
+        .map_err(StorageError::from)
 }
 
 /// Runs that never finished (still running, or the app quit mid-run), oldest first.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn unfinished_probe_runs(connection: &Connection) -> Result<Vec<ProbeRunRow>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM llm_probe_runs WHERE finished_at_ms IS NULL \
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn unfinished_probe_runs(connection: &Connection) -> Result<Vec<ProbeRunRow>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {RUN_COLUMNS} FROM llm_probe_runs WHERE finished_at_ms IS NULL \
              ORDER BY started_at_ms, rowid"
-        ))
-        .map_err(db)?;
-    let rows = statement.query_map([], run_from_row).map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    ))?;
+    let rows = statement.query_map([], run_from_row)?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// Records the end of a run: how many cells passed of how many ran, and the run summary.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the run was never started, [`AppError::Database`] otherwise.
+/// [`StorageError::NotFound`] when the run was never started, [`StorageError::Sqlite`] otherwise.
 pub fn finish_probe_run(
-    connection: &Connection,
+    tx: &Tx<'_>,
     run_id: &str,
     passed: u32,
     total: u32,
     summary: &Value,
     now_ms: i64,
-) -> Result<(), AppError> {
-    let updated = connection
-        .execute(
-            "UPDATE llm_probe_runs SET finished_at_ms = ?2, passed = ?3, total = ?4, summary_json = ?5 \
+) -> Result<(), StorageError> {
+    let updated = tx.execute(
+        "UPDATE llm_probe_runs SET finished_at_ms = ?2, passed = ?3, total = ?4, summary_json = ?5 \
              WHERE run_id = ?1",
-            params![run_id, now_ms, passed, total, json_text(summary)?],
-        )
-        .map_err(db)?;
+        params![run_id, now_ms, passed, total, json_text(summary)?],
+    )?;
     if updated == 0 {
-        return Err(AppError::not_found(format!("probe run {run_id} not found")));
+        return Err(StorageError::not_found(format!(
+            "probe run {run_id} not found"
+        )));
     }
     Ok(())
 }
@@ -197,7 +188,7 @@ struct StoredApply {
     report: ApplyReport,
 }
 
-fn apply_from_row(row: &Row<'_>) -> rusqlite::Result<Result<ProbeApplyRecord, AppError>> {
+fn apply_from_row(row: &Row<'_>) -> rusqlite::Result<Result<ProbeApplyRecord, StorageError>> {
     let apply_id: String = row.get(0)?;
     let run_id: String = row.get(1)?;
     let applied_at_ms: i64 = row.get(2)?;
@@ -217,45 +208,39 @@ fn apply_from_row(row: &Row<'_>) -> rusqlite::Result<Result<ProbeApplyRecord, Ap
 /// [`MAX_APPLY_LOG`].
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn record_probe_apply(
-    connection: &Connection,
+    tx: &Tx<'_>,
     apply_id: &str,
     run_id: &str,
     provider_id: &str,
     report: &ApplyReport,
     now_ms: i64,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let stored = json_text(&StoredApply {
         provider_id: provider_id.to_owned(),
         report: report.clone(),
     })?;
-    atomic(connection, |connection| {
-        connection
-            .execute(
-                "INSERT INTO llm_probe_apply_log (apply_id, run_id, applied_at_ms, previous_json) \
+    tx.execute(
+        "INSERT INTO llm_probe_apply_log (apply_id, run_id, applied_at_ms, previous_json) \
                  VALUES (?1, ?2, ?3, ?4)",
-                params![apply_id, run_id, now_ms, stored],
-            )
-            .map_err(db)?;
-        connection
-            .execute(
-                "DELETE FROM llm_probe_apply_log WHERE apply_id NOT IN ( \
+        params![apply_id, run_id, now_ms, stored],
+    )?;
+    tx.execute(
+        "DELETE FROM llm_probe_apply_log WHERE apply_id NOT IN ( \
                      SELECT apply_id FROM llm_probe_apply_log \
                      ORDER BY applied_at_ms DESC, rowid DESC LIMIT ?1)",
-                params![i64_from_usize(MAX_APPLY_LOG)],
-            )
-            .map_err(db)?;
-        Ok(())
-    })
+        params![i64_from_usize(MAX_APPLY_LOG)],
+    )?;
+    Ok(())
 }
 
 /// # Errors
-/// [`AppError::Database`] on SQLite failure or an unreadable stored report.
+/// [`StorageError::Sqlite`] on SQLite failure or an unreadable stored report.
 pub fn get_probe_apply(
     connection: &Connection,
     apply_id: &str,
-) -> Result<Option<ProbeApplyRecord>, AppError> {
+) -> Result<Option<ProbeApplyRecord>, StorageError> {
     connection
         .query_row(
             "SELECT apply_id, run_id, applied_at_ms, previous_json FROM llm_probe_apply_log \
@@ -263,19 +248,18 @@ pub fn get_probe_apply(
             params![apply_id],
             apply_from_row,
         )
-        .optional()
-        .map_err(db)?
+        .optional()?
         .transpose()
 }
 
 /// The newest logged apply.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure or an unreadable stored report.
+/// [`StorageError::Sqlite`] on SQLite failure or an unreadable stored report.
 #[cfg(test)]
 pub(crate) fn latest_probe_apply(
     connection: &Connection,
-) -> Result<Option<ProbeApplyRecord>, AppError> {
+) -> Result<Option<ProbeApplyRecord>, StorageError> {
     connection
         .query_row(
             "SELECT apply_id, run_id, applied_at_ms, previous_json FROM llm_probe_apply_log \
@@ -283,8 +267,7 @@ pub(crate) fn latest_probe_apply(
             [],
             apply_from_row,
         )
-        .optional()
-        .map_err(db)?
+        .optional()?
         .transpose()
 }
 
@@ -293,20 +276,18 @@ pub(crate) fn latest_probe_apply(
 /// is no longer logged, so its evidence counts as unapplied again.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure or an unreadable stored report.
+/// [`StorageError::Sqlite`] on SQLite failure or an unreadable stored report.
 pub fn latest_probe_apply_at(
     connection: &Connection,
     provider_id: &str,
-) -> Result<Option<i64>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT apply_id, run_id, applied_at_ms, previous_json FROM llm_probe_apply_log \
+) -> Result<Option<i64>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT apply_id, run_id, applied_at_ms, previous_json FROM llm_probe_apply_log \
              WHERE run_id NOT LIKE 'bulk:%' ORDER BY applied_at_ms DESC, rowid DESC",
-        )
-        .map_err(db)?;
-    let rows = statement.query_map([], apply_from_row).map_err(db)?;
+    )?;
+    let rows = statement.query_map([], apply_from_row)?;
     for row in rows {
-        let record = row.map_err(db)??;
+        let record = row??;
         if record.provider_id == provider_id {
             return Ok(Some(record.applied_at_ms));
         }
@@ -317,14 +298,12 @@ pub fn latest_probe_apply_at(
 /// Removes a logged apply once it was undone, so the menu stops offering it.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub(crate) fn delete_probe_apply(connection: &Connection, apply_id: &str) -> Result<(), AppError> {
-    connection
-        .execute(
-            "DELETE FROM llm_probe_apply_log WHERE apply_id = ?1",
-            params![apply_id],
-        )
-        .map_err(db)?;
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub(crate) fn delete_probe_apply(tx: &Tx<'_>, apply_id: &str) -> Result<(), StorageError> {
+    tx.execute(
+        "DELETE FROM llm_probe_apply_log WHERE apply_id = ?1",
+        params![apply_id],
+    )?;
     Ok(())
 }
 
@@ -334,19 +313,17 @@ pub(crate) fn delete_probe_apply(connection: &Connection, apply_id: &str) -> Res
 /// row id.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn record_probe_request(
-    connection: &Connection,
+    tx: &Tx<'_>,
     run_id: &str,
     record: &RequestRecord,
     tz_offset_minutes: i16,
-) -> Result<i64, AppError> {
-    let provider_name: Option<String> = connection
-        .prepare_cached("SELECT name FROM llm_providers WHERE id = ?1")
-        .map_err(db)?
+) -> Result<i64, StorageError> {
+    let provider_name: Option<String> = tx
+        .prepare_cached("SELECT name FROM llm_providers WHERE id = ?1")?
         .query_row(params![record.provider_id], |row| row.get(0))
-        .optional()
-        .map_err(db)?;
+        .optional()?;
     let mut entry = probe_log_entry(run_id, record, provider_name);
     let usage =
         (entry.input_tokens.is_some() || entry.output_tokens.is_some()).then(|| CostUsage {
@@ -355,10 +332,10 @@ pub fn record_probe_request(
             cached_tokens: entry.cached_tokens.unwrap_or(0),
             ..CostUsage::default()
         });
-    let price = super::resolve_price(connection, &record.provider_id, &record.model_id)?;
+    let price = super::resolve_price(tx, &record.provider_id, &record.model_id)?;
     let delta = book_entry(&mut entry, &price, usage.as_ref(), tz_offset_minutes);
     insert_log(
-        connection,
+        tx,
         &LogWrite {
             entry: &entry,
             capture: None,

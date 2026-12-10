@@ -6,6 +6,8 @@
 //! keeps waiting. Edited arguments are only syntax-checked here; the run validates
 //! them with the tool before running anything.
 
+use spanbay_store::agent;
+
 use crate::agent::approvals::{ApprovalAnswer, RuleContext};
 use crate::agent::gate::{GateAnswer, GatePayload};
 use crate::agent::model::{AgentQuestionAnswer, AgentToolPolicy, ApprovalDecision, ApprovalScope};
@@ -13,7 +15,7 @@ use crate::agent::permissions::{PermissionAction, PermissionRule};
 use crate::agent::tools::ask_user;
 use crate::error::AppError;
 
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 
 /// What an answer leaves behind.
 enum Remembered {
@@ -149,19 +151,31 @@ enum Saved {
 
 impl Saved {
     fn roll_back(self, state: &AppState) {
-        let store = state.store();
-        let _ = match self {
+        let result = match self {
             Self::Nothing => Ok(()),
-            Self::Rule(id) => store.delete_permission_rule(&id).map(drop),
+            Self::Rule(id) => state
+                .db()
+                .write(|tx| agent::delete_permission_rule(tx, &id))
+                .map(drop),
             Self::ToolPolicy {
                 tool_key,
                 before: None,
-            } => store.delete_tool_policy(&tool_key).map(drop),
+            } => state
+                .db()
+                .write(|tx| agent::delete_tool_policy(tx, &tool_key))
+                .map(drop),
             Self::ToolPolicy {
                 before: Some(policy),
                 ..
-            } => store.set_tool_policy(&policy),
+            } => state.db().write(|tx| agent::set_tool_policy(tx, &policy)),
         };
+        if let Err(error) = result {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.approval",
+                &format!("could not roll back remembered approval rule: {error}"),
+            );
+        }
     }
 }
 
@@ -180,21 +194,20 @@ fn save_remembered(
         Remembered::Nothing => Saved::Nothing,
         Remembered::Rule(rule) => Saved::Rule(
             state
-                .store()
-                .save_permission_rule(&rule)
-                .map_err(into_app_error)?
+                .db()
+                .write(|tx| agent::save_permission_rule(tx, &rule))?
                 .id,
         ),
         Remembered::ToolPolicy(mut policy) => {
             // An MCP tool's policy is keyed by server id, so it survives a rename.
             policy.tool_key = super::config::policy_key_of(state, &policy.tool_key);
-            let store = state.store();
-            let before = store
-                .list_tool_policy()
-                .map_err(into_app_error)?
-                .into_iter()
-                .find(|existing| existing.tool_key == policy.tool_key);
-            store.set_tool_policy(&policy).map_err(into_app_error)?;
+            let before = state.db().write(|tx| -> Result<_, AppError> {
+                let before = agent::list_tool_policy(tx)?
+                    .into_iter()
+                    .find(|existing| existing.tool_key == policy.tool_key);
+                agent::set_tool_policy(tx, &policy)?;
+                Ok(before)
+            })?;
             Saved::ToolPolicy {
                 tool_key: policy.tool_key,
                 before,

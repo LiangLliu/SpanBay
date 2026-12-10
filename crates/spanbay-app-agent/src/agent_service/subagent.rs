@@ -12,6 +12,8 @@
 
 use std::sync::Arc;
 
+use spanbay_store::agent;
+
 use crate::agent::model::{
     AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult, AgentRunStatus,
     AgentSession, AgentStopReason, AgentTarget, AttachmentKind, SubagentRole,
@@ -30,7 +32,7 @@ use super::run::{finish, initial_summary, prepare};
 use super::sessions::load_session;
 use super::tools::Role;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 /// The model a child with a role runs on: the role, the session target and the model's name
 /// form for the report's first line.
@@ -50,10 +52,7 @@ fn image_parts(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let attachments = state
-        .store()
-        .list_session_attachments(session_id)
-        .map_err(into_app_error)?;
+    let attachments = agent::list_session_attachments(&*state.db().conn()?, session_id)?;
     ids.iter()
         .map(|id| {
             let found = attachments
@@ -208,9 +207,8 @@ fn begin(
         existing.parent_run_id = Some(parent.run_id.clone());
         existing.updated_at_ms = now;
         state
-            .store()
-            .save_agent_session(&existing)
-            .map_err(into_app_error)?;
+            .db()
+            .write(|tx| agent::save_agent_session(tx, &existing))?;
         (existing, false)
     } else {
         let session = AgentSession {
@@ -247,9 +245,8 @@ fn begin(
             updated_at_ms: now,
         };
         state
-            .store()
-            .save_agent_session(&session)
-            .map_err(into_app_error)?;
+            .db()
+            .write(|tx| agent::save_agent_session(tx, &session))?;
         (session, true)
     };
     let started = (|| {
@@ -268,10 +265,12 @@ fn begin(
                 .collect(),
         );
         user.parent_id = session.head_message_id.clone();
-        // The run row first, with the store released before the message takes it again.
-        let inserted = state.store().insert_agent_run(&run.summary());
+        // The run row first, with the connection released before the message takes it again.
+        let inserted = state
+            .db()
+            .write(|tx| agent::insert_agent_run(tx, &run.summary()));
         let stored = inserted
-            .map_err(into_app_error)
+            .map_err(AppError::from)
             .and_then(|()| store_user_message(state, &user));
         match stored {
             Ok(user) => Ok((run, user)),
@@ -286,7 +285,9 @@ fn begin(
         Err(error) => {
             if newly_created {
                 // The chat never ran; it goes with the next purge instead of lingering unseen.
-                let _ = state.store().soft_delete_session(&session.id, now);
+                let _ = state
+                    .db()
+                    .write(|tx| agent::soft_delete_session(tx, &session.id, now));
             }
             Err(error)
         }
@@ -365,11 +366,30 @@ fn end_of(outcome: &Result<AgentRunResult, AppError>) -> ChildEnd {
 /// The child's last assistant message that has text; empty when it wrote none.
 async fn last_text(state: &AppState, session_id: &str) -> String {
     let id = session_id.to_owned();
-    let history = blocking(state, move |state| state.store().list_model_history(&id))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default();
+    let history = match blocking(state, move |state| {
+        let store = state.db().conn()?;
+        agent::list_model_history(&store, &id)
+    })
+    .await
+    {
+        Ok(Ok(history)) => history,
+        Ok(Err(error)) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.subagent",
+                &format!("could not read subagent history for {session_id}: {error}"),
+            );
+            Vec::new()
+        }
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.subagent",
+                &format!("could not run subagent history read for {session_id}: {error}"),
+            );
+            Vec::new()
+        }
+    };
     history
         .iter()
         .rev()

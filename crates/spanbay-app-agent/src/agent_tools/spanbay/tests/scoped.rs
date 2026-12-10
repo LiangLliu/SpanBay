@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use spanbay_store::{agent, workspace};
 
 use super::super::{WORKSPACE_SCOPED, register};
 use super::support::{World, session};
@@ -26,8 +27,8 @@ async fn exactly_the_scoped_tools_refuse_an_unbound_chat_as_not_bound() {
     let world = World::new().await;
     world
         .state
-        .store()
-        .save_agent_session(&session("sess_unbound"))
+        .db()
+        .write(|tx| agent::save_agent_session(tx, &session("sess_unbound")))
         .unwrap();
     let ctx = world.ctx_in("sess_unbound", "run_1");
     let mut registry = ToolRegistry::new();
@@ -59,8 +60,13 @@ async fn a_deleted_workspace_reads_workspace_deleted_not_not_bound() {
     let world = World::new().await;
     world
         .state
-        .store()
-        .delete_workspace(&crate::workspace::WorkspaceId::new(super::support::WS_A).unwrap())
+        .db()
+        .write(|tx| {
+            workspace::delete_workspace(
+                tx,
+                &crate::workspace::WorkspaceId::new(super::support::WS_A).unwrap(),
+            )
+        })
         .unwrap();
     let registry = {
         let mut registry = ToolRegistry::new();

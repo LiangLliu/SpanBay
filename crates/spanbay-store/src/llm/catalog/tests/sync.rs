@@ -1,6 +1,8 @@
 //! Applying a models.dev sync, recording failures and the automatic schedule.
 
 use super::*;
+use crate::write;
+use spanbay_base::error::AppError;
 
 #[test]
 fn fresh_database_starts_with_empty_catalog_tables() {
@@ -36,7 +38,7 @@ fn fresh_database_starts_with_empty_catalog_tables() {
 fn a_sync_counts_added_updated_and_unchanged_rows() {
     let c = conn();
     let records = sample_records();
-    let first = apply_sync(&c, &records, 1_000, 42).unwrap();
+    let first = write(&c, |tx| apply_sync(tx, &records, 1_000, 42)).unwrap();
     assert_eq!(
         (
             first.added,
@@ -52,7 +54,7 @@ fn a_sync_counts_added_updated_and_unchanged_rows() {
     for r in &mut later {
         r.synced_at_ms = 2_000;
     }
-    let second = apply_sync(&c, &later, 2_000, 5).unwrap();
+    let second = write(&c, |tx| apply_sync(tx, &later, 2_000, 5)).unwrap();
     assert_eq!((second.added, second.updated, second.unchanged), (0, 0, 10));
     let min_stamp: i64 = c
         .query_row("SELECT MIN(synced_at_ms) FROM model_catalog", [], |r| {
@@ -65,10 +67,10 @@ fn a_sync_counts_added_updated_and_unchanged_rows() {
 #[test]
 fn a_sync_never_overwrites_user_rows_or_pricing() {
     let c = conn();
-    apply_sync(&c, &sample_records(), 1_000, 42).unwrap();
+    write(&c, |tx| apply_sync(tx, &sample_records(), 1_000, 42)).unwrap();
     let mut mine = user_model("alpha", "my-private-model");
     mine.name = "Keep me".into();
-    save_user_model(&c, mine, 11).unwrap();
+    write(&c, |tx| save_user_model(tx, mine, 11)).unwrap();
     c.execute_batch(
         "INSERT INTO model_pricing (provider_id, model_id, mode, input_per_mtok, output_per_mtok, updated_at_ms)
          VALUES ('', 'alpha-pro', 'custom', 7, 8, 1), ('p1', 'my-private-model', 'custom', 1, 2, 1);",
@@ -91,7 +93,7 @@ fn a_sync_never_overwrites_user_rows_or_pricing() {
     for r in &mut changed {
         r.synced_at_ms = 3_000;
     }
-    let third = apply_sync(&c, &changed, 3_000, 5).unwrap();
+    let third = write(&c, |tx| apply_sync(tx, &changed, 3_000, 5)).unwrap();
     assert_eq!((third.added, third.updated, third.unchanged), (1, 1, 9));
     assert_eq!(
         lookup_record(&c, "beta-own")
@@ -115,26 +117,24 @@ fn a_sync_never_overwrites_user_rows_or_pricing() {
 #[test]
 fn a_failed_attempt_is_recorded_truncated_and_cleared_by_a_success() {
     let c = conn();
-    apply_sync(&c, &sample_records(), 3_000, 5).unwrap();
-    record_failure(&c, &"x".repeat(900), 4_000).unwrap();
+    write(&c, |tx| apply_sync(tx, &sample_records(), 3_000, 5)).unwrap();
+    write(&c, |tx| record_failure(tx, &"x".repeat(900), 4_000)).unwrap();
     let st = sync_state(&c).unwrap();
     assert_eq!(
         (st.last_success_ms, st.last_attempt_ms),
         (Some(3_000), Some(4_000))
     );
     assert_eq!(st.last_error.as_ref().map(|e| e.chars().count()), Some(500));
-    apply_sync(&c, &sample_records(), 5_000, 1).unwrap();
+    write(&c, |tx| apply_sync(tx, &sample_records(), 5_000, 1)).unwrap();
     assert_eq!(sync_state(&c).unwrap().last_error, None);
 }
 
 #[test]
 fn the_status_classifies_the_last_failure() {
     let fresh = conn();
-    record_failure(
-        &fresh,
-        "Model catalog download failed: HTTP 502 Bad Gateway",
-        1,
-    )
+    write(&fresh, |tx| {
+        record_failure(tx, "Model catalog download failed: HTTP 502 Bad Gateway", 1)
+    })
     .unwrap();
     let fst = sync_status(&fresh, false).unwrap();
     assert_eq!(
@@ -160,12 +160,12 @@ fn the_next_sync_is_due_immediately_before_first_sync_then_after_interval_and_ba
 fn the_sync_interval_is_1_7_or_30_days() {
     let c = conn();
     for days in [1, 7, 30] {
-        save_config(&c, days).unwrap();
+        write(&c, |tx| save_config(tx, days)).unwrap();
         assert_eq!(sync_state(&c).unwrap().auto_interval_days, days);
     }
     for bad in [0, 2, 14, 31] {
         assert!(matches!(
-            save_config(&c, bad),
+            write(&c, |tx| save_config(tx, bad)).map_err(AppError::from),
             Err(AppError::Validation { .. })
         ));
     }
@@ -174,11 +174,11 @@ fn the_sync_interval_is_1_7_or_30_days() {
 #[test]
 fn a_failed_attempt_backs_off_the_automatic_sync_by_6h() {
     let c = conn();
-    apply_sync(&c, &sample_records(), 5_000, 1).unwrap();
-    save_config(&c, 1).unwrap();
+    write(&c, |tx| apply_sync(tx, &sample_records(), 5_000, 1)).unwrap();
+    write(&c, |tx| save_config(tx, 1)).unwrap();
     assert!(!auto_sync_due(&c, 5_000 + DAY - 1).unwrap());
     assert!(auto_sync_due(&c, 5_000 + DAY).unwrap());
-    record_failure(&c, "offline", 5_000 + DAY).unwrap();
+    write(&c, |tx| record_failure(tx, "offline", 5_000 + DAY)).unwrap();
     assert!(!auto_sync_due(&c, 5_000 + DAY + HOURS_6 - 1).unwrap());
     assert!(auto_sync_due(&c, 5_000 + DAY + HOURS_6).unwrap());
     assert_eq!(

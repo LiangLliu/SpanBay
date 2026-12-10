@@ -48,8 +48,8 @@ pub mod wire;
 pub use assertion::{AiResultView, AssertionResult};
 pub use events::{EventSink, Sequenced};
 pub use hierarchy::{
-    CollectionSummary, FolderMoveResult, FolderSummary, RequestSummary, SidebarRequest,
-    URL_SUMMARY_MAX_CHARS, WorkspaceCounts, WorkspaceTree, effective_auth, folder_chain,
+    CollectionSummary, FolderSummary, RequestSummary, SidebarRequest, URL_SUMMARY_MAX_CHARS,
+    WorkspaceTree, effective_auth, folder_chain,
 };
 pub use history_filter::{HistoryCursor, HistoryFilter, HistoryRunSummary};
 pub use items::{Flow, FlowRunResult, FlowRunSummary, MockServer, MockTransactionLog};

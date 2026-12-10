@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+use spanbay_store::agent;
 
 use super::run::{
     Seen, chat, events, input, wait_terminal, wait_until, watch, workspace_with, world,
@@ -46,7 +47,10 @@ fn edit_row(
         status: FileChangeStatus::Pending,
         created_at_ms: i64::MAX,
     };
-    state.store().insert_file_change(&row).unwrap();
+    state
+        .db()
+        .write(|tx| agent::insert_file_change(tx, &row))
+        .unwrap();
     row
 }
 
@@ -197,7 +201,11 @@ async fn undo_never_leaves_the_chats_folder() {
             status: FileChangeStatus::Pending,
             created_at_ms: 1,
         };
-        world.state.store().insert_file_change(&row).unwrap();
+        world
+            .state
+            .db()
+            .write(|tx| agent::insert_file_change(tx, &row))
+            .unwrap();
         let error =
             agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), true).unwrap_err();
         assert!(matches!(error, AppError::Validation { .. }));
@@ -227,7 +235,11 @@ async fn undo_is_refused_while_the_chat_has_an_active_run() {
         status: FileChangeStatus::Pending,
         created_at_ms: 1,
     };
-    world.state.store().insert_file_change(&row).unwrap();
+    world
+        .state
+        .db()
+        .write(|tx| agent::insert_file_change(tx, &row))
+        .unwrap();
     let started = agent_run_start_impl(&world.state, input(&session, "write"))
         .await
         .unwrap();
@@ -478,8 +490,8 @@ async fn revert_hunk_reverts_one_hunk_of_multi_hunk_change_and_rejects_conflict_
     };
     world
         .state
-        .store()
-        .insert_file_change(&deleted_row)
+        .db()
+        .write(|tx| agent::insert_file_change(tx, &deleted_row))
         .unwrap();
     let del_err = agent_change_revert_hunk_impl(&world.state, &deleted_row.id, 0).unwrap_err();
     assert!(matches!(del_err, AppError::Validation { .. }));

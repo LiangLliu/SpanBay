@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use spanbay_store::{agent, write};
+
 use super::*;
 use crate::agent::model::{
     AgentAttachment, AgentMessage, AgentMessageMeta, AgentRole, AgentSession, AttachmentKind,
@@ -49,63 +51,73 @@ fn disk_state(dir: &TempDir) -> AppState {
 
 fn session(state: &AppState, id: &str, updated_ms: i64, pinned: bool) {
     state
-        .store()
-        .save_agent_session(&AgentSession {
-            id: id.to_owned(),
-            title: "t".to_owned(),
-            target: None,
-            workspace_dir: None,
-            permission_mode: ToolApproval::Ask,
-            reasoning_effort: None,
-            disabled_tools: Vec::new(),
-            disabled_skills: Vec::new(),
-            web_enabled: false,
-            title_locked: false,
-            head_message_id: None,
-            pinned_at_ms: pinned.then_some(1_i64),
-            archived_at_ms: None,
-            deleted_at_ms: None,
-            forked_from: None,
-            forked_from_message_id: None,
-            parent_session_id: None,
-            parent_run_id: None,
-            todos: Vec::new(),
-            total_usage: HubUsage::default(),
-            total_cost_micro_usd: 0,
-            last_context_tokens: 0,
-            created_at_ms: updated_ms,
-            updated_at_ms: updated_ms,
-            spanbay_workspace_id: None,
-            spanbay_environment_id: None,
-            spanbay_workspace_name: None,
-            notice: None,
-            instructions: None,
+        .db()
+        .write(|tx| {
+            agent::save_agent_session(
+                tx,
+                &AgentSession {
+                    id: id.to_owned(),
+                    title: "t".to_owned(),
+                    target: None,
+                    workspace_dir: None,
+                    permission_mode: ToolApproval::Ask,
+                    reasoning_effort: None,
+                    disabled_tools: Vec::new(),
+                    disabled_skills: Vec::new(),
+                    web_enabled: false,
+                    title_locked: false,
+                    head_message_id: None,
+                    pinned_at_ms: pinned.then_some(1_i64),
+                    archived_at_ms: None,
+                    deleted_at_ms: None,
+                    forked_from: None,
+                    forked_from_message_id: None,
+                    parent_session_id: None,
+                    parent_run_id: None,
+                    todos: Vec::new(),
+                    total_usage: HubUsage::default(),
+                    total_cost_micro_usd: 0,
+                    last_context_tokens: 0,
+                    created_at_ms: updated_ms,
+                    updated_at_ms: updated_ms,
+                    spanbay_workspace_id: None,
+                    spanbay_environment_id: None,
+                    spanbay_workspace_name: None,
+                    notice: None,
+                    instructions: None,
+                },
+            )
         })
         .expect("session inserts");
 }
 
 fn message(state: &AppState, id: &str, session: &str) {
     state
-        .store()
-        .append_agent_message(&AgentMessage {
-            id: id.to_owned(),
-            session_id: session.to_owned(),
-            seq: 1,
-            role: AgentRole::User,
-            parts: Vec::new(),
-            usage: None,
-            model: None,
-            error: None,
-            run_id: None,
-            parent_id: None,
-            branch_index: 0,
-            partial: false,
-            cost_micro_usd: 0,
-            cost_currency: None,
-            meta: AgentMessageMeta::default(),
-            branch_siblings: Vec::new(),
-            attachments: Vec::new(),
-            created_at_ms: 1,
+        .db()
+        .write(|tx| {
+            agent::append_agent_message(
+                tx,
+                &AgentMessage {
+                    id: id.to_owned(),
+                    session_id: session.to_owned(),
+                    seq: 1,
+                    role: AgentRole::User,
+                    parts: Vec::new(),
+                    usage: None,
+                    model: None,
+                    error: None,
+                    run_id: None,
+                    parent_id: None,
+                    branch_index: 0,
+                    partial: false,
+                    cost_micro_usd: 0,
+                    cost_currency: None,
+                    meta: AgentMessageMeta::default(),
+                    branch_siblings: Vec::new(),
+                    attachments: Vec::new(),
+                    created_at_ms: 1,
+                },
+            )
         })
         .expect("message inserts");
 }
@@ -131,8 +143,8 @@ fn attach(state: &AppState, name: &str, bytes: &[u8]) -> AgentAttachment {
         removed: false,
     };
     state
-        .store()
-        .insert_attachment(&row)
+        .db()
+        .write(|tx| agent::insert_attachment(tx, &row))
         .expect("attachment inserts")
 }
 
@@ -182,12 +194,12 @@ fn clearing_attachments_removes_blobs_and_keeps_the_message_links() {
     message(&state, "m", "s");
     let file = attach(&state, "a.txt", b"some text");
     state
-        .store()
-        .link_message_attachments("m", std::slice::from_ref(&file.id))
+        .db()
+        .write(|tx| agent::link_message_attachments(tx, "m", std::slice::from_ref(&file.id)))
         .expect("link");
     state
-        .store()
-        .set_attachment_thumb(&file.id, "data:image/png;base64,AA")
+        .db()
+        .write(|tx| agent::set_attachment_thumb(tx, &file.id, "data:image/png;base64,AA"))
         .expect("thumb");
 
     let all = ClearAttachmentsOptions::default();
@@ -214,9 +226,7 @@ fn clearing_attachments_removes_blobs_and_keeps_the_message_links() {
 
     assert_eq!(clear_attachments_impl(&state, all).expect("clear"), dry);
     assert!(!blob_exists(&state, &file.sha256));
-    let row = state
-        .store()
-        .get_attachment(&file.id)
+    let row = agent::get_attachment(&state.db().conn().unwrap(), &file.id)
         .expect("row")
         .expect("kept");
     assert_eq!(row.thumb_data_url, None);
@@ -234,8 +244,10 @@ fn clearing_older_attachments_keeps_newer_ones_and_drops_unlinked_rows() {
     let old = attach(&state, "old.txt", b"old");
     let new = attach(&state, "new.txt", b"new");
     state
-        .store()
-        .set_attachment_created_at_ms(&old.id, current_time_ms() - 100 * DAY_MS)
+        .db()
+        .write(|tx| {
+            agent::set_attachment_created_at_ms(tx, &old.id, current_time_ms() - 100 * DAY_MS)
+        })
         .expect("age");
 
     let report = clear_attachments_impl(
@@ -250,16 +262,12 @@ fn clearing_older_attachments_keeps_newer_ones_and_drops_unlinked_rows() {
     assert!(!blob_exists(&state, &old.sha256));
     assert!(blob_exists(&state, &new.sha256));
     assert!(
-        state
-            .store()
-            .get_attachment(&old.id)
+        agent::get_attachment(&state.db().conn().unwrap(), &old.id)
             .expect("row")
             .is_none()
     );
     assert!(
-        state
-            .store()
-            .get_attachment(&new.id)
+        agent::get_attachment(&state.db().conn().unwrap(), &new.id)
             .expect("row")
             .is_some()
     );
@@ -272,21 +280,26 @@ fn clearing_attachments_leaves_blobs_the_change_journal_uses() {
     let file = attach(&state, "a.txt", b"shared bytes");
     session(&state, "s", 1, false);
     state
-        .store()
-        .insert_file_change(&FileChange {
-            id: "c".into(),
-            session_id: "s".into(),
-            run_id: "r".into(),
-            call_id: "call".into(),
-            path: "/x".into(),
-            folder: None,
-            kind: FileChangeKind::Edit,
-            before_sha256: None,
-            after_sha256: Some(file.sha256.clone()),
-            added: 0,
-            removed: 0,
-            status: FileChangeStatus::Pending,
-            created_at_ms: 1,
+        .db()
+        .write(|tx| {
+            agent::insert_file_change(
+                tx,
+                &FileChange {
+                    id: "c".into(),
+                    session_id: "s".into(),
+                    run_id: "r".into(),
+                    call_id: "call".into(),
+                    path: "/x".into(),
+                    folder: None,
+                    kind: FileChangeKind::Edit,
+                    before_sha256: None,
+                    after_sha256: Some(file.sha256.clone()),
+                    added: 0,
+                    removed: 0,
+                    status: FileChangeStatus::Pending,
+                    created_at_ms: 1,
+                },
+            )
         })
         .expect("journal");
     let report = clear_attachments_impl(&state, ClearAttachmentsOptions::default()).expect("clear");
@@ -326,9 +339,7 @@ fn retention_deletes_old_chats_but_not_pinned_or_recent_ones() {
     assert_eq!(chat_retention_apply_impl(&state, 90, now).expect("90"), 1);
 
     let deleted = |id: &str| {
-        state
-            .store()
-            .get_agent_session(id)
+        agent::get_agent_session(&state.db().conn().unwrap(), id)
             .expect("read")
             .expect("row")
             .deleted_at_ms
@@ -368,7 +379,7 @@ fn the_retention_preview_counts_what_the_job_would_delete() {
 async fn clearing_captured_bodies_keeps_the_log_rows() {
     let state = AppState::open_in_memory().expect("state opens");
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         let entry = RequestLogEntry {
             ts_ms: 1,
             source: "gateway".to_owned(),
@@ -399,14 +410,16 @@ async fn clearing_captured_bodies_keeps_the_log_rows() {
             bytes_total: 700,
             redacted_count: 0,
         };
-        crate::llm::store::insert_log(
-            store.connection(),
-            &LogWrite {
-                entry: &entry,
-                capture: Some(&capture),
-                rollup: None,
-            },
-        )
+        write(&store, |tx| {
+            crate::llm::store::insert_log(
+                tx,
+                &LogWrite {
+                    entry: &entry,
+                    capture: Some(&capture),
+                    rollup: None,
+                },
+            )
+        })
         .expect("log row");
     }
     assert_eq!(
@@ -417,7 +430,7 @@ async fn clearing_captured_bodies_keeps_the_log_rows() {
             chats: 0
         }
     );
-    let rows = crate::llm::store::count_log(state.store().connection(), &LogFilter::default())
+    let rows = crate::llm::store::count_log(&state.db().conn().unwrap(), &LogFilter::default())
         .expect("count");
     assert_eq!(rows, 1);
     assert_eq!(

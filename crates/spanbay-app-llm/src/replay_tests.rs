@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use spanbay_store::write;
 
 use super::uc_support::Fx;
 use super::{llm_log_replay_cancel_impl, llm_log_replay_impl};
@@ -74,15 +75,17 @@ fn capture(request: CapturedBody) -> CapturedExchange {
 }
 
 fn put(fx: &Fx, entry: &RequestLogEntry, capture: Option<&CapturedExchange>) -> i64 {
-    let store = fx.state.store();
-    store::insert_log(
-        store.connection(),
-        &LogWrite {
-            entry,
-            capture,
-            rollup: None,
-        },
-    )
+    let store = fx.state.db().conn().unwrap();
+    write(&store, |tx| {
+        store::insert_log(
+            tx,
+            &LogWrite {
+                entry,
+                capture,
+                rollup: None,
+            },
+        )
+    })
     .unwrap()
 }
 
@@ -214,9 +217,9 @@ async fn a_replay_runs_with_the_gateway_stopped_and_links_its_row() {
     assert!(text.contains("pong"), "{text}");
     let new_id = new_id.expect("the row is stored when the replay ends");
     let rows = {
-        let store = fx.state.store();
+        let store = fx.state.db().conn().unwrap();
         store::list_log(
-            store.connection(),
+            &store,
             &store::LogPage {
                 limit: 10,
                 ..store::LogPage::default()
@@ -286,8 +289,8 @@ async fn stop_cancels_a_running_replay_within_a_second() {
         pressed.elapsed()
     );
     let new_id = new_id.unwrap();
-    let store = fx.state.store();
-    let detail = store::get_log(store.connection(), new_id).unwrap().unwrap();
+    let store = fx.state.db().conn().unwrap();
+    let detail = store::get_log(&store, new_id).unwrap().unwrap();
     assert_eq!(detail.entry.outcome, "canceled");
     assert_eq!(detail.entry.replay_of, Some(original));
 }

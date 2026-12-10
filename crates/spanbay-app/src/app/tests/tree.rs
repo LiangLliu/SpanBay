@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use spanbay_store::{workspace, write};
+
 use crate::app::tree_service::{DeletedKind, delete_at, restore_at};
 use crate::app::{
     AppState, collection_delete_impl, folder_delete_impl, request_delete_impl,
@@ -11,6 +13,7 @@ use crate::error::AppError;
 use crate::workspace::{
     Collection, EnvironmentVariable, Folder, FolderId, Request, RequestId, WorkspaceId,
 };
+
 const SECRET: &str = "col-s3cr3t-value";
 
 fn state() -> AppState {
@@ -34,45 +37,51 @@ fn request(id: &str, folder: Option<&str>, url: &str) -> Request {
 /// `col_a` (plain + secret variable) with `fld_root > fld_child` and `fld_other`, and requests in
 /// each folder, one at the collection root and one loose.
 fn seed(state: &AppState) {
-    let store = state.store();
+    let store = state.db().conn().unwrap();
     let mut collection = Collection::new("col_a", "ws1", "A").unwrap();
     collection.variables = vec![
         EnvironmentVariable::plain("host", "example.test").unwrap(),
         EnvironmentVariable::masked("token", SECRET).unwrap(),
     ];
-    store.save_collection(&collection).unwrap();
-    store
-        .save_folder(&Folder::new("fld_root", "col_a", "Root").unwrap())
-        .unwrap();
-    store
-        .save_folder(
+    write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
+    write(&store, |tx| {
+        workspace::save_folder(tx, &Folder::new("fld_root", "col_a", "Root").unwrap())
+    })
+    .unwrap();
+    write(&store, |tx| {
+        workspace::save_folder(
+            tx,
             &Folder::new("fld_child", "col_a", "Child")
                 .unwrap()
                 .with_parent("fld_root")
                 .unwrap(),
         )
-        .unwrap();
-    store
-        .save_folder(&Folder::new("fld_other", "col_a", "Other").unwrap())
-        .unwrap();
+    })
+    .unwrap();
+    write(&store, |tx| {
+        workspace::save_folder(tx, &Folder::new("fld_other", "col_a", "Other").unwrap())
+    })
+    .unwrap();
     for (id, folder) in [
         ("req_in_root", Some("fld_root")),
         ("req_in_child", Some("fld_child")),
         ("req_in_other", Some("fld_other")),
         ("req_at_root", None),
     ] {
-        store
-            .save_request(&request(id, folder, "https://x.test/a"))
-            .unwrap();
+        write(&store, |tx| {
+            workspace::save_request(tx, &request(id, folder, "https://x.test/a"))
+        })
+        .unwrap();
     }
     let loose = Request::new("req_loose", "ws1", "Loose", "https://x.test/l").unwrap();
-    store.save_request(&loose).unwrap();
+    write(&store, |tx| workspace::save_request(tx, &loose)).unwrap();
 }
 
 fn secret_rows(state: &AppState) -> i64 {
     state
-        .store()
-        .connection()
+        .db()
+        .conn()
+        .unwrap()
         .query_row(
             "SELECT COUNT(*) FROM secrets WHERE secret_ref LIKE 'collection.%'",
             [],
@@ -82,29 +91,35 @@ fn secret_rows(state: &AppState) -> i64 {
 }
 
 fn folder_of(state: &AppState, id: &str) -> Option<String> {
-    state
-        .store()
-        .get_request(&ws1(), &RequestId::new(id).unwrap())
-        .unwrap()
-        .unwrap()
-        .folder_id
-        .map(|folder| folder.as_str().to_owned())
+    workspace::get_request(
+        &state.db().conn().unwrap(),
+        &ws1(),
+        &RequestId::new(id).unwrap(),
+    )
+    .unwrap()
+    .unwrap()
+    .folder_id
+    .map(|folder| folder.as_str().to_owned())
 }
 
 fn has_request(state: &AppState, id: &str) -> bool {
-    state
-        .store()
-        .get_request(&ws1(), &RequestId::new(id).unwrap())
-        .unwrap()
-        .is_some()
+    workspace::get_request(
+        &state.db().conn().unwrap(),
+        &ws1(),
+        &RequestId::new(id).unwrap(),
+    )
+    .unwrap()
+    .is_some()
 }
 
 fn has_folder(state: &AppState, id: &str) -> bool {
-    state
-        .store()
-        .get_folder(&ws1(), &FolderId::new(id).unwrap())
-        .unwrap()
-        .is_some()
+    workspace::get_folder(
+        &state.db().conn().unwrap(),
+        &ws1(),
+        &FolderId::new(id).unwrap(),
+    )
+    .unwrap()
+    .is_some()
 }
 fn ws1() -> WorkspaceId {
     WorkspaceId::new("ws1").unwrap()
@@ -154,13 +169,18 @@ fn a_deleted_folder_unlinks_its_requests_and_restores_subfolders_and_links() {
     );
 
     // `req_in_child` was moved into another folder meanwhile: the restore leaves it there.
-    let mut moved = state
-        .store()
-        .get_request(&ws1(), &RequestId::new("req_in_child").unwrap())
-        .unwrap()
-        .unwrap();
+    let mut moved = workspace::get_request(
+        &state.db().conn().unwrap(),
+        &ws1(),
+        &RequestId::new("req_in_child").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     moved.folder_id = Some(FolderId::new("fld_other").unwrap());
-    state.store().save_request(&moved).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &moved))
+        .unwrap();
 
     let report = restore_deleted_impl(&state, "ws1".into(), token).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
@@ -168,11 +188,13 @@ fn a_deleted_folder_unlinks_its_requests_and_restores_subfolders_and_links() {
         report.restored,
         ["fld_root", "fld_child", "req_in_root"].map(str::to_owned)
     );
-    let child = state
-        .store()
-        .get_folder(&ws1(), &FolderId::new("fld_child").unwrap())
-        .unwrap()
-        .unwrap();
+    let child = workspace::get_folder(
+        &state.db().conn().unwrap(),
+        &ws1(),
+        &FolderId::new("fld_child").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(child.parent_folder_id.unwrap().as_str(), "fld_root");
     assert_eq!(
         folder_of(&state, "req_in_root").as_deref(),
@@ -192,7 +214,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     let token = collection_delete_impl(&state, "ws1".into(), "col_a".into()).unwrap();
 
     // Everything below went, the secret left the store, only the loose request is left.
-    let tree = state.store().workspace_tree(&ws1()).unwrap();
+    let tree = workspace::workspace_tree(&state.db().conn().unwrap(), &ws1()).unwrap();
     assert!(tree.collections.is_empty() && tree.folders.is_empty());
     assert_eq!(tree.requests.len(), 1);
     assert_eq!(
@@ -205,7 +227,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.restored[0], "col_a");
     assert_eq!(report.restored.len(), 1 + 3 + 4);
-    let tree = state.store().workspace_tree(&ws1()).unwrap();
+    let tree = workspace::workspace_tree(&state.db().conn().unwrap(), &ws1()).unwrap();
     assert_eq!(
         (
             tree.collections.len(),
@@ -219,14 +241,13 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
         Some("fld_child")
     );
     assert_eq!(secret_rows(&state), 1);
-    let stored = state
-        .store()
-        .get_collection(
-            &ws1(),
-            &crate::workspace::CollectionId::new("col_a").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let stored = workspace::get_collection(
+        &state.db().conn().unwrap(),
+        &ws1(),
+        &crate::workspace::CollectionId::new("col_a").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     let secret = stored.variables.iter().find(|v| v.key == "token").unwrap();
     assert_eq!(secret.value.as_deref(), Some(SECRET));
 }
@@ -238,8 +259,10 @@ fn a_restore_that_restores_nothing_reports_why_and_keeps_the_token() {
     let token = request_delete_impl(&state, "ws1".into(), "req_at_root".into()).unwrap();
     // The id was taken meanwhile.
     state
-        .store()
-        .save_request(&request("req_at_root", None, "https://x.test/new"))
+        .db()
+        .write(|tx| {
+            workspace::save_request(tx, &request("req_at_root", None, "https://x.test/new"))
+        })
         .unwrap();
     let report = restore_deleted_impl(&state, "ws1".into(), token.clone()).unwrap();
     assert!(report.restored.is_empty());
@@ -255,8 +278,10 @@ fn a_restore_that_restores_nothing_reports_why_and_keeps_the_token() {
     // A collection whose id came back is refused as a whole.
     let token = collection_delete_impl(&state, "ws1".into(), "col_a".into()).unwrap();
     state
-        .store()
-        .save_collection(&Collection::new("col_a", "ws1", "Again").unwrap())
+        .db()
+        .write(|tx| {
+            workspace::save_collection(tx, &Collection::new("col_a", "ws1", "Again").unwrap())
+        })
         .unwrap();
     let report = restore_deleted_impl(&state, "ws1".into(), token).unwrap();
     assert!(report.restored.is_empty());

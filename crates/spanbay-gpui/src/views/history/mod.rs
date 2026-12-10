@@ -307,10 +307,23 @@ mod ui_tests {
         )
         .unwrap();
         {
-            let store = rt.state().store();
-            store.save_workspace(&workspace).unwrap();
-            store.save_request(&req).unwrap();
-            store.save_execution_history(&entry).unwrap();
+            let store = rt.state().db().conn().unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(tx, &workspace)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_request(tx, &req)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_execution_history(
+                    tx,
+                    &entry,
+                    spanbay_desktop::core::store::workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                )
+            })
+            .unwrap();
         }
         let settings = settings_get_impl(rt.state());
         cx.update(|cx| {

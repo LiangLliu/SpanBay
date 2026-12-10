@@ -1,18 +1,23 @@
 //! Run lists, the "Last run" line, a run's cells and recovery of interrupted runs.
 
+use spanbay_store::write;
+
 use super::support::{empty_input, healthy, open_state, quick, run_ok, upstream};
 use crate::app::AppState;
 use crate::{RecoveredRun, llm_probe_recover_impl, llm_probe_results_impl};
 
 fn interrupt(state: &AppState, run_id: &str, dropped: &[&str]) {
-    let store = state.store();
-    let connection = store.connection();
+    let store = state.db().conn().unwrap();
+    let connection = &*store;
     let mut doc = crate::llm::store::get_probe_run(connection, run_id)
         .unwrap()
         .unwrap()
         .summary;
     doc.as_object_mut().unwrap().remove("totals");
-    crate::llm::store::reopen_probe_run(connection, run_id, &doc, dropped).unwrap();
+    write(connection, |tx| {
+        crate::llm::store::reopen_probe_run(tx, run_id, &doc, dropped)
+    })
+    .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -31,7 +36,7 @@ async fn interrupted_runs_recover_and_resume_remaining_cells() {
             not_tested: 2,
         }]
     );
-    let row = crate::llm::store::get_probe_run(state.store().connection(), &first.run_id)
+    let row = crate::llm::store::get_probe_run(&state.db().conn().unwrap(), &first.run_id)
         .unwrap()
         .unwrap();
     assert!(row.finished_at_ms.is_some());

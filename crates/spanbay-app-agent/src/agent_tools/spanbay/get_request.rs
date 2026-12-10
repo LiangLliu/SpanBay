@@ -10,6 +10,7 @@
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use spanbay_store::workspace;
 
 use super::common::{Tree, bound_scope, error_output, json_output, tool_spec, workspace_secrets};
 use super::draft::request_by_path;
@@ -19,7 +20,7 @@ use crate::agent::limits::GET_REQUEST_BODY_BYTES;
 use crate::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::hub::HubPart;
 use crate::workspace::models::{AuthConfig, Request};
@@ -232,35 +233,28 @@ fn find(state: &AppState, session_id: &str, args: &GetArgs) -> Result<ToolOutput
     check(args)?;
     let scope = bound_scope(state, session_id)?;
     let workspace_id = scope.workspace.id.clone();
-    let store = state.store();
+    let store = state.db().conn()?;
     let tree = Tree::load(&store, &workspace_id)?;
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let request: Request = match (&args.request_id, &args.request_path) {
         (Some(id), _) => {
-            let id = RequestId::new(id.trim()).map_err(into_app_error)?;
-            store
-                .get_request(&workspace_id, &id)
-                .map_err(into_app_error)?
-                .ok_or_else(|| {
-                    AppError::not_found(format!(
-                        "No saved request {} in workspace \"{}\". Use list_requests to find it.",
-                        id.as_str(),
-                        scope.workspace.name
-                    ))
-                })?
+            let id = RequestId::new(id.trim())?;
+            workspace::get_request(&store, &workspace_id, &id)?.ok_or_else(|| {
+                AppError::not_found(format!(
+                    "No saved request {} in workspace \"{}\". Use list_requests to find it.",
+                    id.as_str(),
+                    scope.workspace.name
+                ))
+            })?
         }
         (None, Some(path)) => request_by_path(
             &tree,
-            store
-                .list_requests(workspace_id.as_str())
-                .map_err(into_app_error)?,
+            workspace::list_requests(&store, workspace_id.as_str())?,
             path,
         )?,
         (None, None) => return Err(AppError::validation("Give request_id or request_path.")),
     };
-    let touched = store
-        .agent_touched_request_ids(workspace_id.as_str())
-        .map_err(into_app_error)?
+    let touched = workspace::agent_touched_request_ids(&store, workspace_id.as_str())?
         .contains(request.id.as_str());
     drop(store);
     let collection = request.collection_id.as_ref().and_then(|id| {

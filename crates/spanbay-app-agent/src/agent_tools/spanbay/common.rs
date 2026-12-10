@@ -9,16 +9,17 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
+use spanbay_store::{agent, workspace};
 
 use super::redact::{NamedSecret, redact_for_model};
 use crate::agent::model::{ToolErrorCode, coded_error_text};
 use crate::agent::tools::{
     ToolClass, ToolOutput, ToolResultMeta, ToolResultView, ToolSource, ToolSpec,
 };
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 use crate::error::AppError;
 use crate::workspace::models::{Collection, EnvironmentVariable, Folder, Request, Workspace};
-use crate::workspace::{Environment, EnvironmentId, WorkspaceId, WorkspaceStore};
+use crate::workspace::{Environment, EnvironmentId, WorkspaceId};
 
 /// The error a tool returns when its chat has no SpanBay workspace.
 const UNBOUND: &str = "This chat is not bound to a SpanBay workspace, so requests and \
@@ -72,21 +73,16 @@ impl Scope {
 /// # Errors
 /// [`AppError::Validation`] when the chat is unbound or its workspace was deleted.
 pub(super) fn bound_scope(state: &AppState, session_id: &str) -> Result<Scope, AppError> {
-    let store = state.store();
-    let binding = store
-        .session_spanbay_binding(session_id)
-        .map_err(into_app_error)?
+    let store = state.db().conn()?;
+    let binding = agent::session_spanbay_binding(&store, session_id)?
         .ok_or_else(|| AppError::validation(coded_error_text(ToolErrorCode::NotBound, UNBOUND)))?;
-    let id = WorkspaceId::new(&binding.workspace_id).map_err(into_app_error)?;
-    let workspace = store
-        .get_workspace(&id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| {
-            AppError::validation(coded_error_text(
-                ToolErrorCode::WorkspaceDeleted,
-                WORKSPACE_DELETED,
-            ))
-        })?;
+    let id = WorkspaceId::new(&binding.workspace_id)?;
+    let workspace = workspace::get_workspace(&store, &id)?.ok_or_else(|| {
+        AppError::validation(coded_error_text(
+            ToolErrorCode::WorkspaceDeleted,
+            WORKSPACE_DELETED,
+        ))
+    })?;
     Ok(Scope {
         workspace,
         environment_id: binding.environment_id,
@@ -99,22 +95,18 @@ pub(super) fn bound_scope(state: &AppState, session_id: &str) -> Result<Scope, A
 /// # Errors
 /// [`AppError::Validation`] `No environment "<name>". Available: …` for an unknown name.
 pub(super) fn find_environment(
-    store: &WorkspaceStore,
+    connection: &spanbay_store::DbConnection,
     workspace_id: &WorkspaceId,
     name: Option<&str>,
     default_id: Option<&str>,
 ) -> Result<Option<Environment>, AppError> {
     let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
         return match default_id.map(EnvironmentId::new).transpose() {
-            Ok(Some(id)) => store
-                .get_environment(workspace_id, &id)
-                .map_err(into_app_error),
+            Ok(Some(id)) => Ok(workspace::get_environment(connection, workspace_id, &id)?),
             _ => Ok(None),
         };
     };
-    let all = store
-        .list_environments(workspace_id.as_str())
-        .map_err(into_app_error)?;
+    let all = workspace::list_environments(connection, workspace_id.as_str())?;
     if let Some(found) = all
         .iter()
         .find(|environment| environment.name == name)
@@ -145,7 +137,7 @@ pub(super) fn find_environment(
 /// # Errors
 /// The store failure: a result is never built without its secrets.
 pub fn workspace_secrets(
-    store: &WorkspaceStore,
+    connection: &spanbay_store::DbConnection,
     workspace_id: &str,
 ) -> Result<Vec<NamedSecret>, AppError> {
     let mut secrets = Vec::new();
@@ -159,21 +151,11 @@ pub fn workspace_secrets(
             }
         }
     };
-    for environment in store
-        .list_environments(workspace_id)
-        .map_err(into_app_error)?
-    {
+    for environment in workspace::list_environments(connection, workspace_id)? {
         take(&environment.variables);
     }
-    take(
-        &store
-            .list_global_variables(workspace_id)
-            .map_err(into_app_error)?,
-    );
-    for collection in store
-        .list_collections(workspace_id)
-        .map_err(into_app_error)?
-    {
+    take(&workspace::list_global_variables(connection, workspace_id)?);
+    for collection in workspace::list_collections(connection, workspace_id)? {
         take(&collection.variables);
     }
     Ok(secrets)
@@ -183,10 +165,10 @@ pub fn workspace_secrets(
 ///
 /// # Errors
 /// As [`workspace_secrets`].
-pub fn all_secrets(store: &WorkspaceStore) -> Result<Vec<NamedSecret>, AppError> {
+pub fn all_secrets(connection: &spanbay_store::DbConnection) -> Result<Vec<NamedSecret>, AppError> {
     let mut secrets = Vec::new();
-    for workspace in store.list_workspaces().map_err(into_app_error)? {
-        secrets.extend(workspace_secrets(store, workspace.id.as_str())?);
+    for workspace in workspace::list_workspaces(connection)? {
+        secrets.extend(workspace_secrets(connection, workspace.id.as_str())?);
     }
     Ok(secrets)
 }
@@ -198,7 +180,7 @@ pub const REDACTION_UNAVAILABLE_NOTICE: &str =
 
 /// Expanded Vault secret needles for model-bound redaction (same vocabulary as the agent tools'
 /// redactor: global profile secrets, LLM provider API keys, proxy passwords, OAuth tokens, MCP
-/// secrets, and workspace secrets). Must be called without holding `state.store()`.
+/// secrets, and workspace secrets). Must be called without holding a `state.db()` connection.
 ///
 /// # Errors
 /// [`AppError`] when the secret store cannot be read; callers must fail closed and withhold
@@ -222,18 +204,13 @@ impl Tree {
     /// # Errors
     /// The store failure.
     pub(super) fn load(
-        store: &WorkspaceStore,
+        connection: &spanbay_store::DbConnection,
         workspace_id: &WorkspaceId,
     ) -> Result<Self, AppError> {
-        let collections = store
-            .list_collections(workspace_id.as_str())
-            .map_err(into_app_error)?;
+        let collections = workspace::list_collections(connection, workspace_id.as_str())?;
         let mut folders = HashMap::new();
         for collection in &collections {
-            for folder in store
-                .list_folders(workspace_id, &collection.id)
-                .map_err(into_app_error)?
-            {
+            for folder in workspace::list_folders(connection, workspace_id, &collection.id)? {
                 folders.insert(folder.id.as_str().to_owned(), folder);
             }
         }

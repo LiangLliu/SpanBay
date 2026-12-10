@@ -3,7 +3,7 @@
 //!
 //! Single responsibility: the UI-agnostic entry points of the bench over the engine
 //! (`llm::probe`) and the store (`llm::store`). One run is active at a time; probes never touch
-//! the circuit breaker or the health book. Nothing here holds the store lock across an `.await`;
+//! the circuit breaker or the health book. Nothing here holds a connection across an `.await`;
 //! the submodules split by use case (`run`, `estimate`, `history`, `apply`, `inspect`), `plan`
 //! and `spec` are what the run and the estimate share.
 

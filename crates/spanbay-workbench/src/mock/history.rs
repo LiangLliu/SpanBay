@@ -10,12 +10,12 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use spanbay_store::workspace;
+
 use crate::logging::{LogLevel, log_line};
-use crate::workspace::WorkspaceStore;
 use crate::workspace::items::ExecutedRequestSummary;
 use crate::workspace::items::MockServer;
 use crate::workspace::models::{
@@ -59,13 +59,13 @@ pub struct MockHistoryWriter {
 }
 
 impl MockHistoryWriter {
-    /// A writer persisting into `store` (short lock per batch).
+    /// A writer persisting into `db` (one connection borrow per batch).
     ///
     /// # Errors
     /// The writer thread could not be spawned.
-    pub fn with_store(store: std::sync::Arc<Mutex<WorkspaceStore>>) -> std::io::Result<Self> {
+    pub fn with_db(db: spanbay_store::Db) -> std::io::Result<Self> {
         Self::spawn(HISTORY_QUEUE_CAPACITY, move |rows| {
-            persist_rows(&store, rows);
+            persist_rows(&db, rows);
         })
     }
 
@@ -164,31 +164,40 @@ fn run(receiver: &Receiver<Message>, mut persist: impl FnMut(&[ExecutionHistoryE
 /// Writes one batch in one transaction, skipping rows whose workspace was deleted meanwhile
 /// (their foreign key would fail the whole batch). A failed write is logged and dropped: history
 /// is best effort and must never disturb the mock.
-fn persist_rows(store: &Mutex<WorkspaceStore>, rows: &[ExecutionHistoryEntry]) {
-    let store = store.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut known: Vec<(&WorkspaceId, bool)> = Vec::new();
-    for row in rows {
-        if known.iter().all(|(id, _)| *id != &row.workspace_id) {
-            let exists = store
-                .get_workspace(&row.workspace_id)
-                .ok()
-                .flatten()
-                .is_some();
-            known.push((&row.workspace_id, exists));
+fn persist_rows(db: &spanbay_store::Db, rows: &[ExecutionHistoryEntry]) {
+    let result = db.write(|tx| {
+        let mut known: Vec<(&WorkspaceId, bool)> = Vec::new();
+        for row in rows {
+            if known.iter().all(|(id, _)| *id != &row.workspace_id) {
+                let exists = workspace::get_workspace(tx, &row.workspace_id)
+                    .ok()
+                    .flatten()
+                    .is_some();
+                known.push((&row.workspace_id, exists));
+            }
         }
-    }
-    let is_live = |row: &ExecutionHistoryEntry| {
-        known
-            .iter()
-            .any(|(id, exists)| *exists && *id == &row.workspace_id)
-    };
-    let result = if rows.iter().all(is_live) {
-        store.save_execution_history_batch(rows)
-    } else {
-        let live: Vec<ExecutionHistoryEntry> =
-            rows.iter().filter(|row| is_live(row)).cloned().collect();
-        store.save_execution_history_batch(&live)
-    };
+        let is_live = |row: &ExecutionHistoryEntry| {
+            known
+                .iter()
+                .any(|(id, exists)| *exists && *id == &row.workspace_id)
+        };
+        // Mock rows prune to HISTORY_MOCK_RETENTION; `retention` only budgets the other sources.
+        if rows.iter().all(is_live) {
+            workspace::save_execution_history_batch(
+                tx,
+                rows,
+                workspace::HISTORY_RETENTION_PER_WORKSPACE,
+            )
+        } else {
+            let live: Vec<ExecutionHistoryEntry> =
+                rows.iter().filter(|row| is_live(row)).cloned().collect();
+            workspace::save_execution_history_batch(
+                tx,
+                &live,
+                workspace::HISTORY_RETENTION_PER_WORKSPACE,
+            )
+        }
+    });
     if let Err(error) = result {
         log_line(
             LogLevel::Warn,

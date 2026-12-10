@@ -177,30 +177,6 @@ pub struct WorkspaceTree {
     pub requests: Vec<RequestSummary>,
 }
 
-/// How much a workspace holds, for the "delete workspace" confirm.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkspaceCounts {
-    pub collections: u64,
-    /// Saved requests in all collections.
-    pub requests: u64,
-    /// Environments (not the globals).
-    pub environments: u64,
-    /// Mock servers, running or not.
-    pub mock_servers: u64,
-    pub flows: u64,
-    /// History entries, mock hits included.
-    pub history_entries: u64,
-    /// Live top-level chats bound to the workspace; they stay, unbound, after the delete.
-    pub chats: u64,
-}
-
-/// Folders and requests changed by a folder move.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FolderMoveResult {
-    pub folders: Vec<Folder>,
-    pub requests: Vec<Request>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

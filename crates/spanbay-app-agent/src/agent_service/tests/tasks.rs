@@ -8,6 +8,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::json;
+use spanbay_store::agent;
 use tokio::sync::watch as watch_channel;
 
 use super::run::{
@@ -97,9 +98,10 @@ fn tool_result(events: &[AgentEvent], call: &str) -> (ToolCallStatus, String) {
 fn price_a_call_at_18_dollars(world: &World) {
     world
         .state
-        .with_llm_connection(|c| {
+        .db()
+        .write(|tx| {
             crate::llm::store::save_pricing(
-                c,
+                tx,
                 ModelPricing {
                     mode: PricingMode::Custom,
                     input_per_mtok: Some(1_000_000.0),
@@ -143,10 +145,7 @@ async fn todo_write_validates_stores_and_publishes_todos() {
     let (status, err_text) = tool_result(&evs, "tc_1");
     assert_eq!(status, ToolCallStatus::Error);
     assert!(err_text.contains("at most one"));
-    let stored = world
-        .state
-        .store()
-        .get_agent_session(&session.id)
+    let stored = agent::get_agent_session(&world.state.db().conn().unwrap(), &session.id)
         .unwrap()
         .unwrap();
     assert_eq!(stored.todos.len(), 2);
@@ -181,10 +180,7 @@ async fn task_runs_hidden_child_enforces_tool_sets_and_caps_output() {
     assert!(text.contains("read_output"), "{text}");
 
     let (child_run_id, child_session_id) = started_child(&evs).expect("SubagentStarted");
-    let child = world
-        .state
-        .store()
-        .get_agent_session(&child_session_id)
+    let child = agent::get_agent_session(&world.state.db().conn().unwrap(), &child_session_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -202,10 +198,7 @@ async fn task_runs_hidden_child_enforces_tool_sets_and_caps_output() {
             .len(),
         1
     );
-    let run = world
-        .state
-        .store()
-        .get_agent_run(&child_run_id)
+    let run = agent::get_agent_run(&world.state.db().conn().unwrap(), &child_run_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -305,9 +298,12 @@ async fn subagent_limits_depth_and_permission_mode_ceiling() {
         permission_mode: ToolApproval::AutoAll,
         ..sub_session
     };
-    state.store().save_agent_session(&linked).unwrap();
+    state
+        .db()
+        .write(|tx| agent::save_agent_session(tx, &linked))
+        .unwrap();
     assert_eq!(
-        session_mode(&state.store(), "child-linked"),
+        session_mode(&state.db().conn().unwrap(), "child-linked"),
         Some(ToolApproval::AutoReadOnly)
     );
 }
@@ -595,10 +591,7 @@ async fn subagent_resume_preserves_child_history_and_rolls_up_parent_usage() {
     assert_eq!(children.sessions.len(), 1);
 
     // Parent usage totals include both parent (3 calls) and child (2 calls) = 5 * (11 in, 7 out).
-    let stored = world
-        .state
-        .store()
-        .get_agent_session(&session.id)
+    let stored = agent::get_agent_session(&world.state.db().conn().unwrap(), &session.id)
         .unwrap()
         .unwrap();
     assert_eq!(stored.total_usage.input_tokens, Some(55));
@@ -625,15 +618,20 @@ async fn subagent_inherits_parent_block_rules_and_plan_mode_restricts_kind() {
     );
     world_blocked
         .state
-        .store()
-        .save_permission_rule(&PermissionRule {
-            id: String::new(),
-            session_id: Some(session.id.clone()),
-            workspace_dir: None,
-            tool_pattern: "read_file".to_owned(),
-            arg_pattern: None,
-            action: PermissionAction::Block,
-            created_at_ms: 0,
+        .db()
+        .write(|tx| {
+            agent::save_permission_rule(
+                tx,
+                &PermissionRule {
+                    id: String::new(),
+                    session_id: Some(session.id.clone()),
+                    workspace_dir: None,
+                    tool_pattern: "read_file".to_owned(),
+                    arg_pattern: None,
+                    action: PermissionAction::Block,
+                    created_at_ms: 0,
+                },
+            )
         })
         .unwrap();
     let (_, seen) = run_to_end(&world_blocked, &session, "try reading").await;

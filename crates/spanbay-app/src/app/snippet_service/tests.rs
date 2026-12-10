@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use spanbay_store::write;
 
 use super::{
     PROVIDER_KEY_VARIABLE, SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet,
@@ -163,10 +164,11 @@ fn oauth2_sends_a_bearer_placeholder_in_both_modes() {
 /// A state with one OpenAI-Chat provider `Relay` at `https://relay.test/v1`.
 fn provider_state() -> (AppState, String) {
     let state = AppState::open_in_memory().expect("state should open");
-    let provider = state
-        .with_llm_connection(|connection| {
+    let provider = {
+        let connection = &state.db().conn().unwrap();
+        write(connection, |tx| {
             crate::llm::store::save_provider(
-                connection,
+                tx,
                 &crate::llm::store::Provider {
                     id: "relay".to_owned(),
                     name: "Relay".to_owned(),
@@ -183,7 +185,8 @@ fn provider_state() -> (AppState, String) {
                 1,
             )
         })
-        .expect("provider should save");
+    }
+    .expect("provider should save");
     (state, provider.id)
 }
 

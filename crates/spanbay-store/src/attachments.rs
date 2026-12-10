@@ -1,7 +1,7 @@
 //! Content-addressed attachment and journal blob store with format sniffing and PDF text extraction.
 //!
 //! Files live at `<root>/<sha256[0..2]>/<sha256>`, owner-only. The rows (names, kinds, links to
-//! messages) live in `crate::storage` (`attachments`); window path grants and model-message part
+//! messages) live in [`crate::agent::attachments`]; window path grants and model-message part
 //! resolution live in `spanbay-agent`.
 //!
 //! Limits are the caller's [`AttachmentLimits`] plus a fixed header rule: an image whose longest

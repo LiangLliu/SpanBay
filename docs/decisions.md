@@ -652,8 +652,8 @@
 - **约束。** 不能加 FTS 表或任何 DDL。
 - **选择。** 打开 rusqlite 的 `functions` 特性，注册 `pd_casefold`（Unicode 小写）用于元数据短列。响应正文预览、响应头和已发送请求用 LIKE，只对 ASCII 不分大小写；查询含非 ASCII 时另加精确大小写的 `instr`（D-313）。
 - **理由。** 不改 schema 就能搜到正文与请求头，短列也能正确折叠 Unicode 大小写。
-- **代价。** 搜索为全表扫描且占共享连接锁；正文与请求头内非 ASCII 大小写不折叠，JSON 列按转义文本匹配；搜索框有防抖。
-- **何时重议。** 历史量或搜索延迟成为问题时，先把历史查询挪到池连接（注册 `pd_casefold`）以免占住共享锁；允许改 schema 时改用 FTS5 外部内容索引。
+- **代价。** 搜索为全表扫描；正文与请求头内非 ASCII 大小写不折叠，JSON 列按转义文本匹配；搜索框有防抖。
+- **何时重议。** 历史量或搜索延迟成为问题且允许改 schema 时，改用 FTS5 外部内容索引。
 
 ## 74. 大正文缓存只按字节淘汰
 
@@ -1214,3 +1214,11 @@
 - **理由。** 凭据文件读即泄密、写删改即破坏认证，须放在权限评估的强制询问层兜底。
 - **代价。** 智能体检查项目内凭据或证书文件时需用户逐次确认。
 - **何时重议。** 若引入显式的按文件脱敏只读视图时，再评估是否单独豁免脱敏预览。
+
+## 146. 存储仓储统一为自由函数、类型化写事务与单一连接句柄
+
+- **约束。** 网关与秘密必须在池连接上运行，旧 `WorkspaceStore` 拥有共享连接，形成两套 API 与两种错误。`sqlite::db` 丢失 busy 与 disk-full 分类，写入原子性也靠运行时 savepoint 约定。
+- **选择。** 读收 `&Connection`、写收 `&Tx`，仅经 `write` 以 `BEGIN IMMEDIATE` 或 savepoint 创建，`read` 为单快照。错误统一为 `StorageError` 与唯一 `From` 转换以分类 `DatabaseBusy`/`DiskFull`/`PermissionDenied`。所有用例经同一个 `Db` 借连接：文件库池空闲上限 8，内存库单连接、二次借用报 `NestedBorrow`。`history_retention` 改作参数，门面收口到 `spanbay_core::store` 与 `.db()`（D-386）。
+- **理由。** 编译期保证写在事务内且不跨 `.await`，clippy 同时拦截跨 `.await` 持有裸 `DbConn`（`Option<DbConn>` 这类包装类型不在该 lint 覆盖范围内）。这与 rusqlite `Transaction` 和 sqlx `&mut Transaction` 惯例一致，读也不再排队于同一把共享锁。
+- **代价。** 应用内不再有进程级写串行，原依赖锁的读-改-写序列改由显式事务承担。UI 写在长 `VACUUM` 期间可能 5 秒后报 `DatabaseBusy`，LLM 数据库错误消息带 `sqlite storage error:` 前缀。
+- **何时重议。** 若日后出现 `SQLITE_BUSY` 频发或需要可重入访问，先评估专用写队列线程，避免恢复全局共享锁。

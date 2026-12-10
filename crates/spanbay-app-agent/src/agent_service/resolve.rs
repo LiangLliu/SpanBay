@@ -13,6 +13,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use spanbay_store::{agent, workspace};
+
 use crate::agent::context::estimate_context_tokens;
 use crate::agent::git_head::read_branch;
 use crate::agent::model::AgentSession;
@@ -144,20 +146,40 @@ struct FolderFacts {
 /// the environment block; nothing for an unbound chat or a deleted workspace. Blocking.
 fn spanbay_binding(state: &AppState, session_id: &str) -> (Option<String>, Option<(String, bool)>) {
     use crate::workspace::{EnvironmentId, WorkspaceId};
-    let store = state.store();
-    let Some(binding) = store.session_spanbay_binding(session_id).ok().flatten() else {
+    let store = match state.db().conn() {
+        Ok(store) => store,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.resolve",
+                &format!("could not borrow database for SpanBay binding {session_id}: {error}"),
+            );
+            return (None, None);
+        }
+    };
+    let Some(binding) = agent::session_spanbay_binding(&store, session_id)
+        .ok()
+        .flatten()
+    else {
         return (None, None);
     };
     let Ok(workspace_id) = WorkspaceId::new(&binding.workspace_id) else {
         return (None, None);
     };
-    let Some(workspace) = store.get_workspace(&workspace_id).ok().flatten() else {
+    let Some(workspace) = workspace::get_workspace(&store, &workspace_id)
+        .ok()
+        .flatten()
+    else {
         return (None, None);
     };
     let environment = binding
         .environment_id
         .and_then(|id| EnvironmentId::new(id).ok())
-        .and_then(|id| store.get_environment(&workspace_id, &id).ok().flatten())
+        .and_then(|id| {
+            workspace::get_environment(&store, &workspace_id, &id)
+                .ok()
+                .flatten()
+        })
         .map(|environment| (environment.name, environment.confirm_before_send));
     (Some(workspace.name), environment)
 }

@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::workspace;
 use url::Url;
 
 use crate::error::AppError;
@@ -24,8 +25,8 @@ use crate::workspace::{
     AuthConfig, Environment, EnvironmentId, Request, RequestBody, VariableScopes, WorkspaceId,
 };
 
+use super::AppState;
 use super::unresolved_scan::request_tokens_with_auth;
-use super::{AppState, into_app_error};
 
 /// Where a declared host comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,7 +230,7 @@ fn collect_declared_hosts(
 ///
 /// `untrusted_request_ids` are the saved requests the agent created or edited and the user has
 /// not sent once from the UI (`requests.agent_touched_ms`, see
-/// [`WorkspaceStore::agent_touched_request_ids`](crate::workspace::WorkspaceStore::agent_touched_request_ids));
+/// [`spanbay_store::workspace::agent_touched_request_ids`]);
 /// they declare nothing.
 pub fn declared_hosts(
     state: &AppState,
@@ -238,18 +239,12 @@ pub fn declared_hosts(
     untrusted_request_ids: &HashSet<String>,
 ) -> Result<Vec<DeclaredHostDto>, AppError> {
     let (request_urls, servers, environments) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         (
-            store
-                .list_request_urls(workspace_id.as_str())
-                .map_err(into_app_error)?,
-            store
-                .list_mock_servers(workspace_id.as_str())
-                .map_err(into_app_error)?,
+            workspace::list_request_urls(&store, workspace_id.as_str())?,
+            workspace::list_mock_servers(&store, workspace_id.as_str())?,
             match environment {
-                Some(_) => store
-                    .list_environments(workspace_id.as_str())
-                    .map_err(into_app_error)?,
+                Some(_) => workspace::list_environments(&store, workspace_id.as_str())?,
                 None => Vec::new(),
             },
         )
@@ -296,22 +291,18 @@ pub fn environment_declared_hosts_impl(
     workspace_id: String,
     environment_id: String,
 ) -> Result<Vec<DeclaredHostDto>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let environment_id = EnvironmentId::new(&environment_id).map_err(into_app_error)?;
-    let environment = state
-        .store()
-        .get_environment(&workspace, &environment_id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| {
-            AppError::not_found(format!(
-                "environment {} not found in workspace {workspace_id}",
-                environment_id.as_str()
-            ))
-        })?;
-    let untrusted = state
-        .store()
-        .agent_touched_request_ids(workspace.as_str())
-        .map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(&workspace_id)?;
+    let environment_id = EnvironmentId::new(&environment_id)?;
+    let environment =
+        workspace::get_environment(&*state.db().conn()?, &workspace, &environment_id)?.ok_or_else(
+            || {
+                AppError::not_found(format!(
+                    "environment {} not found in workspace {workspace_id}",
+                    environment_id.as_str()
+                ))
+            },
+        )?;
+    let untrusted = workspace::agent_touched_request_ids(&*state.db().conn()?, workspace.as_str())?;
     declared_hosts(state, &workspace, Some(&environment), &untrusted)
 }
 

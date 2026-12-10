@@ -1,32 +1,30 @@
 //! Writes of a model's capability matrix: user overrides, applied measurements and the guarded
 //! swaps of apply and undo.
 
-use rusqlite::{Connection, params};
+use rusqlite::params;
 
 #[cfg(any(test, feature = "test-support"))]
-use super::{ProviderModel, atomic};
-use super::{db, get_model, json_text};
-use crate::llm::capabilities::ModelCapabilities;
+use super::ProviderModel;
+use super::{get_model, json_text};
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::probe::apply::CapabilityChange;
+use spanbay_llm_domain::llm::probe::capability::CapabilityUpdate;
+use spanbay_model::capabilities::ModelCapabilities;
 #[cfg(any(test, feature = "test-support"))]
-use crate::llm::capabilities::{Capability, CapabilitySource};
-use crate::llm::probe::apply::CapabilityChange;
-use crate::llm::probe::capability::CapabilityUpdate;
-use spanbay_base::error::AppError;
+use spanbay_model::capabilities::{Capability, CapabilitySource};
 
 /// Overwrites the stored matrix of one model (a missing row is left alone).
 fn write_capabilities(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     model_id: &str,
     capabilities: &ModelCapabilities,
-) -> Result<(), AppError> {
-    connection
-        .execute(
-            "UPDATE llm_provider_models SET capabilities_json = ?3 \
+) -> Result<(), StorageError> {
+    tx.execute(
+        "UPDATE llm_provider_models SET capabilities_json = ?3 \
              WHERE provider_id = ?1 AND model_id = ?2",
-            params![provider_id, model_id, json_text(capabilities)?],
-        )
-        .map_err(db)?;
+        params![provider_id, model_id, json_text(capabilities)?],
+    )?;
     Ok(())
 }
 
@@ -38,35 +36,33 @@ fn write_capabilities(
 /// matrix it received without freezing measurements into overrides.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the model does not exist, [`AppError::Database`] otherwise.
+/// [`StorageError::NotFound`] when the model does not exist, [`StorageError::Sqlite`] otherwise.
 #[cfg(any(test, feature = "test-support"))]
 pub fn set_model_capabilities_override(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     model_id: &str,
     requested: &ModelCapabilities,
-) -> Result<ProviderModel, AppError> {
-    atomic(connection, |connection| {
-        let mut model = get_model(connection, provider_id, model_id)?
-            .ok_or_else(|| AppError::not_found(format!("model {model_id} not found")))?;
-        for capability in Capability::ALL {
-            let wanted = requested.get(capability);
-            match wanted.source {
-                CapabilitySource::UserOverride => {
-                    model.capabilities.apply(
-                        capability,
-                        wanted.supported,
-                        CapabilitySource::UserOverride,
-                    );
-                }
-                CapabilitySource::Unknown => model.capabilities.clear_override(capability),
-                _ => {}
+) -> Result<ProviderModel, StorageError> {
+    let mut model = get_model(tx, provider_id, model_id)?
+        .ok_or_else(|| StorageError::not_found(format!("model {model_id} not found")))?;
+    for capability in Capability::ALL {
+        let wanted = requested.get(capability);
+        match wanted.source {
+            CapabilitySource::UserOverride => {
+                model.capabilities.apply(
+                    capability,
+                    wanted.supported,
+                    CapabilitySource::UserOverride,
+                );
             }
+            CapabilitySource::Unknown => model.capabilities.clear_override(capability),
+            _ => {}
         }
-        write_capabilities(connection, provider_id, model_id, &model.capabilities)?;
-        get_model(connection, provider_id, model_id)?
-            .ok_or_else(|| AppError::internal("model vanished after override"))
-    })
+    }
+    write_capabilities(tx, provider_id, model_id, &model.capabilities)?;
+    get_model(tx, provider_id, model_id)?
+        .ok_or_else(|| StorageError::internal("model vanished after override"))
 }
 
 /// Records what an applied probe run measured, dated `now_ms` (`Measured` strength with its date
@@ -75,15 +71,15 @@ pub fn set_model_capabilities_override(
 /// on. A model that is not stored has nothing to update. Returns whether a stored bit changed.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn record_measured(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     model_id: &str,
     updates: &[CapabilityUpdate],
     now_ms: i64,
-) -> Result<bool, AppError> {
-    let Some(model) = get_model(connection, provider_id, model_id)? else {
+) -> Result<bool, StorageError> {
+    let Some(model) = get_model(tx, provider_id, model_id)? else {
         return Ok(false);
     };
     let mut capabilities = model.capabilities;
@@ -92,7 +88,7 @@ pub fn record_measured(
         changed |= capabilities.apply_measurement(update.capability, update.measurement, now_ms);
     }
     if changed {
-        write_capabilities(connection, provider_id, model_id, &capabilities)?;
+        write_capabilities(tx, provider_id, model_id, &capabilities)?;
     }
     Ok(changed)
 }
@@ -103,16 +99,16 @@ pub fn record_measured(
 /// ids of the models written, once each.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn swap_capability_states(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     changes: &[CapabilityChange],
     undo: bool,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<String>, StorageError> {
     let mut written: Vec<String> = Vec::new();
     for change in changes {
-        let Some(model) = get_model(connection, provider_id, &change.model_id)? else {
+        let Some(model) = get_model(tx, provider_id, &change.model_id)? else {
             continue;
         };
         let (expect, write) = if undo {
@@ -125,7 +121,7 @@ pub fn swap_capability_states(
         }
         let mut capabilities = model.capabilities;
         capabilities.set(change.capability, write);
-        write_capabilities(connection, provider_id, &change.model_id, &capabilities)?;
+        write_capabilities(tx, provider_id, &change.model_id, &capabilities)?;
         if !written.contains(&change.model_id) {
             written.push(change.model_id.clone());
         }

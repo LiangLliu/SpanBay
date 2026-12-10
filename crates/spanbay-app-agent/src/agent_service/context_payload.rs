@@ -33,6 +33,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use spanbay_base::proxy_url;
 use spanbay_model::items::{Flow, FlowStepKind, MockRouteType, MockServer};
+use spanbay_store::agent;
 
 use crate::agent::attachments::{INLINE_TEXT_LIMIT, count_lines};
 use crate::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
@@ -50,14 +51,14 @@ use crate::agent_tools::spanbay::{
     redact_for_model_with_needles, row_value_shown, template_only, vault_redaction_needles,
     workspace_secrets,
 };
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::hub::HubPart;
 use crate::secrets::redact_secrets;
 use crate::workspace::models::{
     Environment, ExecutionHistoryEntry, FormPart, KeyValue, Request, RequestBody,
 };
-use crate::workspace::{EnvironmentId, HistoryEntryId, RequestId, WorkspaceId, WorkspaceStore};
+use crate::workspace::{EnvironmentId, HistoryEntryId, RequestId, WorkspaceId};
 
 /// Most bytes of a SpanBay object `@` mention.
 const MENTION_TOTAL: usize = 8 * 1024;
@@ -610,7 +611,7 @@ impl<'a> ContextBatch<'a> {
 
     fn workspace_secrets(
         &mut self,
-        store: &WorkspaceStore,
+        store: &spanbay_store::DbConnection,
         workspace_id: &str,
     ) -> Result<&[NamedSecret], AppError> {
         // Every workspace ref passes require_bound_workspace, so one snapshot covers the batch.
@@ -620,7 +621,10 @@ impl<'a> ContextBatch<'a> {
         }
     }
 
-    fn all_secrets(&mut self, store: &WorkspaceStore) -> Result<&[NamedSecret], AppError> {
+    fn all_secrets(
+        &mut self,
+        store: &spanbay_store::DbConnection,
+    ) -> Result<&[NamedSecret], AppError> {
         match &mut self.all_secrets {
             Some(secrets) => Ok(secrets),
             slot @ None => Ok(slot.insert(all_secrets(store)?)),
@@ -1394,7 +1398,7 @@ fn ref_kind_and_id(reference: &ContextRef) -> (&'static str, Option<String>) {
 /// Reads what `reference` names and renders its payload. Blocking (store or filesystem).
 fn render_context(
     batch: &mut ContextBatch<'_>,
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     reference: &ContextRef,
     usage: ContextUse,
     remaining_file_budget: &mut usize,
@@ -1421,11 +1425,9 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let id = RequestId::new(request_id.trim()).map_err(into_app_error)?;
-            let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-            let request = store
-                .get_request(&workspace, &id)
-                .map_err(into_app_error)?
+            let id = RequestId::new(request_id.trim())?;
+            let workspace = WorkspaceId::new(workspace_id)?;
+            let request = spanbay_store::workspace::get_request(store, &workspace, &id)?
                 .ok_or_else(|| AppError::not_found(format!("No saved request {request_id}.")))?;
             Ok(render(
                 reference,
@@ -1442,10 +1444,8 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let id = HistoryEntryId::new(history_id.trim()).map_err(into_app_error)?;
-            let entry = store
-                .get_execution_history(workspace_id, &id)
-                .map_err(into_app_error)?
+            let id = HistoryEntryId::new(history_id.trim())?;
+            let entry = spanbay_store::workspace::get_execution_history(store, workspace_id, &id)?
                 .ok_or_else(|| AppError::not_found(format!("No history entry {history_id}.")))?;
             Ok(render(
                 reference,
@@ -1462,11 +1462,9 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-            let id = EnvironmentId::new(environment_id.trim()).map_err(into_app_error)?;
-            let env = store
-                .get_environment(&workspace, &id)
-                .map_err(into_app_error)?
+            let workspace = WorkspaceId::new(workspace_id)?;
+            let id = EnvironmentId::new(environment_id.trim())?;
+            let env = spanbay_store::workspace::get_environment(store, &workspace, &id)?
                 .ok_or_else(|| AppError::not_found(format!("No environment {environment_id}.")))?;
             let label = format!("Environment: {}", env.name);
             let body = environment_text(&env);
@@ -1486,14 +1484,12 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let _workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+            let _workspace = WorkspaceId::new(workspace_id)?;
             let trimmed = flow_id.trim();
             if trimmed.is_empty() {
                 return Err(AppError::validation("Flow id cannot be blank."));
             }
-            let flow = store
-                .get_flow(trimmed)
-                .map_err(into_app_error)?
+            let flow = spanbay_store::workspace::get_flow(store, trimmed)?
                 .filter(|flow| flow.workspace_id.as_str() == workspace_id)
                 .ok_or_else(|| AppError::not_found(format!("No flow {flow_id}.")))?;
             let label = format!("Flow: {}", flow.name);
@@ -1514,14 +1510,12 @@ fn render_context(
         } => {
             require_bound_workspace(bound_workspace_id, workspace_id)?;
             let secrets = batch.workspace_secrets(store, workspace_id)?;
-            let _workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+            let _workspace = WorkspaceId::new(workspace_id)?;
             let trimmed = mock_server_id.trim();
             if trimmed.is_empty() {
                 return Err(AppError::validation("Mock server id cannot be blank."));
             }
-            let server = store
-                .get_mock_server(trimmed)
-                .map_err(into_app_error)?
+            let server = spanbay_store::workspace::get_mock_server(store, trimmed)?
                 .filter(|server| server.workspace_id.as_str() == workspace_id)
                 .ok_or_else(|| AppError::not_found(format!("No mock server {mock_server_id}.")))?;
             let label = format!("Mock server: {}", server.name);
@@ -1541,17 +1535,14 @@ fn render_context(
             if trimmed.is_empty() {
                 return Err(AppError::validation("Chat session id cannot be blank."));
             }
-            let session = store
-                .get_agent_session(trimmed)
-                .map_err(into_app_error)?
+            let session = agent::get_agent_session(store, trimmed)?
                 .filter(|session| session.deleted_at_ms.is_none())
                 .ok_or_else(|| AppError::not_found(format!("No chat session {session_id}.")))?;
             if let Some(ref_ws) = session.spanbay_workspace_id.as_deref() {
                 require_bound_workspace(bound_workspace_id, ref_ws)?;
             }
-            let (messages, has_older) = store
-                .list_active_path_page(trimmed, None, CHAT_SESSION_RECENT_TURNS)
-                .map_err(into_app_error)?;
+            let (messages, has_older) =
+                agent::list_active_path_page(store, trimmed, None, CHAT_SESSION_RECENT_TURNS)?;
             let secrets = batch.all_secrets(store)?;
             let label = format!("Chat: {}", session.title);
             let body = chat_session_text(&session, &messages, has_older);
@@ -1626,9 +1617,9 @@ pub(super) fn context_parts(
     };
     let mut batch = ContextBatch::new(state, workspace_dir, bound_workspace_id, &vault_needles);
     let mut remaining_file_budget = MESSAGE_FILE_INLINE_BUDGET;
-    // Read object data and its named secrets under the same store lock; filesystem work follows.
+    // Read object data and its named secrets under the same connection; filesystem work follows.
     let prepared = {
-        let store = state.store();
+        let store = state.db().conn()?;
         let mut prepared = Vec::with_capacity(references.len());
         for reference in references {
             prepared.push(match reference {
@@ -1687,6 +1678,8 @@ pub(super) fn context_parts(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use spanbay_store::write;
+
     use super::*;
 
     fn build_with_budget(
@@ -1704,7 +1697,7 @@ mod tests {
         let state = batch.state;
         render_context(
             batch,
-            &state.store(),
+            &*state.db().conn()?,
             reference,
             usage,
             remaining_file_budget,
@@ -2310,12 +2303,24 @@ mod tests {
             environment_id: None,
         };
         {
-            let store = state.store();
-            store.save_workspace(&ws).unwrap();
-            store.save_workspace(&other_ws).unwrap();
-            store.save_environment(&env).unwrap();
-            store.save_flow(&flow).unwrap();
-            store.save_mock_server(&mock).unwrap();
+            let store = state.db().conn().unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_workspace(tx, &ws)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_workspace(tx, &other_ws)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_environment(tx, &env)
+            })
+            .unwrap();
+            write(&store, |tx| spanbay_store::workspace::save_flow(tx, &flow)).unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_mock_server(tx, &mock)
+            })
+            .unwrap();
         }
         let session = super::super::sessions::agent_session_create_impl(
             &state,
@@ -2333,7 +2338,10 @@ mod tests {
                 "Why did auth fail with sk_live_supersecret_value?",
             )],
         );
-        state.store().append_agent_message(&msg).unwrap();
+        state
+            .db()
+            .write(|tx| agent::append_agent_message(tx, &msg))
+            .unwrap();
 
         let needles = vault_redaction_needles(&state).unwrap();
         let mut budget = MESSAGE_FILE_INLINE_BUDGET;
@@ -2771,12 +2779,24 @@ mod tests {
             environment_id: None,
         };
         {
-            let store = state.store();
-            store.save_workspace(&ws).unwrap();
-            store.save_request(&req).unwrap();
-            store.save_environment(&env).unwrap();
-            store.save_flow(&flow).unwrap();
-            store.save_mock_server(&mock).unwrap();
+            let store = state.db().conn().unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_workspace(tx, &ws)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_request(tx, &req)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_environment(tx, &env)
+            })
+            .unwrap();
+            write(&store, |tx| spanbay_store::workspace::save_flow(tx, &flow)).unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_mock_server(tx, &mock)
+            })
+            .unwrap();
         }
         // Seed Vault secrets across all categories (provider key, OAuth, global profile, proxy, MCP).
         for (k, v) in [
@@ -2892,13 +2912,31 @@ mod tests {
             environment_id: None,
         };
         {
-            let store = state.store();
-            store.save_workspace(&ws_a).unwrap();
-            store.save_workspace(&ws_b).unwrap();
-            store.save_request(&req_b).unwrap();
-            store.save_environment(&env_b).unwrap();
-            store.save_flow(&flow_b).unwrap();
-            store.save_mock_server(&mock_b).unwrap();
+            let store = state.db().conn().unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_workspace(tx, &ws_a)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_workspace(tx, &ws_b)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_request(tx, &req_b)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_environment(tx, &env_b)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_flow(tx, &flow_b)
+            })
+            .unwrap();
+            write(&store, |tx| {
+                spanbay_store::workspace::save_mock_server(tx, &mock_b)
+            })
+            .unwrap();
         }
         let chat_b = super::super::sessions::agent_session_create_impl(
             &state,
@@ -2909,14 +2947,17 @@ mod tests {
         )
         .unwrap();
         state
-            .store()
-            .set_session_spanbay_binding(
-                &chat_b.id,
-                Some(&crate::workspace::storage::SpanBayBinding {
-                    workspace_id: "ws_b".into(),
-                    environment_id: None,
-                }),
-            )
+            .db()
+            .write(|tx| {
+                agent::set_session_spanbay_binding(
+                    tx,
+                    &chat_b.id,
+                    Some(&agent::SpanBayBinding {
+                        workspace_id: "ws_b".into(),
+                        environment_id: None,
+                    }),
+                )
+            })
             .unwrap();
 
         for cross_ref in [

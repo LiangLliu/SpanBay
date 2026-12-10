@@ -10,15 +10,19 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::{
+    DbConnection, StorageError, Tx, workspace,
+    workspace::{collection_revision, environment_revision},
+    write,
+};
 
 use crate::crypto::constant_time_eq;
 use crate::error::AppError;
 use crate::llm::events::LlmEvent;
 use crate::secrets::mask_secret_hint;
-use crate::storage::{collection_revision, environment_revision};
 use crate::workspace::{
-    AuthConfig, Collection, Environment, EnvironmentId, EnvironmentVariable, StorageError,
-    VariableResolutionSource, VariableScopes, WorkspaceId, WorkspaceStore,
+    AuthConfig, Collection, Environment, EnvironmentId, EnvironmentVariable,
+    VariableResolutionSource, VariableScopes, WorkspaceId,
 };
 
 use super::factory_service::new_entity_id;
@@ -26,7 +30,7 @@ use super::secret_hosts::normalize_declared_hosts;
 use super::undo_store::{UndoHeld, UndoStore};
 use super::{
     AppState, EnvironmentVariableInput, SaveEnvironmentInput, deleted_or_not_found,
-    ensure_workspace_exists, into_app_error,
+    ensure_workspace_exists,
 };
 use crate::error::ErrorCode;
 
@@ -269,39 +273,37 @@ fn name_clash(name: &str) -> AppError {
 /// Saves `environment`, mapping a name clash (found up front or raised by the unique index)
 /// to the validation message the field shows.
 pub(crate) fn save_environment_unique(
-    store: &WorkspaceStore,
+    tx: &Tx<'_>,
     environment: &Environment,
 ) -> Result<(), AppError> {
-    let taken = |store: &WorkspaceStore| {
-        store.environment_name_taken(
+    let taken = |tx: &Tx<'_>| {
+        workspace::environment_name_taken(
+            tx,
             &environment.workspace_id,
             &environment.name,
             &environment.id,
         )
     };
-    if taken(store).map_err(into_app_error)? {
+    if taken(tx)? {
         return Err(name_clash(&environment.name));
     }
-    match store.save_environment(environment) {
-        Err(error) if is_unique_violation(&error) && taken(store).unwrap_or(false) => {
+    match workspace::save_environment(tx, environment) {
+        Err(error) if is_unique_violation(&error) && taken(tx).unwrap_or(false) => {
             Err(name_clash(&environment.name))
         }
-        other => other.map_err(into_app_error),
+        other => other.map_err(AppError::from),
     }
 }
 
 /// The first of `candidates` no other environment of the workspace uses.
 pub fn first_free_environment_name(
-    store: &WorkspaceStore,
+    connection: &DbConnection,
     workspace_id: &WorkspaceId,
     own_id: &EnvironmentId,
     candidates: impl IntoIterator<Item = String>,
 ) -> Result<String, AppError> {
     for candidate in candidates {
-        if !store
-            .environment_name_taken(workspace_id, &candidate, own_id)
-            .map_err(into_app_error)?
-        {
+        if !workspace::environment_name_taken(connection, workspace_id, &candidate, own_id)? {
             return Ok(candidate);
         }
     }
@@ -322,56 +324,54 @@ pub fn environment_save_impl(
     state: &AppState,
     input: SaveEnvironmentInput,
 ) -> Result<EnvironmentDto, AppError> {
-    let mut environment =
-        Environment::new(&input.id, &input.workspace_id, &input.name).map_err(into_app_error)?;
-    let store = state.store();
-    ensure_workspace_exists(&store, environment.workspace_id.as_str())?;
-    let stored = store
-        .get_environment(&environment.workspace_id, &environment.id)
-        .map_err(into_app_error)?;
-    if let Some(base) = input.base_revision.as_deref() {
-        let current = stored.as_ref().map(environment_revision);
-        ensure_revision(current.as_deref(), base, "environment")?;
-    }
-    environment.color = input
-        .color
-        .unwrap_or_else(|| stored.as_ref().map_or_default(|stored| stored.color));
-    environment.proxy_url = match input.proxy_url {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            crate::llm::store::validate_proxy_url(trimmed)?;
-            trimmed.to_owned()
+    let mut environment = Environment::new(&input.id, &input.workspace_id, &input.name)?;
+    // Revision check, merge with the stored row and save are one transaction (no lost update).
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, environment.workspace_id.as_str())?;
+        let stored = workspace::get_environment(tx, &environment.workspace_id, &environment.id)?;
+        if let Some(base) = input.base_revision.as_deref() {
+            let current = stored.as_ref().map(environment_revision);
+            ensure_revision(current.as_deref(), base, "environment")?;
         }
-        None => stored
-            .as_ref()
-            .map_or_else(String::new, |stored| stored.proxy_url.clone()),
-    };
-    let stored_variables = stored.as_ref().map_or(&[][..], |stored| &stored.variables);
-    environment.variables =
-        variables_from_rows(input.variables, environment.id.as_str(), stored_variables)?;
-    environment.declared_hosts = match input.declared_hosts {
-        Some(hosts) => normalize_declared_hosts(hosts)?,
-        None => stored
-            .as_ref()
-            .map_or_else(Vec::new, |stored| stored.declared_hosts.clone()),
-    };
-    environment.confirm_before_send = input.confirm_before_send.unwrap_or_else(|| {
-        stored
-            .as_ref()
-            .is_some_and(|stored| stored.confirm_before_send)
-    });
-    environment.confirm_safe_methods = input.confirm_safe_methods.unwrap_or_else(|| {
-        stored
-            .as_ref()
-            .is_some_and(|stored| stored.confirm_safe_methods)
-    });
-    save_environment_unique(&store, &environment)?;
-    // The store stamps `guard_changed_at` when a flag changed; read the row back for it.
-    environment.guard_changed_at = store
-        .get_environment(&environment.workspace_id, &environment.id)
-        .map_err(into_app_error)?
-        .and_then(|saved| saved.guard_changed_at);
-    drop(store);
+        environment.color = input
+            .color
+            .unwrap_or_else(|| stored.as_ref().map_or_default(|stored| stored.color));
+        environment.proxy_url = match input.proxy_url {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                crate::llm::store::validate_proxy_url(trimmed)?;
+                trimmed.to_owned()
+            }
+            None => stored
+                .as_ref()
+                .map_or_else(String::new, |stored| stored.proxy_url.clone()),
+        };
+        let stored_variables = stored.as_ref().map_or(&[][..], |stored| &stored.variables);
+        environment.variables =
+            variables_from_rows(input.variables, environment.id.as_str(), stored_variables)?;
+        environment.declared_hosts = match input.declared_hosts {
+            Some(hosts) => normalize_declared_hosts(hosts)?,
+            None => stored
+                .as_ref()
+                .map_or_else(Vec::new, |stored| stored.declared_hosts.clone()),
+        };
+        environment.confirm_before_send = input.confirm_before_send.unwrap_or_else(|| {
+            stored
+                .as_ref()
+                .is_some_and(|stored| stored.confirm_before_send)
+        });
+        environment.confirm_safe_methods = input.confirm_safe_methods.unwrap_or_else(|| {
+            stored
+                .as_ref()
+                .is_some_and(|stored| stored.confirm_safe_methods)
+        });
+        save_environment_unique(tx, &environment)?;
+        // The store stamps `guard_changed_at` when a flag changed; read the row back for it.
+        environment.guard_changed_at =
+            workspace::get_environment(tx, &environment.workspace_id, &environment.id)?
+                .and_then(|saved| saved.guard_changed_at);
+        Ok(())
+    })?;
     state.sync.notify_changed();
     notify_environments_changed(
         state,
@@ -426,28 +426,23 @@ pub fn environment_list_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<EnvironmentDto>, AppError> {
-    let store = state.store();
-    let environments = store
-        .list_environments(&workspace_id)
-        .map_err(into_app_error)?;
+    let store = state.db().conn()?;
+    let environments = workspace::list_environments(&store, &workspace_id)?;
     Ok(environments.iter().map(EnvironmentDto::from).collect())
 }
 
 fn load_environment(
-    store: &WorkspaceStore,
+    connection: &DbConnection,
     workspace_id: &WorkspaceId,
     id: &EnvironmentId,
 ) -> Result<Environment, AppError> {
-    store
-        .get_environment(workspace_id, id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| {
-            AppError::not_found(format!(
-                "environment {} not found in workspace {}",
-                id.as_str(),
-                workspace_id.as_str()
-            ))
-        })
+    workspace::get_environment(connection, workspace_id, id)?.ok_or_else(|| {
+        AppError::not_found(format!(
+            "environment {} not found in workspace {}",
+            id.as_str(),
+            workspace_id.as_str()
+        ))
+    })
 }
 
 /// Hands the stored value of one secret variable to `write` (the desktop shell puts it on the
@@ -455,7 +450,7 @@ fn load_environment(
 /// The variable is looked up in the workspace's environment `environment_id`, or in the
 /// workspace globals when that is `None`. Caller-supplied ids are not authority: a variable of
 /// another workspace or environment, a plain variable and a secret with no stored value are all
-/// `NotFound`. The store lock is released before `write` runs.
+/// `NotFound`. The connection is returned before `write` runs.
 ///
 /// # Errors
 /// `NotFound` as above; whatever `write` returns.
@@ -466,20 +461,18 @@ pub fn environment_secret_copy_impl(
     variable_id: &str,
     write: impl FnOnce(&str) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     let value = {
-        let store = state.store();
+        let store = state.db().conn()?;
         let (owner, variables) = match environment_id {
             Some(id) => {
-                let id = EnvironmentId::new(id).map_err(into_app_error)?;
+                let id = EnvironmentId::new(id)?;
                 let environment = load_environment(&store, &workspace, &id)?;
                 (id.as_str().to_owned(), environment.variables)
             }
             None => (
                 workspace.as_str().to_owned(),
-                store
-                    .list_global_variables(workspace.as_str())
-                    .map_err(into_app_error)?,
+                workspace::list_global_variables(&store, workspace.as_str())?,
             ),
         };
         variables
@@ -500,23 +493,25 @@ pub fn environment_duplicate_impl(
     workspace_id: String,
     environment_id: String,
 ) -> Result<EnvironmentDto, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let source_id = EnvironmentId::new(&environment_id).map_err(into_app_error)?;
-    let store = state.store();
-    let mut copy = load_environment(&store, &workspace, &source_id)?;
-    copy.id = EnvironmentId::new(new_entity_id("env")).map_err(into_app_error)?;
-    let base = format!("{} copy", copy.name);
-    copy.name = first_free_environment_name(
-        &store,
-        &workspace,
-        &copy.id,
-        std::iter::once(base.clone()).chain((2_u32..).map(|n| format!("{base} {n}"))),
-    )?;
-    copy.guard_changed_at = None;
-    for variable in &mut copy.variables {
-        variable.id = new_entity_id("var");
-    }
-    save_environment_unique(&store, &copy)?;
+    let workspace = WorkspaceId::new(&workspace_id)?;
+    let source_id = EnvironmentId::new(&environment_id)?;
+    let copy = state.db().write(|tx| -> Result<_, AppError> {
+        let mut copy = load_environment(tx, &workspace, &source_id)?;
+        copy.id = EnvironmentId::new(new_entity_id("env"))?;
+        let base = format!("{} copy", copy.name);
+        copy.name = first_free_environment_name(
+            tx,
+            &workspace,
+            &copy.id,
+            std::iter::once(base.clone()).chain((2_u32..).map(|n| format!("{base} {n}"))),
+        )?;
+        copy.guard_changed_at = None;
+        for variable in &mut copy.variables {
+            variable.id = new_entity_id("var");
+        }
+        save_environment_unique(tx, &copy)?;
+        Ok(copy)
+    })?;
     state.sync.notify_changed();
     Ok(EnvironmentDto::from(&copy))
 }
@@ -541,17 +536,14 @@ pub(crate) fn environment_delete_at(
     id: &str,
     now: Instant,
 ) -> Result<UndoToken, AppError> {
-    let environment_id = EnvironmentId::new(id).map_err(into_app_error)?;
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let environment_id = EnvironmentId::new(id)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     state.env_undo.purge_at(now);
-    let store = state.store();
-    let environment = store
-        .get_environment(&workspace, &environment_id)
-        .map_err(into_app_error)?;
-    let deleted = store
-        .delete_environment(&workspace, &environment_id)
-        .map_err(into_app_error)?;
-    drop(store);
+    let (environment, deleted) = state.db().write(|tx| -> Result<_, AppError> {
+        let environment = workspace::get_environment(tx, &workspace, &environment_id)?;
+        let deleted = workspace::delete_environment(tx, &workspace, &environment_id)?;
+        Ok((environment, deleted))
+    })?;
     state.sync.notify_changed();
     deleted_or_not_found(deleted, "environment", id, workspace_id)?;
     let environment = environment
@@ -566,12 +558,11 @@ pub fn environment_delete_discarding_secrets(
     workspace_id: &str,
     id: &str,
 ) -> Result<(), AppError> {
-    let environment_id = EnvironmentId::new(id).map_err(into_app_error)?;
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let environment_id = EnvironmentId::new(id)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     let deleted = state
-        .store()
-        .delete_environment(&workspace, &environment_id)
-        .map_err(into_app_error)?;
+        .db()
+        .write(|tx| workspace::delete_environment(tx, &workspace, &environment_id))?;
     state.sync.notify_changed();
     deleted_or_not_found(deleted, "environment", id, workspace_id)
 }
@@ -593,27 +584,24 @@ pub(crate) fn environment_restore_at(
     token: &UndoToken,
     now: Instant,
 ) -> Result<EnvironmentDto, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     let environment = state
         .env_undo
         .peek_at(now, &workspace, &token.0)
         .ok_or_else(|| AppError::not_found("the deleted environment can no longer be restored"))?;
-    let store = state.store();
-    ensure_workspace_exists(&store, workspace.as_str())?;
-    if store
-        .environment_id_occupied(&environment.id)
-        .map_err(into_app_error)?
-    {
-        return Err(AppError::conflict(format!(
-            "environment {} already exists",
-            environment.id.as_str()
-        )));
-    }
-    save_environment_unique(&store, &environment).map_err(|error| match error {
-        AppError::Validation { message, .. } => AppError::conflict(message),
-        other => other,
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, workspace.as_str())?;
+        if workspace::environment_id_occupied(tx, &environment.id)? {
+            return Err(AppError::conflict(format!(
+                "environment {} already exists",
+                environment.id.as_str()
+            )));
+        }
+        save_environment_unique(tx, &environment).map_err(|error| match error {
+            AppError::Validation { message, .. } => AppError::conflict(message),
+            other => other,
+        })
     })?;
-    drop(store);
     state.env_undo.discard(&token.0);
     state.sync.notify_changed();
     Ok(EnvironmentDto::from(&environment))
@@ -634,15 +622,13 @@ pub fn environment_compare_impl(
     env_b: String,
     include_globals: Option<bool>,
 ) -> Result<Vec<CompareRowDto>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let left_id = EnvironmentId::new(&env_a).map_err(into_app_error)?;
-    let right_id = EnvironmentId::new(&env_b).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(&workspace_id)?;
+    let left_id = EnvironmentId::new(&env_a)?;
+    let right_id = EnvironmentId::new(&env_b)?;
     let (left, right, globals) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         let globals = if include_globals.unwrap_or(false) {
-            store
-                .list_global_variables(workspace.as_str())
-                .map_err(into_app_error)?
+            workspace::list_global_variables(&store, workspace.as_str())?
         } else {
             Vec::new()
         };
@@ -806,8 +792,7 @@ fn upsert_variable(
                 EnvironmentVariable::masked(key, value)
             } else {
                 EnvironmentVariable::plain(key, value)
-            }
-            .map_err(into_app_error)?;
+            }?;
             variable.id = new_entity_id("var");
             variables.push(variable);
         }
@@ -830,90 +815,88 @@ pub fn environment_variable_define(
     if key.is_empty() {
         return Err(AppError::validation("Name the variable"));
     }
-    let workspace = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(&input.workspace_id)?;
     // A value defined as a secret ("Store as secret…") must stop living in plaintext in the
     // history rows recorded before (see `scrub_history_value`).
     let scrub = input.is_secret.then(|| input.value.clone());
-    let store = state.store();
-    ensure_workspace_exists(&store, workspace.as_str())?;
-    let (owner_id, created) = match (input.scope, input.owner_id.as_deref()) {
-        (VariableScope::Environment, owner) => {
-            let (mut environment, created) = match owner {
-                Some(id) => {
-                    let id = EnvironmentId::new(id).map_err(into_app_error)?;
-                    (load_environment(&store, &workspace, &id)?, false)
-                }
-                None => {
-                    let id = EnvironmentId::new(new_entity_id("env")).map_err(into_app_error)?;
-                    let candidates = std::iter::once("Local".to_owned())
-                        .chain((2..100).map(|n| format!("Local {n}")));
-                    let name = first_free_environment_name(&store, &workspace, &id, candidates)?;
-                    let environment = Environment::new(id.as_str(), workspace.as_str(), &name)
-                        .map_err(into_app_error)?;
-                    (environment, true)
-                }
-            };
-            upsert_variable(
-                &mut environment.variables,
-                &key,
-                input.value,
-                input.is_secret,
-            )?;
-            save_environment_unique(&store, &environment)?;
-            (environment.id.as_str().to_owned(), created)
-        }
-        (VariableScope::Collection, Some(id)) => {
-            let id = crate::workspace::CollectionId::new(id).map_err(into_app_error)?;
-            let mut collection = store
-                .get_collection(&workspace, &id)
-                .map_err(into_app_error)?
-                .ok_or_else(|| {
-                    AppError::not_found(format!("collection {} not found", id.as_str()))
-                })?;
-            upsert_variable(
-                &mut collection.variables,
-                &key,
-                input.value,
-                input.is_secret,
-            )?;
-            store.save_collection(&collection).map_err(into_app_error)?;
-            (id.as_str().to_owned(), false)
-        }
-        (VariableScope::Collection, None) => {
-            return Err(AppError::validation(
+    let store = state.db().conn()?;
+    let (owner_id, created) = write(&store, |tx| -> Result<_, AppError> {
+        ensure_workspace_exists(&store, workspace.as_str())?;
+        match (input.scope, input.owner_id.as_deref()) {
+            (VariableScope::Environment, owner) => {
+                let (mut environment, created) = match owner {
+                    Some(id) => {
+                        let id = EnvironmentId::new(id)?;
+                        (load_environment(tx, &workspace, &id)?, false)
+                    }
+                    None => {
+                        let id = EnvironmentId::new(new_entity_id("env"))?;
+                        let candidates = std::iter::once("Local".to_owned())
+                            .chain((2..100).map(|n| format!("Local {n}")));
+                        let name = first_free_environment_name(tx, &workspace, &id, candidates)?;
+                        let environment = Environment::new(id.as_str(), workspace.as_str(), &name)?;
+                        (environment, true)
+                    }
+                };
+                upsert_variable(
+                    &mut environment.variables,
+                    &key,
+                    input.value,
+                    input.is_secret,
+                )?;
+                save_environment_unique(tx, &environment)?;
+                Ok((environment.id.as_str().to_owned(), created))
+            }
+            (VariableScope::Collection, Some(id)) => {
+                let id = crate::workspace::CollectionId::new(id)?;
+                let mut collection =
+                    workspace::get_collection(tx, &workspace, &id)?.ok_or_else(|| {
+                        AppError::not_found(format!("collection {} not found", id.as_str()))
+                    })?;
+                upsert_variable(
+                    &mut collection.variables,
+                    &key,
+                    input.value,
+                    input.is_secret,
+                )?;
+                workspace::save_collection(tx, &collection)?;
+                Ok((id.as_str().to_owned(), false))
+            }
+            (VariableScope::Collection, None) => Err(AppError::validation(
                 "Choose the collection to define the variable in",
-            ));
+            )),
+            (VariableScope::Global, _) => {
+                let mut globals = workspace::list_global_variables(tx, workspace.as_str())?;
+                upsert_variable(&mut globals, &key, input.value, input.is_secret)?;
+                workspace::save_global_variables(tx, workspace.as_str(), &globals)?;
+                Ok((workspace.as_str().to_owned(), false))
+            }
+            (VariableScope::AppGlobal, _) => {
+                let mut app_globals = workspace::list_app_global_variables(tx)?;
+                upsert_variable(&mut app_globals, &key, input.value, input.is_secret)?;
+                workspace::save_app_global_variables(tx, &app_globals)?;
+                Ok(("app_global".to_owned(), false))
+            }
         }
-        (VariableScope::Global, _) => {
-            let mut globals = store
-                .list_global_variables(workspace.as_str())
-                .map_err(into_app_error)?;
-            upsert_variable(&mut globals, &key, input.value, input.is_secret)?;
-            store
-                .save_global_variables(workspace.as_str(), &globals)
-                .map_err(into_app_error)?;
-            (workspace.as_str().to_owned(), false)
-        }
-        (VariableScope::AppGlobal, _) => {
-            let mut app_globals = store.list_app_global_variables().map_err(into_app_error)?;
-            upsert_variable(&mut app_globals, &key, input.value, input.is_secret)?;
-            store
-                .save_app_global_variables(&app_globals)
-                .map_err(into_app_error)?;
-            ("app_global".to_owned(), false)
-        }
-    };
+    })?;
     // The variable is committed: a failed scrub is logged, not returned, so the caller still
     // swaps the literal for `{{key}}` and the environments UI still hears of the variable.
-    if let Some(value) = scrub
-        && let Err(error) =
-            store.scrub_history_value(workspace.as_str(), &value, &format!("{{{{{key}}}}}"))
-    {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Warn,
-            "environment.secret",
-            &format!("could not rewrite the new secret {key} in the history: {error}"),
-        );
+    if let Some(value) = scrub {
+        let rewritten = write(&store, |tx| {
+            workspace::scrub_history_value(
+                tx,
+                workspace.as_str(),
+                &value,
+                &format!("{{{{{key}}}}}"),
+            )
+        });
+        if let Err(error) = rewritten {
+            crate::logging::log_line(
+                crate::logging::LogLevel::Warn,
+                "environment.secret",
+                &format!("could not rewrite the new secret {key} in the history: {error}"),
+            );
+        }
     }
     drop(store);
     state.sync.notify_changed();
@@ -969,36 +952,30 @@ pub fn environment_resolved_list_impl(
     environment_id: Option<String>,
     collection_id: Option<String>,
 ) -> Result<Vec<ResolvedVariable>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(&workspace_id)?;
     let (environment, collection, globals, global_profile, app_globals) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         let environment = match environment_id.as_deref() {
             Some(id) => {
-                let id = EnvironmentId::new(id).map_err(into_app_error)?;
+                let id = EnvironmentId::new(id)?;
                 load_environment(&store, &workspace, &id)?.variables
             }
             None => Vec::new(),
         };
         let collection = match collection_id.as_deref() {
             Some(id) => {
-                let id = crate::workspace::CollectionId::new(id).map_err(into_app_error)?;
-                store
-                    .get_collection(&workspace, &id)
-                    .map_err(into_app_error)?
+                let id = crate::workspace::CollectionId::new(id)?;
+                workspace::get_collection(&store, &workspace, &id)?
                     .map(|collection| collection.variables)
                     .unwrap_or_default()
             }
             None => Vec::new(),
         };
-        let globals = store
-            .list_global_variables(workspace.as_str())
-            .map_err(into_app_error)?;
-        let global_profile = store
-            .active_global_profile()
-            .map_err(into_app_error)?
+        let globals = workspace::list_global_variables(&store, workspace.as_str())?;
+        let global_profile = workspace::active_global_profile(&store)?
             .map(|profile| profile.variables)
             .unwrap_or_default();
-        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
+        let app_globals = workspace::list_app_global_variables(&store)?;
         (
             environment,
             collection,

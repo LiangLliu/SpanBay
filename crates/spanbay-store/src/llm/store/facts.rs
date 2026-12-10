@@ -1,25 +1,23 @@
 //! The stored evidence behind every provider status.
 //!
 //! Single responsibility: gather, with a few indexed reads, the SQLite-side inputs of
-//! [`crate::llm::status::provider_status`] for every provider. Circuit and health data live in
+//! [`spanbay_llm_domain::llm::status::provider_status`] for every provider. Circuit and health data live in
 //! memory and are merged by the use-case layer (`open_circuits`, `pairs`).
 
 use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params};
 
-use super::{
-    Provider, ProviderKey, ProviderModel, db, list_keys, list_models, list_providers, to_u64,
-};
-use crate::llm::failure::FailureKind;
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::status::{
+use super::{Provider, ProviderKey, ProviderModel, list_keys, list_models, list_providers, to_u64};
+use crate::StorageError;
+use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm_domain::llm::records::{balance_signal, decisive_test};
+use spanbay_llm_domain::llm::status::{
     BalanceSignal, FRESH_MS, GatewayAttempt, GatewayOutcome, ModelEvidence, OUTAGE_WINDOW_MS,
     StatusInputs,
 };
-use crate::llm::wire::AuthStyle;
-use spanbay_base::error::AppError;
-use spanbay_llm_domain::llm::records::{balance_signal, decisive_test};
+use spanbay_model::wire::AuthStyle;
 
 /// Forwarded traffic of a provider, newest first (`?1` provider, `?2` earliest start).
 /// The reader stops once the success, outage and TTFT samples are complete.
@@ -55,35 +53,31 @@ fn status_of(ok: bool, word: &str) -> ProbeStatus {
 }
 
 /// Every stored latest result with its provider, newest first.
-fn result_facts(connection: &Connection) -> Result<Vec<ResultFact>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT k.provider_id, r.key_id, r.model_id, r.test, r.ok, r.status_word, r.ttft_ms, \
+fn result_facts(connection: &Connection) -> Result<Vec<ResultFact>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT k.provider_id, r.key_id, r.model_id, r.test, r.ok, r.status_word, r.ttft_ms, \
                  r.checked_at_ms, r.run_id, r.status \
              FROM llm_probe_results r JOIN llm_keys k ON k.id = r.key_id \
              ORDER BY r.checked_at_ms DESC",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map([], |row| {
-            let ok = row.get::<_, i64>(4)? != 0;
-            Ok(ResultFact {
-                provider_id: row.get(0)?,
-                key_id: row.get(1)?,
-                model_id: row.get(2)?,
-                test: row.get(3)?,
-                ok,
-                status: status_of(ok, &row.get::<_, String>(5)?),
-                ttft_ms: row.get::<_, Option<i64>>(6)?.map(to_u64),
-                checked_at_ms: row.get(7)?,
-                run_id: row.get(8)?,
-                http_status: row
-                    .get::<_, Option<i64>>(9)?
-                    .and_then(|code| u16::try_from(code).ok()),
-            })
+    )?;
+    let rows = statement.query_map([], |row| {
+        let ok = row.get::<_, i64>(4)? != 0;
+        Ok(ResultFact {
+            provider_id: row.get(0)?,
+            key_id: row.get(1)?,
+            model_id: row.get(2)?,
+            test: row.get(3)?,
+            ok,
+            status: status_of(ok, &row.get::<_, String>(5)?),
+            ttft_ms: row.get::<_, Option<i64>>(6)?.map(to_u64),
+            checked_at_ms: row.get(7)?,
+            run_id: row.get(8)?,
+            http_status: row
+                .get::<_, Option<i64>>(9)?
+                .and_then(|code| u16::try_from(code).ok()),
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 #[derive(Default)]
@@ -201,39 +195,32 @@ fn gateway_evidence(
     provider_id: &str,
     now_ms: i64,
     inputs: &mut StatusInputs,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let fresh_since = now_ms - FRESH_MS;
     let outage_since = now_ms - OUTAGE_WINDOW_MS;
-    let mut statement = connection
-        .prepare_cached(GATEWAY_EVIDENCE_SQL)
-        .map_err(db)?;
-    let mut rows = statement
-        .query(params![provider_id, fresh_since.min(outage_since)])
-        .map_err(db)?;
-    while let Some(row) = rows.next().map_err(db)? {
-        let started: i64 = row.get(0).map_err(db)?;
-        let success: bool = row.get(5).map_err(db)?;
+    let mut statement = connection.prepare_cached(GATEWAY_EVIDENCE_SQL)?;
+    let mut rows = statement.query(params![provider_id, fresh_since.min(outage_since)])?;
+    while let Some(row) = rows.next()? {
+        let started: i64 = row.get(0)?;
+        let success: bool = row.get(5)?;
         if started >= fresh_since && success {
             if inputs.newest_gateway_success_ms.is_none() {
-                inputs.newest_gateway_success_ms = Some(row.get(1).map_err(db)?);
+                inputs.newest_gateway_success_ms = Some(row.get(1)?);
             }
             if inputs.gateway_ttft_ms.len() < 20
-                && row.get::<_, bool>(6).map_err(db)?
-                && let Some(ttft) = row.get::<_, Option<i64>>(7).map_err(db)?
+                && row.get::<_, bool>(6)?
+                && let Some(ttft) = row.get::<_, Option<i64>>(7)?
             {
                 inputs.gateway_ttft_ms.push(to_u64(ttft));
             }
         }
-        if started >= outage_since
-            && inputs.recent_gateway.len() < 3
-            && row.get::<_, bool>(8).map_err(db)?
-        {
+        if started >= outage_since && inputs.recent_gateway.len() < 3 && row.get::<_, bool>(8)? {
             inputs.recent_gateway.push(GatewayAttempt {
-                at_ms: row.get(1).map_err(db)?,
+                at_ms: row.get(1)?,
                 outcome: gateway_outcome(
-                    row.get(2).map_err(db)?,
-                    &row.get::<_, String>(3).map_err(db)?,
-                    row.get::<_, Option<String>>(4).map_err(db)?.as_deref(),
+                    row.get(2)?,
+                    &row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?.as_deref(),
                 ),
             });
         }
@@ -319,11 +306,11 @@ fn provider_inputs(
 /// merges it.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn provider_status_facts(
     connection: &Connection,
     now_ms: i64,
-) -> Result<Vec<StatusInputs>, AppError> {
+) -> Result<Vec<StatusInputs>, StorageError> {
     let providers = list_providers(connection)?;
     let keys = list_keys(connection, None)?;
     let models = list_models(connection, None)?;

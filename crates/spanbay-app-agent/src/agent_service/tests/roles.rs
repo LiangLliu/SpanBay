@@ -39,8 +39,9 @@ fn set_capability(state: &AppState, model: &str, capability: Capability, support
     let mut overrides = ModelCapabilities::default();
     overrides.apply(capability, supported, CapabilitySource::UserOverride);
     state
-        .with_llm_connection(|c| {
-            crate::llm::store::set_model_capabilities_override(c, "fake", model, &overrides)
+        .db()
+        .write(|tx| {
+            crate::llm::store::set_model_capabilities_override(tx, "fake", model, &overrides)
         })
         .unwrap();
     state.llm.touch();

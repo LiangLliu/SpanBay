@@ -17,10 +17,10 @@ pub use spanbay_model::catalog_entry::CatalogEntry;
 pub use spanbay_model::model_catalog::ModelRecord;
 use spanbay_model::model_catalog::{CatalogKind, CatalogSource};
 
-use spanbay_base::error::AppError;
+use crate::StorageError;
 use spanbay_llm_domain::llm::models_dev;
 
-use crate::sqlite::{escape_like, i64_from_usize};
+use crate::sql::{escape_like, i64_from_usize};
 
 mod grouping;
 mod index;
@@ -36,8 +36,12 @@ mod user_models;
 #[cfg(test)]
 pub(crate) use grouping::regroup;
 pub use index::CatalogIndex;
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) use list::list_page;
+#[cfg(any(test, feature = "test-support"))]
+pub use list::list_page;
 pub(crate) use list::{PRICING_COLUMNS, model_row, pricing_from_row};
-pub use list::{list_catalog_families, list_page, list_page_with};
+pub use list::{list_catalog_families, list_page_with};
 pub use models_dev::{download, parse_remote};
 pub use offers::ModelOffers;
 #[cfg(test)]
@@ -45,6 +49,9 @@ pub(crate) use offers::offers_of_many;
 pub(crate) use offers::{load_index_and_offers, offers_of};
 pub use records::apply_sync;
 pub(crate) use resolve::rekey_pricing;
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) use resolve::resolve;
+#[cfg(any(test, feature = "test-support"))]
 pub use resolve::resolve;
 pub use sync_state::{
     CatalogStatus, auto_sync_due, record_failure, save_config, status, sync_status,
@@ -65,11 +72,6 @@ const COLUMNS: &str = "family, family_name, model_id, name, kind, context_tokens
 /// `index::tie_key` ranks rows the same way in memory: the two must change together; the test
 /// `index_matches_sql_lookup_for_every_fallback_form` checks their parity.
 const TIE_ORDER: &str = "CASE WHEN canonical_id = '' OR substr(canonical_id, 1, length(family) + 1) = family || '/' THEN 0 ELSE 1 END, CASE WHEN input_per_mtok IS NOT NULL AND output_per_mtok IS NOT NULL THEN 0 ELSE 1 END, family";
-
-/// A `SQLite` failure of a catalog query as [`AppError::Database`].
-fn db_error(error: rusqlite::Error) -> AppError {
-    AppError::database(format!("Model catalog database error: {error}"))
-}
 
 /// A token limit column; a negative value reads as unknown.
 pub(super) fn tokens(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u64>> {
@@ -195,10 +197,13 @@ fn lookup_ids(model_id: &str) -> impl Iterator<Item = &str> {
 /// share most ids; `TIE_ORDER` picks among them.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn lookup_record(conn: &Connection, model_id: &str) -> Result<Option<ModelRecord>, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub(crate) fn lookup_record(
+    conn: &Connection,
+    model_id: &str,
+) -> Result<Option<ModelRecord>, StorageError> {
     for id in lookup_ids(model_id) {
-        if let Some(record) = lookup_forms(conn, id).map_err(db_error)? {
+        if let Some(record) = lookup_forms(conn, id)? {
             return Ok(Some(record));
         }
     }
@@ -208,8 +213,11 @@ pub fn lookup_record(conn: &Connection, model_id: &str) -> Result<Option<ModelRe
 /// [`lookup_record`] as the frozen [`CatalogEntry`] view.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn lookup(conn: &Connection, model_id: &str) -> Result<Option<CatalogEntry>, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub(crate) fn lookup(
+    conn: &Connection,
+    model_id: &str,
+) -> Result<Option<CatalogEntry>, StorageError> {
     Ok(lookup_record(conn, model_id)?.map(|record| CatalogEntry::from(&record)))
 }
 
@@ -217,8 +225,12 @@ pub fn lookup(conn: &Connection, model_id: &str) -> Result<Option<CatalogEntry>,
 /// `TIE_ORDER` — ordered by id.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<CatalogEntry>, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn search(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<CatalogEntry>, StorageError> {
     let escaped = escape_like(query.trim());
     let limit = i64_from_usize(limit);
     let run = || -> rusqlite::Result<Vec<CatalogEntry>> {
@@ -234,5 +246,5 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Catalo
         })?
         .collect()
     };
-    run().map_err(db_error)
+    run().map_err(StorageError::from)
 }

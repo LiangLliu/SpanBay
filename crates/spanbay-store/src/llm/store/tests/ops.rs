@@ -6,16 +6,6 @@ use std::collections::BTreeMap;
 use rusqlite::Connection;
 
 use super::{connection, key, model, provider, raw_text, secret, seeded};
-use crate::llm::balance_state::{
-    BalanceAuth, BalanceReport, BalanceScope, BalanceUnit, CustomBalanceQuery, ResolvedHeaders,
-    StoredBalance, UnitName,
-};
-use crate::llm::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
-use crate::llm::probe::apply::{ApplyReport, PreviousState};
-use crate::llm::probe::capability::CapabilityUpdate;
-use crate::llm::probe::run::CellRecord;
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::status::{ProviderStatus, ReasonCode, provider_status};
 use crate::llm::store::sniff_create::record_sniff_checks;
 use crate::llm::store::{
     KeyCheck, ListedModel, MAX_APPLY_LOG, ModelSource, NewKeyFromSniff, NewProviderFromSniff,
@@ -25,10 +15,21 @@ use crate::llm::store::{
     save_key, save_model, set_custom_balance, set_model_capabilities_override,
     set_models_enabled_bulk, undo_bulk,
 };
-use crate::llm::wire::GatewayFamily;
+use crate::write;
 use spanbay_base::error::AppError;
+use spanbay_llm_domain::llm::balance_state::{
+    BalanceAuth, BalanceReport, BalanceScope, BalanceUnit, CustomBalanceQuery, ResolvedHeaders,
+    StoredBalance, UnitName,
+};
+use spanbay_llm_domain::llm::probe::apply::{ApplyReport, PreviousState};
+use spanbay_llm_domain::llm::probe::capability::CapabilityUpdate;
+use spanbay_llm_domain::llm::probe::run::CellRecord;
+use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_llm_domain::llm::sniff_summary::SniffSummary;
+use spanbay_llm_domain::llm::status::{ProviderStatus, ReasonCode, provider_status};
+use spanbay_model::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
 use spanbay_model::model_catalog::{ModelPricing, PricingMode};
+use spanbay_model::wire::GatewayFamily;
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -105,7 +106,7 @@ fn create_from_sniff_rollback_and_key_checks() {
     let mut bad = new_provider(accepted());
     bad.models.push((listed("  "), true));
     assert!(matches!(
-        create_provider_from_sniff(&c, &bad, NOW),
+        write(&c, |tx| create_provider_from_sniff(tx, &bad, NOW)).map_err(AppError::from),
         Err(AppError::Validation { .. })
     ));
     assert!(get_provider(&c, "p1").unwrap().is_none());
@@ -118,7 +119,7 @@ fn create_from_sniff_rollback_and_key_checks() {
         output_per_mtok: Some(10.0),
         ..ModelPricing::dynamic("", "chat-1")
     }];
-    let created = create_provider_from_sniff(&c, &priced, NOW).unwrap();
+    let created = write(&c, |tx| create_provider_from_sniff(tx, &priced, NOW)).unwrap();
     assert_eq!(created.gateway_family, GatewayFamily::NewApi);
     // The price the host's list declared is the provider's own row of the model.
     let rows = list_pricing(&c, Some("chat-1")).unwrap();
@@ -155,7 +156,12 @@ fn create_from_sniff_rollback_and_key_checks() {
             .all(|r| r.run_id.as_deref() == Some("sniff:rep1"))
     );
     assert!(matches!(
-        create_provider_from_sniff(&c, &new_provider(accepted()), NOW),
+        write(&c, |tx| create_provider_from_sniff(
+            tx,
+            &new_provider(accepted()),
+            NOW
+        ))
+        .map_err(AppError::from),
         Err(AppError::Conflict { .. })
     ));
 
@@ -169,7 +175,10 @@ fn create_from_sniff_rollback_and_key_checks() {
         },
         ..accepted()
     };
-    create_provider_from_sniff(&c2, &new_provider(rejected), NOW).unwrap();
+    write(&c2, |tx| {
+        create_provider_from_sniff(tx, &new_provider(rejected), NOW)
+    })
+    .unwrap();
     let facts = provider_status_facts(&c2, NOW + 1_000)
         .unwrap()
         .into_iter()
@@ -181,7 +190,10 @@ fn create_from_sniff_rollback_and_key_checks() {
         (ProviderStatus::NeedsAttention, ReasonCode::AllKeysRejected)
     );
 
-    save_key(&c2, &key("k2", "p1"), Some("sk-secret-123456"), 1).unwrap();
+    write(&c2, |tx| {
+        save_key(tx, &key("k2", "p1"), Some("sk-secret-123456"), 1)
+    })
+    .unwrap();
     let down = SniffChecks {
         connectivity: KeyCheck {
             ok: false,
@@ -190,14 +202,23 @@ fn create_from_sniff_rollback_and_key_checks() {
         },
         ..accepted()
     };
-    record_sniff_checks(&c2, "p1", "k2", &down, NOW).unwrap();
+    write(&c2, |tx| record_sniff_checks(tx, "p1", "k2", &down, NOW)).unwrap();
     let conn = list_probe_results(&c2, Some("k2"))
         .unwrap()
         .into_iter()
         .find(|r| r.test == "connectivity")
         .unwrap();
     assert_eq!(conn.status_word, "unreachable");
-    assert!(record_sniff_checks(&c2, "p1", "nope", &accepted(), NOW).is_err());
+    assert!(
+        write(&c2, |tx| record_sniff_checks(
+            tx,
+            "p1",
+            "nope",
+            &accepted(),
+            NOW
+        ))
+        .is_err()
+    );
 }
 
 #[test]
@@ -207,33 +228,40 @@ fn bulk_switches_and_probe_applies_are_undone() {
     for id in ["m0", "m1", "m2"] {
         let mut m = model("p1", id);
         m.enabled = false;
-        save_model(&c, &m).unwrap();
+        write(&c, |tx| save_model(tx, &m)).unwrap();
     }
 
-    let noop = set_models_enabled_bulk(
-        &c,
-        "p1",
-        &[("m0".to_owned(), false), ("ghost".to_owned(), true)],
-        NOW,
-    )
+    let noop = write(&c, |tx| {
+        set_models_enabled_bulk(
+            tx,
+            "p1",
+            &[("m0".to_owned(), false), ("ghost".to_owned(), true)],
+            NOW,
+        )
+    })
     .unwrap();
     assert!(noop.previous.is_empty() && get_probe_apply(&c, &noop.id).unwrap().is_none());
 
-    let report = set_models_enabled_bulk(
-        &c,
-        "p1",
-        &[
-            ("m0".to_owned(), true),
-            ("m0".to_owned(), false),
-            ("m1".to_owned(), true),
-            ("m2".to_owned(), true),
-        ],
-        NOW,
-    )
+    let report = write(&c, |tx| {
+        set_models_enabled_bulk(
+            tx,
+            "p1",
+            &[
+                ("m0".to_owned(), true),
+                ("m0".to_owned(), false),
+                ("m1".to_owned(), true),
+                ("m2".to_owned(), true),
+            ],
+            NOW,
+        )
+    })
     .unwrap();
     assert_eq!(report.previous.len(), 3);
-    set_models_enabled_bulk(&c, "p1", &[("m1".to_owned(), false)], NOW + 1).unwrap();
-    let undone = undo_bulk(&c, &report.id).unwrap();
+    write(&c, |tx| {
+        set_models_enabled_bulk(tx, "p1", &[("m1".to_owned(), false)], NOW + 1)
+    })
+    .unwrap();
+    let undone = write(&c, |tx| undo_bulk(tx, &report.id)).unwrap();
     assert_eq!(
         (undone.restored, undone.kept),
         (
@@ -242,11 +270,14 @@ fn bulk_switches_and_probe_applies_are_undone() {
         )
     );
     assert!(matches!(
-        undo_bulk(&c, &report.id),
+        write(&c, |tx| undo_bulk(tx, &report.id)).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
 
-    insert_models_from_sniff(&c, "p1", &[(listed("fresh"), true)], NOW).unwrap();
+    write(&c, |tx| {
+        insert_models_from_sniff(tx, "p1", &[(listed("fresh"), true)], NOW)
+    })
+    .unwrap();
     let apply = ApplyReport {
         enabled: vec![],
         disabled: vec![],
@@ -258,12 +289,18 @@ fn bulk_switches_and_probe_applies_are_undone() {
         }],
         capabilities: Vec::new(),
     };
-    record_probe_apply(&c, "apply-0", "run-1", "p1", &apply, NOW).unwrap();
-    undo_bulk(&c, "apply-0").unwrap();
+    write(&c, |tx| {
+        record_probe_apply(tx, "apply-0", "run-1", "p1", &apply, NOW)
+    })
+    .unwrap();
+    write(&c, |tx| undo_bulk(tx, "apply-0")).unwrap();
     assert!(!get_model(&c, "p1", "fresh").unwrap().unwrap().enabled);
 
     for n in 0..=MAX_APPLY_LOG {
-        record_probe_apply(&c, &format!("a-{n}"), "run", "p1", &apply, NOW + n as i64).unwrap();
+        write(&c, |tx| {
+            record_probe_apply(tx, &format!("a-{n}"), "run", "p1", &apply, NOW + n as i64)
+        })
+        .unwrap();
     }
     assert!(get_probe_apply(&c, "a-0").unwrap().is_none());
     assert!(
@@ -277,7 +314,7 @@ fn bulk_switches_and_probe_applies_are_undone() {
 fn measured_capabilities_move_only_by_measurement() {
     let c = connection();
     seeded(&c, "p1", "k1");
-    save_model(&c, &model("p1", "m")).unwrap();
+    write(&c, |tx| save_model(tx, &model("p1", "m"))).unwrap();
     let upd = |measurement| {
         [CapabilityUpdate {
             capability: Capability::Tools,
@@ -286,8 +323,14 @@ fn measured_capabilities_move_only_by_measurement() {
         }]
     };
     let tools = |c: &Connection| get_model(c, "p1", "m").unwrap().unwrap().capabilities.tools;
-    record_measured(&c, "p1", "m", &upd(Measurement::NotObserved), 1).unwrap();
-    record_measured(&c, "p1", "m", &upd(Measurement::NotObserved), 2).unwrap();
+    write(&c, |tx| {
+        record_measured(tx, "p1", "m", &upd(Measurement::NotObserved), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        record_measured(tx, "p1", "m", &upd(Measurement::NotObserved), 2)
+    })
+    .unwrap();
     assert_eq!((tools(&c).samples, tools(&c).not_observed), (2, true));
 
     let cell = CellRecord {
@@ -310,17 +353,41 @@ fn measured_capabilities_move_only_by_measurement() {
         capability: Some(upd(Measurement::No)[0]),
     };
     // A probe result is evidence only: persisting it leaves the matrix alone.
-    persist_cell(&c, "run-1", &cell, 9_500).unwrap();
+    write(&c, |tx| persist_cell(tx, "run-1", &cell, 9_500)).unwrap();
     assert_eq!((tools(&c).samples, tools(&c).not_observed), (2, true));
 
-    record_measured(&c, "p1", "m", &upd(Measurement::Yes), 10_000).unwrap();
-    assert!(!record_measured(&c, "p1", "m", &upd(Measurement::NotObserved), 11_000).unwrap());
+    write(&c, |tx| {
+        record_measured(tx, "p1", "m", &upd(Measurement::Yes), 10_000)
+    })
+    .unwrap();
+    assert!(
+        !write(&c, |tx| record_measured(
+            tx,
+            "p1",
+            "m",
+            &upd(Measurement::NotObserved),
+            11_000
+        ))
+        .unwrap()
+    );
     assert!(tools(&c).supported);
 
     let mut matrix = ModelCapabilities::default();
     matrix.apply(Capability::Tools, false, CapabilitySource::UserOverride);
-    set_model_capabilities_override(&c, "p1", "m", &matrix).unwrap();
-    assert!(!record_measured(&c, "p1", "m", &upd(Measurement::Yes), 12_000).unwrap());
+    write(&c, |tx| {
+        set_model_capabilities_override(tx, "p1", "m", &matrix)
+    })
+    .unwrap();
+    assert!(
+        !write(&c, |tx| record_measured(
+            tx,
+            "p1",
+            "m",
+            &upd(Measurement::Yes),
+            12_000
+        ))
+        .unwrap()
+    );
 }
 
 #[test]
@@ -342,18 +409,19 @@ fn a_custom_balance_needs_a_scope_and_a_confirmed_other_host() {
         resolved_headers: ResolvedHeaders::default(),
     };
     assert!(matches!(
-        set_custom_balance(
-            &c,
+        write(&c, |tx| set_custom_balance(
+            tx,
             "p1",
             Some(&make("https://example.test/b", None, false)),
             &BTreeMap::new(),
             1
-        ),
+        ))
+        .map_err(AppError::from),
         Err(AppError::Validation { .. })
     ));
     assert!(matches!(
-        set_custom_balance(
-            &c,
+        write(&c, |tx| set_custom_balance(
+            tx,
             "p1",
             Some(&make(
                 "https://billing.other.test/b",
@@ -362,20 +430,23 @@ fn a_custom_balance_needs_a_scope_and_a_confirmed_other_host() {
             )),
             &BTreeMap::new(),
             1
-        ),
+        ))
+        .map_err(AppError::from),
         Err(AppError::ConfirmationRequired { .. })
     ));
-    set_custom_balance(
-        &c,
-        "p1",
-        Some(&make(
-            "https://billing.other.test/b",
-            Some(BalanceScope::Account),
-            true,
-        )),
-        &BTreeMap::new(),
-        2,
-    )
+    write(&c, |tx| {
+        set_custom_balance(
+            tx,
+            "p1",
+            Some(&make(
+                "https://billing.other.test/b",
+                Some(BalanceScope::Account),
+                true,
+            )),
+            &BTreeMap::new(),
+            2,
+        )
+    })
     .unwrap();
     assert!(
         get_provider(&c, "p1")
@@ -385,17 +456,19 @@ fn a_custom_balance_needs_a_scope_and_a_confirmed_other_host() {
             .unwrap()
             .cross_host
     );
-    set_custom_balance(
-        &c,
-        "p1",
-        Some(&make(
-            "https://example.test/b",
-            Some(BalanceScope::Key),
-            true,
-        )),
-        &BTreeMap::new(),
-        3,
-    )
+    write(&c, |tx| {
+        set_custom_balance(
+            tx,
+            "p1",
+            Some(&make(
+                "https://example.test/b",
+                Some(BalanceScope::Key),
+                true,
+            )),
+            &BTreeMap::new(),
+            3,
+        )
+    })
     .unwrap();
     assert!(
         raw_text(&c, "SELECT custom_balance_json FROM llm_providers")

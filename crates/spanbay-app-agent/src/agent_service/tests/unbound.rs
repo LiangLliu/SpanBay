@@ -5,6 +5,8 @@
 
 use std::collections::BTreeSet;
 
+use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
+
 use super::run::{chat, events, input, wait_terminal, watch, world};
 use super::upstream::{call_answer, has_tool_result, offers, text_answer};
 use super::*;
@@ -14,7 +16,6 @@ use crate::agent_tools::spanbay::WORKSPACE_SCOPED;
 use crate::llm::hub::text_of;
 use crate::settings::ToolApproval;
 use crate::workspace::Workspace;
-use crate::workspace::storage::SpanBayBinding;
 
 use super::super::agent_run_start_impl;
 use super::super::resolve::resolve;
@@ -36,19 +37,22 @@ fn tool_names(resolved: &super::super::resolve::Resolved) -> BTreeSet<String> {
 }
 
 fn bind(state: &AppState, session_id: &str, workspace: &str) {
-    let store = state.store();
-    store
-        .save_workspace(&Workspace::new("ws_bound", workspace).unwrap())
-        .unwrap();
-    store
-        .set_session_spanbay_binding(
+    let store = state.db().conn().unwrap();
+    write(&store, |tx| {
+        workspace::save_workspace(tx, &Workspace::new("ws_bound", workspace).unwrap())
+    })
+    .unwrap();
+    write(&store, |tx| {
+        agent::set_session_spanbay_binding(
+            tx,
             session_id,
             Some(&SpanBayBinding {
                 workspace_id: "ws_bound".to_owned(),
                 environment_id: None,
             }),
         )
-        .unwrap();
+    })
+    .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -78,8 +82,13 @@ async fn binding_a_workspace_brings_the_scoped_tools_and_its_name_into_the_next_
     assert_ne!(before.fingerprint, after.fingerprint);
     // A deleted workspace reads as unbound again.
     state
-        .store()
-        .delete_workspace(&crate::workspace::WorkspaceId::new("ws_bound").unwrap())
+        .db()
+        .write(|tx| {
+            workspace::delete_workspace(
+                tx,
+                &crate::workspace::WorkspaceId::new("ws_bound").unwrap(),
+            )
+        })
         .unwrap();
     let gone = resolve(&state, &chat, &ModelInfo::default(), Role::Main, false).await;
     assert!(tool_names(&gone).is_disjoint(&scoped()));

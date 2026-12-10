@@ -2,6 +2,8 @@
 
 use std::{collections::BTreeMap, fs, time::Duration};
 
+use spanbay_store::{workspace, write};
+
 use super::support::*;
 use crate::app::execution_service::{
     apply_script_variables, persist_script_state, response_cookie_entries, script_input,
@@ -35,7 +37,10 @@ fn state_with_workspaces(ids: &[&str]) -> AppState {
 }
 
 fn save_request(state: &AppState, request: &Request) {
-    state.store().save_request(request).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, request))
+        .unwrap();
 }
 
 fn var_input(key: &str, value: &str, is_secret: bool) -> EnvironmentVariableInput {
@@ -109,18 +114,20 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
     .unwrap();
     request.collection_id = Some(collection.id.clone());
     {
-        let store = state.store();
-        store.save_collection(&collection).unwrap();
-        store.save_environment(&environment).unwrap();
-        store
-            .save_global_variables(
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
+        write(&store, |tx| {
+            workspace::save_global_variables(
+                tx,
                 "ws_scripts",
                 &[EnvironmentVariable::plain("old", "before").unwrap()],
             )
-            .unwrap();
+        })
+        .unwrap();
     }
     let before = {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         execution_context(&store, &request, Some("env_scripts")).unwrap()
     };
     let (after, output) = run_pre_script(
@@ -133,7 +140,7 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
         &before,
     );
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         collection.name = "Edited collection".into();
         collection
             .variables
@@ -142,30 +149,31 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
         environment
             .variables
             .push(EnvironmentVariable::plain("concurrent", "environment").unwrap());
-        store.save_collection(&collection).unwrap();
-        store.save_environment(&environment).unwrap();
-        store
-            .save_global_variables(
+        write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
+        write(&store, |tx| {
+            workspace::save_global_variables(
+                tx,
                 "ws_scripts",
                 &[
                     EnvironmentVariable::plain("old", "before").unwrap(),
                     EnvironmentVariable::plain("concurrent", "global").unwrap(),
                 ],
             )
-            .unwrap();
+        })
+        .unwrap();
     }
     persist_script_state(&state, &request, &before, &after, &output.mutations).unwrap();
     {
-        let store = state.store();
-        let saved_col = store
-            .get_collection(&collection.workspace_id, &collection.id)
+        let store = state.db().conn().unwrap();
+        let saved_col = workspace::get_collection(&store, &collection.workspace_id, &collection.id)
             .unwrap()
             .unwrap();
-        let saved_env = store
-            .get_environment(&environment.workspace_id, &environment.id)
-            .unwrap()
-            .unwrap();
-        let globals = store.list_global_variables("ws_scripts").unwrap();
+        let saved_env =
+            workspace::get_environment(&store, &environment.workspace_id, &environment.id)
+                .unwrap()
+                .unwrap();
+        let globals = workspace::list_global_variables(&store, "ws_scripts").unwrap();
         assert_eq!(saved_col.name, "Edited collection");
         assert_eq!(saved_env.name, "Edited environment");
         assert!(saved_col.variables.iter().any(|v| v.key == "script"));
@@ -180,11 +188,14 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
     let mut conflicting_mutations = crate::scripts::ScriptMutations::default();
     conflicting_mutations.globals.keys.insert("old".into());
     state
-        .store()
-        .save_global_variables(
-            "ws_scripts",
-            &[EnvironmentVariable::plain("old", "newer").unwrap()],
-        )
+        .db()
+        .write(|tx| {
+            workspace::save_global_variables(
+                tx,
+                "ws_scripts",
+                &[EnvironmentVariable::plain("old", "newer").unwrap()],
+            )
+        })
         .unwrap();
     let conflict = persist_script_state(
         &state,
@@ -208,8 +219,8 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
     );
 
     state
-        .store()
-        .delete_collection(&collection.workspace_id, &collection.id)
+        .db()
+        .write(|tx| workspace::delete_collection(tx, &collection.workspace_id, &collection.id))
         .unwrap();
     persist_script_state(
         &state,
@@ -237,23 +248,26 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
                              col: &mut Collection,
                              env: &mut Environment,
                              vars: &[EnvironmentVariable]| {
-                let store = state.store();
+                let store = state.db().conn().unwrap();
                 match scope {
                     "environment" => {
                         env.variables = vars.to_vec();
-                        store.save_environment(env).unwrap();
+                        write(&store, |tx| workspace::save_environment(tx, env)).unwrap();
                     }
                     "collectionVariables" => {
                         col.variables = vars.to_vec();
-                        store.save_collection(col).unwrap();
+                        write(&store, |tx| workspace::save_collection(tx, col)).unwrap();
                     }
-                    _ => store.save_global_variables("ws", vars).unwrap(),
+                    _ => write(&store, |tx| {
+                        workspace::save_global_variables(tx, "ws", vars)
+                    })
+                    .unwrap(),
                 }
             };
             {
-                let store = state.store();
-                store.save_collection(&col).unwrap();
-                store.save_environment(&env).unwrap();
+                let store = state.db().conn().unwrap();
+                write(&store, |tx| workspace::save_collection(tx, &col)).unwrap();
+                write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
             }
             set_scope(&state, &mut col, &mut env, &initial);
             let req = Request::new("req", "ws", "Request", "https://example.test")
@@ -261,7 +275,7 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
                 .with_collection("col")
                 .unwrap();
             let before = {
-                let store = state.store();
+                let store = state.db().conn().unwrap();
                 execution_context(&store, &req, Some("env")).unwrap()
             };
             let write = match operation {
@@ -289,16 +303,14 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
                 matches!(error, AppError::Conflict { .. })
                     && error.message().contains("changed concurrently")
             );
-            let store = state.store();
-            let saved_col = store
-                .get_collection(&col.workspace_id, &col.id)
+            let store = state.db().conn().unwrap();
+            let saved_col = workspace::get_collection(&store, &col.workspace_id, &col.id)
                 .unwrap()
                 .unwrap();
-            let saved_env = store
-                .get_environment(&env.workspace_id, &env.id)
+            let saved_env = workspace::get_environment(&store, &env.workspace_id, &env.id)
                 .unwrap()
                 .unwrap();
-            let saved_globals = store.list_global_variables("ws").unwrap();
+            let saved_globals = workspace::list_global_variables(&store, "ws").unwrap();
             let (saved, other) = match scope {
                 "environment" => (&saved_env.variables, &saved_globals),
                 "collectionVariables" => (&saved_col.variables, &saved_globals),
@@ -514,14 +526,13 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
         (None, false)
     );
     assert!(
-        state
-            .store()
-            .get_request(
-                &WorkspaceId::new("ws_billing").unwrap(),
-                &RequestId::new("req_draft").unwrap(),
-            )
-            .unwrap()
-            .is_none()
+        workspace::get_request(
+            &state.db().conn().unwrap(),
+            &WorkspaceId::new("ws_billing").unwrap(),
+            &RequestId::new("req_draft").unwrap(),
+        )
+        .unwrap()
+        .is_none()
     );
 
     let mut oauth_req = Request::new(
@@ -809,18 +820,20 @@ fn request_body_file_pick_and_validation_enforce_precedence_and_workspace_owners
         Request::new("req_other", "ws_other", "Other", "https://api.example/u").unwrap();
     let env_other = Environment::new("env_other", "ws_other", "Other").unwrap();
     {
-        let store = state.store();
-        store.save_collection(&collection).unwrap();
-        store.save_request(&request).unwrap();
-        store.save_environment(&env_scope).unwrap();
-        store
-            .save_global_variables(
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &env_scope)).unwrap();
+        write(&store, |tx| {
+            workspace::save_global_variables(
+                tx,
                 "ws_scope",
                 &[EnvironmentVariable::plain("path", &path_value).unwrap()],
             )
-            .unwrap();
-        store.save_request(&req_other).unwrap();
-        store.save_environment(&env_other).unwrap();
+        })
+        .unwrap();
+        write(&store, |tx| workspace::save_request(tx, &req_other)).unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &env_other)).unwrap();
     }
 
     let validate = |ws: &str, req_id: &str, env_id: Option<&str>| {
@@ -843,7 +856,10 @@ fn request_body_file_pick_and_validation_enforce_precedence_and_workspace_owners
         RequestBodyFileValidationStatus::Ready
     );
     collection.variables[0].enabled = false;
-    state.store().save_collection(&collection).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_collection(tx, &collection))
+        .unwrap();
     assert_eq!(
         validate("ws_scope", "req_scope", None).unwrap().status,
         RequestBodyFileValidationStatus::Ready
@@ -864,10 +880,10 @@ fn save_scope_collection(state: &AppState, base_url: &str) {
     let folder_a = Folder::new("fold_a", "col_scope", "A").unwrap();
     let mut folder_b = Folder::new("fold_b", "col_scope", "B").unwrap();
     folder_b.parent_folder_id = Some(folder_a.id.clone());
-    let store = state.store();
-    store.save_collection(&collection).unwrap();
-    store.save_folder(&folder_a).unwrap();
-    store.save_folder(&folder_b).unwrap();
+    let store = state.db().conn().unwrap();
+    write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
+    write(&store, |tx| workspace::save_folder(tx, &folder_a)).unwrap();
+    write(&store, |tx| workspace::save_folder(tx, &folder_b)).unwrap();
     for (position, (id, folder)) in [
         ("r1", None),
         ("r2", Some("fold_a")),
@@ -881,7 +897,7 @@ fn save_scope_collection(state: &AppState, base_url: &str) {
         request.collection_id = Some(collection.id.clone());
         request.folder_id = folder.map(|f| FolderId::new(f).unwrap());
         request.position = i64::try_from(position).unwrap();
-        store.save_request(&request).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
     }
 }
 
@@ -893,16 +909,16 @@ fn scope_input(folder_id: Option<&str>, request_ids: Option<&[&str]>) -> RunColl
 }
 
 fn mutate_scope_request(state: &AppState, id: &str, f: impl FnOnce(&mut Request)) {
-    let store = state.store();
-    let mut req = store
-        .get_request(
-            &WorkspaceId::new("ws_scope").unwrap(),
-            &RequestId::new(id).unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let store = state.db().conn().unwrap();
+    let mut req = workspace::get_request(
+        &store,
+        &WorkspaceId::new("ws_scope").unwrap(),
+        &RequestId::new(id).unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     f(&mut req);
-    store.save_request(&req).unwrap();
+    write(&store, |tx| workspace::save_request(tx, &req)).unwrap();
 }
 
 #[tokio::test]
@@ -936,9 +952,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     for item in &subtree.items {
         assert_eq!(item.url, format!("{base}/{}", item.request_id));
         let id = HistoryEntryId::new(item.history_entry_id.as_deref().unwrap()).unwrap();
-        let entry = state
-            .store()
-            .get_execution_history("ws_scope", &id)
+        let entry = workspace::get_execution_history(&state.db().conn().unwrap(), "ws_scope", &id)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -947,17 +961,14 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         );
     }
     // The stored summary reopens the same run: its id is the history rows' run id.
-    let stored = state
-        .store()
-        .get_collection_run("ws_scope", &subtree.run_id)
-        .unwrap()
-        .unwrap();
+    let stored =
+        workspace::get_collection_run(&state.db().conn().unwrap(), "ws_scope", &subtree.run_id)
+            .unwrap()
+            .unwrap();
     assert_eq!(stored.folder_id.as_deref(), Some("fold_a"));
     assert_eq!((stored.planned, stored.total), (2, 2));
     let first = HistoryEntryId::new(subtree.items[0].history_entry_id.as_deref().unwrap()).unwrap();
-    let entry = state
-        .store()
-        .get_execution_history("ws_scope", &first)
+    let entry = workspace::get_execution_history(&state.db().conn().unwrap(), "ws_scope", &first)
         .unwrap()
         .unwrap();
     assert_eq!(entry.run_id.as_deref(), Some(subtree.run_id.as_str()));
@@ -1020,7 +1031,10 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
 
     let mut environment = Environment::new("env_scope", "ws_scope", "Local").unwrap();
     environment.variables = vec![EnvironmentVariable::masked("tok", "super-secret-token").unwrap()];
-    state.store().save_environment(&environment).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
+        .unwrap();
     mutate_scope_request(&state, "r1", |req| {
         req.url = format!("{base}/r1?k={{{{tok}}}}");
         req.test_script.clear();
@@ -1044,9 +1058,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     );
     let failed_id = HistoryEntryId::new(failed.history_entry_id.as_deref().unwrap()).unwrap();
     assert_eq!(
-        state
-            .store()
-            .get_execution_history("ws_scope", &failed_id)
+        workspace::get_execution_history(&state.db().conn().unwrap(), "ws_scope", &failed_id)
             .unwrap()
             .unwrap()
             .request_id
@@ -1058,7 +1070,10 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     // Pre-request script widening GET -> DELETE is re-checked by the production guard.
     let mut guard_env = Environment::new("env_guard", "ws_scope", "Production").unwrap();
     guard_env.confirm_before_send = true;
-    state.store().save_environment(&guard_env).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &guard_env))
+        .unwrap();
     mutate_scope_request(&state, "r3", |req| {
         req.url = "http://127.0.0.1:1/r3".into();
         req.pre_request_script = r#"pm.request.method = "DELETE";"#.into();
@@ -1104,9 +1119,9 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     let req_other =
         Request::new("req_other", "ws_other", "Other", "http://127.0.0.1:1/never").unwrap();
     {
-        let store = state.store();
-        store.save_environment(&env_other).unwrap();
-        store.save_request(&req_other).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &env_other)).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &req_other)).unwrap();
     }
     let exec = |ws: &str, req: &str, env: Option<&str>| {
         request_execute_impl(&state, execute_input(ws, req, env, None), None)
@@ -1138,9 +1153,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         ));
     }
     assert!(
-        state
-            .store()
-            .list_execution_history("ws_other", 10)
+        workspace::list_execution_history(&state.db().conn().unwrap(), "ws_other", 10)
             .unwrap()
             .is_empty()
     );
@@ -1169,9 +1182,9 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     "#
     .into();
     {
-        let store = state.store();
-        store.save_collection(&col).unwrap();
-        store.save_folder(&fold).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &col)).unwrap();
+        write(&store, |tx| workspace::save_folder(tx, &fold)).unwrap();
     }
     mutate_scope_request(&state, "r2", |req| {
         req.url = format!("{base}/echo?token={{{{token}}}}");
@@ -1215,11 +1228,10 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
             "request-test"
         ]
     );
-    let saved_col = state
-        .store()
-        .get_collection(&col.workspace_id, &col.id)
-        .unwrap()
-        .unwrap();
+    let saved_col =
+        workspace::get_collection(&state.db().conn().unwrap(), &col.workspace_id, &col.id)
+            .unwrap()
+            .unwrap();
     assert!(
         saved_col
             .variables
@@ -1278,13 +1290,13 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
     );
     let collection = Collection::new("col_run_cancel", "ws_run_cancel", "Cancelled").unwrap();
     {
-        let store = state.store();
-        store.save_collection(&collection).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
         for (index, id) in ["one", "two", "three"].into_iter().enumerate() {
             let mut request = Request::new(id, "ws_run_cancel", id, &delayed.base_url).unwrap();
             request.collection_id = Some(collection.id.clone());
             request.position = index as i64;
-            store.save_request(&request).unwrap();
+            write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
         }
     }
     let (run_res, run_cancelled) = tokio::join!(
@@ -1350,8 +1362,8 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
     );
     assert!(
         state
-            .store()
-            .mark_request_agent_touched("ws_drafts", "req_marker", 1)
+            .db()
+            .write(|tx| { workspace::mark_request_agent_touched(tx, "ws_drafts", "req_marker", 1) })
             .unwrap()
     );
     let mut draft_marker = draft_request_input(
@@ -1374,9 +1386,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
     // A send that carried nothing to a host no one else declares showed the user no host: the
     // marker stays, so the agent's request cannot make its host a declared one.
     assert!(
-        state
-            .store()
-            .agent_touched_request_ids("ws_drafts")
+        workspace::agent_touched_request_ids(&state.db().conn().unwrap(), "ws_drafts")
             .unwrap()
             .contains("req_marker")
     );
@@ -1403,16 +1413,14 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
     .await
     .unwrap();
     assert!(
-        state
-            .store()
-            .agent_touched_request_ids("ws_drafts")
+        workspace::agent_touched_request_ids(&state.db().conn().unwrap(), "ws_drafts")
             .unwrap()
             .is_empty()
     );
     assert!(
         state
-            .store()
-            .mark_request_agent_touched("ws_drafts", "req_marker", 2)
+            .db()
+            .write(|tx| { workspace::mark_request_agent_touched(tx, "ws_drafts", "req_marker", 2) })
             .unwrap()
     );
     request_execute_impl(
@@ -1423,9 +1431,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
     .await
     .unwrap();
     assert!(
-        state
-            .store()
-            .agent_touched_request_ids("ws_drafts")
+        workspace::agent_touched_request_ids(&state.db().conn().unwrap(), "ws_drafts")
             .unwrap()
             .is_empty()
     );
@@ -1436,16 +1442,15 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
         input.id = "req_timeout".into();
         input.network_options.timeout_ms = timeout_ms;
         request_save_impl(&state, input).unwrap();
-        state
-            .store()
-            .get_request(
-                &WorkspaceId::new("ws_drafts").unwrap(),
-                &RequestId::new("req_timeout").unwrap(),
-            )
-            .unwrap()
-            .unwrap()
-            .network_options
-            .timeout_ms
+        workspace::get_request(
+            &state.db().conn().unwrap(),
+            &WorkspaceId::new("ws_drafts").unwrap(),
+            &RequestId::new("req_timeout").unwrap(),
+        )
+        .unwrap()
+        .unwrap()
+        .network_options
+        .timeout_ms
     };
     assert_eq!(stored_timeout(0), NetworkOptions::default().timeout_ms);
     assert_eq!(stored_timeout(u64::MAX), 3_600_000);
@@ -1496,8 +1501,8 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
         let mut environment = Environment::new("env_ag", "ws_ag", "Dev").unwrap();
         environment.variables = vec![EnvironmentVariable::masked("token", "tok_ag_1").unwrap()];
         environment.declared_hosts = declared.map(str::to_owned).into_iter().collect();
-        let store = state.store();
-        store.save_environment(&environment).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
         let mut request = Request::new("r_ag", "ws_ag", "Agent request", url).unwrap();
         if secret {
             request.headers = vec![KeyValue {
@@ -1507,13 +1512,17 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
                 description: None,
             }];
         }
-        store.save_request(&request).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
         if touched {
-            store
-                .mark_request_agent_touched("ws_ag", "r_ag", 1)
-                .unwrap();
+            write(&store, |tx| {
+                workspace::mark_request_agent_touched(tx, "ws_ag", "r_ag", 1)
+            })
+            .unwrap();
         } else {
-            store.clear_request_agent_touched("ws_ag", "r_ag").unwrap();
+            write(&store, |tx| {
+                workspace::clear_request_agent_touched(tx, "ws_ag", "r_ag")
+            })
+            .unwrap();
         }
         request
     };
@@ -1561,7 +1570,10 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
     environment.variables = vec![EnvironmentVariable::masked("token", "tok_ag_1").unwrap()];
     environment.confirm_before_send = true;
     environment.confirm_safe_methods = true;
-    state.store().save_environment(&environment).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
+        .unwrap();
     let guarded = request_execute_draft_impl(&state, draft(&request, None), None).await;
     assert_eq!(
         guarded.err().and_then(|error| error.code()),
@@ -1575,9 +1587,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
         .unwrap();
     assert_eq!(sent.status_code, 200);
     assert!(
-        state
-            .store()
-            .agent_touched_request_ids("ws_ag")
+        workspace::agent_touched_request_ids(&state.db().conn().unwrap(), "ws_ag")
             .unwrap()
             .is_empty()
     );
@@ -1593,7 +1603,10 @@ async fn history_keeps_the_definition_before_scripts_and_inherited_auth_and_reop
     collection.auth = AuthConfig::Bearer {
         token_ref: "collection-literal-token".into(),
     };
-    state.store().save_collection(&collection).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_collection(tx, &collection))
+        .unwrap();
     let mut request = Request::new(
         "req_hist",
         "ws_hist",

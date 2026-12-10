@@ -11,7 +11,6 @@ use std::sync::PoisonError;
 
 use serde::{Deserialize, Serialize};
 
-use super::with_db_blocking;
 use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::llm::capture_record::TimingJson;
@@ -127,10 +126,9 @@ fn compute_all(
 
 async fn statuses(state: &AppState, now_ms: i64) -> Result<Vec<ProviderStatusDto>, AppError> {
     let health = state.llm.health.snapshot();
-    with_db_blocking(state, move |connection| {
-        compute_all(connection, &health, now_ms)
-    })
-    .await
+    state
+        .db_blocking(move |connection| compute_all(connection, &health, now_ms))
+        .await
 }
 
 /// The status of every provider, in display order: stored probe, sniff, balance and
@@ -275,16 +273,17 @@ pub async fn llm_provider_health_impl(
 ) -> Result<ProviderHealthDto, AppError> {
     let id = provider_id.to_owned();
     let now_ms = current_time_ms();
-    let (stats, keys) = with_db_blocking(state, move |connection| {
-        if store::get_provider(connection, &id)?.is_none() {
-            return Err(AppError::not_found(format!("provider {id} not found")));
-        }
-        Ok((
-            store::provider_log_stats(connection, &id, now_ms)?,
-            store::list_keys(connection, Some(&id))?,
-        ))
-    })
-    .await?;
+    let (stats, keys) = state
+        .db_blocking(move |connection| {
+            if store::get_provider(connection, &id)?.is_none() {
+                return Err(AppError::not_found(format!("provider {id} not found")));
+            }
+            Ok((
+                store::provider_log_stats(connection, &id, now_ms)?,
+                store::list_keys(connection, Some(&id))?,
+            ))
+        })
+        .await?;
     let circuits = state
         .llm
         .health

@@ -326,7 +326,7 @@ async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_l
     use spanbay_base::error::AppError;
     use spanbay_base::secrets::{SecretHint, SecretStore};
     struct BrokenNeedles {
-        inner: spanbay_store::secrets_sqlite::SqliteSecretStore,
+        inner: spanbay_store::secrets::SqliteSecretStore,
     }
     impl SecretStore for BrokenNeedles {
         fn get(&self, secret_ref: &str) -> Result<Option<String>, AppError> {
@@ -366,7 +366,7 @@ async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_l
     .await;
 
     let secrets = Arc::new(BrokenNeedles {
-        inner: spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap(),
+        inner: spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap(),
     }) as Arc<dyn SecretStore>;
     let h = Harness::start_with_secrets(secrets, |_| {});
     h.add_provider("p", fake.port, &[Protocol::OpenaiChat], &["k1"], &["m"]);
@@ -433,7 +433,7 @@ async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_l
         ])
     }).await;
     for unavailable in [false, true] {
-        let inner = spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap();
+        let inner = spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap();
         inner.put("stream-secret", leaked_stream).unwrap();
         let secrets: Arc<dyn SecretStore> = if unavailable {
             Arc::new(BrokenNeedles { inner })
@@ -504,7 +504,7 @@ async fn passthrough_redacts_or_withholds_non_json_event_error_frames() {
     use spanbay_base::secrets::{SecretHint, SecretStore};
 
     struct BrokenNeedles {
-        inner: spanbay_store::secrets_sqlite::SqliteSecretStore,
+        inner: spanbay_store::secrets::SqliteSecretStore,
     }
     impl SecretStore for BrokenNeedles {
         fn get(&self, r: &str) -> Result<Option<String>, AppError> {
@@ -540,7 +540,7 @@ async fn passthrough_redacts_or_withholds_non_json_event_error_frames() {
     .await;
 
     for unavailable in [false, true] {
-        let inner = spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap();
+        let inner = spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap();
         inner.put("nonjson-secret", leaked).unwrap();
         let secrets: Arc<dyn SecretStore> = if unavailable {
             Arc::new(BrokenNeedles { inner })

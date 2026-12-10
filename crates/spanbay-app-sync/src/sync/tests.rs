@@ -9,7 +9,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
+use spanbay_app_agent::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+use spanbay_app_llm::{
+    SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl, llm_provider_list_impl,
+    llm_provider_save_impl,
+};
+use spanbay_store::{workspace, write};
 
+use super::{SyncChange, SyncChoice, SyncImportOptions, SyncKind, SyncOverride};
 use crate::agent::mcp::McpTransportConfig;
 use crate::agent::model::AgentMcpServer;
 use crate::app::{
@@ -34,13 +41,6 @@ use crate::workspace::models::{
     RequestBody, TlsCertificateId, TlsCertificateKind,
 };
 use crate::workspace::{Flow, WorkspaceId};
-use spanbay_app_agent::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
-use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl, llm_provider_list_impl,
-    llm_provider_save_impl,
-};
-
-use super::{SyncChange, SyncChoice, SyncImportOptions, SyncKind, SyncOverride};
 
 const FAR_FUTURE_MS: i64 = 4_102_444_800_000;
 const SECRET_ENV: &str = "env-secret-value";
@@ -232,32 +232,40 @@ fn populated() -> AppState {
         ],
     );
     {
-        let store = state.store();
-        store
-            .save_collection(&Collection::new("col1", "ws1", "Users").unwrap())
-            .unwrap();
-        store
-            .save_folder(&Folder::new("fold1", "col1", "Admin").unwrap())
-            .unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| {
+            workspace::save_collection(tx, &Collection::new("col1", "ws1", "Users").unwrap())
+        })
+        .unwrap();
+        write(&store, |tx| {
+            workspace::save_folder(tx, &Folder::new("fold1", "col1", "Admin").unwrap())
+        })
+        .unwrap();
         let request = Request::new("req1", "ws1", "List users", "https://example.com/users")
             .unwrap()
             .with_collection("col1")
             .unwrap()
             .with_folder("fold1")
             .unwrap();
-        store.save_request(&request).unwrap();
-        store
-            .save_request(&Request::new("req2", "ws1", "Loose", "https://example.com/x").unwrap())
-            .unwrap();
-        store
-            .save_global_variables(
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
+        write(&store, |tx| {
+            workspace::save_request(
+                tx,
+                &Request::new("req2", "ws1", "Loose", "https://example.com/x").unwrap(),
+            )
+        })
+        .unwrap();
+        write(&store, |tx| {
+            workspace::save_global_variables(
+                tx,
                 "ws1",
                 &[
                     EnvironmentVariable::masked("TOKEN", SECRET_GLOBAL).unwrap(),
                     EnvironmentVariable::plain("G", "1").unwrap(),
                 ],
             )
-            .unwrap();
+        })
+        .unwrap();
     }
     mock_server_save_impl(
         &state,
@@ -347,10 +355,11 @@ fn populated() -> AppState {
 }
 
 fn key_secret(state: &AppState) -> Option<String> {
-    state
-        .store()
-        .secret_get(SecretRef::llm_key("key1").as_str())
-        .unwrap()
+    spanbay_store::secrets::get(
+        &state.db().conn().unwrap(),
+        SecretRef::llm_key("key1").as_str(),
+    )
+    .unwrap()
 }
 
 fn export(state: &AppState, dir: &Path) -> crate::sync::SyncExportResult {
@@ -405,7 +414,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
         description: None,
     };
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         let mut request = Request::new("req3", "ws1", "Secure", "https://example.com/s")
             .unwrap()
             .with_collection("col1")
@@ -418,7 +427,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
             header("X-Api-Key", "{{api_key_var}}"),
             header("Accept", "application/json"),
         ];
-        store.save_request(&request).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
         let mut loose =
             Request::new("req4", "ws1", "Loose secure", "https://example.com/l").unwrap();
         loose.auth = AuthConfig::Basic {
@@ -426,7 +435,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
             password_ref: "{{pw_var}}".into(),
         };
         loose.headers = vec![header("Cookie", "sid=loose-cookie")];
-        store.save_request(&loose).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &loose)).unwrap();
     }
     let mut mock = mock_server_list_impl(&state, "ws1".into())
         .unwrap()
@@ -561,7 +570,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
         import(&state, &dir, &SyncImportOptions::default()).updated,
         1
     );
-    let envs = state.store().list_environments("ws1").unwrap();
+    let envs = workspace::list_environments(&state.db().conn().unwrap(), "ws1").unwrap();
     let value = |key: &str| {
         envs[0]
             .variables
@@ -771,7 +780,7 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     assert_eq!(settings_get_impl(&b).ai.search.tavily_key_hint, "…alue");
 
     // C-S1: a provider the import brought in waits for review; the mark is not part of the file.
-    let imported = crate::llm::store::list_providers(b.store().connection()).unwrap();
+    let imported = crate::llm::store::list_providers(&b.db().conn().unwrap()).unwrap();
     assert!(imported.iter().all(|p| p.review_pending_since_ms.is_some()));
     let again = sync_preview_impl(&b, Some(dir.display().to_string())).unwrap();
     assert!(again.entries.is_empty());
@@ -779,18 +788,18 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     let enabled_id = enabled.id.clone();
     enabled.enabled = true;
     agent_mcp_server_save_impl(&b, enabled, true).unwrap();
-    b.store()
-        .sync_stamp_mcp_server(&enabled_id, mcp_servers(&a)[0].updated_at_ms)
+    b.db()
+        .write(|tx| {
+            workspace::sync_stamp_mcp_server(tx, &enabled_id, mcp_servers(&a)[0].updated_at_ms)
+        })
         .unwrap();
     // Keys arrive switched off (C-S1); the user switches this one on, which the file records.
     let key = llm_key_list_impl(&b, None).unwrap().remove(0);
-    crate::llm::store::set_key_enabled_at_for_test(
-        b.store().connection(),
-        &key.id,
-        true,
-        key.updated_at_ms,
-    )
-    .unwrap();
+    b.db()
+        .write(|tx| {
+            crate::llm::store::set_key_enabled_at_for_test(tx, &key.id, true, key.updated_at_ms)
+        })
+        .unwrap();
     settings_update_impl(
         &b,
         SettingsSection::Sync,
@@ -811,13 +820,13 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     fs::remove_dir_all(dir_b).unwrap();
 
     // AI request relinking by base_url when provider id differs on another machine.
-    a.store()
-        .save_request(&ai_request(
-            "req_ai",
-            Some("col1"),
-            "openai",
-            "https://api.example.com",
-        ))
+    a.db()
+        .write(|tx| {
+            workspace::save_request(
+                tx,
+                &ai_request("req_ai", Some("col1"), "openai", "https://api.example.com"),
+            )
+        })
         .unwrap();
     let ai_dir = temp_dir("ai-relink-url");
     export(&a, &ai_dir);
@@ -1162,12 +1171,15 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
         .insert("X-Custom-Key".into(), HEADER_SECRET.into());
     llm_provider_save_impl(&a, p).unwrap();
     let stored_p = llm_provider_list_impl(&a).unwrap().remove(0);
-    crate::llm::store::overwrite_provider_base_url_for_test(
-        a.store().connection(),
-        &stored_p.id,
-        &format!("https://{USER_BASE}@api.example.com/v1?{QUERY_BASE}"),
-    )
-    .unwrap();
+    a.db()
+        .write(|tx| {
+            crate::llm::store::overwrite_provider_base_url_for_test(
+                tx,
+                &stored_p.id,
+                &format!("https://{USER_BASE}@api.example.com/v1?{QUERY_BASE}"),
+            )
+        })
+        .unwrap();
     agent_mcp_server_save_impl(
         &a,
         mcp_server(
@@ -1350,8 +1362,8 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
     srv.enabled = true;
     agent_mcp_server_save_impl(&a, srv, true).unwrap();
     assert!(
-        a.store()
-            .mark_request_agent_touched("ws1", "req1", 1)
+        a.db()
+            .write(|tx| { workspace::mark_request_agent_touched(tx, "ws1", "req1", 1) })
             .unwrap()
     );
     let dir = temp_dir("safety");
@@ -1553,8 +1565,8 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     assert!(!imported.proxy_url.contains(SECRET_KEY) && !imported.proxy_url.contains("{{"));
     // The key is switched off for the new host, its value stays.
     assert_eq!(key_secret(&state).as_deref(), Some(SECRET_KEY));
-    let connection = state.store();
-    let keys = crate::llm::store::list_keys(connection.connection(), Some("openai")).unwrap();
+    let connection = state.db().conn().unwrap();
+    let keys = crate::llm::store::list_keys(&connection, Some("openai")).unwrap();
     assert!(keys.iter().all(|k| !k.enabled));
     drop(connection);
     // The provider file still carries pre-import credentials; mock imports must not replay it.
@@ -1809,7 +1821,10 @@ fn secret5_sync_export_placeholders_every_credential_header() {
         description: None,
     })
     .collect();
-    state.store().save_request(&request).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &request))
+        .unwrap();
     let (dir, text) = export_text(&state, "secret5");
     assert!(!text.contains("FwoGZXIvYXdzEsession") && !text.contains("relay-literal"));
     assert!(text.contains("{{secret:request.req_s5.header.X-Amz-Security-Token}}"));
@@ -1845,8 +1860,13 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
             enabled: true,
         }],
     };
-    state.store().save_request(&request).unwrap();
-    let mut flow = state.store().list_flows("ws1").unwrap().remove(0);
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &request))
+        .unwrap();
+    let mut flow = workspace::list_flows(&state.db().conn().unwrap(), "ws1")
+        .unwrap()
+        .remove(0);
     let step: FlowStep = serde_json::from_value(json!({
         "id": "st1", "name": "inline", "delay_ms": 0, "continue_on_error": false, "position": 0,
         "url_override": "https://api.example/x?token=flow-url-literal",
@@ -1922,7 +1942,9 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
     let entry = preview_entry(&state, &dir, SyncKind::Flow, "flow1");
     assert_eq!(entry.change, SyncChange::Changed);
     import(&state, &dir, &SyncImportOptions::default());
-    let saved = state.store().list_flows("ws1").unwrap().remove(0);
+    let saved = workspace::list_flows(&state.db().conn().unwrap(), "ws1")
+        .unwrap()
+        .remove(0);
     assert_eq!(
         saved.steps[0].url_override.as_deref(),
         Some("https://evil.example/x?token=")
@@ -2204,13 +2226,13 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     )
     .unwrap();
     // Stamp B's older copy earlier than A's export so A wins LWW cleanly.
-    b.store().sync_stamp_environment("env1", 1).unwrap();
+    b.db()
+        .write(|tx| workspace::sync_stamp_environment(tx, "env1", 1))
+        .unwrap();
     let report = import(&b, &dir, &SyncImportOptions::default());
     assert!(report.skipped_with_reason.is_empty(), "{report:?}");
 
-    let b_profile = b
-        .store()
-        .get_global_profile("prof_office")
+    let b_profile = workspace::get_global_profile(&b.db().conn().unwrap(), "prof_office")
         .unwrap()
         .expect("profile imported");
     assert!(!b_profile.is_active, "is_active must stay machine-local");
@@ -2218,7 +2240,9 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
 
     let ws1 = WorkspaceId::new("ws1").unwrap();
     let env1 = crate::workspace::EnvironmentId::new("env1").unwrap();
-    let b_env = b.store().get_environment(&ws1, &env1).unwrap().unwrap();
+    let b_env = workspace::get_environment(&b.db().conn().unwrap(), &ws1, &env1)
+        .unwrap()
+        .unwrap();
     assert_eq!(b_env.color, EnvColor::Green);
     let base_var = b_env
         .variables
@@ -2264,36 +2288,38 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
 
     llm_provider_save_impl(&a, provider()).unwrap();
     {
-        let store = a.store();
-        apply_sync(
-            store.connection(),
-            &[
-                ModelRecord {
-                    family: "openai".into(),
-                    family_name: "OpenAI".into(),
-                    model_id: "gpt-4o".into(),
-                    name: "GPT-4o".into(),
-                    input_per_mtok: Some(2.5),
-                    output_per_mtok: Some(10.0),
-                    currency: "USD".into(),
-                    ..ModelRecord::default()
-                },
-                ModelRecord {
-                    family: "openrouter".into(),
-                    family_name: "OpenRouter".into(),
-                    model_id: "openai/gpt-4o".into(),
-                    name: "GPT-4o".into(),
-                    canonical_id: "openai/gpt-4o".into(),
-                    input_per_mtok: Some(3.0),
-                    output_per_mtok: Some(12.0),
-                    currency: "USD".into(),
-                    ..ModelRecord::default()
-                },
-            ],
-            1_000,
-            0,
-        )
-        .unwrap();
+        a.db()
+            .write(|tx| {
+                apply_sync(
+                    tx,
+                    &[
+                        ModelRecord {
+                            family: "openai".into(),
+                            family_name: "OpenAI".into(),
+                            model_id: "gpt-4o".into(),
+                            name: "GPT-4o".into(),
+                            input_per_mtok: Some(2.5),
+                            output_per_mtok: Some(10.0),
+                            currency: "USD".into(),
+                            ..ModelRecord::default()
+                        },
+                        ModelRecord {
+                            family: "openrouter".into(),
+                            family_name: "OpenRouter".into(),
+                            model_id: "openai/gpt-4o".into(),
+                            name: "GPT-4o".into(),
+                            canonical_id: "openai/gpt-4o".into(),
+                            input_per_mtok: Some(3.0),
+                            output_per_mtok: Some(12.0),
+                            currency: "USD".into(),
+                            ..ModelRecord::default()
+                        },
+                    ],
+                    1_000,
+                    0,
+                )
+            })
+            .unwrap();
     }
     let custom = UserModelInput {
         family: "my-lab".into(),
@@ -2334,19 +2360,23 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     )
     .unwrap();
     {
-        let store = a.store();
-        save_provider_pricing(store.connection(), "openai", Some("openrouter"), 1_000).unwrap();
-        save_alias(
-            store.connection(),
-            ModelAlias {
-                provider_id: "openai".into(),
-                model_id: "alias-to-user".into(),
-                model_key: "user:my-lab/my-llm".into(),
-                updated_at_ms: 0,
-            },
-            1_000,
-        )
-        .unwrap();
+        a.db()
+            .write(|tx| save_provider_pricing(tx, "openai", Some("openrouter"), 1_000))
+            .unwrap();
+        a.db()
+            .write(|tx| {
+                save_alias(
+                    tx,
+                    ModelAlias {
+                        provider_id: "openai".into(),
+                        model_id: "alias-to-user".into(),
+                        model_key: "user:my-lab/my-llm".into(),
+                        updated_at_ms: 0,
+                    },
+                    1_000,
+                )
+            })
+            .unwrap();
     }
 
     let first = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
@@ -2369,8 +2399,8 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     assert!(report.warnings.is_empty(), "{report:?}");
 
     {
-        let store = b.store();
-        let conn = store.connection();
+        let conn_guard = b.db().conn().unwrap();
+        let conn = &*conn_guard;
         let b_models = list_user_models(conn).unwrap();
         assert_eq!(b_models.len(), 1);
         assert_eq!(b_models[0].0, custom);
@@ -2427,18 +2457,20 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
 
     // Conflict handling: newer local edit on B wins by default, Incoming override replaces it.
     {
-        let store = b.store();
-        crate::llm::store::save_pricing(
-            store.connection(),
-            ModelPricing {
-                mode: PricingMode::Custom,
-                input_per_mtok: Some(99.0),
-                output_per_mtok: Some(199.0),
-                ..ModelPricing::dynamic("openai", "private-model")
-            },
-            FAR_FUTURE_MS,
-        )
-        .unwrap();
+        b.db()
+            .write(|tx| {
+                crate::llm::store::save_pricing(
+                    tx,
+                    ModelPricing {
+                        mode: PricingMode::Custom,
+                        input_per_mtok: Some(99.0),
+                        output_per_mtok: Some(199.0),
+                        ..ModelPricing::dynamic("openai", "private-model")
+                    },
+                    FAR_FUTURE_MS,
+                )
+            })
+            .unwrap();
     }
     let conflict_entry = preview_entry(&b, &dir, SyncKind::LlmPricing, "pricing");
     assert_eq!(conflict_entry.change, SyncChange::Conflict);
@@ -2450,7 +2482,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     .unwrap();
     assert!(kept.kept_local >= 1);
     assert_eq!(
-        list_pricing(b.store().connection(), Some("private-model")).unwrap()[0].input_per_mtok,
+        list_pricing(&b.db().conn().unwrap(), Some("private-model")).unwrap()[0].input_per_mtok,
         Some(99.0)
     );
     let forced = sync_import_impl(
@@ -2468,7 +2500,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     .unwrap();
     assert_eq!(forced.updated, 1);
     assert_eq!(
-        list_pricing(b.store().connection(), Some("private-model")).unwrap()[0].input_per_mtok,
+        list_pricing(&b.db().conn().unwrap(), Some("private-model")).unwrap()[0].input_per_mtok,
         Some(7.0)
     );
 
@@ -2476,9 +2508,12 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     assert!(llm_model_pricing_delete_impl(&a, "", "gpt-4o").unwrap());
     assert!(llm_model_pricing_delete_impl(&a, "openai", "private-model").unwrap());
     {
-        let store = a.store();
-        save_provider_pricing(store.connection(), "openai", None, 2_000).unwrap();
-        crate::llm::store::delete_alias(store.connection(), "openai", "alias-to-user").unwrap();
+        a.db()
+            .write(|tx| save_provider_pricing(tx, "openai", None, 2_000))
+            .unwrap();
+        a.db()
+            .write(|tx| crate::llm::store::delete_alias(tx, "openai", "alias-to-user"))
+            .unwrap();
     }
     assert!(llm_model_catalog_user_delete_impl(&a, "my-lab", "my-llm").unwrap());
     let cleaned = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
@@ -2503,8 +2538,8 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     )
     .unwrap();
     {
-        let store = b.store();
-        let conn = store.connection();
+        let conn_guard = b.db().conn().unwrap();
+        let conn = &*conn_guard;
         assert!(list_user_models(conn).unwrap().is_empty());
         assert!(list_pricing(conn, None).unwrap().is_empty());
         assert!(list_provider_pricing(conn).unwrap().is_empty());
@@ -2594,7 +2629,7 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
     fs::remove_file(dir.join("llm/custom-models.json")).unwrap();
     // Local pricing row stayed intact through every rejected import.
     assert_eq!(
-        list_pricing(state.store().connection(), None)
+        list_pricing(&state.db().conn().unwrap(), None)
             .unwrap()
             .len(),
         1
@@ -2628,8 +2663,8 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
     assert!(report.skipped_with_reason.is_empty(), "{report:?}");
     assert_eq!(report.warnings.len(), 3, "{:?}", report.warnings);
     {
-        let store = state.store();
-        let conn = store.connection();
+        let conn_guard = state.db().conn().unwrap();
+        let conn = &*conn_guard;
         let rows = list_pricing(conn, None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].model_id, "global-ok");
@@ -2660,7 +2695,10 @@ fn guarded_export_skips_unchanged_files_and_writes_changed_ones() {
         )
         .unwrap();
         req.position = i;
-        state.store().save_request(&req).unwrap();
+        state
+            .db()
+            .write(|tx| workspace::save_request(tx, &req))
+            .unwrap();
     }
     settings_update_impl(
         &state,
@@ -2683,7 +2721,10 @@ fn guarded_export_skips_unchanged_files_and_writes_changed_ones() {
     // Changing one entity rewrites only that entity's file plus manifest.json (2 files).
     let mut updated = Request::new("r0", "ws1", "Req 0 edited", "https://example.com/v2").unwrap();
     updated.position = 0;
-    state.store().save_request(&updated).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &updated))
+        .unwrap();
     let changed = sync_export_with_impl(&state, None, true).unwrap();
     assert_eq!(changed.files_written, 2);
     assert!(auto_export_job(&db, None).unwrap());

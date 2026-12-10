@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::agent;
 
 use crate::agent::model::FileChange;
 use crate::agent::tools::fs::{PathGuard, canonical_workspace, unified_diff};
@@ -16,7 +17,7 @@ use crate::crypto::sha256_hex;
 use crate::error::AppError;
 
 use super::attachments::agent_blob_read_impl;
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 
 /// Largest diff text returned, in bytes (the UI shows 120 lines and a "Show more").
 const MAX_DIFF_BYTES: usize = 512 * 1024;
@@ -76,10 +77,7 @@ const MAX_NET_ROWS: usize = 500;
 
 /// The folder a change was made in and the journal of its chat, oldest first.
 fn change_scope(state: &AppState, row: &FileChange) -> Result<(String, Vec<FileChange>), AppError> {
-    let session = state
-        .store()
-        .get_agent_session(&row.session_id)
-        .map_err(into_app_error)?
+    let session = agent::get_agent_session(&*state.db().conn()?, &row.session_id)?
         .ok_or_else(|| AppError::not_found(format!("chat session {} not found", row.session_id)))?;
     // The folder the change recorded; an old row without one is read in the chat's folder.
     let workspace = row
@@ -88,10 +86,7 @@ fn change_scope(state: &AppState, row: &FileChange) -> Result<(String, Vec<FileC
         .or(session.workspace_dir)
         .ok_or_else(|| AppError::validation("This chat has no folder"))?;
     let chat = session.parent_session_id.unwrap_or(session.id);
-    let journal = state
-        .store()
-        .list_chat_file_changes(&chat)
-        .map_err(into_app_error)?;
+    let journal = agent::list_chat_file_changes(&*state.db().conn()?, &chat)?;
     Ok((workspace, journal))
 }
 
@@ -139,10 +134,7 @@ fn render(
 /// chat without a folder, a path outside it or a side over 5 MiB, [`AppError::Conflict`] when the
 /// file was changed or removed since (and no later change recorded its content).
 pub fn agent_change_diff_impl(state: &AppState, change_id: &str) -> Result<ChangeDiff, AppError> {
-    let row = state
-        .store()
-        .get_file_changes(&[change_id.to_owned()])
-        .map_err(into_app_error)?
+    let row = agent::get_file_changes(&*state.db().conn()?, &[change_id.to_owned()])?
         .into_iter()
         .next()
         .ok_or_else(|| AppError::not_found(format!("change {change_id} not found")))?;
@@ -171,10 +163,7 @@ pub fn agent_change_net_diff_impl(
             "A combined diff spans 1 to {MAX_NET_ROWS} changes"
         )));
     }
-    let rows = state
-        .store()
-        .get_file_changes(change_ids)
-        .map_err(into_app_error)?;
+    let rows = agent::get_file_changes(&*state.db().conn()?, change_ids)?;
     let Some(first) = rows.first() else {
         return Err(AppError::not_found("change not found"));
     };
@@ -276,7 +265,10 @@ mod tests {
                 status: FileChangeStatus::Pending,
                 created_at_ms: at,
             };
-            self.state.store().insert_file_change(&row).unwrap();
+            self.state
+                .db()
+                .write(|tx| agent::insert_file_change(tx, &row))
+                .unwrap();
             row.id
         }
     }

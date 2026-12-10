@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 
 use super::{KEYED_ALL, KeyedPricing, list_aliases, list_provider_pricing, read_keyed};
+use crate::StorageError;
 use crate::llm::catalog::{self, CatalogIndex, ModelOffers};
 use crate::llm::store::{Provider, list_models, list_providers};
-use spanbay_base::error::AppError;
 use spanbay_model::model_catalog::{
     ModelCatalogFamily, ModelCatalogQuery, ModelCatalogRow, UNLISTED_PREFIX,
 };
@@ -44,8 +44,10 @@ pub struct PriceBookSnapshot {
 /// Reads everything [`PriceBookSnapshot`] holds in one pass.
 ///
 /// # Errors
-/// [`AppError::Database`] on `SQLite` failure.
-pub fn load_price_book_snapshot(connection: &Connection) -> Result<PriceBookSnapshot, AppError> {
+/// [`StorageError::Sqlite`] on `SQLite` failure.
+pub fn load_price_book_snapshot(
+    connection: &Connection,
+) -> Result<PriceBookSnapshot, StorageError> {
     let catalog = catalog::load_index_and_offers(connection)?;
     Ok(PriceBookSnapshot {
         index: catalog.index,
@@ -81,13 +83,13 @@ pub struct ModelDetailCatalog {
 /// Reads the catalog row and offer rows for `model_key` with precomputed `in_use` provider count.
 ///
 /// # Errors
-/// [`AppError::Database`] on `SQLite` failure.
+/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn model_detail_catalog(
     connection: &Connection,
     model_key: &str,
     in_use: u32,
     cached_offers: Option<&ModelOffers>,
-) -> Result<ModelDetailCatalog, AppError> {
+) -> Result<ModelDetailCatalog, StorageError> {
     let offers = if model_key.starts_with(UNLISTED_PREFIX) {
         Vec::new()
     } else {

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 
 use serde_json::Value;
+use spanbay_store::workspace;
 
 use crate::error::AppError;
 use crate::workspace::items::{
@@ -14,7 +15,7 @@ use crate::workspace::models::{
     Assertion, AssertionOp, AssertionTarget, Environment, HttpMethod, KeyValue, WorkspaceId,
 };
 
-use super::super::{AppState, ensure_workspace_exists, into_app_error};
+use super::super::{AppState, ensure_workspace_exists};
 use super::new_entity_id;
 
 /// Builds an assertion of `kind` with sensible defaults.
@@ -149,23 +150,18 @@ pub(super) fn mock_server_new_with(
     is_bindable: impl Fn(u16) -> bool,
 ) -> Result<MockServer, AppError> {
     let (names, ports) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         ensure_workspace_exists(&store, workspace_id)?;
-        let names: Vec<String> = store
-            .list_mock_servers(workspace_id)
-            .map_err(into_app_error)?
+        let names: Vec<String> = workspace::list_mock_servers(&store, workspace_id)?
             .into_iter()
             .map(|server| server.name)
             .collect();
-        (
-            names,
-            store.list_mock_server_ports().map_err(into_app_error)?,
-        )
+        (names, workspace::list_mock_server_ports(&store)?)
     };
     let defaults = state.settings().mock.clone();
     Ok(MockServer {
         id: new_entity_id("mock"),
-        workspace_id: WorkspaceId::new(workspace_id).map_err(into_app_error)?,
+        workspace_id: WorkspaceId::new(workspace_id)?,
         name: unused_name("Local mock", "Mock server", &names),
         port: first_free_port(defaults.first_port, &ports, is_bindable)?,
         endpoint_prefix: String::new(),
@@ -288,18 +284,16 @@ pub fn mock_rule_new(position: usize) -> MockRule {
 /// `Flow N`, never repeating an existing name.
 pub fn flow_new(state: &AppState, workspace_id: &str) -> Result<Flow, AppError> {
     let names: Vec<String> = {
-        let store = state.store();
+        let store = state.db().conn()?;
         ensure_workspace_exists(&store, workspace_id)?;
-        store
-            .list_flows(workspace_id)
-            .map_err(into_app_error)?
+        workspace::list_flows(&store, workspace_id)?
             .into_iter()
             .map(|flow| flow.name)
             .collect()
     };
     Ok(Flow {
         id: new_entity_id("flow"),
-        workspace_id: WorkspaceId::new(workspace_id).map_err(into_app_error)?,
+        workspace_id: WorkspaceId::new(workspace_id)?,
         name: unused_name("Smoke flow", "Flow", &names),
         description: String::new(),
         steps: Vec::new(),
@@ -343,5 +337,5 @@ pub fn flow_step_new(flow: &Flow) -> FlowStep {
 /// Builds a blank, unsaved environment for `workspace_id`.
 pub fn environment_new(workspace_id: &str) -> Result<Environment, AppError> {
     Environment::new(new_entity_id("env"), workspace_id, "Untitled Environment")
-        .map_err(into_app_error)
+        .map_err(AppError::from)
 }

@@ -183,18 +183,6 @@ fn the_ai_section_persists_with_its_hints_across_a_reopen() {
 }
 
 #[test]
-fn history_retention_takes_effect_on_the_store() {
-    let state = AppState::open_in_memory().expect("state opens");
-    settings_update_impl(
-        &state,
-        SettingsSection::Data,
-        &json!({"history_retention": 10}),
-    )
-    .expect("valid");
-    assert_eq!(state.store().history_retention(), 10);
-}
-
-#[test]
 fn reset_with_keys_and_reset_all_persist_and_notify() {
     let dir = std::env::temp_dir().join(format!("pd-settings-reset-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");

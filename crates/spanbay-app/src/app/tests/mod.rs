@@ -2,6 +2,7 @@
 //! store, so the whole SpanBay core is exercised without a UI shell.
 
 mod builders;
+mod concurrency;
 mod environments;
 mod execution;
 mod history_cookies;

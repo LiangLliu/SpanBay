@@ -1,6 +1,7 @@
 //! Which row describes a model id: SQL lookup, the in-memory index and search.
 
 use super::*;
+use crate::write;
 
 #[test]
 fn strip_version_drops_a_date_or_version_suffix() {
@@ -46,7 +47,7 @@ fn lookup_ranks_first_party_then_priced_then_family() {
             ..record("l", "solo")
         },
     ];
-    apply_sync(&c, &rows, 1, 1).unwrap();
+    write(&c, |tx| apply_sync(tx, &rows, 1, 1)).unwrap();
     let fam = |id: &str| lookup_record(&c, id).unwrap().map(|r| r.family);
     assert_eq!(fam("gpt").as_deref(), Some("z"));
     assert_eq!(fam("tie").as_deref(), Some("b"));
@@ -91,7 +92,7 @@ fn index_matches_sql_lookup_for_every_fallback_form() {
         ..record(f, id)
     })
     .collect();
-    apply_sync(&c, &rows, 1, 1).unwrap();
+    write(&c, |tx| apply_sync(tx, &rows, 1, 1)).unwrap();
     let index = CatalogIndex::load(&c).unwrap();
     for q in [
         "gpt-4o",
@@ -159,7 +160,7 @@ fn search_lists_each_id_once_and_matches_like_wildcards_literally() {
         canonical_id: "p/gpt_x".into(),
         ..record("a", "gpt_x")
     });
-    apply_sync(&c, &rows, 1, 1).unwrap();
+    write(&c, |tx| apply_sync(tx, &rows, 1, 1)).unwrap();
     let found: Vec<_> = search(&c, "gpt", 10)
         .unwrap()
         .into_iter()

@@ -40,5 +40,5 @@ pub use spanbay_executor::executor;
 pub use spanbay_llm::llm;
 pub use spanbay_model as model;
 pub use spanbay_response::response_viewer;
-pub use spanbay_store::storage;
+pub use spanbay_store as store;
 pub use spanbay_workbench::flows;

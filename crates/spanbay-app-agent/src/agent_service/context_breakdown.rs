@@ -6,6 +6,7 @@
 //! figure the loop compares with the window.
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::agent;
 
 use crate::agent::context::{compaction_cut, estimate_context_tokens};
 use crate::agent::model::AgentRole;
@@ -17,7 +18,7 @@ use super::model_info::resolve_model;
 use super::resolve::resolve;
 use super::sessions::load_session;
 use super::tools::Role;
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 
 /// Estimated tokens per part of the next request of one chat.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,10 +78,7 @@ pub async fn agent_context_breakdown_impl(
     let id = session_id.to_owned();
     let (session, history) = blocking(state, move |state| {
         let session = load_session(state, &id)?;
-        let history = state
-            .store()
-            .list_model_history(&id)
-            .map_err(into_app_error)?;
+        let history = agent::list_model_history(&*state.db().conn()?, &id)?;
         Ok::<_, AppError>((session, history))
     })
     .await??;

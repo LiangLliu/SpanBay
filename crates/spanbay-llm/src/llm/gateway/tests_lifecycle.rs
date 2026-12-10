@@ -7,18 +7,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
-
-use crate::llm::events::LlmEvent;
-use crate::llm::gateway::{GatewayManager, GatewayState, GatewayStatus};
-use crate::llm::runtime::{DbHandle, LlmRuntime};
-use crate::llm::store::{self, ClientInput};
-use crate::llm::wire::Protocol;
 use spanbay_base::error::AppError;
 use spanbay_model::settings::Settings;
-use spanbay_store::secrets_sqlite::SqliteSecretStore;
+use spanbay_store::{Db, secrets::SqliteSecretStore, workspace, write};
+use tokio::net::TcpStream;
 
 use super::tests::{Canned, Fake, Harness, Reply, Step, TOKEN, canned_sse, mac_lan};
+use crate::llm::events::LlmEvent;
+use crate::llm::gateway::{GatewayManager, GatewayState, GatewayStatus};
+use crate::llm::runtime::LlmRuntime;
+use crate::llm::store::{self, ClientInput};
+use crate::llm::wire::Protocol;
 
 fn plain_client() -> reqwest::Client {
     reqwest::Client::builder().no_proxy().build().unwrap()
@@ -163,7 +162,7 @@ async fn stop_drains_running_streams_and_stop_now_aborts_immediately() {
 #[tokio::test(flavor = "multi_thread")]
 async fn lan_requirements_auto_fallback_and_unavailable_db() {
     let h = Harness::build(|g| g.serve_lan = true);
-    store::revoke_client(&h.db, "gc_base", 1).unwrap();
+    write(&h.db, |tx| store::revoke_client(tx, "gc_base", 1)).unwrap();
     h.llm.touch();
     let err = h.llm.gateway.start(&h.llm).unwrap_err();
     assert_eq!(
@@ -211,20 +210,22 @@ async fn lan_requirements_auto_fallback_and_unavailable_db() {
             .collect::<Vec<_>>(),
         ["192.168.1.20", "mac.local"]
     );
-    let second = store::create_client(
-        &h.db,
-        &ClientInput {
-            name: "second".into(),
-            allow_all: true,
-            allowed_aliases: Vec::new(),
-            allowed_models: Vec::new(),
-        },
-        0,
-    )
+    let second = write(&h.db, |tx| {
+        store::create_client(
+            tx,
+            &ClientInput {
+                name: "second".into(),
+                allow_all: true,
+                allowed_aliases: Vec::new(),
+                allowed_models: Vec::new(),
+            },
+            0,
+        )
+    })
     .unwrap();
-    store::revoke_client(&h.db, "gc_base", 1).unwrap();
+    write(&h.db, |tx| store::revoke_client(tx, "gc_base", 1)).unwrap();
     assert!(!h.llm.gateway.on_clients_changed(&h.llm) && h.llm.gateway.status(&h.llm).lan);
-    store::revoke_client(&h.db, &second.client.id, 2).unwrap();
+    write(&h.db, |tx| store::revoke_client(tx, &second.client.id, 2)).unwrap();
     assert!(h.llm.gateway.on_clients_changed(&h.llm));
     let after = h.llm.gateway.status(&h.llm);
     assert_eq!(
@@ -261,7 +262,7 @@ async fn lan_requirements_auto_fallback_and_unavailable_db() {
     settings.ai.gateway.port = 0;
     let llm = Arc::new(
         LlmRuntime::new(
-            DbHandle::Unavailable,
+            Db::open_in_memory().unwrap(),
             Arc::new(settings),
             Arc::new(SqliteSecretStore::in_memory().unwrap()),
         )
@@ -287,10 +288,10 @@ async fn gwy3_a_stored_open_tunnel_starts_with_tokens_required_and_says_why() {
         version: spanbay_model::settings::SETTINGS_VERSION,
         value_json: stored.to_string(),
     };
-    {
-        let store = spanbay_store::storage::WorkspaceStore::open(&h.path).unwrap();
-        store.save_app_setting(&row, 0).unwrap();
-    }
+    Db::open(&h.path)
+        .unwrap()
+        .write(|tx| workspace::save_app_setting(tx, &row, 0))
+        .unwrap();
     let mut loaded = Settings::from_rows(&[row]);
     assert!(loaded.ai.gateway.require_token && loaded.ai.gateway.extra_allowed_hosts.len() == 1);
     loaded.ai.gateway.port = 0;

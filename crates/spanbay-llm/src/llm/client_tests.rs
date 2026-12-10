@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_store::write;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
@@ -25,8 +28,6 @@ use crate::llm::hub::{
     collect_events,
 };
 use crate::llm::wire::Protocol;
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
 
 fn hello() -> HubRequest {
     let mut request = HubRequest::user_prompt("ignored-model", "hi");
@@ -831,7 +832,10 @@ async fn capability_gap_typed_streams_and_agent_logs() {
     let set_no_vision = |prov: &str, m: &str| {
         let mut mat = ModelCapabilities::default();
         mat.apply(Capability::Vision, false, CapabilitySource::UserOverride);
-        crate::llm::store::set_model_capabilities_override(&h.db, prov, m, &mat).unwrap();
+        write(&h.db, |tx| {
+            crate::llm::store::set_model_capabilities_override(tx, prov, m, &mat)
+        })
+        .unwrap();
         h.llm.touch();
     };
     set_no_vision("a", "ma");
@@ -1138,8 +1142,10 @@ async fn a_reshaped_stream_drops_images_for_a_fallback_that_cannot_read_them() {
     let no_vision = |provider: &str, model: &str| {
         let mut capabilities = ModelCapabilities::default();
         capabilities.apply(Capability::Vision, false, CapabilitySource::UserOverride);
-        crate::llm::store::set_model_capabilities_override(&h.db, provider, model, &capabilities)
-            .unwrap();
+        write(&h.db, |tx| {
+            crate::llm::store::set_model_capabilities_override(tx, provider, model, &capabilities)
+        })
+        .unwrap();
         h.llm.touch();
     };
     let mut request = hello();
@@ -1176,12 +1182,14 @@ async fn a_reshaped_stream_drops_images_for_a_fallback_that_cannot_read_them() {
     );
 
     // A target that cannot read images goes after one that can, whatever the chain's order.
-    crate::llm::store::set_model_capabilities_override(
-        &h.db,
-        "b",
-        "mb",
-        &ModelCapabilities::default(),
-    )
+    write(&h.db, |tx| {
+        crate::llm::store::set_model_capabilities_override(
+            tx,
+            "b",
+            "mb",
+            &ModelCapabilities::default(),
+        )
+    })
     .unwrap();
     no_vision("a", "ma");
     seen.lock().unwrap().clear();
@@ -1203,16 +1211,18 @@ async fn a_stopped_stream_is_billed_with_estimated_output() {
     let h = Harness::build(|_| {});
     let stall = Fake::always(Reply::Sse(partial_chat_stream())).await;
     h.add_provider("p", stall.port, &[Protocol::OpenaiChat], &["kp"], &["mp"]);
-    crate::llm::store::save_pricing(
-        &h.db,
-        crate::llm::model_catalog::ModelPricing {
-            mode: crate::llm::model_catalog::PricingMode::Custom,
-            input_per_mtok: Some(1.0),
-            output_per_mtok: Some(1_000.0),
-            ..crate::llm::model_catalog::ModelPricing::dynamic("p", "mp")
-        },
-        1,
-    )
+    write(&h.db, |tx| {
+        crate::llm::store::save_pricing(
+            tx,
+            crate::llm::model_catalog::ModelPricing {
+                mode: crate::llm::model_catalog::PricingMode::Custom,
+                input_per_mtok: Some(1.0),
+                output_per_mtok: Some(1_000.0),
+                ..crate::llm::model_catalog::ModelPricing::dynamic("p", "mp")
+            },
+            1,
+        )
+    })
     .unwrap();
     h.llm.touch();
     let client = LlmClient::new(Arc::clone(&h.llm));
@@ -1502,7 +1512,7 @@ async fn in_process_stream_redacts_or_withholds_mid_stream_error_secrets() {
     use spanbay_base::secrets::{SecretHint, SecretStore};
 
     struct BrokenNeedles {
-        inner: spanbay_store::secrets_sqlite::SqliteSecretStore,
+        inner: spanbay_store::secrets::SqliteSecretStore,
     }
     impl SecretStore for BrokenNeedles {
         fn get(&self, r: &str) -> Result<Option<String>, AppError> {
@@ -1540,7 +1550,7 @@ async fn in_process_stream_redacts_or_withholds_mid_stream_error_secrets() {
     .await;
 
     for unavailable in [false, true] {
-        let inner = spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap();
+        let inner = spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap();
         inner.put("stream-secret", leaked).unwrap();
         let secrets: Arc<dyn SecretStore> = if unavailable {
             Arc::new(BrokenNeedles { inner })

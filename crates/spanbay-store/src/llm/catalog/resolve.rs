@@ -8,8 +8,8 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{db_error, lookup_forms, lookup_ids};
-use spanbay_base::error::AppError;
+use super::{lookup_forms, lookup_ids};
+use crate::{StorageError, Tx};
 use spanbay_model::model_catalog::{ModelResolution, resolve_with};
 
 /// [`resolve`] returning the raw `SQLite` error, for use inside catalog transactions.
@@ -53,13 +53,13 @@ fn resolve_in(
 /// The model `model_id` of `provider_id` (`None` or empty: any provider) stands for.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn resolve(
     conn: &Connection,
     provider_id: Option<&str>,
     model_id: &str,
-) -> Result<ModelResolution, AppError> {
-    resolve_in(conn, provider_id, model_id).map_err(db_error)
+) -> Result<ModelResolution, StorageError> {
+    resolve_in(conn, provider_id, model_id).map_err(StorageError::from)
 }
 
 /// Recomputes `model_pricing.model_key` of every row and writes the ones that changed: run after
@@ -68,16 +68,16 @@ pub fn resolve(
 ///
 /// # Errors
 /// Any `SQLite` failure.
-pub(crate) fn rekey_pricing(conn: &Connection) -> rusqlite::Result<()> {
-    let rows: Vec<(String, String, String)> = conn
+pub(crate) fn rekey_pricing(tx: &Tx<'_>) -> Result<(), StorageError> {
+    let rows: Vec<(String, String, String)> = tx
         .prepare_cached("SELECT provider_id, model_id, model_key FROM model_pricing")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut update = conn.prepare_cached(
+    let mut update = tx.prepare_cached(
         "UPDATE model_pricing SET model_key = ?3 WHERE provider_id = ?1 AND model_id = ?2",
     )?;
     for (provider_id, model_id, stored) in rows {
-        let key = resolve_in(conn, Some(&provider_id), &model_id)?.model_key;
+        let key = resolve_in(tx, Some(&provider_id), &model_id)?.model_key;
         if key != stored {
             update.execute(params![provider_id, model_id, key])?;
         }

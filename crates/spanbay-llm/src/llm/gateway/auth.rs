@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hyper::Response;
+use spanbay_base::error::AppError;
+use spanbay_store::write;
 
 use crate::llm::runtime::{LlmRuntime, now_ms};
 use crate::llm::store::{self, GatewayClient, TokenLookup};
 use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 use super::errors::{Refusal, error_response};
 use super::limiter::Verdict;
@@ -184,8 +185,10 @@ pub(super) fn presented_token(request: &hyper::http::request::Parts) -> Presente
 fn touch(llm: &Arc<LlmRuntime>, client_id: String) {
     let llm = Arc::clone(llm);
     drop(tokio::task::spawn_blocking(move || {
-        let connection = llm.db().open()?;
-        store::touch_client(&connection, &client_id, now_ms())
+        let connection = llm.conn()?;
+        write(&connection, |tx| {
+            store::touch_client(tx, &client_id, now_ms())
+        })
     }));
 }
 

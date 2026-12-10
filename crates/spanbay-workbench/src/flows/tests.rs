@@ -19,8 +19,7 @@ async fn direct_step(
         VariableScopes::new().with_local_vars(variables),
         ExecutorOptions::default(),
     )
-    .await
-    .map_err(AppError::from)?;
+    .await?;
     execution.assertion_results = evaluate_assertions(&request.assertions, &execution);
     Ok(execution)
 }

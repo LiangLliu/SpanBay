@@ -7,7 +7,7 @@
 //!   2. `spanbay-desktop` never depends on `gpui*`, `tauri*`, or `objc2*`.
 //!   3. Inside `spanbay-gpui/src/`: `gpui_kit::component` / `gpui_component` is quarantined
 //!      inside `src/ui/` (and `src/app/` bootstrap); `src/views/` never imports `gpui_kit::component`,
-//!      `spanbay_core::storage`, or spawns `tokio::spawn` directly.
+//!      `spanbay_core::store`, or spawns `tokio::spawn` directly.
 //!   4. Non-test view source files under `crates/spanbay-gpui/src/views/` stay <= 600 lines.
 
 use std::fs;
@@ -162,16 +162,16 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
                 "views must use `crate::ui::*` adapter instead of `gpui_component` directly",
             ),
             (
-                "spanbay_core::storage",
-                "views must go through `spanbay_desktop` instead of `spanbay_core::storage`",
+                "spanbay_core::store",
+                "views must go through `spanbay_desktop` instead of `spanbay_core::store`",
             ),
             (
                 "tokio::spawn",
                 "views must schedule async work through `crate::bridge` / `spanbay_desktop`",
             ),
             (
-                ".store()",
-                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*_impl` instead of accessing `.store()` directly",
+                ".db()",
+                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*_impl` instead of accessing `.db()` directly",
             ),
         ] {
             if trimmed.contains(needle) {
@@ -313,7 +313,7 @@ mod tests {
 use crate::bridge::runtime;
 
 fn prod_code(state: &AppState) {
-    let _ = state.store();
+    let _ = state.db();
 }
 
 #[cfg(all(test, feature = "test-support"))]
@@ -321,7 +321,7 @@ fn prod_code(state: &AppState) {
 #[allow(dead_code)]
 mod ui_tests {
     fn allowed_in_test_mod(state: &AppState) {
-        let _ = state.store();
+        let _ = state.db();
     }
 }
 "#;
@@ -330,7 +330,7 @@ mod ui_tests {
         assert_eq!(
             problems.len(),
             1,
-            "expected only prod_code `.store()` to fail, got: {problems:?}"
+            "expected only prod_code `.db()` to fail, got: {problems:?}"
         );
         assert!(
             problems[0].contains(":6:"),

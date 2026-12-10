@@ -11,6 +11,7 @@ use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::future::BoxFuture;
+use spanbay_store::write;
 
 use super::estimate::estimate_input;
 use super::plan::run_items;
@@ -28,7 +29,6 @@ use crate::llm::probe::run::{
 };
 use crate::llm::services::ActiveProbeRun;
 use crate::llm::store;
-use crate::with_db_blocking;
 use crate::workspace::variables::uuid_v4;
 
 /// The claim on the one active-run slot; dropping it frees the slot, then the queue.
@@ -82,8 +82,8 @@ impl Drop for ActiveRun<'_> {
     }
 }
 
-/// Stores a run's cells and request rows through short blocking tasks (the store lock is never
-/// held across an `.await`).
+/// Stores a run's cells and request rows through short blocking tasks (no connection is held
+/// across an `.await`).
 struct StorePersist<'a> {
     state: &'a AppState,
 }
@@ -95,8 +95,10 @@ impl ProbePersist for StorePersist<'_> {
         cell: &'a CellRecord,
     ) -> BoxFuture<'a, Result<(), AppError>> {
         let (run_id, cell) = (run_id.to_owned(), cell.clone());
-        Box::pin(with_db_blocking(self.state, move |connection| {
-            store::persist_cell(connection, &run_id, &cell, current_time_ms())
+        Box::pin(self.state.db_blocking(move |connection| {
+            write(connection, |tx| {
+                store::persist_cell(tx, &run_id, &cell, current_time_ms())
+            })
         }))
     }
 
@@ -107,8 +109,11 @@ impl ProbePersist for StorePersist<'_> {
     ) -> BoxFuture<'a, Result<(), AppError>> {
         let (run_id, entry) = (run_id.to_owned(), entry.clone());
         let tz = self.state.llm.tz_offset_minutes();
-        Box::pin(with_db_blocking(self.state, move |connection| {
-            store::record_probe_request(connection, &run_id, &entry, tz).map(|_| ())
+        Box::pin(self.state.db_blocking(move |connection| {
+            write(connection, |tx| {
+                store::record_probe_request(tx, &run_id, &entry, tz)
+            })
+            .map(|_| ())
         }))
     }
 }
@@ -192,19 +197,24 @@ pub async fn llm_probe_run_impl(
         planned.previous_run_id.clone(),
         doc.to_value(),
     );
-    with_db_blocking(state, move |connection| {
-        let (run_id, provider_id, check_set, previous, doc) = started;
-        store::start_probe_run(
-            connection,
-            &run_id,
-            provider_id.as_deref(),
-            &check_set,
-            previous.as_deref(),
-            current_time_ms(),
-        )?;
-        store::set_probe_run_summary(connection, &run_id, &doc)
-    })
-    .await?;
+    state
+        .db_blocking(move |connection| {
+            let (run_id, provider_id, check_set, previous, doc) = started;
+            write(connection, |tx| {
+                store::start_probe_run(
+                    tx,
+                    &run_id,
+                    provider_id.as_deref(),
+                    &check_set,
+                    previous.as_deref(),
+                    current_time_ms(),
+                )
+            })?;
+            write(connection, |tx| {
+                store::set_probe_run_summary(tx, &run_id, &doc)
+            })
+        })
+        .await?;
 
     let total = u32::try_from(planned.plan.total_cells()).unwrap_or(u32::MAX);
     let _ = events.emit(ProbeEvent::RunStarted {
@@ -255,17 +265,20 @@ pub async fn llm_probe_run_impl(
     }
     .to_value();
     let (id, passed, planned_cells) = (run_id.clone(), summary.passed, summary.total);
-    let stored = with_db_blocking(state, move |connection| {
-        store::finish_probe_run(
-            connection,
-            &id,
-            passed,
-            planned_cells,
-            &finished,
-            current_time_ms(),
-        )
-    })
-    .await;
+    let stored = state
+        .db_blocking(move |connection| {
+            write(connection, |tx| {
+                store::finish_probe_run(
+                    tx,
+                    &id,
+                    passed,
+                    planned_cells,
+                    &finished,
+                    current_time_ms(),
+                )
+            })
+        })
+        .await;
 
     // The capability matrix changed and the provider's latest test did.
     state.llm.touch();

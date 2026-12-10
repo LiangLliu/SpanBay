@@ -4,7 +4,7 @@
 use super::super::test_support::{add_provider, open, provider_template};
 use super::*;
 use crate::llm::failure::FailureKind;
-use crate::llm::store::{LogWrite, RequestLogEntry, insert_log, upsert_rollup};
+use crate::llm::store::{LogWrite, RequestLogEntry, insert_log, upsert_rollup_batch};
 use crate::llm::usage::{
     RequestOutcome, RollupDelta, RollupInput, UsageGroup, UsageSource, delta_for, local_midnight_ms,
 };
@@ -82,15 +82,19 @@ fn log_gateway(state: &AppState, ts_ms: i64, tz: i16, source: UsageSource, faile
         cost: None,
         price_currency: Some("USD"),
     });
-    insert_log(
-        state.store().connection(),
-        &LogWrite {
-            entry: &entry,
-            capture: None,
-            rollup: Some(&delta),
-        },
-    )
-    .expect("log");
+    state
+        .db()
+        .write(|tx| {
+            insert_log(
+                tx,
+                &LogWrite {
+                    entry: &entry,
+                    capture: None,
+                    rollup: Some(&delta),
+                },
+            )
+        })
+        .expect("log");
 }
 
 #[tokio::test]
@@ -100,16 +104,18 @@ async fn summary_latency_and_failures_aggregate_daily_and_minute_buckets() {
     let mut local = provider_template("Ollama", "http://127.0.0.1:11434", None);
     local.auth = crate::llm::wire::AuthStyle::None;
     let local = llm_provider_save_impl(&state, local).expect("local");
-    upsert_rollup(
-        state.store().connection(),
-        &delta("2026-11-03", "gateway", &remote.id, "", 0),
-    )
-    .unwrap();
-    upsert_rollup(
-        state.store().connection(),
-        &delta("2026-11-03", "gateway", &local.id, "", 0),
-    )
-    .unwrap();
+    state
+        .db()
+        .write(|tx| {
+            upsert_rollup_batch(
+                tx,
+                &[
+                    delta("2026-11-03", "gateway", &remote.id, "", 0),
+                    delta("2026-11-03", "gateway", &local.id, "", 0),
+                ],
+            )
+        })
+        .unwrap();
 
     let summary = llm_usage_summary_impl(&state, range("2026-11-03", 1, 0))
         .await
@@ -146,11 +152,10 @@ async fn summary_latency_and_failures_aggregate_daily_and_minute_buckets() {
 async fn usage_prune_now_removes_expired_daily_rows_and_keeps_recent_ones() {
     let state = open();
     let remote = add_provider(&state, "Remote", "https://remote.example.net", None);
-    upsert_rollup(
-        state.store().connection(),
-        &delta("2020-01-01", "gateway", &remote.id, "", 0),
-    )
-    .unwrap();
+    state
+        .db()
+        .write(|tx| upsert_rollup_batch(tx, &[delta("2020-01-01", "gateway", &remote.id, "", 0)]))
+        .unwrap();
     let preview = llm_usage_retention_preview_impl(&state, 365).expect("preview");
     assert!(preview.rows_to_delete >= 1);
 

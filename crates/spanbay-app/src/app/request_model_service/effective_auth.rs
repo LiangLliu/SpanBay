@@ -1,9 +1,10 @@
 //! What an `Inherit` auth resolves to, where it comes from, and the credential preview.
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::workspace;
 
 use super::url_sync::map_outside_tokens;
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 use crate::error::AppError;
 use crate::workspace::models::{
     ApiKeyLocation, AuthConfig, Collection, Folder, Request, RequestId, WorkspaceId,
@@ -88,23 +89,18 @@ pub fn request_effective_auth(
     state: &AppState,
     input: EffectiveAuthInput,
 ) -> Result<EffectiveAuth, AppError> {
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
-    let store = state.store();
+    let workspace_id = WorkspaceId::new(&input.workspace_id)?;
+    let store = state.db().conn()?;
     let request = match input.request_id.as_deref() {
-        Some(id) => store
-            .get_request(&workspace_id, &RequestId::new(id).map_err(into_app_error)?)
-            .map_err(into_app_error)?
+        Some(id) => workspace::get_request(&store, &workspace_id, &RequestId::new(id)?)?
             .ok_or_else(|| not_found(&input, id))?,
         None => {
-            let mut draft = Request::new("draft", workspace_id.as_str(), "draft", "http://draft")
-                .map_err(into_app_error)?;
+            let mut draft = Request::new("draft", workspace_id.as_str(), "draft", "http://draft")?;
             if let Some(folder_id) = &input.folder_id {
-                draft = draft.with_folder(folder_id).map_err(into_app_error)?;
+                draft = draft.with_folder(folder_id)?;
             }
             if let Some(collection_id) = &input.collection_id {
-                draft = draft
-                    .with_collection(collection_id)
-                    .map_err(into_app_error)?;
+                draft = draft.with_collection(collection_id)?;
             }
             draft.auth = input.auth.clone().unwrap_or_default();
             draft
@@ -112,22 +108,16 @@ pub fn request_effective_auth(
     };
 
     let folder_collection = match &request.folder_id {
-        Some(folder_id) => store
-            .get_folder(&workspace_id, folder_id)
-            .map_err(into_app_error)?
+        Some(folder_id) => workspace::get_folder(&store, &workspace_id, folder_id)?
             .map(|folder| folder.collection_id),
         None => None,
     };
     let collection = match request.collection_id.clone().or(folder_collection) {
-        Some(collection_id) => store
-            .get_collection(&workspace_id, &collection_id)
-            .map_err(into_app_error)?,
+        Some(collection_id) => workspace::get_collection(&store, &workspace_id, &collection_id)?,
         None => None,
     };
     let folders = match &collection {
-        Some(collection) => store
-            .list_folders(&workspace_id, &collection.id)
-            .map_err(into_app_error)?,
+        Some(collection) => workspace::list_folders(&store, &workspace_id, &collection.id)?,
         None => Vec::new(),
     };
     Ok(resolve(&request, collection.as_ref(), &folders))

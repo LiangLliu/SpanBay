@@ -2,8 +2,8 @@
 //! bodies, compacting the database and the in-app backup.
 //!
 //! Single responsibility: connect the size and age queries of the store to the files under the
-//! data folder. The store lock is never held across file IO; deleting an attachment blob takes
-//! the same lock as storing one, so a clear never removes the blob of a file being attached.
+//! data folder. No connection is held across file IO; deleting an attachment blob takes the
+//! same `blobs_lock` as storing one, so a clear never removes the blob of a file being attached.
 //!
 //! Clearing attachments removes the blob and the thumbnail and keeps the row and the message
 //! links: a message that showed the file stays valid, the model sees
@@ -16,12 +16,11 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::{agent, attachments::blobs_lock, workspace};
 
 use crate::error::AppError;
 
-use spanbay_store::attachments::blobs_lock;
-
-use super::{AppState, AppStateInner, current_time_ms, into_app_error};
+use super::{AppState, AppStateInner, current_time_ms};
 
 #[cfg(test)]
 mod tests;
@@ -164,9 +163,8 @@ pub fn data_backup_impl(state: &AppState, destination: &Path) -> Result<DataBack
             "choose a folder outside SpanBay's data folder: a backup there could replace the live database",
         ));
     }
-    let connection = state.llm().db().open()?;
-    let files = spanbay_store::storage::backup_database(&connection, destination)
-        .map_err(into_app_error)?;
+    let connection = state.llm().conn()?;
+    let files = spanbay_store::backup_database(&connection, destination)?;
     state.note_user_file(&files.database);
     Ok(DataBackupDto {
         path: files.database.to_string_lossy().into_owned(),
@@ -178,11 +176,9 @@ pub fn data_backup_impl(state: &AppState, destination: &Path) -> Result<DataBack
 }
 
 /// Compacts the database and the vault (`VACUUM`) and truncates the write-ahead log, so the space
-/// clears freed goes back to the disk. Blocking. It runs on the shared connection under the store
-/// lock, so saves, history rows and everything else on that connection queue on the lock for as
-/// long as it takes instead of running into SQLite's busy timeout; background writers on pooled
-/// connections (gateway logs, usage, secrets) still wait only up to the busy timeout and can fail
-/// while a long compaction runs.
+/// clears freed goes back to the disk. Blocking. It runs on a pooled connection; every other
+/// writer (saves, history rows, gateway logs, usage, secrets) waits up to the busy timeout and
+/// fails with `DatabaseBusy` while a long compaction runs.
 ///
 /// # Errors
 /// [`AppError::Unsupported`] for an in-memory state, [`AppError::Database`] when SQLite cannot
@@ -192,10 +188,7 @@ pub fn data_compact_impl(state: &AppState) -> Result<DataCompactDto, AppError> {
         .data_dirs()
         .ok_or_else(|| AppError::unsupported("compaction needs the on-disk database"))?;
     let before_bytes = database_file_bytes(&dirs.db);
-    {
-        let store = state.store();
-        spanbay_store::storage::compact_database(store.connection()).map_err(into_app_error)?;
-    }
+    spanbay_store::compact_database(&*state.db().conn()?)?;
     Ok(DataCompactDto {
         before_bytes,
         after_bytes: database_file_bytes(&dirs.db),
@@ -209,13 +202,13 @@ pub fn data_compact_impl(state: &AppState) -> Result<DataCompactDto, AppError> {
 /// [`AppError::Database`] when the counts cannot be read.
 pub fn storage_usage_impl(state: &AppState) -> Result<StorageUsageDto, AppError> {
     let (chats, captures, attachments_count, page_bytes, free) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         (
-            store.chat_usage().map_err(into_app_error)?,
-            store.capture_usage().map_err(into_app_error)?,
-            store.attachment_count().map_err(into_app_error)?,
-            store.database_page_bytes().map_err(into_app_error)?,
-            spanbay_store::storage::free_bytes(store.connection()).map_err(into_app_error)?,
+            workspace::chat_usage(&store)?,
+            workspace::capture_usage(&store)?,
+            workspace::attachment_count(&store)?,
+            workspace::database_page_bytes(&store)?,
+            spanbay_store::free_bytes(&store)?,
         )
     };
     let mut usage = StorageUsageDto {
@@ -262,10 +255,7 @@ pub fn chat_retention_preview_impl(
         return Ok(ChatRetentionPreviewDto::default());
     }
     let cutoff = retention_cutoff(current_time_ms(), days);
-    let chats = state
-        .store()
-        .retention_candidates(cutoff)
-        .map_err(into_app_error)?;
+    let chats = workspace::retention_candidates(&*state.db().conn()?, cutoff)?;
     Ok(ChatRetentionPreviewDto {
         chats: u64::try_from(chats.len()).unwrap_or(u64::MAX),
     })
@@ -286,23 +276,21 @@ pub fn chat_retention_apply_impl(
     if checked_days(days)? == 0 {
         return Ok(0);
     }
-    let candidates = state
-        .store()
-        .retention_candidates(retention_cutoff(now_ms, days))
-        .map_err(into_app_error)?;
+    let candidates =
+        workspace::retention_candidates(&*state.db().conn()?, retention_cutoff(now_ms, days))?;
     let mut deleted = 0;
     for id in candidates {
         if state.agent.runs.active_for_session(&id).is_some() {
             continue;
         }
         match state
-            .agent
-            .cancel_and_soft_delete(&state.store(), &id, now_ms)
+            .db()
+            .write(|tx| state.agent.cancel_and_soft_delete(tx, &id, now_ms))
         {
             Ok(true) => deleted += 1,
             // Deleted by the user in the meantime.
             Ok(false) => {}
-            Err(error) => return Err(into_app_error(error)),
+            Err(error) => return Err(AppError::from(error)),
         }
     }
     Ok(deleted)
@@ -360,29 +348,27 @@ pub fn clear_attachments_impl(
         .transpose()?;
     let store = state.attachment_store()?;
     let _blobs = blobs_lock();
-    let keep = state.store().journal_blob_shas().map_err(into_app_error)?;
-    let rows = state
-        .store()
-        .clearable_attachments(cutoff, &keep)
-        .map_err(into_app_error)?;
-    // A row cleared before has no blob left and counts for nothing.
-    let present: Vec<_> = rows
-        .into_iter()
-        .filter(|row| store.exists(&row.sha256))
-        .collect();
-    let linked: Vec<String> = present
-        .iter()
-        .filter(|row| row.linked)
-        .map(|row| row.id.clone())
-        .collect();
+    // One snapshot: the kept blobs, the candidates and the chats they touch agree.
+    let (present, linked, chats) = state.db().read(|connection| -> Result<_, AppError> {
+        let keep = agent::journal_blob_shas(connection)?;
+        // A row cleared before has no blob left and counts for nothing.
+        let present: Vec<_> = workspace::clearable_attachments(connection, cutoff, &keep)?
+            .into_iter()
+            .filter(|row| store.exists(&row.sha256))
+            .collect();
+        let linked: Vec<String> = present
+            .iter()
+            .filter(|row| row.linked)
+            .map(|row| row.id.clone())
+            .collect();
+        let chats = workspace::chats_with_attachments(connection, &linked)?;
+        Ok((present, linked, chats))
+    })?;
     let report = DataClearReportDto {
         removed: u64::try_from(present.iter().filter(|row| !row.derived).count())
             .unwrap_or(u64::MAX),
         freed_bytes: present.iter().map(|row| row.size_bytes).sum(),
-        chats: state
-            .store()
-            .chats_with_attachments(&linked)
-            .map_err(into_app_error)?,
+        chats,
     };
     if options.dry_run {
         return Ok(report);
@@ -398,13 +384,10 @@ pub fn clear_attachments_impl(
         .filter(|row| !row.linked)
         .map(|row| row.id.clone())
         .collect();
-    let workspace = state.store();
-    workspace
-        .forget_attachment_previews(&linked)
-        .map_err(into_app_error)?;
-    workspace
-        .delete_attachment_rows(&unlinked)
-        .map_err(into_app_error)?;
+    state.db().write(|tx| {
+        workspace::forget_attachment_previews(tx, &linked)?;
+        agent::delete_attachment_rows(tx, &unlinked)
+    })?;
     Ok(report)
 }
 
@@ -415,9 +398,9 @@ pub fn clear_attachments_impl(
 /// # Errors
 /// [`AppError::Database`] on a read or write failure.
 pub async fn clear_captured_bodies_impl(state: &AppState) -> Result<DataClearReportDto, AppError> {
-    let captures = state.store().capture_usage().map_err(into_app_error)?;
+    let captures = workspace::capture_usage(&*state.db().conn()?)?;
     let freed_bytes = state
-        .with_llm_db_blocking(crate::llm::store::delete_captures)
+        .db_blocking(crate::llm::store::delete_captures)
         .await?;
     Ok(DataClearReportDto {
         removed: captures.count,

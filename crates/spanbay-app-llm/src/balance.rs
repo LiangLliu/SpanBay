@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
+use spanbay_store::write;
 
 use super::status::llm_status_recompute_impl;
-use super::{SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for, with_db_blocking};
+use super::{SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for};
 use crate::app::{AppState, current_time_ms};
 use crate::cancel::{CancelToken, until_cancelled};
 use crate::error::AppError;
@@ -99,7 +100,8 @@ fn load_in(
 
 async fn load(state: &AppState, provider_id: &str) -> Result<Loaded, AppError> {
     let id = provider_id.to_owned();
-    with_db_blocking(state, move |connection| load_in(connection, &id))
+    state
+        .db_blocking(move |connection| load_in(connection, &id))
         .await?
         .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))
 }
@@ -171,10 +173,13 @@ impl Run<'_> {
     ) -> Result<KeyBalanceResultDto, AppError> {
         let (key_id, now_ms) = (key.key.id.clone(), self.now_ms);
         let stored = balance.clone();
-        with_db_blocking(self.state, move |connection| {
-            store::set_key_balance(connection, &key_id, &stored, now_ms)
-        })
-        .await?;
+        self.state
+            .db_blocking(move |connection| {
+                write(connection, |tx| {
+                    store::set_key_balance(tx, &key_id, &stored, now_ms)
+                })
+            })
+            .await?;
         self.state.llm.emit(LlmEvent::BalanceUpdated {
             provider_id: self.loaded.provider.id.clone(),
             key_id: key.key.id.clone(),
@@ -493,7 +498,7 @@ async fn tick(
     if state.settings().ai.providers.balance_refresh_min == 0 {
         return Ok(0);
     }
-    let providers = with_db_blocking(state, store::list_providers).await?;
+    let providers = state.db_blocking(store::list_providers).await?;
     let mut queried = 0;
     for provider in providers
         .iter()

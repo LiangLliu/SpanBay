@@ -6,6 +6,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
+use spanbay_store::agent;
 use tokio::process::Command;
 
 use super::*;
@@ -134,8 +135,8 @@ fn spilled(content: &str, call_id: &str) -> (TempDir, AppState, AgentSession) {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join(call_id), content).unwrap();
     state
-        .store()
-        .upsert_tool_call(&kept_record(&session.id, call_id))
+        .db()
+        .write(|tx| agent::upsert_tool_call(tx, &kept_record(&session.id, call_id)))
         .unwrap();
     (root, state, session)
 }
@@ -157,8 +158,8 @@ fn a_chat_reads_only_output_of_its_own_calls_and_only_safe_names() {
     assert!(agent_tool_output_read_impl(&state, "no-such-chat", "call-1", 0, 100).is_err());
     // A call that never spilled has no output to show.
     state
-        .store()
-        .upsert_tool_call(&call_record(&owner.id, "call-2"))
+        .db()
+        .write(|tx| agent::upsert_tool_call(tx, &call_record(&owner.id, "call-2")))
         .unwrap();
     let error = agent_tool_output_read_impl(&state, &owner.id, "call-2", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
@@ -178,8 +179,8 @@ fn a_chat_reads_only_output_of_its_own_calls_and_only_safe_names() {
     fs::write(&target, "not an output").unwrap();
     std::os::unix::fs::symlink(&target, dir.join("call-3")).unwrap();
     state
-        .store()
-        .upsert_tool_call(&kept_record(&owner.id, "call-3"))
+        .db()
+        .write(|tx| agent::upsert_tool_call(tx, &kept_record(&owner.id, "call-3")))
         .unwrap();
     let error = agent_tool_output_read_impl(&state, &owner.id, "call-3", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
@@ -190,8 +191,8 @@ fn a_state_without_a_data_folder_has_no_output_to_read() {
     let state = state();
     let chat = session(&state, "chat");
     state
-        .store()
-        .upsert_tool_call(&call_record(&chat.id, "call-1"))
+        .db()
+        .write(|tx| agent::upsert_tool_call(tx, &call_record(&chat.id, "call-1")))
         .unwrap();
     let error = agent_tool_output_read_impl(&state, &chat.id, "call-1", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::Unsupported { .. }), "{error:?}");
@@ -209,8 +210,9 @@ fn unreadable_secret_store_withholds_tool_output_instead_of_leaking_raw_secret()
 
     // Break the vault table so `try_active_redaction_needles` fails closed.
     state
-        .store()
-        .connection()
+        .db()
+        .conn()
+        .unwrap()
         .execute_batch("DROP TABLE vault.secrets")
         .unwrap();
 

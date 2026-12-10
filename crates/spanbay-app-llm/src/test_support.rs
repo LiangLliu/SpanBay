@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use spanbay_store::write;
+
 use super::AppState;
 use crate::app::current_time_ms;
 use crate::{
@@ -121,15 +123,19 @@ pub(super) fn insert_request(
         ..RequestLogEntry::default()
     };
     edit(&mut entry);
-    store::insert_log(
-        state.store().connection(),
-        &LogWrite {
-            entry: &entry,
-            capture: None,
-            rollup: None,
-        },
-    )
-    .expect("log row");
+    state
+        .db()
+        .write(|tx| {
+            store::insert_log(
+                tx,
+                &LogWrite {
+                    entry: &entry,
+                    capture: None,
+                    rollup: None,
+                },
+            )
+        })
+        .expect("log row");
 }
 
 pub(super) fn add_key(
@@ -197,29 +203,31 @@ pub(super) fn set_family(
     family: GatewayFamily,
     remaining: bool,
 ) {
-    let store = state.store();
-    store::set_provider_sniff(
-        store.connection(),
-        provider_id,
-        &SniffPersist {
-            family,
-            quota_per_unit: Some(500_000.0),
-            display_in_currency: Some(true),
-            evidence: Vec::new(),
-            summary: SniffSummary {
+    let store = state.db().conn().unwrap();
+    write(&store, |tx| {
+        store::set_provider_sniff(
+            tx,
+            provider_id,
+            &SniffPersist {
                 family,
-                brand_name: None,
-                version: None,
-                confidence_score: 8,
-                confirmed: true,
-                runner_up: None,
-                requests_used: 1,
-                elapsed_ms: 1,
-                tokens_spent: 0,
-                quota_is_remaining: remaining,
-                scanned_at_ms: NOW,
+                quota_per_unit: Some(500_000.0),
+                display_in_currency: Some(true),
+                evidence: Vec::new(),
+                summary: SniffSummary {
+                    family,
+                    brand_name: None,
+                    version: None,
+                    confidence_score: 8,
+                    confirmed: true,
+                    runner_up: None,
+                    requests_used: 1,
+                    elapsed_ms: 1,
+                    tokens_spent: 0,
+                    quota_is_remaining: remaining,
+                    scanned_at_ms: NOW,
+                },
             },
-        },
-    )
+        )
+    })
     .expect("sniff");
 }

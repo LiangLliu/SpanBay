@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::client_writers::{RotateUpdateResult, RotatedFiles, SkippedFile, backup_root};
+use super::current_time_ms;
 use super::overview::token_hint;
-use super::{current_time_ms, with_connection};
 use crate::app::AppState;
 use crate::client_config::{
     self, AppliedFile, ApplyResult, ClientApp, ClientConfigPlan, ClientConfigRequest, Clock,
@@ -102,10 +102,13 @@ pub(super) fn restore_all(state: &AppState, home: &Path, written: &Written) -> V
 pub(super) fn tidy_kept(state: &AppState, home: &Path, apps: &[ClientApp]) {
     let root = backup_root(state, home);
     for app in apps {
-        let referenced = with_connection(state, |connection| {
-            store::prune_history(connection, *app, store::HISTORY_WRITES_KEPT)?;
-            store::referenced_backups(connection, *app)
-        });
+        let referenced = state
+            .db()
+            .write(|tx| {
+                store::prune_history(tx, *app, store::HISTORY_WRITES_KEPT)?;
+                store::referenced_backups(tx, *app)
+            })
+            .map_err(AppError::from);
         match referenced {
             Ok(referenced) => {
                 let keep = |path: &str| referenced.iter().any(|known| known == path);
@@ -130,9 +133,11 @@ pub(super) fn drop_stale(state: &AppState, stale_ids: &[String]) {
     if stale_ids.is_empty() {
         return;
     }
-    if let Err(error) = with_connection(state, |connection| {
-        store::delete_applied_ids(connection, stale_ids)
-    }) {
+    if let Err(error) = state
+        .db()
+        .write(|tx| store::delete_applied_ids(tx, stale_ids))
+        .map_err(AppError::from)
+    {
         log_line(
             LogLevel::Warn,
             "llm.clients",
@@ -167,9 +172,7 @@ pub(super) fn rewrite_others(
     new_token: &str,
     except: Option<ClientApp>,
 ) -> Result<Rewritten, AppError> {
-    let entries = with_connection(state, |connection| {
-        store::latest_applied(connection, client_id)
-    })?;
+    let entries = store::latest_applied(&*state.db().conn()?, client_id)?;
     let mut by_app: BTreeMap<&'static str, (ClientApp, Vec<AppliedFile>)> = BTreeMap::new();
     let mut ids: Vec<(ClientApp, String, String)> = Vec::new();
     for entry in entries
@@ -245,17 +248,20 @@ pub(super) fn commit(
     written: &Written,
     grant: &store::ModelGrant,
 ) -> Result<GatewayClient, AppError> {
-    let committed = with_connection(state, |connection| {
-        store::commit_rotation(
-            connection,
-            client_id,
-            old_sha256,
-            minted,
-            written,
-            grant,
-            current_time_ms(),
-        )
-    });
+    let committed = state
+        .db()
+        .write(|tx| {
+            store::commit_rotation(
+                tx,
+                client_id,
+                old_sha256,
+                minted,
+                written,
+                grant,
+                current_time_ms(),
+            )
+        })
+        .map_err(AppError::from);
     match committed {
         Ok(client) => {
             state.llm.touch();
@@ -293,19 +299,17 @@ pub(super) fn rotate_and_update(
     client_id: &str,
     home: &Path,
 ) -> Result<RotateUpdateResult, AppError> {
-    let client = with_connection(state, |connection| store::get_client(connection, client_id))?;
+    let client = store::get_client(&*state.db().conn()?, client_id)?;
     if !client.is_active() {
         return Err(AppError::validation("A revoked client cannot be rotated"));
     }
-    let has_files = with_connection(state, |connection| {
-        Ok(!store::latest_applied(connection, client_id)?.is_empty())
-    })?;
+    let has_files = !store::latest_applied(&*state.db().conn()?, client_id)?.is_empty();
     if !has_files {
         return Err(AppError::validation(
             "This client has no config files written by SpanBay; use Rotate and copy token",
         ));
     }
-    let old = with_connection(state, store::client_hashes_snapshot)?
+    let old = store::client_hashes_snapshot(&*state.db().conn()?)?
         .into_iter()
         .find(|entry| entry.client.id == client_id)
         .map(|entry| entry.token_sha256)

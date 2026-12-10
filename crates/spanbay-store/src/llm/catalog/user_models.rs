@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use spanbay_base::error::AppError;
+use crate::{StorageError, Tx};
 use spanbay_model::model_catalog::{
     CatalogKind, CatalogSource, ModelCatalogRow, ModelRecord, UserModelInput,
 };
@@ -13,30 +13,26 @@ use spanbay_model::model_catalog::{
 use super::grouping::regroup;
 use super::list::first_row;
 use super::records::{Conflict, insert, insert_sql};
-use super::{db_error, rekey_pricing, tokens};
-use crate::sqlite::atomic_with;
+use super::{rekey_pricing, tokens};
 
 /// Adds or replaces a model of the user's own (`source = 'user'`) and returns its row.
 ///
 /// # Errors
-/// [`AppError::validation`] for a bad input, [`AppError::conflict`] when a models.dev row owns
-/// that family and model id, [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Validation`] for a bad input, [`StorageError::Conflict`] when a models.dev row owns
+/// that family and model id, [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn save_user_model(
-    conn: &Connection,
+    tx: &Tx<'_>,
     input: UserModelInput,
     now_ms: i64,
-) -> Result<ModelCatalogRow, AppError> {
+) -> Result<ModelCatalogRow, StorageError> {
     let input = input.validated()?;
     let key = [
         Value::Text(input.family.clone()),
         Value::Text(input.model_id.clone()),
     ];
-    atomic_with(conn, db_error, |tx| -> Result<(), AppError> {
-        upsert_user_model_in_tx(tx, input, now_ms)
-    })?;
-    first_row(conn, "WHERE c.family = ?1 AND c.model_id = ?2", &key)
-        .map_err(db_error)?
-        .ok_or_else(|| AppError::internal("the user model vanished right after saving"))
+    upsert_user_model_in_tx(tx, input, now_ms)?;
+    first_row(tx, "WHERE c.family = ?1 AND c.model_id = ?2", &key)?
+        .ok_or_else(|| StorageError::internal("the user model vanished right after saving"))
 }
 
 /// Adds or replaces a model of the user's own (`source = 'user'`) and atomically reconciles its
@@ -46,14 +42,14 @@ pub fn save_user_model(
 ///   row for the model so its catalog row rates (or no-price state) take effect immediately.
 ///
 /// # Errors
-/// [`AppError::validation`] for a bad input or pricing row, [`AppError::conflict`] when a
-/// models.dev row owns that family and model id, [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Validation`] for a bad input or pricing row, [`StorageError::Conflict`] when a
+/// models.dev row owns that family and model id, [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn save_user_model_with_pricing(
-    conn: &Connection,
+    tx: &Tx<'_>,
     input: UserModelInput,
     fixed_pricing: Option<spanbay_model::model_catalog::ModelPricing>,
     now_ms: i64,
-) -> Result<ModelCatalogRow, AppError> {
+) -> Result<ModelCatalogRow, StorageError> {
     let input = input.validated()?;
     let fixed_pricing = match fixed_pricing {
         Some(mut p) => {
@@ -68,28 +64,24 @@ pub fn save_user_model_with_pricing(
         Value::Text(input.family.clone()),
         Value::Text(input.model_id.clone()),
     ];
-    atomic_with(conn, db_error, |tx| -> Result<(), AppError> {
-        upsert_user_model_in_tx(tx, input, now_ms)?;
-        if let Some(pricing) = fixed_pricing {
-            crate::llm::store::save_pricing(tx, pricing, now_ms)?;
-        } else {
-            crate::llm::store::delete_pricing(tx, "", &model_id)?;
-        }
-        Ok(())
-    })?;
-    first_row(conn, "WHERE c.family = ?1 AND c.model_id = ?2", &key)
-        .map_err(db_error)?
-        .ok_or_else(|| AppError::internal("the user model vanished right after saving"))
+    upsert_user_model_in_tx(tx, input, now_ms)?;
+    if let Some(pricing) = fixed_pricing {
+        crate::llm::store::save_pricing(tx, pricing, now_ms)?;
+    } else {
+        crate::llm::store::delete_pricing(tx, "", &model_id)?;
+    }
+    first_row(tx, "WHERE c.family = ?1 AND c.model_id = ?2", &key)?
+        .ok_or_else(|| StorageError::internal("the user model vanished right after saving"))
 }
 
 fn upsert_user_model_in_tx(
-    tx: &Connection,
+    tx: &Tx<'_>,
     input: UserModelInput,
     now_ms: i64,
-) -> Result<(), AppError> {
-    let owner = owner_source(tx, &input.family, &input.model_id).map_err(db_error)?;
+) -> Result<(), StorageError> {
+    let owner = owner_source(tx, &input.family, &input.model_id)?;
     if owner.as_deref() == Some(CatalogSource::ModelsDev.as_str()) {
-        return Err(AppError::conflict(format!(
+        return Err(StorageError::conflict(format!(
             "{}/{} is a synced model; pick another family or model id",
             input.family, input.model_id
         )));
@@ -98,9 +90,8 @@ fn upsert_user_model_in_tx(
     let record = user_record(input, family_name, now_ms);
     // The owner check above ruled a models.dev row out: only a user row can be replaced.
     tx.prepare_cached(&insert_sql(Conflict::ReplaceAny))
-        .and_then(|mut statement| insert(&mut statement, &record))
-        .map_err(db_error)?;
-    regroup(tx).map_err(db_error)
+        .and_then(|mut statement| insert(&mut statement, &record))?;
+    regroup(tx)
 }
 
 /// The `source` of the stored `(family, model_id)` row, `None` when there is none.
@@ -159,60 +150,49 @@ fn user_record(input: UserModelInput, family_name: String, now_ms: i64) -> Model
 /// Returns `true` when a user model was deleted.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn delete_user_model(
-    conn: &Connection,
-    family: &str,
-    model_id: &str,
-) -> Result<bool, AppError> {
-    atomic_with(conn, db_error, |tx| {
-        let stored_key: Option<String> = tx
-            .query_row(
-                "SELECT model_key FROM model_catalog \
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn delete_user_model(tx: &Tx<'_>, family: &str, model_id: &str) -> Result<bool, StorageError> {
+    let stored_key: Option<String> = tx
+        .query_row(
+            "SELECT model_key FROM model_catalog \
                  WHERE family = ?1 AND model_id = ?2 AND source = 'user'",
-                params![family, model_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(db_error)?;
-        let Some(stored_key) = stored_key else {
-            return Ok(false);
-        };
-        let deleted = tx
-            .execute(
-                "DELETE FROM model_catalog \
+            params![family, model_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(stored_key) = stored_key else {
+        return Ok(false);
+    };
+    let deleted = tx.execute(
+        "DELETE FROM model_catalog \
                  WHERE family = ?1 AND model_id = ?2 AND source = 'user'",
-                params![family, model_id],
-            )
-            .map_err(db_error)?;
-        if deleted == 0 {
-            return Ok(false);
-        }
-        let canonical_key = format!("user:{family}/{model_id}");
-        let mut keys = vec![canonical_key.as_str()];
-        if !stored_key.is_empty() && stored_key != canonical_key {
-            keys.push(stored_key.as_str());
-        }
-        for key in keys {
-            tx.execute("DELETE FROM model_alias WHERE model_key = ?1", params![key])
-                .map_err(db_error)?;
-            tx.execute(
-                "DELETE FROM model_pricing WHERE model_key = ?1 OR model_id = ?1",
-                params![key],
-            )
-            .map_err(db_error)?;
-        }
-        rekey_pricing(tx).map_err(db_error)?;
-        Ok(true)
-    })
+        params![family, model_id],
+    )?;
+    if deleted == 0 {
+        return Ok(false);
+    }
+    let canonical_key = format!("user:{family}/{model_id}");
+    let mut keys = vec![canonical_key.as_str()];
+    if !stored_key.is_empty() && stored_key != canonical_key {
+        keys.push(stored_key.as_str());
+    }
+    for key in keys {
+        tx.execute("DELETE FROM model_alias WHERE model_key = ?1", params![key])?;
+        tx.execute(
+            "DELETE FROM model_pricing WHERE model_key = ?1 OR model_id = ?1",
+            params![key],
+        )?;
+    }
+    rekey_pricing(tx)?;
+    Ok(true)
 }
 
 /// Lists every user-added catalog model (`source = 'user'`) with its `synced_at_ms` timestamp,
 /// ordered by `(family, model_id)`.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn list_user_models(conn: &Connection) -> Result<Vec<(UserModelInput, i64)>, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn list_user_models(conn: &Connection) -> Result<Vec<(UserModelInput, i64)>, StorageError> {
     let read = || -> rusqlite::Result<Vec<(UserModelInput, i64)>> {
         let mut statement = conn.prepare_cached(
             "SELECT family, model_id, name, kind, context_tokens, max_output_tokens, \
@@ -246,7 +226,7 @@ pub fn list_user_models(conn: &Connection) -> Result<Vec<(UserModelInput, i64)>,
             })?
             .collect()
     };
-    read().map_err(db_error)
+    read().map_err(StorageError::from)
 }
 
 /// Atomically replaces all user-added catalog models (`source = 'user'`) with `models` stamped at
@@ -255,13 +235,13 @@ pub fn list_user_models(conn: &Connection) -> Result<Vec<(UserModelInput, i64)>,
 /// re-groups the catalog once.
 ///
 /// # Errors
-/// [`AppError::validation`] for invalid or duplicate inputs, [`AppError::conflict`] when a
-/// `models.dev` row owns `(family, model_id)`, [`AppError::database`] on `SQLite` failure.
+/// [`StorageError::Validation`] for invalid or duplicate inputs, [`StorageError::Conflict`] when a
+/// `models.dev` row owns `(family, model_id)`, [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn replace_user_models(
-    conn: &Connection,
+    tx: &Tx<'_>,
     models: &[UserModelInput],
     stamp_ms: i64,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let mut validated: Vec<UserModelInput> = Vec::with_capacity(models.len());
     let mut seen: HashSet<(String, String)> = HashSet::with_capacity(models.len());
     for model in models {
@@ -270,116 +250,97 @@ pub fn replace_user_models(
             || item.model_id.chars().any(char::is_control)
             || item.name.chars().any(char::is_control)
         {
-            return Err(AppError::validation(
+            return Err(StorageError::validation(
                 "user model fields must not contain control characters",
             ));
         }
         if !seen.insert((item.family.clone(), item.model_id.clone())) {
-            return Err(AppError::validation(format!(
+            return Err(StorageError::validation(format!(
                 "duplicate custom model {}/{}",
                 item.family, item.model_id
             )));
         }
         validated.push(item);
     }
-    atomic_with(conn, db_error, |tx| -> Result<(), AppError> {
-        for item in &validated {
-            if owner_source(tx, &item.family, &item.model_id)
-                .map_err(db_error)?
-                .as_deref()
-                == Some(CatalogSource::ModelsDev.as_str())
-            {
-                return Err(AppError::conflict(format!(
-                    "{}/{} is a synced model; pick another family or model id",
-                    item.family, item.model_id
-                )));
-            }
+    for item in &validated {
+        if owner_source(tx, &item.family, &item.model_id)?.as_deref()
+            == Some(CatalogSource::ModelsDev.as_str())
+        {
+            return Err(StorageError::conflict(format!(
+                "{}/{} is a synced model; pick another family or model id",
+                item.family, item.model_id
+            )));
         }
-        let existing: Vec<(String, String, String)> = {
-            let mut stmt = tx
-                .prepare_cached(
-                    "SELECT family, model_id, model_key FROM model_catalog WHERE source = 'user'",
-                )
-                .map_err(db_error)?;
-            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-                .and_then(Iterator::collect)
-                .map_err(db_error)?
-        };
-        for (family, model_id, stored_key) in existing {
-            if !seen.contains(&(family.clone(), model_id.clone())) {
-                tx.execute(
-                    "DELETE FROM model_catalog \
+    }
+    let existing: Vec<(String, String, String)> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT family, model_id, model_key FROM model_catalog WHERE source = 'user'",
+        )?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .and_then(Iterator::collect)?
+    };
+    for (family, model_id, stored_key) in existing {
+        if !seen.contains(&(family.clone(), model_id.clone())) {
+            tx.execute(
+                "DELETE FROM model_catalog \
                      WHERE family = ?1 AND model_id = ?2 AND source = 'user'",
-                    params![family, model_id],
-                )
-                .map_err(db_error)?;
-                let canonical_key = format!("user:{family}/{model_id}");
-                let mut keys = vec![canonical_key.as_str()];
-                if !stored_key.is_empty() && stored_key != canonical_key {
-                    keys.push(stored_key.as_str());
-                }
-                for key in keys {
-                    tx.execute("DELETE FROM model_alias WHERE model_key = ?1", params![key])
-                        .map_err(db_error)?;
-                    tx.execute(
-                        "DELETE FROM model_pricing WHERE model_key = ?1 OR model_id = ?1",
-                        params![key],
-                    )
-                    .map_err(db_error)?;
-                }
-            }
-        }
-        for item in validated {
-            let family_name = family_display_name(tx, &item.family);
-            let record = user_record(item, family_name, stamp_ms);
-            tx.prepare_cached(&insert_sql(Conflict::ReplaceAny))
-                .and_then(|mut statement| insert(&mut statement, &record))
-                .map_err(db_error)?;
-        }
-        regroup(tx).map_err(db_error)
-    })
-}
-
-/// Deletes every user-added catalog model (`source = 'user'`) together with aliases and pricing
-/// rows referencing their keys, then rekeys remaining pricing rows. Synced rows are untouched.
-///
-/// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn delete_all_user_models(conn: &Connection) -> Result<usize, AppError> {
-    atomic_with(conn, db_error, |tx| -> Result<usize, AppError> {
-        let existing: Vec<(String, String, String)> = {
-            let mut stmt = tx
-                .prepare_cached(
-                    "SELECT family, model_id, model_key FROM model_catalog WHERE source = 'user'",
-                )
-                .map_err(db_error)?;
-            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-                .and_then(Iterator::collect)
-                .map_err(db_error)?
-        };
-        if existing.is_empty() {
-            return Ok(0);
-        }
-        let count = existing.len();
-        tx.execute("DELETE FROM model_catalog WHERE source = 'user'", [])
-            .map_err(db_error)?;
-        for (family, model_id, stored_key) in existing {
+                params![family, model_id],
+            )?;
             let canonical_key = format!("user:{family}/{model_id}");
             let mut keys = vec![canonical_key.as_str()];
             if !stored_key.is_empty() && stored_key != canonical_key {
                 keys.push(stored_key.as_str());
             }
             for key in keys {
-                tx.execute("DELETE FROM model_alias WHERE model_key = ?1", params![key])
-                    .map_err(db_error)?;
+                tx.execute("DELETE FROM model_alias WHERE model_key = ?1", params![key])?;
                 tx.execute(
                     "DELETE FROM model_pricing WHERE model_key = ?1 OR model_id = ?1",
                     params![key],
-                )
-                .map_err(db_error)?;
+                )?;
             }
         }
-        rekey_pricing(tx).map_err(db_error)?;
-        Ok(count)
-    })
+    }
+    for item in validated {
+        let family_name = family_display_name(tx, &item.family);
+        let record = user_record(item, family_name, stamp_ms);
+        tx.prepare_cached(&insert_sql(Conflict::ReplaceAny))
+            .and_then(|mut statement| insert(&mut statement, &record))?;
+    }
+    regroup(tx)
+}
+
+/// Deletes every user-added catalog model (`source = 'user'`) together with aliases and pricing
+/// rows referencing their keys, then rekeys remaining pricing rows. Synced rows are untouched.
+///
+/// # Errors
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn delete_all_user_models(tx: &Tx<'_>) -> Result<usize, StorageError> {
+    let existing: Vec<(String, String, String)> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT family, model_id, model_key FROM model_catalog WHERE source = 'user'",
+        )?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .and_then(Iterator::collect)?
+    };
+    if existing.is_empty() {
+        return Ok(0);
+    }
+    let count = existing.len();
+    tx.execute("DELETE FROM model_catalog WHERE source = 'user'", [])?;
+    for (family, model_id, stored_key) in existing {
+        let canonical_key = format!("user:{family}/{model_id}");
+        let mut keys = vec![canonical_key.as_str()];
+        if !stored_key.is_empty() && stored_key != canonical_key {
+            keys.push(stored_key.as_str());
+        }
+        for key in keys {
+            tx.execute("DELETE FROM model_alias WHERE model_key = ?1", params![key])?;
+            tx.execute(
+                "DELETE FROM model_pricing WHERE model_key = ?1 OR model_id = ?1",
+                params![key],
+            )?;
+        }
+    }
+    rekey_pricing(tx)?;
+    Ok(count)
 }

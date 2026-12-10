@@ -322,24 +322,13 @@ pub struct SyncStatus {
 
 /// Wires the debounced background auto-exporter into `state.sync` for disk-backed databases.
 pub fn attach_auto_export(state: &crate::app::AppState) {
-    if let crate::llm::runtime::DbHandle::Path { path, .. } = state.llm().db() {
-        let path = path.clone();
+    let db = state.llm().db().clone();
+    if db.path().is_some() {
         let skills_dir = state.data_dirs().map(|dirs| dirs.skills.clone());
-        let cached_store = std::sync::Mutex::new(None);
         state
             .sync
             .install_auto_exporter(AUTO_EXPORT_DEBOUNCE, move || {
-                let mut cache = cached_store
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let store = match &mut *cache {
-                    Some(store) => store,
-                    slot => slot.insert(
-                        crate::workspace::WorkspaceStore::open(&path)
-                            .map_err(crate::app::into_app_error)?,
-                    ),
-                };
-                crate::sync_service::auto_export_on_store(store, skills_dir.as_deref())
+                crate::sync_service::auto_export_on_store(&db, skills_dir.as_deref())
             });
     }
 }

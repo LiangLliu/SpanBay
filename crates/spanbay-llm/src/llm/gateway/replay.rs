@@ -157,7 +157,7 @@ pub async fn replay(
     let llm = Arc::clone(llm);
     let id = tokio::task::spawn_blocking(move || {
         queue.flush();
-        let connection = llm.db().open().ok()?;
+        let connection = llm.conn().ok()?;
         store::log_id_for_request_id(&connection, &request_id)
             .ok()
             .flatten()

@@ -66,7 +66,7 @@ cargo test -p spanbay-core --test use_case_contract --locked           # 跨 cra
 ```
 spanbay-gpui → spanbay-desktop → spanbay-core（运行时装配、门面与集成测试）
 spanbay-core → app-sync, app-agent, app-llm, app, agent, llm, workbench, executor, store, client-config, response, model, base
-app-sync → app-agent, app-llm, app, agent, llm, workbench, model, base
+app-sync → app-agent, app-llm, app, agent, llm, workbench, store, model, base
 app-agent → app-llm, app, agent, llm, executor, store, response, model, base
 app-llm → app, llm, client-config, store, model, base
 app → agent, llm, workbench, executor, store, response, model, base
@@ -77,10 +77,11 @@ executor → response, model, base     llm-protocol → model, base     client-c
 model → response, base     response → base
 ```
 
-- **SQLite 严格收敛在 `spanbay-store`**：只有 `spanbay-store` 直接依赖 `rusqlite`，DDL 与全部 SQL 读写封装在 `storage::*` 与 `llm::store::*`。连接池 `DbHandle` 最多保留 `MAX_POOL_SIZE = 8` 个空闲连接，不限制同时借出的连接数；新连接设 WAL 与 `secure_delete = FAST`、附着 `vault` 并设语句缓存 64。归还 `DbConn` 时会丢弃未提交事务，不要假设拿住 `app.store` 就排除了池连接上的并发写者。
-- 存储采用从头建立的单一基线（`storage/schema.rs`）：新建库在单一事务中建出完整 schema，把基线 DDL（含 `vault` 列定义）的指纹 `CURRENT_SCHEMA_VERSION` 写进 `user_version`。指纹相同的库直接打开，不执行迁移，也不保留历史增量迁移步骤。写事务统一走 `crate::sqlite::atomic_with`：自动提交时 `BEGIN IMMEDIATE`，已在事务内时用 savepoint 嵌套。
-- 指纹不同的非空库不打开：启动时连同 `.secrets`、日志文件与 `attachments` 目录改名为 `<文件>.bak-<UTC 时间>` 移到一旁，新建空库并通知备份位置（`WorkspaceStore::open_or_set_aside`）。
-- `AppState.store` 只串行化共享连接：锁不跨 `.await` 持有。文件库上 `SqliteSecretStore` 走 `DbHandle` 池连接，不取这把锁；只有内存库（测试）共用它，那里持锁时再调 SecretStore 会自锁。
+- **SQLite 严格收敛在 `spanbay-store`**：只有它直接依赖 `rusqlite`，DDL 与全部 SQL 读写封装在 `workspace::*`、`agent::*`、`secrets::*` 与 `llm::{store,catalog}::*` 自由函数中，读收 `&Connection`、写收 `&Tx`。
+- 连接一律经 `Db::conn()` 借出 `DbConn`，文件库用空闲上限 8、借出不限的连接池，内存库只有单连接，归还时回滚遗留事务；新连接设 WAL 与 `secure_delete = FAST`、附着 `vault`、设语句缓存 64 并注册 `pd_unicode_casefold`。
+- 存储采用从头建立的单一基线（`db/schema.rs`）：新建库在单一事务中建出完整 schema，把基线 DDL（含 `vault` 列定义）的指纹 `CURRENT_SCHEMA_VERSION` 写进 `user_version`。指纹相同的库直接打开，不执行迁移，也不保留历史增量迁移步骤。写事务只能经 `spanbay_store::write`（`db/tx.rs`）：自动提交时 `BEGIN IMMEDIATE`，已在 `Tx` 内时用 savepoint 嵌套；`read` 为单快照读。
+- 指纹不同的非空库不打开：启动时连同 `.secrets`、日志文件与 `attachments` 目录改名为 `<文件>.bak-<UTC 时间>` 移到一旁，新建空库并通知备份位置（`Db::open_or_set_aside`）。
+- 用例只取一次连接并向下传；连接与事务都不跨 `.await`（`write`/`read` 闭包同步，`DbConn` 受 clippy `await-holding-invalid-types` 拦截）。所有用例与后台组件（含网关和秘密存储）都经同一个 `Db` 借连接；内存库同线程二次借用返回 `NestedBorrow`。
 - 秘密值在主库旁的 `<db>.secrets`（以 `vault` 附着）。它是**明文** SQLite，Unix 模式 0600；代码和文案都不能称它“加密”。
 - HTTP 执行：Send/草稿/Runner/Flow/原生 `send_request` 共用 `app/execution_service` + `executor`；AI 服务商目标另走 `app/ai_run_service`。Flow 用 `Persistence::HistoryOnly`（写历史、不写响应 Cookie）。历史与 Cookie 不在同一事务，取消不回滚已提交的变量和远端副作用。
 - Mock 管理器与网关管理器各自拥有独立的两线程 Tokio 运行时。网关的 Host/Origin 与令牌校验顺序、同协议直通与跨协议转码、“首个内容事件后锁定当前目标”这一提交点，见 `docs/architecture.md` §8。
@@ -90,7 +91,7 @@ model → response, base     response → base
 
 ### 由 `xtask` 强制的仓库规则
 
-- **`cargo xtask check-arch`**：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::storage`、`tokio::spawn` 或 `.store()`；强制视图文件非测试代码 ≤ 600 行。
+- **`cargo xtask check-arch`**：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`tokio::spawn` 或 `.db()`；强制视图文件非测试代码 ≤ 600 行。
 - **`cargo xtask check-i18n`**：校验 `locales/` 下全部 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符/复数对一致、中英文间距合规，并拒绝虚假加密或系统钥匙串宣称。
 - **`cargo xtask check-tokens`**：验证 `tokens/tokens.json` 中 4 套色系（8 变体）的 OKLCH 色域、全配对 WCAG ≥ 4.5 对比度与原型 `tokens.css` 零漂移。
 - **PRD 运行限制表**：`docs/product/PRD.md` 的 `#### Run limits (normative)` 标题、英文行键、值单元格和表后锚点句不能移动或改写，`cargo xtask docs` 解析这张表并对照 `crates/spanbay-agent/src/agent/limits.rs` 的常量。改限制数字要同时改 PRD、`limits.rs` 常量、`AiAgentSettings::default()` 和测试。

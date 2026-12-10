@@ -3,10 +3,15 @@
 //! A [`Doc`] is one file's worth of one entity. Local data and incoming files both become `Doc`s
 //! through [`Doc::from_value`], so a comparison never depends on which side a body came from.
 
+use std::collections::{BTreeMap, HashSet};
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use spanbay_model::model_catalog::{
+    MAX_ID_CHARS, ModelAlias, ModelPricing, ProviderPricing, UNLISTED_PREFIX, UserModelInput,
+};
+use spanbay_store::{agent, workspace};
 
 use crate::agent::mcp::McpTransportConfig;
 use crate::agent::model::AgentMcpServer;
@@ -19,12 +24,10 @@ use crate::settings::{Settings, SettingsSection, remove_path};
 use crate::workspace::models::{
     Collection, Environment, EnvironmentVariable, Folder, GlobalProfile, Request, Workspace,
 };
-use crate::workspace::{Flow, MockServer, WorkspaceStore};
-use spanbay_model::model_catalog::{
-    MAX_ID_CHARS, ModelAlias, ModelPricing, ProviderPricing, UNLISTED_PREFIX, UserModelInput,
-};
+use crate::workspace::{Flow, MockServer};
 
 use super::SyncKind;
+
 /// One skill reference: the name, where it was found and its enabled flag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SkillRef {
@@ -522,16 +525,15 @@ fn by_position<T>(items: &mut [T], key: impl Fn(&T) -> (i64, String)) {
 
 /// Everything configurable on this machine as documents, in a deterministic order.
 pub(crate) fn collect_local(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     settings: &Settings,
     skills: &[SkillInfo],
 ) -> Result<Vec<Doc>, AppError> {
-    let storage = |error: crate::workspace::StorageError| AppError::from(error);
-    let connection = store.connection();
+    let storage = AppError::from;
+    let connection = store;
     let mut docs = Vec::new();
 
-    let app_globals: Vec<EnvironmentVariable> = store
-        .list_app_global_variables()
+    let app_globals: Vec<EnvironmentVariable> = workspace::list_app_global_variables(store)
         .map_err(storage)?
         .iter()
         .map(EnvironmentVariable::without_local_override)
@@ -548,8 +550,8 @@ pub(crate) fn collect_local(
             None,
         )?);
     }
-    let profile_stamps = store.sync_global_profile_stamps().map_err(storage)?;
-    for mut profile in store.list_global_profiles().map_err(storage)? {
+    let profile_stamps = workspace::sync_global_profile_stamps(store).map_err(storage)?;
+    for mut profile in workspace::list_global_profiles(store).map_err(storage)? {
         let updated = profile_stamps.get(profile.id.as_str()).copied();
         let proxy_url = profile.proxy_url.clone();
         let id = profile.id.as_str().to_owned();
@@ -573,9 +575,9 @@ pub(crate) fn collect_local(
         docs.push(doc);
     }
 
-    for workspace in store.list_workspaces().map_err(storage)? {
+    for workspace in workspace::list_workspaces(store).map_err(storage)? {
         let wid = workspace.id.as_str();
-        let stamps = store.sync_workspace_stamps(wid).map_err(storage)?;
+        let stamps = workspace::sync_workspace_stamps(store, wid).map_err(storage)?;
         docs.push(Doc::local_with_row_time(
             SyncKind::Workspace,
             wid,
@@ -588,7 +590,7 @@ pub(crate) fn collect_local(
         )?);
 
         let mut requests_by_collection: BTreeMap<Option<String>, Vec<Request>> = BTreeMap::new();
-        for mut request in store.list_requests(wid).map_err(storage)? {
+        for mut request in workspace::list_requests(store, wid).map_err(storage)? {
             // The agent-touched marker is this machine's trust decision: never exported.
             request.agent_touched_ms = None;
             let key = request
@@ -597,10 +599,9 @@ pub(crate) fn collect_local(
                 .map(|id| id.as_str().to_owned());
             requests_by_collection.entry(key).or_default().push(request);
         }
-        for collection in store.list_collections(wid).map_err(storage)? {
-            let mut folders = store
-                .list_folders(&workspace.id, &collection.id)
-                .map_err(storage)?;
+        for collection in workspace::list_collections(store, wid).map_err(storage)? {
+            let mut folders =
+                workspace::list_folders(store, &workspace.id, &collection.id).map_err(storage)?;
             by_position(&mut folders, |folder| {
                 (folder.position, folder.id.as_str().to_owned())
             });
@@ -652,7 +653,7 @@ pub(crate) fn collect_local(
             )?);
         }
 
-        for environment in store.list_environments(wid).map_err(storage)? {
+        for environment in workspace::list_environments(store, wid).map_err(storage)? {
             let updated = stamps.environments.get(environment.id.as_str()).copied();
             let proxy_url = environment.proxy_url.clone();
             let id = environment.id.as_str().to_owned();
@@ -671,8 +672,7 @@ pub(crate) fn collect_local(
             }
             docs.push(doc);
         }
-        let variables: Vec<EnvironmentVariable> = store
-            .list_global_variables(wid)
+        let variables: Vec<EnvironmentVariable> = workspace::list_global_variables(store, wid)
             .map_err(storage)?
             .iter()
             .map(EnvironmentVariable::without_local_override)
@@ -690,7 +690,7 @@ pub(crate) fn collect_local(
                 None,
             )?);
         }
-        for server in store.list_mock_servers(wid).map_err(storage)? {
+        for server in workspace::list_mock_servers(store, wid).map_err(storage)? {
             let updated = Some(server.updated_at_ms);
             let id = server.id.clone();
             let name = server.name.clone();
@@ -705,7 +705,7 @@ pub(crate) fn collect_local(
                 updated,
             )?);
         }
-        for flow in store.list_flows(wid).map_err(storage)? {
+        for flow in workspace::list_flows(store, wid).map_err(storage)? {
             let updated = Some(flow.updated_at_ms);
             let id = flow.id.clone();
             let name = flow.name.clone();
@@ -836,7 +836,7 @@ pub(crate) fn collect_local(
             updated,
         )?);
     }
-    for mut server in store.list_agent_mcp_servers().map_err(storage)? {
+    for mut server in agent::list_agent_mcp_servers(store).map_err(storage)? {
         unmask_mcp_transport(store, &server.id, &mut server.transport);
         let updated = Some(server.updated_at_ms);
         let name = server.name.clone();
@@ -854,7 +854,7 @@ pub(crate) fn collect_local(
         docs.push(doc);
     }
 
-    let flags = store.list_agent_skill_flags().map_err(storage)?;
+    let flags = agent::list_agent_skill_flags(store).map_err(storage)?;
     let mut refs: Vec<SkillRef> = skills
         .iter()
         .map(|skill| SkillRef {
@@ -873,7 +873,7 @@ pub(crate) fn collect_local(
         None,
     )?);
 
-    let section_times = store.sync_section_times().map_err(storage)?;
+    let section_times = workspace::sync_section_times(store).map_err(storage)?;
     for section in SettingsSection::ALL
         .iter()
         .copied()
@@ -891,8 +891,7 @@ pub(crate) fn collect_local(
                 ("tavily_key", crate::secrets::SEARCH_TAVILY),
                 ("brave_key", crate::secrets::SEARCH_BRAVE),
             ] {
-                let key = store
-                    .secret_get(secret_ref)
+                let key = spanbay_store::secrets::get(store, secret_ref)
                     .map_err(storage)?
                     .unwrap_or_default();
                 if let Some(Value::Object(search)) = value.get_mut("search") {
@@ -932,7 +931,7 @@ pub(super) fn settings_map(docs: &[Doc]) -> BTreeMap<String, Value> {
 /// values exactly as it did before secrets left the table. A placeholder without a stored value
 /// stays as it is (it exports as the same placeholder and imports empty with a warning).
 fn unmask_mcp_transport(
-    store: &crate::workspace::WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     server_id: &str,
     transport: &mut McpTransportConfig,
 ) {
@@ -949,7 +948,7 @@ fn unmask_mcp_transport(
             };
             let key = &after[..end];
             let value = (!server_id.is_empty() && key.starts_with(&prefix))
-                .then(|| store.secret_get(key).ok().flatten())
+                .then(|| spanbay_store::secrets::get(store, key).ok().flatten())
                 .flatten();
             match value {
                 Some(value) => out.push_str(&value),

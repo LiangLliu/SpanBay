@@ -4,12 +4,14 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{
-    FactColumns, FactSource, ModelRef, ModelSource, ProviderModel, db, enum_from_text, enum_text,
-    flag, json_text, to_i64, to_u64,
+    FactColumns, FactSource, ModelRef, ModelSource, ProviderModel, enum_from_text, enum_text, flag,
+    json_text, to_i64, to_u64,
 };
-use crate::llm::capabilities::{Capability, CapabilitySource, CapabilityState, ModelCapabilities};
-use crate::llm::probe::listing::Presence;
-use spanbay_base::error::AppError;
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::probe::listing::Presence;
+use spanbay_model::capabilities::{
+    Capability, CapabilitySource, CapabilityState, ModelCapabilities,
+};
 
 /// Reads a row selected with [`MODEL_COLUMNS`]; columns are taken by index.
 pub(super) fn model_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderModel> {
@@ -69,21 +71,17 @@ pub(super) const MODEL_COLUMNS: &str = "provider_id, model_id, source, role, con
 /// Models of `provider_id`, or of every provider when `None`, ordered by provider then model id.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_models(
     connection: &Connection,
     provider_id: Option<&str>,
-) -> Result<Vec<ProviderModel>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {MODEL_COLUMNS} FROM llm_provider_models \
+) -> Result<Vec<ProviderModel>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {MODEL_COLUMNS} FROM llm_provider_models \
              WHERE (?1 IS NULL OR provider_id = ?1) ORDER BY provider_id, model_id"
-        ))
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![provider_id], model_from_row)
-        .map_err(db)?;
-    let mut models: Vec<ProviderModel> = rows.collect::<Result<_, _>>().map_err(db)?;
+    ))?;
+    let rows = statement.query_map(params![provider_id], model_from_row)?;
+    let mut models: Vec<ProviderModel> = rows.collect::<Result<_, _>>()?;
     let mut chains = super::routing::list_fallbacks(connection)?;
     for model in &mut models {
         if let Some(chain) = chains.remove(&ModelRef {
@@ -99,23 +97,21 @@ pub fn list_models(
 /// The model `model_id` of `provider_id`, with its fallback chain.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_model(
     connection: &Connection,
     provider_id: &str,
     model_id: &str,
-) -> Result<Option<ProviderModel>, AppError> {
+) -> Result<Option<ProviderModel>, StorageError> {
     // The cached statement is released before the chain is read.
     let model = {
         let mut statement = connection
             .prepare_cached(&format!(
                 "SELECT {MODEL_COLUMNS} FROM llm_provider_models WHERE provider_id = ?1 AND model_id = ?2"
-            ))
-            .map_err(db)?;
+            ))?;
         statement
             .query_row(params![provider_id, model_id], model_from_row)
-            .optional()
-            .map_err(db)?
+            .optional()?
     };
     let Some(mut model) = model else {
         return Ok(None);
@@ -142,16 +138,16 @@ pub(super) fn legacy_flags(capabilities: &ModelCapabilities) -> (bool, bool) {
 /// has no opinion. A new row takes the payload's matrix, presence and `first_seen_ms`.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a blank id, [`AppError::Database`] otherwise (an unknown provider
+/// [`StorageError::Validation`] for a blank id, [`StorageError::Sqlite`] otherwise (an unknown provider
 /// violates the foreign key).
-pub fn save_model(connection: &Connection, model: &ProviderModel) -> Result<(), AppError> {
+pub fn save_model(tx: &Tx<'_>, model: &ProviderModel) -> Result<(), StorageError> {
     let model_id = model.model_id.trim();
     if model_id.is_empty() {
-        return Err(AppError::validation("a model needs an id"));
+        return Err(StorageError::validation("a model needs an id"));
     }
     let role = model.role.as_ref().map(enum_text).transpose()?;
     // One statement: the stored matrix is read and merged where the row is written, so a
-    // measurement another connection commits cannot be overwritten by a stale read.
+    // measurement another tx commits cannot be overwritten by a stale read.
     let (context, context_declared, listed_context) = save_fact(
         model.context,
         model.context_source,
@@ -169,33 +165,29 @@ pub fn save_model(connection: &Connection, model: &ProviderModel) -> Result<(), 
         source: CapabilitySource::Catalog,
         ..CapabilityState::default()
     })?;
-    connection
-        .prepare_cached(SAVE_MODEL_SQL)
-        .map_err(db)?
-        .execute(params![
-            model.provider_id,
-            model_id,
-            model.source.as_str(),
-            role,
-            context.map(to_i64),
-            max_output.map(to_i64),
-            flag(model.vision),
-            flag(model.tools),
-            model.notes,
-            flag(model.enabled),
-            json_text(&model.capabilities)?,
-            enum_text(&model.presence)?,
-            model.first_seen_ms,
-            model.new_cleared_at_ms,
-            catalog_fact,
-            flag(context_declared),
-            flag(max_output_declared),
-            listed_context.map(to_i64),
-            listed_max_output.map(to_i64),
-            model.measured_context.map(to_i64),
-            model.listed_confirmed_at_ms,
-        ])
-        .map_err(db)?;
+    tx.prepare_cached(SAVE_MODEL_SQL)?.execute(params![
+        model.provider_id,
+        model_id,
+        model.source.as_str(),
+        role,
+        context.map(to_i64),
+        max_output.map(to_i64),
+        flag(model.vision),
+        flag(model.tools),
+        model.notes,
+        flag(model.enabled),
+        json_text(&model.capabilities)?,
+        enum_text(&model.presence)?,
+        model.first_seen_ms,
+        model.new_cleared_at_ms,
+        catalog_fact,
+        flag(context_declared),
+        flag(max_output_declared),
+        listed_context.map(to_i64),
+        listed_max_output.map(to_i64),
+        model.measured_context.map(to_i64),
+        model.listed_confirmed_at_ms,
+    ])?;
     Ok(())
 }
 
@@ -252,20 +244,16 @@ ON CONFLICT(provider_id, model_id) DO UPDATE SET source = excluded.source, role 
 /// Deletes one model entry.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when it does not exist.
-pub fn delete_model(
-    connection: &Connection,
-    provider_id: &str,
-    model_id: &str,
-) -> Result<(), AppError> {
-    let deleted = connection
-        .execute(
-            "DELETE FROM llm_provider_models WHERE provider_id = ?1 AND model_id = ?2",
-            params![provider_id, model_id],
-        )
-        .map_err(db)?;
+/// [`StorageError::NotFound`] when it does not exist.
+pub fn delete_model(tx: &Tx<'_>, provider_id: &str, model_id: &str) -> Result<(), StorageError> {
+    let deleted = tx.execute(
+        "DELETE FROM llm_provider_models WHERE provider_id = ?1 AND model_id = ?2",
+        params![provider_id, model_id],
+    )?;
     if deleted == 0 {
-        return Err(AppError::not_found(format!("model {model_id} not found")));
+        return Err(StorageError::not_found(format!(
+            "model {model_id} not found"
+        )));
     }
     Ok(())
 }
@@ -276,35 +264,33 @@ pub fn delete_model(
 /// overwritten by a live list).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(test)]
 pub(crate) fn merge_models(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     source: ModelSource,
     models: &[ProviderModel],
-) -> Result<(), AppError> {
-    super::atomic(connection, |transaction| {
-        let existing = list_models(transaction, Some(provider_id))?;
-        for old in existing.iter().filter(|m| m.source == source) {
-            if !models.iter().any(|m| m.model_id == old.model_id) {
-                delete_model(transaction, provider_id, &old.model_id)?;
-            }
+) -> Result<(), StorageError> {
+    let existing = list_models(tx, Some(provider_id))?;
+    for old in existing.iter().filter(|m| m.source == source) {
+        if !models.iter().any(|m| m.model_id == old.model_id) {
+            delete_model(tx, provider_id, &old.model_id)?;
         }
-        for model in models {
-            let kept = existing.iter().find(|m| m.model_id == model.model_id);
-            if kept.is_some_and(|old| old.source != source && source == ModelSource::Live) {
-                // A preset or manual entry already describes it; the live list only confirms it.
-                continue;
-            }
-            let mut model = model.clone();
-            model.provider_id = provider_id.to_owned();
-            model.source = source;
-            if let Some(old) = kept {
-                model.enabled = old.enabled;
-            }
-            save_model(transaction, &model)?;
+    }
+    for model in models {
+        let kept = existing.iter().find(|m| m.model_id == model.model_id);
+        if kept.is_some_and(|old| old.source != source && source == ModelSource::Live) {
+            // A preset or manual entry already describes it; the live list only confirms it.
+            continue;
         }
-        Ok(())
-    })
+        let mut model = model.clone();
+        model.provider_id = provider_id.to_owned();
+        model.source = source;
+        if let Some(old) = kept {
+            model.enabled = old.enabled;
+        }
+        save_model(tx, &model)?;
+    }
+    Ok(())
 }

@@ -5,7 +5,6 @@
 //! coercing here.
 
 use crate::app::factory_service::new_entity_id;
-use crate::app::into_app_error;
 use crate::error::AppError;
 use crate::workspace::models::{Request, RequestId, WorkspaceId};
 
@@ -15,9 +14,9 @@ const UNTITLED_REQUEST: &str = "Untitled Request";
 /// Makes a request safe to edit and to save: it belongs to `workspace_id`, has an id, and has a
 /// non-blank name ([`UNTITLED_REQUEST`] otherwise).
 pub fn draft_normalize(mut request: Request, workspace_id: &str) -> Result<Request, AppError> {
-    request.workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    request.workspace_id = WorkspaceId::new(workspace_id)?;
     if request.id.as_str().trim().is_empty() {
-        request.id = RequestId::new(new_entity_id("req")).map_err(into_app_error)?;
+        request.id = RequestId::new(new_entity_id("req"))?;
     }
     if request.name.trim().is_empty() {
         UNTITLED_REQUEST.clone_into(&mut request.name);

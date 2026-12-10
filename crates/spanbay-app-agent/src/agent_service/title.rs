@@ -13,9 +13,10 @@
 use std::time::Duration;
 
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_store::agent;
 
 use crate::agent::model::{AgentEvent, AgentRole, AgentTarget};
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::llm::client::{CallMeta, CallPurpose, ChatTarget};
 use crate::llm::hub::HubRequest;
@@ -79,24 +80,19 @@ pub async fn agent_session_generate_title_impl(
             if automatic {
                 session.title_locked = true;
                 state
-                    .store()
-                    .save_agent_session(&session)
-                    .map_err(into_app_error)?;
+                    .db()
+                    .write(|tx| agent::save_agent_session(tx, &session))?;
             }
             return Ok(None);
         };
-        let messages = state
-            .store()
-            .list_agent_messages(&sid)
-            .map_err(into_app_error)?;
+        let messages = agent::list_agent_messages(&*state.db().conn()?, &sid)?;
         let prompt = extract_prompt_for_title(&messages);
         if prompt.is_empty() {
             if automatic {
                 session.title_locked = true;
                 state
-                    .store()
-                    .save_agent_session(&session)
-                    .map_err(into_app_error)?;
+                    .db()
+                    .write(|tx| agent::save_agent_session(tx, &session))?;
             }
             return Ok(None);
         }
@@ -209,9 +205,8 @@ pub async fn agent_session_generate_title_impl(
             session.updated_at_ms = current_time_ms();
         }
         state
-            .store()
-            .save_agent_session(&session)
-            .map_err(into_app_error)?;
+            .db()
+            .write(|tx| agent::save_agent_session(tx, &session))?;
         Ok(changed)
     })
     .await??;
@@ -250,9 +245,8 @@ async fn lock_provisional_title(
         }
         session.title_locked = true;
         state
-            .store()
-            .save_agent_session(&session)
-            .map_err(into_app_error)?;
+            .db()
+            .write(|tx| agent::save_agent_session(tx, &session))?;
         Ok(())
     })
     .await?

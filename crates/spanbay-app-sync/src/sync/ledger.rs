@@ -18,9 +18,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use spanbay_store::{Tx, workspace};
 
 use crate::error::AppError;
-use crate::workspace::WorkspaceStore;
 
 use super::{SyncErrorKind, SyncKind};
 
@@ -80,10 +80,8 @@ pub(crate) fn folder_key(dir: &Path) -> String {
 
 impl Ledger {
     /// Reads the ledger of `dir`.
-    pub(crate) fn load(store: &WorkspaceStore, dir: &Path) -> Result<Self, AppError> {
-        let rows = store
-            .list_sync_export_files(&folder_key(dir))
-            .map_err(AppError::from)?;
+    pub(crate) fn load(store: &spanbay_store::DbConnection, dir: &Path) -> Result<Self, AppError> {
+        let rows = workspace::list_sync_export_files(store, &folder_key(dir))?;
         let mut ledger = Self::default();
         for (path, value) in rows {
             if path == STATUS_PATH {
@@ -101,7 +99,7 @@ impl Ledger {
 /// Makes `next` the set of entities seen in `dir`, writing only the difference from what the
 /// ledger holds now.
 pub(crate) fn replace_seen_from(
-    store: &WorkspaceStore,
+    tx: &Tx<'_>,
     dir: &Path,
     before: &HashSet<EntityId>,
     next: &HashSet<EntityId>,
@@ -114,36 +112,41 @@ pub(crate) fn replace_seen_from(
     if added.is_empty() && gone.is_empty() {
         return Ok(());
     }
-    store
-        .update_sync_export_files(&folder_key(dir), &added, &gone)
-        .map_err(AppError::from)
+    Ok(workspace::update_sync_export_files(
+        tx,
+        &folder_key(dir),
+        &added,
+        &gone,
+    )?)
 }
 
 /// Records `files` (relative path, SHA-256) as taken in from `dir`.
 pub(crate) fn acknowledge_files(
-    store: &WorkspaceStore,
+    tx: &Tx<'_>,
     dir: &Path,
     files: &[(String, String)],
 ) -> Result<(), AppError> {
     if files.is_empty() {
         return Ok(());
     }
-    store
-        .update_sync_export_files(&folder_key(dir), files, &[])
-        .map_err(AppError::from)
+    Ok(workspace::update_sync_export_files(
+        tx,
+        &folder_key(dir),
+        files,
+        &[],
+    )?)
 }
 
 /// Writes the outcome of the last export into `dir`.
-pub(crate) fn save_status(
-    store: &WorkspaceStore,
-    dir: &Path,
-    status: &StoredStatus,
-) -> Result<(), AppError> {
+pub(crate) fn save_status(tx: &Tx<'_>, dir: &Path, status: &StoredStatus) -> Result<(), AppError> {
     let text =
         serde_json::to_string(status).map_err(|error| AppError::internal(error.to_string()))?;
-    store
-        .update_sync_export_files(&folder_key(dir), &[(STATUS_PATH.to_owned(), text)], &[])
-        .map_err(AppError::from)
+    Ok(workspace::update_sync_export_files(
+        tx,
+        &folder_key(dir),
+        &[(STATUS_PATH.to_owned(), text)],
+        &[],
+    )?)
 }
 
 #[cfg(test)]

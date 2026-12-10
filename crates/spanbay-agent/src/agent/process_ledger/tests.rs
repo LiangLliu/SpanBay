@@ -3,10 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 /// A private in-memory store with the current schema, for the ledger tests.
-fn store_handle() -> std::sync::Arc<std::sync::Mutex<spanbay_store::storage::WorkspaceStore>> {
-    std::sync::Arc::new(std::sync::Mutex::new(
-        spanbay_store::storage::WorkspaceStore::open_in_memory().expect("in-memory store"),
-    ))
+use spanbay_store::workspace;
+
+fn store_handle() -> spanbay_store::Db {
+    spanbay_store::Db::open_in_memory().expect("in-memory store")
 }
 
 use std::os::unix::process::CommandExt;
@@ -138,7 +138,7 @@ fn only_tool_groups_count_for_the_notice() {
 async fn the_ledger_survives_a_simulated_crash_and_the_next_start_reaps() {
     let state = store_handle();
     let mut child = fake_child();
-    let ledger = LedgerHandle::new(std::sync::Arc::clone(&state));
+    let ledger = LedgerHandle::new(state.clone());
     let key = ledger
         .record(Some(child.id()), LedgerKind::Tool, "call-1")
         .await
@@ -153,7 +153,7 @@ async fn the_ledger_survives_a_simulated_crash_and_the_next_start_reaps() {
     finished.kill().unwrap();
     let _ = finished.wait();
     // "Crash": nobody clears `key`. The next start reads the table and stops the group.
-    let report = reap_leftover_processes(std::sync::Arc::clone(&state)).await;
+    let report = reap_leftover_processes(state.clone()).await;
     assert_eq!(
         report,
         ReapReport {
@@ -164,14 +164,7 @@ async fn the_ledger_survives_a_simulated_crash_and_the_next_start_reaps() {
     );
     assert!(!child.wait().unwrap().success());
     // The table is empty afterwards.
-    assert!(
-        state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ledger_take_all()
-            .unwrap()
-            .is_empty()
-    );
+    assert!(state.write(workspace::ledger_take_all,).unwrap().is_empty());
     let _ = key;
 }
 
@@ -182,11 +175,9 @@ async fn a_record_whose_start_time_was_edited_is_cleared_without_a_kill() {
     let mut entry = entry_for(child.id(), LedgerKind::Tool, "call-1").unwrap();
     entry.started = "Thu Jan  1 00:00:00 1970".to_owned();
     state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .ledger_record(&entry)
+        .write(|tx| workspace::ledger_record(tx, &entry))
         .unwrap();
-    let report = reap_leftover_processes(std::sync::Arc::clone(&state)).await;
+    let report = reap_leftover_processes(state.clone()).await;
     assert_eq!(
         report,
         ReapReport {
@@ -208,13 +199,13 @@ async fn a_process_that_already_ended_is_not_recorded() {
     child.kill().unwrap();
     let _ = child.wait();
     assert!(
-        LedgerHandle::new(std::sync::Arc::clone(&state))
+        LedgerHandle::new(state.clone())
             .record(Some(pid), LedgerKind::Tool, "gone")
             .await
             .is_none()
     );
     assert!(
-        LedgerHandle::new(std::sync::Arc::clone(&state))
+        LedgerHandle::new(state.clone())
             .record(None, LedgerKind::Tool, "none")
             .await
             .is_none()
@@ -229,15 +220,11 @@ fn a_thread_without_state_records_and_clears_through_the_installed_ledger() {
     // `INSTALLED` is process-wide: MCP stdio tests running in parallel may add their own rows
     // to this store, so only the row of `pid` is examined.
     let own_rows = || {
-        let mut rows = state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ledger_take_all()
-            .unwrap();
+        let mut rows = state.write(workspace::ledger_take_all).unwrap();
         rows.retain(|row| row.pid == pid);
         rows
     };
-    install(std::sync::Arc::clone(&state));
+    install(state.clone());
     let key = record_installed(pid, LedgerKind::Mcp, "server-1").unwrap();
     let rows = own_rows();
     assert_eq!(rows.len(), 1);
@@ -246,9 +233,7 @@ fn a_thread_without_state_records_and_clears_through_the_installed_ledger() {
         (LedgerKind::Mcp, "server-1")
     );
     state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .ledger_record(&rows[0])
+        .write(|tx| workspace::ledger_record(tx, &rows[0]))
         .unwrap();
     clear_installed(&key);
     assert!(own_rows().is_empty());

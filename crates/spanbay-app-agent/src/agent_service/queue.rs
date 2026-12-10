@@ -1,6 +1,8 @@
 //! Queue use-cases: the messages a chat holds back while a run is active. Whether the queue
 //! runs on or waits for a resume is the run registry's state, not stored here.
 
+use spanbay_store::agent;
+
 use crate::agent::dto::ContextRef;
 use crate::agent::model::{QueuedContent, QueuedTurn};
 use crate::error::AppError;
@@ -12,7 +14,7 @@ use super::context_payload::MAX_CONTEXTS_PER_MESSAGE;
 use super::host::blocking;
 use super::run::{dispatch_next, queue_changed, queued_context_parts, requeue_front};
 use super::sessions::{load_session, validate_user_parts_with_contexts};
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 
 /// A queued message's content from the command's arguments.
 fn content(parts: Vec<HubPart>, skills: Vec<String>, contexts: &[ContextRef]) -> QueuedContent {
@@ -27,7 +29,7 @@ fn content(parts: Vec<HubPart>, skills: Vec<String>, contexts: &[ContextRef]) ->
 }
 
 fn queue_of(state: &AppState, session_id: &str) -> Result<Vec<QueuedTurn>, AppError> {
-    state.store().list_queue(session_id).map_err(into_app_error)
+    Ok(agent::list_queue(&*state.db().conn()?, session_id)?)
 }
 
 /// Queues `content` (its parts validated like any user message) behind the chat's active run and
@@ -45,12 +47,11 @@ fn add_queue(
     }
     validate_user_parts_with_contexts(&content.parts, !content.contexts.is_empty())?;
     load_session(state, session_id)?;
-    let store = state.store();
-    store
-        .add_queued_turn(session_id, content)
-        .map_err(into_app_error)?
-        .ok_or_else(|| AppError::conflict("Queue is full (5)"))?;
-    store.list_queue(session_id).map_err(into_app_error)
+    state.db().write(|tx| -> Result<Vec<QueuedTurn>, AppError> {
+        agent::add_queued_turn(tx, session_id, content)?
+            .ok_or_else(|| AppError::conflict("Queue is full (5)"))?;
+        Ok(agent::list_queue(tx, session_id)?)
+    })
 }
 
 /// Replaces the content of queued message `queue_id` and returns the queue.
@@ -68,16 +69,14 @@ fn update_queue(
     }
     validate_user_parts_with_contexts(&content.parts, !content.contexts.is_empty())?;
     load_session(state, session_id)?;
-    let store = state.store();
-    if !store
-        .update_queued_turn(session_id, queue_id, content)
-        .map_err(into_app_error)?
-    {
-        return Err(AppError::not_found(format!(
-            "queued message {queue_id} not found"
-        )));
-    }
-    store.list_queue(session_id).map_err(into_app_error)
+    state.db().write(|tx| -> Result<Vec<QueuedTurn>, AppError> {
+        if !agent::update_queued_turn(tx, session_id, queue_id, content)? {
+            return Err(AppError::not_found(format!(
+                "queued message {queue_id} not found"
+            )));
+        }
+        Ok(agent::list_queue(tx, session_id)?)
+    })
 }
 
 /// Removes queued message `queue_id` and returns the queue.
@@ -87,24 +86,23 @@ fn remove_queue(
     queue_id: &str,
 ) -> Result<Vec<QueuedTurn>, AppError> {
     load_session(state, session_id)?;
-    let store = state.store();
-    if !store
-        .remove_queued_turn(session_id, queue_id)
-        .map_err(into_app_error)?
-    {
-        return Err(AppError::not_found(format!(
-            "queued message {queue_id} not found"
-        )));
-    }
-    store.list_queue(session_id).map_err(into_app_error)
+    state.db().write(|tx| -> Result<Vec<QueuedTurn>, AppError> {
+        if !agent::remove_queued_turn(tx, session_id, queue_id)? {
+            return Err(AppError::not_found(format!(
+                "queued message {queue_id} not found"
+            )));
+        }
+        Ok(agent::list_queue(tx, session_id)?)
+    })
 }
 
 /// Empties the chat's queue and returns it (empty).
 fn clear_queue(state: &AppState, session_id: &str) -> Result<Vec<QueuedTurn>, AppError> {
     load_session(state, session_id)?;
-    let store = state.store();
-    store.clear_queue(session_id).map_err(into_app_error)?;
-    store.list_queue(session_id).map_err(into_app_error)
+    state.db().write(|tx| -> Result<Vec<QueuedTurn>, AppError> {
+        agent::clear_queue(tx, session_id)?;
+        Ok(agent::list_queue(tx, session_id)?)
+    })
 }
 
 /// The chat's queued messages, first to run first.
@@ -232,9 +230,8 @@ pub async fn agent_queue_steer_impl(
         // Mentions are read before the message leaves the queue, so a failure keeps it there.
         let (context_parts, context_meta) = queued_context_parts(state, &id, &content)?;
         let removed = state
-            .store()
-            .take_queued_turn(&id, &queued)
-            .map_err(into_app_error)?;
+            .db()
+            .write(|tx| agent::take_queued_turn(tx, &id, &queued))?;
         Ok::<_, AppError>(removed.map(|_| SteerMessage {
             parts: content.parts,
             context_parts,

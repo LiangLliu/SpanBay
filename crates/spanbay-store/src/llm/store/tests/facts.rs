@@ -3,18 +3,21 @@
 use rusqlite::{Connection, params};
 
 use super::{connection, key, model, provider, seeded};
-use crate::llm::balance_state::{
-    BalanceErrorKind, BalanceErrorRecord, BalanceReport, BalanceScope, BalanceUnit, StoredBalance,
-};
-use crate::llm::failure::FailureKind;
-use crate::llm::probe::run::CellRecord;
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::status::{BalanceSignal, GatewayOutcome, ProviderStatus, provider_status};
 use crate::llm::store::{
     ProbeResult, persist_cell, provider_status_facts, save_key, save_model, save_probe_result,
     save_provider, set_key_balance,
 };
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+use crate::write;
+use spanbay_llm_domain::llm::balance_state::{
+    BalanceErrorKind, BalanceErrorRecord, BalanceReport, BalanceScope, BalanceUnit, StoredBalance,
+};
+use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::run::CellRecord;
+use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm_domain::llm::status::{
+    BalanceSignal, GatewayOutcome, ProviderStatus, provider_status,
+};
+use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint};
 
 const NOW: i64 = 1_800_000_000_000;
 const MINUTE: i64 = 60_000;
@@ -23,12 +26,12 @@ const HOUR: i64 = 60 * MINUTE;
 fn setup() -> Connection {
     let c = connection();
     seeded(&c, "p1", "k1");
-    save_model(&c, &model("p1", "m1")).unwrap();
-    save_model(&c, &model("p1", "m2")).unwrap();
+    write(&c, |tx| save_model(tx, &model("p1", "m1"))).unwrap();
+    write(&c, |tx| save_model(tx, &model("p1", "m2"))).unwrap();
     c
 }
 
-fn facts_of(c: &Connection, provider_id: &str) -> crate::llm::status::StatusInputs {
+fn facts_of(c: &Connection, provider_id: &str) -> spanbay_llm_domain::llm::status::StatusInputs {
     provider_status_facts(c, NOW)
         .unwrap()
         .into_iter()
@@ -45,21 +48,23 @@ fn store_result(
     at: i64,
 ) {
     let ok = status == ProbeStatus::Ready;
-    save_probe_result(
-        c,
-        &ProbeResult {
-            key_id: key_id.into(),
-            model_id: model_id.into(),
-            endpoint: "openai_chat".into(),
-            test: test.as_str().into(),
-            ok,
-            status: Some(if ok { 200 } else { 500 }),
-            ttft_ms: ok.then_some(100),
-            status_word: status.as_str().into(),
-            checked_at_ms: at,
-            ..ProbeResult::default()
-        },
-    )
+    write(c, |tx| {
+        save_probe_result(
+            tx,
+            &ProbeResult {
+                key_id: key_id.into(),
+                model_id: model_id.into(),
+                endpoint: "openai_chat".into(),
+                test: test.as_str().into(),
+                ok,
+                status: Some(if ok { 200 } else { 500 }),
+                ttft_ms: ok.then_some(100),
+                status_word: status.as_str().into(),
+                checked_at_ms: at,
+                ..ProbeResult::default()
+            },
+        )
+    })
     .unwrap();
 }
 
@@ -117,7 +122,7 @@ fn provider_facts_auth_connectivity_and_decisive_tests() {
     let mut first = provider("p0");
     first.position = -1;
     first.auth = AuthStyle::None;
-    save_provider(&c, &first, 1).unwrap();
+    write(&c, |tx| save_provider(tx, &first, 1)).unwrap();
     let all = provider_status_facts(&c, NOW).unwrap();
     assert_eq!(all[0].provider_id, "p0");
     assert!(all[0].auth_none && all[0].key_auth.is_empty());
@@ -126,15 +131,18 @@ fn provider_facts_auth_connectivity_and_decisive_tests() {
     for ep in &mut p_off.endpoints {
         ep.enabled = false;
     }
-    save_provider(&c, &p_off, 2).unwrap();
+    write(&c, |tx| save_provider(tx, &p_off, 2)).unwrap();
     assert!(!facts_of(&c, "p1").enabled);
-    save_provider(&c, &provider("p1"), 3).unwrap();
+    write(&c, |tx| save_provider(tx, &provider("p1"), 3)).unwrap();
 
     // Key auth, connectivity, and model evidence timestamps.
-    save_key(&c, &key("k2", "p1"), Some("sk-second-key-1"), 1).unwrap();
+    write(&c, |tx| {
+        save_key(tx, &key("k2", "p1"), Some("sk-second-key-1"), 1)
+    })
+    .unwrap();
     let mut disabled = key("k3", "p1");
     disabled.enabled = false;
-    save_key(&c, &disabled, Some("sk-third-key-12"), 1).unwrap();
+    write(&c, |tx| save_key(tx, &disabled, Some("sk-third-key-12"), 1)).unwrap();
 
     store_result(
         &c,
@@ -221,9 +229,9 @@ fn provider_facts_auth_connectivity_and_decisive_tests() {
         url_mode: Default::default(),
         enabled: true,
     });
-    save_provider(&c, &with_dec, 4).unwrap();
-    save_model(&c, &model("p1", "text-embedding-3")).unwrap();
-    save_model(&c, &model("p1", "jev-latest")).unwrap();
+    write(&c, |tx| save_provider(tx, &with_dec, 4)).unwrap();
+    write(&c, |tx| save_model(tx, &model("p1", "text-embedding-3"))).unwrap();
+    write(&c, |tx| save_model(tx, &model("p1", "jev-latest"))).unwrap();
 
     store_result(
         &c,
@@ -273,20 +281,22 @@ fn provider_facts_auth_connectivity_and_decisive_tests() {
         ProbeStatus::Ready,
         NOW - MINUTE,
     );
-    save_probe_result(
-        &c,
-        &ProbeResult {
-            key_id: "k1".into(),
-            model_id: "m2".into(),
-            endpoint: "openai_chat".into(),
-            test: "chat".into(),
-            ok: false,
-            status: Some(422),
-            status_word: "ready".into(),
-            checked_at_ms: NOW - HOUR,
-            ..ProbeResult::default()
-        },
-    )
+    write(&c, |tx| {
+        save_probe_result(
+            tx,
+            &ProbeResult {
+                key_id: "k1".into(),
+                model_id: "m2".into(),
+                endpoint: "openai_chat".into(),
+                test: "chat".into(),
+                ok: false,
+                status: Some(422),
+                status_word: "ready".into(),
+                checked_at_ms: NOW - HOUR,
+                ..ProbeResult::default()
+            },
+        )
+    })
     .unwrap();
 
     let facts = facts_of(&c, "p1");
@@ -338,7 +348,7 @@ fn gateway_traffic_feeds_the_status() {
         }),
         capability: None,
     };
-    persist_cell(&c, "run-1", &cell, NOW).unwrap();
+    write(&c, |tx| persist_cell(tx, "run-1", &cell, NOW)).unwrap();
     assert_eq!(facts_of(&c, "p1").test_ttft_ms, vec![300]);
 
     log_row(&c, NOW - 25 * HOUR, 200, "success", false, None, "gateway");
@@ -402,41 +412,52 @@ fn gateway_traffic_feeds_the_status() {
 #[test]
 fn balance_signals_count_exhausted_keys_unless_balance_is_off() {
     let c = setup();
-    save_key(&c, &key("k2", "p1"), Some("sk-second-key-1"), 1).unwrap();
-    set_key_balance(&c, "k1", &used_up(BalanceScope::Key), 1).unwrap();
-    set_key_balance(&c, "k2", &used_up(BalanceScope::Key), 1).unwrap();
+    write(&c, |tx| {
+        save_key(tx, &key("k2", "p1"), Some("sk-second-key-1"), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        set_key_balance(tx, "k1", &used_up(BalanceScope::Key), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        set_key_balance(tx, "k2", &used_up(BalanceScope::Key), 1)
+    })
+    .unwrap();
     assert_eq!(facts_of(&c, "p1").balance.exhausted_keys, 2);
     // A reading older than a day says nothing about the balance now.
     let mut old = used_up(BalanceScope::Key);
     if let Some(report) = old.last_good.as_mut() {
         report.checked_at_ms = NOW - 2 * 24 * HOUR;
     }
-    set_key_balance(&c, "k2", &old, 1).unwrap();
+    write(&c, |tx| set_key_balance(tx, "k2", &old, 1)).unwrap();
     assert_eq!(facts_of(&c, "p1").balance.exhausted_keys, 1);
 
-    set_key_balance(
-        &c,
-        "k1",
-        &StoredBalance {
-            last_good: used_up(BalanceScope::Account).last_good,
-            error: Some(BalanceErrorRecord {
-                at_ms: 1,
-                kind: BalanceErrorKind::Auth,
-                status: Some(401),
-                message: "no".into(),
-                retry_at_ms: None,
-            }),
-            stale: true,
-        },
-        2,
-    )
+    write(&c, |tx| {
+        set_key_balance(
+            tx,
+            "k1",
+            &StoredBalance {
+                last_good: used_up(BalanceScope::Account).last_good,
+                error: Some(BalanceErrorRecord {
+                    at_ms: 1,
+                    kind: BalanceErrorKind::Auth,
+                    status: Some(401),
+                    message: "no".into(),
+                    retry_at_ms: None,
+                }),
+                stale: true,
+            },
+            2,
+        )
+    })
     .unwrap();
     let bal = facts_of(&c, "p1").balance;
     assert!(bal.account_exhausted && bal.auth_failed);
 
     let mut off = provider("p1");
     off.balance_off = true;
-    save_provider(&c, &off, 3).unwrap();
+    write(&c, |tx| save_provider(tx, &off, 3)).unwrap();
     assert_eq!(facts_of(&c, "p1").balance, BalanceSignal::default());
 }
 
@@ -462,7 +483,10 @@ fn older_stream_samples_still_count_after_the_outage_sample_is_full() {
     for n in 1..=3 {
         log_row(&c, NOW - n * 1_000, 502, "failure", false, None, "gateway");
     }
-    let older = NOW - (crate::llm::status::FRESH_MS + crate::llm::status::OUTAGE_WINDOW_MS) / 2;
+    let older = NOW
+        - (spanbay_llm_domain::llm::status::FRESH_MS
+            + spanbay_llm_domain::llm::status::OUTAGE_WINDOW_MS)
+            / 2;
     log_row(&c, older, 200, "success", true, Some(87), "api");
     log_row(&c, NOW, 200, "canceled", true, Some(99), "gateway");
     log_row(&c, NOW, 200, "success", true, Some(300), "probe");

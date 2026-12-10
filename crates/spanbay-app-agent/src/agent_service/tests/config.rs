@@ -5,6 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 
 use serde_json::Value;
+use spanbay_store::agent;
 
 use super::*;
 use crate::agent::mcp::{AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, resolve_transport};
@@ -278,9 +279,7 @@ fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
     // Untrusted: nothing is pinned and nothing counts as drifted.
     assert!(crate::agent_service::config::drifted_tools(&state, &server, &tools).is_empty());
     assert!(
-        state
-            .store()
-            .mcp_tool_pins(&server.id)
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &server.id)
             .expect("pins")
             .is_empty()
     );
@@ -292,9 +291,7 @@ fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
         vec!["read".to_owned()]
     );
     assert!(
-        state
-            .store()
-            .mcp_tool_pins(&server.id)
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &server.id)
             .expect("pins")
             .is_empty()
     );
@@ -302,8 +299,8 @@ fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
     // Explicit pin (what `agent_mcp_tool_review_impl` writes) clears drift for that tool.
     let fp = crate::agent::mcp::tool_fingerprint(&tools[0]);
     state
-        .store()
-        .pin_mcp_tools(&server.id, &[("read".to_owned(), fp)])
+        .db()
+        .write(|tx| agent::pin_mcp_tools(tx, &server.id, &[("read".to_owned(), fp)]))
         .expect("pins tool");
     assert!(crate::agent_service::config::drifted_tools(&state, &server, &tools).is_empty());
 
@@ -430,8 +427,8 @@ fn sync_mcp_save_atomically_marks_needs_review_and_does_not_restart() {
 
     // Changed transport from sync atomically marks NeedsReview and clears tool pins.
     state
-        .store()
-        .pin_mcp_tools(&saved.id, &[("read".to_owned(), "fp1".to_owned())])
+        .db()
+        .write(|tx| agent::pin_mcp_tools(tx, &saved.id, &[("read".to_owned(), "fp1".to_owned())]))
         .expect("pins");
     let mut changed = saved.clone();
     changed.transport = McpTransportConfig::Stdio {
@@ -445,19 +442,15 @@ fn sync_mcp_save_atomically_marks_needs_review_and_does_not_restart() {
         .expect("sync changed");
     assert_eq!(status_of(&state, &synced.id), McpServerStatus::NeedsReview);
     assert!(
-        state
-            .store()
-            .mcp_tool_pins(&synced.id)
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &synced.id)
             .expect("pins")
             .is_empty()
     );
     assert_eq!(
-        state
-            .store()
-            .mcp_review_baseline(&synced.id)
+        agent::mcp_review_baseline(&state.db().conn().unwrap(), &synced.id)
             .expect("baseline")
             .as_deref(),
-        Some(crate::workspace::storage::MCP_REVIEW_PENDING)
+        Some(agent::MCP_REVIEW_PENDING)
     );
 }
 
@@ -490,18 +483,14 @@ fn session_create_refuses_spanbay_data_dir_and_skill_remove_cleans_flag() {
     agent_skill_import_impl(&state, &skill_dir.to_string_lossy()).expect("imports");
     agent_skill_set_enabled_impl(&state, "demo-skill", false, None).expect("disables");
     assert_eq!(
-        state
-            .store()
-            .list_agent_skill_flags()
+        agent::list_agent_skill_flags(&state.db().conn().unwrap())
             .unwrap()
             .get("demo-skill"),
         Some(&false)
     );
     agent_skill_remove_impl(&state, "demo-skill").expect("removes");
     assert!(
-        !state
-            .store()
-            .list_agent_skill_flags()
+        !agent::list_agent_skill_flags(&state.db().conn().unwrap())
             .unwrap()
             .contains_key("demo-skill")
     );
@@ -533,7 +522,10 @@ fn message_attachment_cap_scales_with_max_file_mb() {
         removed: false,
         created_at_ms: 0,
     };
-    state.store().insert_attachment(&att).expect("saves row");
+    state
+        .db()
+        .write(|tx| agent::insert_attachment(tx, &att))
+        .expect("saves row");
     let loaded = crate::agent_service::attachments::load_sendable(&state, &["att-big".to_owned()])
         .expect("60 MB attachment allowed when max_file_mb=80");
     assert_eq!(loaded.len(), 1);
@@ -623,8 +615,14 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
     let trusted_http = agent_mcp_server_save_impl(&state, trusted_http, false).expect("trusts");
     assert!(trusted_http.trusted);
     state
-        .store()
-        .pin_mcp_tools(&trusted_http.id, &[("read".to_owned(), "fp1".to_owned())])
+        .db()
+        .write(|tx| {
+            agent::pin_mcp_tools(
+                tx,
+                &trusted_http.id,
+                &[("read".to_owned(), "fp1".to_owned())],
+            )
+        })
         .expect("pins");
     let rotated = AgentMcpServer {
         transport: http_server("docs", "https://good.example/mcp", "Bearer tok-2").transport,
@@ -633,7 +631,9 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
     let rotated = agent_mcp_server_save_impl(&state, rotated, false).expect("rotates token");
     assert!(rotated.trusted, "rotating a secret keeps trust");
     assert_eq!(
-        state.store().mcp_tool_pins(&rotated.id).unwrap().len(),
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &rotated.id)
+            .unwrap()
+            .len(),
         1,
         "rotating a secret keeps pins"
     );
@@ -646,9 +646,7 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
     let swapped_http = agent_mcp_server_save_impl(&state, swapped_http, false).expect("saves");
     assert!(!swapped_http.trusted, "URL swap must drop trusted flag");
     assert!(
-        state
-            .store()
-            .mcp_tool_pins(&swapped_http.id)
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &swapped_http.id)
             .unwrap()
             .is_empty(),
         "URL swap must clear tool pins"
@@ -664,8 +662,14 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
         agent_mcp_server_save_impl(&state, trusted_stdio, false).expect("trusts unchanged stdio");
     assert!(trusted_stdio.trusted);
     state
-        .store()
-        .pin_mcp_tools(&trusted_stdio.id, &[("list".to_owned(), "fp2".to_owned())])
+        .db()
+        .write(|tx| {
+            agent::pin_mcp_tools(
+                tx,
+                &trusted_stdio.id,
+                &[("list".to_owned(), "fp2".to_owned())],
+            )
+        })
         .expect("pins");
 
     let mut swapped_stdio = trusted_stdio.clone();
@@ -690,9 +694,7 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
         "swapping a stdio command must drop trusted flag even when confirmed"
     );
     assert!(
-        state
-            .store()
-            .mcp_tool_pins(&confirmed_swap.id)
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &confirmed_swap.id)
             .unwrap()
             .is_empty(),
         "swapping a stdio command must clear tool pins"
@@ -735,8 +737,14 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
     let trusted_sse = agent_mcp_server_save_impl(&state, trusted_sse, false).expect("trusts sse");
     assert!(trusted_sse.trusted);
     state
-        .store()
-        .pin_mcp_tools(&trusted_sse.id, &[("search".to_owned(), "fp1".to_owned())])
+        .db()
+        .write(|tx| {
+            agent::pin_mcp_tools(
+                tx,
+                &trusted_sse.id,
+                &[("search".to_owned(), "fp1".to_owned())],
+            )
+        })
         .expect("pins");
 
     // Switching SSE -> HTTP (keeping stored header placeholder) drops trust & pins while keeping
@@ -752,9 +760,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
         agent_mcp_server_save_impl(&state, to_http, false).expect("switches to http");
     assert!(!switched_http.trusted, "SSE -> HTTP must drop trust");
     assert!(
-        state
-            .store()
-            .mcp_tool_pins(&switched_http.id)
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &switched_http.id)
             .unwrap()
             .is_empty(),
         "SSE -> HTTP must clear pins"
@@ -772,8 +778,14 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
     let trusted_http =
         agent_mcp_server_save_impl(&state, trusted_http, false).expect("trusts http");
     state
-        .store()
-        .pin_mcp_tools(&trusted_http.id, &[("search".to_owned(), "fp2".to_owned())])
+        .db()
+        .write(|tx| {
+            agent::pin_mcp_tools(
+                tx,
+                &trusted_http.id,
+                &[("search".to_owned(), "fp2".to_owned())],
+            )
+        })
         .expect("pins");
     let McpTransportConfig::Http { url, headers } = trusted_http.transport.clone() else {
         panic!("expected http");
@@ -786,9 +798,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
         agent_mcp_server_save_impl(&state, back_to_sse, false).expect("switches to sse");
     assert!(!switched_sse.trusted, "HTTP -> SSE must drop trust");
     assert!(
-        state
-            .store()
-            .mcp_tool_pins(&switched_sse.id)
+        agent::mcp_tool_pins(&state.db().conn().unwrap(), &switched_sse.id)
             .unwrap()
             .is_empty(),
         "HTTP -> SSE must clear pins"

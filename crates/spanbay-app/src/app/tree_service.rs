@@ -12,15 +12,15 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-
-use crate::error::AppError;
-use crate::workspace::{
-    Collection, CollectionId, Folder, FolderId, Request, RequestId, StorageError, WorkspaceId,
-    WorkspaceStore,
-};
+use spanbay_store::{StorageError, workspace, write};
 
 use super::undo_store::{UndoHeld, UndoStore, UndoToken};
-use super::{AppState, ensure_workspace_exists, into_app_error};
+use super::{AppState, ensure_workspace_exists};
+use crate::error::AppError;
+use crate::workspace::{
+    Collection, CollectionId, Folder, FolderId, Request, RequestId, WorkspaceId,
+};
+
 /// What a delete removed, and what a restore brought back or failed to bring back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -117,79 +117,57 @@ fn parents_first(all: &[Folder], seeds: Vec<Folder>) -> Vec<Folder> {
     ordered
 }
 
-/// Reads what deleting `id` removes, then deletes it. The caller holds the store lock, so
-/// nothing changes in between.
+/// Reads what deleting `id` removes, then deletes it, in the caller's transaction, so nothing
+/// changes in between.
 fn capture_and_delete(
-    store: &WorkspaceStore,
+    tx: &spanbay_store::Tx<'_>,
     workspace: &WorkspaceId,
     kind: DeletedKind,
     id: &str,
 ) -> Result<Option<Held>, AppError> {
     match kind {
         DeletedKind::Request => {
-            let request_id = RequestId::new(id).map_err(into_app_error)?;
-            let Some(request) = store
-                .get_request(workspace, &request_id)
-                .map_err(into_app_error)?
-            else {
+            let request_id = RequestId::new(id)?;
+            let Some(request) = workspace::get_request(tx, workspace, &request_id)? else {
                 return Ok(None);
             };
-            store
-                .delete_request(workspace, &request_id)
-                .map_err(into_app_error)?;
+            workspace::delete_request(tx, workspace, &request_id)?;
             Ok(Some(Held::Request(Box::new(request))))
         }
         DeletedKind::Folder => {
-            let folder_id = FolderId::new(id).map_err(into_app_error)?;
-            let Some(root) = store
-                .get_folder(workspace, &folder_id)
-                .map_err(into_app_error)?
-            else {
+            let folder_id = FolderId::new(id)?;
+            let Some(root) = workspace::get_folder(tx, workspace, &folder_id)? else {
                 return Ok(None);
             };
-            let all = store
-                .list_folders(workspace, &root.collection_id)
-                .map_err(into_app_error)?;
+            let all = workspace::list_folders(tx, workspace, &root.collection_id)?;
             let collection_id = root.collection_id.clone();
             let folders = parents_first(&all, vec![root]);
             let removed: HashSet<&FolderId> = folders.iter().map(|folder| &folder.id).collect();
-            let links = store
-                .folder_request_links(workspace, &collection_id)
-                .map_err(into_app_error)?
+            let links = workspace::folder_request_links(tx, workspace, &collection_id)?
                 .into_iter()
                 .filter(|(_, folder)| removed.contains(folder))
                 .collect();
-            store
-                .delete_folder(workspace, &folder_id)
-                .map_err(into_app_error)?;
+            workspace::delete_folder(tx, workspace, &folder_id)?;
             Ok(Some(Held::Folder { folders, links }))
         }
         DeletedKind::Collection => {
-            let collection_id = CollectionId::new(id).map_err(into_app_error)?;
-            let Some(collection) = store
-                .get_collection(workspace, &collection_id)
-                .map_err(into_app_error)?
-            else {
+            let collection_id = CollectionId::new(id)?;
+            let Some(collection) = workspace::get_collection(tx, workspace, &collection_id)? else {
                 return Ok(None);
             };
-            let all = store
-                .list_folders(workspace, &collection_id)
-                .map_err(into_app_error)?;
+            let all = workspace::list_folders(tx, workspace, &collection_id)?;
             let roots = all
                 .iter()
                 .filter(|folder| folder.parent_folder_id.is_none())
                 .cloned()
                 .collect();
             let folders = parents_first(&all, roots);
-            let requests = store
-                .list_requests_by_collection(workspace.as_str(), &collection_id)
-                .map_err(into_app_error)?
-                .into_iter()
-                .filter(|request| request.collection_id.as_ref() == Some(&collection_id))
-                .collect();
-            store
-                .delete_collection(workspace, &collection_id)
-                .map_err(into_app_error)?;
+            let requests =
+                workspace::list_requests_by_collection(tx, workspace.as_str(), &collection_id)?
+                    .into_iter()
+                    .filter(|request| request.collection_id.as_ref() == Some(&collection_id))
+                    .collect();
+            workspace::delete_collection(tx, workspace, &collection_id)?;
             Ok(Some(Held::Collection {
                 collection: Box::new(collection),
                 folders,
@@ -208,11 +186,11 @@ pub(crate) fn delete_at(
     id: &str,
     now: Instant,
 ) -> Result<UndoToken, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     state.delete_undo.purge_at(now);
     let held = {
-        let store = state.store();
-        capture_and_delete(&store, &workspace, kind, id)?
+        let store = state.db().conn()?;
+        write(&store, |tx| capture_and_delete(tx, &workspace, kind, id))?
     };
     let Some(held) = held else {
         let name = match kind {
@@ -279,26 +257,21 @@ pub(crate) type CollectionSnapshot = (Collection, Vec<Folder>, Vec<Request>);
 
 /// The stored collection `id` as it is now, for an import that rewrites it in place or a copy.
 pub(crate) fn snapshot_collection(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     workspace: &WorkspaceId,
     id: &CollectionId,
 ) -> Result<Option<CollectionSnapshot>, AppError> {
-    let Some(collection) = store
-        .get_collection(workspace, id)
-        .map_err(into_app_error)?
-    else {
+    let Some(collection) = workspace::get_collection(store, workspace, id)? else {
         return Ok(None);
     };
-    let all = store.list_folders(workspace, id).map_err(into_app_error)?;
+    let all = workspace::list_folders(store, workspace, id)?;
     let roots = all
         .iter()
         .filter(|folder| folder.parent_folder_id.is_none())
         .cloned()
         .collect();
     let folders = parents_first(&all, roots);
-    let requests = store
-        .list_requests_by_collection(workspace.as_str(), id)
-        .map_err(into_app_error)?
+    let requests = workspace::list_requests_by_collection(store, workspace.as_str(), id)?
         .into_iter()
         .filter(|request| request.collection_id.as_ref() == Some(id))
         .collect();
@@ -324,17 +297,30 @@ pub(crate) fn hold_update(
     let now = Instant::now();
     state.delete_undo.purge_at(now);
     let mut removed = Vec::new();
-    {
-        let store = state.store();
-        for id in others {
-            match capture_and_delete(&store, workspace, DeletedKind::Collection, id) {
-                Ok(Some(held)) => removed.push(held),
-                Ok(None) => {}
-                Err(error) => warnings.push(format!(
-                    "collection {id} could not be replaced: {}",
-                    error.message()
-                )),
+    match state.db().conn() {
+        Ok(store) => {
+            for id in others {
+                match write(&store, |tx| {
+                    capture_and_delete(tx, workspace, DeletedKind::Collection, id)
+                }) {
+                    Ok(Some(held)) => removed.push(held),
+                    Ok(None) => {}
+                    Err(error) => warnings.push(format!(
+                        "collection {id} could not be replaced: {}",
+                        error.message()
+                    )),
+                }
             }
+        }
+        // Without a connection none of `others` is removed: each one is reported, like a
+        // single failed removal.
+        Err(error) => {
+            let message = AppError::from(error).message().to_owned();
+            warnings.extend(
+                others
+                    .iter()
+                    .map(|id| format!("collection {id} could not be replaced: {message}")),
+            );
         }
     }
     let replaced = removed.len();
@@ -389,16 +375,15 @@ pub(crate) fn restore_at(
     token: &UndoToken,
     now: Instant,
 ) -> Result<RestoreReportDto, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     let deleted = state
         .delete_undo
         .peek_at(now, &workspace, &token.0)
         .ok_or_else(|| AppError::not_found("the deleted items can no longer be restored"))?;
-    let report = {
-        let store = state.store();
-        ensure_workspace_exists(&store, workspace.as_str())?;
-        restore(&store, &workspace, &deleted.held)
-    };
+    let report = state.db().write(|tx| -> Result<_, AppError> {
+        ensure_workspace_exists(tx, workspace.as_str())?;
+        Ok(restore(tx, &workspace, &deleted.held))
+    })?;
     if !report.restored.is_empty() {
         state.delete_undo.discard(&token.0);
         state.sync.notify_changed();
@@ -408,7 +393,7 @@ pub(crate) fn restore_at(
 
 /// The text of a storage failure, for a report line.
 fn text(error: StorageError) -> String {
-    into_app_error(error).message().to_owned()
+    AppError::from(error).message().to_owned()
 }
 
 impl RestoreReportDto {
@@ -424,7 +409,7 @@ impl RestoreReportDto {
 const TAKEN: &str = "it already exists";
 
 /// Writes `held` back; a thing that cannot come back is reported and the rest still does.
-fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> RestoreReportDto {
+fn restore(tx: &spanbay_store::Tx<'_>, workspace: &WorkspaceId, held: &Held) -> RestoreReportDto {
     let mut report = RestoreReportDto {
         restored: Vec::new(),
         failed: Vec::new(),
@@ -432,9 +417,9 @@ fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> Rest
     match held {
         Held::Request(request) => {
             let id = request.id.as_str();
-            let result = match store.get_request(workspace, &request.id) {
+            let result = match workspace::get_request(tx, workspace, &request.id) {
                 Ok(Some(_)) => Err(TAKEN.to_owned()),
-                Ok(None) => store.save_request(request).map_err(text),
+                Ok(None) => write(tx, |sp| workspace::save_request(sp, request)).map_err(text),
                 Err(error) => Err(text(error)),
             };
             match result {
@@ -446,9 +431,9 @@ fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> Rest
             let mut back: HashSet<&FolderId> = HashSet::new();
             for folder in folders {
                 let id = folder.id.as_str();
-                let result = match store.get_folder(workspace, &folder.id) {
+                let result = match workspace::get_folder(tx, workspace, &folder.id) {
                     Ok(Some(_)) => Err(TAKEN.to_owned()),
-                    Ok(None) => store.save_folder(folder).map_err(text),
+                    Ok(None) => write(tx, |sp| workspace::save_folder(sp, folder)).map_err(text),
                     Err(error) => Err(text(error)),
                 };
                 match result {
@@ -462,7 +447,9 @@ fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> Rest
             for (request_id, folder_id) in links.iter().filter(|(_, folder)| back.contains(folder))
             {
                 // A request deleted or moved since stays where it is: that is not a failure.
-                match store.relink_request_folder(workspace, request_id, folder_id) {
+                match write(tx, |sp| {
+                    workspace::relink_request_folder(sp, workspace, request_id, folder_id)
+                }) {
                     Ok(true) => report.restored.push(request_id.as_str().to_owned()),
                     Ok(false) => {}
                     Err(error) => {
@@ -478,11 +465,12 @@ fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> Rest
         } => {
             let id = collection.id.as_str();
             // One transaction: a collection comes back whole or not at all.
-            let result = match store.get_collection(workspace, &collection.id) {
+            let result = match workspace::get_collection(tx, workspace, &collection.id) {
                 Ok(Some(_)) => Err(TAKEN.to_owned()),
-                Ok(None) => store
-                    .save_imported_collection(collection, folders, requests)
-                    .map_err(text),
+                Ok(None) => write(tx, |sp| {
+                    workspace::save_imported_collection(sp, collection, folders, requests)
+                })
+                .map_err(text),
                 Err(error) => Err(text(error)),
             };
             match result {
@@ -508,12 +496,12 @@ fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> Rest
         } => {
             // What the import added goes first; one already deleted by hand is not a failure.
             for id in added_requests {
-                if let Err(error) = store.delete_request(workspace, id) {
+                if let Err(error) = write(tx, |sp| workspace::delete_request(sp, workspace, id)) {
                     report.fail(id.as_str(), DeletedKind::Request, text(error));
                 }
             }
             for id in added_folders {
-                if let Err(error) = store.delete_folder(workspace, id) {
+                if let Err(error) = write(tx, |sp| workspace::delete_folder(sp, workspace, id)) {
                     report.fail(id.as_str(), DeletedKind::Folder, text(error));
                 }
             }
@@ -524,7 +512,9 @@ fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> Rest
             } = before.as_ref()
             {
                 // Upserts in one transaction: the stored rows keep their ids (and history links).
-                match store.save_imported_collection(collection, folders, requests) {
+                match write(tx, |sp| {
+                    workspace::save_imported_collection(sp, collection, folders, requests)
+                }) {
                     Ok(()) => {
                         report.restored.push(collection.id.as_str().to_owned());
                         report
@@ -542,7 +532,7 @@ fn restore(store: &WorkspaceStore, workspace: &WorkspaceId, held: &Held) -> Rest
                 }
             }
             for held in removed {
-                let part = restore(store, workspace, held);
+                let part = restore(tx, workspace, held);
                 report.restored.extend(part.restored);
                 report.failed.extend(part.failed);
             }

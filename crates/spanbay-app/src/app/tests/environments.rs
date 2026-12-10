@@ -5,6 +5,8 @@
 
 use std::time::{Duration, Instant};
 
+use spanbay_store::{workspace, write};
+
 use super::support::{SECRET, env_input, request, row, save_env, state};
 use crate::app::environment_service::{environment_delete_at, environment_restore_at};
 use crate::app::{
@@ -48,9 +50,7 @@ fn collection_input(id: &str, variables: Vec<EnvironmentVariableInput>) -> SaveC
 }
 
 fn stored_value(state: &AppState, environment_id: &str, key: &str) -> Option<String> {
-    state
-        .store()
-        .list_environments("ws1")
+    workspace::list_environments(&state.db().conn().unwrap(), "ws1")
         .unwrap()
         .into_iter()
         .find(|environment| environment.id.as_str() == environment_id)?
@@ -62,8 +62,9 @@ fn stored_value(state: &AppState, environment_id: &str, key: &str) -> Option<Str
 
 fn env_secret_rows(state: &AppState) -> i64 {
     state
-        .store()
-        .connection()
+        .db()
+        .conn()
+        .unwrap()
         .query_row(
             "SELECT COUNT(*) FROM secrets WHERE secret_ref LIKE 'env.%'",
             [],
@@ -131,11 +132,21 @@ impl Scope {
     }
 
     fn stored(self, state: &AppState) -> Vec<EnvironmentVariable> {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         match self {
-            Self::Environment => store.list_environments("ws1").unwrap().remove(0).variables,
-            Self::Globals => store.list_global_variables("ws1").unwrap(),
-            Self::Collection => store.list_collections("ws1").unwrap().remove(0).variables,
+            Self::Environment => {
+                workspace::list_environments(&store, "ws1")
+                    .unwrap()
+                    .remove(0)
+                    .variables
+            }
+            Self::Globals => workspace::list_global_variables(&store, "ws1").unwrap(),
+            Self::Collection => {
+                workspace::list_collections(&store, "ws1")
+                    .unwrap()
+                    .remove(0)
+                    .variables
+            }
         }
     }
 
@@ -148,9 +159,8 @@ impl Scope {
     }
 
     fn secret_refs(self, state: &AppState) -> Vec<String> {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         let mut stmt = store
-            .connection()
             .prepare("SELECT secret_ref FROM secrets WHERE secret_ref LIKE ?1 ORDER BY secret_ref")
             .unwrap();
         stmt.query_map([format!("{}%", self.secret_prefix())], |row| row.get(0))
@@ -340,7 +350,7 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
         input("env_a", "ws1", "Production", Some(true), None),
     )
     .unwrap();
-    let before = state.store().list_environments("ws1").unwrap();
+    let before = workspace::list_environments(&state.db().conn().unwrap(), "ws1").unwrap();
     let t0 = Instant::now();
 
     let token = environment_delete_at(&state, "ws1", "env_a", t0).unwrap();
@@ -354,7 +364,10 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
     let restored =
         environment_restore_at(&state, "ws1", &token, t0 + Duration::from_secs(20)).unwrap();
     assert!(restored.id == "env_a" && restored.confirm_before_send);
-    assert_eq!(state.store().list_environments("ws1").unwrap(), before);
+    assert_eq!(
+        workspace::list_environments(&state.db().conn().unwrap(), "ws1").unwrap(),
+        before
+    );
     assert_eq!(env_secret_rows(&state), 1);
     assert!(matches!(
         environment_restore_at(&state, "ws1", &token, t0 + Duration::from_secs(21)),
@@ -435,7 +448,8 @@ fn export_import_and_compare_handle_secrets_and_extension_keys() {
         imported.variables[1].has_secret
             && !serde_json::to_string(&imported).unwrap().contains(SECRET)
     );
-    let imported_domain = &state.store().list_environments("ws2").unwrap()[0];
+    let imported_domain =
+        &workspace::list_environments(&state.db().conn().unwrap(), "ws2").unwrap()[0];
     assert_eq!(imported_domain.variables[1].value.as_deref(), Some(SECRET));
 
     let plain = r#"{"name":"Production","values":[{"key":"a","value":"1","type":"default","enabled":true}]}"#;
@@ -557,16 +571,19 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
     };
     collection_save_impl(&state, input).unwrap();
 
-    let store = state.store();
-    store
-        .save_folder(&Folder::new("f1", "c1", "Folder").unwrap())
-        .unwrap();
+    let store = state.db().conn().unwrap();
+    write(&store, |tx| {
+        workspace::save_folder(tx, &Folder::new("f1", "c1", "Folder").unwrap())
+    })
+    .unwrap();
     // A secret synced without its value: it shadows the global `g_var` and needs a value.
-    let mut staging = store.list_environments("ws1").unwrap().remove(0);
+    let mut staging = workspace::list_environments(&store, "ws1")
+        .unwrap()
+        .remove(0);
     staging
         .variables
         .push(EnvironmentVariable::masked("g_var", "").unwrap());
-    store.save_environment(&staging).unwrap();
+    write(&store, |tx| workspace::save_environment(tx, &staging)).unwrap();
     let header = |key: &str, value: &str, enabled: bool| KeyValue {
         key: key.into(),
         value: value.into(),
@@ -612,7 +629,7 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
     r5.collection_id = Some(CollectionId::new("c1").unwrap());
     r5.auth = AuthConfig::None;
     for req in [&r1, &r2, &r2b, &r3, &r4, &r5] {
-        store.save_request(req).unwrap();
+        write(&store, |tx| workspace::save_request(tx, req)).unwrap();
     }
     let flow: Flow = serde_json::from_value(serde_json::json!({
         "id": "flow1", "workspace_id": "ws1", "name": "f", "description": "",
@@ -626,10 +643,10 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
         }],
     }))
     .unwrap();
-    store.save_flow(&flow).unwrap();
+    write(&store, |tx| workspace::save_flow(tx, &flow)).unwrap();
     drop(store);
 
-    let before = state.store().list_requests("ws1").unwrap();
+    let before = workspace::list_requests(&state.db().conn().unwrap(), "ws1").unwrap();
     let rows =
         environment_unresolved_scan_impl(&state, "ws1".into(), Some("env_a".into())).unwrap();
     let summary: Vec<(&str, Vec<&str>, u32)> = rows
@@ -672,7 +689,10 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
             assert_eq!((&user.name, user.method), (&saved.name, saved.method));
         }
     }
-    assert_eq!(state.store().list_requests("ws1").unwrap(), before);
+    assert_eq!(
+        workspace::list_requests(&state.db().conn().unwrap(), "ws1").unwrap(),
+        before
+    );
 
     let col_var = rows.iter().find(|row| row.name == "col_var").unwrap();
     assert_eq!(
@@ -701,20 +721,19 @@ fn is_stale(error: &AppError) -> bool {
 /// A script writes `token` (an id-less row, as `merge_script_variables` leaves it) while the
 /// page holds the older copy.
 fn script_writes_token(state: &AppState) {
-    let mut environment = state
-        .store()
-        .get_environment(
-            &crate::workspace::WorkspaceId::new("ws1").unwrap(),
-            &crate::workspace::EnvironmentId::new("env_a").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let mut environment = workspace::get_environment(
+        &state.db().conn().unwrap(),
+        &crate::workspace::WorkspaceId::new("ws1").unwrap(),
+        &crate::workspace::EnvironmentId::new("env_a").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     environment
         .variables
         .push(EnvironmentVariable::plain("token", "from-script").unwrap());
     state
-        .store()
-        .save_script_state("ws1", None, Some(&environment), None)
+        .db()
+        .write(|tx| workspace::save_script_state(tx, "ws1", None, Some(&environment), None))
         .unwrap();
 }
 
@@ -771,7 +790,8 @@ fn a_stale_environment_save_is_refused_and_keeps_the_script_value() {
     // The id-less row took the effective id the page held, so the next list agrees with it.
     assert_eq!(saved.variables[1].id, "env_a:token");
     assert_eq!(
-        state.store().list_environments("ws1").unwrap()[0].variables[1].id,
+        workspace::list_environments(&state.db().conn().unwrap(), "ws1").unwrap()[0].variables[1]
+            .id,
         "env_a:token"
     );
     // The returned revision is the stored one; without a base revision the old overwrite stays.
@@ -799,11 +819,11 @@ fn a_stale_globals_save_is_refused() {
     };
     let page = save(vec![row("a", Some("1"), false)], None).unwrap();
     assert_eq!(globals_get_impl(&state, "ws1".into()).unwrap(), page);
-    let mut globals = state.store().list_global_variables("ws1").unwrap();
+    let mut globals = workspace::list_global_variables(&state.db().conn().unwrap(), "ws1").unwrap();
     globals.push(EnvironmentVariable::plain("token", "from-script").unwrap());
     state
-        .store()
-        .save_script_state("ws1", None, None, Some(&globals))
+        .db()
+        .write(|tx| workspace::save_script_state(tx, "ws1", None, None, Some(&globals)))
         .unwrap();
     let edit = vec![row_of(&page.variables[0], "a", Some("2"))];
     assert!(is_stale(
@@ -881,8 +901,8 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
     let mut vault_var = EnvironmentVariable::plain("foo", "vault").unwrap();
     vault_var.id = "vault-foo".into();
     state
-        .store()
-        .save_app_global_variables(&[vault_var])
+        .db()
+        .write(|tx| workspace::save_app_global_variables(tx, &[vault_var]))
         .unwrap();
 
     let rows = crate::app::environment_resolved_list_impl(
@@ -935,8 +955,8 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
 fn variable_define_writes_one_row_and_keeps_the_others() {
     let state = state();
     state
-        .store()
-        .save_request(&request("r1", "{{base_url}}/{{customer_id}}"))
+        .db()
+        .write(|tx| workspace::save_request(tx, &request("r1", "{{base_url}}/{{customer_id}}")))
         .unwrap();
     // no environment at all: the scan still runs
     let names = |env: Option<&str>| {
@@ -992,9 +1012,7 @@ fn variable_define_writes_one_row_and_keeps_the_others() {
         Err(AppError::Conflict { .. })
     ));
     // the other rows, the secret value included, are kept as stored
-    let after = state
-        .store()
-        .list_environments("ws1")
+    let after = workspace::list_environments(&state.db().conn().unwrap(), "ws1")
         .unwrap()
         .remove(0)
         .variables;
@@ -1012,9 +1030,7 @@ fn variable_define_writes_one_row_and_keeps_the_others() {
     );
     // Defining an existing secret without the flag replaces its value and keeps it a secret.
     define(Some(&made.owner_id), "token", "rotated", false).unwrap();
-    let token = state
-        .store()
-        .list_environments("ws1")
+    let token = workspace::list_environments(&state.db().conn().unwrap(), "ws1")
         .unwrap()
         .remove(0)
         .variables

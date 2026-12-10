@@ -15,12 +15,12 @@ use super::pricing::save_pricing;
 use super::probe::persist_cell;
 use super::provider_state::set_provider_sniff;
 use super::providers::{get_provider, save_provider};
-use super::{ModelSource, Provider, ProviderKey, ProviderModel, SniffPersist, atomic, db};
-use crate::llm::balance_state::StoredBalance;
-use crate::llm::failure::FailureKind;
-use crate::llm::probe::run::CellRecord;
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use spanbay_base::error::AppError;
+use super::{ModelSource, Provider, ProviderKey, ProviderModel, SniffPersist};
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::balance_state::StoredBalance;
+use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::run::CellRecord;
+use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_model::model_catalog::ModelPricing;
 
 /// What one of the scan's key checks found.
@@ -48,7 +48,7 @@ fn sniff_run_id(report_id: &str) -> String {
 
 /// The model the key-scoped results of `provider_id` hang on: its first enabled model, else its
 /// first model, else none (key-scoped checks carry the key's first model, as probe runs do).
-fn first_model(connection: &Connection, provider_id: &str) -> Result<String, AppError> {
+fn first_model(connection: &Connection, provider_id: &str) -> Result<String, StorageError> {
     Ok(connection
         .query_row(
             "SELECT model_id FROM llm_provider_models WHERE provider_id = ?1 \
@@ -56,8 +56,7 @@ fn first_model(connection: &Connection, provider_id: &str) -> Result<String, App
             params![provider_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(db)?
+        .optional()?
         .unwrap_or_default())
 }
 
@@ -108,34 +107,32 @@ fn check_cell(
 /// so a new provider reads Unverified or Needs attention from them.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure (an unknown key violates the foreign key).
+/// [`StorageError::Sqlite`] on SQLite failure (an unknown key violates the foreign key).
 pub(crate) fn record_sniff_checks(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     key_id: &str,
     checks: &SniffChecks,
     now_ms: i64,
-) -> Result<(), AppError> {
-    atomic(connection, |connection| {
-        let model_id = first_model(connection, provider_id)?;
-        let run_id = sniff_run_id(&checks.report_id);
-        for (test, endpoint, check) in [
-            (ProbeTest::Connectivity, "base", &checks.connectivity),
-            (ProbeTest::Auth, "models", &checks.auth),
-        ] {
-            let cell = check_cell(
-                provider_id,
-                key_id,
-                &model_id,
-                test,
-                endpoint,
-                check,
-                now_ms,
-            );
-            persist_cell(connection, &run_id, &cell, now_ms)?;
-        }
-        Ok(())
-    })
+) -> Result<(), StorageError> {
+    let model_id = first_model(tx, provider_id)?;
+    let run_id = sniff_run_id(&checks.report_id);
+    for (test, endpoint, check) in [
+        (ProbeTest::Connectivity, "base", &checks.connectivity),
+        (ProbeTest::Auth, "models", &checks.auth),
+    ] {
+        let cell = check_cell(
+            provider_id,
+            key_id,
+            &model_id,
+            test,
+            endpoint,
+            check,
+            now_ms,
+        );
+        persist_cell(tx, &run_id, &cell, now_ms)?;
+    }
+    Ok(())
 }
 
 /// A key added together with its provider.
@@ -169,60 +166,58 @@ pub struct NewProviderFromSniff {
 
 /// Creates a provider from a scan in ONE transaction: the row, the identity and
 /// evidence, the keys (secrets through the secret store, first balance, key checks) and the model
-/// rows (`first_seen_ms = now_ms`). Any failure rolls all of it back, so nothing of a failed or
-/// discarded scan stays. When the caller already holds a transaction this is a savepoint of it.
+/// rows (`first_seen_ms = now_ms`), all in the caller's transaction: a failure rolls it back with
+/// that transaction, so nothing of a failed or discarded scan stays.
 ///
 /// # Errors
-/// [`AppError::Conflict`] when the provider id exists already, [`AppError::Validation`] for an
-/// invalid provider, key or model, [`AppError::Database`] otherwise.
+/// [`StorageError::Conflict`] when the provider id exists already, [`StorageError::Validation`] for an
+/// invalid provider, key or model, [`StorageError::Sqlite`] otherwise.
 pub fn create_provider_from_sniff(
-    connection: &Connection,
+    tx: &Tx<'_>,
     new: &NewProviderFromSniff,
     now_ms: i64,
-) -> Result<Provider, AppError> {
-    atomic(connection, |connection| {
-        if get_provider(connection, &new.provider.id)?.is_some() {
-            return Err(AppError::conflict(format!(
-                "provider {} exists already",
-                new.provider.id
-            )));
-        }
-        let saved = save_provider(connection, &new.provider, now_ms)?;
-        set_provider_sniff(connection, &saved.id, &new.sniff)?;
-        insert_models_from_sniff(connection, &saved.id, &new.models, now_ms)?;
-        for manual in &new.manual_models {
-            let model = ProviderModel {
+) -> Result<Provider, StorageError> {
+    if get_provider(tx, &new.provider.id)?.is_some() {
+        return Err(StorageError::conflict(format!(
+            "provider {} exists already",
+            new.provider.id
+        )));
+    }
+    let saved = save_provider(tx, &new.provider, now_ms)?;
+    set_provider_sniff(tx, &saved.id, &new.sniff)?;
+    insert_models_from_sniff(tx, &saved.id, &new.models, now_ms)?;
+    for manual in &new.manual_models {
+        let model = ProviderModel {
+            provider_id: saved.id.clone(),
+            source: ModelSource::Manual,
+            first_seen_ms: manual.first_seen_ms.or(Some(now_ms)),
+            ..manual.clone()
+        };
+        save_model(tx, &model)?;
+    }
+    for declared in &new.declared_prices {
+        save_pricing(
+            tx,
+            ModelPricing {
                 provider_id: saved.id.clone(),
-                source: ModelSource::Manual,
-                first_seen_ms: manual.first_seen_ms.or(Some(now_ms)),
-                ..manual.clone()
-            };
-            save_model(connection, &model)?;
+                ..declared.clone()
+            },
+            now_ms,
+        )?;
+    }
+    for added in &new.keys {
+        let key = ProviderKey {
+            provider_id: saved.id.clone(),
+            ..added.key.clone()
+        };
+        save_key(tx, &key, added.secret.as_deref(), now_ms)?;
+        if let Some(balance) = &added.balance {
+            set_key_balance(tx, &key.id, balance, now_ms)?;
         }
-        for declared in &new.declared_prices {
-            save_pricing(
-                connection,
-                ModelPricing {
-                    provider_id: saved.id.clone(),
-                    ..declared.clone()
-                },
-                now_ms,
-            )?;
+        if let Some(checks) = &added.checks {
+            record_sniff_checks(tx, &saved.id, &key.id, checks, now_ms)?;
         }
-        for added in &new.keys {
-            let key = ProviderKey {
-                provider_id: saved.id.clone(),
-                ..added.key.clone()
-            };
-            save_key(connection, &key, added.secret.as_deref(), now_ms)?;
-            if let Some(balance) = &added.balance {
-                set_key_balance(connection, &key.id, balance, now_ms)?;
-            }
-            if let Some(checks) = &added.checks {
-                record_sniff_checks(connection, &saved.id, &key.id, checks, now_ms)?;
-            }
-        }
-        get_provider(connection, &saved.id)?
-            .ok_or_else(|| AppError::internal("provider vanished after create"))
-    })
+    }
+    get_provider(tx, &saved.id)?
+        .ok_or_else(|| StorageError::internal("provider vanished after create"))
 }

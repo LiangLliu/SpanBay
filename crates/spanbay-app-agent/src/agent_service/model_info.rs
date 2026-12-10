@@ -54,12 +54,23 @@ pub(super) async fn resolve_model(state: &AppState, target: &AgentTarget) -> Mod
 pub(super) async fn model_facts(state: &AppState, provider_id: String, model: String) -> ModelInfo {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let store = state.store();
-        let connection = store.connection();
-        let stored = store::get_model(connection, &provider_id, &model)
+        let connection = match state.db().conn() {
+            Ok(connection) => connection,
+            Err(error) => {
+                spanbay_base::logging::log_line(
+                    spanbay_base::logging::LogLevel::Warn,
+                    "agent.model",
+                    &format!(
+                        "could not borrow database for model facts {provider_id}/{model}: {error}"
+                    ),
+                );
+                return ModelInfo::default();
+            }
+        };
+        let stored = store::get_model(&connection, &provider_id, &model)
             .ok()
             .flatten();
-        let book = state.llm().price_book_with(connection).ok();
+        let book = state.llm().price_book_with(&connection).ok();
         let listed = book
             .as_deref()
             .and_then(|book| book.catalog_index().lookup(&model));

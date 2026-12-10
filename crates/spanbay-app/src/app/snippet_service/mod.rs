@@ -178,7 +178,7 @@ pub fn request_code_snippet_impl(
     // A collection or folder deleted under an open draft leaves nothing to inherit or expand:
     // the snippet still renders, with no inherited auth and variables as written.
     let context = {
-        let store = state.store();
+        let store = state.db().conn()?;
         execution_scopes_context(&store, request, options.environment_id.as_deref()).ok()
     };
     let mut resolved = request.clone();
@@ -221,8 +221,8 @@ fn provider_export(state: &AppState, request: &Request) -> Result<Option<Request
         return Ok(None);
     };
     let provider = {
-        let store = state.store();
-        crate::llm::store::get_provider(store.connection(), provider_id)?
+        let store = state.db().conn()?;
+        crate::llm::store::get_provider(&store, provider_id)?
     }
     .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
     let endpoint = provider

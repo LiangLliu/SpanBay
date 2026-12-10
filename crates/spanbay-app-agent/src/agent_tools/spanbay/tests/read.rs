@@ -3,6 +3,7 @@
 //! definition. Every seeded secret stays masked.
 
 use serde_json::json;
+use spanbay_store::{agent, workspace, write};
 
 use super::super::{
     GetRequestTool, GetTraceTool, ListEnvironmentsTool, ListRequestsTool, QueryGatewayLogTool,
@@ -112,7 +113,17 @@ async fn get_trace_cannot_read_the_history_of_another_workspace() {
         )
         .unwrap()
     };
-    world.state.store().save_execution_history(&entry).unwrap();
+    world
+        .state
+        .db()
+        .write(|tx| {
+            workspace::save_execution_history(
+                tx,
+                &entry,
+                workspace::HISTORY_RETENTION_PER_WORKSPACE,
+            )
+        })
+        .unwrap();
     let out = call(
         &GetTraceTool::new(),
         &world,
@@ -163,14 +174,17 @@ async fn list_requests_is_scoped_to_the_bound_workspace() {
     // Rebinding the chat to workspace B shows B's rows and names B.
     world
         .state
-        .store()
-        .set_session_spanbay_binding(
-            SESSION,
-            Some(&crate::workspace::storage::SpanBayBinding {
-                workspace_id: "ws_b".to_owned(),
-                environment_id: None,
-            }),
-        )
+        .db()
+        .write(|tx| {
+            agent::set_session_spanbay_binding(
+                tx,
+                SESSION,
+                Some(&agent::SpanBayBinding {
+                    workspace_id: "ws_b".to_owned(),
+                    environment_id: None,
+                }),
+            )
+        })
         .unwrap();
     let value = json_of(&call(&ListRequestsTool::new(), &world, json!({})).await);
     assert_eq!(value["workspace"]["name"], "Other workspace");
@@ -181,7 +195,7 @@ async fn list_requests_is_scoped_to_the_bound_workspace() {
 async fn list_requests_filters_by_collection_folder_method_and_text() {
     let world = World::new().await;
     {
-        let store = world.state.store();
+        let store = world.state.db().conn().unwrap();
         for (id, name, url) in [
             ("req_post", "POST /refunds", "{{base_url}}/refunds"),
             ("req_loose", "Loose", "{{base_url}}/loose"),
@@ -192,7 +206,7 @@ async fn list_requests_filters_by_collection_folder_method_and_text() {
                 request.collection_id =
                     Some(crate::workspace::models::CollectionId::new("col_a").unwrap());
             }
-            store.save_request(&request).unwrap();
+            write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
         }
     }
     let tool = ListRequestsTool::new();
@@ -410,11 +424,10 @@ async fn query_gateway_log_masks_secrets_inside_error_text_and_skips_other_sourc
 async fn the_workbench_read_tools_show_names_and_references_but_never_a_secret_value() {
     let world = World::new().await;
     {
-        let store = world.state.store();
+        let store = world.state.db().conn().unwrap();
         let id = |id: &str| crate::workspace::RequestId::new(id).unwrap();
         let workspace = crate::workspace::WorkspaceId::new(WS_A).unwrap();
-        let mut request = store
-            .get_request(&workspace, &id("req_inv"))
+        let mut request = workspace::get_request(&store, &workspace, &id("req_inv"))
             .unwrap()
             .unwrap();
         let row = |key: &str, value: &str| crate::workspace::KeyValue {
@@ -431,7 +444,7 @@ async fn the_workbench_read_tools_show_names_and_references_but_never_a_secret_v
             content: format!("{{\"card\":\"{TOKEN}\",\"pad\":\"{tail}\"}}"),
         };
         request.assertions = vec![crate::workspace::models::Assertion::StatusEquals { value: 200 }];
-        store.save_request(&request).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
     }
     let by_id = call(
         &GetRequestTool::new(),
@@ -645,7 +658,17 @@ async fn a_history_page_over_the_size_cap_ends_early_and_the_cursor_skips_no_row
             format!("2026-11-07T00:00:{n:02}Z"),
         )
         .unwrap();
-        world.state.store().save_execution_history(&entry).unwrap();
+        world
+            .state
+            .db()
+            .write(|tx| {
+                workspace::save_execution_history(
+                    tx,
+                    &entry,
+                    workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                )
+            })
+            .unwrap();
     }
     let tool = ListRequestsTool::new();
     let mut seen = std::collections::HashSet::new();

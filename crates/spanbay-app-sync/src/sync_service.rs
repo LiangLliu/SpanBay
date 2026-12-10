@@ -1,12 +1,14 @@
 //! Config sync use-cases: export, import preview, import and status.
 //!
-//! Single responsibility: gather local data under the store lock, then do the file work and the
-//! diffing without it. The file format and merge rules live in `crate::sync`.
+//! Single responsibility: gather local data in one read snapshot, then do the file work and the
+//! diffing with no connection held. The file format and merge rules live in `crate::sync`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_store::{workspace, write};
 
 use crate::error::AppError;
 use crate::settings::Settings;
@@ -14,10 +16,9 @@ use crate::sync::{
     self, EntityId, Ledger, StoredStatus, SyncChange, SyncChoice, SyncErrorKind, SyncExportResult,
     SyncImportOptions, SyncImportResult, SyncKind, SyncKindCount, SyncPreview, SyncStatus,
 };
-use crate::workspace::WorkspaceStore;
 
 use crate::agent::skills::discover;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 /// The directory to use: the explicit argument, else `settings.sync.directory`.
 fn resolve_directory(directory: Option<String>, settings: &Settings) -> Result<PathBuf, AppError> {
@@ -32,7 +33,7 @@ fn resolve_directory(directory: Option<String>, settings: &Settings) -> Result<P
     Ok(PathBuf::from(chosen))
 }
 
-/// Local data as sync documents. Skill folders are scanned before the store lock is taken.
+/// Local data as sync documents. Skill folders are scanned before the snapshot opens.
 fn snapshot(state: &AppState, settings: &Settings) -> Result<Vec<sync::Doc>, AppError> {
     let skills = discover(
         settings,
@@ -40,25 +41,22 @@ fn snapshot(state: &AppState, settings: &Settings) -> Result<Vec<sync::Doc>, App
         None,
         false,
     );
-    let store = state.store();
-    sync::collect_local(&store, settings, &skills)
+    // One snapshot: the export never mixes rows from before and after a concurrent write.
+    state
+        .db()
+        .read(|connection| sync::collect_local(connection, settings, &skills))
 }
 
-/// How an export reaches the database: the app's shared store (taken only for the moment of each
-/// read or write, never across the file work) or the auto-exporter's own connection.
+/// How an export reaches the database: the app's handle (borrowed only for the moment of each
+/// read or write, never across the file work) or the auto-exporter's clone of it.
+// A seam, not glue: the interleaving test injects a concurrent writer between the export's steps.
 trait StoreAccess {
-    fn with_store<T>(&self, f: impl FnOnce(&WorkspaceStore) -> T) -> T;
+    fn conn(&self) -> Result<spanbay_store::DbConn, spanbay_store::StorageError>;
 }
 
-impl StoreAccess for AppState {
-    fn with_store<T>(&self, f: impl FnOnce(&WorkspaceStore) -> T) -> T {
-        f(&self.store())
-    }
-}
-
-impl StoreAccess for WorkspaceStore {
-    fn with_store<T>(&self, f: impl FnOnce(&WorkspaceStore) -> T) -> T {
-        f(self)
+impl StoreAccess for spanbay_store::Db {
+    fn conn(&self) -> Result<spanbay_store::DbConn, spanbay_store::StorageError> {
+        spanbay_store::Db::conn(self)
     }
 }
 
@@ -140,7 +138,10 @@ fn export_docs(
     settings: &Settings,
     guarded: bool,
 ) -> Result<SyncExportResult, AppError> {
-    let ledger = access.with_store(|store| Ledger::load(store, dir))?;
+    let ledger = {
+        let store = access.conn()?;
+        Ledger::load(&store, dir)?
+    };
     let known_on_disk = if guarded {
         guard(dir, docs, settings, &ledger)?
     } else {
@@ -154,43 +155,59 @@ fn export_docs(
         &ledger.files,
         known_on_disk.as_ref(),
     )?;
-    access.with_store(|store| {
-        // Reload live ledger state under the store lock so concurrent auto-export/import writes
-        // during `write_dir` are never lost or orphaned by stale-snapshot diffing.
-        let current = Ledger::load(store, dir)?;
-        remember(store, dir, &exported, &current.files)?;
-        sync::replace_seen_from(store, dir, &current.seen, &exported_entities(docs))
-    })?;
+    {
+        let store = access.conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            // Reload live ledger state under the database borrow so concurrent auto-export/import
+            // writes during `write_dir` are never lost or orphaned by stale-snapshot diffing.
+            let current = Ledger::load(tx, dir)?;
+            remember(tx, dir, &exported, &current.files)?;
+            sync::replace_seen_from(tx, dir, &current.seen, &exported_entities(docs))
+        })?;
+    }
     Ok(exported.result)
 }
 
 /// Keeps the outcome of an export of `dir` in the ledger (best effort: a failure to record it
-/// must not turn a finished export into an error).
+/// must not turn a finished export into an error, so it is logged).
 fn record_outcome<T>(access: &impl StoreAccess, dir: &Path, outcome: &Result<T, AppError>) {
     let now = current_time_ms();
-    access.with_store(|store| {
-        let mut status = Ledger::load(store, dir)
-            .ok()
-            .and_then(|ledger| ledger.status)
-            .unwrap_or_default();
-        match outcome {
-            Ok(_) => {
-                status.last_export_at_ms = Some(now);
-                status.last_error = None;
-                status.last_error_kind = None;
-                status.last_error_at_ms = None;
-            }
-            Err(error) => {
-                status.last_error = Some(error.message().to_owned());
-                status.last_error_kind = Some(match error {
-                    AppError::Conflict { .. } => SyncErrorKind::PendingIncoming,
-                    _ => SyncErrorKind::Failed,
-                });
-                status.last_error_at_ms = Some(now);
-            }
-        }
-        let _ = sync::save_status(store, dir, &status);
+    // Reading the status and writing it back are one transaction: a concurrent import's status
+    // change is not overwritten with the stale copy.
+    let recorded = access.conn().map_err(AppError::from).and_then(|store| {
+        write(&store, |tx| -> Result<(), AppError> {
+            let mut status = Ledger::load(tx, dir)?.status.unwrap_or_default();
+            apply_outcome(&mut status, outcome, now);
+            sync::save_status(tx, dir, &status)
+        })
     });
+    if let Err(error) = recorded {
+        log_line(
+            LogLevel::Warn,
+            "sync",
+            &format!("could not record the export outcome: {}", error.message()),
+        );
+    }
+}
+
+/// `status` after an export of `outcome` at `now`.
+fn apply_outcome<T>(status: &mut StoredStatus, outcome: &Result<T, AppError>, now: i64) {
+    match outcome {
+        Ok(_) => {
+            status.last_export_at_ms = Some(now);
+            status.last_error = None;
+            status.last_error_kind = None;
+            status.last_error_at_ms = None;
+        }
+        Err(error) => {
+            status.last_error = Some(error.message().to_owned());
+            status.last_error_kind = Some(match error {
+                AppError::Conflict { .. } => SyncErrorKind::PendingIncoming,
+                _ => SyncErrorKind::Failed,
+            });
+            status.last_error_at_ms = Some(now);
+        }
+    }
 }
 
 /// Writes the whole configuration to `directory` (default: the configured sync directory).
@@ -217,8 +234,8 @@ pub fn sync_export_with_impl(
     let settings = state.settings();
     let dir = resolve_directory(directory, &settings)?;
     let outcome = snapshot(state, &settings)
-        .and_then(|docs| export_docs(state, &dir, &docs, &settings, guarded));
-    record_outcome(state, &dir, &outcome);
+        .and_then(|docs| export_docs(state.db(), &dir, &docs, &settings, guarded));
+    record_outcome(state.db(), &dir, &outcome);
     state.sync.record(
         &outcome
             .as_ref()
@@ -231,7 +248,7 @@ pub fn sync_export_with_impl(
 
 /// Records in the local ledger which files an export wrote into `dir`.
 fn remember(
-    store: &WorkspaceStore,
+    tx: &spanbay_store::Tx<'_>,
     dir: &Path,
     exported: &sync::ExportOutcome,
     prior_files: &HashMap<String, String>,
@@ -245,14 +262,16 @@ fn remember(
     if changed.is_empty() && exported.forgotten.is_empty() {
         return Ok(());
     }
-    store
-        .update_sync_export_files(&dir.display().to_string(), &changed, &exported.forgotten)
-        .map_err(into_app_error)
+    Ok(workspace::update_sync_export_files(
+        tx,
+        &dir.display().to_string(),
+        &changed,
+        &exported.forgotten,
+    )?)
 }
 
 /// What the background exporter runs: exports when `auto_export` is on and a directory is set.
-/// It reads the database through its own connection, so it never contends for the app's store
-/// lock. It runs the [`guard`] checks first: it never exports while the folder holds changes or
+/// It borrows connections only for each read or write, never across the file work. It runs the [`guard`] checks first: it never exports while the folder holds changes or
 /// deletions this machine has not imported. The outcome is kept in the ledger, so the status
 /// line and the attention list still show a stopped auto-export after a restart. Returns
 /// whether it exported.
@@ -261,23 +280,29 @@ pub(crate) fn auto_export_job(
     db_path: &Path,
     managed_skills_dir: Option<&Path>,
 ) -> Result<bool, AppError> {
-    let store = WorkspaceStore::open(db_path).map_err(into_app_error)?;
-    auto_export_on_store(&store, managed_skills_dir)
+    let db = spanbay_store::Db::open(db_path)?;
+    auto_export_on_store(&db, managed_skills_dir)
 }
 
 pub(crate) fn auto_export_on_store(
-    store: &WorkspaceStore,
+    db: &spanbay_store::Db,
     managed_skills_dir: Option<&Path>,
 ) -> Result<bool, AppError> {
-    let settings = Settings::from_rows(&store.list_app_settings().map_err(into_app_error)?);
+    let settings = {
+        let store = db.conn()?;
+        Settings::from_rows(&workspace::list_app_settings(&store)?)
+    };
     if !settings.sync.auto_export || settings.sync.directory.is_empty() {
         return Ok(false);
     }
     let dir = Path::new(&settings.sync.directory);
     let skills = discover(&settings, managed_skills_dir, None, false);
-    let outcome = sync::collect_local(store, &settings, &skills)
-        .and_then(|docs| export_docs(store, dir, &docs, &settings, true));
-    record_outcome(store, dir, &outcome);
+    let docs = {
+        let store = db.conn()?;
+        sync::collect_local(&store, &settings, &skills)
+    };
+    let outcome = docs.and_then(|docs| export_docs(db, dir, &docs, &settings, true));
+    record_outcome(db, dir, &outcome);
     outcome.map(|_| true)
 }
 
@@ -317,7 +342,7 @@ fn diff(
     let dir = resolve_directory(directory, &settings)?;
     let incoming = sync::read_dir(&dir)?;
     let local = snapshot(state, &settings)?;
-    let ledger = state.with_store(|store| Ledger::load(store, &dir))?;
+    let ledger = Ledger::load(&*state.db().conn()?, &dir)?;
     let token = content_token(&incoming);
     let files = incoming
         .iter()
@@ -478,10 +503,10 @@ pub fn sync_import_impl(
         .into_iter()
         .filter(|(file, _)| !vetoed.contains(file))
         .collect();
-    state.with_store(|store| -> Result<(), AppError> {
-        let current = Ledger::load(store, &directory)?;
-        sync::acknowledge_files(store, &directory, &files)?;
-        sync::replace_seen_from(store, &directory, &current.seen, &seen)?;
+    state.db().write(|tx| -> Result<(), AppError> {
+        let current = Ledger::load(tx, &directory)?;
+        sync::acknowledge_files(tx, &directory, &files)?;
+        sync::replace_seen_from(tx, &directory, &current.seen, &seen)?;
         // A stop for pending changes is resolved by importing them; the next export says
         // whether anything is still pending.
         if let Some(mut status) = current.status
@@ -490,7 +515,7 @@ pub fn sync_import_impl(
             status.last_error = None;
             status.last_error_kind = None;
             status.last_error_at_ms = None;
-            sync::save_status(store, &directory, &status)?;
+            sync::save_status(tx, &directory, &status)?;
         }
         Ok(())
     })?;
@@ -530,16 +555,15 @@ pub fn sync_remove_secrets_impl(
     let dir = resolve_directory(directory, &state.settings())?;
     let written = sync::remove_secrets(&dir)?;
     let key = dir.display().to_string();
-    let store = state.store();
-    let owned = store.list_sync_export_files(&key).map_err(into_app_error)?;
-    let known: Vec<(String, String)> = written
-        .iter()
-        .filter(|(path, _)| owned.contains_key(path))
-        .cloned()
-        .collect();
-    store
-        .update_sync_export_files(&key, &known, &[])
-        .map_err(into_app_error)?;
+    state.db().write(|tx| -> Result<(), AppError> {
+        let owned = workspace::list_sync_export_files(tx, &key)?;
+        let known: Vec<(String, String)> = written
+            .iter()
+            .filter(|(path, _)| owned.contains_key(path))
+            .cloned()
+            .collect();
+        Ok(workspace::update_sync_export_files(tx, &key, &known, &[])?)
+    })?;
     Ok(SyncRemoveSecretsResult {
         files_rewritten: u32::try_from(written.len()).unwrap_or(u32::MAX),
     })
@@ -552,7 +576,20 @@ pub fn sync_remove_secrets_impl(
 pub fn sync_status_impl(state: &AppState) -> SyncStatus {
     let settings = state.settings();
     let stored = (!settings.sync.directory.trim().is_empty())
-        .then(|| state.with_store(|store| Ledger::load(store, Path::new(&settings.sync.directory))))
+        .then(|| {
+            state
+                .db()
+                .conn()
+                .map_err(|error| {
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Warn,
+                        "sync.status",
+                        &format!("could not borrow database for sync status: {error}"),
+                    );
+                    AppError::from(error)
+                })
+                .and_then(|store| Ledger::load(&store, Path::new(&settings.sync.directory)))
+        })
         .and_then(Result::ok)
         .and_then(|ledger| ledger.status);
     let status = stored.unwrap_or_else(|| {
@@ -724,21 +761,24 @@ mod folder_tests {
             calls: Cell<usize>,
         }
         impl StoreAccess for InterleavingAccess<'_> {
-            fn with_store<T>(&self, f: impl FnOnce(&WorkspaceStore) -> T) -> T {
+            fn conn(&self) -> Result<spanbay_store::DbConn, spanbay_store::StorageError> {
                 let call = self.calls.get();
                 self.calls.set(call + 1);
-                let store = self.state.store();
                 if call == 1 {
                     // Simulate another writer mutating the ledger during `write_dir`.
-                    store
-                        .update_sync_export_files(
-                            &self.dir.display().to_string(),
-                            &[("#entity:workspace:ws-ghost".to_owned(), String::new())],
-                            std::slice::from_ref(&self.ws_file),
-                        )
+                    self.state
+                        .db()
+                        .write(|tx| {
+                            workspace::update_sync_export_files(
+                                tx,
+                                &self.dir.display().to_string(),
+                                &[("#entity:workspace:ws-ghost".to_owned(), String::new())],
+                                std::slice::from_ref(&self.ws_file),
+                            )
+                        })
                         .expect("interleaved ledger write");
                 }
-                f(&store)
+                self.state.db().conn()
             }
         }
 
@@ -746,13 +786,18 @@ mod folder_tests {
         let sync_dir = dir.path().join("sync");
         let state = AppState::open_in_memory().expect("state opens");
         state
-            .store()
-            .save_workspace(&crate::workspace::Workspace::new("ws1", "One").expect("ws"))
+            .db()
+            .write(|tx| {
+                workspace::save_workspace(
+                    tx,
+                    &crate::workspace::Workspace::new("ws1", "One").expect("ws"),
+                )
+            })
             .expect("save ws");
         let settings = state.settings();
         let docs = snapshot(&state, &settings).expect("snapshot");
-        export_docs(&state, &sync_dir, &docs, &settings, false).expect("initial export");
-        let ws_file = Ledger::load(&state.store(), &sync_dir)
+        export_docs(state.db(), &sync_dir, &docs, &settings, false).expect("initial export");
+        let ws_file = Ledger::load(&state.db().conn().unwrap(), &sync_dir)
             .expect("initial ledger")
             .files
             .keys()
@@ -768,7 +813,7 @@ mod folder_tests {
         };
         export_docs(&access, &sync_dir, &docs, &settings, false).expect("second export");
 
-        let final_ledger = Ledger::load(&state.store(), &sync_dir).expect("ledger");
+        let final_ledger = Ledger::load(&state.db().conn().unwrap(), &sync_dir).expect("ledger");
         assert!(
             final_ledger.files.contains_key(&ws_file),
             "reloaded ledger must restore file fingerprint deleted mid-export"

@@ -330,7 +330,7 @@ fn query(state: &AppState, args: &LogArgs) -> Result<ToolOutput, AppError> {
             break;
         }
     }
-    let secrets = all_secrets(&state.store())?;
+    let secrets = all_secrets(&*state.db().conn()?)?;
     let echo = json!({
         "since": args.since, "status": args.status, "client": args.client,
         "provider": args.provider, "model": args.model.as_ref().or(args.alias.as_ref()), "text": args.text, "group_by": group_by,

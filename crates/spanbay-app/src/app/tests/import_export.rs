@@ -1,7 +1,9 @@
 //! Postman, cURL and environment import/export and response-save tests.
 
-use base64::Engine as _;
 use std::fs;
+
+use base64::Engine as _;
+use spanbay_store::workspace;
 
 use super::support::*;
 use crate::workspace::{
@@ -80,10 +82,8 @@ fn imported_environment_ids_cannot_overwrite_existing_workspaces() {
     }
     let original = Environment::new("env_import_collision", "ws_one", "Original").unwrap();
     state
-        .store
-        .lock()
-        .unwrap()
-        .save_environment(&original)
+        .db()
+        .write(|tx| workspace::save_environment(tx, &original))
         .unwrap();
     let imported = crate::app::import_export_service::save_imported_environment(
         &state,
@@ -91,13 +91,13 @@ fn imported_environment_ids_cannot_overwrite_existing_workspaces() {
     )
     .unwrap();
     assert_ne!(imported.id, original.id);
-    let store = state.store.lock().unwrap();
+    let store = state.db().conn().unwrap();
     assert_eq!(
-        store.get_environment(&ws("ws_one"), &original.id).unwrap(),
+        workspace::get_environment(&store, &ws("ws_one"), &original.id).unwrap(),
         Some(original)
     );
     assert_eq!(
-        store.get_environment(&ws("ws_two"), &imported.id).unwrap(),
+        workspace::get_environment(&store, &ws("ws_two"), &imported.id).unwrap(),
         Some(imported)
     );
 }
@@ -128,16 +128,14 @@ fn imported_folder_cycle_rolls_back_collection_and_folders() {
     )
     .unwrap_err();
     assert!(error.message().contains("cycle"), "{error}");
-    let store = state.store.lock().unwrap();
+    let store = state.db().conn().unwrap();
     assert!(
-        store
-            .list_collections("ws_import_cycle")
+        workspace::list_collections(&store, "ws_import_cycle")
             .unwrap()
             .is_empty()
     );
     assert!(
-        store
-            .list_folders(&ws("ws_import_cycle"), &col("col__import_1"))
+        workspace::list_folders(&store, &ws("ws_import_cycle"), &col("col__import_1"))
             .unwrap()
             .is_empty()
     );
@@ -236,23 +234,27 @@ fn postman_import_text_impl_imports_collection_folder_request_and_variables() {
     assert_eq!(result.variable_count, 1);
     assert!(result.environment_id.is_none());
 
-    let store = state.store.lock().unwrap();
-    let collections = store.list_collections("ws_import").unwrap();
+    let store = state.db().conn().unwrap();
+    let collections = workspace::list_collections(&store, "ws_import").unwrap();
     assert_eq!(collections.len(), 1);
     assert_eq!(collections[0].variables.len(), 1);
     assert_eq!(collections[0].variables[0].key, "baseUrl");
     assert_eq!(
-        store
-            .list_folders(&ws("ws_import"), &col(&result.collection_id))
+        workspace::list_folders(&store, &ws("ws_import"), &col(&result.collection_id))
             .unwrap()
             .len(),
         1
     );
-    let requests = store.list_requests("ws_import").unwrap();
+    let requests = workspace::list_requests(&store, "ws_import").unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].name, "Ping");
     assert!(requests[0].auth == AuthConfig::Inherit);
-    assert_eq!(store.list_environments("ws_import").unwrap().len(), 0);
+    assert_eq!(
+        workspace::list_environments(&store, "ws_import")
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -286,7 +288,8 @@ fn environment_import_text_impl_reads_postman_values() {
                 && variable.has_secret
                 && variable.value.is_none())
     );
-    let stored = state.store().list_environments("ws_env_import").unwrap();
+    let stored =
+        workspace::list_environments(&state.db().conn().unwrap(), "ws_env_import").unwrap();
     assert_eq!(stored[0].variables[1].value.as_deref(), Some("abc"));
     assert!(
         environment
@@ -310,8 +313,8 @@ fn collection_import_text_impl_imports_curl() {
 
     assert_eq!(result.collection_name, "api.example.com/users");
     assert_eq!(result.request_count, 1);
-    let store = state.store.lock().unwrap();
-    let requests = store.list_requests("ws_curl").unwrap();
+    let store = state.db().conn().unwrap();
+    let requests = workspace::list_requests(&store, "ws_curl").unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, HttpMethod::Post);
     assert_eq!(requests[0].url, "https://api.example.com/users");
@@ -402,10 +405,8 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
     .unwrap();
     let environment = Environment::new("env_owned", "ws_owner", "Owned").unwrap();
     state
-        .store
-        .lock()
-        .unwrap()
-        .save_environment(&environment)
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
         .unwrap();
 
     let foreign_collection = crate::app::postman_export_impl(
@@ -502,9 +503,7 @@ const SCRIPTED_POSTMAN: &str = r#"{
   }"#;
 
 fn import_names(state: &crate::app::AppState, workspace: &str) -> Vec<String> {
-    state
-        .store()
-        .list_collections(workspace)
+    workspace::list_collections(&state.db().conn().unwrap(), workspace)
         .unwrap()
         .into_iter()
         .map(|collection| collection.name)
@@ -621,7 +620,12 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
     assert!(skipped.skipped);
     assert_eq!(skipped.collection_id, first.collection_id);
     assert_eq!((skipped.request_count, skipped.folder_count), (0, 0));
-    assert_eq!(state.store().list_requests("ws_conf").unwrap().len(), 2);
+    assert_eq!(
+        workspace::list_requests(&state.db().conn().unwrap(), "ws_conf")
+            .unwrap()
+            .len(),
+        2
+    );
 
     // Keep both: a second collection of the same name.
     let both = import(KeepBoth);
@@ -630,9 +634,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
 
     // A flow step calls a request of the second copy, which a replace removes: the preview counts
     // it, and pairs both requests of the file with the first copy.
-    let called = state
-        .store()
-        .list_requests("ws_conf")
+    let called = workspace::list_requests(&state.db().conn().unwrap(), "ws_conf")
         .unwrap()
         .into_iter()
         .find(|r| r.collection_id.as_ref().map(|c| c.as_str()) == Some(&both.collection_id))
@@ -645,7 +647,10 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
                    "continue_on_error": false, "position": 0}],
     }))
     .unwrap();
-    state.store().save_flow(&flow).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_flow(tx, &flow))
+        .unwrap();
     let preview = crate::app::import_preview_impl(
         &state,
         "ws_conf".into(),
@@ -659,9 +664,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
     );
 
     // Replace: the first copy becomes the file under its own ids, the other copy goes.
-    let first_ids: Vec<String> = state
-        .store()
-        .list_requests("ws_conf")
+    let first_ids: Vec<String> = workspace::list_requests(&state.db().conn().unwrap(), "ws_conf")
         .unwrap()
         .into_iter()
         .filter(|r| r.collection_id.as_ref().map(|c| c.as_str()) == Some(&first.collection_id))
@@ -670,11 +673,10 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
     let replaced = import(Replace);
     assert_eq!((replaced.replaced, replaced.updated), (1, 2));
     assert_eq!(replaced.collection_id, first.collection_id);
-    let store = state.store();
-    let collections = store.list_collections("ws_conf").unwrap();
+    let store = state.db().conn().unwrap();
+    let collections = workspace::list_collections(&store, "ws_conf").unwrap();
     assert_eq!(collections.len(), 1);
-    let mut kept: Vec<String> = store
-        .list_requests("ws_conf")
+    let mut kept: Vec<String> = workspace::list_requests(&store, "ws_conf")
         .unwrap()
         .into_iter()
         .map(|r| r.id.as_str().to_owned())
@@ -689,9 +691,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
     let token = replaced.undo_token.expect("a replace offers undo");
     let report = crate::app::restore_deleted_impl(&state, "ws_conf".into(), token).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
-    let mut ids: Vec<String> = state
-        .store()
-        .list_collections("ws_conf")
+    let mut ids: Vec<String> = workspace::list_collections(&state.db().conn().unwrap(), "ws_conf")
         .unwrap()
         .into_iter()
         .map(|c| c.id.as_str().to_owned())
@@ -700,7 +700,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
     let mut expected = vec![first.collection_id.clone(), both.collection_id.clone()];
     expected.sort();
     assert_eq!(ids, expected);
-    let flows = state.store().list_flows("ws_conf").unwrap();
+    let flows = workspace::list_flows(&state.db().conn().unwrap(), "ws_conf").unwrap();
     assert!(flows.iter().any(|f| {
         f.steps
             .iter()
@@ -742,7 +742,12 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
     // Skip answers with the existing environment and writes nothing.
     let skipped = import(r#"{"name":"local","values":[]}"#, Skip);
     assert_eq!(skipped.id, first.id);
-    assert_eq!(state.store().list_environments("ws_envc").unwrap().len(), 1);
+    assert_eq!(
+        workspace::list_environments(&state.db().conn().unwrap(), "ws_envc")
+            .unwrap()
+            .len(),
+        1
+    );
 
     // Replace: same id and name, the file's variables, the blank secret keeps its stored value.
     let replaced = import(
@@ -763,8 +768,8 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
         .map(|variable| variable.key.as_str())
         .collect();
     assert_eq!(keys, ["base", "token", "extra"]);
-    let store = state.store();
-    let stored = store.list_environments("ws_envc").unwrap();
+    let store = state.db().conn().unwrap();
+    let stored = workspace::list_environments(&store, "ws_envc").unwrap();
     assert_eq!(stored.len(), 1);
     let value = |key: &str| {
         stored[0]

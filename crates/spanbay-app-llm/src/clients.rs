@@ -7,7 +7,7 @@
 //! and pushes the new gateway status (the active client count). Connecting a
 //! tool's config file (which creates or rotates clients too) is `client_writers`.
 
-use super::{current_time_ms, with_connection};
+use super::current_time_ms;
 use crate::app::{AppState, settings_update_impl};
 use crate::error::AppError;
 use crate::llm::events::LlmEvent;
@@ -41,7 +41,7 @@ pub(super) fn clients_changed(state: &AppState) {
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_gateway_client_list_impl(state: &AppState) -> Result<Vec<GatewayClient>, AppError> {
-    with_connection(state, store::list_clients)
+    Ok(store::list_clients(&*state.db().conn()?)?)
 }
 
 /// Creates a client and returns its token **once**: the caller shows it, the store
@@ -54,9 +54,9 @@ pub fn llm_gateway_client_create_impl(
     state: &AppState,
     input: ClientInput,
 ) -> Result<ClientWithToken, AppError> {
-    let created = with_connection(state, |connection| {
-        store::create_client(connection, &input, current_time_ms())
-    })?;
+    let created = state
+        .db()
+        .write(|tx| store::create_client(tx, &input, current_time_ms()))?;
     state
         .llm
         .services
@@ -76,9 +76,9 @@ pub fn llm_gateway_client_update_impl(
     client_id: &str,
     input: ClientInput,
 ) -> Result<GatewayClient, AppError> {
-    let client = with_connection(state, |connection| {
-        store::update_client(connection, client_id, &input)
-    })?;
+    let client = state
+        .db()
+        .write(|tx| store::update_client(tx, client_id, &input))?;
     clients_changed(state);
     Ok(client)
 }
@@ -94,9 +94,9 @@ pub fn llm_gateway_client_set_policy_impl(
     client_id: &str,
     input: ClientPolicyInput,
 ) -> Result<GatewayClient, AppError> {
-    let client = with_connection(state, |connection| {
-        store::set_client_policy(connection, client_id, &input)
-    })?;
+    let client = state
+        .db()
+        .write(|tx| store::set_client_policy(tx, client_id, &input))?;
     clients_changed(state);
     Ok(client)
 }
@@ -112,9 +112,9 @@ pub fn llm_gateway_client_rotate_impl(
     state: &AppState,
     client_id: &str,
 ) -> Result<ClientWithToken, AppError> {
-    let rotated = with_connection(state, |connection| {
-        store::rotate_client_token(connection, client_id)
-    })?;
+    let rotated = state
+        .db()
+        .write(|tx| store::rotate_client_token(tx, client_id))?;
     state
         .llm
         .services
@@ -136,9 +136,9 @@ pub fn llm_gateway_client_revoke_impl(
     state: &AppState,
     client_id: &str,
 ) -> Result<GatewayClient, AppError> {
-    let client = with_connection(state, |connection| {
-        store::revoke_client(connection, client_id, current_time_ms())
-    })?;
+    let client = state
+        .db()
+        .write(|tx| store::revoke_client(tx, client_id, current_time_ms()))?;
     clients_changed(state);
     Ok(client)
 }
@@ -150,14 +150,13 @@ pub fn llm_gateway_client_revoke_impl(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for an active client.
 pub fn llm_gateway_client_delete_impl(state: &AppState, client_id: &str) -> Result<(), AppError> {
-    let apps = with_connection(state, |connection| {
-        let apps: Vec<crate::client_config::ClientApp> =
-            store::latest_applied(connection, client_id)?
-                .into_iter()
-                .map(|entry| entry.app)
-                .collect();
-        store::delete_client(connection, client_id)?;
-        store::delete_applied_for_client(connection, client_id)?;
+    let apps = state.db().write(|tx| -> Result<_, AppError> {
+        let apps: Vec<crate::client_config::ClientApp> = store::latest_applied(tx, client_id)?
+            .into_iter()
+            .map(|entry| entry.app)
+            .collect();
+        store::delete_client(tx, client_id)?;
+        store::delete_applied_for_client(tx, client_id)?;
         Ok(apps)
     })?;
     // The backups live in the data folder; an in-memory state (tests) has none to prune.

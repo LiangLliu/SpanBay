@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
+use spanbay_store::agent;
 
 use super::upstream::{
     ALIAS, Recorded, Reply, Upstream, call_answer, configure_llm, has_tool_result, json_answer,
@@ -242,7 +243,7 @@ async fn text_and_tool_runs_stream_title_audit_instructions_and_redact_stored_se
     assert!(system.contains("Be brief.") && system.contains("Answer in French."));
     assert!(!reqs[1].body.to_string().contains(secret));
 
-    let audit = world.state.store().list_tool_calls(&session.id).unwrap();
+    let audit = agent::list_tool_calls(&world.state.db().conn().unwrap(), &session.id).unwrap();
     assert_eq!(audit.len(), 1);
     assert_eq!(
         (audit[0].name.as_str(), audit[0].state.as_str()),
@@ -312,11 +313,8 @@ async fn approvals_support_allow_with_edited_args_scoped_rules_and_deny() {
         fs::read_to_string(workspace.path().join("edited.txt")).unwrap(),
         "edited"
     );
-    let rules = world
-        .state
-        .store()
-        .list_permission_rules(Some(&session.id))
-        .unwrap();
+    let rules =
+        agent::list_permission_rules(&world.state.db().conn().unwrap(), Some(&session.id)).unwrap();
     assert_eq!((rules.len(), rules[0].action), (1, PermissionAction::Allow));
 
     // Deny branch: does not write and sends denial reason to model.
@@ -578,9 +576,10 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
     let world = world(reads_then_answers);
     world
         .state
-        .with_llm_connection(|c| {
+        .db()
+        .write(|tx| {
             crate::llm::store::save_pricing(
-                c,
+                tx,
                 ModelPricing {
                     mode: PricingMode::Custom,
                     input_per_mtok: Some(1_000_000.0),
@@ -656,10 +655,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
     .await;
     assert!(agent_run_continue_impl(&world.state, &second.run_id, false));
     wait_terminal(&stop_seen, 1).await;
-    let run_row = world
-        .state
-        .store()
-        .list_agent_runs(None, false, 50)
+    let run_row = agent::list_agent_runs(&world.state.db().conn().unwrap(), None, false, 50)
         .unwrap()
         .into_iter()
         .find(|r| r.run_id == second.run_id)
@@ -775,7 +771,7 @@ async fn retry_edit_and_manual_compaction_update_history() {
         (AgentRunStatus::Completed, AgentRunKind::Background)
     );
     assert_eq!(
-        world.state.store().list_model_history(&session.id).unwrap()[0].role,
+        agent::list_model_history(&world.state.db().conn().unwrap(), &session.id).unwrap()[0].role,
         AgentRole::Summary
     );
 }
@@ -848,10 +844,12 @@ async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
         cap_inapplicable: None,
         status_detail: None,
     };
-    disk.store().insert_agent_run(&stale).unwrap();
+    disk.db()
+        .write(|tx| agent::insert_agent_run(tx, &stale))
+        .unwrap();
     disk.on_start().unwrap();
     assert_eq!(
-        disk.store().list_agent_runs(None, false, 50).unwrap()[0].status,
+        agent::list_agent_runs(&disk.db().conn().unwrap(), None, false, 50).unwrap()[0].status,
         AgentRunStatus::Interrupted
     );
     assert_eq!(

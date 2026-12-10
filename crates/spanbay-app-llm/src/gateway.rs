@@ -8,8 +8,8 @@
 
 use std::sync::Arc;
 
+use super::current_time_ms;
 use super::overview::{GatewayOverviewDto, OverviewInputs, build_overview};
-use super::{current_time_ms, with_connection};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::events::{EventSink, Sequenced};
@@ -93,13 +93,14 @@ pub fn llm_gateway_overview_impl(state: &AppState) -> Result<GatewayOverviewDto,
     let status = state.llm.gateway.status(&state.llm);
     let snapshot = state.llm.snapshot_blocking()?;
     let tz_offset_minutes = state.llm.tz_offset_minutes();
-    let (clients, today, ops) = with_connection(state, |connection| {
+    let (clients, today, ops) = {
+        let connection = &*state.db().conn()?;
         let clients = store::list_clients(connection)?;
         let today = today_figures(connection, now_ms, tz_offset_minutes).map_err(|e| e.to_string());
         let ops =
             store::today_gateway_ops(connection, now_ms, tz_offset_minutes).unwrap_or_default();
-        Ok((clients, today, ops))
-    })?;
+        (clients, today, ops)
+    };
     let lan = state.llm.gateway.lan_addresses();
     Ok(build_overview(OverviewInputs {
         status,

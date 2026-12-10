@@ -12,14 +12,15 @@ use super::captures::{DELETE_BATCH_ROWS, get_capture, insert_capture};
 use super::usage::{add_rollup_latency, upsert_minute, upsert_rollup};
 use super::{
     ClearReport, LOG_SOURCES, LogDetail, LogFilter, LogPage, LogPageResult, MAX_LOG_PAGE,
-    RequestLogEntry, atomic, db, derive_log_reason, flag, json_text, to_i64, to_u64,
+    RequestLogEntry, derive_log_reason, flag, json_text, to_i64, to_u64,
 };
-use crate::llm::capture_record::CapturedExchange;
-use crate::llm::failure::FailureKind;
-use crate::llm::usage::RollupDelta;
-use crate::sqlite::{escape_like, i64_from_usize};
-use spanbay_base::error::AppError;
+use crate::sql::{escape_like, i64_from_usize};
+use crate::write;
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::capture_record::CapturedExchange;
+use spanbay_llm_domain::llm::failure::FailureKind;
 use spanbay_llm_domain::llm::records::StatusClass;
+use spanbay_llm_domain::llm::usage::RollupDelta;
 
 mod retention;
 
@@ -76,7 +77,7 @@ pub struct LogWrite<'a> {
 ///
 /// Queries using this helper MUST call `connection.prepare` (not `prepare_cached`) because the
 /// number of filter combinations can exceed the per-connection statement cache capacity.
-fn build_filter_clause(filter: &LogFilter) -> Result<(String, Vec<Value>), AppError> {
+fn build_filter_clause(filter: &LogFilter) -> Result<(String, Vec<Value>), StorageError> {
     let mut clauses: Vec<String> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
     let push_val = |values: &mut Vec<Value>, value: Value| -> usize {
@@ -256,162 +257,148 @@ fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<RequestLogEntry> {
 }
 
 fn insert_row(
-    connection: &Connection,
+    tx: &Tx<'_>,
     entry: &RequestLogEntry,
     has_capture: bool,
-) -> Result<i64, AppError> {
+) -> Result<i64, StorageError> {
     let timing = entry.timing.as_ref().map(json_text).transpose()?;
-    connection
-        .prepare_cached(INSERT_LOG_SQL)
-        .map_err(db)?
-        .execute(params![
-            entry.ts_ms,
-            entry.protocol_in,
-            entry.requested_model,
-            entry.provider_id,
-            entry.provider_name,
-            entry.key_id,
-            entry.upstream_model,
-            entry.protocol_out,
-            i64::from(entry.status),
-            entry.outcome,
-            flag(entry.stream),
-            to_i64(entry.latency_ms),
-            entry.ttft_ms.map(to_i64),
-            entry.input_tokens.map(to_i64),
-            entry.output_tokens.map(to_i64),
-            entry.cached_tokens.map(to_i64),
-            json_text(&entry.attempts)?,
-            entry.error,
-            entry.source,
-            entry.source_ref,
-            entry.request_id,
-            entry.client_id,
-            entry.client_name,
-            entry.peer,
-            entry.alias,
-            flag(entry.translated),
-            entry.reasoning_tokens.map(to_i64),
-            entry.cache_write_tokens.map(to_i64),
-            flag(entry.tokens_estimated),
-            entry.cost_micro_usd,
-            entry.cost_currency,
-            entry.price_source,
-            entry.failure_kind.map(FailureKind::as_str),
-            entry.upstream_request_id,
-            entry.req_bytes.map(to_i64),
-            entry.resp_bytes.map(to_i64),
-            timing,
-            flag(has_capture),
-            entry.replay_of,
-            entry.session_id,
-            entry.run_id,
-            entry.message_id,
-            entry.purpose,
-            entry.finish_reason,
-            entry.price_basis,
-        ])
-        .map_err(db)?;
-    Ok(connection.last_insert_rowid())
+    tx.prepare_cached(INSERT_LOG_SQL)?.execute(params![
+        entry.ts_ms,
+        entry.protocol_in,
+        entry.requested_model,
+        entry.provider_id,
+        entry.provider_name,
+        entry.key_id,
+        entry.upstream_model,
+        entry.protocol_out,
+        i64::from(entry.status),
+        entry.outcome,
+        flag(entry.stream),
+        to_i64(entry.latency_ms),
+        entry.ttft_ms.map(to_i64),
+        entry.input_tokens.map(to_i64),
+        entry.output_tokens.map(to_i64),
+        entry.cached_tokens.map(to_i64),
+        json_text(&entry.attempts)?,
+        entry.error,
+        entry.source,
+        entry.source_ref,
+        entry.request_id,
+        entry.client_id,
+        entry.client_name,
+        entry.peer,
+        entry.alias,
+        flag(entry.translated),
+        entry.reasoning_tokens.map(to_i64),
+        entry.cache_write_tokens.map(to_i64),
+        flag(entry.tokens_estimated),
+        entry.cost_micro_usd,
+        entry.cost_currency,
+        entry.price_source,
+        entry.failure_kind.map(FailureKind::as_str),
+        entry.upstream_request_id,
+        entry.req_bytes.map(to_i64),
+        entry.resp_bytes.map(to_i64),
+        timing,
+        flag(has_capture),
+        entry.replay_of,
+        entry.session_id,
+        entry.run_id,
+        entry.message_id,
+        entry.purpose,
+        entry.finish_reason,
+        entry.price_basis,
+    ])?;
+    Ok(tx.last_insert_rowid())
 }
 
 /// Writes the row, its capture (`has_capture = 1`) and the rollup (daily counters plus the
-/// failure counter) atomically (its own `BEGIN IMMEDIATE` transaction, or a savepoint of the
-/// caller's transaction); any failure leaves nothing behind.
+/// failure counter) in the caller's transaction; a caller that goes on after a failure nests the
+/// call (`write(tx, ..)`) so nothing of it stays.
 /// Returns the row id. Nothing is redacted here: the log writer redacts `error`, `attempts` and
 /// the capture before it calls this.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a `source` outside [`LOG_SOURCES`],
-/// [`AppError::Database`] on SQLite failure (a duplicate `request_id` included),
-/// [`AppError::Internal`] when a value cannot be serialised.
-pub fn insert_log(connection: &Connection, write: &LogWrite<'_>) -> Result<i64, AppError> {
+/// [`StorageError::Validation`] for a `source` outside [`LOG_SOURCES`],
+/// [`StorageError::Sqlite`] on SQLite failure (a duplicate `request_id` included),
+/// [`StorageError::Internal`] when a value cannot be serialised.
+pub fn insert_log(tx: &Tx<'_>, write: &LogWrite<'_>) -> Result<i64, StorageError> {
     if !LOG_SOURCES.contains(&write.entry.source.as_str()) {
-        return Err(AppError::validation(format!(
+        return Err(StorageError::validation(format!(
             "a log row's source must be gateway, agent, api or probe, not `{}`",
             write.entry.source
         )));
     }
-    atomic(connection, |transaction| {
-        insert_log_in_tx(transaction, write)
-    })
+    insert_log_in_tx(tx, write)
 }
 
-fn insert_log_in_tx(transaction: &Connection, write: &LogWrite<'_>) -> Result<i64, AppError> {
-    let id = insert_row(transaction, write.entry, write.capture.is_some())?;
+fn insert_log_in_tx(tx: &Tx<'_>, write: &LogWrite<'_>) -> Result<i64, StorageError> {
+    let id = insert_row(tx, write.entry, write.capture.is_some())?;
     if let Some(capture) = write.capture {
-        insert_capture(transaction, id, capture)?;
+        insert_capture(tx, id, capture)?;
     }
     if let Some(rollup) = write.rollup {
-        upsert_rollup(transaction, rollup)?;
-        add_rollup_latency(transaction, rollup, write.entry.latency_ms)?;
-        upsert_minute(
-            transaction,
-            rollup,
-            write.entry.ts_ms,
-            write.entry.latency_ms,
-        )?;
+        upsert_rollup(tx, rollup)?;
+        add_rollup_latency(tx, rollup, write.entry.latency_ms)?;
+        upsert_minute(tx, rollup, write.entry.ts_ms, write.entry.latency_ms)?;
     }
     Ok(id)
 }
 
 /// Writes a batch of finished requests in one WAL transaction with per-row savepoints.
 pub fn insert_log_batch(
-    connection: &Connection,
+    tx: &Tx<'_>,
     writes: &[LogWrite<'_>],
-) -> Result<Vec<Result<i64, AppError>>, AppError> {
+) -> Result<Vec<Result<i64, StorageError>>, StorageError> {
     if writes.is_empty() {
         return Ok(Vec::new());
     }
-    atomic(connection, |transaction| {
-        let mut results = Vec::with_capacity(writes.len());
-        for write in writes {
-            if !LOG_SOURCES.contains(&write.entry.source.as_str()) {
-                results.push(Err(AppError::validation(format!(
-                    "a log row's source must be gateway, agent, api or probe, not `{}`",
-                    write.entry.source
-                ))));
-                continue;
-            }
-            // Inside an active transaction `atomic` uses a SAVEPOINT (no disk fsync), giving
-            // per-row isolation while committing the whole batch in one WAL transaction.
-            results.push(atomic(transaction, |sp| insert_log_in_tx(sp, write)));
+    let mut results = Vec::with_capacity(writes.len());
+    for write in writes {
+        if !LOG_SOURCES.contains(&write.entry.source.as_str()) {
+            results.push(Err(StorageError::validation(format!(
+                "a log row's source must be gateway, agent, api or probe, not `{}`",
+                write.entry.source
+            ))));
+            continue;
         }
-        Ok(results)
-    })
+        // Nested in `tx`, `write` is a SAVEPOINT (no disk fsync), giving
+        // per-row isolation while committing the whole batch in one WAL tx.
+        results.push(crate::write(tx, |sp| insert_log_in_tx(sp, write)));
+    }
+    Ok(results)
 }
 /// One page of rows, newest first (keyset on `id`).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn list_log(connection: &Connection, page: &LogPage) -> Result<Vec<RequestLogEntry>, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn list_log(
+    connection: &Connection,
+    page: &LogPage,
+) -> Result<Vec<RequestLogEntry>, StorageError> {
     let limit = page.limit.clamp(1, MAX_LOG_PAGE);
-    let mut statement = connection.prepare_cached(LIST_LOG_SQL).map_err(db)?;
-    let rows = statement
-        .query_map(
-            params![
-                page.before_id,
-                page.source,
-                page.provider_id,
-                i64_from_usize(limit)
-            ],
-            entry_from_row,
-        )
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    let mut statement = connection.prepare_cached(LIST_LOG_SQL)?;
+    let rows = statement.query_map(
+        params![
+            page.before_id,
+            page.source,
+            page.provider_id,
+            i64_from_usize(limit)
+        ],
+        entry_from_row,
+    )?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// A row with its capture.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn get_log(connection: &Connection, id: i64) -> Result<Option<LogDetail>, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn get_log(connection: &Connection, id: i64) -> Result<Option<LogDetail>, StorageError> {
     let entry = connection
-        .prepare_cached(GET_LOG_SQL)
-        .map_err(db)?
+        .prepare_cached(GET_LOG_SQL)?
         .query_row(params![id], entry_from_row)
-        .optional()
-        .map_err(db)?;
+        .optional()?;
     entry
         .map(|entry| {
             let capture = if entry.has_capture {
@@ -433,17 +420,16 @@ pub fn new_request_id() -> String {
 /// The row id of a `request_id` (`rq_<16 hex>`).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn log_id_for_request_id(
     connection: &Connection,
     request_id: &str,
-) -> Result<Option<i64>, AppError> {
+) -> Result<Option<i64>, StorageError> {
     connection
-        .prepare_cached("SELECT id FROM llm_request_log WHERE request_id = ?1")
-        .map_err(db)?
+        .prepare_cached("SELECT id FROM llm_request_log WHERE request_id = ?1")?
         .query_row(params![request_id], |row| row.get(0))
         .optional()
-        .map_err(db)
+        .map_err(StorageError::from)
 }
 
 /// One filtered page of rows, newest first (`ORDER BY id DESC`), together with the total number
@@ -453,21 +439,19 @@ pub fn log_id_for_request_id(
 /// outnumber the per-connection statement cache.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure, [`AppError::Internal`] on parameter encoding failure.
+/// [`StorageError::Sqlite`] on SQLite failure, [`StorageError::Internal`] on parameter encoding failure.
 pub fn query_log_page(
     connection: &Connection,
     filter: &LogFilter,
     offset: u64,
     limit: usize,
-) -> Result<LogPageResult, AppError> {
+) -> Result<LogPageResult, StorageError> {
     let limit = limit.clamp(1, MAX_LOG_PAGE);
     let (where_sql, mut values) = build_filter_clause(filter)?;
     let count_sql = format!("SELECT COUNT(*) FROM llm_request_log WHERE {where_sql}");
     let total = {
-        let mut count_stmt = connection.prepare(&count_sql).map_err(db)?;
-        let count: i64 = count_stmt
-            .query_row(params_from_iter(values.iter()), |row| row.get(0))
-            .map_err(db)?;
+        let mut count_stmt = connection.prepare(&count_sql)?;
+        let count: i64 = count_stmt.query_row(params_from_iter(values.iter()), |row| row.get(0))?;
         to_u64(count)
     };
     if total == 0 || offset >= total {
@@ -490,11 +474,9 @@ pub fn query_log_page(
         ),
         where_sql, limit_param, offset_param
     );
-    let mut statement = connection.prepare(&select_sql).map_err(db)?;
-    let rows = statement
-        .query_map(params_from_iter(values.iter()), entry_from_row)
-        .map_err(db)?;
-    let entries = rows.collect::<Result<Vec<_>, _>>().map_err(db)?;
+    let mut statement = connection.prepare(&select_sql)?;
+    let rows = statement.query_map(params_from_iter(values.iter()), entry_from_row)?;
+    let entries = rows.collect::<Result<Vec<_>, _>>()?;
     Ok(LogPageResult {
         entries,
         total,
@@ -506,17 +488,13 @@ pub fn query_log_page(
 /// How many rows `filter` selects.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn count_log(connection: &Connection, filter: &LogFilter) -> Result<u64, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn count_log(connection: &Connection, filter: &LogFilter) -> Result<u64, StorageError> {
     let (where_sql, values) = build_filter_clause(filter)?;
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT COUNT(*) FROM llm_request_log WHERE {where_sql}"
-        ))
-        .map_err(db)?;
-    let count: i64 = statement
-        .query_row(params_from_iter(values.iter()), |row| row.get(0))
-        .map_err(db)?;
+    let mut statement = connection.prepare(&format!(
+        "SELECT COUNT(*) FROM llm_request_log WHERE {where_sql}"
+    ))?;
+    let count: i64 = statement.query_row(params_from_iter(values.iter()), |row| row.get(0))?;
     Ok(to_u64(count))
 }
 
@@ -528,12 +506,10 @@ pub fn count_log(connection: &Connection, filter: &LogFilter) -> Result<u64, App
 /// transaction and the writer waits for all of them.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure; the batches committed before it stay deleted.
-pub fn clear_log(connection: &Connection, filter: &LogFilter) -> Result<ClearReport, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure; the batches committed before it stay deleted.
+pub fn clear_log(connection: &Connection, filter: &LogFilter) -> Result<ClearReport, StorageError> {
     let mut report = ClearReport::default();
-    while let Some((deleted, capture_bytes)) =
-        atomic(connection, |transaction| clear_batch(transaction, filter))?
-    {
+    while let Some((deleted, capture_bytes)) = write(connection, |tx| clear_batch(tx, filter))? {
         report.rows = report.rows.saturating_add(deleted as u64);
         report.capture_bytes = report.capture_bytes.saturating_add(to_u64(capture_bytes));
     }
@@ -542,22 +518,16 @@ pub fn clear_log(connection: &Connection, filter: &LogFilter) -> Result<ClearRep
 
 /// Deletes the oldest [`DELETE_BATCH_ROWS`] rows `filter` selects with their captures. Returns
 /// how many rows went and the bytes of their captures, `None` when no row is left.
-fn clear_batch(
-    transaction: &Connection,
-    filter: &LogFilter,
-) -> Result<Option<(usize, i64)>, AppError> {
+fn clear_batch(tx: &Tx<'_>, filter: &LogFilter) -> Result<Option<(usize, i64)>, StorageError> {
     let (where_sql, mut values) = build_filter_clause(filter)?;
     values.push(Value::Integer(DELETE_BATCH_ROWS));
     let tail_param = values.len();
     let last: Option<i64> = {
-        let mut stmt = transaction
-            .prepare(&format!(
-                "SELECT MAX(id) FROM (SELECT id FROM llm_request_log WHERE {where_sql} \
+        let mut stmt = tx.prepare(&format!(
+            "SELECT MAX(id) FROM (SELECT id FROM llm_request_log WHERE {where_sql} \
                  ORDER BY id LIMIT ?{tail_param})"
-            ))
-            .map_err(db)?;
-        stmt.query_row(params_from_iter(values.iter()), |row| row.get(0))
-            .map_err(db)?
+        ))?;
+        stmt.query_row(params_from_iter(values.iter()), |row| row.get(0))?
     };
     let Some(last) = last else {
         return Ok(None);
@@ -566,34 +536,27 @@ fn clear_batch(
         *slot = Value::Integer(last);
     }
     let capture_bytes: i64 = {
-        let mut stmt = transaction
-            .prepare(&format!(
-                "SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures \
+        let mut stmt = tx.prepare(&format!(
+            "SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures \
                  WHERE request_log_id IN \
                  (SELECT id FROM llm_request_log WHERE {where_sql} AND id <= ?{tail_param})"
-            ))
-            .map_err(db)?;
-        stmt.query_row(params_from_iter(values.iter()), |row| row.get(0))
-            .map_err(db)?
+        ))?;
+        stmt.query_row(params_from_iter(values.iter()), |row| row.get(0))?
     };
     {
         // Not every connection enforces foreign keys, so the captures of the deleted rows go
         // explicitly.
-        let mut stmt = transaction
-            .prepare(&format!(
-                "DELETE FROM llm_debug_captures WHERE request_log_id IN \
+        let mut stmt = tx.prepare(&format!(
+            "DELETE FROM llm_debug_captures WHERE request_log_id IN \
                  (SELECT id FROM llm_request_log WHERE {where_sql} AND id <= ?{tail_param})"
-            ))
-            .map_err(db)?;
-        stmt.execute(params_from_iter(values.iter())).map_err(db)?;
+        ))?;
+        stmt.execute(params_from_iter(values.iter()))?;
     }
     let deleted = {
-        let mut stmt = transaction
-            .prepare(&format!(
-                "DELETE FROM llm_request_log WHERE {where_sql} AND id <= ?{tail_param}"
-            ))
-            .map_err(db)?;
-        stmt.execute(params_from_iter(values.iter())).map_err(db)?
+        let mut stmt = tx.prepare(&format!(
+            "DELETE FROM llm_request_log WHERE {where_sql} AND id <= ?{tail_param}"
+        ))?;
+        stmt.execute(params_from_iter(values.iter()))?
     };
     Ok(Some((deleted, capture_bytes)))
 }

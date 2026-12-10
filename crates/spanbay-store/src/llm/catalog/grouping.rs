@@ -9,6 +9,7 @@
 //! when the catalog has the family, else the id. User rows never join a model: key
 //! `user:<family>/<model_id>`, publisher their family.
 
+use crate::{StorageError, Tx};
 use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
@@ -40,8 +41,8 @@ impl StoredRow {
 ///
 /// # Errors
 /// Any `SQLite` failure.
-pub(crate) fn regroup(conn: &Connection) -> rusqlite::Result<()> {
-    let rows = read_rows(conn)?;
+pub(crate) fn regroup(tx: &Tx<'_>) -> Result<(), StorageError> {
+    let rows = read_rows(tx)?;
     let synced: Vec<&StoredRow> = rows.iter().filter(|row| !row.is_user()).collect();
     let mut keys = synced_keys(&synced);
     // The provider name of every synced family.
@@ -49,7 +50,7 @@ pub(crate) fn regroup(conn: &Connection) -> rusqlite::Result<()> {
         .iter()
         .map(|row| (row.family.as_str(), row.family_name.as_str()))
         .collect();
-    let mut update = conn.prepare_cached(
+    let mut update = tx.prepare_cached(
         "UPDATE model_catalog SET model_key = ?3, publisher = ?4, publisher_name = ?5
          WHERE family = ?1 AND model_id = ?2",
     )?;
@@ -78,7 +79,7 @@ pub(crate) fn regroup(conn: &Connection) -> rusqlite::Result<()> {
         }
     }
     drop(update);
-    super::rekey_pricing(conn)
+    super::rekey_pricing(tx)
 }
 
 fn read_rows(conn: &Connection) -> rusqlite::Result<Vec<StoredRow>> {

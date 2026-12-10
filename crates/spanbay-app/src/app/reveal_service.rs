@@ -14,11 +14,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
+use spanbay_store::workspace;
+
 use crate::agent::skills::expand_home;
 use crate::error::AppError;
 use crate::platform::HostOs;
 
-use super::{AppState, AppStateInner, into_app_error};
+use super::{AppState, AppStateInner};
 
 /// Longest path accepted, in bytes.
 const MAX_PATH_BYTES: usize = 4096;
@@ -117,10 +119,7 @@ fn revealable_roots(state: &AppState) -> Result<Vec<PathBuf>, AppError> {
             .map(|dir| expand_home(dir)),
     );
     roots.extend(
-        state
-            .store()
-            .agent_session_folders()
-            .map_err(into_app_error)?
+        workspace::agent_session_folders(&*state.db().conn()?)?
             .into_iter()
             .map(PathBuf::from),
     );
@@ -350,8 +349,9 @@ mod tests {
         )
         .unwrap();
         state
-            .store()
-            .connection()
+            .db()
+            .conn()
+            .unwrap()
             .execute(
                 "INSERT INTO agent_sessions (id, title, created_at_ms, updated_at_ms, workspace_dir)
                  VALUES ('s1', 't', 0, 0, ?1)",

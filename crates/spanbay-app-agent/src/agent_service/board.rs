@@ -11,6 +11,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use spanbay_store::agent;
+
 use crate::agent::attention::PendingApprovalSummary;
 use crate::agent::dto::{
     AgentBoard, AgentBoardRow, AgentSubscribeTarget, BoardChanges, BoardLimits,
@@ -22,7 +24,7 @@ use crate::llm::store as llm_store;
 use crate::llm::usage::{UsageQuery, UsageSource};
 
 use super::host::blocking;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 /// Opened runs that ended within this long stay in the Done lane.
 const DONE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -39,23 +41,41 @@ pub(super) fn ensure_seeded(state: &AppState) {
     if !state.agent.claim_unseen_seed() {
         return;
     }
-    let unseen = state.store().list_unseen_agent_runs();
-    if let Ok(runs) = unseen {
-        state
-            .agent
-            .runs
-            .seed_unseen(runs.into_iter().map(|run| (run.run_id, run.session_id)));
-        state.agent.publish_attention();
+    match state.db().conn() {
+        Ok(conn) => {
+            if let Ok(runs) = agent::list_unseen_agent_runs(&conn) {
+                state
+                    .agent
+                    .runs
+                    .seed_unseen(runs.into_iter().map(|run| (run.run_id, run.session_id)));
+                state.agent.publish_attention();
+            }
+        }
+        Err(error) => spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Warn,
+            "agent.board",
+            &format!("could not borrow database to seed unseen runs: {error}"),
+        ),
     }
 }
 
 /// Marks the ended runs of `session_id` as opened; returns how many were unopened. Blocking.
 fn mark_seen(state: &AppState, session_id: &str) -> u32 {
     let remembered = state.agent.runs.see_session(session_id);
-    let stored = state
-        .store()
-        .mark_agent_runs_seen(session_id, current_time_ms())
-        .unwrap_or(0);
+    let stored = match state
+        .db()
+        .write(|tx| agent::mark_agent_runs_seen(tx, session_id, current_time_ms()))
+    {
+        Ok(count) => count,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.board",
+                &format!("could not mark agent runs seen for {session_id}: {error}"),
+            );
+            0
+        }
+    };
     let changed = u32::try_from(remembered.max(stored)).unwrap_or(u32::MAX);
     if changed > 0 {
         state.agent.publish_attention();
@@ -105,11 +125,11 @@ fn local_midnight_ms(now_ms: i64, offset_minutes: i16) -> i64 {
 struct BoardBatch {
     live_runs: HashMap<String, (AgentRunSummary, u64, bool)>,
     stored_runs: HashMap<String, AgentRunSummary>,
-    sessions: HashMap<String, crate::workspace::storage::SessionBoardMeta>,
+    sessions: HashMap<String, agent::SessionBoardMeta>,
     approvals: HashMap<String, Vec<PendingApprovalSummary>>,
-    extras: HashMap<String, crate::workspace::storage::RunExtras>,
+    extras: HashMap<String, agent::RunExtras>,
     subagents: HashMap<String, BoardSubagentCounts>,
-    pending_changes: HashMap<String, crate::workspace::storage::PendingChanges>,
+    pending_changes: HashMap<String, agent::PendingChanges>,
     last_answers: HashMap<String, String>,
 }
 
@@ -206,15 +226,11 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
     let settings = state.settings();
     let tz = state.llm().tz_offset_minutes();
     let (ids, cost_today, tokens_today) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         (
-            store
-                .list_board_run_ids(now - DONE_WINDOW_MS, DONE_LANE)
-                .map_err(into_app_error)?,
-            store
-                .agent_cost_since(local_midnight_ms(now, tz))
-                .map_err(into_app_error)?,
-            agent_tokens_since_midnight(store.connection(), now, tz)?,
+            agent::list_board_run_ids(&store, now - DONE_WINDOW_MS, DONE_LANE)?,
+            agent::agent_cost_since(&store, local_midnight_ms(now, tz))?,
+            agent_tokens_since_midnight(&store, now, tz)?,
         )
     };
     // Approvals by the top-level run that answers for them (a sub-agent's belongs to its parent).
@@ -251,14 +267,10 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
         }
     }
     let (extras, stored_subagents, stored_runs, sessions, pending_changes, last_answers) = {
-        let store = state.store();
-        let extras = store.agent_run_extras(&every).map_err(into_app_error)?;
-        let stored_subagents = store
-            .agent_subagent_status_counts(&every)
-            .map_err(into_app_error)?;
-        let stored_runs = store
-            .agent_runs_by_ids(&missing_run_ids)
-            .map_err(into_app_error)?;
+        let store = state.db().conn()?;
+        let extras = agent::agent_run_extras(&store, &every)?;
+        let stored_subagents = agent::agent_subagent_status_counts(&store, &every)?;
+        let stored_runs = agent::agent_runs_by_ids(&store, &missing_run_ids)?;
         let session_ids: Vec<String> = live_runs
             .values()
             .map(|(s, _, _)| s.session_id.clone())
@@ -266,15 +278,9 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
-        let sessions = store
-            .agent_session_board_meta(&session_ids)
-            .map_err(into_app_error)?;
-        let pending_changes = store
-            .agent_pending_changes_batch(&every)
-            .map_err(into_app_error)?;
-        let last_answers = store
-            .agent_run_last_answers(&every, LAST_ANSWER_CHARS)
-            .map_err(into_app_error)?;
+        let sessions = agent::agent_session_board_meta(&store, &session_ids)?;
+        let pending_changes = agent::agent_pending_changes_batch(&store, &every)?;
+        let last_answers = agent::agent_run_last_answers(&store, &every, LAST_ANSWER_CHARS)?;
         (
             extras,
             stored_subagents,
@@ -363,7 +369,7 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::llm::store::upsert_rollup;
+    use crate::llm::store::upsert_rollup_batch;
     use crate::llm::usage::{RollupDelta, add_days, local_day};
 
     fn rollup(day: &str, source: &str, input: u64, output: u64) -> RollupDelta {
@@ -394,15 +400,16 @@ mod tests {
         let now = current_time_ms();
         let today = local_day(now, 0);
         let yesterday = add_days(&today, -1).unwrap();
-        let store = state.store();
-        for delta in [
+        let deltas = [
             rollup(&today, "agent", 500, 20),
             rollup(&today, "gateway", 9_000, 900),
             rollup(&yesterday, "agent", 70, 7),
-        ] {
-            upsert_rollup(store.connection(), &delta).unwrap();
-        }
-        let tokens = agent_tokens_since_midnight(store.connection(), now, 0).unwrap();
+        ];
+        state
+            .db()
+            .write(|tx| upsert_rollup_batch(tx, &deltas))
+            .unwrap();
+        let tokens = agent_tokens_since_midnight(&state.db().conn().unwrap(), now, 0).unwrap();
         assert_eq!(
             tokens,
             TokensToday {

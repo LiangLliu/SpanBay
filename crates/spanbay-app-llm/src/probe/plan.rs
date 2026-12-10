@@ -21,7 +21,6 @@ use crate::llm::probe::run::RunItem;
 use crate::llm::probe::{ProbeOptions, ProbeTest};
 use crate::llm::router::RoutingSnapshot;
 use crate::llm::store;
-use crate::with_db_blocking;
 
 /// A run ready to be estimated or started.
 pub(super) struct Planned {
@@ -123,24 +122,25 @@ pub(super) async fn model_facts(
         .collect();
     let models: Vec<String> = pairs.iter().map(|(_, model)| model.clone()).collect();
     let llm = Arc::clone(&state.llm);
-    let entries = with_db_blocking(state, move |connection| {
-        let book = llm.price_book_with(connection)?;
-        let catalog = book.catalog_index();
-        let mut by_model: BTreeMap<String, (Option<String>, Option<u64>)> = BTreeMap::new();
-        for model in models {
-            if !by_model.contains_key(&model) {
-                let entry = catalog.lookup(&model);
-                by_model.insert(
-                    model.clone(),
-                    entry.map_or((None, None), |entry| {
-                        (Some(entry.mode), entry.max_input_tokens)
-                    }),
-                );
+    let entries = state
+        .db_blocking(move |connection| -> Result<_, AppError> {
+            let book = llm.price_book_with(connection)?;
+            let catalog = book.catalog_index();
+            let mut by_model: BTreeMap<String, (Option<String>, Option<u64>)> = BTreeMap::new();
+            for model in models {
+                if !by_model.contains_key(&model) {
+                    let entry = catalog.lookup(&model);
+                    by_model.insert(
+                        model.clone(),
+                        entry.map_or((None, None), |entry| {
+                            (Some(entry.mode), entry.max_input_tokens)
+                        }),
+                    );
+                }
             }
-        }
-        Ok(by_model)
-    })
-    .await?;
+            Ok(by_model)
+        })
+        .await?;
     Ok(pairs
         .iter()
         .zip(stored_context)
@@ -268,13 +268,14 @@ async fn plan_resume(
     input: &ProbeRunInput,
 ) -> Result<Planned, AppError> {
     let id = run_id.to_owned();
-    let (row, results) = with_db_blocking(state, move |connection| {
-        let row = store::get_probe_run(connection, &id)?
-            .ok_or_else(|| AppError::not_found(format!("probe run {id} not found")))?;
-        let results = store::probe_run_results(connection, &id)?;
-        Ok((row, results))
-    })
-    .await?;
+    let (row, results) = state
+        .db_blocking(move |connection| -> Result<_, AppError> {
+            let row = store::get_probe_run(connection, &id)?
+                .ok_or_else(|| AppError::not_found(format!("probe run {id} not found")))?;
+            let results = store::probe_run_results(connection, &id)?;
+            Ok((row, results))
+        })
+        .await?;
     let spec = RunDoc::of(&row).spec;
     if spec.is_empty() {
         return Err(AppError::validation(

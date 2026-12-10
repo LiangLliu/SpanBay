@@ -32,6 +32,7 @@ use spanbay_core::model::models::{
     AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
 };
 use spanbay_core::model::settings::SettingsSection;
+use spanbay_store::write;
 
 /// Gateway client token every smoke test configures.
 pub const TOKEN: &str = "pdk_c_smoke_token_0123456789";
@@ -460,11 +461,14 @@ pub fn configure_gateway(state: &AppState) -> u16 {
     assert_ne!(gateway.port, first_mock_port);
     if let Some(dirs) = state.data_dirs() {
         // The tests hardcode `TOKEN`, so this one client is stored with a known hash.
-        let connection = spanbay_core::llm::runtime::DbHandle::path(&dirs.db)
-            .open()
+        let connection = spanbay_core::store::Db::open(&dirs.db)
+            .unwrap()
+            .conn()
             .unwrap();
-        spanbay_core::llm::store::seed_client_token(&connection, "gc_smoke", "smoke", TOKEN)
-            .unwrap();
+        write(&connection, |tx| {
+            spanbay_core::llm::store::seed_client_token(tx, "gc_smoke", "smoke", TOKEN)
+        })
+        .unwrap();
     }
     port
 }

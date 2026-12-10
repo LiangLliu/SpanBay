@@ -15,7 +15,7 @@ use spanbay_core::{
     error::AppError,
     logging::{LogGuard, LogLevel, init_logging, install_panic_hook, log_line},
     platform::{DataDirs, default_database_path},
-    storage::StorageError,
+    store::StorageError,
 };
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::task::JoinHandle;

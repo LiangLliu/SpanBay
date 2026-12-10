@@ -11,7 +11,11 @@ workspace = true
 [features]
 # Exposes the gateway, probe and `safe_http` test doubles, and the HealthBook test clock and probes
 # of `spanbay-llm-domain`, to other crates' tests; never enabled by a release build.
-test-support = ["spanbay-llm-ops/test-support", "spanbay-llm-domain/test-support"]
+test-support = [
+    "spanbay-llm-ops/test-support",
+    "spanbay-llm-domain/test-support",
+    "spanbay-store/test-support",
+]
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
 spanbay-model = { path = "../spanbay-model" }

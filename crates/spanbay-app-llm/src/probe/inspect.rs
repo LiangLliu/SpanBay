@@ -10,7 +10,6 @@ use crate::llm::probe::export::{ExportRow, ExportRun, file_name, to_csv, to_json
 use crate::llm::probe::status::{ReasonContext, reason_line};
 use crate::llm::probe::{ProbeStatus, ProbeTest};
 use crate::llm::store;
-use crate::with_connection;
 
 fn keeps(filter: &ProbeExportFilter, row: &store::ProbeResult, status: ProbeStatus) -> bool {
     let test = ProbeTest::parse(&row.test);
@@ -47,7 +46,8 @@ pub fn llm_probe_export_impl(
     format: ProbeExportFormat,
 ) -> Result<ExportFile, AppError> {
     let timeout_s = u64::from(state.settings().ai.providers.probe_timeout_s);
-    let (row, results, provider_name, hints) = with_connection(state, |connection| {
+    let (row, results, provider_name, hints) = {
+        let connection = &*state.db().conn()?;
         let row = store::get_probe_run(connection, run_id)?
             .ok_or_else(|| AppError::not_found(format!("probe run {run_id} not found")))?;
         let results = store::probe_run_results(connection, run_id)?;
@@ -64,8 +64,8 @@ pub fn llm_probe_export_impl(
                 hints.insert(result.key_id.clone(), hint);
             }
         }
-        Ok((row, results, provider_name, hints))
-    })?;
+        (row, results, provider_name, hints)
+    };
     let rows: Vec<ExportRow> = results
         .iter()
         .filter_map(|result| {

@@ -1,12 +1,14 @@
 //! The paged list, its filters and default prices, and the user's own models.
 
 use super::*;
+use crate::write;
+use spanbay_base::error::AppError;
 
 /// The sample catalog synced plus the user's own `mine/m-1`.
 fn listed_conn() -> Connection {
     let c = conn();
-    apply_sync(&c, &sample_records(), 1, 1).unwrap();
-    save_user_model(&c, user_model("mine", "m-1"), 5).unwrap();
+    write(&c, |tx| apply_sync(tx, &sample_records(), 1, 1)).unwrap();
+    write(&c, |tx| save_user_model(tx, user_model("mine", "m-1"), 5)).unwrap();
     c
 }
 
@@ -153,7 +155,7 @@ fn the_mode_filters_follow_the_global_pricing_row() {
                     ('', 'beta-own', 'custom', 4, 5, 9);",
     )
     .unwrap();
-    regroup(&c).unwrap();
+    write(&c, regroup).unwrap();
     let page = list_page(&c, &ModelCatalogQuery::default(), &used).unwrap();
     let pro = page
         .rows
@@ -192,29 +194,31 @@ fn the_mode_filters_follow_the_global_pricing_row() {
 #[test]
 fn listed_rows_carry_their_default_catalog_price() {
     let c = conn();
-    apply_sync(
-        &c,
-        &[
-            // The publisher's own priced offer: official.
-            record("own", "priced"),
-            // Only distributors of `lab/resold` price it: reference.
-            ModelRecord {
-                canonical_id: "lab/resold".into(),
-                ..record("relay-a", "resold")
-            },
-            ModelRecord {
-                canonical_id: "lab/resold".into(),
-                ..record("relay-b", "resold")
-            },
-            // No offer has a price.
-            ModelRecord {
-                input_per_mtok: None,
-                ..record("bare", "unpriced")
-            },
-        ],
-        1,
-        1,
-    )
+    write(&c, |tx| {
+        apply_sync(
+            tx,
+            &[
+                // The publisher's own priced offer: official.
+                record("own", "priced"),
+                // Only distributors of `lab/resold` price it: reference.
+                ModelRecord {
+                    canonical_id: "lab/resold".into(),
+                    ..record("relay-a", "resold")
+                },
+                ModelRecord {
+                    canonical_id: "lab/resold".into(),
+                    ..record("relay-b", "resold")
+                },
+                // No offer has a price.
+                ModelRecord {
+                    input_per_mtok: None,
+                    ..record("bare", "unpriced")
+                },
+            ],
+            1,
+            1,
+        )
+    })
     .unwrap();
     for (family, key, basis) in [
         ("own", "own/priced", DefaultBasis::Official),
@@ -241,7 +245,10 @@ fn listed_rows_carry_their_default_catalog_price() {
 #[test]
 fn a_user_model_save_replaces_its_row_and_takes_the_family_name() {
     let c = listed_conn();
-    let saved = save_user_model(&c, user_model(" mine ", "m-1"), 77).unwrap();
+    let saved = write(&c, |tx| {
+        save_user_model(tx, user_model(" mine ", "m-1"), 77)
+    })
+    .unwrap();
     assert_eq!(
         (saved.family.as_str(), saved.currency.as_str(), saved.source),
         ("mine", "USD", CatalogSource::User)
@@ -249,15 +256,19 @@ fn a_user_model_save_replaces_its_row_and_takes_the_family_name() {
     let mut again = user_model("mine", "m-1");
     again.name = String::new();
     again.input_per_mtok = None;
-    let replaced = save_user_model(&c, again, 78).unwrap();
+    let replaced = write(&c, |tx| save_user_model(tx, again, 78)).unwrap();
     assert_eq!(
         (replaced.name.as_str(), replaced.input_per_mtok),
         ("m-1", None)
     );
     assert_eq!(
-        save_user_model(&c, user_model("alpha", "alpha-custom"), 79)
-            .unwrap()
-            .family_name,
+        write(&c, |tx| save_user_model(
+            tx,
+            user_model("alpha", "alpha-custom"),
+            79
+        ))
+        .unwrap()
+        .family_name,
         "Alpha Labs"
     );
 }
@@ -266,13 +277,18 @@ fn a_user_model_save_replaces_its_row_and_takes_the_family_name() {
 fn a_user_model_save_rejects_a_synced_owner_and_a_bad_input() {
     let c = listed_conn();
     assert!(matches!(
-        save_user_model(&c, user_model("alpha", "alpha-pro"), 80),
+        write(&c, |tx| save_user_model(
+            tx,
+            user_model("alpha", "alpha-pro"),
+            80
+        ))
+        .map_err(AppError::from),
         Err(AppError::Conflict { .. })
     ));
     let mut bad = user_model("mine", "bad");
     bad.input_per_mtok = Some(-1.0);
     assert!(matches!(
-        save_user_model(&c, bad, 81),
+        write(&c, |tx| save_user_model(tx, bad, 81)).map_err(AppError::from),
         Err(AppError::Validation { .. })
     ));
 }
@@ -286,13 +302,18 @@ fn a_conflicting_user_model_save_changes_nothing() {
         [],
     )
     .unwrap();
-    regroup(&c).unwrap();
+    write(&c, regroup).unwrap();
     let (catalog, pricing) = (
         table_rows(&c, "model_catalog"),
         table_rows(&c, "model_pricing"),
     );
     assert!(matches!(
-        save_user_model(&c, user_model("alpha", "alpha-pro"), 80),
+        write(&c, |tx| save_user_model(
+            tx,
+            user_model("alpha", "alpha-pro"),
+            80
+        ))
+        .map_err(AppError::from),
         Err(AppError::Conflict { .. })
     ));
     assert_eq!(table_rows(&c, "model_catalog"), catalog);
@@ -302,9 +323,9 @@ fn a_conflicting_user_model_save_changes_nothing() {
 #[test]
 fn deleting_removes_only_a_user_model() {
     let c = listed_conn();
-    assert!(!delete_user_model(&c, "alpha", "alpha-pro").unwrap());
-    assert!(delete_user_model(&c, "mine", "m-1").unwrap());
-    assert!(!delete_user_model(&c, "mine", "m-1").unwrap());
+    assert!(!write(&c, |tx| delete_user_model(tx, "alpha", "alpha-pro")).unwrap());
+    assert!(write(&c, |tx| delete_user_model(tx, "mine", "m-1")).unwrap());
+    assert!(!write(&c, |tx| delete_user_model(tx, "mine", "m-1")).unwrap());
     assert_eq!(lookup_record(&c, "m-1").unwrap(), None);
 }
 
@@ -317,52 +338,60 @@ fn deleting_user_model_cleans_associated_pricing_and_aliases_without_touching_sy
     let user_key = "user:mine/m-1";
     // Global override on the user model, alias from a provider model to it, provider override on
     // that aliased id, plus an unrelated global override on a synced model.
-    save_pricing(
-        &c,
-        ModelPricing {
-            mode: PricingMode::Custom,
-            input_per_mtok: Some(1.0),
-            output_per_mtok: Some(2.0),
-            ..ModelPricing::dynamic("", user_key)
-        },
-        10,
-    )
+    write(&c, |tx| {
+        save_pricing(
+            tx,
+            ModelPricing {
+                mode: PricingMode::Custom,
+                input_per_mtok: Some(1.0),
+                output_per_mtok: Some(2.0),
+                ..ModelPricing::dynamic("", user_key)
+            },
+            10,
+        )
+    })
     .unwrap();
-    save_alias(
-        &c,
-        ModelAlias {
-            provider_id: "p1".into(),
-            model_id: "relay-m1".into(),
-            model_key: user_key.into(),
-            updated_at_ms: 0,
-        },
-        11,
-    )
+    write(&c, |tx| {
+        save_alias(
+            tx,
+            ModelAlias {
+                provider_id: "p1".into(),
+                model_id: "relay-m1".into(),
+                model_key: user_key.into(),
+                updated_at_ms: 0,
+            },
+            11,
+        )
+    })
     .unwrap();
-    save_pricing(
-        &c,
-        ModelPricing {
-            mode: PricingMode::Custom,
-            input_per_mtok: Some(3.0),
-            output_per_mtok: Some(6.0),
-            ..ModelPricing::dynamic("p1", "relay-m1")
-        },
-        12,
-    )
+    write(&c, |tx| {
+        save_pricing(
+            tx,
+            ModelPricing {
+                mode: PricingMode::Custom,
+                input_per_mtok: Some(3.0),
+                output_per_mtok: Some(6.0),
+                ..ModelPricing::dynamic("p1", "relay-m1")
+            },
+            12,
+        )
+    })
     .unwrap();
-    save_pricing(
-        &c,
-        ModelPricing {
-            mode: PricingMode::Custom,
-            input_per_mtok: Some(9.0),
-            output_per_mtok: Some(18.0),
-            ..ModelPricing::dynamic("", "alpha/alpha-pro")
-        },
-        13,
-    )
+    write(&c, |tx| {
+        save_pricing(
+            tx,
+            ModelPricing {
+                mode: PricingMode::Custom,
+                input_per_mtok: Some(9.0),
+                output_per_mtok: Some(18.0),
+                ..ModelPricing::dynamic("", "alpha/alpha-pro")
+            },
+            13,
+        )
+    })
     .unwrap();
 
-    assert!(delete_user_model(&c, "mine", "m-1").unwrap());
+    assert!(write(&c, |tx| delete_user_model(tx, "mine", "m-1")).unwrap());
     assert_eq!(lookup_record(&c, "m-1").unwrap(), None);
     // Alias is gone: provider model resolves back to unlisted instead of a dead `user:` key.
     let resolved = resolve(&c, Some("p1"), "relay-m1").unwrap();
@@ -389,39 +418,43 @@ fn listed_and_single_rows_stamp_selected_dynamic_catalog_family_with_fallback() 
     use spanbay_model::model_catalog::ModelPricing;
 
     let c = conn();
-    apply_sync(
-        &c,
-        &[
-            ModelRecord {
-                input_per_mtok: Some(3.0),
-                output_per_mtok: Some(15.0),
-                cache_read_per_mtok: Some(0.30),
-                cache_write_per_mtok: Some(3.75),
-                ..record("anthropic", "claude-sonnet-4-5")
-            },
-            ModelRecord {
-                canonical_id: "anthropic/claude-sonnet-4-5".into(),
-                input_per_mtok: Some(3.3),
-                output_per_mtok: Some(16.5),
-                cache_read_per_mtok: Some(0.33),
-                cache_write_per_mtok: None,
-                ..record("openrouter", "anthropic/claude-sonnet-4.5")
-            },
-        ],
-        1,
-        1,
-    )
+    write(&c, |tx| {
+        apply_sync(
+            tx,
+            &[
+                ModelRecord {
+                    input_per_mtok: Some(3.0),
+                    output_per_mtok: Some(15.0),
+                    cache_read_per_mtok: Some(0.30),
+                    cache_write_per_mtok: Some(3.75),
+                    ..record("anthropic", "claude-sonnet-4-5")
+                },
+                ModelRecord {
+                    canonical_id: "anthropic/claude-sonnet-4-5".into(),
+                    input_per_mtok: Some(3.3),
+                    output_per_mtok: Some(16.5),
+                    cache_read_per_mtok: Some(0.33),
+                    cache_write_per_mtok: None,
+                    ..record("openrouter", "anthropic/claude-sonnet-4.5")
+                },
+            ],
+            1,
+            1,
+        )
+    })
     .unwrap();
 
     let key = "anthropic/claude-sonnet-4-5";
-    save_pricing(
-        &c,
-        ModelPricing {
-            catalog_family: Some("openrouter".into()),
-            ..ModelPricing::dynamic("", key)
-        },
-        10,
-    )
+    write(&c, |tx| {
+        save_pricing(
+            tx,
+            ModelPricing {
+                catalog_family: Some("openrouter".into()),
+                ..ModelPricing::dynamic("", key)
+            },
+            10,
+        )
+    })
     .unwrap();
 
     let page = list_page(&c, &ModelCatalogQuery::default(), &NONE_IN_USE).unwrap();
@@ -437,14 +470,16 @@ fn listed_and_single_rows_stamp_selected_dynamic_catalog_family_with_fallback() 
     }
 
     // When the chosen distributor no longer lists the model, fall back to the default offer.
-    save_pricing(
-        &c,
-        ModelPricing {
-            catalog_family: Some("retired-distributor".into()),
-            ..ModelPricing::dynamic("", key)
-        },
-        11,
-    )
+    write(&c, |tx| {
+        save_pricing(
+            tx,
+            ModelPricing {
+                catalog_family: Some("retired-distributor".into()),
+                ..ModelPricing::dynamic("", key)
+            },
+            11,
+        )
+    })
     .unwrap();
     let page_fb = list_page(&c, &ModelCatalogQuery::default(), &NONE_IN_USE).unwrap();
     let listed_fb = page_fb.rows.iter().find(|r| r.model_key == key).unwrap();

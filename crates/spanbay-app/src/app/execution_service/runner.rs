@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, time::Duration};
 
+use spanbay_store::workspace;
 use tokio::time::sleep;
 
 /// Most iterations a single collection run executes.
@@ -10,7 +11,7 @@ use super::super::prod_guard::guard_run;
 use super::super::run_activity::RunKind;
 use super::super::{
     AppState, CollectionRunStatus, CollectionRunSummary, RunCollectionInput, RunnerItem,
-    RunnerResult, into_app_error, new_run_id,
+    RunnerResult, new_run_id,
 };
 use super::context::{ExecutionContext, ExecutionMeta, blocking, execution_context_for};
 use super::pipeline::{Persistence, run_pipeline};
@@ -45,14 +46,13 @@ pub async fn run_collection_impl(
     let token = guard.token();
     let _running = state.track_run(RunKind::Collection);
 
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
-    let collection_id = CollectionId::new(&input.collection_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&input.workspace_id)?;
+    let collection_id = CollectionId::new(&input.collection_id)?;
     let environment_id = input
         .environment_id
         .as_deref()
         .map(EnvironmentId::new)
-        .transpose()
-        .map_err(into_app_error)?;
+        .transpose()?;
     let data = input.data.unwrap_or_default();
     let iterations = input
         .iterations
@@ -70,36 +70,33 @@ pub async fn run_collection_impl(
         let (workspace_id, collection_id) = (workspace_id.clone(), collection_id.clone());
         let (folder_id, request_ids) = (input.folder_id.clone(), input.request_ids.clone());
         blocking(state, move |state| {
-            let store = state.store();
-            let collection = store
-                .get_collection(&workspace_id, &collection_id)
-                .map_err(into_app_error)?
+            let store = state.db().conn()?;
+            let collection = workspace::get_collection(&store, &workspace_id, &collection_id)?
                 .ok_or_else(|| {
                     AppError::not_found(format!("collection {} not found", collection_id.as_str()))
                 })?;
             let environment = environment_id
                 .as_ref()
                 .map(|environment_id| {
-                    store
-                        .get_environment(&workspace_id, environment_id)
-                        .map_err(into_app_error)?
-                        .ok_or_else(|| {
+                    workspace::get_environment(&store, &workspace_id, environment_id)?.ok_or_else(
+                        || {
                             AppError::not_found(format!(
                                 "environment {} not found",
                                 environment_id.as_str()
                             ))
-                        })
+                        },
+                    )
                 })
                 .transpose()?;
 
-            let folders = store
-                .list_folders(&workspace_id, &collection.id)
-                .map_err(into_app_error)?;
+            let folders = workspace::list_folders(&store, &workspace_id, &collection.id)?;
             // `list_requests_by_collection` is ordered by stored position, which is the
             // collection author's order. Never sort by name here.
-            let requests = store
-                .list_requests_by_collection(collection.workspace_id.as_str(), &collection.id)
-                .map_err(into_app_error)?;
+            let requests = workspace::list_requests_by_collection(
+                &store,
+                collection.workspace_id.as_str(),
+                &collection.id,
+            )?;
             let requests = scope_run_requests(
                 requests,
                 &folders,
@@ -379,9 +376,9 @@ pub async fn run_collection_impl(
     // flow runs and history).
     let saved = blocking(state, move |state| {
         state
-            .store()
-            .save_collection_run(&summary)
-            .map_err(into_app_error)
+            .db()
+            .write(|tx| workspace::save_collection_run(tx, &summary))
+            .map_err(AppError::from)
     })
     .await;
     if let Err(error) = saved {
@@ -467,7 +464,7 @@ async fn execution_context_blocking(
     let (workspace_id, collection_id) = (workspace_id.clone(), collection_id.clone());
     let environment_id = environment_id.map(str::to_owned);
     blocking(state, move |state| {
-        let store = state.store();
+        let store = state.db().conn()?;
         execution_context_for(
             &store,
             workspace_id.as_str(),
@@ -496,13 +493,9 @@ async fn refresh_run_context(
     let collection_id = context.collection.as_ref().map(|c| c.id.clone());
     let environment_id = context.environment.as_ref().map(|e| e.id.clone());
     let (cookie_jar, fresh) = blocking(state, move |state| {
-        let store = state.store();
+        let store = state.db().conn()?;
         let cookie_jar = if cookies {
-            Some(
-                store
-                    .list_cookie_jar(workspace_id.as_str())
-                    .map_err(into_app_error)?,
-            )
+            Some(workspace::list_cookie_jar(&store, workspace_id.as_str())?)
         } else {
             None
         };
@@ -511,27 +504,19 @@ async fn refresh_run_context(
         }
         let collection = collection_id
             .map(|id| {
-                store
-                    .get_collection(&workspace_id, &id)
-                    .map_err(into_app_error)?
-                    .ok_or_else(|| {
-                        AppError::not_found(format!("collection {} not found", id.as_str()))
-                    })
+                workspace::get_collection(&store, &workspace_id, &id)?.ok_or_else(|| {
+                    AppError::not_found(format!("collection {} not found", id.as_str()))
+                })
             })
             .transpose()?;
         let environment = environment_id
             .map(|id| {
-                store
-                    .get_environment(&workspace_id, &id)
-                    .map_err(into_app_error)?
-                    .ok_or_else(|| {
-                        AppError::not_found(format!("environment {} not found", id.as_str()))
-                    })
+                workspace::get_environment(&store, &workspace_id, &id)?.ok_or_else(|| {
+                    AppError::not_found(format!("environment {} not found", id.as_str()))
+                })
             })
             .transpose()?;
-        let globals = store
-            .list_global_variables(workspace_id.as_str())
-            .map_err(into_app_error)?;
+        let globals = workspace::list_global_variables(&store, workspace_id.as_str())?;
         Ok((cookie_jar, Some((collection, environment, globals))))
     })
     .await?;

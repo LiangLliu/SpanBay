@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use spanbay_store::DbConnection as Connection;
+use spanbay_store::Tx;
 
 use crate::error::AppError;
 use crate::llm::store::{
@@ -71,7 +71,7 @@ pub struct ImportOutcome {
 /// What the store refuses: an invalid provider, a taken name, a key that belongs to another
 /// provider.
 pub fn apply_imported_provider(
-    tx: &Connection,
+    tx: &Tx<'_>,
     incoming: &ImportedProvider<'_>,
     local: Option<&Provider>,
     options: ImportOptions,

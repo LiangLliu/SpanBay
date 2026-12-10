@@ -6,14 +6,15 @@
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
+use spanbay_store::workspace;
 
 use super::common::{bound_scope, error_output, json_output, tool_spec};
 use super::schema::parse_args;
 use crate::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
+use crate::app::AppState;
 use crate::app::secret_hosts::declared_hosts;
-use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 
 /// Name of the tool.
@@ -56,14 +57,10 @@ fn list(state: &AppState, session_id: &str) -> Result<ToolOutput, AppError> {
     let scope = bound_scope(state, session_id)?;
     let workspace_id = scope.workspace.id.clone();
     let (environments, untrusted) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         (
-            store
-                .list_environments(workspace_id.as_str())
-                .map_err(into_app_error)?,
-            store
-                .agent_touched_request_ids(workspace_id.as_str())
-                .map_err(into_app_error)?,
+            workspace::list_environments(&store, workspace_id.as_str())?,
+            workspace::agent_touched_request_ids(&store, workspace_id.as_str())?,
         )
     };
     let mut rows = Vec::with_capacity(environments.len());

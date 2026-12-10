@@ -398,11 +398,23 @@ mod tests {
         let env1 = Environment::new("env-1", ws1.id.as_str(), "EnvOne").unwrap();
         let env2 = Environment::new("env-2", ws2.id.as_str(), "EnvTwo").unwrap();
         {
-            let store = rt.state().store();
-            store.save_workspace(&ws1).unwrap();
-            store.save_workspace(&ws2).unwrap();
-            store.save_environment(&env1).unwrap();
-            store.save_environment(&env2).unwrap();
+            let store = rt.state().db().conn().unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(tx, &ws1)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(tx, &ws2)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_environment(tx, &env1)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_environment(tx, &env2)
+            })
+            .unwrap();
         }
         let settings = settings_get_impl(rt.state());
         cx.update(|cx| {

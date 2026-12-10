@@ -9,10 +9,11 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
+use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 use spanbay_store::DbConnection as Connection;
 
+use super::AppState;
 use super::provider_draft::{self, DraftInput, Mounts, Scanned};
-use super::{AppState, with_connection};
 use crate::app::current_time_ms;
 use crate::app::factory_service::new_entity_id;
 use crate::crypto::sha256_hex;
@@ -31,7 +32,6 @@ use crate::llm::store::{
 };
 use crate::llm::wire::{EndpointUrlMode, GatewayFamily, Protocol, ProviderEndpoint};
 use crate::sniff::{ExtraInput, sniff_error};
-use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
 /// Most hand-typed models one Add accepts.
 const MAX_MANUAL_MODELS: usize = 500;
@@ -99,15 +99,6 @@ impl DuplicateInfo {
         let json = serde_json::to_string(&self).unwrap_or_default();
         AppError::conflict(format!("{DUPLICATE_PREFIX}{json}"))
     }
-}
-
-/// Runs `work` in one immediate transaction: the store functions inside nest as savepoints, so
-/// the whole sequence lands or none of it does.
-pub(super) fn in_transaction<T>(
-    connection: &Connection,
-    work: impl FnOnce(&Connection) -> Result<T, AppError>,
-) -> Result<T, AppError> {
-    store::in_write_transaction(connection, work)
 }
 
 pub(super) fn cached_report(state: &AppState, report_id: &str) -> Result<SniffReport, AppError> {
@@ -477,14 +468,12 @@ pub fn llm_provider_duplicate_check_impl(
     api_key: Option<&str>,
 ) -> Result<DuplicateInfo, AppError> {
     let report = cached_report(state, report_id)?;
-    with_connection(state, |connection| {
-        find_duplicates(
-            connection,
-            &report.root_url,
-            default_mount(&report),
-            api_key,
-        )
-    })
+    find_duplicates(
+        &*state.db().conn()?,
+        &report.root_url,
+        default_mount(&report),
+        api_key,
+    )
 }
 
 /// "Add provider": creates the provider, its key, its models and the scan's measured results from
@@ -552,19 +541,17 @@ pub fn llm_provider_create_from_sniff_impl(
         .extra_headers
         .extend(extra.into_quirk_headers()?);
     let primary_mount = primary_mount(&draft.provider).to_owned();
-    let provider = with_connection(state, |connection| {
+    // The duplicate check, the placement and the insert are one transaction: two adds of one
+    // address cannot both pass the check.
+    let provider = state.db().write(|tx| -> Result<_, AppError> {
         if !allow_duplicate {
-            let duplicates = find_duplicates(
-                connection,
-                &report.root_url,
-                &primary_mount,
-                api_key.as_deref(),
-            )?;
+            let duplicates =
+                find_duplicates(tx, &report.root_url, &primary_mount, api_key.as_deref())?;
             if duplicates.provider.is_some() {
                 return Err(duplicates.into_conflict());
             }
         }
-        provider_draft::place(connection, &mut draft)?;
+        provider_draft::place(tx, &mut draft)?;
         let new = NewProviderFromSniff {
             provider: draft.provider.clone(),
             sniff: sniff_persist(&report, now),
@@ -583,7 +570,7 @@ pub fn llm_provider_create_from_sniff_impl(
             manual_models: manual,
             declared_prices: declared_prices(&report),
         };
-        store::create_provider_from_sniff(connection, &new, now)
+        Ok(store::create_provider_from_sniff(tx, &new, now)?)
     })?;
     state.llm.services.sniff_cache.remove(report_id);
     emit_created(state, &provider, true);
@@ -650,11 +637,9 @@ pub fn llm_provider_create_unverified_impl(
     })?;
     // Without a typed name the host (or the preset's name) is one the app picked.
     draft.name_typed = name.map(str::trim).is_some_and(|name| !name.is_empty());
-    let provider = with_connection(state, |connection| {
-        in_transaction(connection, |connection| {
-            provider_draft::place(connection, &mut draft)?;
-            provider_draft::save(connection, &draft)
-        })
+    let provider = state.db().write(|tx| {
+        provider_draft::place(tx, &mut draft)?;
+        provider_draft::save(tx, &draft)
     })?;
     emit_created(state, &provider, false);
     Ok(provider)
@@ -680,16 +665,15 @@ pub fn llm_provider_add_key_from_sniff_impl(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or("Default");
-    let key = with_connection(state, |connection| {
-        let provider = store::get_provider(connection, provider_id)?
+    // The "already holds it" check and the free name are taken inside the write.
+    let key = state.db().write(|tx| -> Result<_, AppError> {
+        let provider = store::get_provider(tx, provider_id)?
             .ok_or_else(|| crate::models::provider_not_found(provider_id))?;
         let digest = sha256_hex(secret.as_bytes());
-        let holds_it = store::list_resolved_keys(connection)?
-            .iter()
-            .any(|resolved| {
-                resolved.key.provider_id == provider.id
-                    && sha256_hex(resolved.secret.trim().as_bytes()) == digest
-            });
+        let holds_it = store::list_resolved_keys(tx)?.iter().any(|resolved| {
+            resolved.key.provider_id == provider.id
+                && sha256_hex(resolved.secret.trim().as_bytes()) == digest
+        });
         if holds_it {
             return Err(AppError::conflict(format!(
                 "{} already holds this key",
@@ -697,9 +681,9 @@ pub fn llm_provider_add_key_from_sniff_impl(
             )));
         }
         // A second "Default" becomes "Default 2"; the store puts the key last.
-        let key_name = store::unique_key_name(connection, &provider.id, name)?;
-        store::save_key(
-            connection,
+        let key_name = store::unique_key_name(tx, &provider.id, name)?;
+        Ok(store::save_key(
+            tx,
             &ProviderKey {
                 id: new_entity_id("key"),
                 provider_id: provider.id,
@@ -710,7 +694,7 @@ pub fn llm_provider_add_key_from_sniff_impl(
             },
             Some(secret),
             now,
-        )
+        )?)
     })?;
     state.llm.touch();
     state.sync.notify_changed();
@@ -744,8 +728,9 @@ pub fn llm_provider_apply_resniff_impl(
         return Err(AppError::validation("this scan is not a re-sniff"));
     }
     let now = current_time_ms();
-    let provider = with_connection(state, |connection| {
-        let stored = store::get_provider(connection, provider_id)?
+    // The stored row is read inside the write: a concurrent edit is not overwritten with it.
+    let provider = state.db().write(|tx| -> Result<_, AppError> {
+        let stored = store::get_provider(tx, provider_id)?
             .ok_or_else(|| crate::models::provider_not_found(provider_id))?;
         let own_origin = normalize_base_url(&stored.base_url)
             .map_err(sniff_error)?
@@ -795,73 +780,70 @@ pub fn llm_provider_apply_resniff_impl(
         endpoints.extend(kept_off);
         let listed: Vec<ListedModel> = listed_models(&report, &selection)
             .map(|rows| rows.into_iter().map(|(model, _)| model).collect())?;
-        in_transaction(connection, |connection| {
-            let known: HashSet<String> = store::list_models(connection, Some(provider_id))?
-                .into_iter()
-                .map(|model| model.model_id)
+        let known: HashSet<String> = store::list_models(tx, Some(provider_id))?
+            .into_iter()
+            .map(|model| model.model_id)
+            .collect();
+        store::save_provider(
+            tx,
+            &Provider {
+                endpoints,
+                primary_protocol: planned.primary,
+                models_endpoint: report
+                    .models_endpoint
+                    .clone()
+                    .or_else(|| stored.models_endpoint.clone()),
+                ..stored.clone()
+            },
+            now,
+        )?;
+        let mut persist = sniff_persist(&report, now);
+        persist.quota_per_unit = persist.quota_per_unit.or(stored.quota_per_unit);
+        persist.display_in_currency = persist.display_in_currency.or(stored.display_in_currency);
+        store::set_provider_sniff(tx, provider_id, &persist)?;
+        if !listed.is_empty() {
+            let added: Vec<(ListedModel, bool)> = listed
+                .iter()
+                .filter(|model| !known.contains(&model.id))
+                .map(|model| (model.clone(), false))
                 .collect();
-            store::save_provider(
-                connection,
-                &Provider {
-                    endpoints,
-                    primary_protocol: planned.primary,
-                    models_endpoint: report
-                        .models_endpoint
-                        .clone()
-                        .or_else(|| stored.models_endpoint.clone()),
-                    ..stored.clone()
+            store::insert_models_from_sniff(tx, provider_id, &added, now)?;
+            let complete = !report.warnings.contains(&SniffWarning::BodyTruncated);
+            store::apply_model_listing(tx, provider_id, &listed, complete, now)?;
+        }
+        // A declared price fills in a model the provider has no price row for, and replaces
+        // the row the previous scan saved when nobody edited it since: that row is `custom`
+        // and still carries the scan's time (the create and every re-scan save their rows
+        // with the time they store as `scanned_at_ms`; a user save stamps its own time). Any
+        // other row the user saved stays theirs. Rewriting an unchanged declared price keeps
+        // it marked as the scan's for the next re-scan.
+        let scanned_before = stored
+            .sniff_summary
+            .as_ref()
+            .map(|summary| summary.scanned_at_ms);
+        let priced: HashSet<String> = store::list_pricing(tx, None)?
+            .into_iter()
+            .filter(|row| row.provider_id == provider_id)
+            .filter(|row| {
+                !(row.mode == PricingMode::Custom && Some(row.updated_at_ms) == scanned_before)
+            })
+            .map(|row| row.model_id)
+            .collect();
+        for declared in declared_prices(&report)
+            .into_iter()
+            .filter(|declared| !priced.contains(&declared.model_id))
+        {
+            store::save_pricing(
+                tx,
+                ModelPricing {
+                    provider_id: provider_id.to_owned(),
+                    ..declared
                 },
                 now,
             )?;
-            let mut persist = sniff_persist(&report, now);
-            persist.quota_per_unit = persist.quota_per_unit.or(stored.quota_per_unit);
-            persist.display_in_currency =
-                persist.display_in_currency.or(stored.display_in_currency);
-            store::set_provider_sniff(connection, provider_id, &persist)?;
-            if !listed.is_empty() {
-                let added: Vec<(ListedModel, bool)> = listed
-                    .iter()
-                    .filter(|model| !known.contains(&model.id))
-                    .map(|model| (model.clone(), false))
-                    .collect();
-                store::insert_models_from_sniff(connection, provider_id, &added, now)?;
-                let complete = !report.warnings.contains(&SniffWarning::BodyTruncated);
-                store::apply_model_listing(connection, provider_id, &listed, complete, now)?;
-            }
-            // A declared price fills in a model the provider has no price row for, and replaces
-            // the row the previous scan saved when nobody edited it since: that row is `custom`
-            // and still carries the scan's time (the create and every re-scan save their rows
-            // with the time they store as `scanned_at_ms`; a user save stamps its own time). Any
-            // other row the user saved stays theirs. Rewriting an unchanged declared price keeps
-            // it marked as the scan's for the next re-scan.
-            let scanned_before = stored
-                .sniff_summary
-                .as_ref()
-                .map(|summary| summary.scanned_at_ms);
-            let priced: HashSet<String> = store::list_pricing(connection, None)?
-                .into_iter()
-                .filter(|row| row.provider_id == provider_id)
-                .filter(|row| {
-                    !(row.mode == PricingMode::Custom && Some(row.updated_at_ms) == scanned_before)
-                })
-                .map(|row| row.model_id)
-                .collect();
-            for declared in declared_prices(&report)
-                .into_iter()
-                .filter(|declared| !priced.contains(&declared.model_id))
-            {
-                store::save_pricing(
-                    connection,
-                    ModelPricing {
-                        provider_id: provider_id.to_owned(),
-                        ..declared
-                    },
-                    now,
-                )?;
-            }
-            store::get_provider(connection, provider_id)?
-                .ok_or_else(|| AppError::internal("provider vanished after re-sniff"))
-        })
+        }
+        store::get_provider(tx, provider_id)?
+            .ok_or_else(|| AppError::internal("provider vanished after re-sniff"))
     })?;
     state.llm.services.sniff_cache.remove(report_id);
     state.llm.touch();

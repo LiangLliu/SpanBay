@@ -1,5 +1,7 @@
 //! Mock server, certificate and flow use-case tests.
 
+use spanbay_store::{workspace, write};
+
 use super::support::*;
 use crate::app::{
     AppState, ExecuteDraftRequestInput, SaveCollectionInput, TlsCertificateDto,
@@ -484,7 +486,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
     )
     .unwrap();
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         let mut login = Request::new(
             "req_flow_login",
             "ws_flow_cmd",
@@ -500,7 +502,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
             pm.variables.set("page", "7");
         "#
         .into();
-        store.save_request(&login).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &login)).unwrap();
 
         let mut profile = Request::new(
             "req_flow_profile",
@@ -536,9 +538,9 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
                 description: None,
             },
         ];
-        store.save_request(&profile).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &profile)).unwrap();
         let env = Environment::new("env_flow", "ws_flow_cmd", "Flow env").unwrap();
-        store.save_environment(&env).unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
     }
 
     let mut step_1 = request_step("step_1", 0, "req_flow_login");
@@ -618,14 +620,13 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
             .iter()
             .any(|v| v.key == "token" && v.value == "tok-cmd")
     );
-    let environment = state
-        .store()
-        .get_environment(
-            &WorkspaceId::new("ws_flow_cmd").unwrap(),
-            &EnvironmentId::new("env_flow").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let environment = workspace::get_environment(
+        &state.db().conn().unwrap(),
+        &WorkspaceId::new("ws_flow_cmd").unwrap(),
+        &EnvironmentId::new("env_flow").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     assert!(
         environment
             .variables
@@ -679,7 +680,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
     let history = history_list(&state, "ws_flow_cmd".into(), None, None).unwrap();
     assert_eq!(history.len(), 2);
     // The stored run (what a restart reads) keeps each step and its history row.
-    let stored = &state.store().list_flow_runs("flow_cmd").unwrap()[0];
+    let stored = &workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_cmd").unwrap()[0];
     let mut stored_ids: Vec<_> = stored
         .steps
         .iter()
@@ -706,7 +707,11 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
             .unwrap()
             .is_empty()
     );
-    assert!(state.store().list_flow_runs("flow_cmd").unwrap().is_empty());
+    assert!(
+        workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_cmd")
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// The pre-run review sees the saved request with the environment only; each step is checked
@@ -717,12 +722,12 @@ async fn a_flow_step_aiming_an_agent_written_credential_at_an_undeclared_host_se
     let state = state_with_workspaces(&["ws_flow_ag"]);
     let closed = format!("127.0.0.1:{}", free_port());
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         let mut environment = Environment::new("env_flow_ag", "ws_flow_ag", "Dev").unwrap();
         environment.variables =
             vec![crate::workspace::EnvironmentVariable::masked("token", "tok_ag_1").unwrap()];
         environment.declared_hosts = vec!["api.example.test".to_owned()];
-        store.save_environment(&environment).unwrap();
+        write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
         let mut request = Request::new(
             "r_flow_ag",
             "ws_flow_ag",
@@ -736,10 +741,11 @@ async fn a_flow_step_aiming_an_agent_written_credential_at_an_undeclared_host_se
             enabled: true,
             description: None,
         }];
-        store.save_request(&request).unwrap();
-        store
-            .mark_request_agent_touched("ws_flow_ag", "r_flow_ag", 1)
-            .unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
+        write(&store, |tx| {
+            workspace::mark_request_agent_touched(tx, "ws_flow_ag", "r_flow_ag", 1)
+        })
+        .unwrap();
     }
     let mut step = request_step("step_1", 0, "r_flow_ag");
     step.url_override = Some(format!("http://{closed}/x"));
@@ -821,7 +827,9 @@ async fn flow_step_retries_a_503_until_it_succeeds_and_every_sent_attempt_leaves
     }
     assert_eq!(server.received_requests(24).len(), 24);
     assert_eq!(
-        state.store().list_flow_runs("flow_retry").unwrap().len(),
+        workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_retry")
+            .unwrap()
+            .len(),
         20
     );
     let listed = flow_list_impl(&state, "ws_flow_retry".into()).unwrap();
@@ -880,7 +888,10 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
 
     let mut production = Environment::new("env_prod", "ws_flow_guard", "Production").unwrap();
     production.confirm_before_send = true;
-    state.store().save_environment(&production).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &production))
+        .unwrap();
     let url = format!("{}/refunds", server.base_url);
     flow_save_impl(
         &state,
@@ -944,7 +955,10 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
 
     let mut widen_req = Request::new("req_widen", "ws_flow_guard", "Widen", &url).unwrap();
     widen_req.pre_request_script = r#"pm.request.method = "DELETE";"#.into();
-    state.store().save_request(&widen_req).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &widen_req))
+        .unwrap();
     flow_save_impl(&state, scripted_flow("ws_flow_guard", &["req_widen"])).unwrap();
 
     let refused = run_flow_with(
@@ -1013,9 +1027,7 @@ async fn a_flow_with_an_incomplete_step_sends_nothing_and_names_the_step_by_numb
             .is_empty()
     );
     assert!(
-        state
-            .store()
-            .list_flow_runs("flow_check")
+        workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_check")
             .unwrap()
             .is_empty()
     );
@@ -1029,7 +1041,10 @@ fn mock_runtime_config_expands_plain_environment_variables_and_never_secrets() {
         crate::workspace::EnvironmentVariable::plain("host", "staging.example.com").unwrap(),
         crate::workspace::EnvironmentVariable::masked("token", "s3cr3t").unwrap(),
     ];
-    state.store().save_environment(&staging).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &staging))
+        .unwrap();
     let mut server = mock_server_fixture("ws_bridge", 4999);
     server.environment_id = Some("env_staging".into());
     server.proxy_base_url = "https://{{host}}/v1".into();

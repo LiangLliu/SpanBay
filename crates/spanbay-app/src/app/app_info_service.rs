@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AppState, into_app_error};
+use super::AppState;
 use crate::error::AppError;
 use crate::platform::normalize_display_path;
 use crate::settings::registry::{SettingsRegistryDto, settings_registry};
@@ -80,7 +80,7 @@ fn link_under(repository: &str, path: &str) -> String {
 }
 
 /// Stores, reads back and removes a probe value, so a broken secret store is seen before a key
-/// is typed into it. Call it without holding the store lock.
+/// is typed into it. Call it without holding a connection (an in-memory state has only one).
 #[must_use]
 pub fn secret_store_state(state: &AppState) -> SecretStoreState {
     let secrets = state.secrets();
@@ -115,7 +115,7 @@ pub fn secret_store_state(state: &AppState) -> SecretStoreState {
 /// # Errors
 /// [`AppError::Database`] when the schema version cannot be read.
 pub fn app_info_impl(state: &AppState, shell: &ShellInfo) -> Result<AppInfoDto, AppError> {
-    let schema_version = state.store().schema_version().map_err(into_app_error)?;
+    let schema_version = state.db().schema_version()?;
     let (data_dir, db_path) = state.data_dirs().map_or_else(
         || (String::new(), String::new()),
         |dirs| {

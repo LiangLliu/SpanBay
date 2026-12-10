@@ -6,8 +6,8 @@
 //! by [`SecretRef`] and shows only a [`SecretHint`]. [`redact_secrets`] scrubs known values and
 //! credential headers from text that is stored or shown (captures, probe messages, tool output).
 //!
-//! Locking rule: the SQLite impl (`spanbay_store::secrets_sqlite`) shares the application store
-//! called while a caller already holds `AppState::store()`.
+//! Locking rule: the SQLite impl (`spanbay_store::secrets`) borrows from `Db` (pooled on file
+//! databases; on in-memory databases it must not be called while a caller already holds a `DbConn`).
 
 mod redact;
 #[cfg(test)]
@@ -78,7 +78,7 @@ pub struct SecretHint {
     pub updated_at_ms: i64,
 }
 
-/// Pluggable secret storage; the SQLite impl lives in `spanbay_store`.
+/// Pluggable secret storage; the SQLite impl lives in `spanbay_store::secrets`.
 pub trait SecretStore: Send + Sync {
     /// The stored value, if any.
     ///

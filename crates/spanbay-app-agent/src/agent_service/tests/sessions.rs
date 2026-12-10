@@ -1,6 +1,8 @@
 //! Session use-case tests: create, get, list, update, tombstone delete and restore, search,
 //! export, and the message-tree edits.
 
+use spanbay_store::{agent, workspace, write};
+
 use super::*;
 use crate::agent::model::{
     AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSessionDetail, AgentSessionFilter,
@@ -64,20 +66,25 @@ fn text_part(text: &str) -> Vec<HubPart> {
 fn put_attachment(state: &AppState, attachment_id: &str, name: &str) {
     use crate::agent::model::{AgentAttachment, AttachmentKind};
     state
-        .store()
-        .insert_attachment(&AgentAttachment {
-            id: attachment_id.to_owned(),
-            sha256: format!("sha-{attachment_id}"),
-            name: name.to_owned(),
-            media_type: "image/png".to_owned(),
-            size_bytes: 12,
-            kind: AttachmentKind::Image,
-            width: Some(4),
-            height: Some(3),
-            thumb_data_url: None,
-            removed: false,
-            lines: None,
-            created_at_ms: 7,
+        .db()
+        .write(|tx| {
+            agent::insert_attachment(
+                tx,
+                &AgentAttachment {
+                    id: attachment_id.to_owned(),
+                    sha256: format!("sha-{attachment_id}"),
+                    name: name.to_owned(),
+                    media_type: "image/png".to_owned(),
+                    size_bytes: 12,
+                    kind: AttachmentKind::Image,
+                    width: Some(4),
+                    height: Some(3),
+                    thumb_data_url: None,
+                    removed: false,
+                    lines: None,
+                    created_at_ms: 7,
+                },
+            )
         })
         .expect("attachment");
 }
@@ -232,8 +239,13 @@ fn list_search_and_get_page_turns_live_run_and_attachments() {
         );
     }
     state
-        .store()
-        .insert_agent_run(&run_row("live", &made.id, AgentRunStatus::WaitingApproval))
+        .db()
+        .write(|tx| {
+            agent::insert_agent_run(
+                tx,
+                &run_row("live", &made.id, AgentRunStatus::WaitingApproval),
+            )
+        })
         .expect("run");
 
     let hits = agent_session_search_impl(&state, "deploy", None).expect("search");
@@ -294,8 +306,8 @@ fn delete_is_a_tombstone_until_restored_or_purged() {
 
     agent_session_delete_impl(&state, &made.id).expect("deletes again");
     state
-        .store()
-        .purge_deleted_sessions(i64::MAX)
+        .db()
+        .write(|tx| agent::purge_deleted_sessions(tx, i64::MAX))
         .expect("purge");
     assert!(matches!(
         agent_session_restore_impl(&state, &made.id),
@@ -367,8 +379,10 @@ fn tree_edits_switch_head_delete_subtrees_and_branch_chats() {
 
     // Active run blocks head moves and message deletion.
     state
-        .store()
-        .insert_agent_run(&run_row("live", &made.id, AgentRunStatus::Running))
+        .db()
+        .write(|tx| {
+            agent::insert_agent_run(tx, &run_row("live", &made.id, AgentRunStatus::Running))
+        })
         .expect("run");
     assert!(matches!(
         agent_session_set_head_impl(&state, &made.id, "u1"),
@@ -510,19 +524,21 @@ fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
     use crate::workspace::models::Workspace;
     let state = state();
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         for (id, name) in [("ws_pay", "Payments platform"), ("ws_ops", "Ops")] {
-            store
-                .save_workspace(&Workspace::new(id, name).expect("ws"))
-                .expect("save ws");
+            write(&store, |tx| {
+                workspace::save_workspace(tx, &Workspace::new(id, name).expect("ws"))
+            })
+            .expect("save ws");
         }
         for (id, ws, name) in [
             ("env_stg", "ws_pay", "Staging"),
             ("env_prod", "ws_ops", "Production"),
         ] {
-            store
-                .save_environment(&Environment::new(id, ws, name).expect("env"))
-                .expect("save env");
+            write(&store, |tx| {
+                workspace::save_environment(tx, &Environment::new(id, ws, name).expect("env"))
+            })
+            .expect("save env");
         }
     }
     let made = session(&state, "Bound");
@@ -545,8 +561,10 @@ fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
     assert_eq!(moved.spanbay_environment_id.as_deref(), Some("env_prod"));
 
     state
-        .store()
-        .insert_agent_run(&run_row("live", &made.id, AgentRunStatus::Running))
+        .db()
+        .write(|tx| {
+            agent::insert_agent_run(tx, &run_row("live", &made.id, AgentRunStatus::Running))
+        })
         .expect("run");
     let refused = agent_session_bind_spanbay_impl(&state, &made.id, "ws_pay", None);
     assert!(

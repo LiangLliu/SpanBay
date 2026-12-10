@@ -51,7 +51,10 @@ fn balance(
         }),
         stale: false,
     };
-    set_key_balance(state.store().connection(), key_id, &stored, 1).expect("balance");
+    state
+        .db()
+        .write(|tx| set_key_balance(tx, key_id, &stored, 1))
+        .expect("balance");
 }
 
 fn exhausted(scope: BalanceScope) -> BalanceReport {

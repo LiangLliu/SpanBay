@@ -2,6 +2,7 @@
 //! validated like the UI and never carries a secret literal.
 
 use serde_json::{Value, json};
+use spanbay_store::{agent, workspace, write};
 
 use super::super::{CreateRequestTool, ListRequestsTool};
 use super::support::{TOKEN, WS_A, WS_B, World, call, json_of, text};
@@ -21,23 +22,25 @@ fn new_request() -> Value {
 }
 
 fn stored(world: &World, id: &str) -> crate::workspace::models::Request {
-    world
-        .state
-        .store()
-        .get_request(
-            &WorkspaceId::new(WS_A).unwrap(),
-            &RequestId::new(id).unwrap(),
-        )
-        .unwrap()
-        .expect("the request is stored")
+    workspace::get_request(
+        &world.state.db().conn().unwrap(),
+        &WorkspaceId::new(WS_A).unwrap(),
+        &RequestId::new(id).unwrap(),
+    )
+    .unwrap()
+    .expect("the request is stored")
 }
 
 async fn refused(world: &World, args: Value) -> String {
-    let before = world.state.store().list_requests(WS_A).unwrap().len();
+    let before = workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
+        .unwrap()
+        .len();
     let out = call(&CreateRequestTool::new(), world, args).await;
     assert!(out.is_error, "must be refused: {}", text(&out));
     assert_eq!(
-        world.state.store().list_requests(WS_A).unwrap().len(),
+        workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
+            .unwrap()
+            .len(),
         before,
         "nothing was saved"
     );
@@ -67,7 +70,8 @@ async fn a_request_is_created_unsent_with_its_folders_and_the_agent_marker() {
     );
     assert!(world.fake.requests().is_empty(), "creating does not send");
     assert!(world.history().is_empty());
-    let touched = world.state.store().agent_touched_request_ids(WS_A).unwrap();
+    let touched =
+        workspace::agent_touched_request_ids(&world.state.db().conn().unwrap(), WS_A).unwrap();
     assert!(touched.contains(&id) && touched.len() == 1);
     let listed = json_of(
         &call(
@@ -86,14 +90,14 @@ async fn existing_folders_are_reused_and_only_missing_ones_are_created() {
     let world = World::new().await;
     let tool = CreateRequestTool::new();
     let folders = |world: &World| {
-        let store = world.state.store();
-        store
-            .list_folders(
-                &WorkspaceId::new(WS_A).unwrap(),
-                &crate::workspace::models::CollectionId::new("col_a").unwrap(),
-            )
-            .unwrap()
-            .len()
+        let store = world.state.db().conn().unwrap();
+        workspace::list_folders(
+            &store,
+            &WorkspaceId::new(WS_A).unwrap(),
+            &crate::workspace::models::CollectionId::new("col_a").unwrap(),
+        )
+        .unwrap()
+        .len()
     };
     assert_eq!(folders(&world), 1);
     json_of(&call(&tool, &world, json!({"collection": "Billing API", "folder": "Invoices", "name": "A", "url": "{{base_url}}/a"})).await);
@@ -232,10 +236,7 @@ async fn an_update_changes_the_named_fields_keeps_the_rest_and_marks_the_request
     let world = World::new().await;
     let tool = CreateRequestTool::new();
     assert!(
-        world
-            .state
-            .store()
-            .agent_touched_request_ids(WS_A)
+        workspace::agent_touched_request_ids(&world.state.db().conn().unwrap(), WS_A)
             .unwrap()
             .is_empty()
     );
@@ -265,10 +266,7 @@ async fn an_update_changes_the_named_fields_keeps_the_rest_and_marks_the_request
         "placement stays"
     );
     assert!(
-        world
-            .state
-            .store()
-            .agent_touched_request_ids(WS_A)
+        workspace::agent_touched_request_ids(&world.state.db().conn().unwrap(), WS_A)
             .unwrap()
             .contains("req_inv")
     );
@@ -313,21 +311,16 @@ async fn an_update_cannot_reach_a_request_of_another_workspace() {
         "{}",
         text(&out)
     );
-    let other = world
-        .state
-        .store()
-        .get_request(
-            &WorkspaceId::new(WS_B).unwrap(),
-            &RequestId::new("req_other").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let other = workspace::get_request(
+        &world.state.db().conn().unwrap(),
+        &WorkspaceId::new(WS_B).unwrap(),
+        &RequestId::new("req_other").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(other.name, "GET /secret");
     assert!(
-        world
-            .state
-            .store()
-            .agent_touched_request_ids(WS_B)
+        workspace::agent_touched_request_ids(&world.state.db().conn().unwrap(), WS_B)
             .unwrap()
             .is_empty()
     );
@@ -348,10 +341,7 @@ async fn an_update_refuses_a_secret_literal_and_leaves_the_stored_request_alone(
         "Bearer {{token}}"
     );
     assert!(
-        world
-            .state
-            .store()
-            .agent_touched_request_ids(WS_A)
+        workspace::agent_touched_request_ids(&world.state.db().conn().unwrap(), WS_A)
             .unwrap()
             .is_empty()
     );
@@ -362,14 +352,19 @@ async fn a_chat_without_a_workspace_creates_nothing() {
     let world = World::new().await;
     world
         .state
-        .store()
-        .save_agent_session(&super::support::session("sess_unbound"))
+        .db()
+        .write(|tx| agent::save_agent_session(tx, &super::support::session("sess_unbound")))
         .unwrap();
     let ctx = world.ctx_in("sess_unbound", "run_1");
     let out =
         crate::agent::tools::AgentTool::call(&CreateRequestTool::new(), &ctx, new_request()).await;
     assert!(out.is_error && text(&out).contains("not bound to a SpanBay workspace"));
-    assert_eq!(world.state.store().list_requests(WS_A).unwrap().len(), 1);
+    assert_eq!(
+        workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -378,7 +373,7 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
     let tool = CreateRequestTool::new();
     {
         let mut request = stored(&world, "req_inv");
-        let store = world.state.store();
+        let store = world.state.db().conn().unwrap();
         request.headers.push(crate::workspace::KeyValue {
             key: "X-Trace".to_owned(),
             value: "on".to_owned(),
@@ -388,7 +383,7 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
         request.body = RequestBody::Json {
             content: format!("{}1", "a".repeat(3_000)),
         };
-        store.save_request(&request).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
     }
     let patch = json!({
         "request_id": "req_inv", "collection": "Billing API",
@@ -469,16 +464,14 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
     }
 }
 
-/// Folders of workspace A (the store lock is taken once per call, never nested).
+/// Folders of workspace A (the connection is borrowed once per call, never nested).
 fn folder_count(world: &World) -> usize {
-    let store = world.state.store();
-    store
-        .list_collections(WS_A)
+    let store = world.state.db().conn().unwrap();
+    workspace::list_collections(&store, WS_A)
         .unwrap()
         .iter()
         .map(|collection| {
-            store
-                .list_folders(&WorkspaceId::new(WS_A).unwrap(), &collection.id)
+            workspace::list_folders(&store, &WorkspaceId::new(WS_A).unwrap(), &collection.id)
                 .unwrap()
                 .len()
         })
@@ -513,15 +506,13 @@ async fn a_created_request_is_in_the_change_journal_and_undo_removes_it_with_its
         crate::agent::model::FileChangeStatus::Undone
     );
     assert!(
-        world
-            .state
-            .store()
-            .get_request(
-                &WorkspaceId::new(WS_A).unwrap(),
-                &RequestId::new(&id).unwrap()
-            )
-            .unwrap()
-            .is_none()
+        workspace::get_request(
+            &world.state.db().conn().unwrap(),
+            &WorkspaceId::new(WS_A).unwrap(),
+            &RequestId::new(&id).unwrap()
+        )
+        .unwrap()
+        .is_none()
     );
     let folders_after = folder_count(&world);
     assert_eq!(
@@ -538,8 +529,8 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
     // The user owns it from here: their send cleared the marker.
     world
         .state
-        .store()
-        .clear_request_agent_touched(WS_A, &id)
+        .db()
+        .write(|tx| workspace::clear_request_agent_touched(tx, WS_A, &id))
         .unwrap();
     let update = || json!({"request_id": id, "url": "{{base_url}}/refunds/v2"});
     json_of(&call(&CreateRequestTool::new(), &world, update()).await);
@@ -553,10 +544,7 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
     let restored = stored(&world, &id);
     assert_eq!(restored.url, "{{base_url}}/refunds");
     assert!(
-        !world
-            .state
-            .store()
-            .agent_touched_request_ids(WS_A)
+        !workspace::agent_touched_request_ids(&world.state.db().conn().unwrap(), WS_A)
             .unwrap()
             .contains(&id),
         "the marker is back to what it was before the update"
@@ -566,7 +554,11 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
     let row = latest(&world);
     let mut edited = stored(&world, &id);
     edited.description = "changed by the user".into();
-    world.state.store().save_request(&edited).unwrap();
+    world
+        .state
+        .db()
+        .write(|tx| workspace::save_request(tx, &edited))
+        .unwrap();
     let touched =
         crate::agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), false).unwrap();
     assert_eq!(
@@ -577,13 +569,17 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cancelled_create_request_writes_nothing_even_while_waiting_for_store_lock() {
+async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_write_lock() {
     use crate::agent::tools::AgentTool;
 
     let world = World::new().await;
     let tool = CreateRequestTool::new();
     let folders_before = folder_count(&world);
-    let count_requests = || world.state.store().list_requests(WS_A).unwrap().len();
+    let count_requests = || {
+        workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
+            .unwrap()
+            .len()
+    };
     let requests_before = count_requests();
 
     // 1. Pre-cancelled token: returns cancelled error and leaves store untouched.
@@ -601,18 +597,23 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_store_lo
             .is_empty()
     );
 
-    // 2. Cancelled while blocking task is queued behind the store lock: zero writes after unlock.
+    // 2. Cancelled while the blocking task waits for SQLite's write lock: zero writes after unlock.
     let world = World::new().await;
-    let requests_before = world.state.store().list_requests(WS_A).unwrap().len();
+    let requests_before = workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
+        .unwrap()
+        .len();
     let folders_before = folder_count(&world);
     let (locked_tx, locked_rx) = std::sync::mpsc::channel();
     let (unlock_tx, unlock_rx) = std::sync::mpsc::channel();
     let lock_holder = {
         let state = world.state.clone();
         std::thread::spawn(move || {
-            let _guard = state.store();
+            // Another connection holds the write lock: the tool's `BEGIN IMMEDIATE` waits on it.
+            let holder = state.db().conn().unwrap();
+            holder.execute_batch("BEGIN IMMEDIATE").unwrap();
             let _ = locked_tx.send(());
             let _ = unlock_rx.recv();
+            holder.execute_batch("ROLLBACK").unwrap();
         })
     };
     locked_rx.recv().unwrap();
@@ -634,7 +635,7 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_store_lo
             tool.call(&ctx, new_request()).await
         })
     };
-    // Let the blocking task enter and queue on `state.store()`.
+    // Let the blocking task enter and wait on the write lock.
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     world.cancel.cancel();
     let _ = unlock_tx.send(());
@@ -642,7 +643,9 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_store_lo
     let out = call_task.await.unwrap();
     assert!(out.is_error, "{}", text(&out));
     assert_eq!(
-        world.state.store().list_requests(WS_A).unwrap().len(),
+        workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
+            .unwrap()
+            .len(),
         requests_before
     );
     assert_eq!(folder_count(&world), folders_before);

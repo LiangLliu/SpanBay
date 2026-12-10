@@ -11,6 +11,11 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::SecretStore;
+use spanbay_model::events::Sequenced;
+use spanbay_model::settings::{AiGatewaySettings, Settings};
+use spanbay_store::{Db, DbConn, write};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
@@ -19,16 +24,12 @@ use crate::llm::adapters::{InboundHint, codec};
 use crate::llm::events::LlmEvent;
 use crate::llm::health::HealthSnapshot;
 use crate::llm::hub::{HubEvent, HubPart, HubResponse, collect_events};
-use crate::llm::runtime::{DbConn, DbHandle, LlmRuntime};
+use crate::llm::runtime::LlmRuntime;
 use crate::llm::sse::SseParser;
 use crate::llm::store::{
     self, LogPage, ModelRef, ModelSource, Provider, ProviderKey, ProviderModel, RequestLogEntry,
 };
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
-use spanbay_base::error::AppError;
-use spanbay_base::secrets::SecretStore;
-use spanbay_model::events::Sequenced;
-use spanbay_model::settings::{AiGatewaySettings, Settings};
 
 pub const TOKEN: &str = "pdk_test_token_0123456789";
 
@@ -339,9 +340,8 @@ impl Resp {
 
 impl Harness {
     pub fn build(tweak: impl FnOnce(&mut AiGatewaySettings)) -> Self {
-        let secrets =
-            Arc::new(spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap())
-                as Arc<dyn SecretStore>;
+        let secrets = Arc::new(spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap())
+            as Arc<dyn SecretStore>;
         Self::build_with_secrets(secrets, tweak)
     }
 
@@ -355,15 +355,17 @@ impl Harness {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let cleanup = HarnessCleanup::acquire(path.clone());
-        drop(spanbay_store::storage::WorkspaceStore::open(&path).unwrap());
-        let db = DbHandle::path(&path).open().unwrap();
-        store::seed_client_token(&db, "gc_base", "base", TOKEN).unwrap();
+        let db = Db::open(&path).unwrap().conn().unwrap();
+        write(&db, |tx| {
+            store::seed_client_token(tx, "gc_base", "base", TOKEN)
+        })
+        .unwrap();
         let mut settings = Settings::default();
         settings.ai.gateway.port = 0;
         settings.ai.gateway.require_token = true;
         tweak(&mut settings.ai.gateway);
         let llm = Arc::new(
-            LlmRuntime::new(DbHandle::path(path.clone()), Arc::new(settings), secrets).unwrap(),
+            LlmRuntime::new(Db::open(path.clone()).unwrap(), Arc::new(settings), secrets).unwrap(),
         );
         let events: Arc<Mutex<Vec<LlmEvent>>> = Arc::default();
         let sink_events = Arc::clone(&events);
@@ -445,7 +447,7 @@ impl Harness {
             enabled: true,
             ..Default::default()
         };
-        store::save_provider(&self.db, &provider, 1).unwrap();
+        write(&self.db, |tx| store::save_provider(tx, &provider, 1)).unwrap();
         for (pos, k) in keys.iter().enumerate() {
             let key = ProviderKey {
                 id: (*k).into(),
@@ -455,7 +457,10 @@ impl Harness {
                 position: i64::try_from(pos).unwrap(),
                 ..Default::default()
             };
-            store::save_key(&self.db, &key, Some(&format!("secret-{}", key.id)), 1).unwrap();
+            write(&self.db, |tx| {
+                store::save_key(tx, &key, Some(&format!("secret-{}", key.id)), 1)
+            })
+            .unwrap();
         }
         for model in models {
             self.add_model(id, model, true);
@@ -471,14 +476,14 @@ impl Harness {
             enabled,
             ..Default::default()
         };
-        store::save_model(&self.db, &model).unwrap();
+        write(&self.db, |tx| store::save_model(tx, &model)).unwrap();
         self.llm.touch();
     }
 
     pub fn edit_provider(&self, id: &str, edit: impl FnOnce(&mut Provider)) {
         let mut provider = store::get_provider(&self.db, id).unwrap().unwrap();
         edit(&mut provider);
-        store::save_provider(&self.db, &provider, 2).unwrap();
+        write(&self.db, |tx| store::save_provider(tx, &provider, 2)).unwrap();
         self.llm.touch();
     }
 
@@ -501,7 +506,9 @@ impl Harness {
             }
         }
         let mut attempts = 0;
-        while let Err(error) = store::set_model_fallbacks(&self.db, &primary, &chain) {
+        while let Err(error) = write(&self.db, |tx| {
+            store::set_model_fallbacks(tx, &primary, &chain)
+        }) {
             attempts += 1;
             assert!(attempts < 50, "add_alias keeps failing: {error}");
             std::thread::sleep(Duration::from_millis(20));

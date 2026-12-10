@@ -12,7 +12,6 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::probe::estimate::{ProbeEstimate, estimate_run};
 use crate::llm::router::RoutingSnapshot;
-use crate::with_db_blocking;
 
 /// Estimates an already planned run; prices come from the overrides, then the catalogue.
 pub(super) async fn estimate_planned(
@@ -23,7 +22,9 @@ pub(super) async fn estimate_planned(
         book
     } else {
         let llm = Arc::clone(&state.llm);
-        with_db_blocking(state, move |connection| llm.price_book_with(connection)).await?
+        state
+            .db_blocking(move |connection| llm.price_book_with(connection))
+            .await?
     };
     Ok(estimate_run(
         &planned.plan,

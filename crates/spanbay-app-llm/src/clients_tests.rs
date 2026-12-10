@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+use spanbay_store::write;
 
 use super::uc_support::{Fx, chat, post, upstream_saying, watch_rows, watch_status};
 use super::{
@@ -531,12 +532,9 @@ fn a_file_another_client_took_over_is_skipped_and_leaves_the_ledger() {
     assert!(rotated.files.updated.is_empty());
     assert_eq!(rotated.files.skipped.len(), 1, "{:?}", rotated.files);
     assert!(
-        crate::with_connection(&fx.state, |c| crate::llm::store::latest_applied(
-            c,
-            &a.client.id
-        ))
-        .unwrap()
-        .is_empty()
+        crate::llm::store::latest_applied(&fx.state.db().conn().unwrap(), &a.client.id)
+            .unwrap()
+            .is_empty()
     );
     // B's file still holds B's token.
     let inspected = super::client_writers::llm_client_inspect_in(
@@ -799,16 +797,20 @@ async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402()
         failure_kind: None,
     };
     {
-        let store = fx.state.store();
+        let store = fx.state.db().conn().unwrap();
         let id = created.client.id.as_str();
-        for (client_id, currency, cost) in [
+        let deltas: Vec<_> = [
             (id, "USD", 5_000),
             (id, "EUR", 9_000),
             ("other", "USD", 9_000),
-        ] {
-            crate::llm::store::upsert_rollup(store.connection(), &row(client_id, currency, cost))
-                .unwrap();
-        }
+        ]
+        .into_iter()
+        .map(|(client_id, currency, cost)| row(client_id, currency, cost))
+        .collect();
+        write(&store, |tx| {
+            crate::llm::store::upsert_rollup_batch(tx, &deltas)
+        })
+        .unwrap();
     }
     let budget = |daily_budget_micro| ClientPolicyInput {
         limits: ClientLimits {

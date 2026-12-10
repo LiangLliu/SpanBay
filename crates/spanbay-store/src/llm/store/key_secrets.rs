@@ -6,10 +6,11 @@
 
 use rusqlite::{Connection, Row};
 
+use super::ProviderKey;
 use super::keys::{KEY_SELECT_COLUMNS, get_key, key_from_row};
-use super::{ProviderKey, db};
-use crate::storage::secrets;
-use spanbay_base::error::AppError;
+use crate::secrets;
+use crate::workspace;
+use crate::{StorageError, Tx};
 use spanbay_base::secrets::SecretRef;
 
 /// A key with its secrets loaded, for routing and sync only: it is never serialized and prints
@@ -70,9 +71,9 @@ pub(super) fn management_token_secret(key_id: &str) -> SecretRef {
 }
 
 /// Deletes every secret of a key (its API key and its management token).
-pub(super) fn delete_key_secrets(connection: &Connection, key_id: &str) -> Result<(), AppError> {
-    secrets::delete(connection, SecretRef::llm_key(key_id).as_str())?;
-    secrets::delete(connection, management_token_secret(key_id).as_str())?;
+pub(super) fn delete_key_secrets(tx: &Tx<'_>, key_id: &str) -> Result<(), StorageError> {
+    secrets::delete(tx, SecretRef::llm_key(key_id).as_str())?;
+    secrets::delete(tx, management_token_secret(key_id).as_str())?;
     Ok(())
 }
 
@@ -80,8 +81,8 @@ pub(super) fn delete_key_secrets(connection: &Connection, key_id: &str) -> Resul
 /// plaintext, nothing that is serialized does.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn list_resolved_keys(connection: &Connection) -> Result<Vec<ResolvedKey>, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn list_resolved_keys(connection: &Connection) -> Result<Vec<ResolvedKey>, StorageError> {
     let mut scopes = None;
     list_resolved_keys_with_scopes(connection, &mut scopes)
 }
@@ -91,23 +92,19 @@ pub fn list_resolved_keys(connection: &Connection) -> Result<Vec<ResolvedKey>, A
 pub fn list_resolved_keys_with_scopes(
     connection: &Connection,
     scopes: &mut Option<spanbay_model::variables::VariableScopes>,
-) -> Result<Vec<ResolvedKey>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "{KEY_SELECT_COLUMNS}, ks.value_text, s.value_text \
+) -> Result<Vec<ResolvedKey>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "{KEY_SELECT_COLUMNS}, ks.value_text, s.value_text \
              FROM llm_keys k \
              LEFT JOIN secrets s ON s.secret_ref = 'llm.key.' || k.id || '.management_token' \
              LEFT JOIN secrets ks ON ks.secret_ref = 'llm.key.' || k.id \
              ORDER BY k.provider_id, k.position, k.name, k.id"
-        ))
-        .map_err(db)?;
+    ))?;
     let raw_rows: Vec<(ProviderKey, Option<String>, Option<String>)> = statement
         .query_map([], |row: &Row<'_>| {
             Ok((key_from_row(row)?, row.get(22)?, row.get(23)?))
-        })
-        .map_err(db)?
-        .collect::<Result<_, _>>()
-        .map_err(db)?;
+        })?
+        .collect::<Result<_, _>>()?;
     drop(statement);
 
     let mut resolved = Vec::with_capacity(raw_rows.len());
@@ -115,7 +112,7 @@ pub fn list_resolved_keys_with_scopes(
         let secret = if let Some(global_key) = key.global_secret_ref.as_deref() {
             let s = match scopes.as_ref() {
                 Some(s) => s,
-                None => scopes.insert(crate::storage::resolve_global_scopes_on(connection)?),
+                None => scopes.insert(workspace::resolve_global_scopes(connection)?),
             };
             s.resolve_plain(&format!(
                 "{}{global_key}",
@@ -142,18 +139,18 @@ pub fn list_resolved_keys_with_scopes(
 /// The key with `id`, with its secrets loaded.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_resolved_key(
     connection: &Connection,
     id: &str,
-) -> Result<Option<ResolvedKey>, AppError> {
+) -> Result<Option<ResolvedKey>, StorageError> {
     let Some(key) = get_key(connection, id)? else {
         return Ok(None);
     };
     let scopes = key
         .global_secret_ref
         .is_some()
-        .then(|| crate::storage::resolve_global_scopes_on(connection))
+        .then(|| workspace::resolve_global_scopes(connection))
         .transpose()?;
     resolve_key_with_scopes(connection, key, scopes.as_ref()).map(Some)
 }
@@ -162,7 +159,7 @@ fn resolve_key_with_scopes(
     connection: &Connection,
     key: ProviderKey,
     scopes: Option<&spanbay_model::variables::VariableScopes>,
-) -> Result<ResolvedKey, AppError> {
+) -> Result<ResolvedKey, StorageError> {
     let secret = if let Some(global_key) = key.global_secret_ref.as_deref() {
         scopes
             .and_then(|s| {
@@ -192,13 +189,13 @@ fn resolve_key_with_scopes(
 /// never contain it.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the key does not exist or holds no secret, [`AppError::Database`]
+/// [`StorageError::NotFound`] when the key does not exist or holds no secret, [`StorageError::Sqlite`]
 /// on SQLite failure.
-pub fn reveal_key(connection: &Connection, id: &str) -> Result<String, AppError> {
+pub fn reveal_key(connection: &Connection, id: &str) -> Result<String, StorageError> {
     let key = get_key(connection, id)?
-        .ok_or_else(|| AppError::not_found(format!("key {id} not found")))?;
+        .ok_or_else(|| StorageError::not_found(format!("key {id} not found")))?;
     if let Some(global_key) = key.global_secret_ref.as_deref() {
-        let scopes = crate::storage::resolve_global_scopes_on(connection)?;
+        let scopes = workspace::resolve_global_scopes(connection)?;
         return scopes
             .resolve_plain(&format!(
                 "{}{global_key}",
@@ -206,37 +203,37 @@ pub fn reveal_key(connection: &Connection, id: &str) -> Result<String, AppError>
             ))
             .filter(|secret| !secret.is_empty())
             .ok_or_else(|| {
-                AppError::not_found(format!(
+                StorageError::not_found(format!(
                     "global variable `{global_key}` has no value for key {id}"
                 ))
             });
     }
     secrets::get(connection, SecretRef::llm_key(id).as_str())?
         .filter(|secret| !secret.is_empty())
-        .ok_or_else(|| AppError::not_found("the key holds no secret"))
+        .ok_or_else(|| StorageError::not_found("the key holds no secret"))
 }
 
 /// Stores or clears the management (console) token of a key, write-only: `None` or a blank token
 /// removes it.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the key does not exist, [`AppError::Database`] otherwise.
+/// [`StorageError::NotFound`] when the key does not exist, [`StorageError::Sqlite`] otherwise.
 pub fn set_key_management_token(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key_id: &str,
     token: Option<&str>,
     now_ms: i64,
-) -> Result<(), AppError> {
-    if get_key(connection, key_id)?.is_none() {
-        return Err(AppError::not_found(format!("key {key_id} not found")));
+) -> Result<(), StorageError> {
+    if get_key(tx, key_id)?.is_none() {
+        return Err(StorageError::not_found(format!("key {key_id} not found")));
     }
     let secret_ref = management_token_secret(key_id);
     match token.map(str::trim).filter(|token| !token.is_empty()) {
         Some(token) => {
-            secrets::put(connection, secret_ref.as_str(), token, now_ms)?;
+            secrets::put(tx, secret_ref.as_str(), token, now_ms)?;
         }
         None => {
-            secrets::delete(connection, secret_ref.as_str())?;
+            secrets::delete(tx, secret_ref.as_str())?;
         }
     }
     Ok(())

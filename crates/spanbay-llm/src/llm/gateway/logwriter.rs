@@ -18,20 +18,20 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_store::{DbConn, DbConnection, write};
+
+use super::auth::SeenTokens;
 use crate::llm::capture::{
     BoundedBody, CAPTURE_MAX_BYTES, CaptureSource, LogOutcome, RawExchange, redact_exchange_hiding,
     redact_row_texts, redact_text, should_capture,
 };
 use crate::llm::capture_record::CapturedFrames;
 use crate::llm::events::LlmEvent;
-use crate::llm::runtime::{DbConn, LlmRuntime, now_ms};
+use crate::llm::runtime::{LlmRuntime, now_ms};
 use crate::llm::store::{self, LogWrite, PruneLimits, RequestLogEntry};
 use crate::llm::usage::{CostUsage, PriceResolution, RollupDelta};
-use spanbay_base::error::AppError;
-use spanbay_base::logging::{LogLevel, log_line};
-use spanbay_store::DbConnection;
-
-use super::auth::SeenTokens;
 
 /// Jobs that may wait for the writer.
 pub(crate) const LOG_QUEUE: usize = 1024;
@@ -566,7 +566,13 @@ impl Writer {
             deltas.push(delta);
         }
         // Best effort, like the rows they stand for, in one WAL transaction.
-        let _ = store::upsert_rollup_batch(connection, &deltas);
+        if let Err(error) = write(connection, |tx| store::upsert_rollup_batch(tx, &deltas)) {
+            log_line(
+                LogLevel::Warn,
+                "llm.gateway",
+                &format!("overflow rollups not stored: {error}"),
+            );
+        }
     }
     /// How long to wait for the next job before something else is due.
     fn wait(&self) -> Duration {
@@ -641,7 +647,9 @@ impl Writer {
         self.verified_marks.insert(client.to_owned(), now);
         if let Some(connection) = self.connection.as_ref() {
             // A failed write only leaves the client unverified until the next passed request.
-            let _ = store::mark_client_verified(connection, client, entry.ts_ms);
+            let _ = write(connection, |tx| {
+                store::mark_client_verified(tx, client, entry.ts_ms)
+            });
         }
     }
 
@@ -659,7 +667,7 @@ impl Writer {
 
     fn connection(&mut self) -> Option<&DbConnection> {
         if self.connection.is_none() {
-            self.connection = self.runtime().and_then(|llm| llm.db().open().ok());
+            self.connection = self.runtime().and_then(|llm| llm.conn().ok());
         }
         self.connection.as_deref()
     }
@@ -674,7 +682,7 @@ impl Writer {
         let retention = llm.settings().ai.providers.usage_retention_days;
         if let Some(connection) = self.connection() {
             // Best effort: a failed prune is retried at the next trigger.
-            let _ = store::prune_usage(connection, retention, now_ms());
+            let _ = write(connection, |tx| store::prune_usage(tx, retention, now_ms()));
         }
     }
 
@@ -730,7 +738,7 @@ impl Writer {
         self.capture_bytes_estimate = None;
         let limits = PruneLimits::default();
         if let Some(connection) = self.connection() {
-            let _ = store::prune_log(connection, &limits, now_ms());
+            let _ = write(connection, |tx| store::prune_log(tx, &limits, now_ms()));
         }
     }
 
@@ -901,7 +909,7 @@ impl Writer {
                     rollup: item.rollup.as_ref(),
                 })
                 .collect();
-            let mut results = match store::insert_log_batch(connection, &writes) {
+            let mut results = match write(connection, |tx| store::insert_log_batch(tx, &writes)) {
                 Ok(res) => res,
                 Err(_) => {
                     self.dropped
@@ -919,14 +927,16 @@ impl Writer {
                     })
                 {
                     item.entry.request_id = Some(store::new_request_id());
-                    *res = store::insert_log(
-                        connection,
-                        &LogWrite {
-                            entry: &item.entry,
-                            capture: item.captured.as_ref(),
-                            rollup: item.rollup.as_ref(),
-                        },
-                    );
+                    *res = write(connection, |tx| {
+                        store::insert_log(
+                            tx,
+                            &LogWrite {
+                                entry: &item.entry,
+                                capture: item.captured.as_ref(),
+                                rollup: item.rollup.as_ref(),
+                            },
+                        )
+                    });
                 }
             }
             results
@@ -1102,6 +1112,8 @@ mod tests {
 
     use std::sync::Arc;
 
+    use spanbay_store::write;
+
     use super::{LogJob, LogQueue};
     use crate::llm::runtime::now_ms;
     use crate::llm::store::{self, RequestLogEntry};
@@ -1220,15 +1232,17 @@ mod tests {
 
     #[test]
     fn snapshot_failure_does_not_poison_extra_headers_cache_or_leak_capture() {
-        use crate::llm::capture::RawExchange;
-        use crate::llm::runtime::{DbHandle, LlmRuntime};
-        use crate::llm::wire::Protocol;
         use spanbay_model::settings::Settings;
+        use spanbay_store::Db;
+
+        use crate::llm::capture::RawExchange;
+        use crate::llm::runtime::LlmRuntime;
+        use crate::llm::wire::Protocol;
 
         let h = super::super::tests::Harness::build(|_| {});
         let broken_llm = Arc::new(
             LlmRuntime::new(
-                DbHandle::Unavailable,
+                Db::open_in_memory().unwrap(),
                 Arc::new(Settings::default()),
                 Arc::clone(h.llm.secrets()),
             )
@@ -1243,7 +1257,7 @@ mod tests {
             Arc::default(),
         );
         // Give the writer a live SQLite connection while `broken_llm.snapshot_blocking()` fails.
-        writer.connection = Some(h.llm.db().open().unwrap());
+        writer.connection = Some(h.llm.conn().unwrap());
         let mut job = LogJob::from_entry(RequestLogEntry {
             ts_ms: now_ms(),
             source: "api".into(),
@@ -1380,14 +1394,16 @@ mod tests {
 
     #[test]
     fn captures_over_cap_keeps_estimate_unset_when_query_fails() {
-        use crate::llm::capture::CAPTURE_MAX_BYTES;
-        use crate::llm::runtime::{DbHandle, LlmRuntime};
         use spanbay_model::settings::Settings;
+        use spanbay_store::Db;
+
+        use crate::llm::capture::CAPTURE_MAX_BYTES;
+        use crate::llm::runtime::LlmRuntime;
 
         let h = super::super::tests::Harness::build(|_| {});
         let broken_llm = Arc::new(
             LlmRuntime::new(
-                DbHandle::Unavailable,
+                Db::open_in_memory().unwrap(),
                 Arc::new(Settings::default()),
                 Arc::clone(h.llm.secrets()),
             )
@@ -1417,11 +1433,13 @@ mod tests {
 
     #[test]
     fn an_unreadable_secret_store_drops_captures_and_withholds_free_text() {
-        use crate::llm::capture::RawExchange;
-        use crate::llm::runtime::{DbHandle, LlmRuntime};
         use spanbay_base::error::AppError;
         use spanbay_base::secrets::{SecretHint, SecretStore};
         use spanbay_model::settings::Settings;
+        use spanbay_store::Db;
+
+        use crate::llm::capture::RawExchange;
+        use crate::llm::runtime::LlmRuntime;
 
         struct BrokenSecrets;
         impl SecretStore for BrokenSecrets {
@@ -1454,20 +1472,22 @@ mod tests {
             &["k"],
             &[model],
         );
-        store::save_pricing(
-            &h.db,
-            crate::llm::model_catalog::ModelPricing {
-                mode: crate::llm::model_catalog::PricingMode::Custom,
-                input_per_mtok: Some(1.0),
-                output_per_mtok: Some(1.0),
-                ..crate::llm::model_catalog::ModelPricing::dynamic("p", model)
-            },
-            1,
-        )
+        write(&h.db, |tx| {
+            store::save_pricing(
+                tx,
+                crate::llm::model_catalog::ModelPricing {
+                    mode: crate::llm::model_catalog::PricingMode::Custom,
+                    input_per_mtok: Some(1.0),
+                    output_per_mtok: Some(1.0),
+                    ..crate::llm::model_catalog::ModelPricing::dynamic("p", model)
+                },
+                1,
+            )
+        })
         .unwrap();
         let llm = Arc::new(
             LlmRuntime::new(
-                DbHandle::path(h.path.clone()),
+                Db::open(h.path.clone()).unwrap(),
                 Arc::new(Settings::default()),
                 Arc::new(BrokenSecrets),
             )
@@ -1594,16 +1614,18 @@ mod tests {
             &["k"],
             &[&model],
         );
-        store::save_pricing(
-            &h.db,
-            crate::llm::model_catalog::ModelPricing {
-                mode: crate::llm::model_catalog::PricingMode::Custom,
-                input_per_mtok: Some(1.0),
-                output_per_mtok: Some(1.0),
-                ..crate::llm::model_catalog::ModelPricing::dynamic("p", &model)
-            },
-            1,
-        )
+        write(&h.db, |tx| {
+            store::save_pricing(
+                tx,
+                crate::llm::model_catalog::ModelPricing {
+                    mode: crate::llm::model_catalog::PricingMode::Custom,
+                    input_per_mtok: Some(1.0),
+                    output_per_mtok: Some(1.0),
+                    ..crate::llm::model_catalog::ModelPricing::dynamic("p", &model)
+                },
+                1,
+            )
+        })
         .unwrap();
         let queue = LogQueue::spawn(Arc::clone(&h.llm), Arc::default(), 16).unwrap();
         queue.submit(LogJob::from_entry(RequestLogEntry {
@@ -1643,10 +1665,12 @@ mod tests {
 
     #[test]
     fn overflow_rollup_redacts_when_readable_and_withholds_when_unreadable() {
-        use crate::llm::runtime::{DbHandle, LlmRuntime};
         use spanbay_base::error::AppError;
         use spanbay_base::secrets::{SecretHint, SecretStore};
         use spanbay_model::settings::Settings;
+        use spanbay_store::Db;
+
+        use crate::llm::runtime::LlmRuntime;
 
         struct BrokenSecrets;
         impl SecretStore for BrokenSecrets {
@@ -1681,21 +1705,23 @@ mod tests {
                 &["k"],
                 &[&model],
             );
-            store::save_pricing(
-                &h.db,
-                crate::llm::model_catalog::ModelPricing {
-                    mode: crate::llm::model_catalog::PricingMode::Custom,
-                    input_per_mtok: Some(1.0),
-                    output_per_mtok: Some(1.0),
-                    ..crate::llm::model_catalog::ModelPricing::dynamic("p", &model)
-                },
-                1,
-            )
+            write(&h.db, |tx| {
+                store::save_pricing(
+                    tx,
+                    crate::llm::model_catalog::ModelPricing {
+                        mode: crate::llm::model_catalog::PricingMode::Custom,
+                        input_per_mtok: Some(1.0),
+                        output_per_mtok: Some(1.0),
+                        ..crate::llm::model_catalog::ModelPricing::dynamic("p", &model)
+                    },
+                    1,
+                )
+            })
             .unwrap();
             let llm = if unavailable {
                 Arc::new(
                     LlmRuntime::new(
-                        DbHandle::path(h.path.clone()),
+                        Db::open(h.path.clone()).unwrap(),
                         Arc::new(Settings::default()),
                         Arc::new(BrokenSecrets),
                     )
@@ -1756,10 +1782,12 @@ mod drain_tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use super::super::tests::Harness;
-    use crate::llm::runtime::{DbHandle, LlmRuntime};
-    use crate::llm::store::{self, LogPage, RequestLogEntry};
     use spanbay_model::settings::Settings;
+    use spanbay_store::Db;
+
+    use super::super::tests::Harness;
+    use crate::llm::runtime::LlmRuntime;
+    use crate::llm::store::{self, LogPage, RequestLogEntry};
 
     /// A dropped runtime must not lose the rows it queued: each job carries the runtime until
     /// the writer stored it.
@@ -1769,7 +1797,7 @@ mod drain_tests {
         let path = h.path.clone();
         let llm = Arc::new(
             LlmRuntime::new(
-                DbHandle::path(path.clone()),
+                Db::open(path.clone()).unwrap(),
                 Arc::new(Settings::default()),
                 Arc::clone(h.llm.secrets()),
             )
@@ -1792,7 +1820,7 @@ mod drain_tests {
         drop(queue);
         drop(llm);
 
-        let reader = DbHandle::path(path).open().unwrap();
+        let reader = Db::open(path).unwrap().conn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let page = store::list_log(

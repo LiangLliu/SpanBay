@@ -320,9 +320,7 @@ fn a_stalled_log_writer_never_delays_a_request() {
 
     // Stall the writer: hold the database write lock, so its insert can only wait.
     let db = rig.state.data_dirs().unwrap().db.clone();
-    let locker = spanbay_core::llm::runtime::DbHandle::path(db)
-        .open()
-        .unwrap();
+    let locker = spanbay_core::store::Db::open(db).unwrap().conn().unwrap();
     locker.busy_timeout(Duration::from_secs(30)).unwrap();
     locker.execute_batch("BEGIN IMMEDIATE").unwrap();
     for _ in 0..CALLS {

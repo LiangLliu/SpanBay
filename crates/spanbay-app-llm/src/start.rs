@@ -12,16 +12,17 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use spanbay_model::model_catalog::MODELS_DEV_URL;
+use spanbay_store::write;
 
 use super::model_catalog::{AUTO_SYNC_FIRST_DELAY, AUTO_SYNC_RECHECK, spawn_auto_sync};
-use super::{current_time_ms, llm_probe_recover_impl, start_balance_scheduler, with_db_blocking};
+use super::{current_time_ms, llm_probe_recover_impl, start_balance_scheduler};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::catalog;
 use crate::llm::gateway::GatewayError;
 use crate::llm::store::{self, PruneLimits};
 use crate::logging::{LogLevel, log_line};
-use spanbay_model::model_catalog::MODELS_DEV_URL;
 
 /// How the shell (or a test) drives [`llm_start_routine_impl`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -135,22 +136,28 @@ pub async fn llm_start_routine_impl(state: &AppState, options: StartOptions) -> 
         ),
     }
 
-    match with_db_blocking(state, |connection| {
-        Ok(catalog::status(connection)?.is_some())
-    })
-    .await
+    match state
+        .db_blocking(|connection| -> Result<_, AppError> {
+            Ok(catalog::status(connection)?.is_some())
+        })
+        .await
     {
         Ok(ready) => report.catalog_ready = ready,
         Err(error) => warn(&mut report, "model catalog", &error),
     }
 
     let retention_days = state.settings().ai.providers.usage_retention_days;
-    match with_db_blocking(state, move |connection| {
-        let pruned = store::prune_log(connection, &PruneLimits::default(), current_time_ms())?;
-        store::prune_usage(connection, retention_days, current_time_ms())?;
-        Ok(pruned)
-    })
-    .await
+    match state
+        .db_blocking(move |connection| -> Result<_, AppError> {
+            let pruned = write(connection, |tx| {
+                store::prune_log(tx, &PruneLimits::default(), current_time_ms())
+            })?;
+            write(connection, |tx| {
+                store::prune_usage(tx, retention_days, current_time_ms())
+            })?;
+            Ok(pruned)
+        })
+        .await
     {
         Ok(pruned) => {
             report.log_rows_pruned = pruned.rows_deleted;

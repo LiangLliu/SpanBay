@@ -7,12 +7,13 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::agent;
 
 use crate::agent::model::AgentToolPolicy;
 use crate::agent::permissions::{NO_TOOL_ALLOW, PINNED_RULES, PermissionAction, PermissionRule};
 use crate::error::AppError;
 
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 
 /// One safety rule as the settings page lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +31,7 @@ pub struct BlockedRule {
 /// # Errors
 /// A storage failure.
 pub fn agent_tool_policy_list_impl(state: &AppState) -> Result<Vec<AgentToolPolicy>, AppError> {
-    state.store().list_tool_policy().map_err(into_app_error)
+    Ok(agent::list_tool_policy(&*state.db().conn()?)?)
 }
 
 /// Sets the policy of `tool_key`, or removes it (`None`: back to the permission mode's default,
@@ -54,18 +55,19 @@ pub fn agent_tool_policy_set_impl(
             "`{tool_key}` can only be allowed once or with a narrow rule, never as a whole tool"
         )));
     }
-    let store = state.store();
     match policy {
         Some(policy) => {
             let stored = AgentToolPolicy {
                 tool_key: tool_key.to_owned(),
                 policy,
             };
-            store.set_tool_policy(&stored).map_err(into_app_error)?;
+            state.db().write(|tx| agent::set_tool_policy(tx, &stored))?;
             Ok(Some(stored))
         }
         None => {
-            store.delete_tool_policy(tool_key).map_err(into_app_error)?;
+            state
+                .db()
+                .write(|tx| agent::delete_tool_policy(tx, tool_key))?;
             Ok(None)
         }
     }
@@ -81,10 +83,7 @@ pub fn agent_permission_rule_list_impl(
     session_id: Option<&str>,
     workspace_dir: Option<&str>,
 ) -> Result<Vec<PermissionRule>, AppError> {
-    let mut rules = state
-        .store()
-        .list_permission_rules(session_id)
-        .map_err(into_app_error)?;
+    let mut rules = agent::list_permission_rules(&*state.db().conn()?, session_id)?;
     if let Some(dir) = workspace_dir {
         let target = crate::platform::normalize_display_path(Path::new(dir));
         rules.retain(|rule| {
@@ -105,10 +104,9 @@ pub fn agent_permission_rule_delete_impl(
     state: &AppState,
     rule_id: &str,
 ) -> Result<bool, AppError> {
-    state
-        .store()
-        .delete_permission_rule(rule_id)
-        .map_err(into_app_error)
+    Ok(state
+        .db()
+        .write(|tx| agent::delete_permission_rule(tx, rule_id))?)
 }
 
 /// The safety rules the shell tool refuses in every permission mode: the pinned defaults first,
@@ -196,15 +194,20 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         let save = |dir: Option<&str>| {
             state
-                .store()
-                .save_permission_rule(&PermissionRule {
-                    id: String::new(),
-                    session_id: None,
-                    workspace_dir: dir.map(str::to_owned),
-                    tool_pattern: "shell".to_owned(),
-                    arg_pattern: Some("cargo test *".to_owned()),
-                    action: PermissionAction::Allow,
-                    created_at_ms: 0,
+                .db()
+                .write(|tx| {
+                    agent::save_permission_rule(
+                        tx,
+                        &PermissionRule {
+                            id: String::new(),
+                            session_id: None,
+                            workspace_dir: dir.map(str::to_owned),
+                            tool_pattern: "shell".to_owned(),
+                            arg_pattern: Some("cargo test *".to_owned()),
+                            action: PermissionAction::Allow,
+                            created_at_ms: 0,
+                        },
+                    )
                 })
                 .unwrap()
         };
@@ -228,8 +231,9 @@ mod tests {
             ("win-verbatim", r"\\?\C:\work\win2"),
         ] {
             state
-                .store()
-                .connection()
+                .db()
+                .conn()
+                .unwrap()
                 .execute(
                     "INSERT INTO agent_permission_rules \
                      (id, session_id, workspace_dir, tool_pattern, arg_pattern, action, created_at_ms) \

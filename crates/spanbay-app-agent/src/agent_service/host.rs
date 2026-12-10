@@ -1,9 +1,9 @@
 //! The run loop's environment over a real `AppState`: persistence, permissions, approvals, tool
 //! execution, events and the run's concurrency slot.
 //!
-//! Single responsibility: implement [`RunHost`] for one run. Every store call runs on the blocking
-//! pool with a cloned `AppState` (the store lock is taken inside the blocking closure, never held
-//! across an `.await`, and the secret store is never called while it is held). The run's status,
+//! Single responsibility: implement [`RunHost`] for one run. Every database call runs on the blocking
+//! pool with a cloned `AppState` (the connection is borrowed inside the blocking closure, never
+//! held across an `.await`, and the secret store is never called while it is held). The run's status,
 //! its summary row and the attention snapshot are kept in step by [`ServiceHost::set_status`].
 
 use std::path::PathBuf;
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
+use spanbay_store::{agent, write};
 
 use crate::agent::approvals::{ApprovalOutcome, RuleContext};
 use crate::agent::attachments::DocumentSupport;
@@ -48,7 +49,6 @@ use crate::error::AppError;
 use crate::llm::hub::{HubDocumentSource, HubImage, HubMessage, HubPart, HubUsage};
 use crate::secrets::redact_secrets;
 use crate::settings::{Settings, ToolApproval};
-use crate::workspace::WorkspaceStore;
 
 use super::attachments::resolve_for_model;
 use super::changes::{apply_journaled, journals};
@@ -56,7 +56,7 @@ use super::resolve::{Resolved, fingerprint, plan_allows, resolve};
 use super::tools::Role;
 use super::untracked::UntrackedWatch;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 /// Why Plan mode refuses a call.
 const PLAN_REFUSAL: &str = "Plan mode is read-only";
@@ -116,21 +116,24 @@ const fn strictness(mode: ToolApproval) -> u8 {
 /// parent chat's current mode, so switching the parent to a stricter mode binds a
 /// running child at its next call. `None` when the chat is gone.
 #[cfg(test)]
-pub(super) fn session_mode(store: &WorkspaceStore, session_id: &str) -> Option<ToolApproval> {
-    session_mode_checked(store, session_id).ok().flatten()
+pub(super) fn session_mode(
+    connection: &spanbay_store::DbConnection,
+    session_id: &str,
+) -> Option<ToolApproval> {
+    session_mode_checked(connection, session_id).ok().flatten()
 }
 
 /// Checked variant of [`session_mode`] that propagates storage failures so `plan_call` fails
 /// closed instead of silently falling back to a stale mode.
 fn session_mode_checked(
-    store: &WorkspaceStore,
+    connection: &spanbay_store::DbConnection,
     session_id: &str,
-) -> Result<Option<ToolApproval>, crate::workspace::StorageError> {
-    let Some(session) = store.get_agent_session(session_id)? else {
+) -> Result<Option<ToolApproval>, spanbay_store::StorageError> {
+    let Some(session) = agent::get_agent_session(connection, session_id)? else {
         return Ok(None);
     };
     let parent = match session.parent_session_id.as_deref() {
-        Some(id) => store.get_agent_session(id)?,
+        Some(id) => agent::get_agent_session(connection, id)?,
         None => None,
     };
     Ok(Some(parent.map_or(session.permission_mode, |parent| {
@@ -186,13 +189,9 @@ pub(super) fn store_user_message(
     state: &AppState,
     message: &AgentMessage,
 ) -> Result<AgentMessage, AppError> {
-    let store = state.store();
-    let mut stored = store
-        .append_agent_message(message)
-        .map_err(into_app_error)?;
-    let mut linked = store
-        .list_message_attachments(std::slice::from_ref(&stored.id))
-        .map_err(into_app_error)?;
+    let store = state.db().conn()?;
+    let mut stored = write(&store, |tx| agent::append_agent_message(tx, message))?;
+    let mut linked = agent::list_message_attachments(&store, std::slice::from_ref(&stored.id))?;
     if let Some(attachments) = linked.remove(&stored.id) {
         stored.attachments = attachments;
     }
@@ -201,7 +200,10 @@ pub(super) fn store_user_message(
 
 /// Writes the run's summary row; a failure only loses a progress marker.
 pub(super) async fn persist_run(state: &AppState, summary: AgentRunSummary) {
-    let _ = blocking(state, move |state| state.store().update_agent_run(&summary)).await;
+    let _ = blocking(state, move |state| {
+        state.db().write(|tx| agent::update_agent_run(tx, &summary))
+    })
+    .await;
 }
 
 /// What the model reads after `submit_plan`, how the gate resolved and whether the run ends after
@@ -812,12 +814,15 @@ impl ServiceHost {
     async fn save_extras(&self) {
         let (run, currency) = (Arc::clone(&self.run), self.run.summary().cost_currency);
         let _ = blocking(&self.state, move |state| {
-            state.store().set_agent_run_extras(
-                &run.run_id,
-                currency.as_deref(),
-                run.awake_ms(),
-                run.approval_timed_out(),
-            )
+            state.db().write(|tx| {
+                agent::set_agent_run_extras(
+                    tx,
+                    &run.run_id,
+                    currency.as_deref(),
+                    run.awake_ms(),
+                    run.approval_timed_out(),
+                )
+            })
         })
         .await;
     }
@@ -937,8 +942,8 @@ impl RunHost for ServiceHost {
         );
         let (messages, user_texts, max_user_seq, parent_user_texts, used) =
             blocking(&self.state, move |state| {
-                let store = state.store();
-                let mut messages = store.list_model_history(&id).map_err(into_app_error)?;
+                let store = state.db().conn()?;
+                let mut messages = agent::list_model_history(&store, &id)?;
                 // Collect user-authored text BEFORE `attach_skills` and excluding both structurally
                 // marked `meta.contexts` and legacy `<context ...>` blocks so mentioned external
                 // files or HTTP history can never inject trusted hosts into `seen_hosts`.
@@ -954,8 +959,7 @@ impl RunHost for ServiceHost {
                     }
                 }
                 let parent_user_texts: Vec<String> = match parent_id {
-                    Some(pid) => store
-                        .list_model_history(&pid)
+                    Some(pid) => agent::list_model_history(&store, &pid)
                         .unwrap_or_default()
                         .iter()
                         .filter(|m| m.role == AgentRole::User && !m.meta.system)
@@ -1127,8 +1131,8 @@ impl RunHost for ServiceHost {
         );
         let _ = blocking(&self.state, move |state| {
             state
-                .store()
-                .upsert_partial_assistant_fast(&session, &run, &id, parts)
+                .db()
+                .write(|tx| agent::upsert_partial_assistant_fast(tx, &session, &run, &id, parts))
         })
         .await;
     }
@@ -1136,8 +1140,10 @@ impl RunHost for ServiceHost {
     async fn save_assistant(&self, draft: AssistantDraft) -> Result<AgentMessage, AppError> {
         let message = self.assistant_message(draft);
         blocking(&self.state, move |state| {
-            let store = state.store();
-            store.append_agent_message(&message).map_err(into_app_error)
+            state
+                .db()
+                .write(|tx| agent::append_agent_message(tx, &message))
+                .map_err(AppError::from)
         })
         .await?
     }
@@ -1154,10 +1160,10 @@ impl RunHost for ServiceHost {
             Vec::new(),
         );
         blocking(&self.state, move |state| {
-            let store = state.store();
-            store
-                .append_assistant_with_pending_results(&assistant, &tool)
-                .map_err(into_app_error)
+            state
+                .db()
+                .write(|tx| agent::append_assistant_with_pending_results(tx, &assistant, &tool))
+                .map_err(AppError::from)
         })
         .await?
     }
@@ -1174,10 +1180,10 @@ impl RunHost for ServiceHost {
         // A message deleted meanwhile leaves no slot to fill; the result is simply not stored.
         blocking(&self.state, move |state| {
             state
-                .store()
-                .update_tool_result_part(&message_id, &call_id, &result)
+                .db()
+                .write(|tx| agent::update_tool_result_part(tx, &message_id, &call_id, &result))
                 .map(|_| ())
-                .map_err(into_app_error)
+                .map_err(AppError::from)
         })
         .await?
     }
@@ -1200,10 +1206,10 @@ impl RunHost for ServiceHost {
                 updates.push((call_id.as_str(), part));
             }
             state
-                .store()
-                .update_tool_result_parts(&message_id, &updates)
+                .db()
+                .write(|tx| agent::update_tool_result_parts(tx, &message_id, &updates))
                 .map(|_| ())
-                .map_err(into_app_error)
+                .map_err(AppError::from)
         })
         .await?
     }
@@ -1227,15 +1233,18 @@ impl RunHost for ServiceHost {
         );
         blocking(&self.state, move |state| {
             state
-                .store()
-                .append_compaction_summary(
-                    &session,
-                    Some(&run),
-                    vec![HubPart::text(text)],
-                    &through,
-                    skills,
-                )
-                .map_err(into_app_error)
+                .db()
+                .write(|tx| {
+                    agent::append_compaction_summary(
+                        tx,
+                        &session,
+                        Some(&run),
+                        vec![HubPart::text(text)],
+                        &through,
+                        skills,
+                    )
+                })
+                .map_err(AppError::from)
         })
         .await?
     }
@@ -1265,7 +1274,7 @@ impl RunHost for ServiceHost {
             requested_ms,
         };
         let written = blocking(&self.state, move |state| {
-            state.store().upsert_tool_call(&record)
+            state.db().write(|tx| agent::upsert_tool_call(tx, &record))
         })
         .await;
         if let Err(error) = written
@@ -1337,29 +1346,21 @@ impl RunHost for ServiceHost {
             self.run.approval_timed_out(),
         );
         blocking(&self.state, move |state| {
-            let store = state.store();
-            store.with_transaction(
-                |_| {
-                    store
-                        .add_session_usage(&session, &call_usage, cost_micro, context_tokens)
-                        .map_err(into_app_error)?;
-                    if let Some(parent) = &parent_session {
-                        store
-                            .add_session_usage_rollup(parent, &call_usage, cost_micro)
-                            .map_err(into_app_error)?;
-                    }
-                    store.update_agent_run(&proposed).map_err(into_app_error)?;
-                    store
-                        .set_agent_run_extras(
-                            &proposed.run_id,
-                            proposed.cost_currency.as_deref(),
-                            awake_ms,
-                            timed_out,
-                        )
-                        .map_err(into_app_error)
-                },
-                |error| AppError::database(error.to_string()),
-            )
+            state.db().write(|tx| -> Result<(), AppError> {
+                agent::add_session_usage(tx, &session, &call_usage, cost_micro, context_tokens)?;
+                if let Some(parent) = &parent_session {
+                    agent::add_session_usage_rollup(tx, parent, &call_usage, cost_micro)?;
+                }
+                agent::update_agent_run(tx, &proposed)?;
+                agent::set_agent_run_extras(
+                    tx,
+                    &proposed.run_id,
+                    proposed.cost_currency.as_deref(),
+                    awake_ms,
+                    timed_out,
+                )?;
+                Ok(())
+            })
         })
         .await??;
         let summary = self.run.update(|summary| {
@@ -1571,25 +1572,21 @@ impl RunHost for ServiceHost {
             })
             .flatten();
         let loaded = blocking(&self.state, move |state| -> Result<_, AppError> {
-            // Read outbound guard needles BEFORE locking `state.store()` so in-memory stores
+            // Read outbound guard needles BEFORE borrowing `state.db()` so in-memory stores
             // (`Backend::Shared`) never contend with themselves.
             let fetch_needles = is_fetch.then(|| {
                 state
                     .secrets()
                     .try_redaction_needles_at_least(crate::agent::secret_guard::MIN_SECRET_CHARS)
             });
-            let store = state.store();
-            let rules = store
-                .list_permission_rules(Some(&rules_chat_id))
-                .map_err(into_app_error)?;
-            let policies = store.list_tool_policy().map_err(into_app_error)?;
-            let mode = session_mode_checked(&store, &session_id).map_err(into_app_error)?;
+            let store = state.db().conn()?;
+            let rules = agent::list_permission_rules(&store, Some(&rules_chat_id))?;
+            let policies = agent::list_tool_policy(&store)?;
+            let mode = session_mode_checked(&store, &session_id)?;
             let same_folder_run = if let Some(folder_key) = folder_key {
                 let mut clash = false;
                 for other_session in other_sessions {
-                    let session = store
-                        .get_agent_session(&other_session)
-                        .map_err(into_app_error)?;
+                    let session = agent::get_agent_session(&store, &other_session)?;
                     if session
                         .and_then(|session| session.workspace_dir)
                         .is_some_and(|dir| {
@@ -2033,8 +2030,8 @@ impl RunHost for ServiceHost {
             // Persist `spill_ref` on the tool-call audit row so watermark-pruned handles also
             // resolve in `agent_tool_output_read_impl` (`read_output`).
             let _ = state
-                .store()
-                .set_tool_call_spill_ref(&session, &call, &call);
+                .db()
+                .write(|tx| agent::set_tool_call_spill_ref(tx, &session, &call, &call));
             Some(written)
         })
         .await
@@ -2047,14 +2044,23 @@ impl RunHost for ServiceHost {
         let chat_id = self.effective_chat_id().to_owned();
         let state = self.state.clone();
         let (todos, changes) = blocking(&state, move |state| {
-            let store = state.store();
-            let todos = store
-                .get_agent_session(&session_id)
+            let store = match state.db().conn() {
+                Ok(store) => store,
+                Err(error) => {
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Warn,
+                        "agent.summary",
+                        &format!("could not borrow database for working state summary: {error}"),
+                    );
+                    return (Vec::new(), Vec::new());
+                }
+            };
+            let todos = agent::get_agent_session(&store, &session_id)
                 .ok()
                 .flatten()
                 .map(|s| s.todos)
                 .unwrap_or_default();
-            let changes = store.list_chat_file_changes(&chat_id).unwrap_or_default();
+            let changes = agent::list_chat_file_changes(&store, &chat_id).unwrap_or_default();
             (todos, changes)
         })
         .await
@@ -2147,7 +2153,17 @@ impl RunHost for ServiceHost {
         let plan = self.role == Role::Main && self.state.agent.plan_active(&id);
         let current = self.resolved();
         let session = blocking(&self.state, move |state| {
-            let session = state.store().get_agent_session(&id).ok().flatten()?;
+            let session = match state.db().conn() {
+                Ok(store) => agent::get_agent_session(&store, &id).ok().flatten()?,
+                Err(error) => {
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Warn,
+                        "agent.step",
+                        &format!("could not borrow database for step config {id}: {error}"),
+                    );
+                    return None;
+                }
+            };
             let fresh = fingerprint(state, &session, plan);
             Some((session, fresh))
         })
@@ -2363,9 +2379,9 @@ mod live_output_tests {
                 card: None,
                 risk: "high",
             };
-            // Hold the store lock so `set_waiting().await` -> `persist_run` blocks on its
+            // Borrow the connection so `set_waiting().await` -> `persist_run` blocks on its
             // first poll, right after `begin_wait()` incremented `root.waits`.
-            let store_guard = host.state.store();
+            let store_guard = host.state.db().conn().unwrap();
             {
                 let waker = Waker::noop();
                 let mut cx = Context::from_waker(waker);
@@ -2495,8 +2511,9 @@ mod live_output_tests {
             slot: None,
         });
         state
-            .store()
-            .connection()
+            .db()
+            .conn()
+            .unwrap()
             .execute("DROP TABLE agent_permission_rules", [])
             .unwrap();
         let call = ToolCall {
@@ -2613,8 +2630,9 @@ mod live_output_tests {
             .put("env.test.bump", "bump-value-12345")
             .unwrap();
         state
-            .store()
-            .connection()
+            .db()
+            .conn()
+            .unwrap()
             .execute_batch("DROP TABLE secrets")
             .unwrap();
 
@@ -2669,8 +2687,9 @@ mod live_output_tests {
 
         // 3. Restore the secret store table: subsequent calls in the SAME run recover automatically.
         state
-            .store()
-            .connection()
+            .db()
+            .conn()
+            .unwrap()
             .execute_batch(
                 "CREATE TABLE secrets (
                     secret_ref TEXT PRIMARY KEY,

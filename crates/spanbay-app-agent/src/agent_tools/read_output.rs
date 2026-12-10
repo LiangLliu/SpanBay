@@ -275,6 +275,8 @@ fn grep_lines(text: &str, regex: &regex::Regex, limit: usize) -> String {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+    use spanbay_store::agent;
+
     use super::*;
     use crate::agent::model::{AgentSessionInput, AgentToolCallRecord};
     use crate::agent::tool_output_files::{SpillCaps, write_spill};
@@ -338,8 +340,8 @@ mod tests {
         );
         write_spill(&root, &owner, "call-1", &full, SpillCaps::DEFAULT, &[]).unwrap();
         state
-            .store()
-            .upsert_tool_call(&kept(&owner, "call-1"))
+            .db()
+            .write(|tx| agent::upsert_tool_call(tx, &kept(&owner, "call-1")))
             .unwrap();
 
         let cap = MARKER_ROOM + 100;

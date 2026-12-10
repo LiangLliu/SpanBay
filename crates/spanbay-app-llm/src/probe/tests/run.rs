@@ -55,7 +55,7 @@ async fn standard_run_records_cells_capabilities_and_logs_while_isolating_creden
         8
     );
     assert_eq!(
-        store::probe_run_results(state.store().connection(), &summary.run_id)
+        store::probe_run_results(&state.db().conn().unwrap(), &summary.run_id)
             .unwrap()
             .len(),
         16
@@ -70,7 +70,7 @@ async fn standard_run_records_cells_capabilities_and_logs_while_isolating_creden
     );
     assert_eq!(
         store::count_log(
-            state.store().connection(),
+            &state.db().conn().unwrap(),
             &LogFilter {
                 source: Some("gateway".to_owned()),
                 ..LogFilter::default()

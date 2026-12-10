@@ -1,12 +1,14 @@
 //! Tests of the price book: resolution precedence, offers, aliases and the page views.
 
+use spanbay_model::model_catalog::{ModelCatalogQuery, PriceBasisKind, PricingMode};
+use spanbay_store::write;
+
 use super::*;
 use crate::llm::catalog::{ModelRecord, apply_sync, list_catalog_families, list_page};
 use crate::llm::store::{
     Provider, effective_priced, resolve_price, save_pricing, save_provider, save_provider_pricing,
 };
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
-use spanbay_model::model_catalog::{ModelCatalogQuery, PriceBasisKind, PricingMode};
 
 fn offer_record(
     family: &str,
@@ -45,7 +47,7 @@ fn seed_sonnet_and_extra(c: &Connection, extra: &[ModelRecord]) {
         ),
     ];
     rows.extend_from_slice(extra);
-    apply_sync(c, &rows, 1, 0).unwrap();
+    write(c, |tx| apply_sync(tx, &rows, 1, 0)).unwrap();
 }
 
 fn custom(provider: &str, model: &str, input: f64) -> ModelPricing {
@@ -90,21 +92,32 @@ fn saved_provider(c: &Connection, id: &str, edit: impl FnOnce(&mut Provider)) {
         ..Provider::default()
     };
     edit(&mut provider);
-    save_provider(c, &provider, 1).unwrap();
+    write(c, |tx| save_provider(tx, &provider, 1)).unwrap();
 }
 
 #[test]
 fn the_book_and_the_single_resolver_agree() {
-    let c = spanbay_store::storage::memory_connection();
+    let c = spanbay_store::test_support::memory_connection();
     seed_sonnet_and_extra(&c, &[offer_record("lonely", "lonely-1", "", None)]);
-    save_provider_pricing(&c, "p1", Some("openrouter"), 1).unwrap();
-    save_pricing(&c, custom("", "claude-haiku-4-5", 2.0), 1).unwrap();
-    save_pricing(&c, fixed("p2", "anthropic/claude-sonnet-4.5", 0.1), 1).unwrap();
-    save_pricing(
-        &c,
-        pricing("p3", "claude-haiku-4-5", PricingMode::Dynamic),
-        1,
-    )
+    write(&c, |tx| {
+        save_provider_pricing(tx, "p1", Some("openrouter"), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        save_pricing(tx, custom("", "claude-haiku-4-5", 2.0), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        save_pricing(tx, fixed("p2", "anthropic/claude-sonnet-4.5", 0.1), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        save_pricing(
+            tx,
+            pricing("p3", "claude-haiku-4-5", PricingMode::Dynamic),
+            1,
+        )
+    })
     .unwrap();
     let book = PriceBook::load(&c).unwrap();
     assert_eq!(book.families(), list_catalog_families(&c).unwrap());
@@ -142,7 +155,7 @@ fn the_book_and_the_single_resolver_agree() {
 
 #[test]
 fn unkeyed_pricing_rows_in_snapshot_are_backfilled_on_book_load() {
-    let c = spanbay_store::storage::memory_connection();
+    let c = spanbay_store::test_support::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     let mut snapshot = load_price_book_snapshot(&c).unwrap();
     snapshot.pricing.push(KeyedPricing {
@@ -161,7 +174,7 @@ fn unkeyed_pricing_rows_in_snapshot_are_backfilled_on_book_load() {
 
 #[test]
 fn unkeyed_pricing_rows_in_the_db_are_keyed_on_book_load() {
-    let c = spanbay_store::storage::memory_connection();
+    let c = spanbay_store::test_support::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     c.execute_batch(
         "INSERT INTO model_pricing (provider_id, model_id, mode, input_per_mtok, output_per_mtok, \
@@ -184,7 +197,7 @@ fn unkeyed_pricing_rows_in_the_db_are_keyed_on_book_load() {
 #[test]
 fn the_model_price_has_three_states() {
     use EffectivePriceState as S;
-    let c = spanbay_store::storage::memory_connection();
+    let c = spanbay_store::test_support::memory_connection();
     seed_sonnet_and_extra(&c, &[]);
     saved_provider(&c, "paid", |_| {});
     saved_provider(&c, "local", |p| {
@@ -211,21 +224,23 @@ fn the_model_price_has_three_states() {
 // global region at the publisher's.
 #[test]
 fn a_cn_region_bills_at_its_distributor_price() {
-    let c = spanbay_store::storage::memory_connection();
-    apply_sync(
-        &c,
-        &[
-            offer_record("alibaba", "qwen-max", "", Some((1.6, 6.4))),
-            offer_record(
-                "alibaba-cn",
-                "qwen-max",
-                "alibaba/qwen-max",
-                Some((0.33, 1.32)),
-            ),
-        ],
-        1,
-        0,
-    )
+    let c = spanbay_store::test_support::memory_connection();
+    write(&c, |tx| {
+        apply_sync(
+            tx,
+            &[
+                offer_record("alibaba", "qwen-max", "", Some((1.6, 6.4))),
+                offer_record(
+                    "alibaba-cn",
+                    "qwen-max",
+                    "alibaba/qwen-max",
+                    Some((0.33, 1.32)),
+                ),
+            ],
+            1,
+            0,
+        )
+    })
     .unwrap();
     saved_provider(&c, "intl", |p| {
         p.preset_id = Some("qwen_dashscope".into());

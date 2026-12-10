@@ -6,17 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-
-use crate::agent::mcp::mcp_transport_global_refs;
-use crate::error::{AppError, ErrorCode};
-use crate::llm::events::LlmEvent;
-use crate::llm::store::{self as llm_store, Provider, outbound_hosts, validate_proxy_url};
-use crate::storage::{app_globals_revision, global_profile_revision, resolve_global_scopes_on};
-use crate::workspace::WorkspaceStore;
-use crate::workspace::models::{EffectiveNetworkConfig, EnvColor, GlobalProfile, ProfileProxyMode};
-use crate::workspace::variables::{
-    GLOBAL_NAMESPACE_PREFIX, VariableScopes, contains_global_ref, extract_global_refs,
-    global_scopes, resolve_global_template_lenient,
+use spanbay_store::{
+    agent, workspace,
+    workspace::{app_globals_revision, global_profile_revision, resolve_global_scopes},
+    write,
 };
 
 use super::environment_service::{
@@ -25,7 +18,16 @@ use super::environment_service::{
 };
 use super::factory_service::new_entity_id;
 use super::unresolved_scan::request_tokens;
-use super::{AppState, EnvironmentVariableInput, current_time_ms, into_app_error};
+use super::{AppState, EnvironmentVariableInput, current_time_ms};
+use crate::agent::mcp::mcp_transport_global_refs;
+use crate::error::{AppError, ErrorCode};
+use crate::llm::events::LlmEvent;
+use crate::llm::store::{self as llm_store, Provider, outbound_hosts, validate_proxy_url};
+use crate::workspace::models::{EffectiveNetworkConfig, EnvColor, GlobalProfile, ProfileProxyMode};
+use crate::workspace::variables::{
+    GLOBAL_NAMESPACE_PREFIX, VariableScopes, contains_global_ref, extract_global_refs,
+    global_scopes, resolve_global_template_lenient,
+};
 
 /// One entity (provider, MCP server, or saved request) referencing a `{{global.KEY}}` variable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,10 +191,10 @@ fn validate_profile_network(input: &SaveGlobalProfileInput) -> Result<(), AppErr
 
 /// Scans all AI providers, MCP servers, and workspace requests for `{{global.KEY}}` references.
 pub fn scan_global_references(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
 ) -> Result<BTreeMap<String, GlobalKeyUsageDto>, AppError> {
     let mut map: BTreeMap<String, GlobalKeyUsageDto> = BTreeMap::new();
-    let conn = store.connection();
+    let conn = store;
 
     let providers = llm_store::list_providers(conn)?;
     let keys = llm_store::list_keys(conn, None)?;
@@ -222,7 +224,7 @@ pub fn scan_global_references(
                 add(key, "custom_balance.url");
             }
             for header in &custom.headers {
-                if let Ok(Some(val)) = store.secret_get(&header.secret_ref) {
+                if let Ok(Some(val)) = spanbay_store::secrets::get(store, &header.secret_ref) {
                     for key in extract_global_refs(&val) {
                         add(key, &format!("custom_balance.header:{}", header.name));
                     }
@@ -247,7 +249,7 @@ pub fn scan_global_references(
         }
     }
 
-    for server in store.list_agent_mcp_servers().map_err(into_app_error)? {
+    for server in agent::list_agent_mcp_servers(store)? {
         for key in mcp_transport_global_refs(&server.transport) {
             let usage = map.entry(key).or_default();
             usage.mcp_servers.push(GlobalRefItemDto {
@@ -259,11 +261,8 @@ pub fn scan_global_references(
         }
     }
 
-    for workspace in store.list_workspaces().map_err(into_app_error)? {
-        for request in store
-            .list_requests(workspace.id.as_str())
-            .map_err(into_app_error)?
-        {
+    for workspace in workspace::list_workspaces(store)? {
+        for request in workspace::list_requests(store, workspace.id.as_str())? {
             let mut seen_for_req = BTreeSet::new();
             for token in request_tokens(&request) {
                 if let Some(global_key) = token.strip_prefix(GLOBAL_NAMESPACE_PREFIX)
@@ -345,11 +344,11 @@ fn changed_global_keys(before: &VariableScopes, after: &VariableScopes) -> BTree
 }
 
 fn stale_mcp_servers_for_change(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     changed_keys: &BTreeSet<String>,
     network_changed: bool,
 ) -> Vec<String> {
-    let Ok(servers) = store.list_agent_mcp_servers() else {
+    let Ok(servers) = agent::list_agent_mcp_servers(store) else {
         return Vec::new();
     };
     servers
@@ -401,10 +400,10 @@ fn sync_runtime_after_global_change(
 /// Returns the full app-global context snapshot (profiles, active profile, Global Vault + impact,
 /// effective proxy & CA bundle summary).
 pub fn global_context_get_impl(state: &AppState) -> Result<GlobalContextSnapshotDto, AppError> {
-    let store = state.store();
-    let profiles = store.list_global_profiles().map_err(into_app_error)?;
+    let store = state.db().conn()?;
+    let profiles = workspace::list_global_profiles(&store)?;
     let active = profiles.iter().find(|p| p.is_active).cloned();
-    let app_globals_vars = store.list_app_global_variables().map_err(into_app_error)?;
+    let app_globals_vars = workspace::list_app_global_variables(&store)?;
     let references = scan_global_references(&store)?;
     drop(store);
 
@@ -440,7 +439,7 @@ pub fn global_profile_save_impl(
     } else {
         input.id.trim().to_owned()
     };
-    let mut profile = GlobalProfile::new(&id, &input.name).map_err(into_app_error)?;
+    let mut profile = GlobalProfile::new(&id, &input.name)?;
     profile.color = input.color;
     profile.is_active = input.is_active;
     profile.proxy_mode = input.proxy_mode;
@@ -454,97 +453,92 @@ pub fn global_profile_save_impl(
     profile.position = input.position;
 
     let (saved_dto, active_after, reset_ids, stale_mcp) = {
-        let store = state.store();
-        let stored = store.get_global_profile(&id).map_err(into_app_error)?;
-        if let Some(base) = input.base_revision.as_deref() {
-            let current = stored.as_ref().map(global_profile_revision);
-            ensure_revision(current.as_deref(), base, "global profile")?;
-        }
-        if store
-            .global_profile_name_taken(&profile.name, &id)
-            .map_err(into_app_error)?
-        {
-            return Err(AppError::validation(format!(
-                "A global profile named {} already exists",
-                profile.name
-            )));
-        }
-        let stored_vars = stored.as_ref().map_or(&[][..], |p| &p.variables);
-        profile.variables = variables_from_rows(input.variables, &id, stored_vars)?;
+        let store = state.db().conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            let stored = workspace::get_global_profile(tx, &id)?;
+            if let Some(base) = input.base_revision.as_deref() {
+                let current = stored.as_ref().map(global_profile_revision);
+                ensure_revision(current.as_deref(), base, "global profile")?;
+            }
+            if workspace::global_profile_name_taken(tx, &profile.name, &id)? {
+                return Err(AppError::validation(format!(
+                    "A global profile named {} already exists",
+                    profile.name
+                )));
+            }
+            let stored_vars = stored.as_ref().map_or(&[][..], |p| &p.variables);
+            profile.variables = variables_from_rows(input.variables, &id, stored_vars)?;
 
-        let before_active = store.active_global_profile().map_err(into_app_error)?;
-        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
-        let before_scopes = global_scopes(
-            before_active
-                .as_ref()
-                .map(|p| p.variables.clone())
-                .unwrap_or_default(),
-            app_globals.clone(),
-        );
-        let after_active_vars = if profile.is_active {
-            profile.variables.clone()
-        } else if before_active.as_ref().is_some_and(|p| p.id.as_str() == id) {
-            Vec::new()
-        } else {
-            before_active
-                .as_ref()
-                .map(|p| p.variables.clone())
-                .unwrap_or_default()
-        };
-        let after_scopes = global_scopes(after_active_vars, app_globals);
-        let providers = llm_store::list_providers(store.connection())?;
-        let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
-        if !host_changes.is_empty() && !input.confirm_host_change {
-            let names: Vec<String> = host_changes
-                .iter()
-                .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
-                .collect();
-            return Err(AppError::conflict(format!(
+            let before_active = workspace::active_global_profile(tx)?;
+            let app_globals = workspace::list_app_global_variables(tx)?;
+            let before_scopes = global_scopes(
+                before_active
+                    .as_ref()
+                    .map(|p| p.variables.clone())
+                    .unwrap_or_default(),
+                app_globals.clone(),
+            );
+            let after_active_vars = if profile.is_active {
+                profile.variables.clone()
+            } else if before_active.as_ref().is_some_and(|p| p.id.as_str() == id) {
+                Vec::new()
+            } else {
+                before_active
+                    .as_ref()
+                    .map(|p| p.variables.clone())
+                    .unwrap_or_default()
+            };
+            let after_scopes = global_scopes(after_active_vars, app_globals);
+            let providers = llm_store::list_providers(tx)?;
+            let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
+            if !host_changes.is_empty() && !input.confirm_host_change {
+                let names: Vec<String> = host_changes
+                    .iter()
+                    .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
+                    .collect();
+                return Err(AppError::conflict(format!(
                 "This global profile change moves AI providers to new hosts ({}): confirm to continue",
                 names.join("; ")
             ))
             .coded(ErrorCode::HostChangeNeedsConfirm, names.join(";")));
-        }
+            }
 
-        store
-            .save_global_profile(&profile)
-            .map_err(into_app_error)?;
-        let now = current_time_ms();
-        let mut reset_ids = Vec::new();
-        for (pid, _, _) in &host_changes {
-            llm_store::forget_provider_old_host(store.connection(), pid, now)?;
-            reset_ids.push(pid.clone());
-        }
-        let reloaded = store
-            .get_global_profile(&id)
-            .map_err(into_app_error)?
-            .ok_or_else(|| AppError::internal("global profile vanished after save"))?;
-        let active_after = store.active_global_profile().map_err(into_app_error)?;
-        let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
-        let net_changed = before_active.as_ref().map(|p| {
-            (
-                p.id.as_str(),
-                p.proxy_mode,
-                p.proxy_url.as_str(),
-                p.no_proxy.as_ref(),
-                p.ca_bundle_path.as_deref(),
-            )
-        }) != active_after.as_ref().map(|p| {
-            (
-                p.id.as_str(),
-                p.proxy_mode,
-                p.proxy_url.as_str(),
-                p.no_proxy.as_ref(),
-                p.ca_bundle_path.as_deref(),
-            )
-        });
-        let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, net_changed);
-        (
-            GlobalProfileDto::from(&reloaded),
-            active_after,
-            reset_ids,
-            stale_mcp,
-        )
+            workspace::save_global_profile(tx, &profile)?;
+            let now = current_time_ms();
+            let mut reset_ids = Vec::new();
+            for (pid, _, _) in &host_changes {
+                llm_store::forget_provider_old_host(tx, pid, now)?;
+                reset_ids.push(pid.clone());
+            }
+            let reloaded = workspace::get_global_profile(tx, &id)?
+                .ok_or_else(|| AppError::internal("global profile vanished after save"))?;
+            let active_after = workspace::active_global_profile(tx)?;
+            let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+            let net_changed = before_active.as_ref().map(|p| {
+                (
+                    p.id.as_str(),
+                    p.proxy_mode,
+                    p.proxy_url.as_str(),
+                    p.no_proxy.as_ref(),
+                    p.ca_bundle_path.as_deref(),
+                )
+            }) != active_after.as_ref().map(|p| {
+                (
+                    p.id.as_str(),
+                    p.proxy_mode,
+                    p.proxy_url.as_str(),
+                    p.no_proxy.as_ref(),
+                    p.ca_bundle_path.as_deref(),
+                )
+            });
+            let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, net_changed);
+            Ok((
+                GlobalProfileDto::from(&reloaded),
+                active_after,
+                reset_ids,
+                stale_mcp,
+            ))
+        })?
     };
 
     sync_runtime_after_global_change(state, active_after, &reset_ids, &stale_mcp, "ui");
@@ -565,60 +559,57 @@ pub fn global_profile_activate_impl(
         .map(str::to_owned);
 
     let (active_after, reset_ids, stale_mcp) = {
-        let store = state.store();
-        let before_active = store.active_global_profile().map_err(into_app_error)?;
-        let next_profile = match target_id.as_deref() {
-            Some(id) => Some(
-                store
-                    .get_global_profile(id)
-                    .map_err(into_app_error)?
-                    .ok_or_else(|| AppError::not_found(format!("global profile {id} not found")))?,
-            ),
-            None => None,
-        };
-        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
-        let before_scopes = global_scopes(
-            before_active
-                .as_ref()
-                .map(|p| p.variables.clone())
-                .unwrap_or_default(),
-            app_globals.clone(),
-        );
-        let after_scopes = global_scopes(
-            next_profile
-                .as_ref()
-                .map(|p| p.variables.clone())
-                .unwrap_or_default(),
-            app_globals,
-        );
-        let providers = llm_store::list_providers(store.connection())?;
-        let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
-        if !host_changes.is_empty() && !confirm_host_change {
-            let names: Vec<String> = host_changes
-                .iter()
-                .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
-                .collect();
-            return Err(AppError::conflict(format!(
+        let store = state.db().conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            let before_active = workspace::active_global_profile(tx)?;
+            let next_profile = match target_id.as_deref() {
+                Some(id) => Some(workspace::get_global_profile(tx, id)?.ok_or_else(|| {
+                    AppError::not_found(format!("global profile {id} not found"))
+                })?),
+                None => None,
+            };
+            let app_globals = workspace::list_app_global_variables(tx)?;
+            let before_scopes = global_scopes(
+                before_active
+                    .as_ref()
+                    .map(|p| p.variables.clone())
+                    .unwrap_or_default(),
+                app_globals.clone(),
+            );
+            let after_scopes = global_scopes(
+                next_profile
+                    .as_ref()
+                    .map(|p| p.variables.clone())
+                    .unwrap_or_default(),
+                app_globals,
+            );
+            let providers = llm_store::list_providers(tx)?;
+            let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
+            if !host_changes.is_empty() && !confirm_host_change {
+                let names: Vec<String> = host_changes
+                    .iter()
+                    .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
+                    .collect();
+                return Err(AppError::conflict(format!(
                 "Switching to this profile moves AI providers to new hosts ({}): confirm to continue",
                 names.join("; ")
             ))
             .coded(ErrorCode::HostChangeNeedsConfirm, names.join(";")));
-        }
+            }
 
-        let active_after = store
-            .set_active_global_profile(target_id.as_deref())
-            .map_err(into_app_error)?;
-        let now = current_time_ms();
-        let mut reset_ids = Vec::new();
-        for (pid, _, _) in &host_changes {
-            llm_store::forget_provider_old_host(store.connection(), pid, now)?;
-            reset_ids.push(pid.clone());
-        }
-        let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
-        let net_changed = before_active.as_ref().map(|p| p.id.as_str())
-            != active_after.as_ref().map(|p| p.id.as_str());
-        let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, net_changed);
-        (active_after, reset_ids, stale_mcp)
+            let active_after = workspace::set_active_global_profile(tx, target_id.as_deref())?;
+            let now = current_time_ms();
+            let mut reset_ids = Vec::new();
+            for (pid, _, _) in &host_changes {
+                llm_store::forget_provider_old_host(tx, pid, now)?;
+                reset_ids.push(pid.clone());
+            }
+            let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+            let net_changed = before_active.as_ref().map(|p| p.id.as_str())
+                != active_after.as_ref().map(|p| p.id.as_str());
+            let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, net_changed);
+            Ok((active_after, reset_ids, stale_mcp))
+        })?
     };
 
     let dto = active_after.as_ref().map(GlobalProfileDto::from);
@@ -633,60 +624,55 @@ pub fn global_profile_delete_impl(
     confirm_host_change: bool,
 ) -> Result<(), AppError> {
     let (active_after, reset_ids, stale_mcp) = {
-        let store = state.store();
-        let Some(existing) = store
-            .get_global_profile(&profile_id)
-            .map_err(into_app_error)?
-        else {
-            return Err(AppError::not_found(format!(
-                "global profile {profile_id} not found"
-            )));
-        };
-        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
-        let before_scopes = global_scopes(
-            if existing.is_active {
-                existing.variables.clone()
+        let store = state.db().conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            let Some(existing) = workspace::get_global_profile(tx, &profile_id)? else {
+                return Err(AppError::not_found(format!(
+                    "global profile {profile_id} not found"
+                )));
+            };
+            let app_globals = workspace::list_app_global_variables(tx)?;
+            let before_scopes = global_scopes(
+                if existing.is_active {
+                    existing.variables.clone()
+                } else {
+                    workspace::active_global_profile(tx)?
+                        .map(|p| p.variables)
+                        .unwrap_or_default()
+                },
+                app_globals.clone(),
+            );
+            let after_scopes = if existing.is_active {
+                global_scopes(Vec::new(), app_globals)
             } else {
-                store
-                    .active_global_profile()
-                    .map_err(into_app_error)?
-                    .map(|p| p.variables)
-                    .unwrap_or_default()
-            },
-            app_globals.clone(),
-        );
-        let after_scopes = if existing.is_active {
-            global_scopes(Vec::new(), app_globals)
-        } else {
-            before_scopes.clone()
-        };
-        let providers = llm_store::list_providers(store.connection())?;
-        let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
-        if !host_changes.is_empty() && !confirm_host_change {
-            let names: Vec<String> = host_changes
-                .iter()
-                .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
-                .collect();
-            return Err(AppError::conflict(format!(
+                before_scopes.clone()
+            };
+            let providers = llm_store::list_providers(tx)?;
+            let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
+            if !host_changes.is_empty() && !confirm_host_change {
+                let names: Vec<String> = host_changes
+                    .iter()
+                    .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
+                    .collect();
+                return Err(AppError::conflict(format!(
                 "Deleting this active profile moves AI providers to new hosts ({}): confirm to continue",
                 names.join("; ")
             ))
             .coded(ErrorCode::HostChangeNeedsConfirm, names.join(";")));
-        }
+            }
 
-        store
-            .delete_global_profile(&profile_id)
-            .map_err(into_app_error)?;
-        let now = current_time_ms();
-        let mut reset_ids = Vec::new();
-        for (pid, _, _) in &host_changes {
-            llm_store::forget_provider_old_host(store.connection(), pid, now)?;
-            reset_ids.push(pid.clone());
-        }
-        let active_after = store.active_global_profile().map_err(into_app_error)?;
-        let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
-        let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, existing.is_active);
-        (active_after, reset_ids, stale_mcp)
+            workspace::delete_global_profile(tx, &profile_id)?;
+            let now = current_time_ms();
+            let mut reset_ids = Vec::new();
+            for (pid, _, _) in &host_changes {
+                llm_store::forget_provider_old_host(tx, pid, now)?;
+                reset_ids.push(pid.clone());
+            }
+            let active_after = workspace::active_global_profile(tx)?;
+            let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+            let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, existing.is_active);
+            Ok((active_after, reset_ids, stale_mcp))
+        })?
     };
 
     sync_runtime_after_global_change(state, active_after, &reset_ids, &stale_mcp, "ui");
@@ -700,53 +686,53 @@ pub fn app_globals_save_impl(
     input: SaveAppGlobalsInput,
 ) -> Result<AppGlobalsDto, AppError> {
     let (dto, active_after, reset_ids, stale_mcp) = {
-        let store = state.store();
-        let stored = store.list_app_global_variables().map_err(into_app_error)?;
-        if let Some(base) = input.base_revision.as_deref() {
-            let current = app_globals_revision(&stored);
-            ensure_revision(Some(current.as_str()), base, "global vault")?;
-        }
-        let next_vars = variables_from_rows(input.variables, "app_global", &stored)?;
-        let active = store.active_global_profile().map_err(into_app_error)?;
-        let active_vars = active
-            .as_ref()
-            .map(|p| p.variables.clone())
-            .unwrap_or_default();
-        let before_scopes = global_scopes(active_vars.clone(), stored);
-        let after_scopes = global_scopes(active_vars, next_vars.clone());
-        let providers = llm_store::list_providers(store.connection())?;
-        let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
-        if !host_changes.is_empty() && !input.confirm_host_change {
-            let names: Vec<String> = host_changes
-                .iter()
-                .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
-                .collect();
-            return Err(AppError::conflict(format!(
+        let store = state.db().conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            let stored = workspace::list_app_global_variables(tx)?;
+            if let Some(base) = input.base_revision.as_deref() {
+                let current = app_globals_revision(&stored);
+                ensure_revision(Some(current.as_str()), base, "global vault")?;
+            }
+            let next_vars = variables_from_rows(input.variables, "app_global", &stored)?;
+            let active = workspace::active_global_profile(tx)?;
+            let active_vars = active
+                .as_ref()
+                .map(|p| p.variables.clone())
+                .unwrap_or_default();
+            let before_scopes = global_scopes(active_vars.clone(), stored);
+            let after_scopes = global_scopes(active_vars, next_vars.clone());
+            let providers = llm_store::list_providers(tx)?;
+            let host_changes = affected_provider_hosts(&providers, &before_scopes, &after_scopes);
+            if !host_changes.is_empty() && !input.confirm_host_change {
+                let names: Vec<String> = host_changes
+                    .iter()
+                    .map(|(_, name, hosts)| format!("{name} -> {}", hosts.join(", ")))
+                    .collect();
+                return Err(AppError::conflict(format!(
                 "This Global Vault change moves AI providers to new hosts ({}): confirm to continue",
                 names.join("; ")
             ))
             .coded(ErrorCode::HostChangeNeedsConfirm, names.join(";")));
-        }
+            }
 
-        store
-            .save_app_global_variables(&next_vars)
-            .map_err(into_app_error)?;
-        let now = current_time_ms();
-        let mut reset_ids = Vec::new();
-        for (pid, _, _) in &host_changes {
-            llm_store::forget_provider_old_host(store.connection(), pid, now)?;
-            reset_ids.push(pid.clone());
-        }
-        let saved = store.list_app_global_variables().map_err(into_app_error)?;
-        let references = scan_global_references(&store)?;
-        let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
-        let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, false);
-        let dto = AppGlobalsDto {
-            revision: app_globals_revision(&saved),
-            variables: redact_variables("app_global", &saved),
-            references,
-        };
-        (dto, active, reset_ids, stale_mcp)
+            workspace::save_app_global_variables(tx, &next_vars)?;
+            let now = current_time_ms();
+            let mut reset_ids = Vec::new();
+            for (pid, _, _) in &host_changes {
+                llm_store::forget_provider_old_host(tx, pid, now)?;
+                reset_ids.push(pid.clone());
+            }
+            let saved = workspace::list_app_global_variables(tx)?;
+            let references = scan_global_references(&store)?;
+            let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+            let stale_mcp = stale_mcp_servers_for_change(&store, &changed_keys, false);
+            let dto = AppGlobalsDto {
+                revision: app_globals_revision(&saved),
+                variables: redact_variables("app_global", &saved),
+                references,
+            };
+            Ok((dto, active, reset_ids, stale_mcp))
+        })?
     };
 
     sync_runtime_after_global_change(state, active_after, &reset_ids, &stale_mcp, "ui");
@@ -762,18 +748,16 @@ pub fn app_global_secret_copy_impl(
     write: impl FnOnce(&str) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
     let value = {
-        let store = state.store();
+        let store = state.db().conn()?;
         let (owner, variables) = match profile_id {
             Some(id) => {
-                let profile = store
-                    .get_global_profile(id)
-                    .map_err(into_app_error)?
+                let profile = workspace::get_global_profile(&store, id)?
                     .ok_or_else(|| AppError::not_found(format!("global profile {id} not found")))?;
                 (id.to_owned(), profile.variables)
             }
             None => (
                 "app_global".to_owned(),
-                store.list_app_global_variables().map_err(into_app_error)?,
+                workspace::list_app_global_variables(&store)?,
             ),
         };
         variables
@@ -788,7 +772,13 @@ pub fn app_global_secret_copy_impl(
 
 /// Notifies subscribers that global context changed (called by sync import as well).
 pub fn notify_global_context_changed(state: &AppState, source: &str) {
-    let active = state.store().active_global_profile().ok().flatten();
+    // As before, an unreadable profile counts as none.
+    let active = state
+        .db()
+        .conn()
+        .ok()
+        .and_then(|conn| workspace::active_global_profile(&conn).ok())
+        .flatten();
     let active_id = active.as_ref().map(|p| p.id.as_str().to_owned());
     state.llm.set_active_profile(active);
     state.llm.touch();
@@ -801,8 +791,8 @@ pub fn notify_global_context_changed(state: &AppState, source: &str) {
 
 /// Resolves current app-global scopes from `state` (used by MCP and quick inspections).
 pub fn current_global_scopes(state: &AppState) -> Result<VariableScopes, AppError> {
-    let store = state.store();
-    resolve_global_scopes_on(store.connection()).map_err(into_app_error)
+    let store = state.db().conn()?;
+    resolve_global_scopes(&store).map_err(AppError::from)
 }
 
 #[cfg(test)]
@@ -909,7 +899,7 @@ mod tests {
 
         // Save a provider referencing {{global.RELAY_HOST}} and {{global.SHARED_KEY}}, plus a request.
         {
-            let store = state.store();
+            let store = state.db().conn().unwrap();
             let provider = Provider {
                 id: "relay".into(),
                 name: "Corp Relay".into(),
@@ -925,12 +915,9 @@ mod tests {
                 }],
                 ..Provider::default()
             };
-            llm_store::save_provider_with(
-                store.connection(),
-                &provider,
-                SaveProviderOptions::default(),
-                100,
-            )
+            write(&store, |tx| {
+                llm_store::save_provider_with(tx, &provider, SaveProviderOptions::default(), 100)
+            })
             .unwrap();
             let key = ProviderKey {
                 id: "k1".into(),
@@ -939,12 +926,14 @@ mod tests {
                 enabled: true,
                 ..ProviderKey::default()
             };
-            llm_store::save_key(store.connection(), &key, Some("{{global.SHARED_KEY}}"), 100)
-                .unwrap();
+            write(&store, |tx| {
+                llm_store::save_key(tx, &key, Some("{{global.SHARED_KEY}}"), 100)
+            })
+            .unwrap();
 
             let req =
                 Request::new("req1", "ws1", "Ping", "https://{{global.RELAY_HOST}}/ping").unwrap();
-            store.save_request(&req).unwrap();
+            write(&store, |tx| workspace::save_request(tx, &req)).unwrap();
         }
 
         // Reference impact scan reports both provider and saved request.
@@ -985,7 +974,7 @@ mod tests {
             },
         )
         .unwrap();
-        let keys = llm_store::list_keys(state.store().connection(), Some("relay")).unwrap();
+        let keys = llm_store::list_keys(&state.db().conn().unwrap(), Some("relay")).unwrap();
         assert!(!keys[0].enabled, "host move must disable provider keys");
     }
 
@@ -1061,9 +1050,7 @@ mod tests {
         );
         let ws1 = crate::workspace::WorkspaceId::new("ws1").unwrap();
         let env_dev = crate::workspace::EnvironmentId::new("env_dev").unwrap();
-        let env = state
-            .store()
-            .get_environment(&ws1, &env_dev)
+        let env = workspace::get_environment(&state.db().conn().unwrap(), &ws1, &env_dev)
             .unwrap()
             .unwrap();
         assert_eq!(env.color, EnvColor::Green);

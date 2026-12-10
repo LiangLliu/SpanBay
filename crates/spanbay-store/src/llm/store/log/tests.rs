@@ -1,4 +1,5 @@
 use serde_json::json;
+use spanbay_base::error::AppError;
 
 use super::*;
 use crate::llm::store::StatusClass;
@@ -71,7 +72,7 @@ fn full_entry() -> RequestLogEntry {
 fn every_field_round_trips_through_insert_and_get() {
     let c = connection();
     let original = full_entry();
-    let id = insert_log(&c, &write(&original, None, None)).unwrap();
+    let id = crate::write(&c, |tx| insert_log(tx, &write(&original, None, None))).unwrap();
     let detail = get_log(&c, id).unwrap().unwrap();
     assert_eq!(detail.capture, None);
     // `retry_after_s` and `reason` are derived on read, not stored.
@@ -93,7 +94,10 @@ fn insert_log_stores_the_row_the_capture_and_the_rollup_together() {
     let entry = entry("m");
     let capture = capture("body");
     let rollup = delta("2026-11-07", "p1", Some("rate_limit"));
-    let id = insert_log(&c, &write(&entry, Some(&capture), Some(&rollup))).unwrap();
+    let id = crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry, Some(&capture), Some(&rollup)))
+    })
+    .unwrap();
     let detail = get_log(&c, id).unwrap().unwrap();
     assert!(detail.entry.has_capture);
     assert_eq!(detail.capture.unwrap().request_log_id, id);
@@ -112,7 +116,7 @@ fn has_capture_follows_the_write_not_the_entry_flag() {
     let c = connection();
     let mut claims = entry("m");
     claims.has_capture = true;
-    let id = insert_log(&c, &write(&claims, None, None)).unwrap();
+    let id = crate::write(&c, |tx| insert_log(tx, &write(&claims, None, None))).unwrap();
     assert!(!get_log(&c, id).unwrap().unwrap().entry.has_capture);
     assert!(get_log(&c, id).unwrap().unwrap().capture.is_none());
 }
@@ -123,8 +127,13 @@ fn a_failing_rollup_rolls_back_the_row_and_the_capture() {
     c.execute_batch("DROP TABLE llm_usage_daily").unwrap();
     let capture = capture("body");
     let rollup = delta("2026-11-07", "p1", None);
-    let result = insert_log(&c, &write(&entry("m"), Some(&capture), Some(&rollup)));
-    assert!(matches!(result, Err(AppError::Database { .. })));
+    let result = crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("m"), Some(&capture), Some(&rollup)))
+    });
+    assert!(matches!(
+        result.map_err(AppError::from),
+        Err(AppError::Database { .. })
+    ));
     assert_eq!(rows(&c), 0);
     let captures: i64 = c
         .query_row("SELECT COUNT(*) FROM llm_debug_captures", [], |r| r.get(0))
@@ -138,16 +147,16 @@ fn a_duplicate_request_id_is_refused_and_leaves_no_rollup() {
     let mut first = entry("m");
     first.request_id = Some("rq_00000001".into());
     let rollup = delta("2026-11-07", "p1", None);
-    insert_log(&c, &write(&first, None, Some(&rollup))).unwrap();
-    assert!(insert_log(&c, &write(&first, None, Some(&rollup))).is_err());
+    crate::write(&c, |tx| insert_log(tx, &write(&first, None, Some(&rollup)))).unwrap();
+    assert!(crate::write(&c, |tx| insert_log(tx, &write(&first, None, Some(&rollup)))).is_err());
     assert_eq!(rows(&c), 1);
     let requests: i64 = c
         .query_row("SELECT requests FROM llm_usage_daily", [], |r| r.get(0))
         .unwrap();
     assert_eq!(requests, 1, "the refused insert did not touch the rollup");
     // Rows without a request id never collide.
-    insert_log(&c, &write(&entry("a"), None, None)).unwrap();
-    insert_log(&c, &write(&entry("b"), None, None)).unwrap();
+    crate::write(&c, |tx| insert_log(tx, &write(&entry("a"), None, None))).unwrap();
+    crate::write(&c, |tx| insert_log(tx, &write(&entry("b"), None, None))).unwrap();
 }
 
 #[test]
@@ -155,7 +164,7 @@ fn request_ids_resolve_to_row_ids() {
     let c = connection();
     let mut tagged = entry("m");
     tagged.request_id = Some("rq_3fa91c2e".into());
-    let id = insert_log(&c, &write(&tagged, None, None)).unwrap();
+    let id = crate::write(&c, |tx| insert_log(tx, &write(&tagged, None, None))).unwrap();
     assert_eq!(log_id_for_request_id(&c, "rq_3fa91c2e").unwrap(), Some(id));
     assert_eq!(log_id_for_request_id(&c, "rq_00000000").unwrap(), None);
 }
@@ -164,7 +173,10 @@ fn request_ids_resolve_to_row_ids() {
 fn keyset_paging_walks_every_row_once_newest_first() {
     let c = connection();
     for index in 0..25 {
-        insert_log(&c, &write(&entry(&format!("m{index}")), None, None)).unwrap();
+        crate::write(&c, |tx| {
+            insert_log(tx, &write(&entry(&format!("m{index}")), None, None))
+        })
+        .unwrap();
     }
     let mut seen: Vec<i64> = Vec::new();
     let mut cursor = None;
@@ -212,7 +224,7 @@ fn pages_filter_by_source_and_provider() {
         let mut row = entry("m");
         row.source = source.into();
         row.provider_id = Some(provider.into());
-        insert_log(&c, &write(&row, None, None)).unwrap();
+        crate::write(&c, |tx| insert_log(tx, &write(&row, None, None))).unwrap();
     }
     let count = |source: Option<&str>, provider: Option<&str>| {
         list_log(
@@ -248,7 +260,7 @@ fn count_filters_by_every_field() {
         row.status = status;
         row.outcome = outcome.into();
         row.ts_ms = ts;
-        insert_log(&c, &write(&row, None, None)).unwrap();
+        crate::write(&c, |tx| insert_log(tx, &write(&row, None, None))).unwrap();
     };
     add("gateway", "p1", "c1", 200, "success", 100);
     add("gateway", "p1", "c2", 404, "failure", 200);
@@ -284,8 +296,8 @@ fn the_failed_over_class_counts_rows_with_several_attempts() {
     one.attempts = json!([{"n": 1}]);
     let mut two = entry("b");
     two.attempts = json!([{"n": 1}, {"n": 2}]);
-    insert_log(&c, &write(&one, None, None)).unwrap();
-    insert_log(&c, &write(&two, None, None)).unwrap();
+    crate::write(&c, |tx| insert_log(tx, &write(&one, None, None))).unwrap();
+    crate::write(&c, |tx| insert_log(tx, &write(&two, None, None))).unwrap();
     c.execute(
         "UPDATE llm_request_log SET attempts_json = 'not json' WHERE requested_model = 'a'",
         [],
@@ -304,7 +316,10 @@ fn clearing_deletes_rows_and_captures_but_not_the_rollup() {
     let capture = capture("body");
     let rollup = delta("2026-11-07", "p1", None);
     for _ in 0..3 {
-        insert_log(&c, &write(&entry("m"), Some(&capture), Some(&rollup))).unwrap();
+        crate::write(&c, |tx| {
+            insert_log(tx, &write(&entry("m"), Some(&capture), Some(&rollup)))
+        })
+        .unwrap();
     }
     assert_eq!(
         clear_log(&c, &LogFilter::default()).unwrap(),
@@ -330,8 +345,14 @@ fn a_filtered_clear_only_touches_matching_rows() {
     let capture = capture("body");
     let mut probe = entry("m");
     probe.source = "probe".into();
-    insert_log(&c, &write(&probe, Some(&capture), None)).unwrap();
-    insert_log(&c, &write(&entry("m"), Some(&capture), None)).unwrap();
+    crate::write(&c, |tx| {
+        insert_log(tx, &write(&probe, Some(&capture), None))
+    })
+    .unwrap();
+    crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("m"), Some(&capture), None))
+    })
+    .unwrap();
     let filter = LogFilter {
         source: Some("probe".into()),
         ..LogFilter::default()
@@ -353,7 +374,7 @@ fn five_thousand_and_one_inserts_are_pruned_to_five_thousand() {
         max_rows: 5_000,
         ..no_prune_limits()
     };
-    let report = prune_log(&c, &limits, 1_000).unwrap();
+    let report = crate::write(&c, |tx| prune_log(tx, &limits, 1_000)).unwrap();
     assert_eq!(report.rows_deleted, 1);
     assert_eq!(rows(&c), 5_000);
     let oldest: i64 = c
@@ -384,7 +405,7 @@ fn each_source_keeps_its_floor_when_another_floods_the_log() {
         per_source_rows: 20,
         ..no_prune_limits()
     };
-    prune_log(&c, &limits, 1_000).unwrap();
+    crate::write(&c, |tx| prune_log(tx, &limits, 1_000)).unwrap();
     let count = |source: &str| -> i64 {
         c.query_row(
             "SELECT COUNT(*) FROM llm_request_log WHERE source = ?1",
@@ -413,7 +434,7 @@ fn pruning_with_fewer_rows_than_the_cap_deletes_nothing() {
         ..no_prune_limits()
     };
     assert_eq!(
-        prune_log(&c, &limits, 1_000).unwrap(),
+        crate::write(&c, |tx| prune_log(tx, &limits, 1_000)).unwrap(),
         PruneReport::default()
     );
     assert_eq!(rows(&c), 10);
@@ -426,14 +447,14 @@ fn rows_older_than_the_age_limit_are_deleted() {
     for ts in [1_000, 2 * day, 9 * day] {
         let mut row = entry("m");
         row.ts_ms = ts;
-        insert_log(&c, &write(&row, None, None)).unwrap();
+        crate::write(&c, |tx| insert_log(tx, &write(&row, None, None))).unwrap();
     }
     let limits = PruneLimits {
         max_days: 7,
         ..no_prune_limits()
     };
     // now = day 10: the row from day 0 is 10 days old, the one from day 2 is 8, day 9 is 1.
-    let report = prune_log(&c, &limits, 10 * day).unwrap();
+    let report = crate::write(&c, |tx| prune_log(tx, &limits, 10 * day)).unwrap();
     assert_eq!(report.rows_deleted, 2);
     assert_eq!(rows(&c), 1);
 }
@@ -446,7 +467,7 @@ fn the_capture_byte_cap_deletes_the_oldest_captures_and_keeps_every_row() {
         max_capture_bytes: 350,
         ..no_prune_limits()
     };
-    let report = prune_log(&c, &limits, 1_000).unwrap();
+    let report = crate::write(&c, |tx| prune_log(tx, &limits, 1_000)).unwrap();
     assert_eq!((report.rows_deleted, report.captures_deleted), (0, 7));
     assert_eq!(rows(&c), 10);
     assert_eq!(crate::llm::store::capture_bytes_total(&c).unwrap(), 300);
@@ -479,7 +500,12 @@ fn a_single_capture_over_the_cap_is_deleted_too() {
         max_capture_bytes: 100,
         ..no_prune_limits()
     };
-    assert_eq!(prune_log(&c, &limits, 1_000).unwrap().captures_deleted, 1);
+    assert_eq!(
+        crate::write(&c, |tx| prune_log(tx, &limits, 1_000))
+            .unwrap()
+            .captures_deleted,
+        1
+    );
     assert_eq!(crate::llm::store::capture_bytes_total(&c).unwrap(), 0);
 }
 
@@ -492,7 +518,7 @@ fn pruning_rows_deletes_their_captures_even_without_foreign_keys() {
         max_rows: 2,
         ..no_prune_limits()
     };
-    let report = prune_log(&c, &limits, 1_000).unwrap();
+    let report = crate::write(&c, |tx| prune_log(tx, &limits, 1_000)).unwrap();
     assert_eq!((report.rows_deleted, report.captures_deleted), (3, 3));
     assert_eq!(crate::llm::store::capture_bytes_total(&c).unwrap(), 20);
 }
@@ -502,7 +528,10 @@ fn pruning_never_touches_the_rollup() {
     let c = connection();
     let rollup = delta("2026-11-07", "p1", Some("timeout"));
     for _ in 0..4 {
-        insert_log(&c, &write(&entry("m"), None, Some(&rollup))).unwrap();
+        crate::write(&c, |tx| {
+            insert_log(tx, &write(&entry("m"), None, Some(&rollup)))
+        })
+        .unwrap();
     }
     let snapshot = |c: &Connection| -> (i64, i64) {
         c.query_row(
@@ -521,7 +550,7 @@ fn pruning_never_touches_the_rollup() {
         max_capture_days: 1,
         max_capture_bytes: 0,
     };
-    prune_log(&c, &limits, i64::MAX / 4).unwrap();
+    crate::write(&c, |tx| prune_log(tx, &limits, i64::MAX / 4)).unwrap();
     assert_eq!(rows(&c), 0);
     assert_eq!(snapshot(&c), before);
 }
@@ -532,13 +561,19 @@ fn only_the_four_sources_are_accepted() {
     for source in LOG_SOURCES {
         let mut row = entry("m");
         row.source = source.into();
-        insert_log(&c, &write(&row, None, None)).unwrap();
+        crate::write(&c, |tx| insert_log(tx, &write(&row, None, None))).unwrap();
     }
     for bad in ["debug", "", "Gateway", "chat"] {
         let mut row = entry("m");
         row.source = bad.into();
-        let result = insert_log(&c, &write(&row, None, None));
-        assert!(matches!(result, Err(AppError::Validation { .. })), "{bad}");
+        let result = crate::write(&c, |tx| insert_log(tx, &write(&row, None, None)));
+        assert!(
+            matches!(
+                result.map_err(AppError::from),
+                Err(AppError::Validation { .. })
+            ),
+            "{bad}"
+        );
     }
     assert_eq!(rows(&c), 4);
 }
@@ -551,14 +586,20 @@ fn captures_older_than_their_age_limit_go_but_their_rows_stay() {
     old.ts_ms = day;
     let mut fresh = capture("fresh");
     fresh.ts_ms = 9 * day;
-    let old_id = insert_log(&c, &write(&entry("a"), Some(&old), None)).unwrap();
-    let fresh_id = insert_log(&c, &write(&entry("b"), Some(&fresh), None)).unwrap();
+    let old_id = crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("a"), Some(&old), None))
+    })
+    .unwrap();
+    let fresh_id = crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("b"), Some(&fresh), None))
+    })
+    .unwrap();
     let limits = PruneLimits {
         max_capture_days: 7,
         ..no_prune_limits()
     };
     // now = day 10: the first capture is 9 days old, the second 1 day.
-    let report = prune_log(&c, &limits, 10 * day).unwrap();
+    let report = crate::write(&c, |tx| prune_log(tx, &limits, 10 * day)).unwrap();
     assert_eq!((report.rows_deleted, report.captures_deleted), (0, 1));
     assert!(!get_log(&c, old_id).unwrap().unwrap().entry.has_capture);
     assert!(get_log(&c, old_id).unwrap().unwrap().capture.is_none());
@@ -573,14 +614,14 @@ fn a_row_keeps_its_capture_age_apart_from_the_row_age() {
     row.ts_ms = day;
     let mut kept = capture("x");
     kept.ts_ms = 9 * day;
-    insert_log(&c, &write(&row, Some(&kept), None)).unwrap();
+    crate::write(&c, |tx| insert_log(tx, &write(&row, Some(&kept), None))).unwrap();
     let limits = PruneLimits {
         max_days: 30,
         max_capture_days: 7,
         ..no_prune_limits()
     };
     assert_eq!(
-        prune_log(&c, &limits, 10 * day).unwrap(),
+        crate::write(&c, |tx| prune_log(tx, &limits, 10 * day)).unwrap(),
         PruneReport::default()
     );
 }
@@ -591,8 +632,14 @@ fn clear_reports_only_the_bytes_of_the_rows_it_deleted() {
     let capture = capture("body");
     let mut probe = entry("p");
     probe.source = "probe".into();
-    insert_log(&c, &write(&probe, Some(&capture), None)).unwrap();
-    insert_log(&c, &write(&entry("g"), Some(&capture), None)).unwrap();
+    crate::write(&c, |tx| {
+        insert_log(tx, &write(&probe, Some(&capture), None))
+    })
+    .unwrap();
+    crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("g"), Some(&capture), None))
+    })
+    .unwrap();
     let filter = LogFilter {
         source: Some("probe".into()),
         ..LogFilter::default()
@@ -635,7 +682,7 @@ fn query_log_page_filters_and_paginates_across_all_fields() {
     r1.finish_reason = Some("tool_calls".into());
     r1.run_id = Some("run_alpha_1".into());
     r1.source = "agent".into();
-    let id1 = insert_log(&c, &write(&r1, None, None)).unwrap();
+    let id1 = crate::write(&c, |tx| insert_log(tx, &write(&r1, None, None))).unwrap();
 
     let mut r2 = entry("claude-3-7");
     r2.ts_ms = 2_000;
@@ -648,7 +695,7 @@ fn query_log_page_filters_and_paginates_across_all_fields() {
     r2.error = Some("rate_limit 100%".into());
     r2.run_id = Some("run_beta_2".into());
     r2.source = "gateway".into();
-    let id2 = insert_log(&c, &write(&r2, None, None)).unwrap();
+    let id2 = crate::write(&c, |tx| insert_log(tx, &write(&r2, None, None))).unwrap();
 
     let mut r3 = entry("deepseek-v3");
     r3.ts_ms = 3_000;
@@ -659,7 +706,7 @@ fn query_log_page_filters_and_paginates_across_all_fields() {
     r3.status = 200;
     r3.outcome = "success".into();
     r3.source = "gateway".into();
-    let id3 = insert_log(&c, &write(&r3, None, None)).unwrap();
+    let id3 = crate::write(&c, |tx| insert_log(tx, &write(&r3, None, None))).unwrap();
 
     // Unfiltered offset pagination (newest first).
     let p0 = query_log_page(&c, &LogFilter::default(), 0, 2).unwrap();

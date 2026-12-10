@@ -28,8 +28,8 @@ pub fn role_kind_of(
 
 /// Loads routing snapshot and catalog index for role and fallback checks (also on in-memory stores).
 pub fn load_routing_facts(state: &AppState) -> Result<(RoutingSnapshot, Arc<PriceBook>), AppError> {
-    let store = state.store();
-    let connection = store.connection();
+    let store = state.db().conn()?;
+    let connection = &*store;
     Ok((
         build_snapshot(connection)?,
         state.llm.price_book_with(connection)?,

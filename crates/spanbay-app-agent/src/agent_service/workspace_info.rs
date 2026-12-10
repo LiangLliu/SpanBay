@@ -14,13 +14,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::{agent, workspace};
 
 use crate::agent::git_head::read_head;
 use crate::agent::instructions::select;
 use crate::agent::skills::discover_skills;
 use crate::agent::tools::fs::{PathGuard, approval_reason, canonical_workspace, check_workspace};
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 use crate::error::AppError;
+
 /// Skill folders of a workspace, relative to it (the folders `agent::skills` scans).
 const WORKSPACE_SKILL_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
 
@@ -157,10 +159,7 @@ pub fn agent_workspace_info_impl(state: &AppState, path: &str) -> Result<Workspa
     info.exists = true;
     info.skill_dirs = skill_dirs(&root);
     let key = crate::platform::normalize_display_path(&root);
-    info.trusted = state
-        .store()
-        .is_folder_trusted(&key)
-        .map_err(into_app_error)?;
+    info.trusted = agent::is_folder_trusted(&*state.db().conn()?, &key)?;
     if info.trusted {
         let trust = super::trust::folder_trust(state, &root);
         info.instructions_changed = !trust.pinned;
@@ -545,10 +544,7 @@ pub fn workspace_search_files_impl(
         )));
     }
     let key = crate::platform::normalize_display_path(&root);
-    let bound_folders = state
-        .store()
-        .agent_session_folders()
-        .map_err(into_app_error)?;
+    let bound_folders = workspace::agent_session_folders(&*state.db().conn()?)?;
     let is_bound = bound_folders.iter().any(|dir| {
         dir == &key
             || fs::canonicalize(dir)

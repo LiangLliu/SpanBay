@@ -1,6 +1,6 @@
 //! Declarative GPUI feature views covering all 10 navigation modules + shell overlays.
 //!
-//! Strictly isolated from `gpui_kit::component::*` and `spanbay_core::storage`
+//! Strictly isolated from `gpui_kit::component::*` and `spanbay_core::store`
 //! (verified by `cargo xtask check-arch`).
 
 pub mod chat;

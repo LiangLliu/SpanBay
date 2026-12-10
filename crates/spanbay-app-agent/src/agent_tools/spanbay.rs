@@ -13,7 +13,7 @@
 //!
 //! Scope: every tool but `run_probe` and `query_gateway_log` acts on the
 //! SpanBay workspace the chat is bound to (`agent_sessions.spanbay_workspace_id`, set with
-//! `WorkspaceStore::set_session_spanbay_binding`), never on the one open when the call runs;
+//! `spanbay_store::agent::set_session_spanbay_binding`), never on the one open when the call runs;
 //! `run_probe` and `query_gateway_log` are app-wide. Every result carries a `view` hint the UI
 //! turns into a link.
 //!

@@ -6,9 +6,8 @@
 //! bar over half-added rows.
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::write;
 
-use super::sniff_create::in_transaction;
-use super::with_connection;
 use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::llm::capabilities::ModelCapabilities;
@@ -37,9 +36,10 @@ pub fn llm_models_drift_apply_impl(
     model_ids: Option<Vec<String>>,
 ) -> Result<DriftApplyReport, AppError> {
     let now = current_time_ms();
-    let report = with_connection(state, |connection| {
-        in_transaction(connection, |connection| {
-            let provider = store::get_provider(connection, provider_id)?
+    let report = {
+        let connection = &*state.db().conn()?;
+        write(connection, |tx| -> Result<_, AppError> {
+            let provider = store::get_provider(tx, provider_id)?
                 .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
             let drift = provider.model_drift.ok_or_else(|| {
                 AppError::conflict("there is no refreshed model list to apply: refresh first")
@@ -72,11 +72,11 @@ pub fn llm_models_drift_apply_impl(
                     )
                 })
                 .collect();
-            store::insert_models_from_sniff(connection, provider_id, &listed, now)?;
-            store::ack_model_drift(connection, provider_id, now)?;
+            store::insert_models_from_sniff(tx, provider_id, &listed, now)?;
+            store::ack_model_drift(tx, provider_id, now)?;
             Ok(DriftApplyReport { added, skipped })
-        })
-    })?;
+        })?
+    };
     state.llm.touch();
     state.sync.notify_changed();
     state.llm.emit(LlmEvent::ModelsChanged {

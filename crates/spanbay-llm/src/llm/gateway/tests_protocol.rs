@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+use spanbay_store::write;
 
 use super::tests::{Canned, Fake, Harness, Reply, TOKEN, canned_json, canned_sse, sse_bytes};
 use super::tests_pipeline::{request_of, send, upstream};
@@ -17,17 +18,19 @@ const MSG: Protocol = Protocol::AnthropicMessages;
 const GEM: Protocol = Protocol::Gemini;
 
 fn capped_model(h: &Harness, provider: &str, model: &str, cap: u64) {
-    store::save_model(
-        &h.db,
-        &ProviderModel {
-            provider_id: provider.into(),
-            model_id: model.into(),
-            source: ModelSource::Manual,
-            enabled: true,
-            max_output: Some(cap),
-            ..Default::default()
-        },
-    )
+    write(&h.db, |tx| {
+        store::save_model(
+            tx,
+            &ProviderModel {
+                provider_id: provider.into(),
+                model_id: model.into(),
+                source: ModelSource::Manual,
+                enabled: true,
+                max_output: Some(cap),
+                ..Default::default()
+            },
+        )
+    })
     .unwrap();
     h.llm.touch();
 }
@@ -153,7 +156,7 @@ async fn a_mapped_unknown_name_is_logged_as_asked_and_named_in_a_header() {
         extend: Vec::new(),
         unknown_model_to_default: Some(true),
     };
-    store::grant_model(&h.db, "gc_base", &grant).unwrap();
+    write(&h.db, |tx| store::grant_model(tx, "gc_base", &grant)).unwrap();
     h.llm.touch();
     let sent = r#"{"model":"claude-haiku-old","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}"#;
     let bearer = format!("Bearer {TOKEN}");
@@ -225,7 +228,7 @@ async fn a_gemini_path_model_is_mapped_to_the_client_default_too() {
         extend: Vec::new(),
         unknown_model_to_default: Some(true),
     };
-    store::grant_model(&h.db, "gc_base", &grant).unwrap();
+    write(&h.db, |tx| store::grant_model(tx, "gc_base", &grant)).unwrap();
     h.llm.touch();
     let bearer = format!("Bearer {TOKEN}");
     let body = json!({"contents": [{"role": "user", "parts": [{"text": "hi"}]}]});

@@ -8,11 +8,11 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::TokenLookup;
 use super::{
     ClientHashEntry, ClientInput, ClientWithToken, GatewayClient, MAX_ALLOW_ENTRIES, MAX_CLIENTS,
-    MintedToken, TOUCH_INTERVAL_MS, atomic, db, flag, json_text, mint_token,
+    MintedToken, TOUCH_INTERVAL_MS, flag, json_text, mint_token,
 };
-use crate::llm::client_config::{AppliedFile, ClientApp};
+use crate::{StorageError, Tx};
 use spanbay_base::crypto::{random_hex, sha256_hex};
-use spanbay_base::error::AppError;
+use spanbay_client_config::{AppliedFile, ClientApp};
 use spanbay_llm_domain::llm::records::{
     ClientLimits, ClientPolicyInput, check_client_input, check_client_limits,
 };
@@ -45,7 +45,7 @@ fn read_alias_column(text: &str) -> (Vec<String>, ClientLimits) {
 }
 
 /// The `allowed_aliases_json` text of `aliases` and `limits`: a bare list without limits.
-fn alias_column(aliases: &[String], limits: &ClientLimits) -> Result<String, AppError> {
+fn alias_column(aliases: &[String], limits: &ClientLimits) -> Result<String, StorageError> {
     if limits.is_empty() {
         return json_text(&aliases);
     }
@@ -78,20 +78,16 @@ fn ensure_name_free(
     connection: &Connection,
     name: &str,
     except_id: Option<&str>,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let wanted = name.to_lowercase();
-    let mut statement = connection
-        .prepare_cached("SELECT id, name FROM llm_gateway_clients")
-        .map_err(db)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(db)?;
+    let mut statement = connection.prepare_cached("SELECT id, name FROM llm_gateway_clients")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     for row in rows {
-        let (id, existing) = row.map_err(db)?;
+        let (id, existing) = row?;
         if except_id != Some(id.as_str()) && existing.to_lowercase() == wanted {
-            return Err(AppError::validation(format!(
+            return Err(StorageError::validation(format!(
                 "A client named \"{name}\" already exists"
             )));
         }
@@ -102,15 +98,15 @@ fn ensure_name_free(
 /// Creates an active client with a fresh token; only the token's hash is stored.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a bad name or allow-list, a duplicate name or the 65th record;
-/// [`AppError::Internal`] without OS randomness (nothing is created);
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Validation`] for a bad name or allow-list, a duplicate name or the 65th record;
+/// [`StorageError::Internal`] without OS randomness (nothing is created);
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn create_client(
-    connection: &Connection,
+    tx: &Tx<'_>,
     input: &ClientInput,
     now_ms: i64,
-) -> Result<ClientWithToken, AppError> {
-    create_client_with(connection, input, now_ms, false)
+) -> Result<ClientWithToken, StorageError> {
+    create_client_with(tx, input, now_ms, false)
 }
 
 /// [`create_client`] that first deletes revoked records holding the same name
@@ -119,85 +115,73 @@ pub fn create_client(
 /// # Errors
 /// As [`create_client`].
 pub fn create_client_replacing_revoked(
-    connection: &Connection,
+    tx: &Tx<'_>,
     input: &ClientInput,
     now_ms: i64,
-) -> Result<ClientWithToken, AppError> {
-    create_client_with(connection, input, now_ms, true)
+) -> Result<ClientWithToken, StorageError> {
+    create_client_with(tx, input, now_ms, true)
 }
 
 /// Deletes the revoked records named `name` (case-insensitively); their log rows keep the name.
-fn delete_revoked_named(connection: &Connection, name: &str) -> Result<(), AppError> {
+fn delete_revoked_named(tx: &Tx<'_>, name: &str) -> Result<(), StorageError> {
     let wanted = name.to_lowercase();
     let ids: Vec<String> = {
-        let mut statement = connection
-            .prepare_cached(
-                "SELECT id, name FROM llm_gateway_clients WHERE revoked_at_ms IS NOT NULL",
-            )
-            .map_err(db)?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(db)?;
+        let mut statement = tx.prepare_cached(
+            "SELECT id, name FROM llm_gateway_clients WHERE revoked_at_ms IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         rows.filter_map(Result::ok)
             .filter(|(_, existing)| existing.to_lowercase() == wanted)
             .map(|(id, _)| id)
             .collect()
     };
-    let mut delete = connection
-        .prepare_cached("DELETE FROM llm_gateway_clients WHERE id = ?1")
-        .map_err(db)?;
+    let mut delete = tx.prepare_cached("DELETE FROM llm_gateway_clients WHERE id = ?1")?;
     for id in ids {
-        delete.execute(params![id]).map_err(db)?;
+        delete.execute(params![id])?;
     }
     Ok(())
 }
 
 fn create_client_with(
-    connection: &Connection,
+    tx: &Tx<'_>,
     input: &ClientInput,
     now_ms: i64,
     replace_revoked: bool,
-) -> Result<ClientWithToken, AppError> {
+) -> Result<ClientWithToken, StorageError> {
     let checked = check_client_input(input)?;
     let token = mint_token(&checked.name)?;
     let id = format!("cl_{}", random_hex::<6>()?);
-    let client = atomic(connection, |transaction| {
-        if replace_revoked {
-            delete_revoked_named(transaction, &checked.name)?;
-        }
-        let existing: i64 = transaction
-            .query_row("SELECT COUNT(*) FROM llm_gateway_clients", [], |row| {
-                row.get(0)
-            })
-            .map_err(db)?;
-        if usize::try_from(existing).unwrap_or(usize::MAX) >= MAX_CLIENTS {
-            return Err(AppError::validation(format!(
-                "At most {MAX_CLIENTS} clients are allowed; delete a revoked one first"
-            )));
-        }
-        ensure_name_free(transaction, &checked.name, None)?;
-        transaction
-            .execute(
-                "INSERT INTO llm_gateway_clients (id, name, token_sha256, token_prefix, token_last4, \
-                     allow_all, allowed_aliases_json, allowed_models_json, created_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    id,
-                    checked.name,
-                    sha256_hex(token.token.as_bytes()),
-                    token.prefix(),
-                    token.last4(),
-                    flag(checked.allow_all),
-                    json_text(&checked.aliases)?,
-                    json_text(&checked.models)?,
-                    now_ms,
-                ],
-            )
-            .map_err(db)?;
-        get_client(transaction, &id)
+    if replace_revoked {
+        delete_revoked_named(tx, &checked.name)?;
+    }
+    let existing: i64 = tx.query_row("SELECT COUNT(*) FROM llm_gateway_clients", [], |row| {
+        row.get(0)
     })?;
+    if usize::try_from(existing).unwrap_or(usize::MAX) >= MAX_CLIENTS {
+        return Err(StorageError::validation(format!(
+            "At most {MAX_CLIENTS} clients are allowed; delete a revoked one first"
+        )));
+    }
+    ensure_name_free(tx, &checked.name, None)?;
+    tx.execute(
+        "INSERT INTO llm_gateway_clients (id, name, token_sha256, token_prefix, token_last4, \
+                 allow_all, allowed_aliases_json, allowed_models_json, created_at_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            id,
+            checked.name,
+            sha256_hex(token.token.as_bytes()),
+            token.prefix(),
+            token.last4(),
+            flag(checked.allow_all),
+            json_text(&checked.aliases)?,
+            json_text(&checked.models)?,
+            now_ms,
+        ],
+    )?;
+    let client = get_client(tx, &id)?;
     Ok(ClientWithToken {
         client,
         token: token.token,
@@ -207,114 +191,99 @@ fn create_client_with(
 /// Seeds a client row with a caller-supplied plaintext token (used by test harnesses).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seed_client_token(
-    connection: &Connection,
+    tx: &Tx<'_>,
     id: &str,
     name: &str,
     token: &str,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let prefix: String = token.chars().take(10).collect();
-    connection
-        .execute(
-            "INSERT INTO llm_gateway_clients (id, name, token_sha256, token_prefix, created_at_ms) \
+    tx.execute(
+        "INSERT INTO llm_gateway_clients (id, name, token_sha256, token_prefix, created_at_ms) \
              VALUES (?1, ?2, ?3, ?4, 0)",
-            params![id, name, sha256_hex(token.as_bytes()), prefix],
-        )
-        .map_err(db)?;
+        params![id, name, sha256_hex(token.as_bytes()), prefix],
+    )?;
     Ok(())
 }
 
 /// Every client, oldest first.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn list_clients(connection: &Connection) -> Result<Vec<GatewayClient>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {CLIENT_COLUMNS} FROM llm_gateway_clients ORDER BY created_at_ms, id"
-        ))
-        .map_err(db)?;
-    let rows = statement.query_map([], client_from_row).map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn list_clients(connection: &Connection) -> Result<Vec<GatewayClient>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {CLIENT_COLUMNS} FROM llm_gateway_clients ORDER BY created_at_ms, id"
+    ))?;
+    let rows = statement.query_map([], client_from_row)?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// One client.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when it does not exist.
-pub fn get_client(connection: &Connection, id: &str) -> Result<GatewayClient, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {CLIENT_COLUMNS} FROM llm_gateway_clients WHERE id = ?1"
-        ))
-        .map_err(db)?;
+/// [`StorageError::NotFound`] when it does not exist.
+pub fn get_client(connection: &Connection, id: &str) -> Result<GatewayClient, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {CLIENT_COLUMNS} FROM llm_gateway_clients WHERE id = ?1"
+    ))?;
     statement
         .query_row(params![id], client_from_row)
-        .optional()
-        .map_err(db)?
-        .ok_or_else(|| AppError::not_found(format!("gateway client {id} not found")))
+        .optional()?
+        .ok_or_else(|| StorageError::not_found(format!("gateway client {id} not found")))
 }
 
 /// Saves the name and allow-list of a client (the token and timestamps never change here).
 ///
 /// # Errors
-/// [`AppError::Validation`] as for [`create_client`], [`AppError::NotFound`] for an unknown id.
+/// [`StorageError::Validation`] as for [`create_client`], [`StorageError::NotFound`] for an unknown id.
 pub fn update_client(
-    connection: &Connection,
+    tx: &Tx<'_>,
     id: &str,
     input: &ClientInput,
-) -> Result<GatewayClient, AppError> {
+) -> Result<GatewayClient, StorageError> {
     let checked = check_client_input(input)?;
-    atomic(connection, |transaction| {
-        let current = get_client(transaction, id)?;
-        ensure_name_free(transaction, &checked.name, Some(id))?;
-        transaction
-            .execute(
-                "UPDATE llm_gateway_clients SET name = ?2, allow_all = ?3, allowed_aliases_json = ?4, \
+    let current = get_client(tx, id)?;
+    ensure_name_free(tx, &checked.name, Some(id))?;
+    tx.execute(
+        "UPDATE llm_gateway_clients SET name = ?2, allow_all = ?3, allowed_aliases_json = ?4, \
                      allowed_models_json = ?5 WHERE id = ?1",
-                params![
-                    id,
-                    checked.name,
-                    flag(checked.allow_all),
-                    alias_column(&checked.aliases, &current.limits)?,
-                    json_text(&checked.models)?,
-                ],
-            )
-            .map_err(db)?;
-        get_client(transaction, id)
-    })
+        params![
+            id,
+            checked.name,
+            flag(checked.allow_all),
+            alias_column(&checked.aliases, &current.limits)?,
+            json_text(&checked.models)?,
+        ],
+    )?;
+    get_client(tx, id)
 }
 
 /// Saves a client's limits and, when given, its unknown-name mapping switch (stored with the
 /// alias list, see [`AliasColumn`]).
 ///
 /// # Errors
-/// [`AppError::Validation`] for limits out of range (`check_client_limits`),
-/// [`AppError::NotFound`] for an unknown id.
+/// [`StorageError::Validation`] for limits out of range (`check_client_limits`),
+/// [`StorageError::NotFound`] for an unknown id.
 pub fn set_client_policy(
-    connection: &Connection,
+    tx: &Tx<'_>,
     id: &str,
     input: &ClientPolicyInput,
-) -> Result<GatewayClient, AppError> {
+) -> Result<GatewayClient, StorageError> {
     let limits = check_client_limits(&input.limits)?;
-    atomic(connection, |transaction| {
-        let current = get_client(transaction, id)?;
-        transaction
-            .execute(
-                "UPDATE llm_gateway_clients SET allowed_aliases_json = ?2, \
+    let current = get_client(tx, id)?;
+    tx.execute(
+        "UPDATE llm_gateway_clients SET allowed_aliases_json = ?2, \
                      unknown_model_to_default = coalesce(?3, unknown_model_to_default) \
                  WHERE id = ?1",
-                params![
-                    id,
-                    alias_column(&current.allowed_aliases, &limits)?,
-                    input.unknown_model_to_default.map(flag),
-                ],
-            )
-            .map_err(db)?;
-        get_client(transaction, id)
-    })
+        params![
+            id,
+            alias_column(&current.allowed_aliases, &limits)?,
+            input.unknown_model_to_default.map(flag),
+        ],
+    )?;
+    get_client(tx, id)
 }
 
 /// What a Connect or Update grants the client besides the token.
@@ -328,8 +297,8 @@ pub struct ModelGrant {
     pub unknown_model_to_default: Option<bool>,
 }
 
-fn apply_grant(connection: &Connection, id: &str, grant: &ModelGrant) -> Result<(), AppError> {
-    let current = get_client(connection, id)?;
+fn apply_grant(tx: &Tx<'_>, id: &str, grant: &ModelGrant) -> Result<(), StorageError> {
+    let current = get_client(tx, id)?;
     let mut models = current.allowed_models;
     if !current.allow_all {
         for model in &grant.extend {
@@ -339,25 +308,23 @@ fn apply_grant(connection: &Connection, id: &str, grant: &ModelGrant) -> Result<
             }
         }
         if models.len() + current.allowed_aliases.len() > MAX_ALLOW_ENTRIES {
-            return Err(AppError::validation(format!(
+            return Err(StorageError::validation(format!(
                 "A client allow-list holds at most {MAX_ALLOW_ENTRIES} entries"
             )));
         }
     }
-    connection
-        .execute(
-            "UPDATE llm_gateway_clients SET allowed_models_json = ?2, \
+    tx.execute(
+        "UPDATE llm_gateway_clients SET allowed_models_json = ?2, \
                  default_model = coalesce(?3, default_model), \
                  unknown_model_to_default = coalesce(?4, unknown_model_to_default) \
              WHERE id = ?1",
-            params![
-                id,
-                json_text(&models)?,
-                grant.default_model,
-                grant.unknown_model_to_default.map(flag),
-            ],
-        )
-        .map_err(db)?;
+        params![
+            id,
+            json_text(&models)?,
+            grant.default_model,
+            grant.unknown_model_to_default.map(flag),
+        ],
+    )?;
     Ok(())
 }
 
@@ -365,49 +332,45 @@ fn apply_grant(connection: &Connection, id: &str, grant: &ModelGrant) -> Result<
 /// names joined into the allow-list, the unknown-name mapping.
 ///
 /// # Errors
-/// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for a full allow-list.
+/// [`StorageError::NotFound`] for an unknown id, [`StorageError::Validation`] for a full allow-list.
 pub fn grant_model(
-    connection: &Connection,
+    tx: &Tx<'_>,
     id: &str,
     grant: &ModelGrant,
-) -> Result<GatewayClient, AppError> {
-    atomic(connection, |transaction| {
-        apply_grant(transaction, id, grant)?;
-        get_client(transaction, id)
-    })
+) -> Result<GatewayClient, StorageError> {
+    apply_grant(tx, id, grant)?;
+    get_client(tx, id)
 }
 
 /// Replaces the token of an active client (the old one stops working at once) and returns the new
 /// one once.
 ///
 /// # Errors
-/// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for a revoked client,
-/// [`AppError::Internal`] without OS randomness (the old token stays valid).
-pub fn rotate_client_token(connection: &Connection, id: &str) -> Result<ClientWithToken, AppError> {
-    atomic(connection, |transaction| {
-        let current = get_client(transaction, id)?;
-        if !current.is_active() {
-            return Err(AppError::validation("A revoked client cannot be rotated"));
-        }
-        let token = mint_token(&current.name)?;
-        transaction
-            .execute(
-                "UPDATE llm_gateway_clients SET token_sha256 = ?2, token_prefix = ?3, token_last4 = ?4, \
+/// [`StorageError::NotFound`] for an unknown id, [`StorageError::Validation`] for a revoked client,
+/// [`StorageError::Internal`] without OS randomness (the old token stays valid).
+pub fn rotate_client_token(tx: &Tx<'_>, id: &str) -> Result<ClientWithToken, StorageError> {
+    let current = get_client(tx, id)?;
+    if !current.is_active() {
+        return Err(StorageError::validation(
+            "A revoked client cannot be rotated",
+        ));
+    }
+    let token = mint_token(&current.name)?;
+    tx.execute(
+        "UPDATE llm_gateway_clients SET token_sha256 = ?2, token_prefix = ?3, token_last4 = ?4, \
                      verified_at_ms = NULL \
                  WHERE id = ?1",
-                params![
-                    id,
-                    sha256_hex(token.token.as_bytes()),
-                    token.prefix(),
-                    token.last4()
-                ],
-            )
-            .map_err(db)?;
-        let client = get_client(transaction, id)?;
-        Ok(ClientWithToken {
-            client,
-            token: token.token,
-        })
+        params![
+            id,
+            sha256_hex(token.token.as_bytes()),
+            token.prefix(),
+            token.last4()
+        ],
+    )?;
+    let client = get_client(tx, id)?;
+    Ok(ClientWithToken {
+        client,
+        token: token.token,
     })
 }
 
@@ -419,119 +382,105 @@ pub fn rotate_client_token(connection: &Connection, id: &str) -> Result<ClientWi
 /// meanwhile is refused.
 ///
 /// # Errors
-/// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for a revoked client,
-/// [`AppError::Conflict`] when the token changed since `expected_sha256`,
-/// [`AppError::Database`] on SQLite failure (nothing is changed).
+/// [`StorageError::NotFound`] for an unknown id, [`StorageError::Validation`] for a revoked client,
+/// [`StorageError::Conflict`] when the token changed since `expected_sha256`,
+/// [`StorageError::Sqlite`] on SQLite failure (nothing is changed).
 pub fn commit_rotation(
-    connection: &Connection,
+    tx: &Tx<'_>,
     id: &str,
     expected_sha256: &str,
     minted: &MintedToken,
     written: &[(ClientApp, Vec<AppliedFile>)],
     grant: &ModelGrant,
     now_ms: i64,
-) -> Result<GatewayClient, AppError> {
-    atomic(connection, |transaction| {
-        let current = get_client(transaction, id)?;
-        if !current.is_active() {
-            return Err(AppError::validation("A revoked client cannot be rotated"));
-        }
-        let changed = transaction
-            .execute(
-                "UPDATE llm_gateway_clients SET token_sha256 = ?2, token_prefix = ?3, token_last4 = ?4, \
+) -> Result<GatewayClient, StorageError> {
+    let current = get_client(tx, id)?;
+    if !current.is_active() {
+        return Err(StorageError::validation(
+            "A revoked client cannot be rotated",
+        ));
+    }
+    let changed = tx.execute(
+        "UPDATE llm_gateway_clients SET token_sha256 = ?2, token_prefix = ?3, token_last4 = ?4, \
                      verified_at_ms = NULL \
                  WHERE id = ?1 AND token_sha256 = ?5",
-                params![
-                    id,
-                    sha256_hex(minted.token.as_bytes()),
-                    minted.prefix(),
-                    minted.last4(),
-                    expected_sha256
-                ],
-            )
-            .map_err(db)?;
-        if changed == 0 {
-            return Err(AppError::conflict(
-                "The client's token changed while it was being rotated. Try again.",
-            ));
-        }
-        for (app, files) in written {
-            super::ledger::insert_rows(transaction, id, *app, files, now_ms)?;
-        }
-        apply_grant(transaction, id, grant)?;
-        get_client(transaction, id)
-    })
+        params![
+            id,
+            sha256_hex(minted.token.as_bytes()),
+            minted.prefix(),
+            minted.last4(),
+            expected_sha256
+        ],
+    )?;
+    if changed == 0 {
+        return Err(StorageError::conflict(
+            "The client's token changed while it was being rotated. Try again.",
+        ));
+    }
+    for (app, files) in written {
+        super::ledger::insert_rows(tx, id, *app, files, now_ms)?;
+    }
+    apply_grant(tx, id, grant)?;
+    get_client(tx, id)
 }
 
 /// Revokes a client: its token is refused from the next lookup, the record stays. Revoking twice
 /// keeps the first time.
 ///
 /// # Errors
-/// [`AppError::NotFound`] for an unknown id.
-pub fn revoke_client(
-    connection: &Connection,
-    id: &str,
-    now_ms: i64,
-) -> Result<GatewayClient, AppError> {
-    atomic(connection, |transaction| {
-        get_client(transaction, id)?;
-        transaction
-            .execute(
-                "UPDATE llm_gateway_clients SET revoked_at_ms = coalesce(revoked_at_ms, ?2) \
+/// [`StorageError::NotFound`] for an unknown id.
+pub fn revoke_client(tx: &Tx<'_>, id: &str, now_ms: i64) -> Result<GatewayClient, StorageError> {
+    get_client(tx, id)?;
+    tx.execute(
+        "UPDATE llm_gateway_clients SET revoked_at_ms = coalesce(revoked_at_ms, ?2) \
                  WHERE id = ?1",
-                params![id, now_ms],
-            )
-            .map_err(db)?;
-        get_client(transaction, id)
-    })
+        params![id, now_ms],
+    )?;
+    get_client(tx, id)
 }
 
 /// Deletes a revoked client for good (its log rows keep `client_name`).
 ///
 /// # Errors
-/// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for an active client.
-pub fn delete_client(connection: &Connection, id: &str) -> Result<(), AppError> {
-    atomic(connection, |transaction| {
-        if get_client(transaction, id)?.is_active() {
-            return Err(AppError::validation("Revoke the client before deleting it"));
-        }
-        transaction
-            .execute("DELETE FROM llm_gateway_clients WHERE id = ?1", params![id])
-            .map_err(db)?;
-        Ok(())
-    })
+/// [`StorageError::NotFound`] for an unknown id, [`StorageError::Validation`] for an active client.
+pub fn delete_client(tx: &Tx<'_>, id: &str) -> Result<(), StorageError> {
+    if get_client(tx, id)?.is_active() {
+        return Err(StorageError::validation(
+            "Revoke the client before deleting it",
+        ));
+    }
+    tx.execute("DELETE FROM llm_gateway_clients WHERE id = ?1", params![id])?;
+    Ok(())
 }
 
 /// Every client with its token hash, for the gateway's authentication cache.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn client_hashes_snapshot(connection: &Connection) -> Result<Vec<ClientHashEntry>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {CLIENT_COLUMNS}, token_sha256 FROM llm_gateway_clients ORDER BY created_at_ms, id"
-        ))
-        .map_err(db)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(ClientHashEntry {
-                client: client_from_row(row)?,
-                token_sha256: row.get(12)?,
-            })
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn client_hashes_snapshot(
+    connection: &Connection,
+) -> Result<Vec<ClientHashEntry>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {CLIENT_COLUMNS}, token_sha256 FROM llm_gateway_clients ORDER BY created_at_ms, id"
+    ))?;
+    let rows = statement.query_map([], |row| {
+        Ok(ClientHashEntry {
+            client: client_from_row(row)?,
+            token_sha256: row.get(12)?,
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// [`super::match_token`] over the stored clients.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(test)]
 pub(crate) fn find_client_by_token(
     connection: &Connection,
     presented: &str,
-) -> Result<TokenLookup, AppError> {
+) -> Result<TokenLookup, StorageError> {
     Ok(super::match_token(
         &client_hashes_snapshot(connection)?,
         presented,
@@ -542,15 +491,13 @@ pub(crate) fn find_client_by_token(
 /// [`TOUCH_INTERVAL_MS`] per client; returns whether the row was written.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn touch_client(connection: &Connection, id: &str, now_ms: i64) -> Result<bool, AppError> {
-    let written = connection
-        .execute(
-            "UPDATE llm_gateway_clients SET last_used_at_ms = ?2 \
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn touch_client(tx: &Tx<'_>, id: &str, now_ms: i64) -> Result<bool, StorageError> {
+    let written = tx.execute(
+        "UPDATE llm_gateway_clients SET last_used_at_ms = ?2 \
              WHERE id = ?1 AND (last_used_at_ms IS NULL OR last_used_at_ms <= ?3)",
-            params![id, now_ms, now_ms.saturating_sub(TOUCH_INTERVAL_MS)],
-        )
-        .map_err(db)?;
+        params![id, now_ms, now_ms.saturating_sub(TOUCH_INTERVAL_MS)],
+    )?;
     Ok(written > 0)
 }
 
@@ -559,19 +506,13 @@ pub fn touch_client(connection: &Connection, id: &str, now_ms: i64) -> Result<bo
 /// Returns whether the row changed.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn mark_client_verified(
-    connection: &Connection,
-    id: &str,
-    at_ms: i64,
-) -> Result<bool, AppError> {
-    let written = connection
-        .execute(
-            "UPDATE llm_gateway_clients SET verified_at_ms = ?2 \
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn mark_client_verified(tx: &Tx<'_>, id: &str, at_ms: i64) -> Result<bool, StorageError> {
+    let written = tx.execute(
+        "UPDATE llm_gateway_clients SET verified_at_ms = ?2 \
              WHERE id = ?1 AND (verified_at_ms IS NULL OR verified_at_ms < ?2)",
-            params![id, at_ms],
-        )
-        .map_err(db)?;
+        params![id, at_ms],
+    )?;
     Ok(written > 0)
 }
 
@@ -579,16 +520,15 @@ pub fn mark_client_verified(
 /// was created or rotated.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn client_verified_at(connection: &Connection, id: &str) -> Result<Option<i64>, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn client_verified_at(connection: &Connection, id: &str) -> Result<Option<i64>, StorageError> {
     Ok(connection
         .query_row(
             "SELECT verified_at_ms FROM llm_gateway_clients WHERE id = ?1",
             params![id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(db)?
+        .optional()?
         .flatten())
 }
 

@@ -3,17 +3,17 @@
 use rusqlite::Connection;
 use serde_json::json;
 
-use crate::llm::capture_record::{
+use crate::llm::store::{LogWrite, RequestLogEntry};
+use spanbay_llm_domain::llm::capture_record::{
     AttemptTiming, CapturedBody, CapturedExchange, CapturedFrame, CapturedFrames, RedactedHeader,
     TimingJson, TranslationKind, TranslationNote,
 };
-use crate::llm::store::{LogWrite, RequestLogEntry};
-use crate::llm::usage::RollupDelta;
-use crate::llm::wire::Protocol;
+use spanbay_llm_domain::llm::usage::RollupDelta;
 use spanbay_model::phase::PhaseValue;
+use spanbay_model::wire::Protocol;
 
 pub(in crate::llm::store) fn connection() -> Connection {
-    crate::storage::memory_connection()
+    crate::test_support::memory_connection()
 }
 
 /// The write of `entry` with its optional capture and rollup.

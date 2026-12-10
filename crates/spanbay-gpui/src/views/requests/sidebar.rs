@@ -530,12 +530,27 @@ mod ui_tests {
             content: body.clone(),
         };
         {
-            let store = rt.state().store();
-            store.save_workspace(&workspace).unwrap();
-            store.save_collection(&collection).unwrap();
-            store.save_folder(&folder).unwrap();
-            store.save_request(&first).unwrap();
-            store.save_request(&second).unwrap();
+            let store = rt.state().db().conn().unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(tx, &workspace)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_collection(tx, &collection)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_folder(tx, &folder)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_request(tx, &first)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_request(tx, &second)
+            })
+            .unwrap();
         }
         let settings = settings_get_impl(rt.state());
         cx.update(|cx| {
@@ -679,9 +694,15 @@ mod ui_tests {
         )
         .unwrap();
         {
-            let store = rt.state().store();
-            store.save_workspace(&workspace).unwrap();
-            store.save_request(&req).unwrap();
+            let store = rt.state().db().conn().unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(tx, &workspace)
+            })
+            .unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_request(tx, &req)
+            })
+            .unwrap();
         }
         let settings = settings_get_impl(rt.state());
         cx.update(|cx| {

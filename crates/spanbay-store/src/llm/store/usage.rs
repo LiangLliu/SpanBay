@@ -13,21 +13,21 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::{atomic, db, to_i64, to_u64};
-use crate::llm::failure::FailureKind;
-pub use crate::llm::usage::FailureCount;
-use crate::llm::usage::{
+use super::{to_i64, to_u64};
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::failure::FailureKind;
+pub use spanbay_llm_domain::llm::usage::FailureCount;
+use spanbay_llm_domain::llm::usage::{
     MAX_TZ_OFFSET_MINUTES, RollupDelta, RollupRow, UsageGroup, UsageLatencyMode, UsageQuery,
     UsageSource, add_days, local_day, local_midnight_ms,
 };
-use spanbay_base::error::AppError;
 
 const MS_PER_DAY: i64 = 86_400_000;
 const MS_PER_MINUTE: i64 = 60_000;
 /// Most days the minute rollup keeps: 90 days plus two, so the 90-day window is exact in any
 /// time zone. A shorter usage retention cuts it too, so "All" is never shorter than 90d. Older
 /// minutes are only in the daily rollup.
-pub const MINUTE_RETENTION_DAYS: i64 = 92;
+pub(crate) const MINUTE_RETENTION_DAYS: i64 = 92;
 
 /// Adds the request of `delta`, made at `ts_ms`, to its `llm_usage_minute` row: the minute
 /// (UTC, floored) plus the daily row's key and the failure kind (`''` for a success), so the
@@ -35,17 +35,16 @@ pub const MINUTE_RETENTION_DAYS: i64 = 92;
 /// Runs inside the caller's transaction.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub(crate) fn upsert_minute(
-    connection: &Connection,
+    tx: &Tx<'_>,
     delta: &RollupDelta,
     ts_ms: i64,
     latency_ms: u64,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let timed = delta.ok_requests > 0;
-    connection
-        .prepare_cached(
-            "INSERT INTO llm_usage_minute (minute_ms, source, provider_id, key_id, model, \
+    tx.prepare_cached(
+        "INSERT INTO llm_usage_minute (minute_ms, source, provider_id, key_id, model, \
                  client_id, alias, currency, failure_kind, requests, ok_requests, input_tokens, \
                  output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, \
                  cost_micro_usd, latency_ms, timed_requests) \
@@ -64,46 +63,42 @@ pub(crate) fn upsert_minute(
                  cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd, \
                  latency_ms = latency_ms + excluded.latency_ms, \
                  timed_requests = timed_requests + excluded.timed_requests",
-        )
-        .map_err(db)?
-        .execute(params![
-            ts_ms.div_euclid(MS_PER_MINUTE) * MS_PER_MINUTE,
-            delta.source,
-            delta.provider_id,
-            delta.key_id,
-            delta.model,
-            delta.client_id,
-            delta.alias,
-            delta.currency,
-            delta.failure_kind.as_deref().unwrap_or(""),
-            to_i64(delta.requests),
-            to_i64(delta.ok_requests),
-            to_i64(delta.input_tokens),
-            to_i64(delta.output_tokens),
-            to_i64(delta.cached_tokens),
-            to_i64(delta.cache_write_tokens),
-            to_i64(delta.reasoning_tokens),
-            delta.cost_micro,
-            if timed { to_i64(latency_ms) } else { 0 },
-            i64::from(timed),
-        ])
-        .map_err(db)?;
+    )?
+    .execute(params![
+        ts_ms.div_euclid(MS_PER_MINUTE) * MS_PER_MINUTE,
+        delta.source,
+        delta.provider_id,
+        delta.key_id,
+        delta.model,
+        delta.client_id,
+        delta.alias,
+        delta.currency,
+        delta.failure_kind.as_deref().unwrap_or(""),
+        to_i64(delta.requests),
+        to_i64(delta.ok_requests),
+        to_i64(delta.input_tokens),
+        to_i64(delta.output_tokens),
+        to_i64(delta.cached_tokens),
+        to_i64(delta.cache_write_tokens),
+        to_i64(delta.reasoning_tokens),
+        delta.cost_micro,
+        if timed { to_i64(latency_ms) } else { 0 },
+        i64::from(timed),
+    ])?;
     Ok(())
 }
 
 /// Adds `delta` to its `llm_usage_daily` row (one upsert; counters add) and bumps the exact
 /// failure counter of `llm_usage_failures`.
 ///
-/// Does not open a transaction: the two upserts are atomic only when the caller holds one
-/// (`insert_log` does; the gateway overflow path does not, so a crash between the two statements
-/// can leave the daily and failure counters out of step).
+/// Both upserts run in the caller's transaction, so the daily and failure counters move
+/// together.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn upsert_rollup(connection: &Connection, delta: &RollupDelta) -> Result<(), AppError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO llm_usage_daily (day, source, provider_id, key_id, model, client_id, alias, \
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub(super) fn upsert_rollup(tx: &Tx<'_>, delta: &RollupDelta) -> Result<(), StorageError> {
+    tx.prepare_cached(
+        "INSERT INTO llm_usage_daily (day, source, provider_id, key_id, model, client_id, alias, \
                  currency, requests, ok_requests, input_tokens, output_tokens, cached_tokens, \
                  cache_write_tokens, reasoning_tokens, cost_micro_usd, \
                  canceled_requests) \
@@ -119,66 +114,56 @@ pub fn upsert_rollup(connection: &Connection, delta: &RollupDelta) -> Result<(),
                  reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens, \
                  cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd, \
                  canceled_requests = canceled_requests + excluded.canceled_requests",
-        )
-        .map_err(db)?
-        .execute(params![
-                delta.day,
-                delta.source,
-                delta.provider_id,
-                delta.key_id,
-                delta.model,
-                delta.client_id,
-                delta.alias,
-                delta.currency,
-                to_i64(delta.requests),
-                to_i64(delta.ok_requests),
-                to_i64(delta.input_tokens),
-                to_i64(delta.output_tokens),
-                to_i64(delta.cached_tokens),
-                to_i64(delta.cache_write_tokens),
-                to_i64(delta.reasoning_tokens),
-                delta.cost_micro,
-                i64::from(delta.failure_kind.as_deref() == Some(FailureKind::Cancelled.as_str())),
-            ])
-        .map_err(db)?;
+    )?
+    .execute(params![
+        delta.day,
+        delta.source,
+        delta.provider_id,
+        delta.key_id,
+        delta.model,
+        delta.client_id,
+        delta.alias,
+        delta.currency,
+        to_i64(delta.requests),
+        to_i64(delta.ok_requests),
+        to_i64(delta.input_tokens),
+        to_i64(delta.output_tokens),
+        to_i64(delta.cached_tokens),
+        to_i64(delta.cache_write_tokens),
+        to_i64(delta.reasoning_tokens),
+        delta.cost_micro,
+        i64::from(delta.failure_kind.as_deref() == Some(FailureKind::Cancelled.as_str())),
+    ])?;
     if let Some(kind) = &delta.failure_kind {
-        connection
-            .prepare_cached(
-                "INSERT INTO llm_usage_failures (day, source, provider_id, model, kind, count) \
+        tx.prepare_cached(
+            "INSERT INTO llm_usage_failures (day, source, provider_id, model, kind, count) \
                  VALUES (?1, ?2, ?3, ?4, ?5, 1) \
                  ON CONFLICT (day, source, provider_id, model, kind) \
                  DO UPDATE SET count = count + 1",
-            )
-            .map_err(db)?
-            .execute(params![
-                delta.day,
-                delta.source,
-                delta.provider_id,
-                delta.model,
-                kind
-            ])
-            .map_err(db)?;
+        )?
+        .execute(params![
+            delta.day,
+            delta.source,
+            delta.provider_id,
+            delta.model,
+            kind
+        ])?;
     }
     Ok(())
 }
 
-/// Writes a batch of [`RollupDelta`]s in one `BEGIN IMMEDIATE` transaction (for overflow rollups).
+/// Writes a batch of [`RollupDelta`]s in the caller's transaction (for overflow rollups).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn upsert_rollup_batch(
-    connection: &Connection,
-    deltas: &[RollupDelta],
-) -> Result<(), AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn upsert_rollup_batch(tx: &Tx<'_>, deltas: &[RollupDelta]) -> Result<(), StorageError> {
     if deltas.is_empty() {
         return Ok(());
     }
-    atomic(connection, |transaction| {
-        for delta in deltas {
-            upsert_rollup(transaction, delta)?;
-        }
-        Ok(())
-    })
+    for delta in deltas {
+        upsert_rollup(tx, delta)?;
+    }
+    Ok(())
 }
 
 /// Adds the latency of a request that succeeded to its `llm_usage_daily` row (the one
@@ -187,35 +172,32 @@ pub fn upsert_rollup_batch(
 /// fast the failure came, not how fast the model answers. Runs inside the caller's transaction.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn add_rollup_latency(
-    connection: &Connection,
+    tx: &Tx<'_>,
     delta: &RollupDelta,
     latency_ms: u64,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     if delta.ok_requests == 0 {
         return Ok(());
     }
-    connection
-        .prepare_cached(
-            "UPDATE llm_usage_daily SET latency_ms = latency_ms + ?9, \
+    tx.prepare_cached(
+        "UPDATE llm_usage_daily SET latency_ms = latency_ms + ?9, \
                  timed_requests = timed_requests + 1 \
              WHERE day = ?1 AND source = ?2 AND provider_id = ?3 AND key_id = ?4 AND model = ?5 \
                  AND client_id = ?6 AND alias = ?7 AND currency = ?8",
-        )
-        .map_err(db)?
-        .execute(params![
-            delta.day,
-            delta.source,
-            delta.provider_id,
-            delta.key_id,
-            delta.model,
-            delta.client_id,
-            delta.alias,
-            delta.currency,
-            to_i64(latency_ms),
-        ])
-        .map_err(db)?;
+    )?
+    .execute(params![
+        delta.day,
+        delta.source,
+        delta.provider_id,
+        delta.key_id,
+        delta.model,
+        delta.client_id,
+        delta.alias,
+        delta.currency,
+        to_i64(latency_ms),
+    ])?;
     Ok(())
 }
 
@@ -241,38 +223,34 @@ pub struct UsageLatency {
 /// provider, model, then the grouped values.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_latency(
     connection: &Connection,
     query: &UsageQuery,
-) -> Result<Vec<UsageLatency>, AppError> {
+) -> Result<Vec<UsageLatency>, StorageError> {
     let Some((filter, values)) = scope(query, true) else {
         return Ok(Vec::new());
     };
     let extra = group_columns(query);
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT provider_id, model, SUM(timed_requests), SUM(latency_ms){extra} \
+    let mut statement = connection.prepare(&format!(
+        "SELECT provider_id, model, SUM(timed_requests), SUM(latency_ms){extra} \
              FROM {table} WHERE {filter} GROUP BY provider_id, model{extra} \
              HAVING SUM(timed_requests) > 0 ORDER BY provider_id, model{extra}",
-            table = table_of(query)
-        ))
-        .map_err(db)?;
+        table = table_of(query)
+    ))?;
     let width = query.group_by.len();
-    let rows = statement
-        .query_map(params_from_iter(values), |row| {
-            Ok(UsageLatency {
-                provider_id: row.get(0)?,
-                model: row.get(1)?,
-                timed_requests: to_u64(row.get(2)?),
-                latency_ms: to_u64(row.get(3)?),
-                key: (4..4 + width)
-                    .map(|index| row.get(index))
-                    .collect::<Result<_, _>>()?,
-            })
+    let rows = statement.query_map(params_from_iter(values), |row| {
+        Ok(UsageLatency {
+            provider_id: row.get(0)?,
+            model: row.get(1)?,
+            timed_requests: to_u64(row.get(2)?),
+            latency_ms: to_u64(row.get(3)?),
+            key: (4..4 + width)
+                .map(|index| row.get(index))
+                .collect::<Result<_, _>>()?,
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// The successful calls of `query` in the request log (request time in `[from_ms, to_ms)`, the
@@ -282,11 +260,11 @@ pub fn usage_latency(
 /// log keeps fewer days than the rollups, so an older window has fewer rows or none.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_latency_modes(
     connection: &Connection,
     query: &UsageQuery,
-) -> Result<Vec<UsageLatencyMode>, AppError> {
+) -> Result<Vec<UsageLatencyMode>, StorageError> {
     let sources: Vec<Value> = query
         .effective_sources()
         .into_iter()
@@ -302,9 +280,8 @@ pub fn usage_latency_modes(
     ];
     values.extend(sources);
     // The source count varies the SQL text, so it is prepared, not cached.
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT source, COALESCE(provider_id, ''), COALESCE(key_id, ''), \
+    let mut statement = connection.prepare(&format!(
+        "SELECT source, COALESCE(provider_id, ''), COALESCE(key_id, ''), \
              COALESCE(NULLIF(upstream_model, ''), requested_model), COALESCE(client_id, ''), \
              stream, COUNT(*), SUM(latency_ms), COUNT(ttft_ms), COALESCE(SUM(ttft_ms), 0) \
              FROM llm_request_log WHERE ts_ms >= ?1 AND ts_ms < ?2 \
@@ -314,27 +291,24 @@ pub fn usage_latency_modes(
              AND outcome = 'success' AND status < 400 \
              AND COALESCE(failure_kind, '') <> '{truncated}' \
              GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6",
-            placeholders.join(", "),
-            truncated = FailureKind::Truncated.as_str(),
-        ))
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params_from_iter(values), |row| {
-            Ok(UsageLatencyMode {
-                source: row.get(0)?,
-                provider_id: row.get(1)?,
-                key_id: row.get(2)?,
-                model: row.get(3)?,
-                client_id: row.get(4)?,
-                stream: row.get::<_, i64>(5)? != 0,
-                timed_requests: to_u64(row.get(6)?),
-                latency_ms: to_u64(row.get(7)?),
-                ttft_requests: to_u64(row.get(8)?),
-                ttft_ms: to_u64(row.get(9)?),
-            })
+        placeholders.join(", "),
+        truncated = FailureKind::Truncated.as_str(),
+    ))?;
+    let rows = statement.query_map(params_from_iter(values), |row| {
+        Ok(UsageLatencyMode {
+            source: row.get(0)?,
+            provider_id: row.get(1)?,
+            key_id: row.get(2)?,
+            model: row.get(3)?,
+            client_id: row.get(4)?,
+            stream: row.get::<_, i64>(5)? != 0,
+            timed_requests: to_u64(row.get(6)?),
+            latency_ms: to_u64(row.get(7)?),
+            ttft_requests: to_u64(row.get(8)?),
+            ttft_ms: to_u64(row.get(9)?),
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// Failed requests of one failure kind over a range (`llm_usage_failures`), split by the
@@ -356,11 +330,11 @@ pub struct UsageFailure {
 /// returns nothing.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_failures(
     connection: &Connection,
     query: &UsageQuery,
-) -> Result<Vec<UsageFailure>, AppError> {
+) -> Result<Vec<UsageFailure>, StorageError> {
     if query.bucket_minutes.is_none() {
         return Ok(Vec::new());
     }
@@ -368,26 +342,22 @@ pub fn usage_failures(
         return Ok(Vec::new());
     };
     let extra = group_columns(query);
-    let mut statement = connection
-        .prepare(&format!(
-            "SELECT failure_kind, SUM(requests){extra} FROM llm_usage_minute \
+    let mut statement = connection.prepare(&format!(
+        "SELECT failure_kind, SUM(requests){extra} FROM llm_usage_minute \
              WHERE {filter} AND failure_kind <> '' GROUP BY failure_kind{extra} \
              ORDER BY failure_kind{extra}"
-        ))
-        .map_err(db)?;
+    ))?;
     let width = query.group_by.len();
-    let rows = statement
-        .query_map(params_from_iter(values), |row| {
-            Ok(UsageFailure {
-                kind: row.get(0)?,
-                count: to_u64(row.get(1)?),
-                key: (2..2 + width)
-                    .map(|index| row.get(index))
-                    .collect::<Result<_, _>>()?,
-            })
+    let rows = statement.query_map(params_from_iter(values), |row| {
+        Ok(UsageFailure {
+            kind: row.get(0)?,
+            count: to_u64(row.get(1)?),
+            key: (2..2 + width)
+                .map(|index| row.get(index))
+                .collect::<Result<_, _>>()?,
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 const fn table_of(query: &UsageQuery) -> &'static str {
@@ -514,8 +484,11 @@ fn rollup_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RollupRow> {
 /// day, then the row key.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn usage_rows(connection: &Connection, query: &UsageQuery) -> Result<Vec<RollupRow>, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn usage_rows(
+    connection: &Connection,
+    query: &UsageQuery,
+) -> Result<Vec<RollupRow>, StorageError> {
     let Some((filter, values)) = scope(query, true) else {
         return Ok(Vec::new());
     };
@@ -535,40 +508,34 @@ pub fn usage_rows(connection: &Connection, query: &UsageQuery) -> Result<Vec<Rol
             "SELECT {ROLLUP_COLUMNS} FROM llm_usage_daily WHERE {filter} ORDER BY day, {ROW_KEY}"
         )
     };
-    let mut statement = connection.prepare(&sql).map_err(db)?;
-    let rows = statement
-        .query_map(params_from_iter(values), rollup_from_row)
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map(params_from_iter(values), rollup_from_row)?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// The gateway rows of the local day of `now_ms` (all providers, keys and clients): the exact
 /// "Today" figures, read from the rollup and not from the capped log.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn today_gateway_rows(
     connection: &Connection,
     now_ms: i64,
     tz_offset_minutes: i16,
-) -> Result<Vec<RollupRow>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {ROLLUP_COLUMNS} FROM llm_usage_daily WHERE day = ?1 AND source = ?2 \
+) -> Result<Vec<RollupRow>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {ROLLUP_COLUMNS} FROM llm_usage_daily WHERE day = ?1 AND source = ?2 \
              AND provider_id <> '' \
              ORDER BY provider_id, key_id, model, client_id, alias, currency"
-        ))
-        .map_err(db)?;
-    let rows = statement
-        .query_map(
-            params![
-                local_day(now_ms, tz_offset_minutes),
-                UsageSource::Gateway.as_str()
-            ],
-            rollup_from_row,
-        )
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    ))?;
+    let rows = statement.query_map(
+        params![
+            local_day(now_ms, tz_offset_minutes),
+            UsageSource::Gateway.as_str()
+        ],
+        rollup_from_row,
+    )?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// Real-time operational figures for today's local gateway traffic, read from `llm_request_log`.
@@ -594,12 +561,12 @@ pub struct GatewayTodayOps {
 /// Operational breakdown for today's local gateway traffic (`source = 'gateway'`).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn today_gateway_ops(
     connection: &Connection,
     now_ms: i64,
     tz_offset_minutes: i16,
-) -> Result<GatewayTodayOps, AppError> {
+) -> Result<GatewayTodayOps, StorageError> {
     let day = local_day(now_ms, tz_offset_minutes);
     let Some(start_ms) = local_midnight_ms(&day, tz_offset_minutes) else {
         return Ok(GatewayTodayOps::default());
@@ -621,8 +588,7 @@ pub fn today_gateway_ops(
                      COALESCE(SUM(CASE WHEN outcome = 'success' AND status < 400 AND ttft_ms IS NOT NULL THEN 1 ELSE 0 END), 0) \
                  FROM llm_request_log \
                  WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3",
-            )
-            .map_err(db)?
+            )?
             .query_row(params![source, start_ms, end_ms], |row| {
                 Ok((
                     to_u64(row.get(0)?),
@@ -632,8 +598,7 @@ pub fn today_gateway_ops(
                     to_u64(row.get(4)?),
                     to_u64(row.get(5)?),
                 ))
-            })
-            .map_err(db)?;
+            })?;
 
     // Fetch only the 1 or 2 middle TTFT rows via LIMIT/OFFSET instead of loading all TTFTs into Vec.
     let median_ttft_ms = if ttft_count == 0 {
@@ -644,21 +609,17 @@ pub fn today_gateway_ops(
         } else {
             (2_i64, to_i64(ttft_count / 2 - 1))
         };
-        let mut ttft_stmt = connection
-            .prepare_cached(
-                "SELECT ttft_ms FROM llm_request_log \
+        let mut ttft_stmt = connection.prepare_cached(
+            "SELECT ttft_ms FROM llm_request_log \
                  WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3 \
                    AND outcome = 'success' AND status < 400 AND ttft_ms IS NOT NULL \
                  ORDER BY ttft_ms ASC LIMIT ?4 OFFSET ?5",
-            )
-            .map_err(db)?;
+        )?;
         let mid_vals: Vec<u64> = ttft_stmt
             .query_map(params![source, start_ms, end_ms, limit, offset], |row| {
                 Ok(to_u64(row.get(0)?))
-            })
-            .map_err(db)?
-            .collect::<Result<_, _>>()
-            .map_err(db)?;
+            })?
+            .collect::<Result<_, _>>()?;
         match mid_vals.as_slice() {
             [a] => Some(*a),
             [a, b] => Some(a.saturating_add(*b) / 2),
@@ -668,20 +629,16 @@ pub fn today_gateway_ops(
 
     let mut model_hits: BTreeMap<String, u64> = BTreeMap::new();
     if total_logged > 0 {
-        let mut hits_stmt = connection
-            .prepare_cached(
-                "SELECT requested_model, COUNT(*) FROM llm_request_log \
+        let mut hits_stmt = connection.prepare_cached(
+            "SELECT requested_model, COUNT(*) FROM llm_request_log \
                  WHERE source = ?1 AND ts_ms >= ?2 AND ts_ms < ?3 AND requested_model <> '' \
                  GROUP BY requested_model",
-            )
-            .map_err(db)?;
-        let hit_rows = hits_stmt
-            .query_map(params![source, start_ms, end_ms], |row| {
-                Ok((row.get::<_, String>(0)?, to_u64(row.get(1)?)))
-            })
-            .map_err(db)?;
+        )?;
+        let hit_rows = hits_stmt.query_map(params![source, start_ms, end_ms], |row| {
+            Ok((row.get::<_, String>(0)?, to_u64(row.get(1)?)))
+        })?;
         for row in hit_rows {
-            let (model, count) = row.map_err(db)?;
+            let (model, count) = row?;
             model_hits.insert(model, count);
         }
     }
@@ -702,11 +659,11 @@ pub fn today_gateway_ops(
 /// requests of the minute rollup per bucket.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn failure_counts(
     connection: &Connection,
     query: &UsageQuery,
-) -> Result<Vec<FailureCount>, AppError> {
+) -> Result<Vec<FailureCount>, StorageError> {
     let Some((filter, values)) = scope(query, false) else {
         return Ok(Vec::new());
     };
@@ -724,60 +681,45 @@ pub fn failure_counts(
              WHERE {filter} ORDER BY day, source, provider_id, model, kind"
         )
     };
-    let mut statement = connection.prepare(&sql).map_err(db)?;
-    let rows = statement
-        .query_map(params_from_iter(values), |row| {
-            Ok(FailureCount {
-                day: row.get(0)?,
-                source: row.get(1)?,
-                provider_id: row.get(2)?,
-                model: row.get(3)?,
-                kind: row.get(4)?,
-                count: to_u64(row.get(5)?),
-            })
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map(params_from_iter(values), |row| {
+        Ok(FailureCount {
+            day: row.get(0)?,
+            source: row.get(1)?,
+            provider_id: row.get(2)?,
+            model: row.get(3)?,
+            kind: row.get(4)?,
+            count: to_u64(row.get(5)?),
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// Deletes the daily rows (and failure counters) older than `retention_days` before the local
 /// day of `now_ms`, and the minute rows older than `retention_days` plus two (at most
 /// [`MINUTE_RETENTION_DAYS`]); returns the number of daily rows deleted. The daily cut is made at
 /// UTC and one day is added, so a day inside the retention is never deleted whatever the user's
-/// time zone. The three deletes run atomically: in their own immediate transaction, or as a
-/// savepoint inside the caller's.
+/// time zone. The three deletes run in the caller's transaction.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn prune_usage(
-    connection: &Connection,
-    retention_days: u16,
-    now_ms: i64,
-) -> Result<u64, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn prune_usage(tx: &Tx<'_>, retention_days: u16, now_ms: i64) -> Result<u64, StorageError> {
     let Some(cutoff) = daily_cutoff(retention_days, now_ms) else {
         return Ok(0);
     };
-    super::atomic(connection, |transaction| {
-        transaction
-            .execute(
-                "DELETE FROM llm_usage_failures WHERE day < ?1",
-                params![cutoff],
-            )
-            .map_err(db)?;
-        transaction
-            .execute(
-                "DELETE FROM llm_usage_minute WHERE minute_ms < ?1",
-                params![now_ms.saturating_sub(minute_retention_days(retention_days) * MS_PER_DAY)],
-            )
-            .map_err(db)?;
-        let deleted = transaction
-            .execute(
-                "DELETE FROM llm_usage_daily WHERE day < ?1",
-                params![cutoff],
-            )
-            .map_err(db)?;
-        Ok(deleted as u64)
-    })
+    tx.execute(
+        "DELETE FROM llm_usage_failures WHERE day < ?1",
+        params![cutoff],
+    )?;
+    tx.execute(
+        "DELETE FROM llm_usage_minute WHERE minute_ms < ?1",
+        params![now_ms.saturating_sub(minute_retention_days(retention_days) * MS_PER_DAY)],
+    )?;
+    let deleted = tx.execute(
+        "DELETE FROM llm_usage_daily WHERE day < ?1",
+        params![cutoff],
+    )?;
+    Ok(deleted as u64)
 }
 
 /// The day before which [`prune_usage`] deletes daily rows; [`usage_retention_preview`] counts
@@ -803,33 +745,29 @@ fn minute_retention_days(retention_days: u16) -> i64 {
 /// every row (text lengths plus 8 bytes per number) and 16 bytes of row overhead.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_retention_preview(
     connection: &Connection,
     retention_days: u16,
     now_ms: i64,
-) -> Result<(u64, u64), AppError> {
+) -> Result<(u64, u64), StorageError> {
     let rows_to_delete = match daily_cutoff(retention_days, now_ms) {
-        Some(cutoff) => connection
-            .query_row(
-                "SELECT COUNT(*) FROM llm_usage_daily WHERE day < ?1",
-                params![cutoff],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(db)?,
+        Some(cutoff) => connection.query_row(
+            "SELECT COUNT(*) FROM llm_usage_daily WHERE day < ?1",
+            params![cutoff],
+            |row| row.get::<_, i64>(0),
+        )?,
         None => 0,
     };
     // `11 * 8`: the 11 INTEGER columns of llm_usage_daily, 8 bytes each.
-    let table_bytes: i64 = connection
-        .query_row(
-            "SELECT COALESCE(SUM(16 + length(day) + length(source) + length(provider_id) \
+    let table_bytes: i64 = connection.query_row(
+        "SELECT COALESCE(SUM(16 + length(day) + length(source) + length(provider_id) \
                  + length(key_id) + length(model) + length(client_id) + length(alias) \
                  + length(currency) + 11 * 8), 0) \
              FROM llm_usage_daily",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(db)?;
+        [],
+        |row| row.get(0),
+    )?;
     Ok((to_u64(rows_to_delete), to_u64(table_bytes)))
 }
 

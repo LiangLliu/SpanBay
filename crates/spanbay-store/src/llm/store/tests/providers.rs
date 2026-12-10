@@ -6,10 +6,6 @@ use super::{
     connection, fast_model, key, model, provider, raw_text, secret, seeded,
     single_endpoint_provider,
 };
-use crate::llm::balance_state::{
-    BalanceAuth, BalanceScope, CustomBalanceQuery, CustomHeaderRef, ResolvedHeaders, UnitName,
-};
-use crate::llm::probe::listing::ModelDrift;
 use crate::llm::store::provider_state::{clear_model_drift, set_model_drift, set_needs_resniff};
 use crate::llm::store::{
     MAX_SNIFF_EVIDENCE, ModelRef, ModelSource, Provider, SniffPersist, delete_provider,
@@ -17,9 +13,14 @@ use crate::llm::store::{
     resolve_provider_headers, resolved_custom_balance, save_key, save_model, save_provider,
     set_custom_balance, set_key_management_token, set_model_fallbacks, set_provider_sniff,
 };
-use crate::llm::wire::{AuthStyle, GatewayFamily, MaxTokensField, Protocol, ReasoningStyle};
+use crate::write;
 use spanbay_base::error::AppError;
+use spanbay_llm_domain::llm::balance_state::{
+    BalanceAuth, BalanceScope, CustomBalanceQuery, CustomHeaderRef, ResolvedHeaders, UnitName,
+};
+use spanbay_llm_domain::llm::probe::listing::ModelDrift;
 use spanbay_llm_domain::llm::sniff_summary::{EvidenceItem, RunnerUp, SniffSummary};
+use spanbay_model::wire::{AuthStyle, GatewayFamily, MaxTokensField, Protocol, ReasoningStyle};
 
 const HEADER_VALUE: &str = "team-secret-value-1234";
 const PROXY_PASSWORD: &str = "pw-proxy-4321";
@@ -113,11 +114,11 @@ fn values(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 fn provider_ui_save_server_columns_and_sniff_healing() {
     let c = connection();
     assert!(matches!(
-        set_provider_sniff(&c, "nope", &sniff(1)),
+        write(&c, |tx| set_provider_sniff(tx, "nope", &sniff(1))).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
     assert!(matches!(
-        set_needs_resniff(&c, "nope", true),
+        write(&c, |tx| set_needs_resniff(tx, "nope", true)).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
 
@@ -126,7 +127,7 @@ fn provider_ui_save_server_columns_and_sniff_healing() {
     initial.needs_resniff = true;
     initial.quota_per_unit = Some(3.0);
     initial.primary_protocol = Some(Protocol::AnthropicMessages);
-    let fresh = save_provider(&c, &initial, 1).unwrap();
+    let fresh = write(&c, |tx| save_provider(tx, &initial, 1)).unwrap();
     assert_eq!(
         (
             fresh.gateway_family,
@@ -145,31 +146,37 @@ fn provider_ui_save_server_columns_and_sniff_healing() {
     let mut dangling = fresh;
     dangling.primary_protocol = Some(Protocol::Gemini);
     assert_eq!(
-        save_provider(&c, &dangling, 2).unwrap().primary_protocol,
+        write(&c, |tx| save_provider(tx, &dangling, 2))
+            .unwrap()
+            .primary_protocol,
         None
     );
 
-    set_provider_sniff(&c, "p1", &sniff(35)).unwrap();
-    set_model_drift(
-        &c,
-        "p1",
-        &ModelDrift {
-            checked_at_ms: 9,
-            added: vec!["new".into()],
-            removed: vec![],
-            key_failures: Vec::new(),
-            listing_complete: true,
-        },
-    )
+    write(&c, |tx| set_provider_sniff(tx, "p1", &sniff(35))).unwrap();
+    write(&c, |tx| {
+        set_model_drift(
+            tx,
+            "p1",
+            &ModelDrift {
+                checked_at_ms: 9,
+                added: vec!["new".into()],
+                removed: vec![],
+                key_failures: Vec::new(),
+                listing_complete: true,
+            },
+        )
+    })
     .unwrap();
-    set_needs_resniff(&c, "p1", true).unwrap();
-    set_custom_balance(
-        &c,
-        "p1",
-        Some(&query(&["X-Token"])),
-        &values(&[("X-Token", "sec")]),
-        1,
-    )
+    write(&c, |tx| set_needs_resniff(tx, "p1", true)).unwrap();
+    write(&c, |tx| {
+        set_custom_balance(
+            tx,
+            "p1",
+            Some(&query(&["X-Token"])),
+            &values(&[("X-Token", "sec")]),
+            1,
+        )
+    })
     .unwrap();
     let before = get_provider(&c, "p1").unwrap().unwrap();
     assert_eq!(before.sniff_evidence.len(), MAX_SNIFF_EVIDENCE);
@@ -180,7 +187,7 @@ fn provider_ui_save_server_columns_and_sniff_healing() {
     edited.quota_per_unit = Some(1.0);
     edited.display_in_currency = Some(false);
     edited.sniff_evidence = vec![evidence(99)];
-    let after = save_provider(&c, &edited, 50).unwrap();
+    let after = write(&c, |tx| save_provider(tx, &edited, 50)).unwrap();
     assert_eq!(
         (
             after.name.as_str(),
@@ -203,7 +210,7 @@ fn provider_ui_save_server_columns_and_sniff_healing() {
     );
     assert!(after.needs_resniff && after.custom_balance.is_none());
 
-    clear_model_drift(&c, "p1").unwrap();
+    write(&c, |tx| clear_model_drift(tx, "p1")).unwrap();
     assert!(
         get_provider(&c, "p1")
             .unwrap()
@@ -216,7 +223,7 @@ fn provider_ui_save_server_columns_and_sniff_healing() {
     for bad in [0.0, -5.0, f64::NAN, f64::INFINITY] {
         let mut persist = sniff(1);
         persist.quota_per_unit = Some(bad);
-        set_provider_sniff(&c, "p1", &persist).unwrap();
+        write(&c, |tx| set_provider_sniff(tx, "p1", &persist)).unwrap();
         assert_eq!(
             get_provider(&c, "p1").unwrap().unwrap().quota_per_unit,
             None
@@ -237,7 +244,7 @@ fn provider_ui_save_server_columns_and_sniff_healing() {
         ..summary()
     };
     tied.evidence[0].note = "200 ok, quota_per_unit 500000, system_name My Hub".into();
-    set_provider_sniff(&c, "p1", &tied).unwrap();
+    write(&c, |tx| set_provider_sniff(tx, "p1", &tied)).unwrap();
     let healed = get_provider(&c, "p1").unwrap().unwrap();
     assert_eq!(healed.gateway_family, GatewayFamily::NewApi);
     assert_eq!(
@@ -267,7 +274,7 @@ fn extra_header_values_live_in_the_vault() {
     p.quirks
         .extra_headers
         .insert("X-Plain".into(), String::new());
-    let saved = save_provider(&c, &p, 1).unwrap();
+    let saved = write(&c, |tx| save_provider(tx, &p, 1)).unwrap();
     let placeholder = "{{secret:llm.p1.header.X-Team}}";
     assert_eq!(saved.quirks.extra_headers["X-Team"], placeholder);
     assert_eq!(
@@ -284,7 +291,7 @@ fn extra_header_values_live_in_the_vault() {
     );
 
     // Re-saving placeholder keeps secret; updating replaces; clearing deletes.
-    let mut updated = save_provider(&c, &saved, 2).unwrap();
+    let mut updated = write(&c, |tx| save_provider(tx, &saved, 2)).unwrap();
     assert_eq!(
         secret(&c, "llm.p1.header.X-Team").as_deref(),
         Some(HEADER_VALUE)
@@ -293,13 +300,13 @@ fn extra_header_values_live_in_the_vault() {
         .quirks
         .extra_headers
         .insert("X-Team".into(), "new-secret-val".into());
-    save_provider(&c, &updated, 3).unwrap();
+    write(&c, |tx| save_provider(tx, &updated, 3)).unwrap();
     assert_eq!(
         secret(&c, "llm.p1.header.X-Team").as_deref(),
         Some("new-secret-val")
     );
     updated.quirks.extra_headers.clear();
-    save_provider(&c, &updated, 4).unwrap();
+    write(&c, |tx| save_provider(tx, &updated, 4)).unwrap();
     assert_eq!(secret(&c, "llm.p1.header.X-Team"), None);
 }
 
@@ -308,23 +315,34 @@ fn foreign_refs_and_reserved_headers_are_refused_and_a_rollback_keeps_no_secret(
     let c = connection();
     seeded(&c, "p0", "k0");
     assert!(matches!(
-        save_provider(
-            &c,
+        write(&c, |tx| save_provider(
+            tx,
             &with_header("p2", "X-Steal", "{{secret:llm.key.k0}}"),
             1
-        ),
+        ))
+        .map_err(AppError::from),
         Err(AppError::Validation { .. })
     ));
     assert!(matches!(
-        save_provider(&c, &with_header("p2", "Authorization", "Bearer x"), 1),
+        write(&c, |tx| save_provider(
+            tx,
+            &with_header("p2", "Authorization", "Bearer x"),
+            1
+        ))
+        .map_err(AppError::from),
         Err(AppError::Validation { .. })
     ));
-    let err = resolve_provider_headers(&c, &with_header("p2", "X-Steal", "{{secret:llm.key.k0}}"))
-        .unwrap_err();
+    let err = AppError::from(
+        resolve_provider_headers(&c, &with_header("p2", "X-Steal", "{{secret:llm.key.k0}}"))
+            .unwrap_err(),
+    );
     assert!(err.message().contains("X-Steal") && !err.message().contains("sk-seeded-secret-000"));
 
     c.execute_batch("BEGIN IMMEDIATE").unwrap();
-    save_provider(&c, &with_header("p3", "X-Team", HEADER_VALUE), 1).unwrap();
+    write(&c, |tx| {
+        save_provider(tx, &with_header("p3", "X-Team", HEADER_VALUE), 1)
+    })
+    .unwrap();
     c.execute_batch("ROLLBACK").unwrap();
     assert!(
         get_provider(&c, "p3").unwrap().is_none() && secret(&c, "llm.p3.header.X-Team").is_none()
@@ -335,29 +353,32 @@ fn foreign_refs_and_reserved_headers_are_refused_and_a_rollback_keeps_no_secret(
 fn custom_balance_header_values_live_in_the_vault() {
     let c = connection();
     seeded(&c, "p0", "k0");
-    save_provider(&c, &provider("p1"), 4).unwrap();
+    write(&c, |tx| save_provider(tx, &provider("p1"), 4)).unwrap();
     assert!(resolved_custom_balance(&c, "p1").unwrap().is_none());
     assert!(matches!(
-        set_custom_balance(
-            &c,
+        write(&c, |tx| set_custom_balance(
+            tx,
             "p1",
             Some(&query(&["X-One", "X-Two"])),
             &values(&[("X-One", "one-value-1")]),
             1
-        ),
+        ))
+        .map_err(AppError::from),
         Err(AppError::Validation { .. })
     ));
     assert_eq!(secret(&c, "llm.p1.balance.header.X-One"), None);
 
     let mut custom = query(&["X-One", "X-Two"]);
     custom.headers[0].secret_ref = "llm.key.k0".into();
-    set_custom_balance(
-        &c,
-        "p1",
-        Some(&custom),
-        &values(&[("X-One", "one-value-1"), ("X-Two", "two-value-2")]),
-        2,
-    )
+    write(&c, |tx| {
+        set_custom_balance(
+            tx,
+            "p1",
+            Some(&custom),
+            &values(&[("X-One", "one-value-1"), ("X-Two", "two-value-2")]),
+            2,
+        )
+    })
     .unwrap();
     let json = raw_text(
         &c,
@@ -370,7 +391,10 @@ fn custom_balance_header_values_live_in_the_vault() {
 
     let mut narrowed = query(&["X-One"]);
     narrowed.remaining_path = "$.data.other".into();
-    set_custom_balance(&c, "p1", Some(&narrowed), &BTreeMap::new(), 3).unwrap();
+    write(&c, |tx| {
+        set_custom_balance(tx, "p1", Some(&narrowed), &BTreeMap::new(), 3)
+    })
+    .unwrap();
     assert_eq!(
         secret(&c, "llm.p1.balance.header.X-One").as_deref(),
         Some("one-value-1")
@@ -380,24 +404,36 @@ fn custom_balance_header_values_live_in_the_vault() {
     let mut bad = narrowed;
     bad.url = "ftp://example.test/balance".into();
     assert!(matches!(
-        set_custom_balance(&c, "p1", Some(&bad), &BTreeMap::new(), 4),
+        write(&c, |tx| set_custom_balance(
+            tx,
+            "p1",
+            Some(&bad),
+            &BTreeMap::new(),
+            4
+        ))
+        .map_err(AppError::from),
         Err(AppError::Validation { .. })
     ));
-    set_custom_balance(&c, "p1", None, &BTreeMap::new(), 5).unwrap();
+    write(&c, |tx| {
+        set_custom_balance(tx, "p1", None, &BTreeMap::new(), 5)
+    })
+    .unwrap();
     assert_eq!(secret(&c, "llm.p1.balance.header.X-One"), None);
 }
 
 #[test]
 fn a_proxy_password_lives_in_the_vault_and_is_masked_on_the_wire() {
     let c = connection();
-    let saved_prx = save_provider(
-        &c,
-        &with_proxy(
-            "p1",
-            &format!("http://proxy-user:{PROXY_PASSWORD}@proxy.test:8080"),
-        ),
-        6,
-    )
+    let saved_prx = write(&c, |tx| {
+        save_provider(
+            tx,
+            &with_proxy(
+                "p1",
+                &format!("http://proxy-user:{PROXY_PASSWORD}@proxy.test:8080"),
+            ),
+            6,
+        )
+    })
     .unwrap();
     assert_eq!(
         raw_text(&c, "SELECT proxy_url FROM llm_providers WHERE id = 'p1'"),
@@ -411,17 +447,22 @@ fn a_proxy_password_lives_in_the_vault_and_is_masked_on_the_wire() {
     let wire = serde_json::to_string(&saved_prx).unwrap();
     assert!(!wire.contains(PROXY_PASSWORD) && wire.contains("proxy-user:****@proxy.test:8080"));
 
-    save_provider(
-        &c,
-        &with_proxy("p1", "http://proxy-user:****@proxy.test:8080"),
-        7,
-    )
+    write(&c, |tx| {
+        save_provider(
+            tx,
+            &with_proxy("p1", "http://proxy-user:****@proxy.test:8080"),
+            7,
+        )
+    })
     .unwrap();
     assert_eq!(
         secret(&c, "llm.provider.p1.proxy_password").as_deref(),
         Some(PROXY_PASSWORD)
     );
-    save_provider(&c, &with_proxy("p1", "http://proxy.test:8080"), 8).unwrap();
+    write(&c, |tx| {
+        save_provider(tx, &with_proxy("p1", "http://proxy.test:8080"), 8)
+    })
+    .unwrap();
     assert_eq!(secret(&c, "llm.provider.p1.proxy_password"), None);
 }
 
@@ -440,9 +481,9 @@ fn provider_delete_secret_cascade_and_quirks_round_trip() {
     p1.quirks.stream_usage = Some(false);
     p1.quirks.max_tokens_field = Some(MaxTokensField::MaxCompletionTokens);
     p1.quirks.reasoning_request = Some(ReasoningStyle::None);
-    let saved = save_provider(&c, &p1, 1).unwrap();
+    let saved = write(&c, |tx| save_provider(tx, &p1, 1)).unwrap();
 
-    set_provider_sniff(&c, "p1", &sniff(0)).unwrap();
+    write(&c, |tx| set_provider_sniff(tx, "p1", &sniff(0))).unwrap();
     let reread = get_provider(&c, "p1").unwrap().unwrap();
     assert!(reread.balance_off && !reread.endpoints[1].enabled);
     assert_eq!(
@@ -450,18 +491,29 @@ fn provider_delete_secret_cascade_and_quirks_round_trip() {
         (Some(AuthStyle::XApiKey), &saved.quirks)
     );
 
-    save_provider(&c, &with_header("p10", "X-Team", "other-value-1234"), 1).unwrap();
-    save_key(&c, &key("k1", "p1"), Some("sk-first-123456"), 1).unwrap();
-    set_key_management_token(&c, "k1", Some("console-token-1"), 1).unwrap();
-    set_custom_balance(
-        &c,
-        "p1",
-        Some(&query(&["X-Token"])),
-        &values(&[("X-Token", HEADER_VALUE)]),
-        2,
-    )
+    write(&c, |tx| {
+        save_provider(tx, &with_header("p10", "X-Team", "other-value-1234"), 1)
+    })
     .unwrap();
-    save_model(&c, &model("p1", "m")).unwrap();
+    write(&c, |tx| {
+        save_key(tx, &key("k1", "p1"), Some("sk-first-123456"), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        set_key_management_token(tx, "k1", Some("console-token-1"), 1)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        set_custom_balance(
+            tx,
+            "p1",
+            Some(&query(&["X-Token"])),
+            &values(&[("X-Token", HEADER_VALUE)]),
+            2,
+        )
+    })
+    .unwrap();
+    write(&c, |tx| save_model(tx, &model("p1", "m"))).unwrap();
 
     let with_bal = get_provider(&c, "p1").unwrap().unwrap();
     let hints = provider_header_hints(&c, &with_bal).unwrap();
@@ -470,10 +522,10 @@ fn provider_delete_secret_cascade_and_quirks_round_trip() {
     assert!(!format!("{hints:?}").contains(HEADER_VALUE));
 
     assert!(matches!(
-        delete_provider(&c, "nope"),
+        write(&c, |tx| delete_provider(tx, "nope")).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
-    delete_provider(&c, "p1").unwrap();
+    write(&c, |tx| delete_provider(tx, "p1")).unwrap();
     for secret_ref in [
         "llm.p1.header.X-Team",
         "llm.provider.p1.proxy_password",
@@ -492,36 +544,45 @@ fn provider_delete_secret_cascade_and_quirks_round_trip() {
 #[test]
 fn providers_round_trip_and_keep_creation_time() {
     let c = connection();
-    let saved = save_provider(&c, &single_endpoint_provider("p1"), 10).unwrap();
+    let saved = write(&c, |tx| {
+        save_provider(tx, &single_endpoint_provider("p1"), 10)
+    })
+    .unwrap();
     assert_eq!(saved.created_at_ms, 10);
     let mut changed = saved.clone();
     changed.name = "Renamed".into();
     changed.auth = AuthStyle::XApiKey;
-    let again = save_provider(&c, &changed, 20).unwrap();
+    let again = write(&c, |tx| save_provider(tx, &changed, 20)).unwrap();
     assert_eq!((again.created_at_ms, again.updated_at_ms), (10, 20));
     assert_eq!(again.auth, AuthStyle::XApiKey);
     assert_eq!(list_providers(&c).unwrap().len(), 1);
     assert!(
-        save_provider(
-            &c,
+        write(&c, |tx| save_provider(
+            tx,
             &Provider {
                 name: " ".into(),
                 ..single_endpoint_provider("p2")
             },
             1
-        )
+        ))
         .is_err()
     );
-    delete_provider(&c, "p1").unwrap();
-    assert!(delete_provider(&c, "p1").is_err());
+    write(&c, |tx| delete_provider(tx, "p1")).unwrap();
+    assert!(write(&c, |tx| delete_provider(tx, "p1")).is_err());
 }
 
 #[test]
 fn deleting_a_provider_cascades_to_keys_models_and_targets() {
     let c = connection();
-    save_provider(&c, &single_endpoint_provider("p1"), 1).unwrap();
-    save_key(&c, &key("k1", "p1"), Some("sk-test"), 1).unwrap();
-    save_model(&c, &fast_model("p1", "m", ModelSource::Manual)).unwrap();
+    write(&c, |tx| {
+        save_provider(tx, &single_endpoint_provider("p1"), 1)
+    })
+    .unwrap();
+    write(&c, |tx| save_key(tx, &key("k1", "p1"), Some("sk-test"), 1)).unwrap();
+    write(&c, |tx| {
+        save_model(tx, &fast_model("p1", "m", ModelSource::Manual))
+    })
+    .unwrap();
     let m = ModelRef {
         provider_id: "p1".into(),
         model: "m".into(),
@@ -530,10 +591,13 @@ fn deleting_a_provider_cascades_to_keys_models_and_targets() {
         provider_id: "p1".into(),
         model: "n".into(),
     };
-    set_model_fallbacks(&c, &m, std::slice::from_ref(&other)).unwrap();
-    delete_provider(&c, "p1").unwrap();
+    write(&c, |tx| {
+        set_model_fallbacks(tx, &m, std::slice::from_ref(&other))
+    })
+    .unwrap();
+    write(&c, |tx| delete_provider(tx, "p1")).unwrap();
     assert!(list_keys(&c, None).unwrap().is_empty());
     assert!(list_models(&c, None).unwrap().is_empty());
     assert!(list_fallbacks(&c).unwrap().is_empty());
-    assert!(save_key(&c, &key("k2", "p1"), Some("sk-test"), 1).is_err());
+    assert!(write(&c, |tx| save_key(tx, &key("k2", "p1"), Some("sk-test"), 1)).is_err());
 }

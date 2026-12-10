@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use spanbay_store::{workspace, write};
+
 use super::support::{history_list, temp_path};
 use crate::app::misc_logic_service::{history_entries_delete_impl, history_page_impl};
 use crate::app::{
@@ -122,9 +124,9 @@ fn cookie_jar_export_import_and_expiry_flags_obey_the_file_contract() {
     );
     old.updated_at = "1700000000".into();
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         for entry in [&theme, &session, &old] {
-            store.save_cookie_jar_entry(entry).unwrap();
+            write(&store, |tx| workspace::save_cookie_jar_entry(tx, entry)).unwrap();
         }
     }
 
@@ -303,7 +305,10 @@ fn a_netscape_cookies_txt_imports_with_its_scope_flags_and_expiry() {
 fn cookie_updates_reject_foreign_workspaces_and_persist_each_edited_field() {
     let state = state_with_workspaces(&["ws_billing", "ws_other"]);
     let session = session_cookie("ws_billing", None);
-    state.store().save_cookie_jar_entry(&session).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_cookie_jar_entry(tx, &session))
+        .unwrap();
 
     let id = session.id.as_str().to_owned();
     fn not_found<T>(result: Result<T, AppError>) {
@@ -330,10 +335,15 @@ fn cookie_updates_reject_foreign_workspaces_and_persist_each_edited_field() {
             .is_empty()
     );
     assert_eq!(
-        state.store().list_cookie_jar("ws_billing").unwrap(),
+        workspace::list_cookie_jar(&state.db().conn().unwrap(), "ws_billing").unwrap(),
         std::slice::from_ref(&session)
     );
-    let reset = || state.store().save_cookie_jar_entry(&session).unwrap();
+    let reset = || {
+        state
+            .db()
+            .write(|tx| workspace::save_cookie_jar_entry(tx, &session))
+            .unwrap()
+    };
     let assert_saved = |entry: &CookieJarEntry| {
         let entries = cookie_jar_list_impl(&state, "ws_billing".into()).unwrap();
         assert_eq!(entries, std::slice::from_ref(entry));
@@ -383,10 +393,10 @@ fn cookie_batch_delete_restore_and_expired_cleanup_keep_atomicity_and_stale_refs
     let first = session_cookie("ws_billing", Some(request.id.as_str()));
     let (first_id, second_id) = (first.id.as_str().to_owned(), theme.id.as_str().to_owned());
     {
-        let store = state.store();
-        store.save_request(&request).unwrap();
-        store.save_cookie_jar_entry(&first).unwrap();
-        store.save_cookie_jar_entry(&theme).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
+        write(&store, |tx| workspace::save_cookie_jar_entry(tx, &first)).unwrap();
+        write(&store, |tx| workspace::save_cookie_jar_entry(tx, &theme)).unwrap();
     }
     assert!(
         cookie_jar_delete_many_impl(
@@ -429,9 +439,12 @@ fn cookie_batch_delete_restore_and_expired_cleanup_keep_atomicity_and_stale_refs
     let active = plain_cookie("ws_billing", "session", None, Some("3600"), &active_ts);
     let expired_id = expired_entry.id.as_str().to_owned();
     {
-        let store = state.store();
-        store.save_cookie_jar_entry(&expired_entry).unwrap();
-        store.save_cookie_jar_entry(&active).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| {
+            workspace::save_cookie_jar_entry(tx, &expired_entry)
+        })
+        .unwrap();
+        write(&store, |tx| workspace::save_cookie_jar_entry(tx, &active)).unwrap();
     }
     let pruned = cookie_jar_delete_expired_impl(&state, "ws_billing".into()).unwrap();
     assert_eq!(pruned, vec![expired_id]);
@@ -485,11 +498,18 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
     )
     .unwrap();
     {
-        let store = state.store();
-        store.save_request(&request).unwrap();
-        store.save_request(&fail_req).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &fail_req)).unwrap();
         for entry in [&first, &second, &failure] {
-            store.save_execution_history(entry).unwrap();
+            write(&store, |tx| {
+                workspace::save_execution_history(
+                    tx,
+                    entry,
+                    workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                )
+            })
+            .unwrap();
         }
     }
 
@@ -608,7 +628,12 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
 fn history_restore_rebounds_hostile_payloads_and_prunes_to_retention() {
     let state = state_with_workspaces(&["ws_restore_cap"]);
 
-    state.store().set_history_retention(3);
+    crate::app::settings_update_impl(
+        &state,
+        crate::settings::SettingsSection::Data,
+        &serde_json::json!({"history_retention": 10}),
+    )
+    .expect("valid");
     let cap_req =
         Request::new("req_cap", "ws_restore_cap", "Cap", "https://api.example/c").unwrap();
     let make_cap = |n: u32| {
@@ -636,20 +661,17 @@ fn history_restore_rebounds_hostile_payloads_and_prunes_to_retention() {
             .collect();
         entry
     };
-    let restored_cap = history_restore_many_impl(&state, (0..5).map(make_cap).collect()).unwrap();
+    let restored_cap = history_restore_many_impl(&state, (0..12).map(make_cap).collect()).unwrap();
     assert_eq!(
         restored_cap,
-        [
-            "hist_restore_cap_2",
-            "hist_restore_cap_3",
-            "hist_restore_cap_4"
-        ]
+        (2..12)
+            .map(|n| format!("hist_restore_cap_{n}"))
+            .collect::<Vec<_>>()
     );
-    let store = state.store();
-    let rows = store.list_execution_history("ws_restore_cap", 20).unwrap();
-    assert_eq!(rows.len(), 3);
-    let full = store
-        .get_execution_history("ws_restore_cap", &rows[0].id)
+    let store = state.db().conn().unwrap();
+    let rows = workspace::list_execution_history(&store, "ws_restore_cap", 20).unwrap();
+    assert_eq!(rows.len(), 10);
+    let full = workspace::get_execution_history(&store, "ws_restore_cap", &rows[0].id)
         .unwrap()
         .unwrap();
     assert!(
@@ -663,15 +685,22 @@ fn history_restore_rebounds_hostile_payloads_and_prunes_to_retention() {
 /// `count` rows of `ws` with a request snapshot each, saved through the store.
 fn seed_rows(state: &AppState, ws: &str, count: usize) -> Vec<String> {
     let request = Request::new(format!("req_{ws}"), ws, "R", "https://api.example.com").unwrap();
-    let store = state.store();
-    store.save_request(&request).unwrap();
+    let store = state.db().conn().unwrap();
+    write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
     (0..count)
         .map(|i| {
             let id = format!("h_{ws}_{i:04}");
             let at = format!("{}", 1_700_000_000_000_u64 + i as u64);
             let entry = success_history(&id, &request, 200, "https://api.example.com", &at)
                 .with_request_snapshot(&request);
-            store.save_execution_history(&entry).unwrap();
+            write(&store, |tx| {
+                workspace::save_execution_history(
+                    tx,
+                    &entry,
+                    workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                )
+            })
+            .unwrap();
             id
         })
         .collect()
@@ -769,16 +798,23 @@ fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_t
     });
     let get = Request::new("req_get", "ws_har", "List", "https://api.test/v1").unwrap();
     {
-        let store = state.store();
-        store.save_request(&post).unwrap();
-        store.save_request(&get).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_request(tx, &post)).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &get)).unwrap();
         for (id, request, at) in [
             ("h_post", &post, "1700000000002"),
             ("h_get", &get, "1700000000001"),
         ] {
             let entry =
                 success_history(id, request, 200, &request.url, at).with_request_snapshot(request);
-            store.save_execution_history(&entry).unwrap();
+            write(&store, |tx| {
+                workspace::save_execution_history(
+                    tx,
+                    &entry,
+                    workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                )
+            })
+            .unwrap();
         }
     }
     let filter = HistoryFilter {

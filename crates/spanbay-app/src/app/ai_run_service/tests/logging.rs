@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+use spanbay_store::workspace;
 
 use super::support::{Fx, WS, body_for, pong, upstream};
 use crate::app::history_get_impl;
@@ -250,15 +251,13 @@ async fn a_failed_call_without_an_answer_is_a_failure_entry() {
 #[tokio::test]
 async fn the_console_gets_one_line_per_run_next_to_the_scripts_output() {
     let (fx, _fake, _) = streamed_fixture().await;
-    let mut request = fx
-        .state
-        .store()
-        .get_request(
-            &crate::workspace::WorkspaceId::new(WS).unwrap(),
-            &crate::workspace::RequestId::new("r1").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let mut request = workspace::get_request(
+        &fx.state.db().conn().unwrap(),
+        &crate::workspace::WorkspaceId::new(WS).unwrap(),
+        &crate::workspace::RequestId::new("r1").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     request.test_script = "console.log('after the call');".to_owned();
     fx.save(&request);
     let run = fx.run("r1").await;
@@ -278,15 +277,13 @@ async fn the_console_gets_one_line_per_run_next_to_the_scripts_output() {
 #[tokio::test]
 async fn the_six_ai_assertions_run_on_the_merged_reply_and_the_numbers() {
     let (fx, _fake, _) = streamed_fixture().await;
-    let mut request = fx
-        .state
-        .store()
-        .get_request(
-            &crate::workspace::WorkspaceId::new(WS).unwrap(),
-            &crate::workspace::RequestId::new("r1").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let mut request = workspace::get_request(
+        &fx.state.db().conn().unwrap(),
+        &crate::workspace::WorkspaceId::new(WS).unwrap(),
+        &crate::workspace::RequestId::new("r1").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     request.assertions = vec![
         Assertion::AiReplyContains {
             value: "pong".into(),
@@ -332,15 +329,13 @@ async fn the_six_ai_assertions_run_on_the_merged_reply_and_the_numbers() {
 #[tokio::test]
 async fn pm_response_ai_is_filled_for_the_test_script() {
     let (fx, _fake, _) = streamed_fixture().await;
-    let mut request = fx
-        .state
-        .store()
-        .get_request(
-            &crate::workspace::WorkspaceId::new(WS).unwrap(),
-            &crate::workspace::RequestId::new("r1").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let mut request = workspace::get_request(
+        &fx.state.db().conn().unwrap(),
+        &crate::workspace::WorkspaceId::new(WS).unwrap(),
+        &crate::workspace::RequestId::new("r1").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     request.test_script = r#"
         pm.test("reply", () => { pm.expect(pm.response.ai.reply).to.equal("pong"); });
         pm.test("usage", () => {

@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::{AppState, into_app_error};
+use spanbay_store::workspace;
+
+use super::super::AppState;
 use crate::error::AppError;
 use crate::workspace::models::TlsCertificate;
 use crate::workspace::{
     Collection, CollectionId, CookieJarEntry, Environment, EnvironmentId, EnvironmentVariable,
-    Folder, FolderId, Request, VariableScopes, WorkspaceId, WorkspaceStore,
+    Folder, FolderId, Request, VariableScopes, WorkspaceId,
 };
 
 /// Loop position and data row a collection run hands to scripts as `pm.info` and iteration data,
@@ -175,7 +177,7 @@ fn plain_variables(values: &BTreeMap<String, String>) -> Vec<EnvironmentVariable
 }
 
 /// Runs store work on the runtime's blocking pool, or inline when no runtime is active.
-/// The closure takes the store guard itself, so no guard is held across an `.await`.
+/// The closure borrows its connection itself, so none is held across an `.await`.
 pub(crate) async fn blocking<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce(&AppState) -> Result<T, AppError> + Send + 'static,
@@ -192,7 +194,7 @@ pub(crate) async fn blocking<T: Send + 'static>(
 
 /// Loads the environment, cookies, collection chain, globals and certificates `request` runs with.
 pub(crate) fn execution_context(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     request: &Request,
     environment_id: Option<&str>,
 ) -> Result<ExecutionContext, AppError> {
@@ -208,7 +210,7 @@ pub(crate) fn execution_context(
 /// Loads only the variable scopes, collection, folders, and environment of `request` (skipping the
 /// cookie jar and TLS certificates), for snippet rendering, condition evaluation, and host checks.
 pub(crate) fn execution_scopes_context(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     request: &Request,
     environment_id: Option<&str>,
 ) -> Result<ExecutionContext, AppError> {
@@ -225,7 +227,7 @@ pub(crate) fn execution_scopes_context(
 
 /// Reuses workspace-level scopes within one store-locked preflight, while validating placement.
 pub(crate) fn execution_scopes_context_reusing_workspace(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     request: &Request,
     shared: &ExecutionContext,
 ) -> Result<ExecutionContext, AppError> {
@@ -242,7 +244,7 @@ pub(crate) fn execution_scopes_context_reusing_workspace(
 
 /// Like [`execution_scopes_context`] for an explicit collection/folder, without cookies or certs.
 pub(crate) fn execution_scopes_context_for(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     workspace_id: &str,
     collection_id: Option<&str>,
     folder_id: Option<&str>,
@@ -261,7 +263,7 @@ pub(crate) fn execution_scopes_context_for(
 
 /// Like [`execution_context`] for an explicit collection/folder, before a request exists.
 pub fn execution_context_for(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     workspace_id: &str,
     collection_id: Option<&str>,
     folder_id: Option<&str>,
@@ -279,7 +281,7 @@ pub fn execution_context_for(
 }
 
 fn execution_context_for_inner(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     workspace_id: &str,
     collection_id: Option<&str>,
     folder_id: Option<&str>,
@@ -287,35 +289,22 @@ fn execution_context_for_inner(
     include_transport: bool,
     shared: Option<&ExecutionContext>,
 ) -> Result<ExecutionContext, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-    let folder_id = folder_id
-        .map(FolderId::new)
-        .transpose()
-        .map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
+    let folder_id = folder_id.map(FolderId::new).transpose()?;
 
-    let mut collection = match collection_id
-        .map(CollectionId::new)
-        .transpose()
-        .map_err(into_app_error)?
-    {
+    let mut collection = match collection_id.map(CollectionId::new).transpose()? {
         Some(collection_id) => Some(
-            store
-                .get_collection(&workspace, &collection_id)
-                .map_err(into_app_error)?
-                .ok_or_else(|| {
-                    AppError::not_found(format!("collection {} not found", collection_id.as_str()))
-                })?,
+            workspace::get_collection(store, &workspace, &collection_id)?.ok_or_else(|| {
+                AppError::not_found(format!("collection {} not found", collection_id.as_str()))
+            })?,
         ),
         None => None,
     };
 
     if let Some(folder_id) = folder_id.as_ref() {
-        let folder = store
-            .get_folder(&workspace, folder_id)
-            .map_err(into_app_error)?
-            .ok_or_else(|| {
-                AppError::not_found(format!("folder {} not found", folder_id.as_str()))
-            })?;
+        let folder = workspace::get_folder(store, &workspace, folder_id)?.ok_or_else(|| {
+            AppError::not_found(format!("folder {} not found", folder_id.as_str()))
+        })?;
         if let Some(collection) = collection.as_ref() {
             if folder.collection_id != collection.id {
                 return Err(AppError::conflict(format!(
@@ -326,23 +315,20 @@ fn execution_context_for_inner(
             }
         } else {
             collection = Some(
-                store
-                    .get_collection(&workspace, &folder.collection_id)
-                    .map_err(into_app_error)?
-                    .ok_or_else(|| {
+                workspace::get_collection(store, &workspace, &folder.collection_id)?.ok_or_else(
+                    || {
                         AppError::not_found(format!(
                             "collection {} not found",
                             folder.collection_id.as_str()
                         ))
-                    })?,
+                    },
+                )?,
             );
         }
     }
 
     let folders = match collection.as_ref() {
-        Some(collection) => store
-            .list_folders(&workspace, &collection.id)
-            .map_err(into_app_error)?,
+        Some(collection) => workspace::list_folders(store, &workspace, &collection.id)?,
         None => Vec::new(),
     };
 
@@ -354,40 +340,29 @@ fn execution_context_for_inner(
             shared.app_globals.clone(),
         )
     } else {
-        let environment = match environment_id
-            .map(EnvironmentId::new)
-            .transpose()
-            .map_err(into_app_error)?
-        {
+        let environment = match environment_id.map(EnvironmentId::new).transpose()? {
             Some(environment_id) => Some(
-                store
-                    .get_environment(&workspace, &environment_id)
-                    .map_err(into_app_error)?
-                    .ok_or_else(|| {
+                workspace::get_environment(store, &workspace, &environment_id)?.ok_or_else(
+                    || {
                         AppError::not_found(format!(
                             "environment {} not found",
                             environment_id.as_str()
                         ))
-                    })?,
+                    },
+                )?,
             ),
             None => None,
         };
-        let globals = store
-            .list_global_variables(workspace_id)
-            .map_err(into_app_error)?;
-        let global_profile_vars = store
-            .active_global_profile()
-            .map_err(into_app_error)?
+        let globals = workspace::list_global_variables(store, workspace_id)?;
+        let global_profile_vars = workspace::active_global_profile(store)?
             .map(|profile| profile.variables)
             .unwrap_or_default();
-        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
+        let app_globals = workspace::list_app_global_variables(store)?;
         (environment, globals, global_profile_vars, app_globals)
     };
     let (cookie_jar, certificates) = if include_transport {
         (
-            store
-                .list_cookie_jar(workspace_id)
-                .map_err(into_app_error)?,
+            workspace::list_cookie_jar(store, workspace_id)?,
             enabled_certificates(store, workspace_id)?,
         )
     } else {
@@ -411,25 +386,21 @@ fn execution_context_for_inner(
 /// Fills the cookie jar and TLS certificates of a scopes-only context, so a flow step whose
 /// condition already loaded the scopes does not read them twice.
 pub(crate) fn with_transport(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     workspace_id: &str,
     context: &mut ExecutionContext,
 ) -> Result<(), AppError> {
-    context.cookie_jar = store
-        .list_cookie_jar(workspace_id)
-        .map_err(into_app_error)?;
+    context.cookie_jar = workspace::list_cookie_jar(store, workspace_id)?;
     context.certificates = enabled_certificates(store, workspace_id)?;
     Ok(())
 }
 
 /// Lists the enabled TLS client certificates of a workspace.
 fn enabled_certificates(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     workspace_id: &str,
 ) -> Result<Vec<TlsCertificate>, AppError> {
-    Ok(store
-        .list_tls_certificates(workspace_id)
-        .map_err(into_app_error)?
+    Ok(workspace::list_tls_certificates(store, workspace_id)?
         .into_iter()
         .filter(|certificate| certificate.enabled)
         .collect())
@@ -459,24 +430,27 @@ mod blocking_tests {
 
 #[cfg(test)]
 mod shared_scope_tests {
+    use spanbay_store::write;
+
     use super::*;
     use crate::workspace::Workspace;
 
     #[test]
     fn shared_preflight_keeps_request_collection_precedence_and_placement_validation() {
         let state = AppState::open_in_memory().unwrap();
-        let store = state.store();
-        store
-            .save_workspace(&Workspace::new("ws", "Workspace").unwrap())
-            .unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| {
+            workspace::save_workspace(tx, &Workspace::new("ws", "Workspace").unwrap())
+        })
+        .unwrap();
         let mut first = Collection::new("c1", "ws", "First").unwrap();
         first.variables = vec![EnvironmentVariable::plain("TOKEN", "first").unwrap()];
         let mut second = Collection::new("c2", "ws", "Second").unwrap();
         second.variables = vec![EnvironmentVariable::plain("TOKEN", "second").unwrap()];
-        store.save_collection(&first).unwrap();
-        store.save_collection(&second).unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &first)).unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &second)).unwrap();
         let folder = Folder::new("f", "c1", "Folder").unwrap();
-        store.save_folder(&folder).unwrap();
+        write(&store, |tx| workspace::save_folder(tx, &folder)).unwrap();
         let one = Request::new("r1", "ws", "One", "https://example.test")
             .unwrap()
             .with_collection("c1")

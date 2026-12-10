@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{with_connection, with_db_blocking};
 use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::llm::store::{self, UsageFailure, UsageLatency};
@@ -45,21 +44,22 @@ pub async fn llm_usage_summary_impl(
 ) -> Result<UsageSummary, AppError> {
     let now_ms = current_time_ms();
     prepare_query(state, &mut query, now_ms)?;
-    with_db_blocking(state, move |connection| {
-        let mut rows = store::usage_rows(connection, &query)?;
-        let mut failures = store::failure_counts(connection, &query)?;
-        if query.bucket_minutes.is_some() {
-            let tz = query.tz_offset_minutes;
-            rows.extend(store::today_gateway_rows(connection, now_ms, tz)?);
-            failures.extend(store::failure_counts(connection, &today_query(now_ms, tz))?);
-        }
-        let context = SummaryContext {
-            now_ms,
-            free_providers: free_providers(connection)?,
-        };
-        Ok(summarize(&rows, &failures, &query, &context))
-    })
-    .await
+    state
+        .db_blocking(move |connection| -> Result<_, AppError> {
+            let mut rows = store::usage_rows(connection, &query)?;
+            let mut failures = store::failure_counts(connection, &query)?;
+            if query.bucket_minutes.is_some() {
+                let tz = query.tz_offset_minutes;
+                rows.extend(store::today_gateway_rows(connection, now_ms, tz)?);
+                failures.extend(store::failure_counts(connection, &today_query(now_ms, tz))?);
+            }
+            let context = SummaryContext {
+                now_ms,
+                free_providers: free_providers(connection)?,
+            };
+            Ok(summarize(&rows, &failures, &query, &context))
+        })
+        .await
 }
 
 /// Checks the query, then starts a daily range no earlier than the oldest day the usage
@@ -107,10 +107,9 @@ pub async fn llm_usage_latency_impl(
     mut query: UsageQuery,
 ) -> Result<Vec<UsageLatency>, AppError> {
     prepare_query(state, &mut query, current_time_ms())?;
-    with_db_blocking(state, move |connection| {
-        store::usage_latency(connection, &query)
-    })
-    .await
+    state
+        .db_blocking(move |connection| store::usage_latency(connection, &query))
+        .await
 }
 
 /// The successful calls of a range per source, provider, key, model, client and transport from
@@ -126,10 +125,9 @@ pub async fn llm_usage_latency_modes_impl(
     mut query: UsageQuery,
 ) -> Result<Vec<UsageLatencyMode>, AppError> {
     prepare_query(state, &mut query, current_time_ms())?;
-    with_db_blocking(state, move |connection| {
-        store::usage_latency_modes(connection, &query)
-    })
-    .await
+    state
+        .db_blocking(move |connection| store::usage_latency_modes(connection, &query))
+        .await
 }
 
 /// The failed requests of a range per failure kind and the query's `group_by` values (the Usage
@@ -144,10 +142,9 @@ pub async fn llm_usage_failures_impl(
     mut query: UsageQuery,
 ) -> Result<Vec<UsageFailure>, AppError> {
     prepare_query(state, &mut query, current_time_ms())?;
-    with_db_blocking(state, move |connection| {
-        store::usage_failures(connection, &query)
-    })
-    .await
+    state
+        .db_blocking(move |connection| store::usage_failures(connection, &query))
+        .await
 }
 
 /// The gateway rows of the local day of `now_ms` (the gateway "Today" window).
@@ -207,9 +204,8 @@ pub fn llm_usage_retention_preview_impl(
         ));
     }
     let now_ms = current_time_ms();
-    let (rows_to_delete, table_bytes) = with_connection(state, |connection| {
-        store::usage_retention_preview(connection, days, now_ms)
-    })?;
+    let (rows_to_delete, table_bytes) =
+        store::usage_retention_preview(&*state.db().conn()?, days, now_ms)?;
     Ok(UsageRetentionPreview {
         rows_to_delete,
         table_bytes,
@@ -224,9 +220,9 @@ pub fn llm_usage_retention_preview_impl(
 pub fn llm_usage_prune_now_impl(state: &AppState) -> Result<u64, AppError> {
     let days = state.settings().ai.providers.usage_retention_days;
     let now_ms = current_time_ms();
-    with_connection(state, |connection| {
-        store::prune_usage(connection, days, now_ms)
-    })
+    Ok(state
+        .db()
+        .write(|tx| store::prune_usage(tx, days, now_ms))?)
 }
 #[cfg(test)]
 mod tests;

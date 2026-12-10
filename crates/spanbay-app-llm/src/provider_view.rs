@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use spanbay_store::DbConnection as Connection;
 
 use super::providers::llm_provider_save_guarded_impl;
-use super::with_connection;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::store::{self, Provider};
@@ -45,12 +44,11 @@ fn view_of(connection: &Connection, provider: Provider) -> Result<ProviderView, 
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_provider_list_view_impl(state: &AppState) -> Result<Vec<ProviderView>, AppError> {
-    with_connection(state, |connection| {
-        store::list_providers(connection)?
-            .into_iter()
-            .map(|provider| view_of(connection, provider))
-            .collect()
-    })
+    let connection = &*state.db().conn()?;
+    store::list_providers(connection)?
+        .into_iter()
+        .map(|provider| view_of(connection, provider))
+        .collect::<Result<Vec<_>, _>>()
 }
 
 /// [`llm_provider_save_guarded_impl`] returning the saved provider as a [`ProviderView`]: the page
@@ -65,5 +63,5 @@ pub fn llm_provider_save_view_impl(
     options: store::SaveProviderOptions,
 ) -> Result<ProviderView, AppError> {
     let saved = llm_provider_save_guarded_impl(state, provider, options)?;
-    with_connection(state, |connection| view_of(connection, saved))
+    view_of(&*state.db().conn()?, saved)
 }

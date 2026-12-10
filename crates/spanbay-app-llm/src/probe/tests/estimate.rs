@@ -32,10 +32,10 @@ async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
     let a = upstream(&state, "a", healthy).await;
     let names = names(10);
     for name in &names {
-        crate::with_connection(&state, |c| {
-            crate::llm::store::save_pricing(c, price(name, 1.0, 4.0), 0)
-        })
-        .unwrap();
+        state
+            .db()
+            .write(|tx| crate::llm::store::save_pricing(tx, price(name, 1.0, 4.0), 0))
+            .unwrap();
     }
     state.llm.touch();
     let estimate = llm_probe_estimate_impl(&state, standard(a.items(&refs(&names))))

@@ -8,6 +8,8 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use spanbay_model::OAuth2ClientAuth;
+use spanbay_store::workspace;
 
 use crate::cancel::until_cancelled;
 use crate::error::AppError;
@@ -20,11 +22,10 @@ use crate::workspace::models::TlsCertificate;
 use crate::workspace::{
     AuthConfig, OAuth2GrantType, RequestId, VariableScopes, WorkspaceId, resolve_template,
 };
-use spanbay_model::OAuth2ClientAuth;
 
 use super::environment_service::{DefineVariableInput, VariableScope, environment_variable_define};
 use super::execution_service::{execution_context, execution_context_for};
-use super::{AppState, current_time_ms, into_app_error};
+use super::{AppState, current_time_ms};
 
 /// Input of every token-card use-case: the saved `OAuth2` auth and where its `{{variables}}`
 /// resolve.
@@ -112,15 +113,13 @@ fn resolve(state: &AppState, input: &OAuthTokenInput) -> Result<Resolved, AppErr
     else {
         return Err(AppError::validation("the request's auth is not OAuth 2.0"));
     };
-    let workspace = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(&input.workspace_id)?;
     // The send path resolves the same templates in the request's collection scope, so the token
     // key the card derives matches the one the executor looks up.
     let (scopes, certificates): (VariableScopes, Vec<TlsCertificate>) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         let request = match input.request_id.as_deref() {
-            Some(id) => store
-                .get_request(&workspace, &RequestId::new(id).map_err(into_app_error)?)
-                .map_err(into_app_error)?,
+            Some(id) => workspace::get_request(&store, &workspace, &RequestId::new(id)?)?,
             None => None,
         };
         let context = match request {

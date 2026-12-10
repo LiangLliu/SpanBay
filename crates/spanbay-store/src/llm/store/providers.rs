@@ -12,18 +12,20 @@ use super::provider_secrets::{
     delete_provider_secrets, hydrate_proxy, split_extra_headers, split_proxy_password,
     stored_custom_balance_json,
 };
-use super::{atomic, db, enum_from_text, enum_text, flag, from_json, json_text};
-use crate::llm::providers::{
+use super::{enum_from_text, enum_text, flag, from_json, json_text};
+use crate::secrets;
+use crate::workspace::resolve_global_scopes;
+use crate::{StorageError, Tx};
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_llm_domain::llm::providers::{
     Provider, SaveProviderOptions, heal_new_api_tie, next_stamp, origin_label, outbound_hosts,
     unknown_family, validate_base_url, validate_extra_headers, validate_name,
     validate_provider_chars, validate_proxy_url, validate_relative_path,
 };
-use crate::llm::wire::{GatewayFamily, Quirks};
-use crate::storage::{resolve_global_scopes_on, secrets};
-use spanbay_base::error::{AppError, ErrorCode};
 use spanbay_model::variables::{
     VariableScopes, contains_global_ref, resolve_global_template, resolve_global_template_lenient,
 };
+use spanbay_model::wire::{GatewayFamily, Quirks};
 
 const PROVIDER_COLUMNS: &str = "p.id, p.name, p.preset_id, p.category, p.base_url, p.auth, p.endpoints_json, \
      p.models_endpoint, p.quirks_json, p.enabled, p.position, p.notes, p.created_at_ms, p.updated_at_ms, p.proxy_url, \
@@ -39,51 +41,48 @@ fn cached<T: DeserializeOwned>(text: Option<String>) -> Option<T> {
 
 /// Reads a row selected with [`PROVIDER_COLUMNS`]. The columns read before the struct is built go
 /// first, then the JSON columns, then the rest in field order: the first failure is reported.
-fn provider_from_row(row: &Row<'_>) -> Result<Provider, AppError> {
-    let auth: String = row.get(5).map_err(db)?;
-    let endpoints: String = row.get(6).map_err(db)?;
-    let quirks: String = row.get(8).map_err(db)?;
-    let id: String = row.get(0).map_err(db)?;
-    let family: String = row.get(15).map_err(db)?;
-    let evidence: Option<String> = row.get(18).map_err(db)?;
-    let custom_balance: Option<String> = row.get(19).map_err(db)?;
-    let primary: Option<String> = row.get(20).map_err(db)?;
-    let drift: Option<String> = row.get(21).map_err(db)?;
-    let summary: Option<String> = row.get(23).map_err(db)?;
-    let strategy: String = row.get(25).map_err(db)?;
+fn provider_from_row(row: &Row<'_>) -> Result<Provider, StorageError> {
+    let auth: String = row.get(5)?;
+    let endpoints: String = row.get(6)?;
+    let quirks: String = row.get(8)?;
+    let id: String = row.get(0)?;
+    let family: String = row.get(15)?;
+    let evidence: Option<String> = row.get(18)?;
+    let custom_balance: Option<String> = row.get(19)?;
+    let primary: Option<String> = row.get(20)?;
+    let drift: Option<String> = row.get(21)?;
+    let summary: Option<String> = row.get(23)?;
+    let strategy: String = row.get(25)?;
     let mut provider = Provider {
         // A bad auth text is a corrupt row (Database), not an unknown enum to default.
         auth: from_json(&format!("\"{auth}\""), "provider auth")?,
         endpoints: from_json(&endpoints, "provider endpoints")?,
         quirks: from_json(&quirks, "provider quirks")?,
         id,
-        name: row.get(1).map_err(db)?,
-        preset_id: row.get(2).map_err(db)?,
-        category: row.get(3).map_err(db)?,
-        base_url: row.get(4).map_err(db)?,
-        models_endpoint: row.get(7).map_err(db)?,
-        enabled: row.get::<_, i64>(9).map_err(db)? != 0,
-        position: row.get(10).map_err(db)?,
-        notes: row.get(11).map_err(db)?,
-        created_at_ms: row.get(12).map_err(db)?,
-        updated_at_ms: row.get(13).map_err(db)?,
-        proxy_url: row.get(14).map_err(db)?,
+        name: row.get(1)?,
+        preset_id: row.get(2)?,
+        category: row.get(3)?,
+        base_url: row.get(4)?,
+        models_endpoint: row.get(7)?,
+        enabled: row.get::<_, i64>(9)? != 0,
+        position: row.get(10)?,
+        notes: row.get(11)?,
+        created_at_ms: row.get(12)?,
+        updated_at_ms: row.get(13)?,
+        proxy_url: row.get(14)?,
         gateway_family: enum_from_text(&family).unwrap_or(GatewayFamily::UnknownCompatible),
-        quota_per_unit: row.get(16).map_err(db)?,
-        display_in_currency: row
-            .get::<_, Option<i64>>(17)
-            .map_err(db)?
-            .map(|value| value != 0),
+        quota_per_unit: row.get(16)?,
+        display_in_currency: row.get::<_, Option<i64>>(17)?.map(|value| value != 0),
         sniff_evidence: cached(evidence).unwrap_or_default(),
         custom_balance: cached(custom_balance),
         primary_protocol: primary.as_deref().and_then(enum_from_text),
         model_drift: cached(drift),
-        needs_resniff: row.get::<_, i64>(22).map_err(db)? != 0,
+        needs_resniff: row.get::<_, i64>(22)? != 0,
         sniff_summary: cached(summary),
-        balance_off: row.get::<_, i64>(24).map_err(db)? != 0,
+        balance_off: row.get::<_, i64>(24)? != 0,
         key_strategy: Some(enum_from_text(&strategy).unwrap_or_default()),
-        key_cooldown: Some(row.get::<_, i64>(26).map_err(db)? != 0),
-        review_pending_since_ms: row.get(27).map_err(db)?,
+        key_cooldown: Some(row.get::<_, i64>(26)? != 0),
+        review_pending_since_ms: row.get(27)?,
     };
     heal_new_api_tie(&mut provider);
     Ok(provider)
@@ -92,20 +91,18 @@ fn provider_from_row(row: &Row<'_>) -> Result<Provider, AppError> {
 /// Every provider, in display order.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure or unreadable stored JSON.
-pub fn list_providers(connection: &Connection) -> Result<Vec<Provider>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "SELECT {PROVIDER_COLUMNS}, s.value_text FROM llm_providers p \
+/// [`StorageError::Sqlite`] on SQLite failure or unreadable stored JSON.
+pub fn list_providers(connection: &Connection) -> Result<Vec<Provider>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {PROVIDER_COLUMNS}, s.value_text FROM llm_providers p \
              LEFT JOIN secrets s ON s.secret_ref = 'llm.provider.' || p.id || '.proxy_password' \
              ORDER BY p.position, p.name, p.id"
-        ))
-        .map_err(db)?;
-    let mut rows = statement.query([]).map_err(db)?;
+    ))?;
+    let mut rows = statement.query([])?;
     let mut providers = Vec::new();
-    while let Some(row) = rows.next().map_err(db)? {
+    while let Some(row) = rows.next()? {
         let mut provider = provider_from_row(row)?;
-        let password: Option<String> = row.get(28).map_err(db)?;
+        let password: Option<String> = row.get(28)?;
         if !provider.proxy_url.is_empty()
             && !contains_global_ref(&provider.proxy_url)
             && let Some(password) = password
@@ -120,20 +117,15 @@ pub fn list_providers(connection: &Connection) -> Result<Vec<Provider>, AppError
 /// The provider with `id`, its proxy password restored for the HTTP clients.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure or unreadable stored JSON.
-pub fn get_provider(connection: &Connection, id: &str) -> Result<Option<Provider>, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure or unreadable stored JSON.
+pub fn get_provider(connection: &Connection, id: &str) -> Result<Option<Provider>, StorageError> {
     // The cached statement is released before `hydrate_proxy` reads the secret store.
     let mut provider = {
-        let mut statement = connection
-            .prepare_cached(&format!(
-                "SELECT {PROVIDER_COLUMNS} FROM llm_providers p WHERE p.id = ?1"
-            ))
-            .map_err(db)?;
-        let mut rows = statement.query(params![id]).map_err(db)?;
-        rows.next()
-            .map_err(db)?
-            .map(provider_from_row)
-            .transpose()?
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {PROVIDER_COLUMNS} FROM llm_providers p WHERE p.id = ?1"
+        ))?;
+        let mut rows = statement.query(params![id])?;
+        rows.next()?.map(provider_from_row).transpose()?
     };
     if let Some(provider) = &mut provider {
         hydrate_proxy(connection, provider)?;
@@ -146,11 +138,11 @@ pub fn get_provider(connection: &Connection, id: &str) -> Result<Option<Provider
 /// # Errors
 /// As [`save_provider_with`] without a version check or a host-change confirmation.
 pub fn save_provider(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider: &Provider,
     now_ms: i64,
-) -> Result<Provider, AppError> {
-    save_provider_guarded(connection, provider, None, now_ms)
+) -> Result<Provider, StorageError> {
+    save_provider_guarded(tx, provider, None, now_ms)
 }
 
 /// [`save_provider`] that refuses when the stored row is not the version the caller read.
@@ -158,17 +150,17 @@ pub fn save_provider(
 /// # Errors
 /// As [`save_provider_with`] without a host-change confirmation.
 pub(crate) fn save_provider_guarded(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider: &Provider,
     expected_updated_at_ms: Option<i64>,
     now_ms: i64,
-) -> Result<Provider, AppError> {
+) -> Result<Provider, StorageError> {
     let options = SaveProviderOptions {
         expected_updated_at_ms,
         confirm_host_change: false,
         keep_former_name: false,
     };
-    save_provider_with(connection, provider, options, now_ms)
+    save_provider_with(tx, provider, options, now_ms)
 }
 
 /// Expands `{{global.KEY}}` references in `provider.base_url`, `provider.proxy_url`, and
@@ -180,12 +172,12 @@ pub(crate) fn save_provider_guarded(
 /// call this helper before dialing upstream.
 ///
 /// # Errors
-/// [`AppError::Validation`] when a referenced global variable is missing or resolves to an
+/// [`StorageError::Validation`] when a referenced global variable is missing or resolves to an
 /// invalid or disallowed URL.
 pub fn resolve_provider_for_runtime(
     connection: &Connection,
     provider: &Provider,
-) -> Result<Provider, AppError> {
+) -> Result<Provider, StorageError> {
     let needs_base = contains_global_ref(&provider.base_url);
     let needs_proxy = contains_global_ref(&provider.proxy_url);
     let needs_balance = provider
@@ -195,7 +187,7 @@ pub fn resolve_provider_for_runtime(
     if !needs_base && !needs_proxy && !needs_balance {
         return Ok(provider.clone());
     }
-    let scopes = resolve_global_scopes_on(connection)?;
+    let scopes = resolve_global_scopes(connection)?;
     resolve_provider_with_scopes(provider, &scopes)
 }
 
@@ -203,18 +195,18 @@ pub fn resolve_provider_for_runtime(
 pub fn resolve_provider_with_scopes(
     provider: &Provider,
     scopes: &VariableScopes,
-) -> Result<Provider, AppError> {
+) -> Result<Provider, StorageError> {
     let mut resolved = provider.clone();
     if contains_global_ref(&resolved.base_url) {
         let expanded = resolve_global_template(&resolved.base_url, scopes).map_err(|error| {
-            AppError::validation(format!("provider {} base URL has {error}", provider.name))
+            StorageError::validation(format!("provider {} base URL has {error}", provider.name))
         })?;
         validate_base_url(&expanded)?;
         resolved.base_url = expanded;
     }
     if contains_global_ref(&resolved.proxy_url) {
         let expanded = resolve_global_template(&resolved.proxy_url, scopes).map_err(|error| {
-            AppError::validation(format!("provider {} proxy URL has {error}", provider.name))
+            StorageError::validation(format!("provider {} proxy URL has {error}", provider.name))
         })?;
         validate_proxy_url(&expanded)?;
         resolved.proxy_url = expanded;
@@ -223,7 +215,7 @@ pub fn resolve_provider_with_scopes(
         && contains_global_ref(&custom.url)
     {
         custom.url = resolve_global_template(&custom.url, scopes).map_err(|error| {
-            AppError::validation(format!(
+            StorageError::validation(format!(
                 "provider {} custom balance URL has {error}",
                 provider.name
             ))
@@ -234,36 +226,29 @@ pub fn resolve_provider_with_scopes(
 
 /// Resets keys and learned host facts for `provider_id` after a confirmed host change (either
 /// from editing the provider directly or from changing a referenced `{{global.KEY}}` variable).
-pub fn forget_provider_old_host(
-    connection: &Connection,
-    id: &str,
-    stamp: i64,
-) -> Result<(), AppError> {
-    forget_old_host(connection, id, stamp)
+pub fn forget_provider_old_host(tx: &Tx<'_>, id: &str, stamp: i64) -> Result<(), StorageError> {
+    forget_old_host(tx, id, stamp)
 }
 
 /// After a confirmed host change: the provider's keys are switched off (their values stay), and
 /// what was learnt about the old host goes.
-fn forget_old_host(connection: &Connection, id: &str, stamp: i64) -> Result<(), AppError> {
-    for key in list_keys(connection, Some(id))? {
-        secrets::delete(connection, management_token_secret(&key.id).as_str())?;
+fn forget_old_host(tx: &Tx<'_>, id: &str, stamp: i64) -> Result<(), StorageError> {
+    for key in list_keys(tx, Some(id))? {
+        secrets::delete(tx, management_token_secret(&key.id).as_str())?;
     }
-    connection
-        .execute(
-            "UPDATE llm_keys SET enabled = 0, api_user_id = NULL, balance_json = NULL, \
+    tx.execute(
+        "UPDATE llm_keys SET enabled = 0, api_user_id = NULL, balance_json = NULL, \
                  balance_error_json = NULL, balance_attempt_ms = NULL, \
                  updated_at_ms = MAX(?2, updated_at_ms + 1) WHERE provider_id = ?1",
-            params![id, stamp],
-        )
-        .map_err(db)?;
-    connection
+        params![id, stamp],
+    )?;
+    tx
         .execute(
             "UPDATE llm_providers SET gateway_family = ?2, quota_per_unit = NULL, \
                  display_in_currency = NULL, sniff_evidence_json = '[]', sniff_summary_json = NULL, \
                  needs_resniff = 1 WHERE id = ?1",
             params![id, enum_text(&unknown_family())?],
-        )
-        .map_err(db)?;
+        )?;
     Ok(())
 }
 
@@ -281,13 +266,13 @@ struct ProviderEnums {
 fn validate_provider_input(
     connection: &Connection,
     provider: &Provider,
-) -> Result<ProviderEnums, AppError> {
+) -> Result<ProviderEnums, StorageError> {
     if let Err(error) = validate_name("provider", &provider.name) {
         let unchanged = !provider.name.trim().is_empty()
             && get_provider(connection, &provider.id)?
                 .is_some_and(|stored| stored.name.trim() == provider.name.trim());
         if !unchanged {
-            return Err(error);
+            return Err(error.into());
         }
     }
     validate_provider_chars(provider.name.trim())?;
@@ -296,20 +281,21 @@ fn validate_provider_input(
             "a provider named {} already exists",
             provider.name.trim()
         ))
-        .coded(ErrorCode::NameTaken, holder));
+        .coded(ErrorCode::NameTaken, holder)
+        .into());
     }
     if provider.base_url.trim().is_empty() {
-        return Err(AppError::validation("a provider needs a base URL"));
+        return Err(StorageError::validation("a provider needs a base URL"));
     }
     if provider.endpoints.is_empty() {
-        return Err(AppError::validation(
+        return Err(StorageError::validation(
             "a provider needs at least one protocol endpoint",
         ));
     }
     let resolved_base = if contains_global_ref(&provider.base_url) {
-        let scopes = resolve_global_scopes_on(connection)?;
+        let scopes = resolve_global_scopes(connection)?;
         resolve_global_template(&provider.base_url, &scopes)
-            .map_err(|error| AppError::validation(format!("the base URL references {error}")))?
+            .map_err(|error| StorageError::validation(format!("the base URL references {error}")))?
     } else {
         provider.base_url.clone()
     };
@@ -320,7 +306,7 @@ fn validate_provider_input(
     for endpoint in &provider.endpoints {
         validate_relative_path("an endpoint path prefix", &endpoint.path_prefix)?;
         if endpoint.path_prefix.contains('?') {
-            return Err(AppError::validation(
+            return Err(StorageError::validation(
                 "an endpoint path prefix must not contain a query",
             ));
         }
@@ -330,9 +316,10 @@ fn validate_provider_input(
         relay.check()?;
     }
     let resolved_proxy = if contains_global_ref(&provider.proxy_url) {
-        let scopes = resolve_global_scopes_on(connection)?;
-        resolve_global_template(&provider.proxy_url, &scopes)
-            .map_err(|error| AppError::validation(format!("the proxy URL references {error}")))?
+        let scopes = resolve_global_scopes(connection)?;
+        resolve_global_template(&provider.proxy_url, &scopes).map_err(|error| {
+            StorageError::validation(format!("the proxy URL references {error}"))
+        })?
     } else {
         provider.proxy_url.clone()
     };
@@ -393,78 +380,76 @@ fn added_hosts(
 /// host the stored row does not use, which needs `confirm_host_change`.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a bad name, URL, endpoint, header or proxy URL;
-/// [`AppError::Conflict`] coded [`ErrorCode::NameTaken`] when another provider holds the name,
-/// coded `stale_write` when the stored version differs, coded
+/// [`StorageError::Validation`] for a bad name, URL, endpoint, header or proxy URL;
+/// [`StorageError::App`] holding a conflict coded [`ErrorCode::NameTaken`] when another provider
+/// holds the name, coded `stale_write` when the stored version differs, coded
 /// [`ErrorCode::HostChangeNeedsConfirm`] for an unconfirmed new outbound host;
-/// [`AppError::Database`] otherwise.
+/// [`StorageError::Sqlite`] otherwise.
 pub fn save_provider_with(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider: &Provider,
     options: SaveProviderOptions,
     now_ms: i64,
-) -> Result<Provider, AppError> {
-    let enums = validate_provider_input(connection, provider)?;
-    atomic(connection, |connection| {
-        let stored = get_provider(connection, &provider.id)?;
-        let stamp = next_stamp(
-            "provider",
-            stored.as_ref().map(|stored| stored.updated_at_ms),
-            options.expected_updated_at_ms,
-            now_ms,
-        )?;
-        let scopes = resolve_global_scopes_on(connection)?;
-        let added = added_hosts(stored.as_ref(), provider, &scopes);
-        if !added.is_empty() && !options.confirm_host_change {
-            return Err(AppError::conflict(format!(
-                "this change sends the provider's requests to {}: confirm it",
-                added.join(", ")
-            ))
-            .coded(ErrorCode::HostChangeNeedsConfirm, added.join(",")));
-        }
-        let resolved_base = resolve_global_template_lenient(&provider.base_url, &scopes);
-        let same_base = stored.as_ref().is_some_and(|stored| {
-            let stored_base = resolve_global_template_lenient(&stored.base_url, &scopes);
-            origin_label(&stored_base) == origin_label(&resolved_base)
-        });
-        let quirks = split_extra_headers(connection, &provider.id, &provider.quirks, now_ms)?;
-        let proxy_url =
-            split_proxy_password(connection, &provider.id, &provider.proxy_url, now_ms)?;
-        let custom_balance = stored_custom_balance_json(
-            connection,
+) -> Result<Provider, StorageError> {
+    let enums = validate_provider_input(tx, provider)?;
+    let stored = get_provider(tx, &provider.id)?;
+    let stamp = next_stamp(
+        "provider",
+        stored.as_ref().map(|stored| stored.updated_at_ms),
+        options.expected_updated_at_ms,
+        now_ms,
+    )?;
+    let scopes = resolve_global_scopes(tx)?;
+    let added = added_hosts(stored.as_ref(), provider, &scopes);
+    if !added.is_empty() && !options.confirm_host_change {
+        return Err(AppError::conflict(format!(
+            "this change sends the provider's requests to {}: confirm it",
+            added.join(", ")
+        ))
+        .coded(ErrorCode::HostChangeNeedsConfirm, added.join(","))
+        .into());
+    }
+    let resolved_base = resolve_global_template_lenient(&provider.base_url, &scopes);
+    let same_base = stored.as_ref().is_some_and(|stored| {
+        let stored_base = resolve_global_template_lenient(&stored.base_url, &scopes);
+        origin_label(&stored_base) == origin_label(&resolved_base)
+    });
+    let quirks = split_extra_headers(tx, &provider.id, &provider.quirks, now_ms)?;
+    let proxy_url = split_proxy_password(tx, &provider.id, &provider.proxy_url, now_ms)?;
+    let custom_balance = stored_custom_balance_json(
+        tx,
+        &provider.id,
+        provider.custom_balance.as_ref(),
+        &resolved_base,
+        same_base,
+    )?;
+    let row = ProviderRow {
+        enums: &enums,
+        quirks: &quirks,
+        proxy_url: &proxy_url,
+        custom_balance,
+        stamp,
+    };
+    upsert_provider_row(tx, provider, &row)?;
+    if !added.is_empty() {
+        forget_old_host(tx, &provider.id, stamp)?;
+    }
+    if let Some(stored) = stored
+        .as_ref()
+        .filter(|s| s.name.trim() != provider.name.trim())
+    {
+        let old = options.keep_former_name.then_some(stored.name.as_str());
+        // Former names expire by the wall clock, not the caller's (possibly imported) stamp.
+        rename_recorded(
+            tx,
             &provider.id,
-            provider.custom_balance.as_ref(),
-            &resolved_base,
-            same_base,
+            old,
+            &provider.name,
+            spanbay_base::time::now_ms(),
         )?;
-        let row = ProviderRow {
-            enums: &enums,
-            quirks: &quirks,
-            proxy_url: &proxy_url,
-            custom_balance,
-            stamp,
-        };
-        upsert_provider_row(connection, provider, &row)?;
-        if !added.is_empty() {
-            forget_old_host(connection, &provider.id, stamp)?;
-        }
-        if let Some(stored) = stored
-            .as_ref()
-            .filter(|s| s.name.trim() != provider.name.trim())
-        {
-            let old = options.keep_former_name.then_some(stored.name.as_str());
-            // Former names expire by the wall clock, not the caller's (possibly imported) stamp.
-            rename_recorded(
-                connection,
-                &provider.id,
-                old,
-                &provider.name,
-                spanbay_base::time::now_ms(),
-            )?;
-        }
-        get_provider(connection, &provider.id)?
-            .ok_or_else(|| AppError::internal("provider vanished after save"))
-    })
+    }
+    get_provider(tx, &provider.id)?
+        .ok_or_else(|| StorageError::internal("provider vanished after save"))
 }
 
 /// The upsert of [`save_provider_with`]: the user-editable columns. `?13` stamps both
@@ -498,37 +483,35 @@ struct ProviderRow<'a> {
 }
 
 fn upsert_provider_row(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider: &Provider,
     row: &ProviderRow<'_>,
-) -> Result<(), AppError> {
-    connection
-        .execute(
-            UPSERT_PROVIDER_SQL,
-            params![
-                provider.id,
-                provider.name.trim(),
-                provider.preset_id,
-                provider.category,
-                provider.base_url.trim(),
-                row.enums.auth,
-                json_text(&provider.endpoints)?,
-                provider.models_endpoint,
-                json_text(row.quirks)?,
-                flag(provider.enabled),
-                provider.position,
-                provider.notes,
-                row.stamp,
-                row.proxy_url,
-                row.enums.primary_protocol,
-                flag(provider.balance_off),
-                row.custom_balance,
-                row.enums.key_strategy,
-                provider.key_cooldown.map(flag),
-                provider.review_pending_since_ms,
-            ],
-        )
-        .map_err(db)?;
+) -> Result<(), StorageError> {
+    tx.execute(
+        UPSERT_PROVIDER_SQL,
+        params![
+            provider.id,
+            provider.name.trim(),
+            provider.preset_id,
+            provider.category,
+            provider.base_url.trim(),
+            row.enums.auth,
+            json_text(&provider.endpoints)?,
+            provider.models_endpoint,
+            json_text(row.quirks)?,
+            flag(provider.enabled),
+            provider.position,
+            provider.notes,
+            row.stamp,
+            row.proxy_url,
+            row.enums.primary_protocol,
+            flag(provider.balance_off),
+            row.custom_balance,
+            row.enums.key_strategy,
+            provider.key_cooldown.map(flag),
+            provider.review_pending_since_ms,
+        ],
+    )?;
     Ok(())
 }
 
@@ -537,30 +520,26 @@ fn upsert_provider_row(
 /// rows that name it by string go ([`purge_references`]).
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the provider does not exist, [`AppError::Database`] otherwise.
-pub fn delete_provider(connection: &Connection, id: &str) -> Result<Purged, AppError> {
-    atomic(connection, |connection| {
-        if get_provider(connection, id)?.is_none() {
-            return Err(AppError::not_found(format!("provider {id} not found")));
-        }
-        for key in list_keys(connection, Some(id))? {
-            delete_key_secrets(connection, &key.id)?;
-        }
-        delete_provider_secrets(connection, id)?;
-        let purged = purge_references(connection, id, None)?;
-        let deleted = connection
-            .execute("DELETE FROM llm_providers WHERE id = ?1", params![id])
-            .map_err(db)?;
-        ensure_provider_updated(deleted, id)?;
-        bury(connection, id)?;
-        Ok(purged)
-    })
+/// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Sqlite`] otherwise.
+pub fn delete_provider(tx: &Tx<'_>, id: &str) -> Result<Purged, StorageError> {
+    if get_provider(tx, id)?.is_none() {
+        return Err(StorageError::not_found(format!("provider {id} not found")));
+    }
+    for key in list_keys(tx, Some(id))? {
+        delete_key_secrets(tx, &key.id)?;
+    }
+    delete_provider_secrets(tx, id)?;
+    let purged = purge_references(tx, id, None)?;
+    let deleted = tx.execute("DELETE FROM llm_providers WHERE id = ?1", params![id])?;
+    ensure_provider_updated(deleted, id)?;
+    bury(tx, id)?;
+    Ok(purged)
 }
 
 /// `NotFound` for provider `id` when a statement that targets it by id changed no row.
-pub(super) fn ensure_provider_updated(updated: usize, id: &str) -> Result<(), AppError> {
+pub(super) fn ensure_provider_updated(updated: usize, id: &str) -> Result<(), StorageError> {
     if updated == 0 {
-        return Err(AppError::not_found(format!("provider {id} not found")));
+        return Err(StorageError::not_found(format!("provider {id} not found")));
     }
     Ok(())
 }

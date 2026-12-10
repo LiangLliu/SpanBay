@@ -3,10 +3,12 @@
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
+use spanbay_store::{Db, workspace};
+
+use crate::workspace::HistoryFilter;
 use crate::workspace::models::{
     ExecutionHistoryEntry, HistoryOriginRef, HistorySource, KeyValue, Workspace, WorkspaceId,
 };
-use crate::workspace::{HistoryFilter, WorkspaceStore};
 
 use super::super::history::{MockHistoryWriter, hit_row};
 use super::super::http::ParsedRequest;
@@ -14,21 +16,25 @@ use super::super::reply::MockReply;
 use super::super::server::MockServerManager;
 use super::support::*;
 
-fn store_with_workspace(id: &str) -> Arc<Mutex<WorkspaceStore>> {
-    let store = WorkspaceStore::open_in_memory().expect("store should open");
-    store
-        .save_workspace(&Workspace::new(id, "Workspace").expect("workspace"))
-        .expect("workspace should save");
-    Arc::new(Mutex::new(store))
+fn store_with_workspace(id: &str) -> Db {
+    let db = Db::open_in_memory().expect("store should open");
+    db.write(|tx| {
+        workspace::save_workspace(tx, &Workspace::new(id, "Workspace").expect("workspace"))
+    })
+    .expect("workspace should save");
+    db
 }
 
-fn rows_of(store: &Mutex<WorkspaceStore>, workspace: &str) -> Vec<ExecutionHistoryEntry> {
-    store
-        .lock()
-        .unwrap()
-        .query_execution_history(workspace, &HistoryFilter::default(), 200, None)
-        .expect("history should load")
-        .entries
+fn rows_of(db: &Db, workspace: &str) -> Vec<ExecutionHistoryEntry> {
+    workspace::query_execution_history(
+        &db.conn().unwrap(),
+        workspace,
+        &HistoryFilter::default(),
+        200,
+        None,
+    )
+    .expect("history should load")
+    .entries
 }
 
 fn request(method: &str, path: &str, query: &str) -> ParsedRequest {
@@ -68,7 +74,7 @@ fn row(number: usize) -> ExecutionHistoryEntry {
 #[test]
 fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_methods() {
     let store = store_with_workspace("ws_mock");
-    let writer = Arc::new(MockHistoryWriter::with_store(Arc::clone(&store)).unwrap());
+    let writer = Arc::new(MockHistoryWriter::with_db(store.clone()).unwrap());
     let manager = MockServerManager::with_history(Arc::clone(&writer));
     let mut ok_route = route(
         "route_ok",
@@ -136,10 +142,7 @@ fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_m
         hit.origin_ref,
         Some(HistoryOriginRef::MockTxn { id: log.id.clone() })
     );
-    let detail = store
-        .lock()
-        .unwrap()
-        .get_execution_history("ws_mock", &hit.id)
+    let detail = workspace::get_execution_history(&store.conn().unwrap(), "ws_mock", &hit.id)
         .unwrap()
         .unwrap();
     assert!(
@@ -153,10 +156,7 @@ fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_m
     assert_eq!(miss.request_name, "/missing");
 
     let refund_id = &rows.iter().find(|r| r.status_code == 201).unwrap().id;
-    let refund = store
-        .lock()
-        .unwrap()
-        .get_execution_history("ws_mock", refund_id)
+    let refund = workspace::get_execution_history(&store.conn().unwrap(), "ws_mock", refund_id)
         .unwrap()
         .unwrap();
     let sent = refund.sent_request.expect("sent request stored");
@@ -179,7 +179,7 @@ fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_m
 #[test]
 fn writer_skips_deleted_workspaces_drops_when_full_and_flushes_on_drop() {
     let store = store_with_workspace("ws_mock");
-    let writer = MockHistoryWriter::with_store(Arc::clone(&store)).unwrap();
+    let writer = MockHistoryWriter::with_db(store.clone()).unwrap();
     let mut orphan = row(1);
     orphan.workspace_id = WorkspaceId::new("ws_gone").unwrap();
     writer.submit(orphan);

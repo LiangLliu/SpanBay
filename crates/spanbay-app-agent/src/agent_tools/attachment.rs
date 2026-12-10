@@ -10,6 +10,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use spanbay_store::agent;
 
 use crate::agent::attachments::count_lines;
 use crate::agent::model::{AgentAttachment, AttachmentKind};
@@ -102,14 +103,13 @@ fn pick(candidates: Vec<AgentAttachment>, wanted: &str) -> Result<AgentAttachmen
 }
 
 fn read(state: &AppState, session_id: &str, args: &Args) -> Result<ToolOutput, AppError> {
-    let store = state.store();
-    let mut candidates = store
-        .list_session_attachments(session_id)
+    let store = state.db().conn()?;
+    let mut candidates = agent::list_session_attachments(&store, session_id)
         .map_err(|error| AppError::database(error.to_string()))?;
     // Sub-agents can also inspect text attachments uploaded to their parent chat.
-    if let Ok(Some(session)) = store.get_agent_session(session_id)
+    if let Ok(Some(session)) = agent::get_agent_session(&store, session_id)
         && let Some(parent_id) = session.parent_session_id
-        && let Ok(parent_attachments) = store.list_session_attachments(&parent_id)
+        && let Ok(parent_attachments) = agent::list_session_attachments(&store, &parent_id)
     {
         for att in parent_attachments {
             if !candidates.iter().any(|existing| existing.id == att.id) {

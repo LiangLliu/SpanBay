@@ -8,7 +8,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::with_connection;
 use crate::app::AppState;
 use crate::client_config::{
     self, NOTE_TITLE, SnippetBlock, SnippetClient, SnippetRequest, TOKEN_PLACEHOLDER, WARNING_TITLE,
@@ -88,12 +87,10 @@ fn model_context(state: &AppState, reference: &str) -> Result<Option<u64>, AppEr
     let Some(model) = snapshot.resolve_ref(reference) else {
         return Ok(None);
     };
-    with_connection(state, |connection| {
-        Ok(
-            store::get_model(connection, &model.provider_id, &model.model)?
-                .and_then(|model| model.context),
-        )
-    })
+    Ok(
+        store::get_model(&*state.db().conn()?, &model.provider_id, &model.model)?
+            .and_then(|model| model.context),
+    )
 }
 
 /// The notes and blocks of one snippet client for `alias` at `address` (a gateway root such as

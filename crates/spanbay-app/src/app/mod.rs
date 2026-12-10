@@ -10,24 +10,26 @@
 //! uses `reqwest`, which needs a Tokio reactor, so the caller must poll the
 //! async use-cases on a Tokio runtime.
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+use std::{path::Path, sync::Arc};
+
+use spanbay_store::{
+    Db, DbConnection, StorageError, agent, secrets::SqliteSecretStore, workspace, write,
 };
+use sync_runtime::SyncRuntime;
 
 use crate::agent::runtime::AgentRuntime;
 use crate::bodies::BodyStore;
 use crate::cancel::CancellationRegistry;
 use crate::error::AppError;
 use crate::llm::client::LlmClient;
-use crate::llm::runtime::{DbHandle, LlmRuntime};
+use crate::llm::runtime::LlmRuntime;
 use crate::mock::{MockHistoryWriter, MockServerManager};
 use crate::platform::DataDirs;
-use crate::secrets::{SecretStore, SqliteSecretStore};
+use crate::secrets::SecretStore;
 use crate::settings::{Settings, SettingsHub};
-use crate::workspace::{StorageError, WorkspaceId, WorkspaceStore};
-pub use spanbay_store::storage::SetAsideDatabase;
-use sync_runtime::SyncRuntime;
+use crate::workspace::WorkspaceId;
+
+pub use spanbay_store::SetAsideDatabase;
 
 pub(crate) mod ai_run_service;
 pub mod app_info_service;
@@ -218,7 +220,7 @@ pub(crate) use history_cookies_service::{
 };
 pub(crate) use workspace_service::request_from_input;
 
-/// The whole SpanBay application: one SQLite store, the running mock servers, the secrets and
+/// The whole SpanBay application: one SQLite database, the running mock servers, the secrets and
 /// the cancellable operations in flight.
 ///
 /// A cheap handle (`Clone`, `Send + Sync`, `'static`): every use-case takes `&AppState`, while a
@@ -237,10 +239,11 @@ impl std::ops::Deref for AppState {
 
 /// The shared contents of an [`AppState`].
 pub struct AppStateInner {
-    /// The one write connection; short statements only, never held across an `.await`.
-    store: Arc<Mutex<WorkspaceStore>>,
+    /// The application handle: one connection, borrowed for short synchronous work and never
+    /// held across an `.await`.
+    db: Db,
     /// Credentials at rest (see `secrets`). On disk it runs on pooled connections and never
-    /// takes [`AppStateInner::store`]; the in-memory state shares that lock (see
+    /// borrows [`AppStateInner::db`]'s; the in-memory state shares that one connection (see
     /// [`AppStateInner::secrets`]).
     secrets: Arc<dyn SecretStore>,
     /// Where the data lives; `None` for an in-memory state.
@@ -285,56 +288,51 @@ impl AppState {
     /// Opens (or creates) the store at `path`; the data directory is its parent.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
         let path = path.as_ref();
-        let dirs = DataDirs::for_database(path);
-        let db = DbHandle::path(path.to_path_buf());
-        Self::with_store(WorkspaceStore::open(path)?, db, Some(dirs))
+        Self::with_db(Db::open(path)?, Some(DataDirs::for_database(path)))
     }
 
     /// [`AppState::open`] for the app start: a database another SpanBay build created is moved
-    /// aside (with its `.secrets` vault, see `WorkspaceStore::open_or_set_aside`) and a fresh one
+    /// aside (with its `.secrets` vault, see `Db::open_or_set_aside`) and a fresh one
     /// is opened; the moved files come back so the start can tell the user where they are.
     pub fn open_or_set_aside(
         path: impl AsRef<Path>,
     ) -> Result<(Self, Option<SetAsideDatabase>), StorageError> {
         let path = path.as_ref();
-        let dirs = DataDirs::for_database(path);
-        let db = DbHandle::path(path.to_path_buf());
-        let (store, aside) = WorkspaceStore::open_or_set_aside(path)?;
-        Ok((Self::with_store(store, db, Some(dirs))?, aside))
+        let (db, aside) = Db::open_or_set_aside(path)?;
+        Ok((
+            Self::with_db(db, Some(DataDirs::for_database(path)))?,
+            aside,
+        ))
     }
 
     /// Opens an in-memory store: headless tests, previews and CLI runs.
     pub fn open_in_memory() -> Result<Self, StorageError> {
-        Self::with_store(
-            WorkspaceStore::open_in_memory()?,
-            DbHandle::Unavailable,
-            None,
-        )
+        Self::with_db(Db::open_in_memory()?, None)
     }
 
-    fn with_store(
-        mut store: WorkspaceStore,
-        db: DbHandle,
-        dirs: Option<DataDirs>,
-    ) -> Result<Self, StorageError> {
-        let settings = settings_service::load_settings(&mut store)?;
-        let active_profile = store.active_global_profile()?;
+    fn with_db(db: Db, dirs: Option<DataDirs>) -> Result<Self, StorageError> {
+        let (settings, active_profile) = {
+            let conn = db.conn()?;
+            (
+                settings_service::load_settings(&conn)?,
+                workspace::active_global_profile(&conn)?,
+            )
+        };
         let skills_dir = dirs.as_ref().map(|dirs| dirs.skills.clone());
         let sync = SyncRuntime::new();
-        let store = Arc::new(Mutex::new(store));
         let mock_history =
-            Arc::new(MockHistoryWriter::with_store(Arc::clone(&store)).map_err(StorageError::Io)?);
+            Arc::new(MockHistoryWriter::with_db(db.clone()).map_err(StorageError::Io)?);
         let mocks = MockServerManager::with_history(Arc::clone(&mock_history));
         settings_service::apply_to_mocks(&mocks, &settings.snapshot());
-        let secrets: Arc<dyn SecretStore> =
-            Arc::new(SqliteSecretStore::for_database(Arc::clone(&store), &db));
-        let llm = LlmRuntime::attach(&settings, db, Arc::clone(&secrets))
+        // One handle for everyone: the use-cases, the gateway, the log writer and the secrets.
+        let secrets: Arc<dyn SecretStore> = Arc::new(SqliteSecretStore::new(db.clone()));
+        let llm = LlmRuntime::attach(&settings, db.clone(), Arc::clone(&secrets))
             .map_err(|error| StorageError::Io(std::io::Error::other(error.to_string())))?;
         llm.set_active_profile(active_profile);
         let agent = AgentRuntime::new(skills_dir);
         agent.mcp.set_network(llm.effective_network());
         Ok(Self(Arc::new(AppStateInner {
-            store,
+            db,
             secrets,
             dirs,
             mocks,
@@ -371,15 +369,15 @@ impl AppState {
                 .map_err(|error| AppError::io(format!("{}: {error}", dirs.root.display())))?;
             let _ = std::fs::remove_dir_all(dirs.tmp.join("open"));
         }
-        let store = self.store();
-        store
-            .interrupt_unfinished_agent_runs(now)
-            .map_err(into_app_error)?;
+        let store = self.db.conn()?;
         // Full access lasts until the app restarts.
-        store.end_full_access().map_err(into_app_error)?;
+        write(&store, |tx| {
+            agent::interrupt_unfinished_agent_runs(tx, now)?;
+            agent::end_full_access(tx)
+        })?;
         // A queue left from the last launch waits for the user instead of sending on its own;
         // the pause lives in memory because the restart itself is the reason.
-        for session_id in store.sessions_with_queue().map_err(into_app_error)? {
+        for session_id in agent::sessions_with_queue(&store)? {
             self.agent.runs.pause_queue(&session_id);
         }
         // Counts the finished runs nobody opened and settles a file journal a crash left half
@@ -426,9 +424,10 @@ impl AppStateInner {
     }
 
     /// Credentials at rest. With an on-disk database every call runs on a pooled connection, so
-    /// it may be called while holding [`AppStateInner::store`] (a write then waits for the busy
-    /// timeout if that holder has a write transaction open). The in-memory state (tests,
-    /// previews) shares the store lock: there it must not be called while holding the store.
+    /// it may be called while holding a connection of [`AppStateInner::db`] (a write then waits
+    /// for the busy timeout if that holder has a write transaction open). The in-memory state
+    /// (tests, previews) has one connection: there it must not be called while holding it (that
+    /// fails with `NestedBorrow`).
     #[must_use]
     pub fn secrets(&self) -> &Arc<dyn SecretStore> {
         &self.secrets
@@ -440,18 +439,12 @@ impl AppStateInner {
         self.dirs.as_ref()
     }
 
-    /// Locks the store for one query.
-    ///
-    /// A panic elsewhere must not brick every later command: SQLite keeps the
-    /// connection consistent, so a poisoned lock is recovered, not surfaced.
-    pub fn store(&self) -> MutexGuard<'_, WorkspaceStore> {
-        self.store.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Shared handle to the workspace store mutex for background cleanup and ledger installs.
+    /// The application database handle: `db().conn()?` borrows the connection for short
+    /// synchronous work, `db().write(..)` runs one write transaction. Never hold a connection
+    /// across an `.await`.
     #[must_use]
-    pub fn store_arc(&self) -> &Arc<Mutex<WorkspaceStore>> {
-        &self.store
+    pub fn db(&self) -> &Db {
+        &self.db
     }
 
     /// Attachment blob store under `DataDirs::attachments`, capped by agent settings.
@@ -473,34 +466,24 @@ impl AppStateInner {
         ))
     }
 
-    /// Runs `work` synchronously under the app store's connection lock.
-    pub fn with_llm_connection<T>(
+    /// Runs `work` on the blocking pool with a pooled connection of its own; an in-memory
+    /// database (one connection) runs it inline, as before.
+    ///
+    /// # Errors
+    /// The error of `work`, a connection that cannot be borrowed, or [`AppError::Internal`] when
+    /// the task panicked.
+    pub async fn db_blocking<T: Send + 'static, E: Into<AppError>>(
         &self,
-        work: impl FnOnce(&spanbay_store::DbConnection) -> Result<T, AppError>,
+        work: impl FnOnce(&DbConnection) -> Result<T, E> + Send + 'static,
     ) -> Result<T, AppError> {
-        let store = self.store();
-        work(store.connection())
-    }
-
-    /// Runs `work` on the blocking pool with its own pooled SQLite connection (or inline on
-    /// in-memory stores).
-    pub async fn with_llm_db_blocking<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&spanbay_store::DbConnection) -> Result<T, AppError> + Send + 'static,
-    ) -> Result<T, AppError> {
-        let db = self.llm.db().clone();
-        match db {
-            DbHandle::Path { .. } => tokio::task::spawn_blocking(move || work(&*db.open()?))
-                .await
-                .map_err(|error| AppError::internal(format!("database task failed: {error}")))?,
-            DbHandle::Unavailable => self.with_llm_connection(work),
+        let db = self.db.clone();
+        if db.path().is_none() {
+            return work(&*db.conn()?).map_err(Into::into);
         }
+        tokio::task::spawn_blocking(move || work(&*db.conn()?).map_err(Into::into))
+            .await
+            .map_err(|error| AppError::internal(format!("database task failed: {error}")))?
     }
-}
-
-/// Converts any domain error into the [`AppError`] the use-cases return (for `.map_err`).
-pub fn into_app_error(error: impl Into<AppError>) -> AppError {
-    error.into()
 }
 
 /// Current wall clock in Unix milliseconds.
@@ -508,13 +491,9 @@ pub use spanbay_base::time::now_ms as current_time_ms;
 
 /// Fails when `workspace_id` has no row, for use-cases that must not write into
 /// a deleted workspace.
-pub fn ensure_workspace_exists(store: &WorkspaceStore, workspace_id: &str) -> Result<(), AppError> {
-    let workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-    if store
-        .get_workspace(&workspace_id)
-        .map_err(into_app_error)?
-        .is_none()
-    {
+pub fn ensure_workspace_exists(store: &DbConnection, workspace_id: &str) -> Result<(), AppError> {
+    let workspace_id = WorkspaceId::new(workspace_id)?;
+    if workspace::get_workspace(store, &workspace_id)?.is_none() {
         return Err(
             AppError::not_found(format!("workspace {} not found", workspace_id.as_str())).coded(
                 crate::error::ErrorCode::WorkspaceNotFound,

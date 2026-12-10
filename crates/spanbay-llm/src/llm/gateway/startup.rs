@@ -6,6 +6,7 @@
 //! fallbacks are skipped). Nothing here changes routing or access.
 
 use serde_json::Value;
+use spanbay_store::workspace;
 
 use super::GatewayNoticeCode;
 use crate::llm::router::RoutingSnapshot;
@@ -40,8 +41,8 @@ pub(super) fn joined(parts: &[(GatewayNoticeCode, String)]) -> Option<String> {
 /// The stored `ai` row turns tokens off and lists extra hosts. The loaded settings
 /// already read it as tokens on (`AiSettings::normalize_stored`), so the row is read as stored.
 fn forced_token(llm: &LlmRuntime) -> Option<&'static str> {
-    let connection = llm.db().open().ok()?;
-    let row = spanbay_store::storage::raw_app_setting_json(&connection, "ai")
+    let connection = llm.conn().ok()?;
+    let row = workspace::raw_app_setting_json(&connection, "ai")
         .ok()
         .flatten()?;
     let gateway = serde_json::from_str::<Value>(&row)

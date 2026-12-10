@@ -11,6 +11,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
+use spanbay_base::error::AppError;
+use spanbay_model::model_catalog::{
+    ModelCatalogFamily, ModelCatalogRow, ModelPricing, ModelResolution, PriceBasis,
+    UNLISTED_PREFIX, resolve_with,
+};
+use spanbay_store::DbConnection as Connection;
 
 use crate::llm::catalog::{CatalogIndex, ModelOffers};
 use crate::llm::store::{
@@ -20,12 +26,6 @@ use crate::llm::usage::{
     Price, PriceResolution, Priced, PricingRows, UnknownReason, apply_relay, decide,
     is_free_provider, official_family, preset_family,
 };
-use spanbay_base::error::AppError;
-use spanbay_model::model_catalog::{
-    ModelCatalogFamily, ModelCatalogRow, ModelPricing, ModelResolution, PriceBasis,
-    UNLISTED_PREFIX, resolve_with,
-};
-use spanbay_store::DbConnection as Connection;
 
 /// A price and why it applies.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

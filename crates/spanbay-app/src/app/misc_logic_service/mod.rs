@@ -5,13 +5,14 @@
 //! can call.
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::workspace;
 
 use crate::{
     error::AppError,
     workspace::{ExecutionHistoryEntry, HistoryCursor, HistoryFilter, HistoryRunSummary},
 };
 
-use super::{AppState, into_app_error};
+use super::AppState;
 
 mod history_remove;
 #[cfg(test)]
@@ -74,10 +75,16 @@ pub fn history_page_impl(
         .clamp(1, HISTORY_MAX_PAGE_SIZE);
     let cursor = decode_cursor(cursor)?;
     let first = cursor.is_none();
-    let rows = state
-        .store()
-        .query_execution_history(&workspace_id, &filter, page_size, cursor.as_ref())
-        .map_err(into_app_error)?;
+    // One read snapshot: the page, its total and its runs agree, and the scan holds no write lock.
+    let rows = state.db().read(|connection| {
+        workspace::query_execution_history(
+            connection,
+            &workspace_id,
+            &filter,
+            page_size,
+            cursor.as_ref(),
+        )
+    })?;
     let dropped = state.mock_history.dropped();
     Ok(HistoryPageDto {
         entries: rows.entries,
@@ -116,16 +123,14 @@ pub fn history_run_children_impl(
         return Err(AppError::validation("run id cannot be blank"));
     }
     let cursor = decode_cursor(cursor)?;
-    let rows = state
-        .store()
-        .query_run_children(
-            &workspace_id,
-            &run_id,
-            &filter,
-            HISTORY_MAX_PAGE_SIZE,
-            cursor.as_ref(),
-        )
-        .map_err(into_app_error)?;
+    let rows = workspace::query_run_children(
+        &*state.db().conn()?,
+        &workspace_id,
+        &run_id,
+        &filter,
+        HISTORY_MAX_PAGE_SIZE,
+        cursor.as_ref(),
+    )?;
     Ok(HistoryPageDto {
         entries: rows.entries,
         next_cursor: rows.next_cursor.as_ref().map(HistoryCursor::encode),

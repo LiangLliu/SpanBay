@@ -12,6 +12,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use spanbay_store::agent;
 
 use crate::agent::model::{
     AgentEvent, AgentTodoItem, AgentTodoStatus, SubagentRole, TaskNodeKind, downstream_dependents,
@@ -286,7 +287,9 @@ impl AgentTool for TodoWriteTool {
                 items.clone(),
             );
             let saved = tokio::task::spawn_blocking(move || {
-                state.store().save_session_todos(&session_id, &stored)
+                state
+                    .db()
+                    .write(|tx| agent::save_session_todos(tx, &session_id, &stored))
             })
             .await;
             match saved {
@@ -437,9 +440,7 @@ mod tests {
             .await;
         assert!(!first.is_error, "{}", first.text_content());
         assert!(first.text_content().contains("2 items"));
-        let stored = state
-            .store()
-            .get_agent_session(&session.id)
+        let stored = agent::get_agent_session(&state.db().conn().unwrap(), &session.id)
             .unwrap()
             .unwrap();
         assert_eq!(stored.todos.len(), 2);
@@ -452,9 +453,7 @@ mod tests {
             .call(&ctx, json!({"todos": [item("only", "completed")]}))
             .await;
         assert!(!second.is_error);
-        let stored = state
-            .store()
-            .get_agent_session(&session.id)
+        let stored = agent::get_agent_session(&state.db().conn().unwrap(), &session.id)
             .unwrap()
             .unwrap();
         assert_eq!(stored.todos.len(), 1);

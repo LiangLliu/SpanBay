@@ -50,7 +50,7 @@ fn usage() -> &'static str {
        gen-tokens-css                        regenerate docs/design/prototype/styles/tokens.css from tokens/tokens.json\n  \
        check-version [--tag vX.Y.Z]          verify Cargo.toml workspace version and optional release tag\n  \
        bundle [--binary <p>] [--out <dir>]   package native macOS .app / Linux release bundle\n  \
-       schema-fingerprint [storage-dir]      print the spanbay-store SQLite schema user_version\n  \
+       schema-fingerprint [db-dir]      print the spanbay-store SQLite schema user_version\n  \
        free-port                             print an available 127.0.0.1 TCP port"
 }
 

@@ -1,9 +1,9 @@
 //! Model routing use-cases: per-model fallback chains (the gateway rules).
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::write;
 
 use super::providers::ProviderModelView;
-use super::with_connection;
 use crate::app::AppState;
 use crate::app::settings_service::role_kind_of as kind_of;
 use crate::error::AppError;
@@ -12,6 +12,7 @@ use crate::llm::events::LlmEvent;
 use crate::llm::router::{CallKind, Incompatible, check_fallback};
 use crate::llm::runtime::build_snapshot;
 use crate::llm::store::{self, ModelRef};
+
 /// A capability the primary model is known to have and a fallback is known to lack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -88,23 +89,26 @@ pub fn llm_model_fallbacks_set_impl(
         provider_id: provider_id.to_owned(),
         model: model_id.to_owned(),
     };
-    let (view, warnings) = with_connection(state, |connection| {
+    let (view, warnings) = 'view: {
+        let connection = &*state.db().conn()?;
         // From the connection, not the runtime cache: this also works on the in-memory store.
         let snapshot = build_snapshot(connection)?;
         let Some(stored) = store::get_model(connection, provider_id, model_id)? else {
             // The rule of a deleted model can still be deleted.
             if fallbacks.is_empty() && snapshot.gateway_fallbacks.contains_key(&primary) {
-                store::set_model_fallbacks(connection, &primary, &[])?;
+                write(connection, |tx| {
+                    store::set_model_fallbacks(tx, &primary, &[])
+                })?;
                 let gone = store::ProviderModel {
                     provider_id: provider_id.to_owned(),
                     model_id: model_id.to_owned(),
                     ..store::ProviderModel::default()
                 };
                 let book = state.llm.price_book_with(connection)?;
-                return Ok((
+                break 'view (
                     ProviderModelView::new(gone, book.catalog_index()),
                     Vec::new(),
-                ));
+                );
             }
             return Err(AppError::not_found(format!("model {model_id} not found")));
         };
@@ -149,11 +153,13 @@ pub fn llm_model_fallbacks_set_impl(
                 }
             }
         }
-        store::set_model_fallbacks(connection, &primary, &fallbacks)?;
+        write(connection, |tx| {
+            store::set_model_fallbacks(tx, &primary, &fallbacks)
+        })?;
         let model = store::get_model(connection, provider_id, model_id)?
             .ok_or_else(|| AppError::internal("the model vanished right after saving"))?;
-        Ok((ProviderModelView::new(model, catalog), warnings))
-    })?;
+        (ProviderModelView::new(model, catalog), warnings)
+    };
     state.llm.touch();
     state.sync.notify_changed();
     state.llm.emit(LlmEvent::ModelsChanged {
@@ -179,12 +185,13 @@ pub fn llm_model_fallback_candidates_impl(
         provider_id: provider_id.to_owned(),
         model: model_id.to_owned(),
     };
-    let (snapshot, book) = with_connection(state, |connection| {
-        Ok((
+    let (snapshot, book) = {
+        let connection = &*state.db().conn()?;
+        (
             build_snapshot(connection)?,
             state.llm.price_book_with(connection)?,
-        ))
-    })?;
+        )
+    };
     let catalog = book.catalog_index();
     let primary_kind = kind_of(&snapshot, catalog, &primary)
         .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;

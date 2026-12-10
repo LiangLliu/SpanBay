@@ -7,6 +7,10 @@
 use std::time::Duration;
 
 use serde_json::json;
+use spanbay_model::model_catalog::{
+    CatalogKind, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
+};
+use spanbay_store::write;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -14,9 +18,6 @@ use super::super::uc_support::Fx;
 use super::*;
 use crate::app::settings_update_impl;
 use crate::settings::SettingsSection;
-use spanbay_model::model_catalog::{
-    CatalogKind, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
-};
 
 const DAY: i64 = 86_400_000;
 
@@ -251,23 +252,25 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
 
     let fx = Fx::new();
     {
-        let store = fx.state.store();
-        catalog::apply_sync(
-            store.connection(),
-            &[ModelRecord {
-                family: "openai".into(),
-                family_name: "OpenAI".into(),
-                model_id: "gpt-4o".into(),
-                name: "GPT-4o".into(),
-                currency: "USD".into(),
-                input_per_mtok: Some(2.5),
-                output_per_mtok: Some(10.0),
-                synced_at_ms: 100,
-                ..ModelRecord::default()
-            }],
-            100,
-            1,
-        )
+        let store = fx.state.db().conn().unwrap();
+        write(&store, |tx| {
+            catalog::apply_sync(
+                tx,
+                &[ModelRecord {
+                    family: "openai".into(),
+                    family_name: "OpenAI".into(),
+                    model_id: "gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    currency: "USD".into(),
+                    input_per_mtok: Some(2.5),
+                    output_per_mtok: Some(10.0),
+                    synced_at_ms: 100,
+                    ..ModelRecord::default()
+                }],
+                100,
+                1,
+            )
+        })
         .unwrap();
     }
     let wired = fx.provider("Relay", 1, &["custom-gpt4o"]);
@@ -365,38 +368,40 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     use spanbay_model::model_catalog::{ModelAlias, ModelPricing, PricingMode, RelayPricing};
 
     let fx = Fx::new();
-    with_connection(&fx.state, |c| {
-        apply_sync(
-            c,
-            &[
-                ModelRecord {
-                    family: "openai".into(),
-                    family_name: "OpenAI".into(),
-                    model_id: "gpt-4o".into(),
-                    name: "GPT-4o".into(),
-                    input_per_mtok: Some(2.5),
-                    output_per_mtok: Some(10.0),
-                    currency: "USD".into(),
-                    ..ModelRecord::default()
-                },
-                ModelRecord {
-                    family: "openrouter".into(),
-                    family_name: "OpenRouter".into(),
-                    model_id: "openai/gpt-4o".into(),
-                    name: "GPT-4o".into(),
-                    canonical_id: "openai/gpt-4o".into(),
-                    input_per_mtok: Some(3.0),
-                    output_per_mtok: Some(12.0),
-                    currency: "USD".into(),
-                    ..ModelRecord::default()
-                },
-            ],
-            1,
-            0,
-        )
+    fx.state
+        .db()
+        .write(|tx| {
+            apply_sync(
+                tx,
+                &[
+                    ModelRecord {
+                        family: "openai".into(),
+                        family_name: "OpenAI".into(),
+                        model_id: "gpt-4o".into(),
+                        name: "GPT-4o".into(),
+                        input_per_mtok: Some(2.5),
+                        output_per_mtok: Some(10.0),
+                        currency: "USD".into(),
+                        ..ModelRecord::default()
+                    },
+                    ModelRecord {
+                        family: "openrouter".into(),
+                        family_name: "OpenRouter".into(),
+                        model_id: "openai/gpt-4o".into(),
+                        name: "GPT-4o".into(),
+                        canonical_id: "openai/gpt-4o".into(),
+                        input_per_mtok: Some(3.0),
+                        output_per_mtok: Some(12.0),
+                        currency: "USD".into(),
+                        ..ModelRecord::default()
+                    },
+                ],
+                1,
+                0,
+            )
+        })
         .map(|_| ())
-    })
-    .unwrap();
+        .unwrap();
     fx.state.llm.touch();
 
     let wired = fx.provider("Relay", 1, &["gpt-4o", "mystery-1"]);
@@ -461,7 +466,7 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     );
 
     // 3. provider save (quirks.relay_pricing) invalidates cache.
-    let mut provider = with_connection(&fx.state, |c| get_provider(c, &wired.provider_id))
+    let mut provider = get_provider(&fx.state.db().conn().unwrap(), &wired.provider_id)
         .unwrap()
         .unwrap();
     provider.quirks.relay_pricing = Some(RelayPricing {

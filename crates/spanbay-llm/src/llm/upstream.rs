@@ -194,16 +194,6 @@ impl AttemptError {
                 }),
         }
     }
-
-    /// Converts into the use-case error type.
-    #[must_use]
-    pub fn into_app_error(self) -> AppError {
-        match self {
-            Self::Cancelled => AppError::cancelled(),
-            Self::Invalid(error) => error,
-            other => AppError::network(other.message()),
-        }
-    }
 }
 
 /// A run of token characters long enough to be a piece of a key.

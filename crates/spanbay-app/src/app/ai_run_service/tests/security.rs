@@ -7,6 +7,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
+use spanbay_store::workspace;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -388,7 +389,10 @@ async fn a_guarded_environment_sends_nothing_without_confirmation_and_one_confir
     );
     let mut environment = Environment::new("env_prod", WS, "Production").unwrap();
     environment.confirm_before_send = true;
-    fx.state.store().save_environment(&environment).unwrap();
+    fx.state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
+        .unwrap();
 
     let run = fx.run_with("r1", Some("env_prod"), None, true).await;
     assert!(matches!(
@@ -486,7 +490,7 @@ async fn the_http_pipeline_runs_a_provider_request_but_refuses_it_from_the_agent
     assert_eq!(fake.count(), 1);
 
     let context = {
-        let store = fx.state.store();
+        let store = fx.state.db().conn().unwrap();
         crate::app::execution_context_for(&store, WS, None, None, None).unwrap()
     };
     let origin = crate::workspace::HistoryOrigin {

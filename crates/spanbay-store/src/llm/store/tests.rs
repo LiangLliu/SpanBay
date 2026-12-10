@@ -13,9 +13,9 @@ mod versions;
 use rusqlite::Connection;
 
 use super::{ModelSource, Provider, ProviderKey, ProviderModel, save_key, save_provider};
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
-use crate::storage::secrets;
+use crate::{secrets, write};
 use spanbay_llm_domain::llm::presets::ModelRole;
+use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
 pub(super) use super::test_support::connection;
 
@@ -111,13 +111,15 @@ pub(super) fn model(provider_id: &str, id: &str) -> ProviderModel {
 
 /// A provider with one key, ready for every test that needs a row to hang things on.
 pub(super) fn seeded(c: &Connection, provider_id: &str, key_id: &str) {
-    save_provider(c, &provider(provider_id), 1).unwrap();
-    save_key(
-        c,
-        &key(key_id, provider_id),
-        Some("sk-seeded-secret-000"),
-        1,
-    )
+    write(c, |tx| save_provider(tx, &provider(provider_id), 1)).unwrap();
+    write(c, |tx| {
+        save_key(
+            tx,
+            &key(key_id, provider_id),
+            Some("sk-seeded-secret-000"),
+            1,
+        )
+    })
     .unwrap();
 }
 

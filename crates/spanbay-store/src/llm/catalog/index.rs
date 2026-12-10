@@ -1,7 +1,7 @@
 //! In-memory lookup over the stored catalog, for callers that resolve many ids in one pass.
 //!
 //! Answers [`super::lookup_record`] from hash maps loaded once, so a 400-model list costs one
-//! table read instead of up to a dozen queries per model under the store lock. The maps pick
+//! table read instead of up to a dozen queries per model. The maps pick
 //! among rows that share an id exactly as the SQL does ([`super::TIE_ORDER`]).
 
 use std::cmp::Ordering;
@@ -10,8 +10,8 @@ use std::collections::hash_map::Entry;
 
 use rusqlite::Connection;
 
-use super::{COLUMNS, CatalogEntry, ModelRecord, db_error, lookup_ids, row_record};
-use spanbay_base::error::AppError;
+use super::{COLUMNS, CatalogEntry, ModelRecord, lookup_ids, row_record};
+use crate::StorageError;
 
 /// Rank of a row among rows with the same id: first-party first, then priced, then family.
 /// Mirrors [`super::TIE_ORDER`]: the two must change together; the test
@@ -61,14 +61,14 @@ impl CatalogIndex {
     /// Reads every stored row.
     ///
     /// # Errors
-    /// [`AppError::database`] on any `SQLite` failure.
-    pub fn load(conn: &Connection) -> Result<Self, AppError> {
+    /// [`StorageError::Sqlite`] on any `SQLite` failure.
+    pub fn load(conn: &Connection) -> Result<Self, StorageError> {
         let read = || -> rusqlite::Result<Vec<ModelRecord>> {
             conn.prepare_cached(&format!("SELECT {COLUMNS} FROM model_catalog"))?
                 .query_map([], row_record)?
                 .collect()
         };
-        Ok(Self::from_records(read().map_err(db_error)?))
+        Ok(Self::from_records(read()?))
     }
 
     /// Indexes `records`, in any order.

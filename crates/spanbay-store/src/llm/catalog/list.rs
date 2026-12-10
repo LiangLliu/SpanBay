@@ -5,15 +5,15 @@ use std::collections::HashMap;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params_from_iter};
 
-use spanbay_base::error::AppError;
+use crate::StorageError;
 use spanbay_model::model_catalog::{
     ModelCatalogFamily, ModelCatalogPage, ModelCatalogQuery, ModelCatalogRow, ModelPricing,
     PricingFilter, PricingMode,
 };
 
 use super::offers::{ModelOffers, offers_of, offers_of_many, stamp_default};
-use super::{COLUMNS, db_error, row_record};
-use crate::sqlite::{escape_like, to_u32};
+use super::{COLUMNS, row_record};
+use crate::sql::{escape_like, to_u32};
 
 const DEFAULT_PAGE: u32 = 100;
 const MAX_PAGE: u32 = 500;
@@ -410,9 +410,9 @@ fn family_facets(conn: &Connection) -> rusqlite::Result<Vec<ModelCatalogFamily>>
 /// Every catalog family with its row count, ordered by display name then id.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn list_catalog_families(conn: &Connection) -> Result<Vec<ModelCatalogFamily>, AppError> {
-    family_facets(conn).map_err(db_error)
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn list_catalog_families(conn: &Connection) -> Result<Vec<ModelCatalogFamily>, StorageError> {
+    family_facets(conn).map_err(StorageError::from)
 }
 
 /// Every publisher with its model count, labs first.
@@ -439,12 +439,12 @@ fn publisher_facets(conn: &Connection) -> rusqlite::Result<Vec<ModelCatalogFamil
 /// carries its model's default catalog price (official, else reference).
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn list_page(
     conn: &Connection,
     query: &ModelCatalogQuery,
     in_use: &HashMap<String, u32>,
-) -> Result<ModelCatalogPage, AppError> {
+) -> Result<ModelCatalogPage, StorageError> {
     list_page_with(conn, query, in_use, None, None)
 }
 
@@ -452,14 +452,14 @@ pub fn list_page(
 /// cached price book, avoiding redundant catalog scans and offer queries.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn list_page_with(
     conn: &Connection,
     query: &ModelCatalogQuery,
     in_use: &HashMap<String, u32>,
     cached_offers: Option<&HashMap<String, ModelOffers>>,
     cached_publishers: Option<&[ModelCatalogFamily]>,
-) -> Result<ModelCatalogPage, AppError> {
+) -> Result<ModelCatalogPage, StorageError> {
     let limit = query.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let offset = query.offset.unwrap_or(0);
     let run = || -> rusqlite::Result<ModelCatalogPage> {
@@ -517,7 +517,7 @@ pub fn list_page_with(
             publishers,
         })
     };
-    let mut page = run().map_err(db_error)?;
+    let mut page = run()?;
     if query.model_key.is_none() && !page.rows.is_empty() {
         let fetched;
         let offers_by_key = match cached_offers {
@@ -542,13 +542,13 @@ pub fn list_page_with(
 /// no row of `model_key`.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn model_row(
     conn: &Connection,
     model_key: &str,
     in_use: u32,
     cached_offers: Option<&ModelOffers>,
-) -> Result<Option<ModelCatalogRow>, AppError> {
+) -> Result<Option<ModelCatalogRow>, StorageError> {
     let (args, limit_param, offset_param) = with_paging(&[Value::Text(model_key.to_owned())], 1, 0);
     let sql = select_sql_with(
         RANKED_ONE_KEY,
@@ -559,16 +559,13 @@ pub(crate) fn model_row(
         false,
     );
     let (width, overrides_column) = layout();
-    let row = conn
-        .prepare_cached(&sql)
-        .and_then(|mut statement| {
-            statement
-                .query_row(params_from_iter(&args), |row| {
-                    list_row(row, width, overrides_column)
-                })
-                .optional()
-        })
-        .map_err(db_error)?;
+    let row = conn.prepare_cached(&sql).and_then(|mut statement| {
+        statement
+            .query_row(params_from_iter(&args), |row| {
+                list_row(row, width, overrides_column)
+            })
+            .optional()
+    })?;
     let Some(mut row) = row else {
         return Ok(None);
     };

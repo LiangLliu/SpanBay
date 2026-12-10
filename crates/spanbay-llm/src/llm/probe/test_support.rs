@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
+use spanbay_model::settings::Settings;
+use spanbay_store::Db;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 use super::*;
-use crate::llm::runtime::DbHandle;
 use crate::llm::wire::{AuthStyle, ProviderEndpoint, Quirks};
-use spanbay_model::settings::Settings;
 
 /// One request the fake upstream received (`headers` is lowercased).
 #[derive(Debug, Clone)]
@@ -268,9 +268,9 @@ pub fn target(addr: SocketAddr, protocols: &[Protocol]) -> Target {
 
 pub fn runtime() -> LlmRuntime {
     LlmRuntime::new(
-        DbHandle::Unavailable,
+        Db::open_in_memory().unwrap(),
         Arc::new(Settings::default()),
-        Arc::new(spanbay_store::secrets_sqlite::SqliteSecretStore::in_memory().unwrap()),
+        Arc::new(spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap()),
     )
     .unwrap()
 }

@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use spanbay_store::{workspace, write};
+
 use super::support::{Fx, WS, body_for, pong, upstream};
 use crate::app::{
     ExecuteDraftRequestInput, RunCollectionInput, flow_run_impl, flow_save_impl,
@@ -19,14 +21,14 @@ const COLLECTION: &str = "col_ai";
 /// Files `request` in the fixture collection, with one assertion that passes and one that fails.
 fn file(fx: &Fx, request: &mut Request) {
     let collection = Collection::new(COLLECTION, WS, "AI evals").unwrap();
-    let store = fx.state.store();
-    store.save_collection(&collection).unwrap();
+    let store = fx.state.db().conn().unwrap();
+    write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
     request.collection_id = Some(collection.id);
     request.assertions = vec![
         Assertion::StatusEquals { value: 200 },
         Assertion::StatusEquals { value: 201 },
     ];
-    store.save_request(request).unwrap();
+    write(&store, |tx| workspace::save_request(tx, request)).unwrap();
 }
 
 fn run_input() -> RunCollectionInput {
@@ -166,10 +168,7 @@ async fn runner_flow_and_draft_send_run_an_ai_request_and_judge_it_by_its_assert
         assert!(!seen.passed, "{name}");
         // The history row counts the failed assertion.
         let id = HistoryEntryId::new(seen.history.unwrap()).unwrap();
-        let entry = fx
-            .state
-            .store()
-            .get_execution_history(WS, &id)
+        let entry = workspace::get_execution_history(&fx.state.db().conn().unwrap(), WS, &id)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -206,9 +205,7 @@ async fn an_unreachable_ai_request_fails_its_runner_row_and_links_the_failure_ro
     assert!(error.starts_with("Cannot reach 127.0.0.1"), "{error}");
     let id = HistoryEntryId::new(item.history_entry_id.as_deref().unwrap()).unwrap();
     assert!(
-        fx.state
-            .store()
-            .get_execution_history(WS, &id)
+        workspace::get_execution_history(&fx.state.db().conn().unwrap(), WS, &id)
             .unwrap()
             .is_some()
     );

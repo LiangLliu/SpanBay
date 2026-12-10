@@ -5,8 +5,8 @@
 //! to the attachment rows in the store and the `ai.agent.{max_image_mb, max_file_mb}` settings, and
 //! offer the run service the helpers it needs: loading sendable attachments for a new message and
 //! resolving references in a request. Everything is synchronous (a shell wraps the calls that
-//! touch files, and PDF extraction, in `blocking`). The workspace store lock is never held across
-//! file IO and the secret store is never used.
+//! touch files, and PDF extraction, in `blocking`). No database connection is held across file IO
+//! and the secret store is never used.
 //!
 //! Core makes no thumbnails and resizes nothing: it validates image sizes, header dimensions in
 //! the store, and any thumbnail `data:` URL.
@@ -18,6 +18,7 @@ use std::path::Path;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
+use spanbay_store::agent;
 
 use crate::agent::attachments::{
     AttachmentStore, DocumentSupport, blobs_lock, extract_pdf_text, resolve_attachment_refs, sniff,
@@ -28,7 +29,7 @@ use crate::llm::hub::HubMessage;
 use crate::platform::portable_file_name;
 
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 /// Longest display name kept, in characters.
 const MAX_NAME_CHARS: usize = 255;
@@ -169,10 +170,7 @@ fn put(
         removed: false,
         created_at_ms: current_time_ms(),
     };
-    state
-        .store()
-        .insert_attachment(&row)
-        .map_err(into_app_error)
+    Ok(state.db().write(|tx| agent::insert_attachment(tx, &row))?)
 }
 
 /// Reads the PDF or text file at `path` and stores it. Putting the same content twice returns the
@@ -231,10 +229,7 @@ pub fn agent_attachment_put_bytes_impl(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id.
 pub fn agent_attachment_get_impl(state: &AppState, id: &str) -> Result<AgentAttachment, AppError> {
-    state
-        .store()
-        .get_attachment(id)
-        .map_err(into_app_error)?
+    agent::get_attachment(&*state.db().conn()?, id)?
         .ok_or_else(|| AppError::not_found(format!("attachment {id} not found")))
 }
 
@@ -282,22 +277,18 @@ pub fn agent_attachment_gc_impl(state: &AppState) -> Result<usize, AppError> {
         let _ = fs::remove_dir_all(dirs.tmp.join("open"));
     }
     let _guard = blobs_lock();
-    let orphan_ids: Vec<String> = state
-        .store()
-        .list_unreferenced_attachments()
-        .map_err(into_app_error)?
+    let orphan_ids: Vec<String> = agent::list_unreferenced_attachments(&*state.db().conn()?)?
         .into_iter()
         .map(|attachment| attachment.id)
         .collect();
     state
-        .store()
-        .delete_attachment_rows(&orphan_ids)
-        .map_err(into_app_error)?;
+        .db()
+        .write(|tx| agent::delete_attachment_rows(tx, &orphan_ids))?;
     let (keep, journal): (HashSet<String>, HashSet<String>) = {
-        let workspace = state.store();
+        let workspace = state.db().conn()?;
         (
-            workspace.referenced_shas().map_err(into_app_error)?,
-            workspace.journal_blob_shas().map_err(into_app_error)?,
+            agent::referenced_shas(&workspace)?,
+            agent::journal_blob_shas(&workspace)?,
         )
     };
     store.gc(&keep, &journal)
@@ -315,7 +306,17 @@ pub(super) fn ensure_extracted_text(
     attachment_id: &str,
 ) -> Option<AgentAttachment> {
     let store = store_for(state).ok()?;
-    let source = state.store().get_attachment(attachment_id).ok().flatten()?;
+    let source = match state.db().conn() {
+        Ok(conn) => agent::get_attachment(&conn, attachment_id).ok().flatten()?,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.attachments",
+                &format!("could not borrow database for extracted text lookup: {error}"),
+            );
+            return None;
+        }
+    };
     extracted_text_for(state, &store, &source)
 }
 
@@ -327,11 +328,19 @@ fn extracted_text_for(
     if source.kind != AttachmentKind::Pdf {
         return None;
     }
-    let existing = state
-        .store()
-        .get_extracted_attachment(&source.id)
-        .ok()
-        .flatten();
+    let existing = match state.db().conn() {
+        Ok(conn) => agent::get_extracted_attachment(&conn, &source.id)
+            .ok()
+            .flatten(),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.attachments",
+                &format!("could not borrow database for extracted attachment lookup: {error}"),
+            );
+            None
+        }
+    };
     if let Some(derived) = existing
         && store.exists(&derived.sha256)
     {
@@ -355,10 +364,20 @@ fn extracted_text_for(
         removed: false,
         created_at_ms: current_time_ms(),
     };
-    state
-        .store()
-        .insert_extracted_attachment(&row, &source.id)
-        .ok()
+    match state
+        .db()
+        .write(|tx| agent::insert_extracted_attachment(tx, &row, &source.id))
+    {
+        Ok(saved) => Some(saved),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.attachments",
+                &format!("could not store extracted attachment row: {error}"),
+            );
+            None
+        }
+    }
 }
 
 /// The attachments to put on a new message, in the order of `ids`: at most 10 and
@@ -418,7 +437,17 @@ pub(crate) fn resolve_for_model(
     };
     resolve_attachment_refs(
         &store,
-        &|id| state.store().get_attachment(id).ok().flatten(),
+        &|id| match state.db().conn() {
+            Ok(conn) => agent::get_attachment(&conn, id).ok().flatten(),
+            Err(error) => {
+                spanbay_base::logging::log_line(
+                    spanbay_base::logging::LogLevel::Warn,
+                    "agent.attachments",
+                    &format!("could not borrow database for model attachment {id}: {error}"),
+                );
+                None
+            }
+        },
         &|source| extracted_text_for(state, &store, source),
         caps,
         messages,

@@ -951,9 +951,9 @@ impl AgentTool for ShellTool {
                 timeout: effective_timeout(args.timeout_s, limits.timeout),
                 env: &env,
                 output_cap: limits.output_cap,
-                ledger: Some(LedgerHandle::new(std::sync::Arc::clone(
-                    crate::agent_tools::app_state(ctx).store_arc(),
-                ))),
+                ledger: Some(LedgerHandle::new(
+                    crate::agent_tools::app_state(ctx).db().clone(),
+                )),
                 label: ctx.call_id,
             };
             if args.background {

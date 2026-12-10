@@ -4,14 +4,14 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use spanbay_base::error::AppError;
+use crate::{StorageError, Tx};
 use spanbay_model::model_catalog::{
     DEFAULT_SYNC_INTERVAL_DAYS, MODELS_DEV_URL, ModelCatalogStatus, ModelCatalogSyncReport,
     SYNC_INTERVAL_DAYS,
 };
 
-use super::{db_error, models_dev};
-use crate::sqlite::{to_i64, to_u32, to_u64};
+use super::models_dev;
+use crate::sql::{to_i64, to_u32, to_u64};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// After a failed attempt, the automatic sync waits this long before it tries again.
@@ -32,7 +32,7 @@ pub struct CatalogStatus {
 
 /// The stored sync state (`model_catalog_sync`), or its defaults when no row exists yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SyncState {
+pub(crate) struct SyncState {
     pub last_success_ms: Option<i64>,
     /// The last attempt, successful or not.
     pub last_attempt_ms: Option<i64>,
@@ -59,7 +59,7 @@ impl SyncState {
     /// When the next automatic sync is due: immediately (`0`) before the first sync, one interval
     /// after the last success, and never before the backoff of a failed attempt ends.
     #[must_use]
-    pub fn next_due_ms(&self) -> i64 {
+    pub(crate) fn next_due_ms(&self) -> i64 {
         let interval = match self.last_success_ms {
             Some(at) => at.saturating_add(i64::from(self.auto_interval_days) * DAY_MS),
             None => 0,
@@ -100,8 +100,8 @@ fn read_sync_state(row: &Row<'_>) -> rusqlite::Result<SyncState> {
 /// The stored sync state, or [`SyncState::default`] before anything was stored.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub(super) fn sync_state(conn: &Connection) -> Result<SyncState, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub(super) fn sync_state(conn: &Connection) -> Result<SyncState, StorageError> {
     let read = || -> rusqlite::Result<Option<SyncState>> {
         conn.prepare_cached(
             "SELECT last_success_ms, last_attempt_ms, last_error,
@@ -112,14 +112,11 @@ pub(super) fn sync_state(conn: &Connection) -> Result<SyncState, AppError> {
         .query_row([], read_sync_state)
         .optional()
     };
-    Ok(read().map_err(db_error)?.unwrap_or_default())
+    Ok(read()?.unwrap_or_default())
 }
 
 /// Records a successful sync and its `report` (inside the transaction of the sync).
-pub(super) fn record_success(
-    tx: &Connection,
-    report: &ModelCatalogSyncReport,
-) -> rusqlite::Result<()> {
+pub(super) fn record_success(tx: &Tx<'_>, report: &ModelCatalogSyncReport) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO model_catalog_sync (id, last_success_ms, last_attempt_ms,
              last_error, last_added, last_updated, last_unchanged, last_total_remote,
@@ -147,43 +144,43 @@ pub(super) fn record_success(
 /// Records a failed attempt (time and reason); nothing else changes.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn record_failure(conn: &Connection, message: &str, now_ms: i64) -> Result<(), AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn record_failure(tx: &Tx<'_>, message: &str, now_ms: i64) -> Result<(), StorageError> {
     let message: String = message.chars().take(MAX_ERROR_CHARS).collect();
-    conn.execute(
+    tx.execute(
         "INSERT INTO model_catalog_sync (id, last_attempt_ms, last_error) VALUES (1, ?1, ?2)
          ON CONFLICT (id) DO UPDATE SET last_attempt_ms = excluded.last_attempt_ms,
              last_error = excluded.last_error",
         params![now_ms, message],
     )
     .map(|_| ())
-    .map_err(db_error)
+    .map_err(StorageError::from)
 }
 
 /// Saves the automatic sync interval.
 ///
 /// # Errors
-/// [`AppError::validation`] unless `days` is 1, 7 or 30.
-pub fn save_config(conn: &Connection, days: u16) -> Result<(), AppError> {
+/// [`StorageError::Validation`] unless `days` is 1, 7 or 30.
+pub fn save_config(tx: &Tx<'_>, days: u16) -> Result<(), StorageError> {
     if !SYNC_INTERVAL_DAYS.contains(&days) {
-        return Err(AppError::validation(
+        return Err(StorageError::validation(
             "The sync interval must be 1, 7 or 30 days",
         ));
     }
-    conn.execute(
+    tx.execute(
         "INSERT INTO model_catalog_sync (id, auto_interval_days) VALUES (1, ?1)
          ON CONFLICT (id) DO UPDATE SET auto_interval_days = excluded.auto_interval_days",
         params![days],
     )
     .map(|_| ())
-    .map_err(db_error)
+    .map_err(StorageError::from)
 }
 
 /// Whether the automatic sync is due at `now_ms` (`SyncState::next_due_ms`).
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn auto_sync_due(conn: &Connection, now_ms: i64) -> Result<bool, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn auto_sync_due(conn: &Connection, now_ms: i64) -> Result<bool, StorageError> {
     Ok(now_ms >= sync_state(conn)?.next_due_ms())
 }
 
@@ -191,16 +188,15 @@ pub fn auto_sync_due(conn: &Connection, now_ms: i64) -> Result<bool, AppError> {
 /// `ai.providers.catalog_auto_refresh`.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn sync_status(conn: &Connection, auto_sync: bool) -> Result<ModelCatalogStatus, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn sync_status(conn: &Connection, auto_sync: bool) -> Result<ModelCatalogStatus, StorageError> {
     let state = sync_state(conn)?;
     let (models_dev, user): (i64, i64) = conn
         .prepare_cached(
             "SELECT COALESCE(SUM(source = 'models.dev'), 0), COALESCE(SUM(source = 'user'), 0)
              FROM model_catalog",
         )
-        .and_then(|mut statement| statement.query_row([], |row| Ok((row.get(0)?, row.get(1)?))))
-        .map_err(db_error)?;
+        .and_then(|mut statement| statement.query_row([], |row| Ok((row.get(0)?, row.get(1)?))))?;
     let error = state.last_error.as_deref().map(models_dev::error_kind);
     Ok(ModelCatalogStatus {
         source_url: MODELS_DEV_URL.to_owned(),
@@ -222,12 +218,11 @@ pub fn sync_status(conn: &Connection, auto_sync: bool) -> Result<ModelCatalogSta
 /// The stored catalog's provenance and size; `None` when it holds nothing.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub fn status(conn: &Connection) -> Result<Option<CatalogStatus>, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub fn status(conn: &Connection) -> Result<Option<CatalogStatus>, StorageError> {
     let entries: i64 = conn
         .prepare_cached("SELECT COUNT(*) FROM model_catalog")
-        .and_then(|mut statement| statement.query_row([], |row| row.get(0)))
-        .map_err(db_error)?;
+        .and_then(|mut statement| statement.query_row([], |row| row.get(0)))?;
     if entries == 0 {
         return Ok(None);
     }

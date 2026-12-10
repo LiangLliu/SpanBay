@@ -3,7 +3,8 @@
 use super::*;
 use crate::llm::store::test_support::{connection, delta, entry};
 use crate::llm::store::{LogWrite, insert_log};
-use crate::llm::usage::local_midnight_ms;
+use crate::write;
+use spanbay_llm_domain::llm::usage::local_midnight_ms;
 
 /// Midnight UTC of `day`.
 fn midnight(day: &str) -> i64 {
@@ -16,14 +17,16 @@ fn log_request(c: &Connection, ts_ms: i64, provider: &str, failure: Option<&str>
     let mut row = entry("m1");
     row.ts_ms = ts_ms;
     row.latency_ms = latency_ms;
-    insert_log(
-        c,
-        &LogWrite {
-            entry: &row,
-            capture: None,
-            rollup: Some(&delta(&local_day(ts_ms, 0), provider, failure)),
-        },
-    )
+    write(c, |tx| {
+        insert_log(
+            tx,
+            &LogWrite {
+                entry: &row,
+                capture: None,
+                rollup: Some(&delta(&local_day(ts_ms, 0), provider, failure)),
+            },
+        )
+    })
     .unwrap();
 }
 
@@ -53,8 +56,11 @@ fn query(from_day: &str, to_day: &str) -> UsageQuery {
 #[test]
 fn counters_add_up_in_one_row() {
     let c = connection();
-    upsert_rollup(&c, &delta("2026-11-07", "p1", None)).unwrap();
-    upsert_rollup(&c, &delta("2026-11-07", "p1", Some("timeout"))).unwrap();
+    write(&c, |tx| upsert_rollup(tx, &delta("2026-11-07", "p1", None))).unwrap();
+    write(&c, |tx| {
+        upsert_rollup(tx, &delta("2026-11-07", "p1", Some("timeout")))
+    })
+    .unwrap();
     assert_eq!(row_count(&c), 1);
     let rows = usage_rows(&c, &query("2026-11-07", "2026-11-07")).unwrap();
     let row = &rows[0];
@@ -68,38 +74,46 @@ fn counters_add_up_in_one_row() {
 fn alias_currency_and_day_split_rows() {
     let c = connection();
     let base = delta("2026-11-07", "p1", None);
-    upsert_rollup(&c, &base).unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            alias: "fast".into(),
-            ..base.clone()
-        },
-    )
+    write(&c, |tx| upsert_rollup(tx, &base)).unwrap();
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                alias: "fast".into(),
+                ..base.clone()
+            },
+        )
+    })
     .unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            currency: "CNY".into(),
-            ..base.clone()
-        },
-    )
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                currency: "CNY".into(),
+                ..base.clone()
+            },
+        )
+    })
     .unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            currency: String::new(),
-            ..base.clone()
-        },
-    )
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                currency: String::new(),
+                ..base.clone()
+            },
+        )
+    })
     .unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            day: "2026-11-08".into(),
-            ..base
-        },
-    )
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                day: "2026-11-08".into(),
+                ..base
+            },
+        )
+    })
     .unwrap();
     assert_eq!(row_count(&c), 5);
 }
@@ -108,9 +122,12 @@ fn alias_currency_and_day_split_rows() {
 fn failure_counters_are_exact_per_kind() {
     let c = connection();
     for kind in ["timeout", "timeout", "auth"] {
-        upsert_rollup(&c, &delta("2026-11-07", "p1", Some(kind))).unwrap();
+        write(&c, |tx| {
+            upsert_rollup(tx, &delta("2026-11-07", "p1", Some(kind)))
+        })
+        .unwrap();
     }
-    upsert_rollup(&c, &delta("2026-11-07", "p1", None)).unwrap();
+    write(&c, |tx| upsert_rollup(tx, &delta("2026-11-07", "p1", None))).unwrap();
     let counts = failure_counts(&c, &query("2026-11-07", "2026-11-07")).unwrap();
     let by_kind: Vec<(&str, u64)> = counts.iter().map(|f| (f.kind.as_str(), f.count)).collect();
     assert_eq!(by_kind, [("auth", 1), ("timeout", 2)]);
@@ -122,40 +139,48 @@ fn failure_counters_are_exact_per_kind() {
 fn rows_are_selected_by_window_source_provider_key_and_client() {
     let c = connection();
     let base = delta("2026-11-07", "p1", None);
-    upsert_rollup(&c, &base).unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            day: "2026-11-09".into(),
-            ..base.clone()
-        },
-    )
+    write(&c, |tx| upsert_rollup(tx, &base)).unwrap();
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                day: "2026-11-09".into(),
+                ..base.clone()
+            },
+        )
+    })
     .unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            provider_id: "p2".into(),
-            key_id: "k2".into(),
-            client_id: "cl_1".into(),
-            ..base.clone()
-        },
-    )
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                provider_id: "p2".into(),
+                key_id: "k2".into(),
+                client_id: "cl_1".into(),
+                ..base.clone()
+            },
+        )
+    })
     .unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            source: "probe".into(),
-            ..base.clone()
-        },
-    )
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                source: "probe".into(),
+                ..base.clone()
+            },
+        )
+    })
     .unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            source: "agent".into(),
-            ..base
-        },
-    )
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                source: "agent".into(),
+                ..base
+            },
+        )
+    })
     .unwrap();
     let count = |q: &UsageQuery| usage_rows(&c, q).unwrap().len();
     let window = query("2026-11-07", "2026-11-08");
@@ -186,22 +211,26 @@ fn rows_are_selected_by_window_source_provider_key_and_client() {
 fn today_reads_the_gateway_rows_of_the_local_day() {
     let c = connection();
     let base = delta("2026-11-07", "p1", None);
-    upsert_rollup(&c, &base).unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            source: "agent".into(),
-            ..base.clone()
-        },
-    )
+    write(&c, |tx| upsert_rollup(tx, &base)).unwrap();
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                source: "agent".into(),
+                ..base.clone()
+            },
+        )
+    })
     .unwrap();
-    upsert_rollup(
-        &c,
-        &RollupDelta {
-            day: "2026-11-06".into(),
-            ..base
-        },
-    )
+    write(&c, |tx| {
+        upsert_rollup(
+            tx,
+            &RollupDelta {
+                day: "2026-11-06".into(),
+                ..base
+            },
+        )
+    })
     .unwrap();
     let noon = midnight("2026-11-07") + 43_200_000;
     let rows = today_gateway_rows(&c, noon, 0).unwrap();
@@ -218,11 +247,11 @@ fn today_reads_the_gateway_rows_of_the_local_day() {
 fn usage_pruning_keeps_the_retention_window_with_a_day_of_slack() {
     let c = connection();
     for day in ["2026-01-01", "2026-10-07", "2026-10-08", "2026-11-07"] {
-        upsert_rollup(&c, &delta(day, "p1", Some("auth"))).unwrap();
+        write(&c, |tx| upsert_rollup(tx, &delta(day, "p1", Some("auth")))).unwrap();
     }
     let now = midnight("2026-11-07");
     // 30 days back from 2026-11-07 is 2026-10-08; one slack day keeps 2026-10-07.
-    assert_eq!(prune_usage(&c, 30, now).unwrap(), 1);
+    assert_eq!(write(&c, |tx| prune_usage(tx, 30, now)).unwrap(), 1);
     let days: Vec<String> = c
         .prepare("SELECT day FROM llm_usage_daily ORDER BY day")
         .unwrap()
@@ -292,7 +321,7 @@ fn successful_requests_add_their_latency_and_pruning_drops_it_with_the_row() {
     assert_eq!(requests, 3);
     // Retention keeps the window's rows (and their latency) and drops older ones whole.
     let now = midnight("2026-11-07");
-    assert_eq!(prune_usage(&c, 30, now).unwrap(), 1);
+    assert_eq!(write(&c, |tx| prune_usage(tx, 30, now)).unwrap(), 1);
     assert_eq!(
         latency("2026-10-01", "2026-11-07"),
         vec![pair("p1", 2, 800), pair("p2", 1, 1_000)]
@@ -348,9 +377,9 @@ fn the_minute_rollup_follows_the_daily_retention_up_to_92_days() {
     };
     // The two calls of the same minute share a row; the failure has its own and no latency.
     assert_eq!(sums(&c), (4, 5, 4));
-    prune_usage(&c, 3_650, now).unwrap();
+    write(&c, |tx| prune_usage(tx, 3_650, now)).unwrap();
     assert_eq!(sums(&c), (3, 4, 3), "92 days at most");
-    prune_usage(&c, 10, now).unwrap();
+    write(&c, |tx| prune_usage(tx, 10, now)).unwrap();
     assert_eq!(
         sums(&c),
         (1, 2, 2),
@@ -395,12 +424,15 @@ fn the_retention_preview_counts_what_pruning_deletes() {
             "2026-11-06",
             "2026-11-07",
         ] {
-            upsert_rollup(&c, &delta(day, "p1", None)).unwrap();
+            write(&c, |tx| upsert_rollup(tx, &delta(day, "p1", None))).unwrap();
         }
         let (rows, bytes) = usage_retention_preview(&c, retention_days, now).unwrap();
         assert!(bytes > 0);
         assert_eq!(rows, deleted, "{retention_days} days");
-        assert_eq!(prune_usage(&c, retention_days, now).unwrap(), rows);
+        assert_eq!(
+            write(&c, |tx| prune_usage(tx, retention_days, now)).unwrap(),
+            rows
+        );
     }
 }
 
@@ -423,14 +455,16 @@ fn latency_modes_split_streamed_calls_and_sum_first_token_times_of_successes_onl
         row.latency_ms = latency_ms;
         row.status = status;
         row.failure_kind = failure;
-        insert_log(
-            &c,
-            &LogWrite {
-                entry: &row,
-                capture: None,
-                rollup: None,
-            },
-        )
+        write(&c, |tx| {
+            insert_log(
+                tx,
+                &LogWrite {
+                    entry: &row,
+                    capture: None,
+                    rollup: None,
+                },
+            )
+        })
         .unwrap();
     };
     log(true, Some(200), 4_000, 200, None);
@@ -482,14 +516,16 @@ fn unrouted_rows_are_excluded_from_all_usage_reads() {
     unrouted_log.ts_ms = noon;
     unrouted_log.provider_id = None;
     unrouted_log.latency_ms = 300;
-    insert_log(
-        &c,
-        &LogWrite {
-            entry: &unrouted_log,
-            capture: None,
-            rollup: None,
-        },
-    )
+    write(&c, |tx| {
+        insert_log(
+            tx,
+            &LogWrite {
+                entry: &unrouted_log,
+                capture: None,
+                rollup: None,
+            },
+        )
+    })
     .unwrap();
 
     let daily = query("2026-11-07", "2026-11-07");
@@ -605,14 +641,16 @@ fn today_gateway_ops_computes_passthrough_transcode_failover_median_ttft_and_hit
             serde_json::json!([{"provider":"p1"},{"provider":"p2"}]),
         ),
     ] {
-        insert_log(
-            &c,
-            &LogWrite {
-                entry: &row,
-                capture: None,
-                rollup: None,
-            },
-        )
+        write(&c, |tx| {
+            insert_log(
+                tx,
+                &LogWrite {
+                    entry: &row,
+                    capture: None,
+                    rollup: None,
+                },
+            )
+        })
         .unwrap();
     }
 

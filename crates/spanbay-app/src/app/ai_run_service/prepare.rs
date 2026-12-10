@@ -8,10 +8,12 @@
 use std::time::Duration;
 
 use serde_json::Value;
+use spanbay_base::secrets::mask_secrets;
+use spanbay_store::workspace;
 
 use crate::app::dto::SaveRequestInput;
 use crate::app::execution_service::{ExecutionContext, execution_context};
-use crate::app::{AppState, into_app_error, request_from_input};
+use crate::app::{AppState, request_from_input};
 use crate::error::AppError;
 use crate::executor::{ExecutionError, ExecutorLimits, auth_header_pairs, request_url};
 use crate::llm::ai_run::{AiRunSpec, Destination, missing_endpoint};
@@ -20,7 +22,6 @@ use crate::llm::wire::{Protocol, rewrite_model};
 use crate::workspace::ai_request::{AiTarget, CompareModel, RequestMode};
 use crate::workspace::variables::{VariableResolutionError, resolve_template};
 use crate::workspace::{Request, RequestBody, RequestId, VariableScopes, WorkspaceId};
-use spanbay_base::secrets::mask_secrets;
 
 /// Timeout of a request that has none (the 120 s of the chat presets).
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
@@ -45,12 +46,9 @@ pub(super) fn load(
 ) -> Result<Loaded, AppError> {
     let mut request = match (request_id, draft) {
         (Some(id), None) => {
-            let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-            let request_id = RequestId::new(id).map_err(into_app_error)?;
-            state
-                .store()
-                .get_request(&workspace, &request_id)
-                .map_err(into_app_error)?
+            let workspace = WorkspaceId::new(workspace_id)?;
+            let request_id = RequestId::new(id)?;
+            workspace::get_request(&*state.db().conn()?, &workspace, &request_id)?
                 .ok_or_else(|| AppError::not_found(format!("request {id} not found")))?
         }
         (None, Some(draft)) => request_from_input(draft)?,
@@ -75,7 +73,7 @@ pub(super) fn load(
         ));
     }
     let context = {
-        let store = state.store();
+        let store = state.db().conn()?;
         execution_context(&store, &request, environment_id)?
     };
     Ok(Loaded { request, context })
@@ -193,10 +191,9 @@ pub(super) fn resolve_call(
             request.url.clone(),
         ),
         AiTarget::Custom { .. } => {
-            let url = request_url(request, &scopes).map_err(AppError::from)?;
+            let url = request_url(request, &scopes)?;
             let names: Vec<String> = headers.iter().map(|(name, _)| name.clone()).collect();
-            headers
-                .extend(auth_header_pairs(&request.auth, &scopes, &names).map_err(AppError::from)?);
+            headers.extend(auth_header_pairs(&request.auth, &scopes, &names)?);
             (
                 None,
                 Some(url.to_string()),
@@ -291,10 +288,10 @@ pub(super) async fn make_spec(
             let price = if let Some(book) = state.llm.cached_price_book() {
                 book.resolve_price(provider_id, &call.model)
             } else {
-                let store = state.store();
+                let store = state.db().conn()?;
                 state
                     .llm
-                    .price_book_with(store.connection())?
+                    .price_book_with(&store)?
                     .resolve_price(provider_id, &call.model)
             };
             (Destination::Provider(Box::new(target)), price)

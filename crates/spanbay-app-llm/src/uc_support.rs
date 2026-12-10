@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
+use spanbay_store::write;
 
 use super::{
     SaveProviderKeyInput, llm_gateway_start_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl,
@@ -148,8 +149,11 @@ impl Fx {
                 model: (*model).to_owned(),
             })
             .collect();
-        let store = self.state.store();
-        store::set_model_fallbacks(store.connection(), &refs[0], &refs[1..]).unwrap();
+        let store = self.state.db().conn().unwrap();
+        write(&store, |tx| {
+            store::set_model_fallbacks(tx, &refs[0], &refs[1..])
+        })
+        .unwrap();
         drop(store);
         self.state.llm.touch();
     }

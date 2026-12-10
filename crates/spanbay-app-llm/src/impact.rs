@@ -7,7 +7,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::with_connection;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::events::LlmEvent;
@@ -58,17 +57,22 @@ fn count(n: usize) -> u32 {
 }
 
 fn impact_of(state: &AppState, provider_id: &str, model: Option<&str>) -> Result<Impact, AppError> {
-    let snapshot = with_connection(state, |connection| {
+    let snapshot = {
+        let connection = &*state.db().conn()?;
         if store::get_provider(connection, provider_id)?.is_none() {
             return Err(AppError::not_found(format!(
                 "provider {provider_id} not found"
             )));
         }
-        crate::llm::runtime::build_snapshot(connection)
-    })?;
+        crate::llm::runtime::build_snapshot(connection)?
+    };
     let hits = |entry: &str| names(&snapshot, entry, provider_id, model);
     let mut impact = Impact::default();
-    match with_connection(state, store::list_clients) {
+    match state
+        .db()
+        .conn()
+        .and_then(|connection| store::list_clients(&connection))
+    {
         Ok(clients) => {
             for client in clients.into_iter().filter(|c| c.revoked_at_ms.is_none()) {
                 let listed = client.allowed_models.iter().filter(|m| hits(m)).count();
@@ -147,9 +151,11 @@ fn impact_of(state: &AppState, provider_id: &str, model: Option<&str>) -> Result
                     .filter(|m| m.provider_id == provider_id)
                     .count(),
             );
-            match with_connection(state, |connection| {
-                store::list_keys(connection, Some(provider_id))
-            }) {
+            match state
+                .db()
+                .conn()
+                .and_then(|connection| store::list_keys(&connection, Some(provider_id)))
+            {
                 Ok(keys) => impact.keys = count(keys.len()),
                 Err(_) => impact.unknown.push("keys".to_owned()),
             }
@@ -175,9 +181,9 @@ pub fn llm_provider_mark_reviewed_impl(
     state: &AppState,
     provider_id: &str,
 ) -> Result<(), AppError> {
-    let cleared = with_connection(state, |connection| {
-        store::mark_reviewed(connection, provider_id)
-    })?;
+    let cleared = state
+        .db()
+        .write(|tx| store::mark_reviewed(tx, provider_id))?;
     if cleared {
         state.llm.touch();
         state.sync.notify_changed();
@@ -230,12 +236,13 @@ pub fn llm_route_preview_impl(
     requested: &str,
     client_id: Option<&str>,
 ) -> Result<RoutePreview, AppError> {
-    let (snapshot, client) = with_connection(state, |connection| {
+    let (snapshot, client) = {
+        let connection = &*state.db().conn()?;
         let client = client_id
             .map(|id| store::get_client(connection, id))
             .transpose()?;
-        Ok((crate::llm::runtime::build_snapshot(connection)?, client))
-    })?;
+        (crate::llm::runtime::build_snapshot(connection)?, client)
+    };
     let scope = |name: &str| client.as_ref().is_none_or(|client| client.allows(name));
     let planned = snapshot.plan_preview(
         requested,
@@ -348,7 +355,7 @@ pub struct GatewayRule {
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_gateway_rules_impl(state: &AppState) -> Result<Vec<GatewayRule>, AppError> {
-    let snapshot = with_connection(state, crate::llm::runtime::build_snapshot)?;
+    let snapshot = crate::llm::runtime::build_snapshot(&*state.db().conn()?)?;
     let health = &state.llm.health;
     let mut rules: Vec<GatewayRule> = snapshot
         .gateway_fallbacks

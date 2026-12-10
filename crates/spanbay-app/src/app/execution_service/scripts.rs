@@ -1,6 +1,8 @@
+use spanbay_model::script_result::{ConsoleEntry, ScriptError, ScriptTestResult};
+use spanbay_store::{workspace, write};
 use tokio::task::spawn_blocking;
 
-use super::super::{AppState, into_app_error};
+use super::super::AppState;
 use super::context::{ExecutionContext, ExecutionMeta, blocking};
 use crate::cancel::{CancelToken, until_cancelled};
 use crate::error::AppError;
@@ -10,7 +12,6 @@ use crate::scripts::{
     ScriptPhase, ScriptSource, run_scripts,
 };
 use crate::workspace::{EnvironmentVariable, Request, WorkspaceId, folder_chain};
-use spanbay_model::script_result::{ConsoleEntry, ScriptError, ScriptTestResult};
 
 /// Collects the non-empty scripts of `phase` in execution order: collection, folders, request.
 pub(crate) fn script_sources(
@@ -169,18 +170,16 @@ pub(crate) async fn persist_script_cookies(
         output.cookie_deletes.clone(),
     );
     let saved = blocking(state, move |state| {
-        let store = state.store();
-        if !writes.is_empty() {
-            store
-                .save_cookie_jar_entries(workspace.as_str(), &writes)
-                .map_err(into_app_error)?;
-        }
-        if !deletes.is_empty() {
-            store
-                .delete_cookie_jar_entries(workspace.as_str(), &deletes)
-                .map_err(into_app_error)?;
-        }
-        Ok(())
+        let store = state.db().conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            if !writes.is_empty() {
+                workspace::save_cookie_jar_entries(tx, workspace.as_str(), &writes)?;
+            }
+            if !deletes.is_empty() {
+                workspace::delete_cookie_jar_entries(tx, workspace.as_str(), &deletes)?;
+            }
+            Ok(())
+        })
     })
     .await;
     if let Err(error) = saved {
@@ -294,74 +293,70 @@ fn persist_variables(
     after: &ExecutionContext,
     mutations: &ScriptMutations,
 ) -> Result<(), AppError> {
-    let store = state.store();
-    let mut collection_to_save = None;
-    if let (Some(old), Some(new)) = (&before.collection, &after.collection)
-        && (mutations.collection.cleared || !mutations.collection.keys.is_empty())
-    {
-        let mut current = store
-            .get_collection(&old.workspace_id, &old.id)
-            .map_err(into_app_error)?
-            .ok_or_else(|| {
-                AppError::not_found(format!(
-                    "collection {} was deleted during script execution",
-                    old.id.as_str()
-                ))
-            })?;
-        if merge_script_variables(
-            &old.variables,
-            &new.variables,
-            &mut current.variables,
-            &mutations.collection,
-            "collection",
-        )? {
-            collection_to_save = Some(current);
+    // Reading the current rows, merging the script's changes and saving are one transaction:
+    // a concurrent save cannot be overwritten by a stale merge.
+    state.db().write(|tx| -> Result<(), AppError> {
+        let mut collection_to_save = None;
+        if let (Some(old), Some(new)) = (&before.collection, &after.collection)
+            && (mutations.collection.cleared || !mutations.collection.keys.is_empty())
+        {
+            let mut current = workspace::get_collection(tx, &old.workspace_id, &old.id)?
+                .ok_or_else(|| {
+                    AppError::not_found(format!(
+                        "collection {} was deleted during script execution",
+                        old.id.as_str()
+                    ))
+                })?;
+            if merge_script_variables(
+                &old.variables,
+                &new.variables,
+                &mut current.variables,
+                &mutations.collection,
+                "collection",
+            )? {
+                collection_to_save = Some(current);
+            }
         }
-    }
-    let mut environment_to_save = None;
-    if let (Some(old), Some(new)) = (&before.environment, &after.environment)
-        && (mutations.environment.cleared || !mutations.environment.keys.is_empty())
-    {
-        let mut current = store
-            .get_environment(&old.workspace_id, &old.id)
-            .map_err(into_app_error)?
-            .ok_or_else(|| {
-                AppError::not_found(format!(
-                    "environment {} was deleted during script execution",
-                    old.id.as_str()
-                ))
-            })?;
-        if merge_script_variables(
-            &old.variables,
-            &new.variables,
-            &mut current.variables,
-            &mutations.environment,
-            "environment",
-        )? {
-            environment_to_save = Some(current);
+        let mut environment_to_save = None;
+        if let (Some(old), Some(new)) = (&before.environment, &after.environment)
+            && (mutations.environment.cleared || !mutations.environment.keys.is_empty())
+        {
+            let mut current = workspace::get_environment(tx, &old.workspace_id, &old.id)?
+                .ok_or_else(|| {
+                    AppError::not_found(format!(
+                        "environment {} was deleted during script execution",
+                        old.id.as_str()
+                    ))
+                })?;
+            if merge_script_variables(
+                &old.variables,
+                &new.variables,
+                &mut current.variables,
+                &mutations.environment,
+                "environment",
+            )? {
+                environment_to_save = Some(current);
+            }
         }
-    }
-    let mut globals_to_save = None;
-    if mutations.globals.cleared || !mutations.globals.keys.is_empty() {
-        let mut current = store
-            .list_global_variables(workspace_id)
-            .map_err(into_app_error)?;
-        if merge_script_variables(
-            &before.globals,
-            &after.globals,
-            &mut current,
-            &mutations.globals,
-            "global",
-        )? {
-            globals_to_save = Some(current);
+        let mut globals_to_save = None;
+        if mutations.globals.cleared || !mutations.globals.keys.is_empty() {
+            let mut current = workspace::list_global_variables(tx, workspace_id)?;
+            if merge_script_variables(
+                &before.globals,
+                &after.globals,
+                &mut current,
+                &mutations.globals,
+                "global",
+            )? {
+                globals_to_save = Some(current);
+            }
         }
-    }
-    store
-        .save_script_state(
+        Ok(workspace::save_script_state(
+            tx,
             workspace_id,
             collection_to_save.as_ref(),
             environment_to_save.as_ref(),
             globals_to_save.as_deref(),
-        )
-        .map_err(into_app_error)
+        )?)
+    })
 }

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
+use spanbay_store::{workspace, write};
 
 use crate::app::{
     AiRequestRunInput, AppState, ai_request_run_impl, settings_update_impl, workspace_create_impl,
@@ -82,11 +83,11 @@ impl Fx {
                 enabled: true,
             })
             .collect();
-        let provider = self
-            .state
-            .with_llm_connection(|connection| {
-                let saved = store::save_provider(
-                    connection,
+        let provider = {
+            let connection = &self.state.db().conn().unwrap();
+            let saved = write(connection, |tx| {
+                store::save_provider(
+                    tx,
                     &Provider {
                         id: id.clone(),
                         name: name.to_owned(),
@@ -99,9 +100,12 @@ impl Fx {
                         ..Default::default()
                     },
                     1,
-                )?;
+                )
+            })
+            .unwrap();
+            write(connection, |tx| {
                 store::save_key(
-                    connection,
+                    tx,
                     &ProviderKey {
                         id: key_id,
                         provider_id: saved.id.clone(),
@@ -111,17 +115,19 @@ impl Fx {
                     },
                     Some(KEY),
                     1,
-                )?;
-                Ok(saved)
+                )
             })
             .unwrap();
+            saved
+        };
         self.state.llm().touch();
         provider.id
     }
 
     pub(super) fn save_price(&self, price: ModelPricing) {
         self.state
-            .with_llm_connection(|connection| store::save_pricing(connection, price, 1))
+            .db()
+            .write(|tx| store::save_pricing(tx, price, 1))
             .unwrap();
         self.state.llm().touch();
     }
@@ -189,7 +195,10 @@ impl Fx {
     }
 
     pub(super) fn save(&self, request: &Request) {
-        self.state.store().save_request(request).unwrap();
+        self.state
+            .db()
+            .write(|tx| workspace::save_request(tx, request))
+            .unwrap();
     }
 
     /// Runs the saved request `id` with an event recorder.
@@ -226,8 +235,8 @@ impl Fx {
     /// The stored log row and capture `dto` points at.
     pub(super) fn log(&self, dto: &AiResultDto) -> LogDetail {
         let id = dto.log_row_id.expect("the run has a log row");
-        let store = self.state.store();
-        store::get_log(store.connection(), id)
+        let store = self.state.db().conn().unwrap();
+        store::get_log(&store, id)
             .unwrap()
             .expect("the log row exists")
     }

@@ -38,19 +38,21 @@ fn a_provider_recreated_under_a_deleted_name_inherits_no_grant_price_or_rule() {
     let other = fx.provider("Other", 1, &["o"]);
     let client = client_for(&fx, &["relay/m", "other/o"]);
     fx.alias("smart", &[("other", None, "o"), ("relay", None, "m")]);
-    with_connection(&fx.state, |c| {
-        store::save_pricing(
-            c,
-            ModelPricing {
-                mode: PricingMode::Custom,
-                input_per_mtok: Some(1.0),
-                output_per_mtok: Some(2.0),
-                ..ModelPricing::dynamic(&old.provider_id, "m")
-            },
-            1,
-        )
-    })
-    .unwrap();
+    fx.state
+        .db()
+        .write(|tx| {
+            store::save_pricing(
+                tx,
+                ModelPricing {
+                    mode: PricingMode::Custom,
+                    input_per_mtok: Some(1.0),
+                    output_per_mtok: Some(2.0),
+                    ..ModelPricing::dynamic(&old.provider_id, "m")
+                },
+                1,
+            )
+        })
+        .unwrap();
 
     let impact = llm_provider_impact_impl(&fx.state, &old.provider_id).unwrap();
     assert_eq!(impact.clients.len(), 1);
@@ -64,20 +66,24 @@ fn a_provider_recreated_under_a_deleted_name_inherits_no_grant_price_or_rule() {
     llm_provider_delete_impl(&fx.state, &old.provider_id).unwrap();
     let again = fx.provider("Relay", 1, &["m"]);
     assert_eq!(again.provider_id, "relay-2");
-    with_connection(&fx.state, |c| {
+    {
+        let c = &*fx.state.db().conn().unwrap();
         assert_eq!(
-            store::get_client(c, &client)?.allowed_models,
+            store::get_client(c, &client).unwrap().allowed_models,
             vec!["other/o"]
         );
         assert!(
-            store::list_pricing(c, None)?
+            store::list_pricing(c, None)
+                .unwrap()
                 .iter()
                 .all(|p| p.provider_id != "relay")
         );
-        assert!(!store::list_fallbacks(c)?.contains_key(&model_ref("other", "o")));
-        Ok(())
-    })
-    .unwrap();
+        assert!(
+            !store::list_fallbacks(c)
+                .unwrap()
+                .contains_key(&model_ref("other", "o"))
+        );
+    }
     drop(other);
 }
 
@@ -87,7 +93,10 @@ fn a_rule_whose_primary_was_deleted_is_listed_as_an_orphan_and_can_be_deleted() 
     fx.provider("Relay", 1, &["m", "n"]);
     fx.alias("smart", &[("relay", None, "m"), ("relay", None, "n")]);
     // A model leaving the list without the user (a live refresh) leaves its rule behind.
-    with_connection(&fx.state, |c| store::delete_model(c, "relay", "m")).unwrap();
+    fx.state
+        .db()
+        .write(|tx| store::delete_model(tx, "relay", "m"))
+        .unwrap();
     fx.state.llm.touch();
 
     let rules = llm_gateway_rules_impl(&fx.state).unwrap();

@@ -9,6 +9,7 @@ use spanbay_core::app::{
 };
 use spanbay_core::llm::failover::FailureObservation;
 use spanbay_core::llm::store::{ModelRef, ProbeResult, Provider, ProviderModel, save_probe_result};
+use spanbay_store::write;
 
 use crate::{now_ms, outcome, verify, world};
 
@@ -71,8 +72,9 @@ fn status_denominator() {
     for n in 0..stored - failed.len() {
         model(state, &id, &format!("m-{n:02}"), n >= disabled);
     }
-    let connection = spanbay_core::llm::runtime::DbHandle::path(&w.db)
-        .open()
+    let connection = spanbay_core::store::Db::open(&w.db)
+        .unwrap()
+        .conn()
         .unwrap();
     for model_id in failed {
         model(state, &id, model_id, true);
@@ -87,7 +89,7 @@ fn status_denominator() {
             checked_at_ms: now_ms(),
             ..ProbeResult::default()
         };
-        save_probe_result(&connection, &result).unwrap();
+        write(&connection, |tx| save_probe_result(tx, &result)).unwrap();
     }
     let mut cases = vec![
         json!({ "name": "seeded relay", "disable_failed": 0, "expected": models_failed(state, &id) }),

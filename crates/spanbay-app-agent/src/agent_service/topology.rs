@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use spanbay_store::agent;
+
 use crate::agent::attention::PendingApprovalSummary;
 use crate::agent::dto::{
     AgentRunTopology, BoardChanges, BoardSubagentCounts, BoardWait, ExecutionWave,
@@ -21,7 +23,7 @@ use crate::error::AppError;
 use crate::llm::hub::HubPart;
 
 use super::board::COST_LIMIT_STEP;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 const LAST_ANSWER_CHARS: usize = 180;
 const SUMMARY_MAX_CHARS: usize = 96;
@@ -56,33 +58,23 @@ struct TopologySnapshot {
 fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, AppError> {
     let snapshot_ms = current_time_ms();
     let live_parent = state.agent.runs.get(run_id);
-    let store = state.store();
+    let store = state.db().conn()?;
     let parent_summary = match &live_parent {
         Some(run) => run.summary(),
-        None => store
-            .get_agent_run(run_id)
-            .map_err(into_app_error)?
+        None => agent::get_agent_run(&store, run_id)?
             .ok_or_else(|| AppError::not_found(format!("agent run {run_id} not found")))?,
     };
     let parent_live_snap = live_parent.as_ref().map(|r| r.live_snapshot());
-    let session = store
-        .get_agent_session(&parent_summary.session_id)
-        .map_err(into_app_error)?;
-    let extra = store
-        .agent_run_extras(&[run_id.to_owned()])
-        .map_err(into_app_error)?
+    let session = agent::get_agent_session(&store, &parent_summary.session_id)?;
+    let extra = agent::agent_run_extras(&store, &[run_id.to_owned()])?
         .remove(run_id)
         .unwrap_or_default();
-    let changes = store
-        .agent_pending_changes(run_id)
-        .map_err(into_app_error)?;
-    let last_answer = store
-        .agent_run_last_answer(run_id, LAST_ANSWER_CHARS)
+    let changes = agent::agent_pending_changes(&store, run_id)?;
+    let last_answer = agent::agent_run_last_answer(&store, run_id, LAST_ANSWER_CHARS)
         .ok()
         .flatten();
     let queued_turns = u32::try_from(
-        store
-            .list_queue(&parent_summary.session_id)
+        agent::list_queue(&store, &parent_summary.session_id)
             .unwrap_or_default()
             .len(),
     )
@@ -90,9 +82,7 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
     let queue_paused = state.agent.runs.queue_paused(&parent_summary.session_id);
 
     // Load persisted child sub-agents and overlay live in-memory runs.
-    let stored_children = store
-        .list_child_agent_runs(run_id)
-        .map_err(into_app_error)?;
+    let stored_children = agent::list_child_agent_runs(&store, run_id)?;
     let mut children_map: ChildRunSnapshots = HashMap::new();
     let mut child_order: Vec<String> = Vec::new();
     for (summary, title) in stored_children {
@@ -119,8 +109,7 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
             && !children_map.contains_key(&live_child.run_id)
         {
             let summary = live_child.summary();
-            let title = store
-                .get_agent_session(&summary.session_id)
+            let title = agent::get_agent_session(&store, &summary.session_id)
                 .ok()
                 .flatten()
                 .map(|s| s.title)
@@ -136,9 +125,7 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
     let mut all_run_ids = Vec::with_capacity(1 + child_order.len());
     all_run_ids.push(run_id.to_owned());
     all_run_ids.extend(child_order.iter().cloned());
-    let all_calls = store
-        .list_runs_tool_calls(&all_run_ids)
-        .map_err(into_app_error)?;
+    let all_calls = agent::list_runs_tool_calls(&store, &all_run_ids)?;
     let mut calls_by_run: HashMap<String, Vec<AgentToolCallRecord>> = HashMap::new();
     for rec in all_calls {
         calls_by_run
@@ -160,24 +147,23 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
             .or_insert(appr);
     }
 
-    let parent_messages = store
-        .list_run_messages_with_prompt(
-            &parent_summary.session_id,
-            run_id,
-            parent_summary.started_at_ms,
-        )
-        .unwrap_or_default();
-    let child_messages_by_run = store.list_runs_messages(&child_order).unwrap_or_default();
-    let chat_file_changes = store
-        .list_chat_file_changes(&parent_summary.session_id)
-        .unwrap_or_default();
-    // Release the global store mutex before narrative extraction and DAG wave assembly.
+    let parent_messages = agent::list_run_messages_with_prompt(
+        &store,
+        &parent_summary.session_id,
+        run_id,
+        parent_summary.started_at_ms,
+    )
+    .unwrap_or_default();
+    let child_messages_by_run = agent::list_runs_messages(&store, &child_order).unwrap_or_default();
+    let chat_file_changes =
+        agent::list_chat_file_changes(&store, &parent_summary.session_id).unwrap_or_default();
     let awake_ms = live_parent
         .as_ref()
         .map_or(extra.awake_ms, |r| r.awake_ms());
     let cost_currency = extra
         .cost_currency
         .or_else(|| parent_summary.cost_currency.clone());
+    // The connection goes back before narrative extraction and DAG wave assembly.
     drop(store);
 
     Ok(TopologySnapshot {
@@ -567,10 +553,7 @@ pub fn agent_session_latest_topology_impl(
     {
         return agent_run_topology_impl(state, &active.run_id).map(Some);
     }
-    let latest_id = state
-        .store()
-        .list_session_main_runs(session_id, 1)
-        .map_err(into_app_error)?
+    let latest_id = agent::list_session_main_runs(&*state.db().conn()?, session_id, 1)?
         .into_iter()
         .next()
         .map(|r| r.run_id);
@@ -590,10 +573,7 @@ pub fn agent_session_runs_impl(
     limit: Option<u32>,
 ) -> Result<Vec<AgentRunSummary>, AppError> {
     let lim = limit.unwrap_or(20).clamp(1, 100);
-    let mut runs = state
-        .store()
-        .list_session_main_runs(session_id, lim)
-        .map_err(into_app_error)?;
+    let mut runs = agent::list_session_main_runs(&*state.db().conn()?, session_id, lim)?;
     if let Some(active) = state.agent.runs.active_for_session(session_id)
         && active.kind == AgentRunKind::Main
     {
@@ -632,13 +612,11 @@ pub fn agent_all_runs_history_impl(
     limit: Option<u32>,
 ) -> Result<Vec<SessionRunHistoryItem>, AppError> {
     let lim = limit.unwrap_or(60).clamp(1, 200);
-    let mut runs: Vec<AgentRunSummary> = state
-        .store()
-        .list_agent_runs(None, false, lim.saturating_mul(2))
-        .map_err(into_app_error)?
-        .into_iter()
-        .filter(|r| r.kind == AgentRunKind::Main)
-        .collect();
+    let mut runs: Vec<AgentRunSummary> =
+        agent::list_agent_runs(&*state.db().conn()?, None, false, lim.saturating_mul(2))?
+            .into_iter()
+            .filter(|r| r.kind == AgentRunKind::Main)
+            .collect();
     for active in state.agent.runs.active_runs() {
         if active.kind != AgentRunKind::Main {
             continue;
@@ -675,20 +653,13 @@ fn build_run_history_items(
         .into_iter()
         .collect();
     let (mut extras, all_calls, sessions, pending_changes, user_msgs) = {
-        let store = state.store();
-        let extras = store.agent_run_extras(&run_ids).map_err(into_app_error)?;
-        let all_calls = store
-            .list_runs_tool_calls(&run_ids)
-            .map_err(into_app_error)?;
-        let sessions = store
-            .agent_session_board_meta(&session_ids)
-            .map_err(into_app_error)?;
-        let pending_changes = store
-            .agent_pending_changes_batch(&run_ids)
-            .map_err(into_app_error)?;
-        let user_msgs = store
-            .list_sessions_user_messages(&session_ids)
-            .unwrap_or_default();
+        let store = state.db().conn()?;
+        let extras = agent::agent_run_extras(&store, &run_ids)?;
+        let all_calls = agent::list_runs_tool_calls(&store, &run_ids)?;
+        let sessions = agent::agent_session_board_meta(&store, &session_ids)?;
+        let pending_changes = agent::agent_pending_changes_batch(&store, &run_ids)?;
+        let user_msgs =
+            agent::list_sessions_user_messages(&store, &session_ids).unwrap_or_default();
         (extras, all_calls, sessions, pending_changes, user_msgs)
     };
     let mut calls_by_run: HashMap<String, Vec<AgentToolCallRecord>> = HashMap::new();
@@ -1427,6 +1398,8 @@ fn tool_wave_span(tools: &[TopologyToolStep]) -> (Option<i64>, Option<i64>) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::too_many_arguments)]
 mod tests {
+    use spanbay_store::write;
+
     use super::*;
     use crate::agent::model::{AgentRunKind, AgentSessionInput, AgentTarget};
     use crate::agent_service::sessions::agent_session_create_impl;
@@ -1544,159 +1517,203 @@ mod tests {
         .unwrap();
 
         {
-            let store = state.store();
-            store
-                .insert_agent_run(&make_run(
-                    "run_main",
-                    &parent_sess.id,
-                    AgentRunKind::Main,
-                    None,
-                    None,
-                    AgentRunStatus::Completed,
-                    1_000,
-                    Some(20_000),
-                ))
-                .unwrap();
-            store
-                .insert_agent_run(&make_run(
-                    "run_sub_1",
-                    &c1_sess.id,
-                    AgentRunKind::Subagent,
-                    Some("run_main"),
-                    Some("call_t1"),
-                    AgentRunStatus::Completed,
-                    3_000,
-                    Some(9_000),
-                ))
-                .unwrap();
-            store
-                .insert_agent_run(&make_run(
-                    "run_sub_2",
-                    &c2_sess.id,
-                    AgentRunKind::Subagent,
-                    Some("run_main"),
-                    Some("call_t2"),
-                    AgentRunStatus::Failed,
-                    3_050,
-                    Some(7_000),
-                ))
-                .unwrap();
-            store
-                .insert_agent_run(&make_run(
-                    "run_sub_3",
-                    &c3_sess.id,
-                    AgentRunKind::Subagent,
-                    Some("run_main"),
-                    Some("call_t3"),
-                    AgentRunStatus::Completed,
-                    14_000,
-                    Some(18_000),
-                ))
-                .unwrap();
+            let store = state.db().conn().unwrap();
+            write(&store, |tx| {
+                agent::insert_agent_run(
+                    tx,
+                    &make_run(
+                        "run_main",
+                        &parent_sess.id,
+                        AgentRunKind::Main,
+                        None,
+                        None,
+                        AgentRunStatus::Completed,
+                        1_000,
+                        Some(20_000),
+                    ),
+                )
+            })
+            .unwrap();
+            write(&store, |tx| {
+                agent::insert_agent_run(
+                    tx,
+                    &make_run(
+                        "run_sub_1",
+                        &c1_sess.id,
+                        AgentRunKind::Subagent,
+                        Some("run_main"),
+                        Some("call_t1"),
+                        AgentRunStatus::Completed,
+                        3_000,
+                        Some(9_000),
+                    ),
+                )
+            })
+            .unwrap();
+            write(&store, |tx| {
+                agent::insert_agent_run(
+                    tx,
+                    &make_run(
+                        "run_sub_2",
+                        &c2_sess.id,
+                        AgentRunKind::Subagent,
+                        Some("run_main"),
+                        Some("call_t2"),
+                        AgentRunStatus::Failed,
+                        3_050,
+                        Some(7_000),
+                    ),
+                )
+            })
+            .unwrap();
+            write(&store, |tx| {
+                agent::insert_agent_run(
+                    tx,
+                    &make_run(
+                        "run_sub_3",
+                        &c3_sess.id,
+                        AgentRunKind::Subagent,
+                        Some("run_main"),
+                        Some("call_t3"),
+                        AgentRunStatus::Completed,
+                        14_000,
+                        Some(18_000),
+                    ),
+                )
+            })
+            .unwrap();
 
             // Wave 1 (msg_1): 2 parallel read tools
-            store
-                .upsert_tool_call(&call_rec(
-                    &parent_sess.id,
-                    "run_main",
-                    "msg_1",
-                    "call_r1",
-                    "read_file",
-                    "read",
-                    r#"{"path":"src/auth.rs"}"#,
-                    "output-available",
-                    1_200,
-                    Some(1_500),
-                ))
-                .unwrap();
-            store
-                .upsert_tool_call(&call_rec(
-                    &parent_sess.id,
-                    "run_main",
-                    "msg_1",
-                    "call_r2",
-                    "grep",
-                    "read",
-                    r#"{"pattern":"verify_token"}"#,
-                    "output-available",
-                    1_210,
-                    Some(1_600),
-                ))
-                .unwrap();
+            write(&store, |tx| {
+                agent::upsert_tool_call(
+                    tx,
+                    &call_rec(
+                        &parent_sess.id,
+                        "run_main",
+                        "msg_1",
+                        "call_r1",
+                        "read_file",
+                        "read",
+                        r#"{"path":"src/auth.rs"}"#,
+                        "output-available",
+                        1_200,
+                        Some(1_500),
+                    ),
+                )
+            })
+            .unwrap();
+            write(&store, |tx| {
+                agent::upsert_tool_call(
+                    tx,
+                    &call_rec(
+                        &parent_sess.id,
+                        "run_main",
+                        "msg_1",
+                        "call_r2",
+                        "grep",
+                        "read",
+                        r#"{"pattern":"verify_token"}"#,
+                        "output-available",
+                        1_210,
+                        Some(1_600),
+                    ),
+                )
+            })
+            .unwrap();
             // Wave 2 (msg_2): 2 parallel sub-agents
-            store
-                .upsert_tool_call(&call_rec(
-                    &parent_sess.id,
-                    "run_main",
-                    "msg_2",
-                    "call_t1",
-                    "task",
-                    "internal",
-                    r#"{"description":"Audit route guards","kind":"explore"}"#,
-                    "output-available",
-                    3_000,
-                    Some(9_000),
-                ))
-                .unwrap();
-            store
-                .upsert_tool_call(&call_rec(
-                    &parent_sess.id,
-                    "run_main",
-                    "msg_2",
-                    "call_t2",
-                    "task",
-                    "internal",
-                    r#"{"description":"Check OAuth callback","kind":"general"}"#,
-                    "output-error",
-                    3_050,
-                    Some(7_000),
-                ))
-                .unwrap();
+            write(&store, |tx| {
+                agent::upsert_tool_call(
+                    tx,
+                    &call_rec(
+                        &parent_sess.id,
+                        "run_main",
+                        "msg_2",
+                        "call_t1",
+                        "task",
+                        "internal",
+                        r#"{"description":"Audit route guards","kind":"explore"}"#,
+                        "output-available",
+                        3_000,
+                        Some(9_000),
+                    ),
+                )
+            })
+            .unwrap();
+            write(&store, |tx| {
+                agent::upsert_tool_call(
+                    tx,
+                    &call_rec(
+                        &parent_sess.id,
+                        "run_main",
+                        "msg_2",
+                        "call_t2",
+                        "task",
+                        "internal",
+                        r#"{"description":"Check OAuth callback","kind":"general"}"#,
+                        "output-error",
+                        3_050,
+                        Some(7_000),
+                    ),
+                )
+            })
+            .unwrap();
             // Wave 3 (msg_3): serial shell command
-            store
-                .upsert_tool_call(&call_rec(
-                    &parent_sess.id,
-                    "run_main",
-                    "msg_3",
-                    "call_sh",
-                    "shell",
-                    "exec",
-                    r#"{"cmd":"cargo test auth"}"#,
-                    "output-available",
-                    10_000,
-                    Some(13_000),
-                ))
-                .unwrap();
+            write(&store, |tx| {
+                agent::upsert_tool_call(
+                    tx,
+                    &call_rec(
+                        &parent_sess.id,
+                        "run_main",
+                        "msg_3",
+                        "call_sh",
+                        "shell",
+                        "exec",
+                        r#"{"cmd":"cargo test auth"}"#,
+                        "output-available",
+                        10_000,
+                        Some(13_000),
+                    ),
+                )
+            })
+            .unwrap();
             // Wave 4 (msg_4): single serial subagent with resume
-            store
-                .upsert_tool_call(&call_rec(
-                    &parent_sess.id,
-                    "run_main",
-                    "msg_4",
-                    "call_t3",
-                    "task",
-                    "internal",
-                    r#"{"description":"Follow-up synthesis","kind":"general","resume":"as_prev"}"#,
-                    "output-available",
-                    14_000,
-                    Some(18_000),
-                ))
-                .unwrap();
+            write(&store, |tx| {
+                agent::upsert_tool_call(
+                    tx,
+                    &call_rec(
+                        &parent_sess.id,
+                        "run_main",
+                        "msg_4",
+                        "call_t3",
+                        "task",
+                        "internal",
+                        r#"{"description":"Follow-up synthesis","kind":"general","resume":"as_prev"}"#,
+                        "output-available",
+                        14_000,
+                        Some(18_000),
+                    ),
+                )
+            })
+            .unwrap();
             // Child 1 internal tool call
-            store
-                .upsert_tool_call(&call_rec(
-                    &c1_sess.id,
-                    "run_sub_1",
-                    "c1_m1",
-                    "c1_read",
-                    "read_file",
-                    "read",
-                    r#"{"path":"src/routes.rs"}"#,
-                    "output-available",
-                    3_200,
-                    Some(3_400),
-                ))
-                .unwrap();
+            write(&store, |tx| {
+                agent::upsert_tool_call(
+                    tx,
+                    &call_rec(
+                        &c1_sess.id,
+                        "run_sub_1",
+                        "c1_m1",
+                        "c1_read",
+                        "read_file",
+                        "read",
+                        r#"{"path":"src/routes.rs"}"#,
+                        "output-available",
+                        3_200,
+                        Some(3_400),
+                    ),
+                )
+            })
+            .unwrap();
         }
 
         let topo = agent_run_topology_impl(&state, "run_main").unwrap();

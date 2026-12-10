@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use spanbay_store::agent;
+
 use super::run::{chat, events, input, wait_terminal, wait_until, watch, world};
 use super::upstream::{Recorded, Reply, call_answer, has_tool_result, offers, text_answer};
 use super::*;
@@ -50,7 +52,7 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
         .unwrap();
     // The switch is stored: a relaunch reads it back.
     assert_eq!(
-        world.state.store().plan_mode_sessions().unwrap(),
+        agent::plan_mode_sessions(&world.state.db().conn().unwrap()).unwrap(),
         std::slice::from_ref(&session.id)
     );
     let seen = watch(&world, &session);
@@ -108,11 +110,12 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
         "{approved}"
     );
     assert!(!world.state.agent.plan_active(&session.id));
-    assert!(world.state.store().plan_mode_sessions().unwrap().is_empty());
-    let session_now = world
-        .state
-        .store()
-        .get_agent_session(&session.id)
+    assert!(
+        agent::plan_mode_sessions(&world.state.db().conn().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    let session_now = agent::get_agent_session(&world.state.db().conn().unwrap(), &session.id)
         .unwrap()
         .unwrap();
     assert_eq!(session_now.permission_mode, ToolApproval::Ask);
@@ -263,8 +266,8 @@ async fn structured_task_graph_plan_persists_on_approval_and_supports_node_recov
     todos[3].status = AgentTodoStatus::Blocked;
     world
         .state
-        .store()
-        .save_session_todos(&session.id, &todos)
+        .db()
+        .write(|tx| agent::save_session_todos(tx, &session.id, &todos))
         .unwrap();
 
     agent_task_node_recover_impl(
@@ -278,10 +281,7 @@ async fn structured_task_graph_plan_persists_on_approval_and_supports_node_recov
     .unwrap();
     wait_terminal(&seen, 3).await;
 
-    let after_retry = world
-        .state
-        .store()
-        .get_agent_session(&session.id)
+    let after_retry = agent::get_agent_session(&world.state.db().conn().unwrap(), &session.id)
         .unwrap()
         .unwrap();
     assert_eq!(after_retry.todos[0].status, AgentTodoStatus::Completed);
@@ -305,10 +305,7 @@ async fn structured_task_graph_plan_persists_on_approval_and_supports_node_recov
     .await
     .unwrap();
     wait_terminal(&seen, 4).await;
-    let after_skip = world
-        .state
-        .store()
-        .get_agent_session(&session.id)
+    let after_skip = agent::get_agent_session(&world.state.db().conn().unwrap(), &session.id)
         .unwrap()
         .unwrap();
     assert_eq!(after_skip.todos[2].status, AgentTodoStatus::Cancelled);

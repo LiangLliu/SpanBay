@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, params};
 
-use crate::sqlite::{db, i64_from_usize};
+use crate::StorageError;
+use crate::sql::i64_from_usize;
 use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
 
 /// Most log row ids one body search returns.
-pub const MAX_SEARCH_RESULTS: usize = 5_000;
+pub(crate) const MAX_SEARCH_RESULTS: usize = 5_000;
 
 /// Newest capture rows one search step reads; the budget is checked between steps.
 const SEARCH_BATCH_ROWS: usize = 100;
@@ -39,7 +39,7 @@ impl SearchBudget {
 
     /// A budget of at most `max_rows` capture rows and `time` from now on.
     #[must_use]
-    pub fn with_limits(max_rows: usize, time: Duration, cancel: CancelToken) -> Self {
+    pub(crate) fn with_limits(max_rows: usize, time: Duration, cancel: CancelToken) -> Self {
         Self {
             max_rows,
             deadline: Instant::now() + time,
@@ -57,28 +57,24 @@ pub fn search_log_bodies(
     connection: &Connection,
     text: &str,
     budget: &SearchBudget,
-) -> Result<Vec<i64>, AppError> {
+) -> Result<Vec<i64>, StorageError> {
     if text.is_empty() {
         return Ok(Vec::new());
     }
-    let mut oldest_of_step = connection
-        .prepare_cached(
-            "SELECT MIN(request_log_id) FROM (
+    let mut oldest_of_step = connection.prepare_cached(
+        "SELECT MIN(request_log_id) FROM (
                  SELECT request_log_id FROM llm_debug_captures
                  WHERE request_log_id < ?1 ORDER BY request_log_id DESC LIMIT ?2)",
-        )
-        .map_err(db)?;
-    let mut matches = connection
-        .prepare_cached(
-            "SELECT request_log_id FROM llm_debug_captures
+    )?;
+    let mut matches = connection.prepare_cached(
+        "SELECT request_log_id FROM llm_debug_captures
              WHERE request_log_id >= ?2 AND request_log_id < ?3
                AND (instr(lower(coalesce(client_body_text, '')), lower(?1)) > 0
                  OR instr(lower(coalesce(upstream_req_body_text, '')), lower(?1)) > 0
                  OR instr(lower(coalesce(upstream_resp_body_text, '')), lower(?1)) > 0
                  OR instr(lower(coalesce(client_resp_body_text, '')), lower(?1)) > 0)
              ORDER BY request_log_id DESC",
-        )
-        .map_err(db)?;
+    )?;
     let mut found: Vec<i64> = Vec::new();
     let mut above = i64::MAX;
     let mut read = 0;
@@ -88,15 +84,12 @@ pub fn search_log_bodies(
         && Instant::now() < budget.deadline
     {
         let step = SEARCH_BATCH_ROWS.min(budget.max_rows - read);
-        let oldest: Option<i64> = oldest_of_step
-            .query_row(params![above, i64_from_usize(step)], |row| row.get(0))
-            .map_err(db)?;
+        let oldest: Option<i64> =
+            oldest_of_step.query_row(params![above, i64_from_usize(step)], |row| row.get(0))?;
         let Some(oldest) = oldest else { break };
-        let ids = matches
-            .query_map(params![text, oldest, above], |row| row.get::<_, i64>(0))
-            .map_err(db)?;
+        let ids = matches.query_map(params![text, oldest, above], |row| row.get::<_, i64>(0))?;
         for id in ids {
-            found.push(id.map_err(db)?);
+            found.push(id?);
         }
         read += step;
         above = oldest;

@@ -5,8 +5,8 @@
 //! the connectable form (real values). The values live in the [`SecretStore`]; this module never
 //! logs or returns one except inside the resolved config handed to the transport.
 //!
-//! Locking rule: the store behind [`SecretStore`] may be the application database, so none of
-//! these functions may be called while holding `AppState::store()`.
+//! Borrowing rule: the store behind [`SecretStore`] may be the application database; on an
+//! in-memory one, none of these functions may be called while this thread holds its connection.
 
 use std::collections::BTreeMap;
 

@@ -1,12 +1,15 @@
 use std::time::Instant;
 
+use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
+use spanbay_store::{workspace, write};
+
 use super::super::prod_guard::{guard_method_change, guard_request};
 use super::super::secret_hosts::{
     carried_secret, ensure_secret_hosts_declared, host_of_url, sent_credential_values,
 };
 use super::super::{
     AppState, clear_stale_history_refs, cookie_jar_timestamp, execution_history_id,
-    execution_history_timestamp, into_app_error,
+    execution_history_timestamp,
 };
 use super::context::{ExecutionContext, ExecutionMeta, SentCredentials, blocking};
 use super::scripts::{
@@ -32,7 +35,6 @@ use crate::workspace::{
     CookieJarEntry, Environment, ExecutionHistoryEntry, HistoryOrigin, HistorySource, KeyValue,
     Request, RequestId, VariableScopes, WorkspaceId, effective_auth,
 };
-use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
 
 /// A script-variable persistence failure reported with `message`, keeping the failure's category.
 pub(crate) fn persist_failure(error: &AppError, message: String) -> AppError {
@@ -677,15 +679,10 @@ async fn agent_send_policy(
     let (request, environment, scopes) = (request.clone(), environment.cloned(), scopes.clone());
     blocking(state, move |state| {
         let (untrusted, saved) = {
-            let store = state.store();
+            let store = state.db().conn()?;
             (
-                store
-                    .agent_touched_request_ids(request.workspace_id.as_str())
-                    .map_err(into_app_error)?,
-                store
-                    .get_request(&request.workspace_id, &request.id)
-                    .map_err(into_app_error)?
-                    .is_some(),
+                workspace::agent_touched_request_ids(&store, request.workspace_id.as_str())?,
+                workspace::get_request(&store, &request.workspace_id, &request.id)?.is_some(),
             )
         };
         let declared = ensure_secret_hosts_declared(
@@ -754,8 +751,7 @@ async fn persist_successful_execution(
                 response.sent_request.as_ref().map(sent_request_summary),
                 &response.call_chain,
             )
-    })
-    .map_err(into_app_error)?;
+    })?;
     // "Disable cookie jar" also keeps this request's response cookies out of the jar.
     let cookies = if stores_cookies && request.network_options.send_cookies {
         response_cookie_entries(request, response)
@@ -817,22 +813,16 @@ pub(crate) fn save_execution_history_if_workspace_exists(
     state: &AppState,
     history_entry: &mut ExecutionHistoryEntry,
 ) -> Result<bool, AppError> {
-    let store = state.store();
-    if store
-        .get_workspace(&history_entry.workspace_id)
-        .map_err(into_app_error)?
-        .is_none()
-    {
-        return Ok(false);
-    }
-
-    clear_stale_history_refs(&store, history_entry)?;
-
-    store
-        .save_execution_history(history_entry)
-        .map_err(into_app_error)?;
-
-    Ok(true)
+    let retention = state.settings().data.history_retention as usize;
+    let store = state.db().conn()?;
+    write(&store, |tx| -> Result<_, AppError> {
+        if workspace::get_workspace(tx, &history_entry.workspace_id)?.is_none() {
+            return Ok(false);
+        }
+        clear_stale_history_refs(tx, history_entry)?;
+        workspace::save_execution_history(tx, history_entry, retention)?;
+        Ok(true)
+    })
 }
 
 /// The jar entries for the cookies a response set; a cookie that cannot be stored is logged and
@@ -894,27 +884,20 @@ pub(crate) fn store_response_cookies(
         return Ok(true);
     }
 
-    let store = state.store();
-    if store
-        .get_workspace(workspace_id)
-        .map_err(into_app_error)?
-        .is_none()
-    {
-        return Ok(false);
-    }
-
-    let source_request_id = store
-        .get_request(workspace_id, request_id)
-        .map_err(into_app_error)?
-        .map(|_| request_id.clone());
-    for entry in &mut entries {
-        entry.source_request_id = source_request_id.clone();
-    }
-    store
-        .save_cookie_jar_entries(workspace_id.as_str(), &entries)
-        .map_err(into_app_error)?;
-
-    Ok(true)
+    // The existence checks and the save are one transaction: a workspace or request deleted
+    // in between cannot get rows (or a source link) written into it.
+    state.db().write(|tx| -> Result<bool, AppError> {
+        if workspace::get_workspace(tx, workspace_id)?.is_none() {
+            return Ok(false);
+        }
+        let source_request_id =
+            workspace::get_request(tx, workspace_id, request_id)?.map(|_| request_id.clone());
+        for entry in &mut entries {
+            entry.source_request_id = source_request_id.clone();
+        }
+        workspace::save_cookie_jar_entries(tx, workspace_id.as_str(), &entries)?;
+        Ok(true)
+    })
 }
 
 /// Short stable name of an executor failure, stored in history as the error kind.

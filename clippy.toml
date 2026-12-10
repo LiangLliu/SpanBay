@@ -5,3 +5,7 @@ allow-panic-in-tests = true
 allow-dbg-in-tests = true
 # `print_stderr` is denied outside tests: production code logs through `log_line`.
 allow-print-in-tests = true
+# A borrowed connection held across `.await` would block every other borrower of a single handle.
+await-holding-invalid-types = [
+    { path = "spanbay_store::db::pool::DbConn", reason = "return the connection before awaiting" },
+]

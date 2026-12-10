@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
+use spanbay_store::agent;
+
 use crate::agent::model::{AgentEvent, FileChange};
 use crate::app::{AppState, current_time_ms};
 use crate::crypto::sha256_hex;
@@ -171,7 +173,20 @@ impl UntrackedWatch {
             if changed.is_empty() {
                 return Some(changed);
             }
-            let journal = state.store().list_chat_file_changes(&chat_id).ok()?;
+            let conn = match state.db().conn() {
+                Ok(conn) => conn,
+                Err(error) => {
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Warn,
+                        "agent.untracked",
+                        &format!(
+                            "could not borrow database for untracked watch {chat_id}: {error}"
+                        ),
+                    );
+                    return None;
+                }
+            };
+            let journal = agent::list_chat_file_changes(&conn, &chat_id).ok()?;
             Some(without_journaled(
                 changed,
                 &journal,

@@ -9,9 +9,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{
-    AppState, SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for, with_connection, with_db_blocking,
-};
+use spanbay_store::write;
+
+use super::{AppState, SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for};
 use crate::app::current_time_ms;
 use crate::cancel::CancelToken;
 use crate::error::{AppError, ErrorCode};
@@ -167,12 +167,14 @@ pub async fn llm_models_refresh_impl(
     cancel_token: Option<String>,
 ) -> Result<ModelDrift, AppError> {
     let id = provider_id.to_owned();
-    let (base_url, proxy_url) = with_db_blocking(state, move |connection| {
-        let raw = store::get_provider(connection, &id)?.ok_or_else(|| provider_not_found(&id))?;
-        let provider = store::resolve_provider_for_runtime(connection, &raw)?;
-        Ok((provider.base_url, provider.proxy_url))
-    })
-    .await?;
+    let (base_url, proxy_url) = state
+        .db_blocking(move |connection| -> Result<_, AppError> {
+            let raw =
+                store::get_provider(connection, &id)?.ok_or_else(|| provider_not_found(&id))?;
+            let provider = store::resolve_provider_for_runtime(connection, &raw)?;
+            Ok((provider.base_url, provider.proxy_url))
+        })
+        .await?;
     let http = safe_http_for(state, &base_url, &proxy_url)?;
     llm_models_refresh_in(state, &http, provider_id, key_id, cancel_token).await
 }
@@ -414,8 +416,8 @@ pub(crate) async fn llm_models_refresh_in(
     let guard = state.cancellations.register(cancel_token.as_deref())?;
     let (provider_id_owned, key_id_owned) = (provider_id.to_owned(), key_id.map(str::to_owned));
     let llm = Arc::clone(&state.llm);
-    let (provider, endpoint, keys, extra_headers, book) =
-        with_db_blocking(state, move |connection| {
+    let (provider, endpoint, keys, extra_headers, book) = state
+        .db_blocking(move |connection| {
             let provider_id = provider_id_owned.as_str();
             let key_id = key_id_owned.as_deref();
             let raw_provider = store::get_provider(connection, provider_id)?
@@ -503,47 +505,50 @@ pub(crate) async fn llm_models_refresh_in(
     });
     let complete = fresh.iter().all(|(_, list)| list.complete);
     let id = provider_id.to_owned();
-    let mut drift = with_db_blocking(state, move |connection| {
-        let now = current_time_ms();
-        let mut listed: Vec<ListedModel> = Vec::new();
-        let mut refreshed: HashSet<String> = HashSet::new();
-        let mut confirmed: BTreeSet<String> = BTreeSet::new();
-        for (key_id, list) in fresh {
-            confirmed.extend(list.listed.iter().map(|model| model.id.clone()));
-            if let Some(key_id) = key_id {
-                store::replace_key_models(
-                    connection,
-                    &key_id,
-                    &list.declared,
-                    list.preferred,
-                    now,
-                )?;
-                refreshed.insert(key_id);
-            }
-            listed.extend(list.listed);
-        }
-        // The other keys' stored lists (not asked, or failed this time) still count.
-        for row in store::list_key_models(connection, Some(&id))? {
-            if !refreshed.contains(&row.key_id) {
-                listed.push(ListedModel {
-                    id: row.model_id,
-                    ..ListedModel::default()
-                });
-            }
-        }
-        if keep_stored {
-            for model in store::list_models(connection, Some(&id))? {
-                listed.push(ListedModel {
-                    id: model.model_id,
-                    ..ListedModel::default()
-                });
-            }
-        }
-        let drift = store::apply_model_listing(connection, &id, &listed, complete, now)?;
-        store::confirm_listed(connection, &id, &confirmed, now)?;
-        Ok(drift)
-    })
-    .await?;
+    let mut drift = state
+        .db_blocking(move |connection| {
+            write(connection, |tx| -> Result<_, AppError> {
+                let now = current_time_ms();
+                let mut listed: Vec<ListedModel> = Vec::new();
+                let mut refreshed: HashSet<String> = HashSet::new();
+                let mut confirmed: BTreeSet<String> = BTreeSet::new();
+                for (key_id, list) in fresh {
+                    confirmed.extend(list.listed.iter().map(|model| model.id.clone()));
+                    if let Some(key_id) = key_id {
+                        store::replace_key_models(
+                            tx,
+                            &key_id,
+                            &list.declared,
+                            list.preferred,
+                            now,
+                        )?;
+                        refreshed.insert(key_id);
+                    }
+                    listed.extend(list.listed);
+                }
+                // The other keys' stored lists (not asked, or failed this time) still count.
+                for row in store::list_key_models(tx, Some(&id))? {
+                    if !refreshed.contains(&row.key_id) {
+                        listed.push(ListedModel {
+                            id: row.model_id,
+                            ..ListedModel::default()
+                        });
+                    }
+                }
+                if keep_stored {
+                    for model in store::list_models(tx, Some(&id))? {
+                        listed.push(ListedModel {
+                            id: model.model_id,
+                            ..ListedModel::default()
+                        });
+                    }
+                }
+                let drift = store::apply_model_listing(tx, &id, &listed, complete, now)?;
+                store::confirm_listed(tx, &id, &confirmed, now)?;
+                Ok(drift)
+            })
+        })
+        .await?;
     drift.key_failures = failures;
     // The listing rewrites capability bits and limits the routing snapshot reads.
     state.llm.touch();
@@ -564,12 +569,15 @@ pub(crate) async fn llm_models_refresh_in(
 /// # Errors
 /// [`AppError::NotFound`] when the provider does not exist.
 pub fn llm_models_drift_ack_impl(state: &AppState, provider_id: &str) -> Result<(), AppError> {
-    with_connection(state, |connection| {
+    {
+        let connection = &*state.db().conn()?;
         if store::get_provider(connection, provider_id)?.is_none() {
             return Err(provider_not_found(provider_id));
         }
-        store::ack_model_drift(connection, provider_id, current_time_ms())
-    })?;
+        write(connection, |tx| {
+            store::ack_model_drift(tx, provider_id, current_time_ms())
+        })?
+    };
     state.llm.emit(LlmEvent::ModelsChanged {
         provider_id: provider_id.to_owned(),
     });
@@ -588,12 +596,15 @@ pub fn llm_models_set_enabled_impl(
     provider_id: &str,
     changes: &[(String, bool)],
 ) -> Result<BulkEnableReport, AppError> {
-    let report = with_connection(state, |connection| {
+    let report = {
+        let connection = &*state.db().conn()?;
         if store::get_provider(connection, provider_id)?.is_none() {
             return Err(provider_not_found(provider_id));
         }
-        store::set_models_enabled_bulk(connection, provider_id, changes, current_time_ms())
-    })?;
+        write(connection, |tx| {
+            store::set_models_enabled_bulk(tx, provider_id, changes, current_time_ms())
+        })?
+    };
     if !report.previous.is_empty() {
         state.llm.touch();
         state.sync.notify_changed();
@@ -610,12 +621,16 @@ pub fn llm_models_set_enabled_impl(
 /// # Errors
 /// [`AppError::NotFound`] when the operation is unknown, already undone or older than the newest 5.
 pub fn llm_models_undo_impl(state: &AppState, op_id: &str) -> Result<UndoReport, AppError> {
-    let (provider_id, report) = with_connection(state, |connection| {
+    let (provider_id, report) = {
+        let connection = &*state.db().conn()?;
         let provider_id = store::get_probe_apply(connection, op_id)?
             .map(|record| record.provider_id)
             .ok_or_else(|| AppError::not_found(format!("operation {op_id} not found")))?;
-        Ok((provider_id, store::undo_bulk(connection, op_id)?))
-    })?;
+        (
+            provider_id,
+            write(connection, |tx| store::undo_bulk(tx, op_id))?,
+        )
+    };
     state.llm.touch();
     state.sync.notify_changed();
     state.llm.emit(LlmEvent::ModelsChanged { provider_id });

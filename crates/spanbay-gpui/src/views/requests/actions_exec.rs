@@ -642,8 +642,13 @@ mod response_line_count_tests {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
         rt.state()
-            .store()
-            .save_workspace(&Workspace::new("resp-lines-ws", "RespLines").unwrap())
+            .db()
+            .write(|tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(
+                    tx,
+                    &Workspace::new("resp-lines-ws", "RespLines").unwrap(),
+                )
+            })
             .unwrap();
         let settings = settings_get_impl(rt.state());
         cx.update(|cx| {

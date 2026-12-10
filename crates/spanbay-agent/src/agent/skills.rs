@@ -249,7 +249,7 @@ pub fn workspace_skill_files(workspace: &Path) -> Vec<(String, PathBuf)> {
 /// given and `trusted`, the workspace's `.claude/skills` and `.agents/skills`, in that order: on a
 /// duplicate name the earlier root wins, so a cloned repository can never shadow a skill the user
 /// chose. An untrusted folder is never scanned: `trusted` is the answer of
-/// `WorkspaceStore::is_folder_trusted` for the chat's folder.
+/// [`is_folder_trusted`](spanbay_store::agent::is_folder_trusted) for the chat's folder.
 /// Takes the folders instead of the state so the auto-exporter thread, which has none, can use it.
 #[must_use]
 pub fn discover(

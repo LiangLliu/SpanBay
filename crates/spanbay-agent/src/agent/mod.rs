@@ -1,7 +1,7 @@
 //! The chat/agent harness: sessions, the tool-calling runner, MCP client, web search, skills.
 //!
 //! Single responsibility: everything an agent conversation needs that is not LLM transport
-//! (`crate::llm`) or storage plumbing (`workspace::storage::agent`). The use-cases live in
+//! (`crate::llm`) or storage plumbing (`spanbay_store::agent`). The use-cases live in
 //! `app::agent_service`.
 
 pub mod approvals;

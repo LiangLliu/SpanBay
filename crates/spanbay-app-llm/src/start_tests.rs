@@ -7,6 +7,7 @@ use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use spanbay_store::write;
 
 use super::uc_support::{Fx, wait_status, watch_status};
 use super::{
@@ -161,16 +162,18 @@ async fn the_first_retention_pass_prunes_rows_older_than_thirty_days() {
     let now = current_time_ms();
     let day = 86_400_000;
     {
-        let store = fx.state.store();
+        let store = fx.state.db().conn().unwrap();
         for ts in [now - 31 * day, now - 40 * day, now - 90 * day, now - 1_000] {
-            store::insert_log(
-                store.connection(),
-                &LogWrite {
-                    entry: &row(ts),
-                    capture: None,
-                    rollup: None,
-                },
-            )
+            write(&store, |tx| {
+                store::insert_log(
+                    tx,
+                    &LogWrite {
+                        entry: &row(ts),
+                        capture: None,
+                        rollup: None,
+                    },
+                )
+            })
             .unwrap();
         }
     }
@@ -215,9 +218,7 @@ async fn an_in_memory_state_runs_the_routine_and_reports_the_gateway_it_cannot_s
 async fn the_routine_leaves_provider_rows_alone() {
     let fx = Fx::new();
     let plain = "http://user:secret@proxy.test:8080";
-    fx.state
-        .store()
-        .connection()
+    fx.state.db().conn().unwrap()
         .execute(
             "INSERT INTO llm_providers (id, name, base_url, proxy_url, created_at_ms, updated_at_ms)
              VALUES ('p', 'P', 'https://x.test', ?1, 1, 1)",
@@ -229,8 +230,9 @@ async fn the_routine_leaves_provider_rows_alone() {
 
     let stored: String = fx
         .state
-        .store()
-        .connection()
+        .db()
+        .conn()
+        .unwrap()
         .query_row(
             "SELECT proxy_url FROM llm_providers WHERE id = 'p'",
             [],

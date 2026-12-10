@@ -5,15 +5,13 @@
 //!
 //! Single responsibility: the UI-agnostic entry points the shell calls. Data lives in the app
 //! database (`llm::store`); every write bumps the runtime version so the gateway and the chat
-//! client see it on their next request. Nothing here holds the store lock across an `.await`.
+//! client see it on their next request. Nothing here holds a connection across an `.await`.
 
 pub(crate) use spanbay_app::{app, secrets, workspace};
 pub(crate) use spanbay_base::{cancel, crypto, error, logging};
 pub(crate) use spanbay_client_config as client_config;
 pub(crate) use spanbay_llm::llm;
 pub(crate) use spanbay_model::{events, settings};
-#[cfg(test)]
-pub(crate) use spanbay_store::storage;
 
 mod balance;
 mod client_rotation;
@@ -141,7 +139,6 @@ pub use sniff_create::{
     llm_provider_create_from_sniff_impl, llm_provider_create_unverified_impl,
     llm_provider_duplicate_check_impl,
 };
-pub use spanbay_store::llm::store::GatewayTodayOps;
 pub use start::{GatewayStart, StartOptions, StartReport, llm_start_routine_impl};
 pub use status::{
     OpenCircuitDto, ProviderHealthDto, TypicalRequestDto, llm_provider_health_impl,
@@ -153,21 +150,10 @@ pub use usage::{
     llm_usage_set_tz_offset_impl, llm_usage_summary_impl,
 };
 
-use spanbay_store::DbConnection as Connection;
-
 use app::{AppState, current_time_ms};
 use error::AppError;
-use llm::runtime::DbHandle;
 use llm::safe_http::client::ReqwestSafeHttp;
 use llm::store::Provider;
-
-pub(crate) fn with_connection<T>(
-    state: &AppState,
-    work: impl FnOnce(&Connection) -> Result<T, AppError>,
-) -> Result<T, AppError> {
-    let store = state.store();
-    work(store.connection())
-}
 
 const MAX_SLUG_LEN: usize = 48;
 const MAX_ID_LEN: usize = 64;
@@ -226,19 +212,6 @@ fn next_provider_position(taken: &[Provider]) -> i64 {
         .map(|provider| provider.position)
         .max()
         .map_or(0, |last| last.saturating_add(1))
-}
-
-pub(crate) async fn with_db_blocking<T: Send + 'static>(
-    state: &AppState,
-    work: impl FnOnce(&Connection) -> Result<T, AppError> + Send + 'static,
-) -> Result<T, AppError> {
-    let db = state.llm.db().clone();
-    match db {
-        DbHandle::Path { .. } => tokio::task::spawn_blocking(move || work(&*db.open()?))
-            .await
-            .map_err(|error| AppError::internal(format!("database task failed: {error}")))?,
-        DbHandle::Unavailable => with_connection(state, work),
-    }
 }
 
 pub(crate) fn safe_http_for(

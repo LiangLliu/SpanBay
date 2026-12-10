@@ -2847,8 +2847,9 @@ mod gpui_integration {
                 synced_at_ms: 1_700_000_000_000,
                 ..ModelRecord::default()
             }];
-            let store = rt.state().store();
-            catalog::apply_sync(store.connection(), &synced_rows, 1_700_000_000_000, 12)
+            rt.state()
+                .db()
+                .write(|tx| catalog::apply_sync(tx, &synced_rows, 1_700_000_000_000, 12))
                 .expect("seed synced catalog rows");
         }
 
@@ -4849,20 +4850,23 @@ mod gpui_integration {
             created_at_ms: 1000,
         };
         rt.state()
-            .store()
-            .insert_file_change(&fc)
+            .db()
+            .write(|tx| spanbay_desktop::core::store::agent::insert_file_change(tx, &fc))
             .expect("insert file change");
         let queued = rt
             .state()
-            .store()
-            .add_queued_turn(
-                &created.id,
-                &QueuedContent {
-                    parts: vec![HubPart::text("initial queued prompt")],
-                    skills: Vec::new(),
-                    contexts: Vec::new(),
-                },
-            )
+            .db()
+            .write(|tx| {
+                spanbay_desktop::core::store::agent::add_queued_turn(
+                    tx,
+                    &created.id,
+                    &QueuedContent {
+                        parts: vec![HubPart::text("initial queued prompt")],
+                        skills: Vec::new(),
+                        contexts: Vec::new(),
+                    },
+                )
+            })
             .expect("add queued turn")
             .expect("queue not full");
 

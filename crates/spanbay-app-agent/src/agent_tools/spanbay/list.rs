@@ -9,6 +9,7 @@
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use spanbay_store::workspace;
 
 use super::common::{Tree, bound_scope, error_output, json_output, tool_spec, workspace_secrets};
 use super::draft::method_of;
@@ -18,7 +19,7 @@ use super::schema::parse_args;
 use crate::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::workspace::{HistoryCursor, HistoryFilter, HistorySource, HttpMethod};
 
@@ -151,7 +152,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
         .map(str::trim)
         .filter(|q| !q.is_empty());
     let method = args.method.as_deref().map(method_of).transpose()?;
-    let store = state.store();
+    let store = state.db().conn()?;
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let mut next_cursor = None;
     let (rows, matched) = if history {
@@ -165,14 +166,13 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
                 })
             })
             .transpose()?;
-        let page = store
-            .query_execution_history(
-                workspace_id.as_str(),
-                &filter,
-                u32::try_from(limit).unwrap_or(1),
-                cursor.as_ref(),
-            )
-            .map_err(into_app_error)?;
+        let page = workspace::query_execution_history(
+            &store,
+            workspace_id.as_str(),
+            &filter,
+            u32::try_from(limit).unwrap_or(1),
+            cursor.as_ref(),
+        )?;
         next_cursor = page.next_cursor.as_ref().map(HistoryCursor::encode);
         let matching: Vec<Value> = page
             .entries
@@ -196,12 +196,8 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
         (matching, matched)
     } else {
         let tree = Tree::load(&store, &workspace_id)?;
-        let touched = store
-            .agent_touched_request_ids(workspace_id.as_str())
-            .map_err(into_app_error)?;
-        let requests = store
-            .list_requests(workspace_id.as_str())
-            .map_err(into_app_error)?;
+        let touched = workspace::agent_touched_request_ids(&store, workspace_id.as_str())?;
+        let requests = workspace::list_requests(&store, workspace_id.as_str())?;
         let matching: Vec<Value> = requests
             .iter()
             .filter(|request| {

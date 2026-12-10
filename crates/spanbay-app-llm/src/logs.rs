@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use spanbay_model::settings::Language;
 
 use super::client_writers::gateway_url;
-use super::{with_connection, with_db_blocking};
 use crate::app::AppState;
 use crate::cancel::CancelToken;
 use crate::error::AppError;
@@ -114,17 +113,15 @@ pub fn llm_log_list_impl(
 ) -> Result<Vec<RequestLogEntry>, AppError> {
     let filter = filter.unwrap_or_default();
     let limit = limit.map_or(DEFAULT_LOG_PAGE, |limit| limit as usize);
-    with_connection(state, |connection| {
-        store::list_log(
-            connection,
-            &LogPage {
-                before_id,
-                limit: limit.clamp(1, MAX_LOG_PAGE),
-                source: filter.source,
-                provider_id: filter.provider_id,
-            },
-        )
-    })
+    Ok(store::list_log(
+        &*state.db().conn()?,
+        &LogPage {
+            before_id,
+            limit: limit.clamp(1, MAX_LOG_PAGE),
+            source: filter.source,
+            provider_id: filter.provider_id,
+        },
+    )?)
 }
 
 /// One filtered page of rows, newest first, together with the total matching count across the
@@ -140,9 +137,12 @@ pub fn llm_log_page_impl(
 ) -> Result<LogPageResult, AppError> {
     let filter = filter.unwrap_or_default();
     let limit = limit.map_or(DEFAULT_LOG_PAGE, |limit| limit as usize);
-    with_connection(state, |connection| {
-        store::query_log_page(connection, &filter, offset, limit)
-    })
+    Ok(store::query_log_page(
+        &*state.db().conn()?,
+        &filter,
+        offset,
+        limit,
+    )?)
 }
 
 /// Resolves a `request_id` (`rq_<16 hex>`) to its `llm_request_log.id` using the unique index.
@@ -153,9 +153,10 @@ pub fn llm_log_id_for_request_id_impl(
     state: &AppState,
     request_id: &str,
 ) -> Result<Option<i64>, AppError> {
-    with_connection(state, |connection| {
-        store::log_id_for_request_id(connection, request_id)
-    })
+    Ok(store::log_id_for_request_id(
+        &*state.db().conn()?,
+        request_id,
+    )?)
 }
 
 /// How many rows `filter` selects (the "Delete 3,412 log rows" confirm).
@@ -163,9 +164,10 @@ pub fn llm_log_id_for_request_id_impl(
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_log_count_impl(state: &AppState, filter: Option<LogFilter>) -> Result<u64, AppError> {
-    with_connection(state, |connection| {
-        store::count_log(connection, &filter.unwrap_or_default())
-    })
+    Ok(store::count_log(
+        &*state.db().conn()?,
+        &filter.unwrap_or_default(),
+    )?)
 }
 
 /// Cancels its token when dropped: a search whose caller stopped waiting also stops reading.
@@ -179,7 +181,7 @@ impl Drop for CancelOnDrop {
 
 /// Ids of the rows whose stored request or response bodies contain `text` (`body:`
 /// terms): case-insensitive, newest first, at most 5,000. `text` is only ever a bound parameter.
-/// Runs on its own connection, so it never holds the store lock. The search reads the newest
+/// Runs on a connection of its own, outside any transaction. The search reads the newest
 /// [`store::MAX_SEARCH_ROWS`] captures for at most [`store::SEARCH_TIME_BUDGET`]; when either
 /// runs out, or the caller drops the future, it returns the matches found so far (no marker: the
 /// result type has none).
@@ -193,10 +195,9 @@ pub async fn llm_log_search_bodies_impl(
     let text = text.to_owned();
     let cancel = CancelOnDrop(CancelToken::new());
     let budget = store::SearchBudget::new(cancel.0.clone());
-    with_db_blocking(state, move |connection| {
-        store::search_log_bodies(connection, &text, &budget)
-    })
-    .await
+    state
+        .db_blocking(move |connection| store::search_log_bodies(connection, &text, &budget))
+        .await
 }
 
 /// Deletes the rows `filter` selects (every row without one) and their captures, in bounded
@@ -209,10 +210,9 @@ pub async fn llm_log_clear_impl(
     filter: Option<LogFilter>,
 ) -> Result<ClearReport, AppError> {
     let filter = filter.unwrap_or_default();
-    with_db_blocking(state, move |connection| {
-        store::clear_log(connection, &filter)
-    })
-    .await
+    state
+        .db_blocking(move |connection| store::clear_log(connection, &filter))
+        .await
 }
 
 /// "Delete captures only": removes every stored capture, keeps rows and the rollup, in
@@ -221,7 +221,7 @@ pub async fn llm_log_clear_impl(
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub async fn llm_log_delete_captures_impl(state: &AppState) -> Result<u64, AppError> {
-    with_db_blocking(state, store::delete_captures).await
+    state.db_blocking(store::delete_captures).await
 }
 
 /// How many captures are stored and the bytes "Delete captures only" would free. Runs
@@ -230,7 +230,7 @@ pub async fn llm_log_delete_captures_impl(state: &AppState) -> Result<u64, AppEr
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub async fn llm_log_capture_stats_impl(state: &AppState) -> Result<store::CaptureStats, AppError> {
-    with_db_blocking(state, store::capture_stats).await
+    state.db_blocking(store::capture_stats).await
 }
 
 /// "Delete this capture": removes one row's capture, keeps the row. Returns the bytes
@@ -239,9 +239,7 @@ pub async fn llm_log_capture_stats_impl(state: &AppState) -> Result<store::Captu
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_log_delete_capture_impl(state: &AppState, log_id: i64) -> Result<u64, AppError> {
-    with_connection(state, |connection| {
-        store::delete_capture(connection, log_id)
-    })
+    Ok(state.db().write(|tx| store::delete_capture(tx, log_id))?)
 }
 
 /// The row and what the drawer derives from it.
@@ -303,18 +301,17 @@ pub fn llm_log_open_in_api_client_impl(
 }
 
 fn row_with_provider(state: &AppState, id: i64) -> Result<(LogDetail, bool), AppError> {
-    with_connection(state, |connection| {
-        let detail = store::get_log(connection, id)?.ok_or_else(|| {
-            AppError::not_found(format!(
-                "request {id} was removed by log retention or never existed"
-            ))
-        })?;
-        let provider_exists = match &detail.entry.provider_id {
-            Some(provider_id) => store::get_provider(connection, provider_id)?.is_some(),
-            None => false,
-        };
-        Ok((detail, provider_exists))
-    })
+    let connection = &*state.db().conn()?;
+    let detail = store::get_log(connection, id)?.ok_or_else(|| {
+        AppError::not_found(format!(
+            "request {id} was removed by log retention or never existed"
+        ))
+    })?;
+    let provider_exists = match &detail.entry.provider_id {
+        Some(provider_id) => store::get_provider(connection, provider_id)?.is_some(),
+        None => false,
+    };
+    Ok((detail, provider_exists))
 }
 
 fn protocol_of(text: &str) -> Option<Protocol> {
@@ -465,13 +462,12 @@ pub fn llm_log_replay_impl(
 ) -> Result<ReplayStarted, AppError> {
     let runtime = tokio::runtime::Handle::try_current()
         .map_err(|_| AppError::internal("a replay needs a Tokio runtime"))?;
-    let LogDetail { entry, capture } = with_connection(state, |connection| {
-        store::get_log(connection, log_id)?.ok_or_else(|| {
+    let LogDetail { entry, capture } =
+        store::get_log(&*state.db().conn()?, log_id)?.ok_or_else(|| {
             AppError::not_found(format!(
                 "request {log_id} was removed by log retention or never existed"
             ))
-        })
-    })?;
+        })?;
     replay_eligibility(capture.as_ref(), confirm_redacted)
         .map_err(|block| AppError::validation(block.reason))?;
     let body = capture

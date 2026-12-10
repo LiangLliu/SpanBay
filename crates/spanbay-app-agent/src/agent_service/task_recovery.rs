@@ -12,6 +12,8 @@
 
 use std::collections::HashSet;
 
+use spanbay_store::agent;
+
 use crate::agent::dto::{AgentRunInput, AgentRunStarted};
 use crate::agent::model::{
     AgentTodoItem, AgentTodoStatus, FileChangeStatus, NodeRecoveryAction, downstream_dependents,
@@ -22,7 +24,7 @@ use super::changes::agent_change_undo_impl;
 use super::host::blocking;
 use super::run::agent_run_start_impl;
 use super::sessions::load_session;
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 
 /// Recovers one Task Graph node (`node_id`) inside `session_id` according to `action`.
 ///
@@ -59,22 +61,19 @@ pub async fn agent_task_node_recover_impl(
         };
 
         if action == NodeRecoveryAction::UndoAndRetry {
-            let target_run_id = todos[target_idx].run_id.clone().or_else(|| {
-                state
-                    .store()
-                    .list_session_main_runs(&sid, 1)
-                    .ok()
-                    .and_then(|mut v| v.pop().map(|r| r.run_id))
-            });
+            let target_run_id = match todos[target_idx].run_id.clone() {
+                Some(id) => Some(id),
+                None => agent::list_session_main_runs(&*state.db().conn()?, &sid, 1)?
+                    .pop()
+                    .map(|r| r.run_id),
+            };
             if let Some(rid) = target_run_id {
-                let change_ids: Vec<String> = state
-                    .store()
-                    .list_chat_file_changes(&sid)
-                    .map_err(into_app_error)?
-                    .into_iter()
-                    .filter(|c| c.run_id == rid && c.status == FileChangeStatus::Pending)
-                    .map(|c| c.id)
-                    .collect();
+                let change_ids: Vec<String> =
+                    agent::list_chat_file_changes(&*state.db().conn()?, &sid)?
+                        .into_iter()
+                        .filter(|c| c.run_id == rid && c.status == FileChangeStatus::Pending)
+                        .map(|c| c.id)
+                        .collect();
                 if !change_ids.is_empty() {
                     let undone = agent_change_undo_impl(state, &change_ids, false)?;
                     if let Some(conflict) = undone
@@ -131,9 +130,8 @@ pub async fn agent_task_node_recover_impl(
         }
 
         state
-            .store()
-            .save_session_todos(&sid, &todos)
-            .map_err(into_app_error)?;
+            .db()
+            .write(|tx| agent::save_session_todos(tx, &sid, &todos))?;
 
         let prompt = build_recovery_prompt(
             &todos,

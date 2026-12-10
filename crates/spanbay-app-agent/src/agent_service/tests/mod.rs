@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::json;
+use spanbay_store::agent;
 
 use crate::agent::mcp::McpTransportConfig;
 use crate::agent::model::{
@@ -92,8 +93,8 @@ fn session(state: &AppState, title: &str) -> AgentSession {
 
 fn append(state: &AppState, message: &AgentMessage) -> AgentMessage {
     state
-        .store()
-        .append_agent_message(message)
+        .db()
+        .write(|tx| agent::append_agent_message(tx, message))
         .expect("message appends")
 }
 

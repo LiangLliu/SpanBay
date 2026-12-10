@@ -7,8 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use super::current_time_ms;
 use super::logs::DiagnosticsBundleInput;
-use super::{current_time_ms, with_connection};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::llm::capture::{
@@ -128,13 +128,13 @@ fn recent_rows(
     selected: Option<i64>,
 ) -> Result<Vec<RequestLogEntry>, AppError> {
     let Some(selected) = selected else {
-        return store::list_log(
+        return Ok(store::list_log(
             connection,
             &LogPage {
                 limit: DIAGNOSTICS_MAX_ROWS,
                 ..LogPage::default()
             },
-        );
+        )?);
     };
     let mut rows = vec![
         store::get_log(connection, selected)?
@@ -243,28 +243,28 @@ pub fn llm_diagnostics_bundle_impl(
     let settings = state.settings();
     let status = state.llm.gateway.status(&state.llm);
     let health = state.llm.health.snapshot();
-    let (providers, chains, clients, day, recent, capture, needles) =
-        with_connection(state, |connection| {
-            let needles: Vec<String> = store::list_resolved_keys(connection)?
-                .into_iter()
-                .flat_map(|key| [Some(key.secret), key.management_token])
-                .flatten()
-                .filter(|secret| !secret.is_empty())
-                .collect();
-            let capture = match input.include_bodies_of {
-                Some(id) => store::get_capture(connection, id)?,
-                None => None,
-            };
-            Ok((
-                provider_diags(connection, now_ms)?,
-                store::list_fallbacks(connection)?,
-                store::list_clients(connection)?,
-                day_rows(connection, now_ms - DAY_MS)?,
-                recent_rows(connection, input.include_bodies_of)?,
-                capture,
-                needles,
-            ))
-        })?;
+    let (providers, chains, clients, day, recent, capture, needles) = {
+        let connection = &*state.db().conn()?;
+        let needles: Vec<String> = store::list_resolved_keys(connection)?
+            .into_iter()
+            .flat_map(|key| [Some(key.secret), key.management_token])
+            .flatten()
+            .filter(|secret| !secret.is_empty())
+            .collect();
+        let capture = match input.include_bodies_of {
+            Some(id) => store::get_capture(connection, id)?,
+            None => None,
+        };
+        (
+            provider_diags(connection, now_ms)?,
+            store::list_fallbacks(connection)?,
+            store::list_clients(connection)?,
+            day_rows(connection, now_ms - DAY_MS)?,
+            recent_rows(connection, input.include_bodies_of)?,
+            capture,
+            needles,
+        )
+    };
     let gateway = &settings.ai.gateway;
     let bundle = DiagnosticsInput {
         app: AppDiag {

@@ -1,12 +1,15 @@
 //! Tests for the misc logic use-cases: history paging and validation lists.
 
+use serde_json::{Value, json};
+use spanbay_store::{workspace, write};
+
 use super::*;
 use crate::app::{AppState, flow_save_impl, mock_server_save_impl, workspace_create_impl};
 use crate::workspace::{
     ExecutionHistoryEntry, ExecutionHistoryResultKind, MockResponse, MockResponseMode, MockRoute,
     MockRouteType, MockRulesOperator, MockServer, Request, WorkspaceId,
 };
-use serde_json::{Value, json};
+
 fn mock_server(workspace_id: &str, port: u16) -> MockServer {
     MockServer {
         id: "mock_1".into(),
@@ -74,8 +77,8 @@ fn history_page_reports_has_more_in_server_order_and_searches() {
     )
     .expect("request");
     {
-        let store = state.store();
-        store.save_request(&request).expect("save request");
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_request(tx, &request)).expect("save request");
         for index in 0..5 {
             let entry = ExecutionHistoryEntry::from_success(
                 format!("hist_{index}"),
@@ -100,7 +103,14 @@ fn history_page_reports_has_more_in_server_order_and_searches() {
             } else {
                 entry
             };
-            store.save_execution_history(&entry).expect("save history");
+            write(&store, |tx| {
+                workspace::save_execution_history(
+                    tx,
+                    &entry,
+                    workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                )
+            })
+            .expect("save history");
         }
     }
     let ids = |page: &HistoryPageDto| {
@@ -265,7 +275,10 @@ fn unsupported_regex_rules_are_rejected_on_save_and_start_but_other_operators_ar
     assert_eq!(error.message(), issues[0].message);
 
     // A server stored before the check existed is refused at start, not served half-working.
-    state.store().save_mock_server(&server).expect("stored");
+    state
+        .db()
+        .write(|tx| workspace::save_mock_server(tx, &server))
+        .expect("stored");
     let error = crate::app::mock_server_start_impl(&state, "ws_1".into(), server.id.to_string())
         .unwrap_err();
     assert_eq!(error.message(), issues[0].message);

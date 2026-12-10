@@ -1,3 +1,4 @@
+use spanbay_base::error::AppError;
 use std::time::Duration;
 
 use serde_json::json;
@@ -9,18 +10,24 @@ use crate::llm::store::{LogWrite, get_log, insert_log};
 
 /// An unbounded search (the product's limits, never cancelled).
 fn search_log_bodies(connection: &Connection, text: &str) -> Result<Vec<i64>, AppError> {
-    super::search_log_bodies(connection, text, &SearchBudget::new(CancelToken::new()))
+    Ok(super::search_log_bodies(
+        connection,
+        text,
+        &SearchBudget::new(CancelToken::new()),
+    )?)
 }
 
 fn store(connection: &Connection, capture: &CapturedExchange) -> i64 {
-    insert_log(
-        connection,
-        &LogWrite {
-            entry: &entry("m"),
-            capture: Some(capture),
-            rollup: None,
-        },
-    )
+    crate::write(connection, |tx| {
+        insert_log(
+            tx,
+            &LogWrite {
+                entry: &entry("m"),
+                capture: Some(capture),
+                rollup: None,
+            },
+        )
+    })
     .unwrap()
 }
 
@@ -110,7 +117,7 @@ fn header_redaction_flags_survive() {
 fn re_inserting_a_capture_replaces_it() {
     let c = connection();
     let id = store(&c, &capture("first"));
-    insert_capture(&c, id, &capture("second")).unwrap();
+    crate::write(&c, |tx| insert_capture(tx, id, &capture("second"))).unwrap();
     let loaded = get_capture(&c, id).unwrap().unwrap();
     assert_eq!(
         loaded.client_req_body.unwrap().text.as_deref(),
@@ -137,7 +144,7 @@ fn an_unknown_stored_protocol_is_an_internal_error() {
     )
     .unwrap();
     assert!(matches!(
-        get_capture(&c, id),
+        get_capture(&c, id).map_err(AppError::from),
         Err(AppError::Internal { .. })
     ));
 }
@@ -257,9 +264,15 @@ fn delete_captures_frees_the_bytes_and_keeps_rows_and_rollup() {
     let c = connection();
     let capture = capture("body");
     let rollup = delta("2026-11-07", "p1", None);
-    let first = insert_log(&c, &write(&entry("a"), Some(&capture), Some(&rollup))).unwrap();
-    insert_log(&c, &write(&entry("b"), Some(&capture), Some(&rollup))).unwrap();
-    insert_log(&c, &write(&entry("c"), None, None)).unwrap();
+    let first = crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("a"), Some(&capture), Some(&rollup)))
+    })
+    .unwrap();
+    crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("b"), Some(&capture), Some(&rollup)))
+    })
+    .unwrap();
+    crate::write(&c, |tx| insert_log(tx, &write(&entry("c"), None, None))).unwrap();
     assert_eq!(delete_captures(&c).unwrap(), 3_000);
     assert_eq!(delete_captures(&c).unwrap(), 0);
     assert_eq!(rows(&c), 3);
@@ -275,11 +288,17 @@ fn delete_captures_frees_the_bytes_and_keeps_rows_and_rollup() {
 fn delete_capture_removes_one_capture() {
     let c = connection();
     let capture = capture("body");
-    let a = insert_log(&c, &write(&entry("a"), Some(&capture), None)).unwrap();
-    let b = insert_log(&c, &write(&entry("b"), Some(&capture), None)).unwrap();
-    assert_eq!(delete_capture(&c, a).unwrap(), 1_500);
-    assert_eq!(delete_capture(&c, a).unwrap(), 0);
-    assert_eq!(delete_capture(&c, 999).unwrap(), 0);
+    let a = crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("a"), Some(&capture), None))
+    })
+    .unwrap();
+    let b = crate::write(&c, |tx| {
+        insert_log(tx, &write(&entry("b"), Some(&capture), None))
+    })
+    .unwrap();
+    assert_eq!(crate::write(&c, |tx| delete_capture(tx, a)).unwrap(), 1_500);
+    assert_eq!(crate::write(&c, |tx| delete_capture(tx, a)).unwrap(), 0);
+    assert_eq!(crate::write(&c, |tx| delete_capture(tx, 999)).unwrap(), 0);
     assert!(!get_log(&c, a).unwrap().unwrap().entry.has_capture);
     assert!(get_log(&c, b).unwrap().unwrap().capture.is_some());
     assert_eq!(rows(&c), 2);

@@ -7,13 +7,12 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, Statement, params};
 
-use spanbay_base::error::AppError;
+use crate::{StorageError, Tx};
 use spanbay_model::model_catalog::{CatalogSource, ModelCatalogSyncReport, ModelRecord};
 
 use super::grouping::regroup;
 use super::sync_state::record_success;
-use super::{COLUMNS, db_error, row_record};
-use crate::sqlite::atomic;
+use super::{COLUMNS, row_record};
 
 /// What an insert does when the `(family, model_id)` row exists.
 #[derive(Clone, Copy)]
@@ -96,29 +95,26 @@ fn same_content(old: &ModelRecord, new: &ModelRecord) -> bool {
 /// `model_pricing` is not touched. A failure changes nothing.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn apply_sync(
-    conn: &Connection,
+    tx: &Tx<'_>,
     records: &[ModelRecord],
     now_ms: i64,
     duration_ms: u64,
-) -> Result<ModelCatalogSyncReport, AppError> {
-    atomic(conn, |tx| -> rusqlite::Result<ModelCatalogSyncReport> {
-        let existing = load_existing(tx)?;
-        let (added, updated, unchanged) = upsert_changed(tx, &existing, records)?;
-        let report = ModelCatalogSyncReport {
-            added,
-            updated,
-            unchanged,
-            total_remote: u32::try_from(records.len()).unwrap_or(u32::MAX),
-            finished_at_ms: now_ms,
-            duration_ms,
-        };
-        record_success(tx, &report)?;
-        regroup(tx)?;
-        Ok(report)
-    })
-    .map_err(db_error)
+) -> Result<ModelCatalogSyncReport, StorageError> {
+    let existing = load_existing(tx)?;
+    let (added, updated, unchanged) = upsert_changed(tx, &existing, records)?;
+    let report = ModelCatalogSyncReport {
+        added,
+        updated,
+        unchanged,
+        total_remote: u32::try_from(records.len()).unwrap_or(u32::MAX),
+        finished_at_ms: now_ms,
+        duration_ms,
+    };
+    record_success(tx, &report)?;
+    regroup(tx)?;
+    Ok(report)
 }
 
 /// Every stored row.

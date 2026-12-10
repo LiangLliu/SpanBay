@@ -12,12 +12,11 @@ use rusqlite::{Connection, params};
 use super::provider_state::{clear_model_drift, set_model_drift};
 use super::providers::get_provider;
 use super::{
-    ModelSource, Provider, ProviderModel, atomic, db, enum_text, flag, json_text, list_models,
-    to_i64,
+    ModelSource, Provider, ProviderModel, enum_text, flag, json_text, list_models, to_i64,
 };
-use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
-use crate::llm::probe::listing::{ModelDrift, Presence, compute_drift};
-use spanbay_base::error::AppError;
+use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::probe::listing::{ModelDrift, Presence, compute_drift};
+use spanbay_model::capabilities::{Capability, CapabilitySource, ModelCapabilities};
 
 /// One entry of a provider's model list.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -51,57 +50,51 @@ pub struct ListedModel {
 /// is no longer in the stored drift.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the provider does not exist, [`AppError::Database`] otherwise.
+/// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Sqlite`] otherwise.
 pub fn apply_model_listing(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     listed: &[ListedModel],
     complete: bool,
     now_ms: i64,
-) -> Result<ModelDrift, AppError> {
+) -> Result<ModelDrift, StorageError> {
     let complete = complete && !listed.is_empty();
-    atomic(connection, |connection| {
-        let Some(provider) = get_provider(connection, provider_id)? else {
-            return Err(AppError::not_found(format!(
-                "provider {provider_id} not found"
-            )));
-        };
-        let existing = list_models(connection, Some(provider_id))?;
-        let mut by_id: BTreeMap<&str, &ListedModel> = BTreeMap::new();
-        for model in listed {
-            by_id.entry(model.id.as_str()).or_insert(model);
-        }
-        let drift = reported_drift(connection, &provider, &existing, listed, complete, now_ms)?;
-        let mut update = connection
-            .prepare_cached(
-                "UPDATE llm_provider_models SET listed_context = ?3, listed_max_output = ?4, \
+    let Some(provider) = get_provider(tx, provider_id)? else {
+        return Err(StorageError::not_found(format!(
+            "provider {provider_id} not found"
+        )));
+    };
+    let existing = list_models(tx, Some(provider_id))?;
+    let mut by_id: BTreeMap<&str, &ListedModel> = BTreeMap::new();
+    for model in listed {
+        by_id.entry(model.id.as_str()).or_insert(model);
+    }
+    let drift = reported_drift(tx, &provider, &existing, listed, complete, now_ms)?;
+    let mut update = tx.prepare_cached(
+        "UPDATE llm_provider_models SET listed_context = ?3, listed_max_output = ?4, \
                      capabilities_json = ?5, presence = ?6 \
                  WHERE provider_id = ?1 AND model_id = ?2",
-            )
-            .map_err(db)?;
-        for row in &existing {
-            let entry = by_id.get(row.model_id.as_str()).copied();
-            let (capabilities, presence) = refreshed_state(row, entry, complete);
-            update
-                .execute(params![
-                    provider_id,
-                    row.model_id,
-                    entry
-                        .and_then(|e| e.context)
-                        .or(row.listed_context)
-                        .map(to_i64),
-                    entry
-                        .and_then(|e| e.max_output)
-                        .or(row.listed_max_output)
-                        .map(to_i64),
-                    json_text(&capabilities)?,
-                    enum_text(&presence)?,
-                ])
-                .map_err(db)?;
-        }
-        set_model_drift(connection, provider_id, &drift)?;
-        Ok(drift)
-    })
+    )?;
+    for row in &existing {
+        let entry = by_id.get(row.model_id.as_str()).copied();
+        let (capabilities, presence) = refreshed_state(row, entry, complete);
+        update.execute(params![
+            provider_id,
+            row.model_id,
+            entry
+                .and_then(|e| e.context)
+                .or(row.listed_context)
+                .map(to_i64),
+            entry
+                .and_then(|e| e.max_output)
+                .or(row.listed_max_output)
+                .map(to_i64),
+            json_text(&capabilities)?,
+            enum_text(&presence)?,
+        ])?;
+    }
+    set_model_drift(tx, provider_id, &drift)?;
+    Ok(drift)
 }
 
 /// The drift a refresh reports: listed ids with no row and stored `live` ids the list lacks
@@ -113,7 +106,7 @@ fn reported_drift(
     listed: &[ListedModel],
     complete: bool,
     now_ms: i64,
-) -> Result<ModelDrift, AppError> {
+) -> Result<ModelDrift, StorageError> {
     let stored_ids: Vec<String> = existing.iter().map(|row| row.model_id.clone()).collect();
     let listed_ids: Vec<String> = listed.iter().map(|model| model.id.clone()).collect();
     let mut drift = compute_drift(&stored_ids, &listed_ids, now_ms);
@@ -172,66 +165,51 @@ fn refreshed_state(
 /// `not_in_provider` flags stay.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the provider does not exist, [`AppError::Database`] otherwise.
-pub fn ack_model_drift(
-    connection: &Connection,
-    provider_id: &str,
-    now_ms: i64,
-) -> Result<(), AppError> {
-    atomic(connection, |connection| {
-        clear_model_drift(connection, provider_id)?;
-        connection
-            .execute(
-                "UPDATE llm_provider_models SET new_cleared_at_ms = ?2 WHERE provider_id = ?1",
-                params![provider_id, now_ms],
-            )
-            .map_err(db)?;
-        connection
-            .execute(
-                "UPDATE llm_key_models SET acked_at_ms = ?2 WHERE acked_at_ms IS NULL \
+/// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Sqlite`] otherwise.
+pub fn ack_model_drift(tx: &Tx<'_>, provider_id: &str, now_ms: i64) -> Result<(), StorageError> {
+    clear_model_drift(tx, provider_id)?;
+    tx.execute(
+        "UPDATE llm_provider_models SET new_cleared_at_ms = ?2 WHERE provider_id = ?1",
+        params![provider_id, now_ms],
+    )?;
+    tx.execute(
+        "UPDATE llm_key_models SET acked_at_ms = ?2 WHERE acked_at_ms IS NULL \
                    AND key_id IN (SELECT id FROM llm_keys WHERE provider_id = ?1)",
-                params![provider_id, now_ms],
-            )
-            .map_err(db)?;
-        Ok(())
-    })
+        params![provider_id, now_ms],
+    )?;
+    Ok(())
 }
 
 /// The model ids some key of `provider_id` lists, every such listing marked as seen.
-fn acked_models(connection: &Connection, provider_id: &str) -> Result<BTreeSet<String>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT m.model_id FROM llm_key_models m JOIN llm_keys k ON k.id = m.key_id \
+fn acked_models(
+    connection: &Connection,
+    provider_id: &str,
+) -> Result<BTreeSet<String>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT m.model_id FROM llm_key_models m JOIN llm_keys k ON k.id = m.key_id \
              WHERE k.provider_id = ?1 GROUP BY m.model_id HAVING count(m.acked_at_ms) = count(*)",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![provider_id], |row| row.get(0))
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    )?;
+    let rows = statement.query_map(params![provider_id], |row| row.get(0))?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// Stamps `listed_confirmed_at_ms` on the stored models of `provider_id` among `ids` that carry
 /// none yet: some key's list named them, so a key whose list lacks them no longer calls them.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn confirm_listed(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     ids: &BTreeSet<String>,
     now_ms: i64,
-) -> Result<(), AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "UPDATE llm_provider_models SET listed_confirmed_at_ms = ?3 \
+) -> Result<(), StorageError> {
+    let mut statement = tx.prepare_cached(
+        "UPDATE llm_provider_models SET listed_confirmed_at_ms = ?3 \
              WHERE provider_id = ?1 AND model_id = ?2 AND listed_confirmed_at_ms IS NULL",
-        )
-        .map_err(db)?;
+    )?;
     for id in ids {
-        statement
-            .execute(params![provider_id, id, now_ms])
-            .map_err(db)?;
+        statement.execute(params![provider_id, id, now_ms])?;
     }
     Ok(())
 }
@@ -243,46 +221,40 @@ pub fn confirm_listed(
 /// rows were created.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the provider does not exist, [`AppError::Validation`] for a blank
-/// id, [`AppError::Database`] otherwise.
+/// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Validation`] for a blank
+/// id, [`StorageError::Sqlite`] otherwise.
 pub fn insert_models_from_sniff(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     models: &[(ListedModel, bool)],
     now_ms: i64,
-) -> Result<usize, AppError> {
-    atomic(connection, |connection| {
-        if get_provider(connection, provider_id)?.is_none() {
-            return Err(AppError::not_found(format!(
-                "provider {provider_id} not found"
-            )));
-        }
-        let mut statement = connection
-            .prepare_cached(
-                "INSERT OR IGNORE INTO llm_provider_models (provider_id, model_id, source, \
+) -> Result<usize, StorageError> {
+    if get_provider(tx, provider_id)?.is_none() {
+        return Err(StorageError::not_found(format!(
+            "provider {provider_id} not found"
+        )));
+    }
+    let mut statement = tx.prepare_cached(
+        "INSERT OR IGNORE INTO llm_provider_models (provider_id, model_id, source, \
                      listed_context, listed_max_output, enabled, \
                      capabilities_json, presence, first_seen_ms, listed_confirmed_at_ms) \
                  VALUES (?1, ?2, 'live', ?3, ?4, ?5, ?6, 'listed', ?7, ?7)",
-            )
-            .map_err(db)?;
-        let mut created = 0;
-        for (model, enabled) in models {
-            let id = model.id.trim();
-            if id.is_empty() {
-                return Err(AppError::validation("a model needs an id"));
-            }
-            created += statement
-                .execute(params![
-                    provider_id,
-                    id,
-                    model.context.map(to_i64),
-                    model.max_output.map(to_i64),
-                    flag(*enabled),
-                    json_text(&model.capabilities)?,
-                    now_ms,
-                ])
-                .map_err(db)?;
+    )?;
+    let mut created = 0;
+    for (model, enabled) in models {
+        let id = model.id.trim();
+        if id.is_empty() {
+            return Err(StorageError::validation("a model needs an id"));
         }
-        Ok(created)
-    })
+        created += statement.execute(params![
+            provider_id,
+            id,
+            model.context.map(to_i64),
+            model.max_output.map(to_i64),
+            flag(*enabled),
+            json_text(&model.capabilities)?,
+            now_ms,
+        ])?;
+    }
+    Ok(created)
 }

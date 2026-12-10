@@ -25,7 +25,7 @@ const HOURS_6: i64 = 6 * 3_600_000;
 static NONE_IN_USE: LazyLock<HashMap<String, u32>> = LazyLock::new(HashMap::new);
 
 fn conn() -> Connection {
-    crate::storage::memory_connection()
+    crate::test_support::memory_connection()
 }
 
 fn record(family: &str, id: &str) -> ModelRecord {

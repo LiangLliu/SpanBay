@@ -5,6 +5,7 @@ use std::io::Write;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
+use spanbay_store::agent;
 
 use super::super::attachments::{
     agent_attachment_gc_impl, agent_attachment_get_bytes_impl, agent_attachment_get_impl,
@@ -196,8 +197,10 @@ fn gc_keeps_linked_attachments_derived_text_and_journal_blobs() {
     let unsent = put(&state, "unsent.txt", "", b"unsent");
     let stored_msg = append(&state, &message(&chat.id, "m1", AgentRole::User, "hi", 1));
     state
-        .store()
-        .link_message_attachments(&stored_msg.id, std::slice::from_ref(&pdf.id))
+        .db()
+        .write(|tx| {
+            agent::link_message_attachments(tx, &stored_msg.id, std::slice::from_ref(&pdf.id))
+        })
         .expect("link");
 
     let before = agent_blob_put_impl(&state, b"original").expect("blob");
@@ -208,21 +211,26 @@ fn gc_keeps_linked_attachments_derived_text_and_journal_blobs() {
         Err(AppError::Validation { .. })
     ));
     state
-        .store()
-        .insert_file_change(&crate::agent::model::FileChange {
-            id: "c1".into(),
-            session_id: chat.id.clone(),
-            run_id: "r1".into(),
-            call_id: "call1".into(),
-            path: "/work/a.rs".into(),
-            folder: None,
-            kind: crate::agent::model::FileChangeKind::Edit,
-            before_sha256: Some(before.clone()),
-            after_sha256: None,
-            added: 0,
-            removed: 0,
-            status: crate::agent::model::FileChangeStatus::Pending,
-            created_at_ms: 1,
+        .db()
+        .write(|tx| {
+            agent::insert_file_change(
+                tx,
+                &crate::agent::model::FileChange {
+                    id: "c1".into(),
+                    session_id: chat.id.clone(),
+                    run_id: "r1".into(),
+                    call_id: "call1".into(),
+                    path: "/work/a.rs".into(),
+                    folder: None,
+                    kind: crate::agent::model::FileChangeKind::Edit,
+                    before_sha256: Some(before.clone()),
+                    after_sha256: None,
+                    added: 0,
+                    removed: 0,
+                    status: crate::agent::model::FileChangeStatus::Pending,
+                    created_at_ms: 1,
+                },
+            )
         })
         .expect("journal row");
 

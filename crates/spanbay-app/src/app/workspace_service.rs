@@ -3,6 +3,12 @@
 //! Single responsibility: everything the sidebar and request tree need to read
 //! or write saved configuration, with no UI or dialog code involved.
 
+use spanbay_base::crypto::{hex_lower, sha256};
+use spanbay_store::{
+    workspace,
+    workspace::{collection_revision, globals_revision},
+};
+
 use crate::error::AppError;
 use crate::workspace::{
     Collection, CollectionId, EnvironmentVariable, Folder, FolderId, Request, RequestId, Workspace,
@@ -12,10 +18,8 @@ use crate::workspace::{
 use super::environment_service::{ensure_revision, redact_variables, variables_from_rows};
 use super::{
     AppState, CollectionDto, GlobalsDto, GlobalsSaveInput, MoveRequestInput, SaveCollectionInput,
-    SaveFolderInput, SaveRequestInput, ensure_workspace_exists, into_app_error,
+    SaveFolderInput, SaveRequestInput, ensure_workspace_exists,
 };
-use crate::storage::{collection_revision, globals_revision};
-use spanbay_base::crypto::{hex_lower, sha256};
 
 /// Fields of a request or folder JSON that are not content: identity, name, placement, order and
 /// the read-only markers. Open request tabs follow a rename or move in the tree without reloading
@@ -98,46 +102,43 @@ pub fn workspace_create_impl(
     id: String,
     name: String,
 ) -> Result<Workspace, AppError> {
-    let workspace = Workspace::new(&id, &name).map_err(into_app_error)?;
-    let store = state.store();
-    store.save_workspace(&workspace).map_err(into_app_error)?;
+    let workspace = Workspace::new(&id, &name)?;
+    state
+        .db()
+        .write(|tx| workspace::save_workspace(tx, &workspace))?;
     state.sync.notify_changed();
     Ok(workspace)
 }
 
 /// Lists every workspace.
 pub fn workspace_list_impl(state: &AppState) -> Result<Vec<Workspace>, AppError> {
-    let store = state.store();
-    store.list_workspaces().map_err(into_app_error)
+    let store = state.db().conn()?;
+    workspace::list_workspaces(&store).map_err(AppError::from)
 }
 
 /// Marks a workspace as most recently used.
 pub fn workspace_touch_impl(state: &AppState, id: String) -> Result<bool, AppError> {
-    let workspace_id = WorkspaceId::new(&id).map_err(into_app_error)?;
-    let store = state.store();
-    store.touch_workspace(&workspace_id).map_err(into_app_error)
+    let workspace_id = WorkspaceId::new(&id)?;
+    Ok(state
+        .db()
+        .write(|tx| workspace::touch_workspace(tx, &workspace_id))?)
 }
 
 /// Deletes a workspace and stops its mock servers.
 ///
 /// The ids are listed before the delete (the rows cascade away with the workspace) and the
-/// listeners are stopped only after the delete succeeded and the store lock is released:
+/// listeners are stopped only after the delete committed and the connection is returned:
 /// `MockServerManager::stop` joins a thread, and a failed delete must leave servers running.
 pub fn workspace_delete_impl(state: &AppState, id: String) -> Result<(), AppError> {
-    let workspace_id = WorkspaceId::new(&id).map_err(into_app_error)?;
-    let (deleted, server_ids) = {
-        let store = state.store();
-        let server_ids: Vec<String> = store
-            .list_mock_servers(workspace_id.as_str())
-            .map_err(into_app_error)?
+    let workspace_id = WorkspaceId::new(&id)?;
+    let (deleted, server_ids) = state.db().write(|tx| -> Result<_, AppError> {
+        let server_ids: Vec<String> = workspace::list_mock_servers(tx, workspace_id.as_str())?
             .into_iter()
             .map(|server| server.id)
             .collect();
-        let deleted = store
-            .delete_workspace(&workspace_id)
-            .map_err(into_app_error)?;
-        (deleted, server_ids)
-    };
+        let deleted = workspace::delete_workspace(tx, &workspace_id)?;
+        Ok((deleted, server_ids))
+    })?;
     if !deleted {
         return Err(AppError::not_found(format!(
             "workspace {} not found",
@@ -170,28 +171,27 @@ pub fn collection_save_checked_impl(
     input: SaveCollectionInput,
     base_revision: Option<&str>,
 ) -> Result<CollectionDto, AppError> {
-    let mut collection =
-        Collection::new(&input.id, &input.workspace_id, &input.name).map_err(into_app_error)?;
+    let mut collection = Collection::new(&input.id, &input.workspace_id, &input.name)?;
     collection.description = input.description;
     collection.auth = input.auth;
     collection.pre_request_script = input.pre_request_script;
     collection.test_script = input.test_script;
     collection.position = input.position;
-    let store = state.store();
-    ensure_workspace_exists(&store, collection.workspace_id.as_str())?;
-    let stored = store
-        .get_collection(&collection.workspace_id, &collection.id)
-        .map_err(into_app_error)?;
-    if let (Some(base), Some(stored)) = (base_revision, stored.as_ref()) {
-        ensure_revision(Some(&collection_revision(stored)), base, "collection")?;
-    }
-    let stored_variables = stored.as_ref().map_or(&[][..], |stored| &stored.variables);
-    collection.variables = input
-        .variables
-        .into_iter()
-        .map(|row| row.into_domain(collection.id.as_str(), stored_variables))
-        .collect::<Result<Vec<_>, _>>()?;
-    store.save_collection(&collection).map_err(into_app_error)?;
+    // The revision check and the save are one transaction: another writer cannot slip between.
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, collection.workspace_id.as_str())?;
+        let stored = workspace::get_collection(tx, &collection.workspace_id, &collection.id)?;
+        if let (Some(base), Some(stored)) = (base_revision, stored.as_ref()) {
+            ensure_revision(Some(&collection_revision(stored)), base, "collection")?;
+        }
+        let stored_variables = stored.as_ref().map_or(&[][..], |stored| &stored.variables);
+        collection.variables = input
+            .variables
+            .into_iter()
+            .map(|row| row.into_domain(collection.id.as_str(), stored_variables))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(workspace::save_collection(tx, &collection)?)
+    })?;
     state.sync.notify_changed();
     Ok(CollectionDto::from(&collection))
 }
@@ -201,10 +201,8 @@ pub fn collection_list_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<CollectionDto>, AppError> {
-    let store = state.store();
-    let collections = store
-        .list_collections(&workspace_id)
-        .map_err(into_app_error)?;
+    let store = state.db().conn()?;
+    let collections = workspace::list_collections(&store, &workspace_id)?;
     Ok(collections.iter().map(CollectionDto::from).collect())
 }
 
@@ -220,12 +218,9 @@ pub fn folder_save_checked_impl(
     input: SaveFolderInput,
     base_revision: Option<&str>,
 ) -> Result<Folder, AppError> {
-    let mut folder =
-        Folder::new(&input.id, &input.collection_id, &input.name).map_err(into_app_error)?;
+    let mut folder = Folder::new(&input.id, &input.collection_id, &input.name)?;
     if let Some(parent_folder_id) = input.parent_folder_id {
-        folder = folder
-            .with_parent(parent_folder_id)
-            .map_err(into_app_error)?;
+        folder = folder.with_parent(parent_folder_id)?;
     }
     folder.description = input.description;
     folder.auth = input.auth;
@@ -233,20 +228,18 @@ pub fn folder_save_checked_impl(
     folder.test_script = input.test_script;
     folder.position = input.position;
 
-    let store = state.store();
-    let workspace = store
-        .collection_workspace_id(folder.collection_id.as_str())
-        .map_err(into_app_error)?;
-    let stored = match &workspace {
-        Some(workspace) => store
-            .get_folder(workspace, &folder.id)
-            .map_err(into_app_error)?,
-        None => None,
-    };
-    if let (Some(base), Some(stored)) = (base_revision, stored.as_ref()) {
-        ensure_revision(Some(&folder_revision(stored)), base, "folder")?;
-    }
-    store.save_folder(&folder).map_err(into_app_error)?;
+    // The revision check and the save are one transaction: another writer cannot slip between.
+    state.db().write(|tx| -> Result<(), AppError> {
+        let owner = workspace::collection_workspace_id(tx, folder.collection_id.as_str())?;
+        let stored = match &owner {
+            Some(owner) => workspace::get_folder(tx, owner, &folder.id)?,
+            None => None,
+        };
+        if let (Some(base), Some(stored)) = (base_revision, stored.as_ref()) {
+            ensure_revision(Some(&folder_revision(stored)), base, "folder")?;
+        }
+        Ok(workspace::save_folder(tx, &folder)?)
+    })?;
     state.sync.notify_changed();
     Ok(with_folder_revision(folder))
 }
@@ -259,22 +252,16 @@ pub(crate) fn folder_list_impl(
     workspace_id: String,
     collection_id: String,
 ) -> Result<Vec<Folder>, AppError> {
-    let collection_id = CollectionId::new(&collection_id).map_err(into_app_error)?;
-    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let store = state.store();
-    if store
-        .get_collection(&workspace, &collection_id)
-        .map_err(into_app_error)?
-        .is_none()
-    {
+    let collection_id = CollectionId::new(&collection_id)?;
+    let workspace = WorkspaceId::new(&workspace_id)?;
+    let store = state.db().conn()?;
+    if workspace::get_collection(&store, &workspace, &collection_id)?.is_none() {
         return Err(AppError::not_found(format!(
             "collection {} not found in workspace {workspace_id}",
             collection_id.as_str()
         )));
     }
-    Ok(store
-        .list_folders(&workspace, &collection_id)
-        .map_err(into_app_error)?
+    Ok(workspace::list_folders(&store, &workspace, &collection_id)?
         .into_iter()
         .map(with_folder_revision)
         .collect())
@@ -285,30 +272,28 @@ pub fn request_move_impl(
     state: &AppState,
     input: MoveRequestInput,
 ) -> Result<Option<Request>, AppError> {
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
-    let request_id = RequestId::new(&input.request_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&input.workspace_id)?;
+    let request_id = RequestId::new(&input.request_id)?;
     let target_collection_id = input
         .target_collection_id
         .as_deref()
         .map(CollectionId::new)
-        .transpose()
-        .map_err(into_app_error)?;
+        .transpose()?;
     let target_folder_id = input
         .target_folder_id
         .as_deref()
         .map(FolderId::new)
-        .transpose()
-        .map_err(into_app_error)?;
-    let store = state.store();
-    let moved = store
-        .move_request(
+        .transpose()?;
+    let moved = state.db().write(|tx| {
+        workspace::move_request(
+            tx,
             &workspace_id,
             &request_id,
             target_collection_id.as_ref(),
             target_folder_id.as_ref(),
             input.position,
         )
-        .map_err(into_app_error)?;
+    })?;
     state.sync.notify_changed();
     moved.map(Some).ok_or_else(|| {
         AppError::not_found(format!(
@@ -327,11 +312,9 @@ fn globals_dto(workspace_id: &WorkspaceId, variables: &[EnvironmentVariable]) ->
 
 /// Lists the workspace globals, secret values redacted, with their revision.
 pub fn globals_get_impl(state: &AppState, workspace_id: String) -> Result<GlobalsDto, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let store = state.store();
-    let variables = store
-        .list_global_variables(workspace_id.as_str())
-        .map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
+    let store = state.db().conn()?;
+    let variables = workspace::list_global_variables(&store, workspace_id.as_str())?;
     Ok(globals_dto(&workspace_id, &variables))
 }
 
@@ -343,19 +326,17 @@ pub fn globals_save_impl(
     state: &AppState,
     input: GlobalsSaveInput,
 ) -> Result<GlobalsDto, AppError> {
-    let workspace_id = WorkspaceId::new(&input.workspace_id).map_err(into_app_error)?;
-    let store = state.store();
-    ensure_workspace_exists(&store, workspace_id.as_str())?;
-    let stored = store
-        .list_global_variables(workspace_id.as_str())
-        .map_err(into_app_error)?;
-    if let Some(base) = input.base_revision.as_deref() {
-        ensure_revision(Some(&globals_revision(&stored)), base, "globals")?;
-    }
-    let variables = variables_from_rows(input.variables, workspace_id.as_str(), &stored)?;
-    store
-        .save_global_variables(workspace_id.as_str(), &variables)
-        .map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&input.workspace_id)?;
+    let variables = state.db().write(|tx| -> Result<_, AppError> {
+        ensure_workspace_exists(tx, workspace_id.as_str())?;
+        let stored = workspace::list_global_variables(tx, workspace_id.as_str())?;
+        if let Some(base) = input.base_revision.as_deref() {
+            ensure_revision(Some(&globals_revision(&stored)), base, "globals")?;
+        }
+        let variables = variables_from_rows(input.variables, workspace_id.as_str(), &stored)?;
+        workspace::save_global_variables(tx, workspace_id.as_str(), &variables)?;
+        Ok(variables)
+    })?;
     state.sync.notify_changed();
     Ok(globals_dto(&workspace_id, &variables))
 }
@@ -365,11 +346,9 @@ pub(crate) fn load_tab_session_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Option<String>, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let store = state.store();
-    store
-        .load_tab_session(workspace_id.as_str())
-        .map_err(into_app_error)
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
+    let store = state.db().conn()?;
+    workspace::load_tab_session(&store, workspace_id.as_str()).map_err(AppError::from)
 }
 
 /// Stores the serialized open-tab session of a workspace.
@@ -378,25 +357,25 @@ pub(crate) fn save_tab_session_impl(
     workspace_id: String,
     payload: String,
 ) -> Result<(), AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let store = state.store();
-    ensure_workspace_exists(&store, workspace_id.as_str())?;
-    store
-        .save_tab_session(workspace_id.as_str(), &payload)
-        .map_err(into_app_error)
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, workspace_id.as_str())?;
+        Ok(workspace::save_tab_session(
+            tx,
+            workspace_id.as_str(),
+            &payload,
+        )?)
+    })
 }
 
 /// Builds a validated domain request from the editor input without saving it.
 pub(crate) fn request_from_input(input: SaveRequestInput) -> Result<Request, AppError> {
-    let mut request = Request::new(&input.id, &input.workspace_id, &input.name, &input.url)
-        .map_err(into_app_error)?;
+    let mut request = Request::new(&input.id, &input.workspace_id, &input.name, &input.url)?;
     if let Some(collection_id) = input.collection_id {
-        request = request
-            .with_collection(collection_id)
-            .map_err(into_app_error)?;
+        request = request.with_collection(collection_id)?;
     }
     if let Some(folder_id) = input.folder_id {
-        request = request.with_folder(folder_id).map_err(into_app_error)?;
+        request = request.with_folder(folder_id)?;
     }
 
     request.protocol = input.protocol;
@@ -415,8 +394,8 @@ pub(crate) fn request_from_input(input: SaveRequestInput) -> Result<Request, App
     request.mode = input.mode;
     request.ai = input.ai;
     request.normalize_ai();
-    request.validate_assertions().map_err(into_app_error)?;
-    request.validate_ai().map_err(into_app_error)?;
+    request.validate_assertions()?;
+    request.validate_ai()?;
 
     Ok(request)
 }
@@ -441,36 +420,31 @@ pub fn request_save_checked_impl(
     let mut request = request_from_input(input)?;
     if let Some(examples) = &examples {
         request.examples.clone_from(examples);
-        request.validate_examples().map_err(into_app_error)?;
+        request.validate_examples()?;
     }
-    let store = state.store();
-    ensure_workspace_exists(&store, request.workspace_id.as_str())?;
-    if let Some(stored) = store
-        .get_request(&request.workspace_id, &request.id)
-        .map_err(into_app_error)?
-    {
-        if let Some(base) = base_revision {
-            ensure_revision(Some(&request_revision(&stored)), base, "request")?;
+    // From the revision check to the read-back, one transaction: another writer cannot slip
+    // between, and the examples kept are the ones stored when the save lands.
+    let saved = state.db().write(|tx| -> Result<Request, AppError> {
+        ensure_workspace_exists(tx, request.workspace_id.as_str())?;
+        if let Some(stored) = workspace::get_request(tx, &request.workspace_id, &request.id)? {
+            if let Some(base) = base_revision {
+                ensure_revision(Some(&request_revision(&stored)), base, "request")?;
+            }
+            if examples.is_none() {
+                request.examples = stored.examples;
+            }
         }
-        if examples.is_none() {
-            request.examples = stored.examples;
-        }
-    }
-    store.save_request(&request).map_err(into_app_error)?;
-    let saved = store
-        .get_request(&request.workspace_id, &request.id)
-        .map_err(into_app_error)?
-        .unwrap_or(request);
+        workspace::save_request(tx, &request)?;
+        Ok(workspace::get_request(tx, &request.workspace_id, &request.id)?.unwrap_or(request))
+    })?;
     state.sync.notify_changed();
     Ok(with_request_revision(saved))
 }
 
 /// Lists the saved requests of a workspace, each with its revision.
 pub fn request_list_impl(state: &AppState, workspace_id: String) -> Result<Vec<Request>, AppError> {
-    let store = state.store();
-    Ok(store
-        .list_requests(&workspace_id)
-        .map_err(into_app_error)?
+    let store = state.db().conn()?;
+    Ok(workspace::list_requests(&store, &workspace_id)?
         .into_iter()
         .map(with_request_revision)
         .collect())
@@ -482,8 +456,5 @@ pub fn workspace_item_counts_impl(
     state: &AppState,
     workspace_id: &str,
 ) -> Result<(usize, usize), AppError> {
-    state
-        .store()
-        .count_workspace_items(workspace_id)
-        .map_err(into_app_error)
+    workspace::count_workspace_items(&*state.db().conn()?, workspace_id).map_err(AppError::from)
 }

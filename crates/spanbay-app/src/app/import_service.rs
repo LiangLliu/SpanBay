@@ -8,6 +8,7 @@
 //! paired requests keep their ids.
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::{workspace, write};
 
 use crate::error::AppError;
 use crate::mock::import_mockoon_environment;
@@ -22,7 +23,7 @@ use super::import_export_service::{
 };
 use super::import_merge::{MergeMode, count_matches, plan_merge};
 use super::tree_service::{hold_update, snapshot_collection};
-use super::{AppState, PostmanImportResult, into_app_error};
+use super::{AppState, PostmanImportResult};
 
 /// What to do when an import's collection or environment name is already taken.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,8 +175,7 @@ fn parse_collection(
     let workspace = workspace_id.as_str();
     let (collection, folders, requests, variables, warnings) = match format {
         "postman" => {
-            let imported =
-                crate::postman::import_collection(payload, workspace).map_err(into_app_error)?;
+            let imported = crate::postman::import_collection(payload, workspace)?;
             (
                 imported.collection,
                 imported.folders,
@@ -197,8 +197,7 @@ fn parse_collection(
                         "unsupported import format: {other}"
                     )));
                 }
-            }
-            .map_err(into_app_error)?;
+            }?;
             let mut collection = imported.collection;
             // Insomnia's base environment (and OpenAPI's baseUrl) arrive as collection variables.
             let variables = std::mem::take(&mut collection.variables);
@@ -227,14 +226,13 @@ fn clashing_collections(
     name: &str,
 ) -> Result<Vec<String>, AppError> {
     let same = |other: &str| other.trim().eq_ignore_ascii_case(name.trim());
-    Ok(state
-        .store()
-        .list_collections(workspace_id.as_str())
-        .map_err(into_app_error)?
-        .into_iter()
-        .filter(|collection| same(&collection.name))
-        .map(|collection| collection.id.as_str().to_owned())
-        .collect())
+    Ok(
+        workspace::list_collections(&*state.db().conn()?, workspace_id.as_str())?
+            .into_iter()
+            .filter(|collection| same(&collection.name))
+            .map(|collection| collection.id.as_str().to_owned())
+            .collect(),
+    )
 }
 
 /// Imports a Postman, cURL, HAR, OpenAPI/Swagger, Insomnia, Bruno or Hoppscotch payload as a
@@ -298,44 +296,50 @@ fn import_into_existing(
     others: &[String],
     mode: MergeMode,
 ) -> Result<PostmanImportResult, AppError> {
-    let existing_id = CollectionId::new(existing).map_err(into_app_error)?;
+    let existing_id = CollectionId::new(existing)?;
     let mut warnings = parsed.warnings;
     let file_requests = parsed.requests.len();
     let file_folders = parsed.folders.len();
     let (before, plan) = {
-        let store = state.store();
-        let Some(before) = snapshot_collection(&store, workspace_id, &existing_id)? else {
-            return Err(AppError::not_found(format!(
-                "collection {existing} not found"
-            )));
-        };
-        let plan = plan_merge(
-            (&before.0, &before.1, &before.2),
-            (parsed.collection, parsed.folders, parsed.requests),
-            mode,
-        );
-        store
-            .save_imported_collection(&plan.collection, &plan.folders, &plan.requests)
-            .map_err(into_app_error)?;
-        for id in &plan.removed_requests {
-            if let Err(error) = store.delete_request(workspace_id, id) {
-                warnings.push(format!(
-                    "request {} could not be removed: {}",
-                    id.as_str(),
-                    into_app_error(error).message()
-                ));
+        let store = state.db().conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            let Some(before) = snapshot_collection(&store, workspace_id, &existing_id)? else {
+                return Err(AppError::not_found(format!(
+                    "collection {existing} not found"
+                )));
+            };
+            let plan = plan_merge(
+                (&before.0, &before.1, &before.2),
+                (parsed.collection, parsed.folders, parsed.requests),
+                mode,
+            );
+            workspace::save_imported_collection(
+                tx,
+                &plan.collection,
+                &plan.folders,
+                &plan.requests,
+            )?;
+            for id in &plan.removed_requests {
+                if let Err(error) = write(tx, |sp| workspace::delete_request(sp, workspace_id, id))
+                {
+                    warnings.push(format!(
+                        "request {} could not be removed: {}",
+                        id.as_str(),
+                        AppError::from(error).message()
+                    ));
+                }
             }
-        }
-        for id in &plan.removed_folders {
-            if let Err(error) = store.delete_folder(workspace_id, id) {
-                warnings.push(format!(
-                    "folder {} could not be removed: {}",
-                    id.as_str(),
-                    into_app_error(error).message()
-                ));
+            for id in &plan.removed_folders {
+                if let Err(error) = write(tx, |sp| workspace::delete_folder(sp, workspace_id, id)) {
+                    warnings.push(format!(
+                        "folder {} could not be removed: {}",
+                        id.as_str(),
+                        AppError::from(error).message()
+                    ));
+                }
             }
-        }
-        (before, plan)
+            Ok((before, plan))
+        })?
     };
     let others: &[String] = if mode == MergeMode::Replace {
         others
@@ -411,8 +415,7 @@ pub(super) fn parse_environment(
         ),
         workspace_id.as_str(),
         name,
-    )
-    .map_err(into_app_error)?;
+    )?;
 
     for value in values {
         let key = value
@@ -439,8 +442,7 @@ pub(super) fn parse_environment(
             EnvironmentVariable::masked(key, raw)
         } else {
             EnvironmentVariable::plain(key, raw)
-        }
-        .map_err(into_app_error)?;
+        }?;
         variable.enabled = value
             .get("enabled")
             .and_then(serde_json::Value::as_bool)
@@ -471,12 +473,11 @@ fn clashing_environment(
     workspace_id: &WorkspaceId,
     name: &str,
 ) -> Result<Option<Environment>, AppError> {
-    Ok(state
-        .store()
-        .list_environments(workspace_id.as_str())
-        .map_err(into_app_error)?
-        .into_iter()
-        .find(|environment| environment.name.trim().eq_ignore_ascii_case(name.trim())))
+    Ok(
+        workspace::list_environments(&*state.db().conn()?, workspace_id.as_str())?
+            .into_iter()
+            .find(|environment| environment.name.trim().eq_ignore_ascii_case(name.trim())),
+    )
 }
 
 /// Imports a Postman environment, applying `on_conflict` when one of the same name exists. The
@@ -520,7 +521,9 @@ pub(super) fn import_environment_text(
     environment.id = existing.id.clone();
     environment.name = existing.name.clone();
     environment.declared_hosts = existing.declared_hosts.clone();
-    save_environment_unique(&state.store(), &environment)?;
+    state
+        .db()
+        .write(|tx| save_environment_unique(tx, &environment))?;
     state.sync.notify_changed();
     Ok(EnvironmentDto::from(&environment))
 }
@@ -549,8 +552,8 @@ fn reimport_effects(
     let Some((first, others)) = clashing.split_first() else {
         return Ok((0, 0));
     };
-    let store = state.store();
-    let first_id = CollectionId::new(first).map_err(into_app_error)?;
+    let store = state.db().conn()?;
+    let first_id = CollectionId::new(first)?;
     let Some(before) = snapshot_collection(&store, workspace_id, &first_id)? else {
         return Ok((0, 0));
     };
@@ -566,9 +569,8 @@ fn reimport_effects(
         removed.iter().map(|id| id.as_str().to_owned()).collect();
     for other in others {
         if let Ok(other_id) = CollectionId::new(other) {
-            for request in store
-                .list_requests_by_collection(workspace_id.as_str(), &other_id)
-                .map_err(into_app_error)?
+            for request in
+                workspace::list_requests_by_collection(&store, workspace_id.as_str(), &other_id)?
             {
                 if request.collection_id.as_ref() == Some(&other_id) {
                     gone.insert(request.id.as_str().to_owned());
@@ -576,9 +578,7 @@ fn reimport_effects(
             }
         }
     }
-    let steps = store
-        .list_flows(workspace_id.as_str())
-        .map_err(into_app_error)?
+    let steps = workspace::list_flows(&store, workspace_id.as_str())?
         .iter()
         .flat_map(|flow| &flow.steps)
         .filter(|step| gone.contains(step.request_id.trim()))
@@ -598,7 +598,7 @@ pub fn import_preview_impl(
     format: String,
     payload: String,
 ) -> Result<ImportPreviewDto, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
     let format = format.to_ascii_lowercase();
     let mut preview = ImportPreviewDto {
         format: format.clone(),
@@ -716,7 +716,7 @@ pub fn import_preview_impl(
 /// collection or folder; nothing is written. A command without a URL is a validation error, so the
 /// URL box keeps the pasted text.
 pub fn request_curl_import_impl(workspace_id: String, text: String) -> Result<Request, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
     let imported = crate::importers::import_curl(&text, workspace_id.as_str())
         .map_err(|error| AppError::validation(error.to_string()))?;
     let mut request = imported

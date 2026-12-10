@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 
 #[cfg(test)]
 use crate::agent::model::MessageDeletion;
@@ -20,11 +21,10 @@ use crate::error::AppError;
 use crate::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart, HubUsage};
 use crate::platform::normalize_display_path;
 use crate::settings::{ReasoningEffortOrAuto, ToolApproval};
-use crate::workspace::storage::SpanBayBinding;
-use crate::workspace::{EnvironmentId, WorkspaceId, WorkspaceStore};
+use crate::workspace::{EnvironmentId, WorkspaceId};
 
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms, ensure_workspace_exists, into_app_error};
+use crate::app::{AppState, current_time_ms, ensure_workspace_exists};
 
 /// Title of a session before its first message names it.
 pub(super) const DEFAULT_TITLE: &str = "New chat";
@@ -193,10 +193,8 @@ pub(super) fn no_model() -> AppError {
 
 /// The model of the newest chat that has one.
 fn newest_target(state: &AppState) -> Result<Option<crate::agent::model::AgentTarget>, AppError> {
-    let page = state
-        .store()
-        .list_agent_sessions(&Default::default(), Some(20), None)
-        .map_err(into_app_error)?;
+    let page =
+        agent::list_agent_sessions(&*state.db().conn()?, &Default::default(), Some(20), None)?;
     Ok(page.sessions.into_iter().find_map(|session| session.target))
 }
 
@@ -239,7 +237,7 @@ pub fn agent_session_create_impl(
     let disabled_skills = input.disabled_skills.unwrap_or_default();
     validate_names("disabled_skills", &disabled_skills)?;
     if let Some(workspace_id) = &input.spanbay_workspace_id {
-        ensure_workspace_exists(&state.store(), workspace_id)?;
+        ensure_workspace_exists(&*state.db().conn()?, workspace_id)?;
     }
     let target = match input.target.or_else(|| {
         defaults
@@ -294,22 +292,22 @@ pub fn agent_session_create_impl(
         updated_at_ms: now,
     };
     state
-        .store()
-        .save_agent_session(&session)
-        .map_err(into_app_error)?;
+        .db()
+        .write(|tx| agent::save_agent_session(tx, &session))?;
     // Read back: the store fills the workspace name.
-    live_session(&state.store(), &session.id)
+    live_session(&*state.db().conn()?, &session.id)
 }
 
 /// A live session; a tombstoned one is as good as gone for every use-case but restore.
 pub(super) fn load_session(state: &AppState, id: &str) -> Result<AgentSession, AppError> {
-    live_session(&state.store(), id)
+    live_session(&*state.db().conn()?, id)
 }
 
-fn live_session(store: &WorkspaceStore, id: &str) -> Result<AgentSession, AppError> {
-    store
-        .get_agent_session(id)
-        .map_err(into_app_error)?
+fn live_session(
+    connection: &spanbay_store::DbConnection,
+    id: &str,
+) -> Result<AgentSession, AppError> {
+    agent::get_agent_session(connection, id)?
         .filter(|session| session.deleted_at_ms.is_none())
         .ok_or_else(|| AppError::not_found(format!("chat session {id} not found")))
 }
@@ -317,13 +315,11 @@ fn live_session(store: &WorkspaceStore, id: &str) -> Result<AgentSession, AppErr
 /// Links each message of `messages` to its attachments.
 fn fill_attachments(
     state: &AppState,
-    store: &WorkspaceStore,
+    connection: &spanbay_store::DbConnection,
     messages: &mut [AgentMessage],
 ) -> Result<(), AppError> {
     let ids: Vec<String> = messages.iter().map(|message| message.id.clone()).collect();
-    let mut by_message = store
-        .list_message_attachments(&ids)
-        .map_err(into_app_error)?;
+    let mut by_message = agent::list_message_attachments(connection, &ids)?;
     // The blob of a cleared attachment is gone while its row stays.
     let blobs = super::attachments::store_for(state).ok();
     for message in messages {
@@ -357,17 +353,15 @@ pub struct AgentPageRequest {
 
 fn detail(
     state: &AppState,
-    store: &WorkspaceStore,
+    connection: &spanbay_store::DbConnection,
     session: AgentSession,
     window: AgentPathWindow,
     live: Option<LiveRunSnapshot>,
 ) -> Result<AgentSessionDetail, AppError> {
     let mut messages = window.messages;
-    fill_attachments(state, store, &mut messages)?;
+    fill_attachments(state, connection, &mut messages)?;
     let on_page: HashSet<&str> = messages.iter().map(|message| message.id.as_str()).collect();
-    let tool_calls = store
-        .list_tool_calls(&session.id)
-        .map_err(into_app_error)?
+    let tool_calls = agent::list_tool_calls(connection, &session.id)?
         .into_iter()
         .filter(|call| {
             call.message_id
@@ -375,14 +369,10 @@ fn detail(
                 .is_some_and(|id| on_page.contains(id))
         })
         .collect();
-    let runs = store
-        .list_agent_runs(Some(&session.id), true, MAX_RUNS)
-        .map_err(into_app_error)?;
+    let runs = agent::list_agent_runs(connection, Some(&session.id), true, MAX_RUNS)?;
     let queue_paused = state.agent.runs.queue_paused(&session.id).then_some(true);
     let plan_mode = state.agent.plan_active(&session.id).then_some(true);
-    let cost_by_currency = store
-        .agent_session_cost_by_currency(&session.id)
-        .map_err(into_app_error)?;
+    let cost_by_currency = agent::agent_session_cost_by_currency(connection, &session.id)?;
     Ok(AgentSessionDetail {
         session,
         messages,
@@ -400,15 +390,14 @@ fn detail(
 /// The newest page of the active path.
 fn newest_page(
     state: &AppState,
-    store: &WorkspaceStore,
+    connection: &spanbay_store::DbConnection,
     session: AgentSession,
 ) -> Result<AgentSessionDetail, AppError> {
-    let (messages, has_before) = store
-        .list_active_path_page(&session.id, None, DEFAULT_PAGE_TURNS)
-        .map_err(into_app_error)?;
+    let (messages, has_before) =
+        agent::list_active_path_page(connection, &session.id, None, DEFAULT_PAGE_TURNS)?;
     detail(
         state,
-        store,
+        connection,
         session,
         AgentPathWindow {
             messages,
@@ -438,41 +427,35 @@ pub fn agent_session_get_impl(
 ) -> Result<AgentSessionDetail, AppError> {
     // Before any store read: a message stored after this point is announced by a later event.
     let live = live_run(state, session_id);
-    let store = state.store();
+    let store = state.db().conn()?;
     let mut session = live_session(&store, session_id)?;
     let limit = request
         .limit
         .unwrap_or(DEFAULT_PAGE_TURNS)
         .clamp(1, MAX_PAGE_TURNS);
     if let Some(message_id) = &request.around_message_id {
-        let mut window = store
-            .list_active_path_around(session_id, message_id, limit)
-            .map_err(into_app_error)?;
+        let mut window = agent::list_active_path_around(&store, session_id, message_id, limit)?;
         if window.is_none() {
             // A hit on another branch: switch to it, like the branch switcher does.
-            ensure_idle(state, &store, session_id)?;
-            store
-                .set_head(session_id, message_id)
-                .map_err(into_app_error)?
-                .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+            // The idle check and the write are one transaction: a run cannot start in between.
+            write(&store, |tx| -> Result<_, AppError> {
+                ensure_idle(state, tx, session_id)?;
+                Ok(agent::set_head(tx, session_id, message_id)?)
+            })?
+            .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
             session = live_session(&store, session_id)?;
-            window = store
-                .list_active_path_around(session_id, message_id, limit)
-                .map_err(into_app_error)?;
+            window = agent::list_active_path_around(&store, session_id, message_id, limit)?;
         }
         let window =
             window.ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
         return detail(state, &store, session, window, live);
     }
     if let Some(after_seq) = request.after_seq {
-        let window = store
-            .list_active_path_after(session_id, after_seq, limit)
-            .map_err(into_app_error)?;
+        let window = agent::list_active_path_after(&store, session_id, after_seq, limit)?;
         return detail(state, &store, session, window, live);
     }
-    let (messages, has_before) = store
-        .list_active_path_page(session_id, request.before_seq, limit)
-        .map_err(into_app_error)?;
+    let (messages, has_before) =
+        agent::list_active_path_page(&store, session_id, request.before_seq, limit)?;
     detail(
         state,
         &store,
@@ -495,10 +478,12 @@ pub fn agent_session_list_impl(
     limit: Option<u32>,
     cursor: Option<String>,
 ) -> Result<AgentSessionPage, AppError> {
-    state
-        .store()
-        .list_agent_sessions(&filter.unwrap_or_default(), limit, cursor.as_deref())
-        .map_err(into_app_error)
+    Ok(agent::list_agent_sessions(
+        &*state.db().conn()?,
+        &filter.unwrap_or_default(),
+        limit,
+        cursor.as_deref(),
+    )?)
 }
 
 /// Applies `patch` to a session: title (which locks automatic titling unless the patch says
@@ -580,12 +565,14 @@ pub fn agent_session_update_impl(
         session.archived_at_ms = archived.then(|| session.archived_at_ms.unwrap_or(now));
     }
     session.updated_at_ms = now;
-    let store = state.store();
-    store.save_agent_session(&session).map_err(into_app_error)?;
+    state.db().write(|tx| -> Result<(), AppError> {
+        agent::save_agent_session(tx, &session)?;
+        if let Some(todos) = &patch.todos {
+            agent::save_session_todos(tx, session_id, todos)?;
+        }
+        Ok(())
+    })?;
     if let Some(todos) = patch.todos {
-        store
-            .save_session_todos(session_id, &todos)
-            .map_err(into_app_error)?;
         session.todos = todos;
     }
     Ok(session)
@@ -598,11 +585,11 @@ pub fn agent_session_update_impl(
 /// processes are killed; the rows themselves go at the startup purge, together with what lives
 /// outside the database.
 pub fn agent_session_delete_impl(state: &AppState, session_id: &str) -> Result<(), AppError> {
-    if state
-        .agent
-        .cancel_and_soft_delete(&state.store(), session_id, current_time_ms())
-        .map_err(into_app_error)?
-    {
+    if state.db().write(|tx| {
+        state
+            .agent
+            .cancel_and_soft_delete(tx, session_id, current_time_ms())
+    })? {
         Ok(())
     } else {
         Err(AppError::not_found(format!(
@@ -618,9 +605,8 @@ pub fn agent_session_restore_impl(
     session_id: &str,
 ) -> Result<AgentSession, AppError> {
     if !state
-        .store()
-        .restore_session(session_id)
-        .map_err(into_app_error)?
+        .db()
+        .write(|tx| agent::restore_session(tx, session_id))?
     {
         return Err(AppError::not_found(format!(
             "no deleted chat session {session_id} to restore"
@@ -630,17 +616,16 @@ pub fn agent_session_restore_impl(
 }
 
 /// Finds `query` in the messages of every live chat (archived ones too), at most 20 hits, one per
-/// chat, newest first; see [`WorkspaceStore::search_agent_messages`]. A chat whose only matches
+/// chat, newest first; see [`spanbay_store::agent::search_agent_messages`]. A chat whose only matches
 /// are inside tool results has `in_tool_output` set on its hit.
 pub fn agent_session_search_impl(
     state: &AppState,
     query: &str,
     limit: Option<u32>,
 ) -> Result<Vec<SessionSearchHit>, AppError> {
-    state
-        .store()
-        .search_agent_messages(query, limit.unwrap_or(DEFAULT_SEARCH_HITS))
-        .map_err(into_app_error)
+    Ok(state.db().read(|connection| {
+        agent::search_agent_messages(connection, query, limit.unwrap_or(DEFAULT_SEARCH_HITS))
+    })?)
 }
 
 /// Dismisses the one-time inline note of a chat; returns whether it had one.
@@ -648,11 +633,11 @@ pub fn agent_session_dismiss_notice_impl(
     state: &AppState,
     session_id: &str,
 ) -> Result<bool, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     live_session(&store, session_id)?;
-    store
-        .clear_session_notice(session_id)
-        .map_err(into_app_error)
+    Ok(write(&store, |tx| {
+        agent::clear_session_notice(tx, session_id)
+    })?)
 }
 
 /// Binds a chat to a SpanBay workspace and environment: its SpanBay tools act there from now on,
@@ -669,16 +654,15 @@ pub fn agent_session_bind_spanbay_impl(
     workspace_id: &str,
     environment_id: Option<String>,
 ) -> Result<AgentSession, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     let session = live_session(&store, session_id)?;
     ensure_workspace_exists(&store, workspace_id)?;
     if let Some(environment) = &environment_id {
-        let found = store
-            .get_environment(
-                &WorkspaceId::new(workspace_id).map_err(into_app_error)?,
-                &EnvironmentId::new(environment).map_err(into_app_error)?,
-            )
-            .map_err(into_app_error)?;
+        let found = workspace::get_environment(
+            &store,
+            &WorkspaceId::new(workspace_id)?,
+            &EnvironmentId::new(environment)?,
+        )?;
         if found.is_none() {
             return Err(AppError::not_found(format!(
                 "environment {environment} not found"
@@ -690,26 +674,30 @@ pub fn agent_session_bind_spanbay_impl(
     {
         return Ok(session);
     }
-    ensure_idle(state, &store, session_id)?;
-    store
-        .set_session_spanbay_binding(
+    // The idle check and the write are one transaction: a run cannot start in between.
+    write(&store, |tx| -> Result<_, AppError> {
+        ensure_idle(state, tx, session_id)?;
+        Ok(agent::set_session_spanbay_binding(
+            tx,
             session_id,
             Some(&SpanBayBinding {
                 workspace_id: workspace_id.to_owned(),
                 environment_id,
             }),
-        )
-        .map_err(into_app_error)?;
+        )?)
+    })?;
     live_session(&store, session_id)
 }
 
 /// Refuses while the chat answers. A run registers in memory before its row exists, so both
 /// views are consulted: the registry first (it covers the whole run), then the store.
-fn ensure_idle(state: &AppState, store: &WorkspaceStore, session_id: &str) -> Result<(), AppError> {
+fn ensure_idle(
+    state: &AppState,
+    connection: &spanbay_store::DbConnection,
+    session_id: &str,
+) -> Result<(), AppError> {
     if state.agent.runs.active_for_session(session_id).is_some()
-        || store
-            .has_active_agent_run(session_id)
-            .map_err(into_app_error)?
+        || agent::has_active_agent_run(connection, session_id)?
     {
         Err(AppError::conflict("this chat is already answering"))
     } else {
@@ -726,13 +714,14 @@ pub(crate) fn agent_session_set_head_impl(
     session_id: &str,
     message_id: &str,
 ) -> Result<AgentSessionDetail, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     live_session(&store, session_id)?;
-    ensure_idle(state, &store, session_id)?;
-    store
-        .set_head(session_id, message_id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+    // The idle check and the write are one transaction: a run cannot start in between.
+    write(&store, |tx| -> Result<_, AppError> {
+        ensure_idle(state, tx, session_id)?;
+        Ok(agent::set_head(tx, session_id, message_id)?)
+    })?
+    .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     let session = live_session(&store, session_id)?;
     newest_page(state, &store, session)
 }
@@ -744,28 +733,27 @@ pub(crate) fn agent_session_delete_message_preview_impl(
     session_id: &str,
     message_id: &str,
 ) -> Result<MessageDeletion, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     live_session(&store, session_id)?;
-    store
-        .preview_message_deletion(session_id, message_id)
-        .map_err(into_app_error)?
+    agent::preview_message_deletion(&store, session_id, message_id)?
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))
 }
 
-/// Deletes a message and everything below it (see [`WorkspaceStore::delete_message`]) and
+/// Deletes a message and everything below it (see [`spanbay_store::agent::delete_message`]) and
 /// returns the session's newest page. Refused while a run is active.
 pub fn agent_session_delete_message_impl(
     state: &AppState,
     session_id: &str,
     message_id: &str,
 ) -> Result<AgentSessionDetail, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     live_session(&store, session_id)?;
-    ensure_idle(state, &store, session_id)?;
-    store
-        .delete_message(session_id, message_id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+    // The idle check and the write are one transaction: a run cannot start in between.
+    write(&store, |tx| -> Result<_, AppError> {
+        ensure_idle(state, tx, session_id)?;
+        Ok(agent::delete_message(tx, session_id, message_id)?)
+    })?
+    .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     let session = live_session(&store, session_id)?;
     newest_page(state, &store, session)
 }
@@ -783,11 +771,9 @@ pub fn agent_session_branch_impl(
     message_id: &str,
     title: Option<String>,
 ) -> Result<AgentSession, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     let source = live_session(&store, session_id)?;
-    if let Some(target) = store
-        .get_agent_message(session_id, message_id)
-        .map_err(into_app_error)?
+    if let Some(target) = agent::get_agent_message(&store, session_id, message_id)?
         && target.role == AgentRole::User
         && !target.is_turn_boundary()
     {
@@ -810,10 +796,10 @@ pub fn agent_session_branch_impl(
         updated_at_ms: now,
         ..source
     };
-    store
-        .branch_session(session_id, message_id, &branch)
-        .map_err(into_app_error)?
-        .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))
+    write(&store, |tx| {
+        agent::branch_session(tx, session_id, message_id, &branch)
+    })?
+    .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))
 }
 
 /// The default title of a branch of a chat titled `source`: the same title, with the
@@ -836,26 +822,26 @@ pub fn agent_message_prepare_edit_impl(
     parts: Vec<HubPart>,
 ) -> Result<AgentMessage, AppError> {
     validate_user_parts(&parts)?;
-    let store = state.store();
+    let store = state.db().conn()?;
     live_session(&store, session_id)?;
-    ensure_idle(state, &store, session_id)?;
-    let old = store
-        .get_agent_message(session_id, message_id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
-    if !old.is_turn_boundary() {
-        return Err(AppError::validation(
-            "only a message you wrote that opens a turn can be edited",
-        ));
-    }
-    let meta = AgentMessageMeta {
-        skills: old.meta.skills,
-        ..AgentMessageMeta::default()
-    };
-    let mut message = store
-        .create_sibling_user_message(session_id, message_id, parts, meta)
-        .map_err(into_app_error)?
-        .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+    let mut message = write(&store, |tx| -> Result<_, AppError> {
+        ensure_idle(state, tx, session_id)?;
+        let old = agent::get_agent_message(tx, session_id, message_id)?
+            .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+        if !old.is_turn_boundary() {
+            return Err(AppError::validation(
+                "only a message you wrote that opens a turn can be edited",
+            ));
+        }
+        let meta = AgentMessageMeta {
+            skills: old.meta.skills,
+            ..AgentMessageMeta::default()
+        };
+        Ok(agent::create_sibling_user_message(
+            tx, session_id, message_id, parts, meta,
+        )?)
+    })?
+    .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     fill_attachments(state, &store, std::slice::from_mut(&mut message))?;
     Ok(message)
 }
@@ -868,13 +854,13 @@ pub fn agent_message_prepare_retry_impl(
     session_id: &str,
     message_id: &str,
 ) -> Result<AgentMessage, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     live_session(&store, session_id)?;
-    ensure_idle(state, &store, session_id)?;
-    let mut message = store
-        .prepare_retry(session_id, message_id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+    let mut message = write(&store, |tx| -> Result<_, AppError> {
+        ensure_idle(state, tx, session_id)?;
+        Ok(agent::prepare_retry(tx, session_id, message_id)?)
+    })?
+    .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
     fill_attachments(state, &store, std::slice::from_mut(&mut message))?;
     Ok(message)
 }
@@ -1012,7 +998,7 @@ struct SessionExport<'a> {
 }
 
 /// The export with known secret values, credential fields and token shapes replaced,
-/// and how many it replaced. The secret store is read after the store lock is released.
+/// and how many it replaced. The secret store is read after the connection is returned.
 fn redacted_export(
     state: &AppState,
     session_id: &str,
@@ -1058,29 +1044,23 @@ fn raw_export(
     session_id: &str,
     format: AgentExportFormat,
 ) -> Result<String, AppError> {
-    let store = state.store();
+    let store = state.db().conn()?;
     let session = live_session(&store, session_id)?;
     match format {
         AgentExportFormat::Markdown => {
-            let mut path = store.list_active_path(session_id).map_err(into_app_error)?;
+            let mut path = agent::list_active_path(&store, session_id)?;
             fill_attachments(state, &store, &mut path)?;
             drop(store);
             Ok(markdown(&session, &path))
         }
         AgentExportFormat::Json => {
-            let mut messages = store
-                .list_agent_messages(session_id)
-                .map_err(into_app_error)?;
+            let mut messages = agent::list_agent_messages(&store, session_id)?;
             fill_attachments(state, &store, &mut messages)?;
-            let active: Vec<String> = store
-                .list_active_path(session_id)
-                .map_err(into_app_error)?
+            let active: Vec<String> = agent::list_active_path(&store, session_id)?
                 .into_iter()
                 .map(|message| message.id)
                 .collect();
-            let runs = store
-                .list_agent_runs(Some(session_id), false, MAX_RUNS)
-                .map_err(into_app_error)?;
+            let runs = agent::list_agent_runs(&store, Some(session_id), false, MAX_RUNS)?;
             drop(store);
             serde_json::to_string_pretty(&SessionExport {
                 session: &session,

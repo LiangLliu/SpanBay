@@ -12,9 +12,8 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use spanbay_store::agent;
 use url::Url;
-
-use crate::agent::untrusted::sanitize_untrusted;
 
 use crate::agent::fetch::{MAX_URL_CHARS, fetch_readable_with_ca};
 use crate::agent::limits::FETCHES_PER_RUN;
@@ -25,6 +24,7 @@ use crate::agent::tools::{
     AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSource,
     ToolSpec,
 };
+use crate::agent::untrusted::sanitize_untrusted;
 use crate::agent_tools::spanbay::common::RunLimit;
 use crate::app::AppState;
 use crate::error::AppError;
@@ -322,10 +322,7 @@ fn kept_page(
     offset: u64,
     cap: usize,
 ) -> Result<String, AppError> {
-    let calls = state
-        .store()
-        .list_tool_calls(session_id)
-        .map_err(|error| AppError::database(error.to_string()))?;
+    let calls = agent::list_tool_calls(&*state.db().conn()?, session_id)?;
     let handle = calls
         .iter()
         .rev()

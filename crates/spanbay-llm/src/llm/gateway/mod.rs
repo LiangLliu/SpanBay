@@ -481,9 +481,8 @@ impl GatewayManager {
             .map_err(|error| failure("invalid_settings", configured, error))?;
         check_entropy(configured, getrandom::fill)?;
         // Fail early and visibly: an unreachable database would otherwise fail every request.
-        llm.db()
-            .open()
-            .map_err(|error| failure("database_unavailable", configured, error))?;
+        llm.conn()
+            .map_err(|error| failure("database_unavailable", configured, error.into()))?;
         let address = if lan {
             Ipv4Addr::UNSPECIFIED
         } else {

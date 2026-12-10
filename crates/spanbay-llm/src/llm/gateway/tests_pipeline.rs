@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use spanbay_store::write;
 
 use super::tests::{
     Canned, Fake, Harness, Reply, Resp, TOKEN, canned_json, canned_sse, decode_stream, frame,
@@ -270,9 +271,15 @@ async fn capability_skip_refused_features_and_visible_drops() {
 
     let mut capabilities = ModelCapabilities::default();
     capabilities.apply(Capability::Vision, false, CapabilitySource::UserOverride);
-    store::set_model_capabilities_override(&h.db, "a", "ma", &capabilities).unwrap();
+    write(&h.db, |tx| {
+        store::set_model_capabilities_override(tx, "a", "ma", &capabilities)
+    })
+    .unwrap();
     capabilities.apply(Capability::Vision, true, CapabilitySource::UserOverride);
-    store::set_model_capabilities_override(&h.db, "b", "mb", &capabilities).unwrap();
+    write(&h.db, |tx| {
+        store::set_model_capabilities_override(tx, "b", "mb", &capabilities)
+    })
+    .unwrap();
     h.llm.touch();
 
     let img = json!({"model": "a/ma", "messages": [{"role": "user", "content": [
@@ -427,7 +434,7 @@ async fn a_bare_unknown_model_name_goes_to_the_clients_default_model_when_it_opt
         extend: Vec::new(),
         unknown_model_to_default: Some(true),
     };
-    store::grant_model(&h.db, "gc_base", &grant).unwrap();
+    write(&h.db, |tx| store::grant_model(tx, "gc_base", &grant)).unwrap();
     h.llm.touch();
     assert_eq!(send(&h, MSG, "x", &haiku, false).await.status, 200);
     assert_eq!(up.requests().last().unwrap().body["model"], "claude");

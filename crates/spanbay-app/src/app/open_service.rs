@@ -12,14 +12,16 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use spanbay_store::{agent, workspace};
+
 use crate::agent::attachments::sniff;
 use crate::agent::model::AttachmentKind;
 use crate::crypto::sha256_hex;
 use crate::error::AppError;
 use crate::platform::{HostOs, create_private_dir_all, write_atomic};
 
+use super::AppState;
 use super::reveal_service::{is_allowed, launch, resolve_absolute, reveal_command};
-use super::{AppState, into_app_error};
 
 /// Extensions (lowercase) of plain documents and images that are opened with the default
 /// application. Everything else is revealed instead: an operating system may run, interpret or
@@ -46,10 +48,7 @@ fn is_openable(target: &Path) -> bool {
 /// longer exists.
 pub fn open_path_validate(state: &AppState, path: &str) -> Result<PathBuf, AppError> {
     let target = resolve_absolute(path)?;
-    let folders: Vec<PathBuf> = state
-        .store()
-        .agent_session_folders()
-        .map_err(into_app_error)?
+    let folders: Vec<PathBuf> = workspace::agent_session_folders(&*state.db().conn()?)?
         .into_iter()
         .map(PathBuf::from)
         .collect();
@@ -169,10 +168,7 @@ fn stage_open_bytes(state: &AppState, bytes: &[u8], media_type: &str) -> Result<
 /// Stages the blob of `id` under `<data_dir>/tmp/open/<sha256>.<ext>` using only its stored hash
 /// and sniffed MIME type (never its display name or an external path).
 fn stage_attachment_for_open(state: &AppState, id: &str) -> Result<PathBuf, AppError> {
-    let attachment = state
-        .store()
-        .get_attachment(id)
-        .map_err(into_app_error)?
+    let attachment = agent::get_attachment(&*state.db().conn()?, id)?
         .ok_or_else(|| AppError::not_found(format!("attachment {id} not found")))?;
     if attachment.removed {
         return Err(AppError::not_found(format!("attachment {id} was removed")));
@@ -256,37 +252,42 @@ mod tests {
         let state = AppState::open(top.join("data").join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
         state
-            .store()
-            .save_agent_session(&AgentSession {
-                id: "s-open".to_owned(),
-                title: "chat".to_owned(),
-                target: None,
-                workspace_dir: Some(folder.to_string_lossy().into_owned()),
-                permission_mode: ToolApproval::Ask,
-                reasoning_effort: None,
-                disabled_tools: Vec::new(),
-                disabled_skills: Vec::new(),
-                web_enabled: false,
-                title_locked: false,
-                head_message_id: None,
-                pinned_at_ms: None,
-                archived_at_ms: None,
-                deleted_at_ms: None,
-                forked_from: None,
-                forked_from_message_id: None,
-                parent_session_id: None,
-                parent_run_id: None,
-                todos: Vec::new(),
-                total_usage: Default::default(),
-                total_cost_micro_usd: 0,
-                last_context_tokens: 0,
-                created_at_ms: 1,
-                updated_at_ms: 1,
-                spanbay_workspace_id: None,
-                spanbay_environment_id: None,
-                spanbay_workspace_name: None,
-                notice: None,
-                instructions: None,
+            .db()
+            .write(|tx| {
+                agent::save_agent_session(
+                    tx,
+                    &AgentSession {
+                        id: "s-open".to_owned(),
+                        title: "chat".to_owned(),
+                        target: None,
+                        workspace_dir: Some(folder.to_string_lossy().into_owned()),
+                        permission_mode: ToolApproval::Ask,
+                        reasoning_effort: None,
+                        disabled_tools: Vec::new(),
+                        disabled_skills: Vec::new(),
+                        web_enabled: false,
+                        title_locked: false,
+                        head_message_id: None,
+                        pinned_at_ms: None,
+                        archived_at_ms: None,
+                        deleted_at_ms: None,
+                        forked_from: None,
+                        forked_from_message_id: None,
+                        parent_session_id: None,
+                        parent_run_id: None,
+                        todos: Vec::new(),
+                        total_usage: Default::default(),
+                        total_cost_micro_usd: 0,
+                        last_context_tokens: 0,
+                        created_at_ms: 1,
+                        updated_at_ms: 1,
+                        spanbay_workspace_id: None,
+                        spanbay_environment_id: None,
+                        spanbay_workspace_name: None,
+                        notice: None,
+                        instructions: None,
+                    },
+                )
             })
             .unwrap();
         let ok = |path: &Path| open_path_validate(&state, &path.to_string_lossy()).is_ok();
@@ -387,20 +388,25 @@ mod tests {
             .ingest("../../evil.sh", "text/x-shellscript", b"echo hi\n")
             .unwrap();
         state
-            .store()
-            .insert_attachment(&AgentAttachment {
-                id: "att-script".to_owned(),
-                sha256: ingested.sha256,
-                name: "evil.sh".to_owned(),
-                media_type: ingested.media_type,
-                size_bytes: ingested.size_bytes,
-                kind: ingested.kind,
-                width: None,
-                height: None,
-                thumb_data_url: None,
-                lines: ingested.lines,
-                created_at_ms: 1,
-                removed: false,
+            .db()
+            .write(|tx| {
+                agent::insert_attachment(
+                    tx,
+                    &AgentAttachment {
+                        id: "att-script".to_owned(),
+                        sha256: ingested.sha256,
+                        name: "evil.sh".to_owned(),
+                        media_type: ingested.media_type,
+                        size_bytes: ingested.size_bytes,
+                        kind: ingested.kind,
+                        width: None,
+                        height: None,
+                        thumb_data_url: None,
+                        lines: ingested.lines,
+                        created_at_ms: 1,
+                        removed: false,
+                    },
+                )
             })
             .unwrap();
         let staged_script = stage_attachment_for_open(&state, "att-script").unwrap();
@@ -412,24 +418,29 @@ mod tests {
         assert_eq!(std::fs::read(&staged_script).unwrap(), b"echo hi\n");
 
         state
-            .store()
-            .insert_attachment(&AgentAttachment {
-                id: "att-removed".to_owned(),
-                sha256: staged_script
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                name: "gone.txt".to_owned(),
-                media_type: "text/plain".to_owned(),
-                size_bytes: 8,
-                kind: AttachmentKind::Text,
-                width: None,
-                height: None,
-                thumb_data_url: None,
-                lines: Some(1),
-                created_at_ms: 2,
-                removed: true,
+            .db()
+            .write(|tx| {
+                agent::insert_attachment(
+                    tx,
+                    &AgentAttachment {
+                        id: "att-removed".to_owned(),
+                        sha256: staged_script
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or_default()
+                            .to_owned(),
+                        name: "gone.txt".to_owned(),
+                        media_type: "text/plain".to_owned(),
+                        size_bytes: 8,
+                        kind: AttachmentKind::Text,
+                        width: None,
+                        height: None,
+                        thumb_data_url: None,
+                        lines: Some(1),
+                        created_at_ms: 2,
+                        removed: true,
+                    },
+                )
             })
             .unwrap();
         assert!(matches!(

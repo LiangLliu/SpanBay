@@ -147,7 +147,7 @@ pub(super) async fn record(
     let runtime = Arc::clone(runtime);
     tokio::task::spawn_blocking(move || {
         queue.flush();
-        let connection = runtime.db().open().ok()?;
+        let connection = runtime.conn().ok()?;
         store::log_id_for_request_id(&connection, &rq)
             .ok()
             .flatten()

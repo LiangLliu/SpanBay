@@ -10,17 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[cfg(test)]
-use super::atomic;
 #[cfg(test)]
 use super::providers::get_provider;
-use super::{Provider, db, json_text};
-use crate::llm::balance_state::{CustomBalanceQuery, CustomHeaderRef, ResolvedHeaders};
-use crate::llm::providers::origin_label;
-use crate::llm::wire::Quirks;
-use crate::storage::{resolve_global_scopes_on, secrets};
-use spanbay_base::error::AppError;
+use super::{Provider, json_text};
+use crate::secrets;
+use crate::workspace::resolve_global_scopes;
+use crate::{StorageError, Tx};
 use spanbay_base::secrets::SecretRef;
+use spanbay_llm_domain::llm::balance_state::{
+    CustomBalanceQuery, CustomHeaderRef, ResolvedHeaders,
+};
+use spanbay_llm_domain::llm::providers::origin_label;
 use spanbay_model::variables::{contains_global_ref, resolve_global_template};
+use spanbay_model::wire::Quirks;
 
 /// What opens a placeholder; a header value holding it must be exactly this provider's own.
 pub(super) const PLACEHOLDER_OPEN: &str = "{{secret:";
@@ -41,25 +43,25 @@ pub(super) fn proxy_secret(provider_id: &str) -> SecretRef {
 /// returns the masked URL (keeping any stored password when the URL is already masked).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn split_proxy_password(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     proxy_url: &str,
     now_ms: i64,
-) -> Result<String, AppError> {
+) -> Result<String, StorageError> {
     let proxy_url = proxy_url.trim();
     let reference = proxy_secret(provider_id);
     if contains_global_ref(proxy_url) {
         // Keep `{{global.KEY}}` template intact rather than duplicating into provider vault.
-        secrets::delete(connection, reference.as_str())?;
+        secrets::delete(tx, reference.as_str())?;
         return Ok(proxy_url.to_owned());
     }
     let split = spanbay_base::proxy_url::split(proxy_url);
     if let Some(password) = split.password {
-        secrets::put(connection, reference.as_str(), &password, now_ms)?;
+        secrets::put(tx, reference.as_str(), &password, now_ms)?;
     } else if !split.is_masked {
-        secrets::delete(connection, reference.as_str())?;
+        secrets::delete(tx, reference.as_str())?;
     }
     Ok(split.masked)
 }
@@ -69,7 +71,7 @@ pub(super) fn split_proxy_password(
 pub(super) fn hydrate_proxy(
     connection: &Connection,
     provider: &mut Provider,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     if provider.proxy_url.is_empty() || contains_global_ref(&provider.proxy_url) {
         return Ok(());
     }
@@ -86,13 +88,13 @@ pub(super) fn hydrate_proxy(
 /// or key's secret.
 ///
 /// # Errors
-/// [`AppError::Validation`] naming the header (never its value).
+/// [`StorageError::Validation`] naming the header (never its value).
 pub(super) fn split_extra_headers(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     quirks: &Quirks,
     now_ms: i64,
-) -> Result<Quirks, AppError> {
+) -> Result<Quirks, StorageError> {
     let mut split = quirks.clone();
     for (name, value) in &mut split.extra_headers {
         let own = header_secret(provider_id, name);
@@ -100,40 +102,42 @@ pub(super) fn split_extra_headers(
             continue;
         }
         if value.contains(PLACEHOLDER_OPEN) {
-            return Err(AppError::validation(format!(
+            return Err(StorageError::validation(format!(
                 "the {name} header cannot reference a secret"
             )));
         }
         if contains_global_ref(value) {
-            secrets::delete(connection, own.as_str())?;
+            secrets::delete(tx, own.as_str())?;
             continue;
         }
         if value.is_empty() {
-            secrets::delete(connection, own.as_str())?;
+            secrets::delete(tx, own.as_str())?;
             continue;
         }
-        secrets::put(connection, own.as_str(), value, now_ms)?;
+        secrets::put(tx, own.as_str(), value, now_ms)?;
         *value = own.placeholder();
     }
-    if let Some(stored) = stored_quirks(connection, provider_id)? {
+    if let Some(stored) = stored_quirks(tx, provider_id)? {
         for name in stored.extra_headers.keys() {
             if !split.extra_headers.contains_key(name) {
-                secrets::delete(connection, header_secret(provider_id, name).as_str())?;
+                secrets::delete(tx, header_secret(provider_id, name).as_str())?;
             }
         }
     }
     Ok(split)
 }
 
-fn stored_quirks(connection: &Connection, provider_id: &str) -> Result<Option<Quirks>, AppError> {
+fn stored_quirks(
+    connection: &Connection,
+    provider_id: &str,
+) -> Result<Option<Quirks>, StorageError> {
     let text: Option<String> = connection
         .query_row(
             "SELECT quirks_json FROM llm_providers WHERE id = ?1",
             params![provider_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(db)?;
+        .optional()?;
     // An unreadable stored value only means there is nothing to compare against.
     Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
 }
@@ -142,12 +146,12 @@ fn stored_quirks(connection: &Connection, provider_id: &str) -> Result<Option<Qu
 /// resolved, ready to send.
 ///
 /// # Errors
-/// [`AppError::Validation`] naming the header when its secret or global variable is missing or its
+/// [`StorageError::Validation`] naming the header when its secret or global variable is missing or its
 /// value references a secret that is not the header's own.
 pub fn resolve_provider_headers(
     connection: &Connection,
     provider: &Provider,
-) -> Result<BTreeMap<String, String>, AppError> {
+) -> Result<BTreeMap<String, String>, StorageError> {
     let mut global_scopes = None;
     resolve_provider_headers_with_scopes(connection, provider, &mut global_scopes)
 }
@@ -157,7 +161,7 @@ pub fn resolve_provider_headers_with_scopes(
     connection: &Connection,
     provider: &Provider,
     global_scopes: &mut Option<spanbay_model::variables::VariableScopes>,
-) -> Result<BTreeMap<String, String>, AppError> {
+) -> Result<BTreeMap<String, String>, StorageError> {
     let references: Vec<String> = provider
         .quirks
         .extra_headers
@@ -173,10 +177,10 @@ pub fn resolve_provider_headers_with_scopes(
         let own = header_secret(&provider.id, name);
         let text = if *value == own.placeholder() {
             stored_values.remove(own.as_str()).ok_or_else(|| {
-                AppError::validation(format!("the secret of the {name} header is missing"))
+                StorageError::validation(format!("the secret of the {name} header is missing"))
             })?
         } else if value.contains(PLACEHOLDER_OPEN) {
-            return Err(AppError::validation(format!(
+            return Err(StorageError::validation(format!(
                 "the {name} header references a secret that is not its own"
             )));
         } else {
@@ -185,10 +189,11 @@ pub fn resolve_provider_headers_with_scopes(
         let text = if contains_global_ref(&text) {
             let scopes = match global_scopes.as_ref() {
                 Some(scopes) => scopes,
-                None => global_scopes.insert(resolve_global_scopes_on(connection)?),
+                None => global_scopes.insert(resolve_global_scopes(connection)?),
             };
-            resolve_global_template(&text, scopes)
-                .map_err(|error| AppError::validation(format!("the {name} header has {error}")))?
+            resolve_global_template(&text, scopes).map_err(|error| {
+                StorageError::validation(format!("the {name} header has {error}"))
+            })?
         } else {
             text
         };
@@ -200,7 +205,7 @@ pub fn resolve_provider_headers_with_scopes(
 fn stored_balance_headers(
     connection: &Connection,
     provider_id: &str,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<String>, StorageError> {
     Ok(stored_custom_balance(connection, provider_id)?
         .map(|query| {
             query
@@ -216,15 +221,14 @@ fn stored_balance_headers(
 pub(super) fn stored_custom_balance(
     connection: &Connection,
     provider_id: &str,
-) -> Result<Option<CustomBalanceQuery>, AppError> {
+) -> Result<Option<CustomBalanceQuery>, StorageError> {
     let text: Option<Option<String>> = connection
         .query_row(
             "SELECT custom_balance_json FROM llm_providers WHERE id = ?1",
             params![provider_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(db)?;
+        .optional()?;
     Ok(text
         .flatten()
         .and_then(|text| serde_json::from_str(&text).ok()))
@@ -237,22 +241,22 @@ pub(super) fn stored_custom_balance(
 /// secret, and an import that carries the query but not the value still saves the provider.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a query [`CustomBalanceQuery::validate`] refuses.
+/// [`StorageError::Validation`] for a query [`CustomBalanceQuery::validate`] refuses.
 pub(super) fn stored_custom_balance_json(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     query: Option<&CustomBalanceQuery>,
     base_url: &str,
     same_base: bool,
-) -> Result<Option<String>, AppError> {
-    let before = stored_custom_balance(connection, provider_id)?;
+) -> Result<Option<String>, StorageError> {
+    let before = stored_custom_balance(tx, provider_id)?;
     let previous: Vec<String> = before
         .iter()
         .flat_map(|query| query.headers.iter().map(|header| header.name.clone()))
         .collect();
     let scopes = query
         .is_some_and(|query| contains_global_ref(&query.url))
-        .then(|| resolve_global_scopes_on(connection))
+        .then(|| resolve_global_scopes(tx))
         .transpose()?;
     let stored = query
         .map(|query| {
@@ -262,7 +266,7 @@ pub(super) fn stored_custom_balance_json(
                 && contains_global_ref(&for_check.url)
             {
                 for_check.url = resolve_global_template(&for_check.url, scopes).map_err(|err| {
-                    AppError::validation(format!("the custom balance URL has {err}"))
+                    StorageError::validation(format!("the custom balance URL has {err}"))
                 })?;
             }
             // A cross-host confirmation is this machine's, given for one balance URL beside
@@ -273,11 +277,11 @@ pub(super) fn stored_custom_balance_json(
                 && before.as_ref().is_some_and(|before| {
                     before.cross_host && origin_label(&before.url) == origin_label(&query.url)
                 });
-            for_check.validate().map_err(AppError::validation)?;
-            Ok::<_, AppError>(stored)
+            for_check.validate().map_err(StorageError::validation)?;
+            Ok::<_, StorageError>(stored)
         })
         .transpose()?;
-    delete_dropped_balance_secrets(connection, provider_id, &previous, stored.as_ref())?;
+    delete_dropped_balance_secrets(tx, provider_id, &previous, stored.as_ref())?;
     stored.as_ref().map(json_text).transpose()
 }
 
@@ -301,20 +305,17 @@ fn canonical_balance_query(provider_id: &str, query: &CustomBalanceQuery) -> Cus
 
 /// Deletes the header secrets of the `previous` header names that `stored` no longer lists.
 fn delete_dropped_balance_secrets(
-    connection: &Connection,
+    tx: &Tx<'_>,
     provider_id: &str,
     previous: &[String],
     stored: Option<&CustomBalanceQuery>,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let kept: BTreeSet<&str> = stored
         .iter()
         .flat_map(|query| query.headers.iter().map(|header| header.name.as_str()))
         .collect();
     for name in previous.iter().filter(|name| !kept.contains(name.as_str())) {
-        secrets::delete(
-            connection,
-            balance_header_secret(provider_id, name).as_str(),
-        )?;
+        secrets::delete(tx, balance_header_secret(provider_id, name).as_str())?;
     }
     Ok(())
 }
@@ -327,105 +328,103 @@ fn delete_dropped_balance_secrets(
 /// has none yet is an error. Secrets of headers the query no longer lists are deleted.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the provider does not exist, [`AppError::Validation`] for an
+/// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Validation`] for an
 /// invalid query or a header without a value (naming the header, never its value).
 #[cfg(test)]
-pub fn set_custom_balance(
-    connection: &Connection,
+pub(crate) fn set_custom_balance(
+    tx: &Tx<'_>,
     provider_id: &str,
     query: Option<&CustomBalanceQuery>,
     header_values: &BTreeMap<String, String>,
     now_ms: i64,
-) -> Result<(), AppError> {
-    atomic(connection, |connection| {
-        let Some(provider) = get_provider(connection, provider_id)? else {
-            return Err(AppError::not_found(format!(
-                "provider {provider_id} not found"
-            )));
-        };
-        let previous = stored_balance_headers(connection, provider_id)?;
-        let stored = match query {
-            None => None,
-            Some(query) => {
-                let mut stored = canonical_balance_query(provider_id, query);
-                let mut for_check = stored.clone();
-                let need_scopes =
-                    contains_global_ref(&for_check.url) || contains_global_ref(&provider.base_url);
-                let resolved_base = if need_scopes {
-                    let scopes = resolve_global_scopes_on(connection)?;
-                    if contains_global_ref(&for_check.url) {
-                        for_check.url =
-                            resolve_global_template(&for_check.url, &scopes).map_err(|err| {
-                                AppError::validation(format!("the custom balance URL has {err}"))
-                            })?;
-                    }
-                    if contains_global_ref(&provider.base_url) {
-                        spanbay_model::variables::resolve_global_template_lenient(
-                            &provider.base_url,
-                            &scopes,
-                        )
-                    } else {
-                        provider.base_url.clone()
-                    }
+) -> Result<(), StorageError> {
+    let Some(provider) = get_provider(tx, provider_id)? else {
+        return Err(StorageError::not_found(format!(
+            "provider {provider_id} not found"
+        )));
+    };
+    let previous = stored_balance_headers(tx, provider_id)?;
+    let stored = match query {
+        None => None,
+        Some(query) => {
+            let mut stored = canonical_balance_query(provider_id, query);
+            let mut for_check = stored.clone();
+            let need_scopes =
+                contains_global_ref(&for_check.url) || contains_global_ref(&provider.base_url);
+            let resolved_base = if need_scopes {
+                let scopes = resolve_global_scopes(tx)?;
+                if contains_global_ref(&for_check.url) {
+                    for_check.url =
+                        resolve_global_template(&for_check.url, &scopes).map_err(|err| {
+                            StorageError::validation(format!("the custom balance URL has {err}"))
+                        })?;
+                }
+                if contains_global_ref(&provider.base_url) {
+                    spanbay_model::variables::resolve_global_template_lenient(
+                        &provider.base_url,
+                        &scopes,
+                    )
                 } else {
                     provider.base_url.clone()
-                };
-                for_check.validate().map_err(AppError::validation)?;
-                // A query on another host than the provider's needs the user's confirmation, which
-                // is recorded; on the provider's own host the flag is cleared.
-                let cross_host = for_check.is_cross_host(std::slice::from_ref(&resolved_base));
-                if cross_host && !query.cross_host {
-                    return Err(AppError::confirmation_required(
-                        "the balance URL is on another host than the provider: confirm to save it",
-                    ));
                 }
-                stored.cross_host = cross_host;
-                for header in &stored.headers {
-                    match header_values.get(&header.name) {
-                        Some(value) => {
-                            secrets::put(connection, &header.secret_ref, value, now_ms)?;
-                        }
-                        None if secrets::get(connection, &header.secret_ref)?.is_some() => {}
-                        None => {
-                            return Err(AppError::validation(format!(
-                                "the {} header needs a value",
-                                header.name
-                            )));
-                        }
+            } else {
+                provider.base_url.clone()
+            };
+            for_check.validate().map_err(StorageError::validation)?;
+            // A query on another host than the provider's needs the user's confirmation, which
+            // is recorded; on the provider's own host the flag is cleared.
+            let cross_host = for_check.is_cross_host(std::slice::from_ref(&resolved_base));
+            if cross_host && !query.cross_host {
+                return Err(spanbay_base::error::AppError::confirmation_required(
+                    "the balance URL is on another host than the provider: confirm to save it",
+                )
+                .into());
+            }
+            stored.cross_host = cross_host;
+            for header in &stored.headers {
+                match header_values.get(&header.name) {
+                    Some(value) => {
+                        secrets::put(tx, &header.secret_ref, value, now_ms)?;
+                    }
+                    None if secrets::get(tx, &header.secret_ref)?.is_some() => {}
+                    None => {
+                        return Err(StorageError::validation(format!(
+                            "the {} header needs a value",
+                            header.name
+                        )));
                     }
                 }
-                Some(stored)
             }
-        };
-        delete_dropped_balance_secrets(connection, provider_id, &previous, stored.as_ref())?;
-        let json = stored.as_ref().map(json_text).transpose()?;
-        connection
-            .execute(
-                "UPDATE llm_providers SET custom_balance_json = ?2 WHERE id = ?1",
-                params![provider_id, json],
-            )
-            .map_err(db)?;
-        Ok(())
-    })
+            Some(stored)
+        }
+    };
+    delete_dropped_balance_secrets(tx, provider_id, &previous, stored.as_ref())?;
+    let json = stored.as_ref().map(json_text).transpose()?;
+    tx.execute(
+        "UPDATE llm_providers SET custom_balance_json = ?2 WHERE id = ?1",
+        params![provider_id, json],
+    )?;
+    Ok(())
 }
 
 /// The saved custom balance query of a provider with its header values and `{{global.KEY}}`
 /// references resolved, ready for the balance runner; `None` when the provider has no query.
 ///
 /// # Errors
-/// [`AppError::Validation`] naming the header whose secret or global variable is missing.
+/// [`StorageError::Validation`] naming the header whose secret or global variable is missing.
 pub fn resolved_custom_balance(
     connection: &Connection,
     provider_id: &str,
-) -> Result<Option<CustomBalanceQuery>, AppError> {
+) -> Result<Option<CustomBalanceQuery>, StorageError> {
     let Some(mut query) = stored_custom_balance(connection, provider_id)? else {
         return Ok(None);
     };
     let mut global_scopes = None;
     if contains_global_ref(&query.url) {
-        let scopes = global_scopes.insert(resolve_global_scopes_on(connection)?);
-        query.url = resolve_global_template(&query.url, scopes)
-            .map_err(|error| AppError::validation(format!("the custom balance URL has {error}")))?;
+        let scopes = global_scopes.insert(resolve_global_scopes(connection)?);
+        query.url = resolve_global_template(&query.url, scopes).map_err(|error| {
+            StorageError::validation(format!("the custom balance URL has {error}"))
+        })?;
     }
     let mut headers = Vec::with_capacity(query.headers.len());
     for header in &query.headers {
@@ -434,7 +433,7 @@ pub fn resolved_custom_balance(
             balance_header_secret(provider_id, &header.name).as_str(),
         )?
         .ok_or_else(|| {
-            AppError::validation(format!(
+            StorageError::validation(format!(
                 "the secret of the {} header is missing",
                 header.name
             ))
@@ -442,10 +441,10 @@ pub fn resolved_custom_balance(
         let value = if contains_global_ref(&raw_value) {
             let scopes = match global_scopes.as_ref() {
                 Some(scopes) => scopes,
-                None => global_scopes.insert(resolve_global_scopes_on(connection)?),
+                None => global_scopes.insert(resolve_global_scopes(connection)?),
             };
             resolve_global_template(&raw_value, scopes).map_err(|error| {
-                AppError::validation(format!("the {} balance header has {error}", header.name))
+                StorageError::validation(format!("the {} balance header has {error}", header.name))
             })?
         } else {
             raw_value
@@ -470,12 +469,12 @@ pub struct HeaderHints {
 /// an empty string when none is.
 ///
 /// # Errors
-/// [`AppError::Database`] when the secret store cannot be read.
+/// [`StorageError::Sqlite`] when the secret store cannot be read.
 pub fn provider_header_hints(
     connection: &Connection,
     provider: &Provider,
-) -> Result<HeaderHints, AppError> {
-    let hint_of = |reference: &SecretRef| -> Result<String, AppError> {
+) -> Result<HeaderHints, StorageError> {
+    let hint_of = |reference: &SecretRef| -> Result<String, StorageError> {
         Ok(secrets::hint(connection, reference.as_str())?.hint)
     };
     let mut hints = HeaderHints::default();
@@ -502,21 +501,15 @@ pub fn provider_header_hints(
 
 /// Deletes every secret of a provider's own (extra headers, custom balance headers); the secrets
 /// of its keys are deleted by the key code.
-pub(super) fn delete_provider_secrets(
-    connection: &Connection,
-    provider_id: &str,
-) -> Result<(), AppError> {
-    if let Some(quirks) = stored_quirks(connection, provider_id)? {
+pub(super) fn delete_provider_secrets(tx: &Tx<'_>, provider_id: &str) -> Result<(), StorageError> {
+    if let Some(quirks) = stored_quirks(tx, provider_id)? {
         for name in quirks.extra_headers.keys() {
-            secrets::delete(connection, header_secret(provider_id, name).as_str())?;
+            secrets::delete(tx, header_secret(provider_id, name).as_str())?;
         }
     }
-    for name in stored_balance_headers(connection, provider_id)? {
-        secrets::delete(
-            connection,
-            balance_header_secret(provider_id, &name).as_str(),
-        )?;
+    for name in stored_balance_headers(tx, provider_id)? {
+        secrets::delete(tx, balance_header_secret(provider_id, &name).as_str())?;
     }
-    secrets::delete(connection, proxy_secret(provider_id).as_str())?;
+    secrets::delete(tx, proxy_secret(provider_id).as_str())?;
     Ok(())
 }

@@ -260,7 +260,7 @@ async fn run(
     let (input, (provider, provider_id), secrets) =
         crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
             let (input, provider) = bench_input(state, &args, approved)?;
-            let secrets = all_secrets(&state.store())?;
+            let secrets = all_secrets(&*state.db().conn()?)?;
             Ok::<_, AppError>((input, provider, secrets))
         })
         .await??;

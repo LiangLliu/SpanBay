@@ -16,13 +16,14 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::write;
 
 use super::client_rotation::{
     Applier, apps_of, commit, drop_stale, restore_all, rewrite_others, rotated_files, system_apply,
     tidy_kept, with_leftovers,
 };
+use super::current_time_ms;
 use super::overview::token_hint;
-use super::{current_time_ms, with_connection};
 use crate::app::AppState;
 use crate::client_config::{
     self, AppliedFile, ApplyResult, ClientApp, ClientConfigPlan, ClientConfigRequest, ClientStatus,
@@ -220,7 +221,7 @@ fn masked_standin(client: &GatewayClient) -> String {
 }
 
 fn active_hashes(state: &AppState) -> Result<Vec<store::ClientHashEntry>, AppError> {
-    with_connection(state, store::client_hashes_snapshot)
+    Ok(store::client_hashes_snapshot(&*state.db().conn()?)?)
 }
 
 // ------------------------------------------------------------------ detect, inspect
@@ -358,16 +359,17 @@ fn client_progress(
     client: &GatewayClient,
     app: ClientApp,
 ) -> Result<Progress, AppError> {
-    let (written_at, verified_at) = with_connection(state, |connection| {
-        Ok((
+    let (written_at, verified_at) = {
+        let connection = &*state.db().conn()?;
+        (
             store::latest_applied(connection, &client.id)?
                 .into_iter()
                 .filter(|entry| entry.app == app)
                 .map(|entry| entry.applied_at_ms)
                 .max(),
             store::client_verified_at(connection, &client.id)?,
-        ))
-    })?;
+        )
+    };
     let used_since =
         matches!((written_at, client.last_used_ms), (Some(written), Some(used)) if used >= written);
     let first_status = state
@@ -410,7 +412,7 @@ pub(crate) fn llm_client_preview_in(
 ) -> Result<ClientConfigPlan, AppError> {
     let (name, token) = match &input.client_id {
         Some(id) => {
-            let client = with_connection(state, |connection| store::get_client(connection, id))?;
+            let client = store::get_client(&*state.db().conn()?, id)?;
             (client.name.clone(), masked_standin(&client))
         }
         None => {
@@ -512,13 +514,31 @@ fn second_client_name(clients: &[store::ClientHashEntry], name: &str) -> String 
         .unwrap_or_else(|| name.to_owned())
 }
 
-/// Deletes the client created for a Connect that did not complete (revoke first: the store only
-/// deletes revoked clients).
+/// Deletes the client created for a Connect that did not complete. The revoke commits on its own
+/// first, so a failed delete leaves a dead token rather than a live one (the store only deletes
+/// revoked clients); either failure is logged.
 fn discard_client(state: &AppState, client: &GatewayClient) {
-    let _ = with_connection(state, |connection| {
-        store::revoke_client(connection, &client.id, current_time_ms())?;
-        store::delete_client(connection, &client.id)
-    });
+    let warn = |step: &str, error: &dyn std::fmt::Display| {
+        crate::logging::log_line(
+            crate::logging::LogLevel::Warn,
+            "llm.clients",
+            &format!(
+                "could not {step} the discarded client {}: {error}",
+                client.id
+            ),
+        );
+    };
+    match state
+        .db()
+        .write(|tx| store::revoke_client(tx, &client.id, current_time_ms()))
+    {
+        Err(error) => warn("revoke", &error),
+        Ok(_) => {
+            if let Err(error) = state.db().write(|tx| store::delete_client(tx, &client.id)) {
+                warn("delete", &error);
+            }
+        }
+    }
     state
         .llm
         .services
@@ -542,13 +562,14 @@ fn connect_new(
     reviewed: Option<&ClientConfigPlan>,
     apply: Applier<'_>,
 ) -> Result<ClientConnectResult, AppError> {
-    let created = with_connection(state, |connection| {
+    let created = state.db().write(|tx| -> Result<_, AppError> {
+        let now = current_time_ms();
         let created = if replace_revoked {
-            store::create_client_replacing_revoked(connection, input, current_time_ms())?
+            store::create_client_replacing_revoked(tx, input, now)?
         } else {
-            store::create_client(connection, input, current_time_ms())?
+            store::create_client(tx, input, now)?
         };
-        let client = store::grant_model(connection, &created.client.id, grant)?;
+        let client = store::grant_model(tx, &created.client.id, grant)?;
         Ok(store::ClientWithToken { client, ..created })
     })?;
     state.llm.touch();
@@ -568,16 +589,18 @@ fn connect_new(
         }
     };
     if !applied.files.is_empty()
-        && let Err(error) = with_connection(state, |connection| {
-            store::record_applied(
-                connection,
-                &created.client.id,
-                request.app,
-                &applied.files,
-                current_time_ms(),
-            )
-            .map(|_| ())
-        })
+        && let Err(error) = state
+            .db()
+            .write(|tx| {
+                store::record_applied(
+                    tx,
+                    &created.client.id,
+                    request.app,
+                    &applied.files,
+                    current_time_ms(),
+                )
+            })
+            .map_err(AppError::from)
     {
         let left = restore_all(state, home, &vec![(request.app, applied.files.clone())]);
         discard_client(state, &created.client);
@@ -775,7 +798,7 @@ pub(crate) fn llm_client_connect_with(
     let wanted =
         blank_to_none(input.client_name).unwrap_or_else(|| input.app.display_name().to_owned());
     let mut clients = active_hashes(state)?;
-    let first_connect = !with_connection(state, store::has_applied_client_config)?;
+    let first_connect = !store::has_applied_client_config(&*state.db().conn()?)?;
     let existing = clients
         .iter()
         .position(|entry| entry.client.name.eq_ignore_ascii_case(&wanted));
@@ -905,16 +928,12 @@ pub(crate) fn llm_client_rewrite_address_in(
         Clock::system(),
     )?;
     if !applied.files.is_empty() {
-        with_connection(state, |connection| {
-            store::record_applied(
-                connection,
-                &client.id,
-                app,
-                &applied.files,
-                current_time_ms(),
-            )
-            .map(|_| ())
-        })?;
+        state
+            .db()
+            .write(|tx| {
+                store::record_applied(tx, &client.id, app, &applied.files, current_time_ms())
+            })
+            .map(|_| ())?;
         tidy_kept(state, home, &[app]);
     }
     super::clients::clients_changed(state);
@@ -993,9 +1012,7 @@ pub(crate) fn llm_client_restore_in(
     force: bool,
     home: &Path,
 ) -> Result<RestoreResult, AppError> {
-    let entries = with_connection(state, |connection| {
-        store::latest_applied_for_app(connection, app)
-    })?;
+    let entries = store::latest_applied_for_app(&*state.db().conn()?, app)?;
     if entries.is_empty() {
         return Ok(RestoreResult {
             app,
@@ -1018,9 +1035,7 @@ pub(crate) fn llm_client_restore_in(
     )?;
     if !needs_confirmation(&outcomes) {
         let ids: Vec<String> = entries.into_iter().map(|entry| entry.id).collect();
-        with_connection(state, |connection| {
-            store::delete_applied_ids(connection, &ids)
-        })?;
+        state.db().write(|tx| store::delete_applied_ids(tx, &ids))?;
         tidy_kept(state, home, &[app]);
         super::clients::clients_changed(state);
     }
@@ -1072,9 +1087,10 @@ pub(crate) fn llm_client_restore_original_in(
         force,
     )?;
     if force {
-        with_connection(state, |connection| {
-            store::delete_applied_for_app(connection, app).map(|_| ())
-        })?;
+        state
+            .db()
+            .write(|tx| store::delete_applied_for_app(tx, app))
+            .map(|_| ())?;
         tidy_kept(state, home, &[app]);
         super::clients::clients_changed(state);
     }
@@ -1131,14 +1147,12 @@ pub(crate) fn llm_client_managed_list_in(
     state: &AppState,
     home: &Path,
 ) -> Result<Vec<ManagedTool>, AppError> {
-    let clients = with_connection(state, store::list_clients)?;
+    let clients = store::list_clients(&*state.db().conn()?)?;
     let root = backup_root(state, home);
     let clock = Clock::system();
     let mut tools = Vec::new();
     for app in ClientApp::ALL {
-        let entries = with_connection(state, |connection| {
-            store::latest_applied_for_app(connection, app)
-        })?;
+        let entries = store::latest_applied_for_app(&*state.db().conn()?, app)?;
         let kept = client_config::kept_copies(&root, app, clock);
         if entries.is_empty() && kept.is_empty() {
             continue;
@@ -1188,10 +1202,11 @@ pub(crate) fn llm_client_kept_purge_in(
     app: ClientApp,
     home: &Path,
 ) -> Result<usize, AppError> {
-    let referenced = with_connection(state, |connection| {
-        store::prune_history(connection, app, 1)?;
-        store::referenced_backups(connection, app)
-    })?;
+    let referenced = {
+        let connection = &*state.db().conn()?;
+        write(connection, |tx| store::prune_history(tx, app, 1))?;
+        store::referenced_backups(connection, app)?
+    };
     let keep = |path: &str| referenced.iter().any(|known| known == path);
     client_config::purge_kept(&backup_root(state, home), app, &keep, Clock::system())
 }

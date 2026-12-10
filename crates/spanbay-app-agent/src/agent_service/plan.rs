@@ -9,6 +9,8 @@
 //! with the user's localised text. Plan is stored on the chat (`agent_sessions.plan_mode`) and
 //! survives a relaunch; a branch or a sub-agent never inherits it.
 
+use spanbay_store::agent;
+
 use crate::agent::dto::{AgentRunInput, AgentRunStarted};
 use crate::agent::gate::{GateAnswer, GateKind, GatePayload, PlanDecision};
 use crate::agent::model::{AgentSessionPatch, AgentTodoItem, HumanGateBody};
@@ -18,7 +20,7 @@ use crate::settings::ToolApproval;
 use super::host::blocking;
 use super::run::{agent_run_start_impl, dispatch_next};
 use super::sessions::{agent_session_update_impl, load_session};
-use crate::app::{AppState, into_app_error};
+use crate::app::AppState;
 
 /// The first message of the run after Approve plan when the caller sent no text.
 pub const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";
@@ -106,9 +108,9 @@ pub async fn agent_plan_approve_impl(
         let to_store = approved_tasks.clone();
         blocking(state, move |state| {
             state
-                .store()
-                .save_session_todos(&sid, &to_store)
-                .map_err(into_app_error)
+                .db()
+                .write(|tx| agent::save_session_todos(tx, &sid, &to_store))
+                .map_err(AppError::from)
         })
         .await??;
         format!("{text}\n\n{}", format_task_graph_directive(&approved_tasks))
@@ -160,9 +162,9 @@ async fn store_plan(state: &AppState, session_id: &str, on: bool) -> Result<(), 
     let id = session_id.to_owned();
     blocking(state, move |state| {
         state
-            .store()
-            .set_session_plan_mode(&id, on)
-            .map_err(into_app_error)
+            .db()
+            .write(|tx| agent::set_session_plan_mode(tx, &id, on))
+            .map_err(AppError::from)
     })
     .await??;
     state.agent.set_plan(session_id, on);

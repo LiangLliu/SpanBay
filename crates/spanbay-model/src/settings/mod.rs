@@ -2,7 +2,7 @@
 //!
 //! Single responsibility: the settings model, merge-patching with validation, the change event
 //! and the in-memory hub core code reads through. Rows are stored by
-//! [`crate::workspace::storage`]; the use-cases that tie both together live in
+//! `spanbay_store::workspace`; the use-cases that tie both together live in
 //! `app::settings_service`.
 //!
 //! Core consumers call `AppState::settings()` and keep the returned `Arc<Settings>` for the

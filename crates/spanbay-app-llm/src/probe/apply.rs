@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use spanbay_store::DbConnection as Connection;
+use spanbay_store::{DbConnection as Connection, write};
 
 use super::spec::RunDoc;
 use super::types::{ApplyReportDto, ProbeApplyPreviewDto};
@@ -25,7 +25,6 @@ use crate::llm::probe::apply::{
 use crate::llm::probe::capability::derive_capability;
 use crate::llm::probe::{ProbeStatus, ProbeTest};
 use crate::llm::store::{self, EnabledChange, ListedModel, ProbeResult, Provider, UndoReport};
-use crate::with_connection;
 use crate::workspace::variables::uuid_v4;
 
 /// What an apply or its preview reads: the run, its provider and the plan.
@@ -234,7 +233,7 @@ pub fn llm_probe_apply_preview_impl(
     state: &AppState,
     run_id: &str,
 ) -> Result<ProbeApplyPreviewDto, AppError> {
-    let loaded = with_connection(state, |connection| load(connection, run_id))?;
+    let loaded = load(&*state.db().conn()?, run_id)?;
     let empty_reason = if loaded.plan.host_level_failure {
         Some("Nothing to apply, the key failed".to_owned())
     } else if loaded.plan.is_empty() {
@@ -266,9 +265,10 @@ pub fn llm_probe_apply_impl(
     run_id: &str,
     selection: &ApplySelection,
 ) -> Result<ApplyReportDto, AppError> {
-    let report = with_connection(state, |connection| {
-        store::in_write_transaction(connection, |transaction| {
-            let loaded = load(transaction, run_id)?;
+    let report = {
+        let connection = &*state.db().conn()?;
+        write(connection, |tx| -> Result<_, AppError> {
+            let loaded = load(tx, run_id)?;
             let report = loaded.plan.report(selection);
             let provider_id = loaded.provider.id.as_str();
             let now = current_time_ms();
@@ -286,13 +286,8 @@ pub fn llm_probe_apply_impl(
                         only_if_current: None,
                     })
                     .collect();
-                store::set_models_enabled(transaction, provider_id, &writes)?;
-                store::swap_capability_states(
-                    transaction,
-                    provider_id,
-                    &report.capabilities,
-                    false,
-                )?;
+                store::set_models_enabled(tx, provider_id, &writes)?;
+                store::swap_capability_states(tx, provider_id, &report.capabilities, false)?;
                 let ghosts: Vec<(ListedModel, bool)> = report
                     .created
                     .iter()
@@ -306,7 +301,7 @@ pub fn llm_probe_apply_impl(
                         )
                     })
                     .collect();
-                store::insert_models_from_sniff(transaction, provider_id, &ghosts, now)?;
+                store::insert_models_from_sniff(tx, provider_id, &ghosts, now)?;
                 // The run measured these models before they existed: record it now, merged over
                 // the keys as for a stored model (any pass wins, D-276).
                 let measured = measurements(&loaded.results);
@@ -315,25 +310,18 @@ pub fn llm_probe_apply_impl(
                     .filter(|merged| report.created.iter().any(|id| id == merged.model_id))
                 {
                     store::record_measured(
-                        transaction,
+                        tx,
                         provider_id,
                         merged.model_id,
                         &[merged.update],
                         merged.at_ms,
                     )?;
                 }
-                store::record_probe_apply(
-                    transaction,
-                    apply_id,
-                    &loaded.run_id,
-                    provider_id,
-                    &report,
-                    now,
-                )?;
+                store::record_probe_apply(tx, apply_id, &loaded.run_id, provider_id, &report, now)?;
             }
             Ok((apply_id, loaded.run_id, loaded.provider.id, report, now))
-        })
-    })?;
+        })?
+    };
     let (apply_id, run_id, provider_id, report, applied_at_ms) = report;
     if apply_id.is_some() {
         changed(state, &provider_id);
@@ -357,11 +345,13 @@ pub fn llm_probe_apply_impl(
 /// [`AppError::NotFound`] when the operation is not in the log (already undone, or older than
 /// the newest 5).
 pub fn llm_probe_apply_undo_impl(state: &AppState, apply_id: &str) -> Result<UndoReport, AppError> {
-    let (provider_id, report) = with_connection(state, |connection| {
+    let (provider_id, report) = {
+        let connection = &*state.db().conn()?;
         let record = store::get_probe_apply(connection, apply_id)?
             .ok_or_else(|| AppError::not_found(format!("operation {apply_id} not found")))?;
-        store::undo_bulk(connection, apply_id).map(|report| (record.provider_id, report))
-    })?;
+        let report = write(connection, |tx| store::undo_bulk(tx, apply_id))?;
+        (record.provider_id, report)
+    };
     changed(state, &provider_id);
     Ok(report)
 }

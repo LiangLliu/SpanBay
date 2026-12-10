@@ -12,6 +12,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+use spanbay_store::{workspace, write};
 
 use crate::error::AppError;
 use crate::llm::wire::endpoint_url;
@@ -19,14 +20,14 @@ use crate::platform::{normalize_display_path, portable_file_name, write_private_
 use crate::workspace::ai_request::{AiTarget, RequestMode};
 use crate::workspace::{
     Collection, CollectionId, Environment, EnvironmentId, Folder, FolderId, Request, RequestId,
-    WorkspaceId, WorkspaceStore,
+    WorkspaceId,
 };
 
 use super::environment_service::{first_free_environment_name, save_environment_unique};
 use super::import_service::{ImportConflict, import_collection_text, import_environment_text};
 use super::{
     AppState, EnvironmentDto, PostmanExportDto, PostmanExportSaveResult, PostmanImportResult,
-    ResponseBodyEncoding, ResponseSaveResult, into_app_error,
+    ResponseBodyEncoding, ResponseSaveResult,
 };
 
 /// Saves an imported collection tree under fresh ids and reports what landed.
@@ -38,107 +39,116 @@ pub(crate) fn persist_imported_collection(
     mut requests: Vec<Request>,
     warnings: Vec<String>,
 ) -> Result<PostmanImportResult, AppError> {
-    let store = state.store();
-    if store
-        .get_workspace(workspace_id)
-        .map_err(into_app_error)?
-        .is_none()
-    {
-        return Err(AppError::not_found(format!(
-            "workspace {} not found",
-            workspace_id.as_str()
-        )));
-    }
-    // Importer-generated IDs are deterministic and database IDs are global.
-    // Find a suffix for the entire tree while holding the store lock.
-    let mut suffix = 1_u64;
-    let (new_collection_id, folder_ids, request_ids) = loop {
-        let new_collection_id =
-            CollectionId::new(format!("{}__import_{suffix}", collection.id.as_str()))
-                .map_err(into_app_error)?;
-        let folder_ids = folders
-            .iter()
-            .map(|folder| {
-                FolderId::new(format!("{}__import_{suffix}", folder.id.as_str()))
-                    .map_err(into_app_error)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let request_ids = requests
-            .iter()
-            .map(|request| {
-                RequestId::new(format!("{}__import_{suffix}", request.id.as_str()))
-                    .map_err(into_app_error)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if !store
-            .import_ids_occupied(&new_collection_id, &folder_ids, &request_ids)
-            .map_err(into_app_error)?
-        {
-            break (new_collection_id, folder_ids, request_ids);
-        }
-        suffix = suffix
-            .checked_add(1)
-            .ok_or_else(|| AppError::internal("exhausted import IDs"))?;
+    let (collection_id, collection_name, variable_count, folder_count, request_count) = {
+        let store = state.db().conn()?;
+        write(&store, |tx| -> Result<_, AppError> {
+            if workspace::get_workspace(tx, workspace_id)?.is_none() {
+                return Err(AppError::not_found(format!(
+                    "workspace {} not found",
+                    workspace_id.as_str()
+                )));
+            }
+            // Importer-generated IDs are deterministic and database IDs are global.
+            // Find a suffix for the entire tree while holding the transaction.
+            let mut suffix = 1_u64;
+            let (new_collection_id, folder_ids, request_ids) = loop {
+                let new_collection_id =
+                    CollectionId::new(format!("{}__import_{suffix}", collection.id.as_str()))?;
+                let folder_ids = folders
+                    .iter()
+                    .map(|folder| {
+                        FolderId::new(format!("{}__import_{suffix}", folder.id.as_str()))
+                            .map_err(AppError::from)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let request_ids = requests
+                    .iter()
+                    .map(|request| {
+                        RequestId::new(format!("{}__import_{suffix}", request.id.as_str()))
+                            .map_err(AppError::from)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !workspace::import_ids_occupied(
+                    tx,
+                    &new_collection_id,
+                    &folder_ids,
+                    &request_ids,
+                )? {
+                    break (new_collection_id, folder_ids, request_ids);
+                }
+                suffix = suffix
+                    .checked_add(1)
+                    .ok_or_else(|| AppError::internal("exhausted import IDs"))?;
+            };
+            let mut folder_map = BTreeMap::new();
+            for (folder, new_id) in folders.iter().zip(folder_ids) {
+                if folder_map
+                    .insert(folder.id.as_str().to_owned(), new_id)
+                    .is_some()
+                {
+                    return Err(AppError::conflict(
+                        "imported collection contains duplicate folder IDs",
+                    ));
+                }
+            }
+            let mut seen_requests = std::collections::BTreeSet::new();
+            for request in &requests {
+                if !seen_requests.insert(request.id.as_str()) {
+                    return Err(AppError::conflict(
+                        "imported collection contains duplicate request IDs",
+                    ));
+                }
+            }
+            for folder in &mut folders {
+                folder.parent_folder_id = folder
+                    .parent_folder_id
+                    .as_ref()
+                    .map(|id| {
+                        folder_map.get(id.as_str()).cloned().ok_or_else(|| {
+                            AppError::not_found(format!(
+                                "imported folder parent {} not found",
+                                id.as_str()
+                            ))
+                        })
+                    })
+                    .transpose()?;
+                folder.id = folder_map[folder.id.as_str()].clone();
+                folder.collection_id = new_collection_id.clone();
+            }
+            for (request, new_id) in requests.iter_mut().zip(request_ids) {
+                request.folder_id = request
+                    .folder_id
+                    .as_ref()
+                    .map(|id| {
+                        folder_map.get(id.as_str()).cloned().ok_or_else(|| {
+                            AppError::not_found(format!(
+                                "imported request folder {} not found",
+                                id.as_str()
+                            ))
+                        })
+                    })
+                    .transpose()?;
+                request.id = new_id;
+                request.collection_id = Some(new_collection_id.clone());
+            }
+            collection.id = new_collection_id;
+
+            let variable_count = collection.variables.len();
+            let collection_id = collection.id.as_str().to_owned();
+            let collection_name = collection.name.clone();
+
+            let folder_count = folders.len();
+            let request_count = requests.len();
+            workspace::save_imported_collection(tx, &collection, &folders, &requests)?;
+            Ok((
+                collection_id,
+                collection_name,
+                variable_count,
+                folder_count,
+                request_count,
+            ))
+        })?
     };
-    let mut folder_map = BTreeMap::new();
-    for (folder, new_id) in folders.iter().zip(folder_ids) {
-        if folder_map
-            .insert(folder.id.as_str().to_owned(), new_id)
-            .is_some()
-        {
-            return Err(AppError::conflict(
-                "imported collection contains duplicate folder IDs",
-            ));
-        }
-    }
-    let mut seen_requests = std::collections::BTreeSet::new();
-    for request in &requests {
-        if !seen_requests.insert(request.id.as_str()) {
-            return Err(AppError::conflict(
-                "imported collection contains duplicate request IDs",
-            ));
-        }
-    }
-    for folder in &mut folders {
-        folder.parent_folder_id = folder
-            .parent_folder_id
-            .as_ref()
-            .map(|id| {
-                folder_map.get(id.as_str()).cloned().ok_or_else(|| {
-                    AppError::not_found(format!("imported folder parent {} not found", id.as_str()))
-                })
-            })
-            .transpose()?;
-        folder.id = folder_map[folder.id.as_str()].clone();
-        folder.collection_id = new_collection_id.clone();
-    }
-    for (request, new_id) in requests.iter_mut().zip(request_ids) {
-        request.folder_id = request
-            .folder_id
-            .as_ref()
-            .map(|id| {
-                folder_map.get(id.as_str()).cloned().ok_or_else(|| {
-                    AppError::not_found(format!(
-                        "imported request folder {} not found",
-                        id.as_str()
-                    ))
-                })
-            })
-            .transpose()?;
-        request.id = new_id;
-        request.collection_id = Some(new_collection_id.clone());
-    }
-    collection.id = new_collection_id;
-
-    let variable_count = collection.variables.len();
-    let collection_id = collection.id.as_str().to_owned();
-    let collection_name = collection.name.clone();
-
-    let folder_count = folders.len();
-    let request_count = requests.len();
-    store
-        .save_imported_collection(&collection, &folders, &requests)
-        .map_err(into_app_error)?;
     state.sync.notify_changed();
 
     Ok(PostmanImportResult {
@@ -165,7 +175,7 @@ pub fn postman_import_text_impl(
     payload: String,
     on_conflict: ImportConflict,
 ) -> Result<PostmanImportResult, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
     import_collection_text(state, &workspace_id, "postman", &payload, on_conflict)
 }
 
@@ -218,7 +228,7 @@ pub fn environment_import_text_impl(
     payload: String,
     on_conflict: ImportConflict,
 ) -> Result<EnvironmentDto, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
     import_environment_text(state, &workspace_id, &payload, on_conflict)
 }
 
@@ -228,37 +238,32 @@ pub(crate) fn save_imported_environment(
     state: &AppState,
     mut environment: Environment,
 ) -> Result<Environment, AppError> {
-    let store = state.store();
-    if store
-        .get_workspace(&environment.workspace_id)
-        .map_err(into_app_error)?
-        .is_none()
-    {
-        return Err(AppError::not_found(format!(
-            "workspace {} not found",
-            environment.workspace_id.as_str()
-        )));
-    }
-    let base_id = environment.id.as_str().to_owned();
-    let mut suffix = 0_u64;
-    while store
-        .environment_id_occupied(&environment.id)
-        .map_err(into_app_error)?
-    {
-        suffix = suffix
-            .checked_add(1)
-            .ok_or_else(|| AppError::internal("exhausted environment import IDs"))?;
-        environment.id =
-            EnvironmentId::new(format!("{base_id}__import_{suffix}")).map_err(into_app_error)?;
-    }
-    let name = environment.name.clone();
-    environment.name = first_free_environment_name(
-        &store,
-        &environment.workspace_id,
-        &environment.id,
-        std::iter::once(name.clone()).chain((2_u32..).map(|n| format!("{name} ({n})"))),
-    )?;
-    save_environment_unique(&store, &environment)?;
+    // Probing the free id and name and saving are one transaction: two concurrent imports of
+    // the same file cannot both pick the same suffix.
+    state.db().write(|tx| -> Result<(), AppError> {
+        if workspace::get_workspace(tx, &environment.workspace_id)?.is_none() {
+            return Err(AppError::not_found(format!(
+                "workspace {} not found",
+                environment.workspace_id.as_str()
+            )));
+        }
+        let base_id = environment.id.as_str().to_owned();
+        let mut suffix = 0_u64;
+        while workspace::environment_id_occupied(tx, &environment.id)? {
+            suffix = suffix
+                .checked_add(1)
+                .ok_or_else(|| AppError::internal("exhausted environment import IDs"))?;
+            environment.id = EnvironmentId::new(format!("{base_id}__import_{suffix}"))?;
+        }
+        let name = environment.name.clone();
+        environment.name = first_free_environment_name(
+            tx,
+            &environment.workspace_id,
+            &environment.id,
+            std::iter::once(name.clone()).chain((2_u32..).map(|n| format!("{name} ({n})"))),
+        )?;
+        save_environment_unique(tx, &environment)
+    })?;
     state.sync.notify_changed();
     Ok(environment)
 }
@@ -273,7 +278,7 @@ pub fn collection_import_text_impl(
     payload: String,
     on_conflict: ImportConflict,
 ) -> Result<PostmanImportResult, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
     let format = format.to_ascii_lowercase();
     if format == "postman" {
         return Err(AppError::unsupported("unsupported import format: postman"));
@@ -292,12 +297,10 @@ pub fn environment_export_impl(
     environment_id: String,
     include_secrets: bool,
 ) -> Result<String, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let environment_id = EnvironmentId::new(&environment_id).map_err(into_app_error)?;
-    let store = state.store();
-    let environment = store
-        .get_environment(&workspace_id, &environment_id)
-        .map_err(into_app_error)?
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
+    let environment_id = EnvironmentId::new(&environment_id)?;
+    let store = state.db().conn()?;
+    let environment = workspace::get_environment(&store, &workspace_id, &environment_id)?
         .ok_or_else(|| {
             AppError::not_found(format!("environment {} not found", environment_id.as_str()))
         })?;
@@ -332,7 +335,7 @@ pub fn environment_export_impl(
             "confirm_safe_methods": environment.confirm_safe_methods,
         },
     }))
-    .map_err(into_app_error)
+    .map_err(AppError::from)
 }
 
 /// Builds the Postman v2.1 JSON of a collection, with the chosen environment's variables laid
@@ -346,32 +349,24 @@ pub fn postman_export_impl(
     environment_id: Option<String>,
     include_literal_credentials: bool,
 ) -> Result<PostmanExportDto, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
-    let collection_id = CollectionId::new(&collection_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
+    let collection_id = CollectionId::new(&collection_id)?;
     let environment_id = environment_id
         .as_deref()
         .map(EnvironmentId::new)
-        .transpose()
-        .map_err(into_app_error)?;
+        .transpose()?;
 
-    let store = state.store();
-    let collection = store
-        .get_collection(&workspace_id, &collection_id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| {
+    let store = state.db().conn()?;
+    let collection =
+        workspace::get_collection(&store, &workspace_id, &collection_id)?.ok_or_else(|| {
             AppError::not_found(format!("collection {} not found", collection_id.as_str()))
         })?;
-    let folders = store
-        .list_folders(&workspace_id, &collection.id)
-        .map_err(into_app_error)?;
-    let requests = store
-        .list_requests_by_collection(workspace_id.as_str(), &collection.id)
-        .map_err(into_app_error)?;
+    let folders = workspace::list_folders(&store, &workspace_id, &collection.id)?;
+    let requests =
+        workspace::list_requests_by_collection(&store, workspace_id.as_str(), &collection.id)?;
     let variables = match environment_id.as_ref() {
         Some(environment_id) => {
-            store
-                .get_environment(&workspace_id, environment_id)
-                .map_err(into_app_error)?
+            workspace::get_environment(&store, &workspace_id, environment_id)?
                 .ok_or_else(|| {
                     AppError::not_found(format!(
                         "environment {} not found",
@@ -390,13 +385,13 @@ pub fn postman_export_impl(
             json: export.json,
             warnings: export.warnings,
         })
-        .map_err(into_app_error)
+        .map_err(AppError::from)
 }
 
 /// The resolved URL of every provider-target AI request in `requests`, which the Postman export
 /// cannot look up itself; a request whose provider or endpoint is gone gets none.
 fn postman_export_context(
-    store: &WorkspaceStore,
+    store: &spanbay_store::DbConnection,
     requests: &[Request],
 ) -> crate::postman::PostmanExportContext {
     let mut context = crate::postman::PostmanExportContext::default();
@@ -414,8 +409,7 @@ fn postman_export_context(
         else {
             continue;
         };
-        let Ok(Some(provider)) = crate::llm::store::get_provider(store.connection(), provider_id)
-        else {
+        let Ok(Some(provider)) = crate::llm::store::get_provider(store, provider_id) else {
             continue;
         };
         let Some(endpoint) = provider
@@ -446,13 +440,11 @@ pub(crate) fn postman_export_suggested_filename(
     workspace_id: &str,
     collection_id: &str,
 ) -> Result<String, AppError> {
-    let workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-    let collection_id = CollectionId::new(collection_id).map_err(into_app_error)?;
-    let store = state.store();
-    let collection = store
-        .get_collection(&workspace_id, &collection_id)
-        .map_err(into_app_error)?
-        .ok_or_else(|| {
+    let workspace_id = WorkspaceId::new(workspace_id)?;
+    let collection_id = CollectionId::new(collection_id)?;
+    let store = state.db().conn()?;
+    let collection =
+        workspace::get_collection(&store, &workspace_id, &collection_id)?.ok_or_else(|| {
             AppError::not_found(format!("collection {} not found", collection_id.as_str()))
         })?;
 

@@ -8,9 +8,6 @@ pub use spanbay_model::{
 
 pub use spanbay_executor::assertions;
 
-pub use spanbay_store::storage;
-
-pub use spanbay_model::hierarchy::FolderMoveResult;
 pub use spanbay_model::history_filter::{HistoryCursor, HistoryFilter, HistoryRunSummary};
 pub use spanbay_model::items::{
     Flow, FlowRunResult, FlowRunSummary, MockServer, MockTransactionLog,
@@ -21,8 +18,7 @@ pub use spanbay_model::models::{
     ExecutionHistoryEntry, ExecutionHistoryResultKind, Folder, HistoryOrigin, HistorySource,
     Request, RequestBodyFileValidationResult, TlsCertificate, Workspace, WorkspaceId,
 };
-pub use storage::MAX_TAB_SESSION_BYTES;
-pub use storage::{HistoryRows, PlacementFault, StorageError};
+pub use spanbay_store::workspace::MAX_TAB_SESSION_BYTES;
 
 // Crate-internal conveniences; the modules above remain the path for everything else.
 pub use spanbay_model::hierarchy::{effective_auth, folder_chain};
@@ -40,4 +36,3 @@ pub use spanbay_model::variables::{
     VariableResolutionError, VariableScopes, dynamic_variable_names, resolve_template,
     resolve_template_lenient,
 };
-pub use storage::WorkspaceStore;

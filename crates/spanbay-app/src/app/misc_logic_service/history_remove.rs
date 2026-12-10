@@ -6,13 +6,14 @@
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::workspace;
 
 use crate::error::AppError;
 use crate::workspace::{ExecutionHistoryEntry, HistoryEntryId, WorkspaceId};
 
+use super::super::AppState;
 use super::super::history_cookies_service::clear_stale_history_refs;
 use super::super::undo_store::{UndoHeld, UndoStore, UndoToken};
-use super::super::{AppState, into_app_error};
 
 /// The most rows one delete keeps for Undo; a larger delete gets no token.
 pub const HISTORY_UNDO_MAX_ROWS: usize = 200;
@@ -59,16 +60,15 @@ pub(crate) fn history_entries_delete_at(
     ids: &[String],
     now: Instant,
 ) -> Result<HistoryRemoveResult, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     let ids = ids
         .iter()
-        .map(|id| HistoryEntryId::new(id).map_err(into_app_error))
+        .map(|id| HistoryEntryId::new(id).map_err(AppError::from))
         .collect::<Result<Vec<_>, _>>()?;
     state.history_undo.purge_at(now);
     let entries = state
-        .store()
-        .take_execution_history_entries(workspace.as_str(), &ids)
-        .map_err(into_app_error)?;
+        .db()
+        .write(|tx| workspace::take_execution_history_entries(tx, workspace.as_str(), &ids))?;
     let removed = entries.iter().map(|e| e.id.as_str().to_owned()).collect();
     let undo_token = (!entries.is_empty() && entries.len() <= HISTORY_UNDO_MAX_ROWS).then(|| {
         state.history_undo.insert_at(
@@ -101,20 +101,22 @@ pub(crate) fn history_entries_undo_at(
     token: &UndoToken,
     now: Instant,
 ) -> Result<Vec<String>, AppError> {
-    let workspace = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(workspace_id)?;
     let held = state
         .history_undo
         .peek_at(now, &workspace, &token.0)
         .ok_or_else(|| AppError::not_found("this delete can no longer be undone"))?;
+    let retention = state.settings().data.history_retention as usize;
     let restored = {
-        let store = state.store();
         let mut entries = held.entries;
-        for entry in &mut entries {
-            clear_stale_history_refs(&store, entry)?;
-        }
-        store
-            .restore_execution_history_entries(entries)
-            .map_err(into_app_error)?
+        state.db().write(|tx| -> Result<_, AppError> {
+            for entry in &mut entries {
+                clear_stale_history_refs(tx, entry)?;
+            }
+            Ok(workspace::restore_execution_history_entries(
+                tx, entries, retention,
+            )?)
+        })?
     };
     state.history_undo.discard(&token.0);
     Ok(restored

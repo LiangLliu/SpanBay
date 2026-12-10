@@ -7,7 +7,7 @@
 //! ([`LedgerHandle`]) and reap leftovers ([`reap_leftover_processes`]). A recorded group is killed
 //! when its leader's process id still exists with the same start time, or when the leader is gone
 //! but members of the group remain; a recycled id (another start time) is cleared without a kill.
-//! The table is `process_ledger` (see `workspace::storage`); nothing is resumed. Unix only: where
+//! The table is `process_ledger` (see `spanbay_store::workspace`); nothing is resumed. Unix only: where
 //! there are no process groups the ledger records nothing.
 
 use std::process::{Command, Stdio};
@@ -17,7 +17,7 @@ pub use spanbay_model::agent::ledger::{LedgerEntry, LedgerKind};
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_store::storage::WorkspaceStore;
+use spanbay_store::{Db, workspace};
 
 #[cfg(unix)]
 use crate::agent::tools::shell_meta::{Signal, kill_group};
@@ -114,18 +114,12 @@ pub fn reap_entries(entries: Vec<LedgerEntry>) -> ReapReport {
 
 /// At app start: reads and clears the ledger, then stops every recorded group that is still alive
 /// (same process id and start time) and reports what happened. Runs on a blocking thread; the
-/// store lock is held only while the records are read. Call once, before any new group is
+/// connection is held only while the records are read. Call once, before any new group is
 /// recorded; nothing is resumed.
-pub async fn reap_leftover_processes(
-    store: std::sync::Arc<std::sync::Mutex<WorkspaceStore>>,
-) -> ReapReport {
+pub async fn reap_leftover_processes(store: Db) -> ReapReport {
     tokio::task::spawn_blocking(move || {
         // A failed read leaves the table for the next start; nothing is killed blindly.
-        let entries = store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ledger_take_all()
-            .unwrap_or_default();
+        let entries = store.write(workspace::ledger_take_all).unwrap_or_default();
         reap_entries(entries)
     })
     .await
@@ -135,7 +129,7 @@ pub async fn reap_leftover_processes(
 /// Records and clears groups in the ledger of one app. Cheap to clone.
 #[derive(Clone)]
 pub struct LedgerHandle {
-    store: std::sync::Arc<std::sync::Mutex<WorkspaceStore>>,
+    store: Db,
 }
 
 /// Identifies a recorded group, to clear it when the group ends.
@@ -148,7 +142,7 @@ pub struct LedgerKey {
 impl LedgerHandle {
     /// A ledger over `state`'s store.
     #[must_use]
-    pub fn new(store: std::sync::Arc<std::sync::Mutex<WorkspaceStore>>) -> Self {
+    pub fn new(store: Db) -> Self {
         Self { store }
     }
 
@@ -160,14 +154,12 @@ impl LedgerHandle {
         kind: LedgerKind,
         label: &str,
     ) -> Option<LedgerKey> {
-        let (store, label) = (std::sync::Arc::clone(&self.store), label.to_owned());
+        let (store, label) = (self.store.clone(), label.to_owned());
         let pid = pid?;
         tokio::task::spawn_blocking(move || {
             let entry = entry_for(pid, kind, &label)?;
             store
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .ledger_record(&entry)
+                .write(|tx| workspace::ledger_record(tx, &entry))
                 .ok()?;
             Some(LedgerKey {
                 pid,
@@ -182,12 +174,9 @@ impl LedgerHandle {
     /// Removes the record of a group that ended (best effort: a stale record is cleared at the
     /// next start).
     pub async fn clear(&self, key: LedgerKey) {
-        let store = std::sync::Arc::clone(&self.store);
+        let store = self.store.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = store
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .ledger_remove(key.pid, &key.started);
+            let _ = store.write(|tx| workspace::ledger_remove(tx, key.pid, &key.started));
         })
         .await;
     }
@@ -198,7 +187,7 @@ static INSTALLED: std::sync::Mutex<Option<LedgerHandle>> = std::sync::Mutex::new
 
 /// Installs `state`'s ledger for code that has no `AppState` at hand (the MCP stdio transport,
 /// spawned on helper threads): call once at app start, before [`reap_leftover_processes`].
-pub fn install(store: std::sync::Arc<std::sync::Mutex<WorkspaceStore>>) {
+pub fn install(store: Db) {
     *INSTALLED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(LedgerHandle::new(store));
@@ -215,9 +204,7 @@ pub fn record_installed(pid: u32, kind: LedgerKind, label: &str) -> Option<Ledge
     let entry = entry_for(pid, kind, label)?;
     handle
         .store
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .ledger_record(&entry)
+        .write(|tx| workspace::ledger_record(tx, &entry))
         .ok()?;
     Some(LedgerKey {
         pid,
@@ -234,9 +221,7 @@ pub fn clear_installed(key: &LedgerKey) {
     if let Some(handle) = handle {
         let _ = handle
             .store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ledger_remove(key.pid, &key.started);
+            .write(|tx| workspace::ledger_remove(tx, key.pid, &key.started));
     }
 }
 

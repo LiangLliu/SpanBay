@@ -9,6 +9,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use serde::de::DeserializeOwned;
+use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_from_sync_impl};
+use spanbay_app_llm::import_policy::{
+    ImportOptions, ImportedKey, ImportedProvider, apply_imported_provider,
+};
+use spanbay_app_llm::llm_provider_delete_impl;
+use spanbay_store::{agent, workspace};
+use spanbay_workbench::mock::file_body_paths;
 
 use crate::app::environment_service::{first_free_environment_name, notify_environments_changed};
 use crate::app::misc_logic_service::{first_issue_error, validate_flow};
@@ -21,17 +28,12 @@ use crate::app::{
     AppState, current_time_ms, ensure_workspace_exists, environment_delete_discarding_secrets,
     flow_delete_impl, mock_server_delete_impl, workspace_delete_impl,
 };
+use crate::error::AppError;
 use crate::llm::catalog;
 use crate::llm::events::LlmEvent;
 use crate::llm::store;
 use crate::workspace::ai_request::{AiTarget, Relink, RequestMode, relink_provider};
 use crate::workspace::models::{Environment, EnvironmentVariable, Request, Workspace};
-use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_from_sync_impl};
-use spanbay_app_llm::import_policy::{
-    ImportOptions, ImportedKey, ImportedProvider, apply_imported_provider,
-};
-use spanbay_app_llm::llm_provider_delete_impl;
-use spanbay_workbench::mock::file_body_paths;
 
 use super::diff::{Item, mock_proxy_target, refused_fields};
 use super::docs::{
@@ -78,11 +80,12 @@ fn provider_targets(
     writes: &[Item],
     choices: &HashMap<(SyncKind, &str), SyncChoice>,
 ) -> ProviderTargets {
-    let mut targets: Vec<(String, String)> = store::list_providers(state.store().connection())
-        .map_err(|error| text(error.message()))?
-        .into_iter()
-        .map(|provider| (provider.id, provider.base_url))
-        .collect();
+    let mut targets: Vec<(String, String)> =
+        store::list_providers(&*state.db().conn().map_err(text)?)
+            .map_err(text)?
+            .into_iter()
+            .map(|provider| (provider.id, provider.base_url))
+            .collect();
     for item in writes
         .iter()
         .filter(|item| item.entry.kind == SyncKind::LlmProvider && item.problem.is_none())
@@ -182,49 +185,52 @@ fn put(
         SyncKind::AppGlobals => {
             let mut body: AppGlobalsBody = parse(doc)?;
             check_variables(&body.variables)?;
-            let store = state.store();
-            let existing = store.list_app_global_variables().map_err(text)?;
-            preserve_local_overrides(&mut body.variables, &existing);
-            store
-                .save_app_global_variables(&body.variables)
+            state
+                .db()
+                .write(|tx| {
+                    let existing = workspace::list_app_global_variables(tx)?;
+                    preserve_local_overrides(&mut body.variables, &existing);
+                    workspace::save_app_global_variables(tx, &body.variables)
+                })
                 .map_err(text)?;
-            drop(store);
             crate::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
         SyncKind::GlobalProfile => {
             let mut body: GlobalProfileBody = parse(doc)?;
             check_variables(&body.profile.variables)?;
-            let store = state.store();
-            let existing = store
-                .get_global_profile(body.profile.id.as_str())
+            state
+                .db()
+                .write(|tx| -> Result<_, AppError> {
+                    let existing = workspace::get_global_profile(tx, body.profile.id.as_str())?;
+                    // `is_active` is machine-local: keep the local active state on updates, false on add.
+                    body.profile.is_active = existing.as_ref().is_some_and(|p| p.is_active);
+                    if let Some(existing) = existing.as_ref() {
+                        preserve_local_overrides(&mut body.profile.variables, &existing.variables);
+                    }
+                    if workspace::global_profile_name_taken(
+                        tx,
+                        &body.profile.name,
+                        body.profile.id.as_str(),
+                    )? {
+                        let base = body.profile.name.clone();
+                        let mut n = 2_u32;
+                        while workspace::global_profile_name_taken(
+                            tx,
+                            &format!("{base} ({n})"),
+                            body.profile.id.as_str(),
+                        )? {
+                            n += 1;
+                        }
+                        body.profile.name = format!("{base} ({n})");
+                    }
+                    workspace::save_global_profile(tx, &body.profile)?;
+                    if let Some(ms) = doc.updated_at_ms {
+                        workspace::sync_stamp_global_profile(tx, body.profile.id.as_str(), ms)?;
+                    }
+                    Ok(())
+                })
                 .map_err(text)?;
-            // `is_active` is machine-local: keep the local active state on updates, false on add.
-            body.profile.is_active = existing.as_ref().is_some_and(|p| p.is_active);
-            if let Some(existing) = existing.as_ref() {
-                preserve_local_overrides(&mut body.profile.variables, &existing.variables);
-            }
-            if store
-                .global_profile_name_taken(&body.profile.name, body.profile.id.as_str())
-                .map_err(text)?
-            {
-                let base = body.profile.name.clone();
-                let mut n = 2_u32;
-                while store
-                    .global_profile_name_taken(&format!("{base} ({n})"), body.profile.id.as_str())
-                    .map_err(text)?
-                {
-                    n += 1;
-                }
-                body.profile.name = format!("{base} ({n})");
-            }
-            store.save_global_profile(&body.profile).map_err(text)?;
-            if let Some(ms) = doc.updated_at_ms {
-                store
-                    .sync_stamp_global_profile(body.profile.id.as_str(), ms)
-                    .map_err(text)?;
-            }
-            drop(store);
             crate::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
@@ -232,99 +238,113 @@ fn put(
             let body: WorkspaceBody = parse(doc)?;
             let workspace =
                 Workspace::new(body.workspace.id.as_str(), &body.workspace.name).map_err(text)?;
-            state.store().save_workspace(&workspace).map_err(text)
+            state
+                .db()
+                .write(|tx| workspace::save_workspace(tx, &workspace))
+                .map_err(text)
         }
         SyncKind::Collection => {
             let mut body: CollectionBody = parse(doc)?;
             relink_requests(&mut body.requests, providers)?;
-            let store = state.store();
-            ensure_workspace_exists(&store, body.collection.workspace_id.as_str()).map_err(text)?;
-            check_variables(&body.collection.variables)?;
-            store
-                .save_imported_collection(&body.collection, &body.folders, &body.requests)
+            state
+                .db()
+                .write(|tx| -> Result<(), AppError> {
+                    ensure_workspace_exists(tx, body.collection.workspace_id.as_str())?;
+                    check_variables(&body.collection.variables).map_err(AppError::validation)?;
+                    workspace::save_imported_collection(
+                        tx,
+                        &body.collection,
+                        &body.folders,
+                        &body.requests,
+                    )?;
+                    let id = body.collection.id.as_str();
+                    if let Some(ms) = doc.updated_at_ms {
+                        workspace::sync_stamp_collection(tx, id, ms)?;
+                    }
+                    // What the file no longer lists goes (requests first, then folders deepest-first)
+                    // only when removals are applied; otherwise it stays and is reported.
+                    if let Some(local) = local {
+                        let before: CollectionBody = parse(local).map_err(AppError::internal)?;
+                        let kept_requests: HashSet<&str> =
+                            body.requests.iter().map(|r| r.id.as_str()).collect();
+                        let kept_folders: HashSet<&str> =
+                            body.folders.iter().map(|f| f.id.as_str()).collect();
+                        let workspace = &body.collection.workspace_id;
+                        let gone_requests: Vec<_> = before
+                            .requests
+                            .iter()
+                            .filter(|r| !kept_requests.contains(r.id.as_str()))
+                            .collect();
+                        let gone_folders: Vec<_> = before
+                            .folders
+                            .iter()
+                            .rev()
+                            .filter(|f| !kept_folders.contains(f.id.as_str()))
+                            .collect();
+                        if !puts.apply_removals
+                            && !(gone_requests.is_empty() && gone_folders.is_empty())
+                        {
+                            notes.push(format!(
+                                "collection {}: {} local request(s) and {} folder(s) the file no longer lists were kept; apply removals to delete them",
+                                body.collection.name,
+                                gone_requests.len(),
+                                gone_folders.len()
+                            ));
+                        } else {
+                            for request in gone_requests {
+                                workspace::delete_request(tx, workspace, &request.id)?;
+                            }
+                            for folder in gone_folders {
+                                workspace::delete_folder(tx, workspace, &folder.id)?;
+                            }
+                        }
+                    }
+                    Ok(())
+                })
                 .map_err(text)?;
-            let id = body.collection.id.as_str();
-            if let Some(ms) = doc.updated_at_ms {
-                store.sync_stamp_collection(id, ms).map_err(text)?;
-            }
-            // What the file no longer lists goes (requests first, then folders deepest-first)
-            // only when removals are applied; otherwise it stays and is reported.
-            if let Some(local) = local {
-                let before: CollectionBody = parse(local)?;
-                let kept_requests: HashSet<&str> =
-                    body.requests.iter().map(|r| r.id.as_str()).collect();
-                let kept_folders: HashSet<&str> =
-                    body.folders.iter().map(|f| f.id.as_str()).collect();
-                let workspace = &body.collection.workspace_id;
-                let gone_requests: Vec<_> = before
-                    .requests
-                    .iter()
-                    .filter(|r| !kept_requests.contains(r.id.as_str()))
-                    .collect();
-                let gone_folders: Vec<_> = before
-                    .folders
-                    .iter()
-                    .rev()
-                    .filter(|f| !kept_folders.contains(f.id.as_str()))
-                    .collect();
-                if !puts.apply_removals && !(gone_requests.is_empty() && gone_folders.is_empty()) {
-                    notes.push(format!(
-                        "collection {}: {} local request(s) and {} folder(s) the file no longer lists were kept; apply removals to delete them",
-                        body.collection.name,
-                        gone_requests.len(),
-                        gone_folders.len()
-                    ));
-                } else {
-                    for request in gone_requests {
-                        store.delete_request(workspace, &request.id).map_err(text)?;
-                    }
-                    for folder in gone_folders {
-                        store.delete_folder(workspace, &folder.id).map_err(text)?;
-                    }
-                }
-            }
             Ok(())
         }
         SyncKind::LooseRequests => {
             let mut body: LooseBody = parse(doc)?;
             relink_requests(&mut body.requests, providers)?;
-            let store = state.store();
-            ensure_workspace_exists(&store, &body.workspace_id).map_err(text)?;
-            if body
-                .requests
-                .iter()
-                .any(|r| r.collection_id.is_some() || r.workspace_id.as_str() != body.workspace_id)
-            {
-                return Err(
-                    "loose requests must have no collection and belong to the workspace".to_owned(),
-                );
-            }
-            for request in &body.requests {
-                store.save_request(request).map_err(text)?;
-            }
-            if let Some(local) = local {
-                let before: LooseBody = parse(local)?;
-                let kept: HashSet<&str> = body.requests.iter().map(|r| r.id.as_str()).collect();
-                let workspace =
-                    crate::workspace::WorkspaceId::new(&body.workspace_id).map_err(text)?;
-                let gone: Vec<_> = before
-                    .requests
-                    .iter()
-                    .filter(|r| !kept.contains(r.id.as_str()))
-                    .collect();
-                if !puts.apply_removals && !gone.is_empty() {
-                    notes.push(format!(
-                        "loose requests: {} local request(s) the file no longer lists were kept; apply removals to delete them",
-                        gone.len()
-                    ));
-                } else {
-                    for request in gone {
-                        store
-                            .delete_request(&workspace, &request.id)
-                            .map_err(text)?;
+            state
+                .db()
+                .write(|tx| -> Result<(), AppError> {
+                    ensure_workspace_exists(tx, &body.workspace_id)?;
+                    if body.requests.iter().any(|r| {
+                        r.collection_id.is_some() || r.workspace_id.as_str() != body.workspace_id
+                    }) {
+                        return Err(AppError::validation(
+                            "loose requests must have no collection and belong to the workspace",
+                        ));
                     }
-                }
-            }
+                    for request in &body.requests {
+                        workspace::save_request(tx, request)?;
+                    }
+                    if let Some(local) = local {
+                        let before: LooseBody = parse(local).map_err(AppError::internal)?;
+                        let kept: HashSet<&str> =
+                            body.requests.iter().map(|r| r.id.as_str()).collect();
+                        let workspace = crate::workspace::WorkspaceId::new(&body.workspace_id)?;
+                        let gone: Vec<_> = before
+                            .requests
+                            .iter()
+                            .filter(|r| !kept.contains(r.id.as_str()))
+                            .collect();
+                        if !puts.apply_removals && !gone.is_empty() {
+                            notes.push(format!(
+                                "loose requests: {} local request(s) the file no longer lists were kept; apply removals to delete them",
+                                gone.len()
+                            ));
+                        } else {
+                            for request in gone {
+                                workspace::delete_request(tx, &workspace, &request.id)?;
+                            }
+                        }
+                    }
+                    Ok(())
+                })
+                .map_err(text)?;
             Ok(())
         }
         SyncKind::Environment => {
@@ -345,48 +365,46 @@ fn put(
                 ..environment
             };
             check_variables(&environment.variables)?;
-            let store = state.store();
-            ensure_workspace_exists(&store, environment.workspace_id.as_str()).map_err(text)?;
-            if let Some(existing) = store
-                .get_environment(&environment.workspace_id, &environment.id)
-                .map_err(text)?
-            {
-                preserve_local_overrides(&mut environment.variables, &existing.variables);
-            }
-            // A different local environment may already own the name (names are unique per
-            // workspace, ignoring case). Ids are what documents refer to, so the incoming
-            // environment keeps its id and takes the first free "Name (N)": the import never
-            // fails on the clash and never renames or overwrites the local environment.
-            let environment = if store
-                .environment_name_taken(
-                    &environment.workspace_id,
-                    &environment.name,
-                    &environment.id,
-                )
-                .map_err(text)?
-            {
-                let base = environment.name.clone();
-                let name = first_free_environment_name(
-                    &store,
-                    &environment.workspace_id,
-                    &environment.id,
-                    (2_u32..).map(|n| format!("{base} ({n})")),
-                )
-                .map_err(|error| text(error.message()))?;
-                Environment {
-                    name,
-                    ..environment
-                }
-            } else {
-                environment
-            };
-            store.save_environment(&environment).map_err(text)?;
-            if let Some(ms) = doc.updated_at_ms {
-                store
-                    .sync_stamp_environment(environment.id.as_str(), ms)
-                    .map_err(text)?;
-            }
-            drop(store);
+            let environment = state
+                .db()
+                .write(|tx| -> Result<_, AppError> {
+                    ensure_workspace_exists(tx, environment.workspace_id.as_str())?;
+                    if let Some(existing) =
+                        workspace::get_environment(tx, &environment.workspace_id, &environment.id)?
+                    {
+                        preserve_local_overrides(&mut environment.variables, &existing.variables);
+                    }
+                    // A different local environment may already own the name (names are unique per
+                    // workspace, ignoring case). Ids are what documents refer to, so the incoming
+                    // environment keeps its id and takes the first free "Name (N)": the import never
+                    // fails on the clash and never renames or overwrites the local environment.
+                    let environment = if workspace::environment_name_taken(
+                        tx,
+                        &environment.workspace_id,
+                        &environment.name,
+                        &environment.id,
+                    )? {
+                        let base = environment.name.clone();
+                        let name = first_free_environment_name(
+                            tx,
+                            &environment.workspace_id,
+                            &environment.id,
+                            (2_u32..).map(|n| format!("{base} ({n})")),
+                        )?;
+                        Environment {
+                            name,
+                            ..environment
+                        }
+                    } else {
+                        environment
+                    };
+                    workspace::save_environment(tx, &environment)?;
+                    if let Some(ms) = doc.updated_at_ms {
+                        workspace::sync_stamp_environment(tx, environment.id.as_str(), ms)?;
+                    }
+                    Ok(environment)
+                })
+                .map_err(text)?;
             notify_environments_changed(
                 state,
                 environment.workspace_id.as_str(),
@@ -398,16 +416,16 @@ fn put(
         SyncKind::Globals => {
             let mut body: GlobalsBody = parse(doc)?;
             check_variables(&body.variables)?;
-            let store = state.store();
-            ensure_workspace_exists(&store, &body.workspace_id).map_err(text)?;
-            let existing = store
-                .list_global_variables(&body.workspace_id)
+            state
+                .db()
+                .write(|tx| -> Result<_, AppError> {
+                    ensure_workspace_exists(tx, &body.workspace_id)?;
+                    let existing = workspace::list_global_variables(tx, &body.workspace_id)?;
+                    preserve_local_overrides(&mut body.variables, &existing);
+                    workspace::save_global_variables(tx, &body.workspace_id, &body.variables)?;
+                    Ok(())
+                })
                 .map_err(text)?;
-            preserve_local_overrides(&mut body.variables, &existing);
-            store
-                .save_global_variables(&body.workspace_id, &body.variables)
-                .map_err(text)?;
-            drop(store);
             notify_environments_changed(
                 state,
                 &body.workspace_id,
@@ -468,9 +486,13 @@ fn put(
                 server.updated_at_ms = ms;
             }
             {
-                let store = state.store();
-                ensure_workspace_exists(&store, server.workspace_id.as_str()).map_err(text)?;
-                store.save_mock_server(&server).map_err(text)?;
+                state
+                    .db()
+                    .write(|tx| -> Result<(), AppError> {
+                        ensure_workspace_exists(tx, server.workspace_id.as_str())?;
+                        Ok(workspace::save_mock_server(tx, &server)?)
+                    })
+                    .map_err(text)?;
             }
             if state.mocks.is_running(&server.id) {
                 let runtime = crate::app::mock_service::mock_runtime_config(state, &server)
@@ -486,9 +508,13 @@ fn put(
             if let Some(ms) = doc.updated_at_ms {
                 flow.updated_at_ms = ms;
             }
-            let store = state.store();
-            ensure_workspace_exists(&store, flow.workspace_id.as_str()).map_err(text)?;
-            store.save_flow(&flow).map_err(text)
+            state
+                .db()
+                .write(|tx| -> Result<(), AppError> {
+                    ensure_workspace_exists(tx, flow.workspace_id.as_str())?;
+                    Ok(workspace::save_flow(tx, &flow)?)
+                })
+                .map_err(text)
         }
         SyncKind::LlmProvider => {
             let body: ProviderBody = parse(doc)?;
@@ -519,32 +545,27 @@ fn put(
                     secret: key.secret.clone(),
                 })
                 .collect();
-            let outcome = {
-                let store = state.store();
-                store.with_transaction(
-                    |transaction| {
-                        let local = store::get_provider(transaction, &provider.id)
-                            .map_err(|e| text(e.message()))?;
-                        apply_imported_provider(
-                            transaction,
-                            &ImportedProvider {
-                                provider: &provider,
-                                keys: &keys,
-                                models: &body.models,
-                            },
-                            local.as_ref(),
-                            ImportOptions {
-                                keep_local_keys: puts.keep_local_keys,
-                                apply_removals: puts.apply_removals,
-                                detach_keys: puts.detach_keys,
-                                keys_kept_for_new_host: puts.keep_keys,
-                            },
-                        )
-                        .map_err(|e| text(e.message()))
-                    },
-                    text,
-                )?
-            };
+            let outcome = state
+                .db()
+                .write(|tx| -> Result<_, AppError> {
+                    let local = store::get_provider(tx, &provider.id)?;
+                    apply_imported_provider(
+                        tx,
+                        &ImportedProvider {
+                            provider: &provider,
+                            keys: &keys,
+                            models: &body.models,
+                        },
+                        local.as_ref(),
+                        ImportOptions {
+                            keep_local_keys: puts.keep_local_keys,
+                            apply_removals: puts.apply_removals,
+                            detach_keys: puts.detach_keys,
+                            keys_kept_for_new_host: puts.keep_keys,
+                        },
+                    )
+                })
+                .map_err(text)?;
             if outcome.new_keys_off > 0 {
                 notes.push(format!(
                     "LLM provider {}: {} key(s) new to this machine were imported switched off; switch them on after checking the host",
@@ -568,11 +589,10 @@ fn put(
                 .updated_at_ms
                 .filter(|&ms| ms > 0)
                 .unwrap_or_else(current_time_ms);
-            {
-                let store = state.store();
-                catalog::replace_user_models(store.connection(), &body.models, stamp)
-                    .map_err(|e| text(e.message()))?;
-            }
+            state
+                .db()
+                .write(|tx| catalog::replace_user_models(tx, &body.models, stamp))
+                .map_err(text)?;
             state.llm.touch();
             state.llm.emit(LlmEvent::CatalogChanged);
             Ok(())
@@ -580,17 +600,18 @@ fn put(
         SyncKind::LlmPricing => {
             let body: PricingBody = parse(doc)?;
             let now = current_time_ms();
-            let skipped_notes = {
-                let store = state.store();
-                store::replace_pricing_from_sync(
-                    store.connection(),
-                    &body.model_pricing,
-                    &body.provider_pricing,
-                    &body.model_aliases,
-                    now,
-                )
-                .map_err(|e| text(e.message()))?
-            };
+            let skipped_notes = state
+                .db()
+                .write(|tx| {
+                    store::replace_pricing_from_sync(
+                        tx,
+                        &body.model_pricing,
+                        &body.provider_pricing,
+                        &body.model_aliases,
+                        now,
+                    )
+                })
+                .map_err(text)?;
             notes.extend(skipped_notes);
             state.llm.touch();
             state.llm.emit(LlmEvent::CatalogChanged);
@@ -599,7 +620,8 @@ fn put(
         SyncKind::McpServer => {
             let body: McpBody = parse(doc)?;
             let mut server = body.server;
-            let local = state.store().list_agent_mcp_servers().map_err(text)?;
+            let local =
+                agent::list_agent_mcp_servers(&*state.db().conn().map_err(text)?).map_err(text)?;
             // Ids are per machine: keep the local id of the same name, never reuse one that
             // belongs to a differently named server. `enabled` and `trusted` are local decisions:
             // an existing server keeps them, a new one starts disabled and untrusted.
@@ -620,8 +642,8 @@ fn put(
                 .map_err(|e| text(e.message()))?;
             if let Some(ms) = doc.updated_at_ms {
                 state
-                    .store()
-                    .sync_stamp_mcp_server(&saved.id, ms)
+                    .db()
+                    .write(|tx| workspace::sync_stamp_mcp_server(tx, &saved.id, ms))
                     .map_err(text)?;
             }
             Ok(())
@@ -636,17 +658,19 @@ fn put(
                     .collect(),
                 None => HashSet::new(),
             };
-            let store = state.store();
-            for skill in body
-                .skills
-                .iter()
-                .filter(|skill| known.contains(&skill.name))
-            {
-                store
-                    .set_agent_skill_enabled(&skill.name, skill.enabled)
-                    .map_err(text)?;
-            }
-            Ok(())
+            state
+                .db()
+                .write(|tx| {
+                    for skill in body
+                        .skills
+                        .iter()
+                        .filter(|skill| known.contains(&skill.name))
+                    {
+                        agent::set_agent_skill_enabled(tx, &skill.name, skill.enabled)?;
+                    }
+                    Ok::<_, spanbay_store::StorageError>(())
+                })
+                .map_err(text)
         }
         SyncKind::Settings => {
             let section = syncable_section(&doc.key)
@@ -680,14 +704,17 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
     let done = |result: Result<(), crate::error::AppError>| result.map_err(|e| text(e.message()));
     match local.kind {
         SyncKind::AppGlobals => {
-            state.store().save_app_global_variables(&[]).map_err(text)?;
+            state
+                .db()
+                .write(|tx| workspace::save_app_global_variables(tx, &[]))
+                .map_err(text)?;
             crate::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
         SyncKind::GlobalProfile => {
             state
-                .store()
-                .delete_global_profile(&local.key)
+                .db()
+                .write(|tx| workspace::delete_global_profile(tx, &local.key))
                 .map_err(text)?;
             crate::app::notify_global_context_changed(state, "sync");
             Ok(())
@@ -719,8 +746,8 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
         }
         SyncKind::Globals => {
             state
-                .store()
-                .save_global_variables(&workspace, &[])
+                .db()
+                .write(|tx| workspace::save_global_variables(tx, &workspace, &[]))
                 .map_err(text)?;
             notify_environments_changed(state, &workspace, vec![workspace.clone()], "sync");
             Ok(())
@@ -729,11 +756,10 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
         SyncKind::Flow => done(flow_delete_impl(state, workspace, local.key.clone())),
         SyncKind::LlmProvider => done(llm_provider_delete_impl(state, &local.key)),
         SyncKind::LlmCustomModels => {
-            let deleted = {
-                let store = state.store();
-                catalog::delete_all_user_models(store.connection())
-                    .map_err(|e| text(e.message()))?
-            };
+            let deleted = state
+                .db()
+                .write(catalog::delete_all_user_models)
+                .map_err(text)?;
             if deleted > 0 {
                 state.llm.touch();
                 state.llm.emit(LlmEvent::CatalogChanged);
@@ -741,11 +767,10 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
             Ok(())
         }
         SyncKind::LlmPricing => {
-            {
-                let store = state.store();
-                store::clear_pricing_from_sync(store.connection())
-                    .map_err(|e| text(e.message()))?;
-            }
+            state
+                .db()
+                .write(store::clear_pricing_from_sync)
+                .map_err(text)?;
             state.llm.touch();
             state.llm.emit(LlmEvent::CatalogChanged);
             Ok(())

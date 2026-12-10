@@ -40,7 +40,7 @@ flowchart TD
   C --> Y[spanbay-app-sync] & G[spanbay-app-agent] & U[spanbay-app-llm] & P[spanbay-app]
   C --> A[spanbay-agent] & L[spanbay-llm] & W[spanbay-workbench] & E[spanbay-executor] & S[spanbay-store]
   C --> K[spanbay-client-config] & R[spanbay-response] & M[spanbay-model] & B[spanbay-base]
-  Y --> G & U & P & A & L & W & M & B
+  Y --> G & U & P & A & L & W & S & M & B
   G --> U & P & A & L & E & S & R & M & B
   U --> P & L & K & S & M & B
   P --> A & L & W & E & S & R & M & B
@@ -79,9 +79,7 @@ flowchart TD
 | `spanbay-desktop` | UI 无关桌面宿主：运行时、单实例锁、合帧、OS 服务、主题、i18n 与状态机 |
 | `spanbay-gpui` | 薄 GPUI 渲染壳：仅 `ui` 适配组件库，`views` 渲染 11 个模块，产出 `spanbay` |
 
-SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全部 SQL 读写都在它里面，别的 crate 只调它的仓储函数。
-
-连接池在克隆的句柄之间共享，空闲连接有上限，借出数不设限。新连接开启外键与 WAL，并附着秘密库；归还时丢弃未提交的事务。日志写线程、批量读写、路由快照和文件库上的秘密存储各借自己的池连接，所以拿住组合根的共享连接锁，并不排除别的写者；持锁时调用秘密存储也不会自锁（内存库没有文件可借池连接，仍共用那把锁）。
+SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全部 SQL 读写都封装成自由函数，读收 `&Connection`、写收 `&Tx`。所有用例与后台组件经同一个 `Db` 借连接：文件库连接池空闲上限 8、借出不限，内存库只有一条连接；新连接开启外键与 WAL、附着秘密库，归还时回滚遗留事务。
 
 ## 3. 组合根、桌面适配与 headless
 
@@ -140,12 +138,12 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 | 进程内存 | 审批、监听器、缓存、回放与撤销保留区 | 界面可重连；应用重启后原执行不恢复 |
 | 数据目录的 `spanbay.lock` 与 `logs/` | 单实例锁；轮转的诊断日志（每条先脱敏） | 锁文件内容为空，只靠系统文件锁；日志 0600，5 MiB 轮转，保留 3 个文件 |
 
-组合根的共享连接锁只串行化那一条连接，锁不跨 `.await` 持有，异步用例把同步工作放进阻塞线程。文件库上的秘密存储借自己的池连接、不取这把锁，持锁时调用它不会自锁；只有内存库（测试）的秘密存储共用这把锁，持锁时再调会自锁。
+连接与事务不跨 `.await`，异步用例把同步工作放进阻塞线程；写者靠 `BEGIN IMMEDIATE` 与 5 s 忙超时排队，内存库同线程二次借用报 `NestedBorrow`。
 
 ### 5.2 事务覆盖到哪里
 
 - 聚合保存、历史插入及该类历史的修剪、Flow 与集合运行摘要及修剪、设置的批量保存，各自一个事务。
-- 存储层的写事务一律在开始时就取写锁（`BEGIN IMMEDIATE`），别的连接的写入在开始时排队，避免读后升级撞上已变化的快照。在已开启的事务里再调用写入，会变成该事务内的 savepoint：失败只回滚自己那一段，提交随外层事务。
+- 写事务统一经 `spanbay_store::write` 在开始时取写锁（`BEGIN IMMEDIATE`），其余连接的写入排队等候，避免读后升级撞上已变化快照。在 `Tx` 内再调 `write` 会转为 savepoint：失败只回滚内层，提交随外层事务；`read` 为单快照只读。
 - 前置与后置脚本分阶段提交变量，同键并发修改报 Conflict。没有一个长事务包住脚本、网络、历史和 Cookie。
 - 一次发送先写历史，再另写 Cookie。历史没写成时实时响应照常返回，并标明这次没有留下记录。响应带回 `cookie_report`：保留的 Cookie 是否写进了 Cookie 罐（已存、未存、失败），以及每条没保留的 Set-Cookie 和原因（格式错误、Domain 不覆盖来源主机、公共后缀、超过 4096 字节）。
 - Cookie 的过期时间在收到时定下：`Max-Age` 换算成绝对的 `Expires` 存进同一列，之后编辑不会续命；`Expires` 还接受 `21-Oct-2025` 这类连字符写法和两位年份，解析不了的属性按 RFC 6265 忽略。`Domain` 是公共后缀（`localhost`、单标签主机）且等于请求主机时存为仅限主机。直连的回环主机（`localhost`、`127.0.0.0/8`、`::1`）算安全上下文，Secure Cookie 会经 http 发给它；走代理或 `*.localhost`（解析器不钉回环）不算。
@@ -162,7 +160,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 主库连接设 `secure_delete = FAST`：被删除的行在 SQLite 本来就要重写的页里清零，不额外增加 I/O；挪进空闲页链表的页要等复用或压缩才覆盖。秘密库设 `secure_delete = ON`。
 
-「设置 › 数据与同步」的“压缩”持 store 锁，在共享连接上对主库和秘密库执行 `VACUUM` 并截断 WAL。共享连接上的读写在锁上排队到完成；池连接上的后台写者（网关日志、用量、秘密）只等 5 秒忙超时，库很大时可能在压缩期间失败。“备份数据库”在池连接上用 `VACUUM INTO` 分别写出主库与 `<文件>.secrets` 的一致副本，先写同目录的 0600 临时文件，完整后再改名覆盖。备份目标不能在数据目录内，免得改名覆盖正在使用的库、秘密库、WAL 或实例锁。
+「设置 › 数据与同步」的“压缩”在借来的连接上对主库与秘密库执行 `VACUUM` 并截断 WAL，期间其他写者在 5 秒忙超时后报 `DatabaseBusy`。“备份数据库”用 `VACUUM INTO` 写出主库与 `.secrets` 的 0600 临时副本再改名覆盖，目标不能在数据目录内。
 
 请求的响应示例不占列：它们和网络选项存在同一个 JSON 对象（`requests.network_options_json` 的 `examples` 键）里，读写时由存储层拆开，编辑器保存不带示例时沿用已存的。历史里的请求快照不含示例。
 
@@ -247,7 +245,7 @@ Mock 只听回环：`127.0.0.1`，本机有 IPv6 回环时同一端口也绑 `[:
 
 ## 8. LLM 路由与网关
 
-LLM 运行时持有路由快照、健康账本、密钥冷却簿、HTTP 客户端、设置和日志写入器。写配置递增快照版本，下次读取借独立池连接重建；设置更新推送新快照，CA bundle 文件变更后（最多每 5 s 检查一次）重建共享客户端。池锁只覆借出与归还，不跨查询或 `.await`。网关停止不销毁进程内 LLM 客户端，Chat、AI 请求与探测照常可用。界面经 `spanbay-desktop` 订阅共享事件流，断线后重读快照。
+LLM 运行时持有路由快照、健康账本、密钥冷却簿、HTTP 客户端、设置和日志写入器。写配置递增快照版本，下次读取借连接重建；设置更新推送新快照，CA bundle 文件变更后（最多每 5 s 检查一次）重建共享客户端。池锁只覆借出与归还，不跨查询或 `.await`。网关停止不销毁进程内 LLM 客户端，Chat、AI 请求与探测照常可用。界面经 `spanbay-desktop` 订阅共享事件流，断线后重读快照。
 
 ### 网关请求的顺序
 

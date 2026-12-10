@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use spanbay_store::workspace;
 
 use super::super::compare::{idle_row, row_of, tag_best};
 use super::support::{Fx, WS, body_for, pong, upstream};
@@ -148,10 +149,8 @@ async fn every_row_has_its_own_log_row_and_history_entry_sharing_the_run_id() {
     for row in &result.rows {
         let dto = row.result.as_ref().unwrap();
         let id = dto.log_row_id.expect("a log row per model");
-        let store = fx.state.store();
-        let log = crate::llm::store::get_log(store.connection(), id)
-            .unwrap()
-            .unwrap();
+        let store = fx.state.db().conn().unwrap();
+        let log = crate::llm::store::get_log(&store, id).unwrap().unwrap();
         assert_eq!(log.entry.source, "api");
         assert_eq!(
             log.entry.source_ref.as_deref(),
@@ -491,7 +490,10 @@ async fn a_guarded_environment_refuses_the_whole_run_and_a_confirmation_covers_i
     base_request(&fx, &pa);
     let mut environment = crate::workspace::Environment::new("env_prod", WS, "Production").unwrap();
     environment.confirm_before_send = true;
-    fx.state.store().save_environment(&environment).unwrap();
+    fx.state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
+        .unwrap();
     let mut guarded = input(vec![entry(&pa, "m-one"), entry(&pa, "m-two")], 3);
     guarded.environment_id = Some("env_prod".to_owned());
     assert!(matches!(

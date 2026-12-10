@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use spanbay_store::workspace;
+
 use crate::error::AppError;
 use crate::events::{EventSink, MockLogEvent};
 use crate::mock::{
@@ -15,9 +17,7 @@ use crate::mock::{
     strip_literal_credentials, with_environment,
 };
 use crate::platform::{normalize_display_path, write_private_file};
-use crate::workspace::{
-    EnvironmentId, MockRoute, MockServer, MockTransactionLog, WorkspaceId, WorkspaceStore,
-};
+use crate::workspace::{EnvironmentId, MockRoute, MockServer, MockTransactionLog, WorkspaceId};
 
 use super::factory_service::{
     first_free_port, mock_route_from_exchange, mock_route_from_log, mock_routes_from_recordings,
@@ -27,7 +27,7 @@ use super::misc_logic_service::{self, first_issue_error};
 use super::{
     AppState, MockExportSaveResult, MockImportResultDto, MockLiveDataDto, MockRecordingRoutesDto,
     MockRecordingStatusDto, MockServerStatusDto, MockoonImportResultDto, current_time_ms,
-    deleted_or_not_found, ensure_workspace_exists, into_app_error,
+    deleted_or_not_found, ensure_workspace_exists,
 };
 
 /// Rejects mock servers with blank IDs/names, invalid ports, routes, statuses or latencies
@@ -69,11 +69,8 @@ pub fn mock_runtime_config(state: &AppState, server: &MockServer) -> Result<Mock
     let Some(environment_id) = server.environment_id.as_deref() else {
         return Ok(server.clone());
     };
-    let id = EnvironmentId::new(environment_id).map_err(into_app_error)?;
-    let environment = state
-        .store()
-        .get_environment(&server.workspace_id, &id)
-        .map_err(into_app_error)?;
+    let id = EnvironmentId::new(environment_id)?;
+    let environment = workspace::get_environment(&*state.db().conn()?, &server.workspace_id, &id)?;
     let variables: HashMap<String, String> = environment
         .into_iter()
         .flat_map(|environment| environment.variables)
@@ -90,23 +87,19 @@ fn owned_mock_server(
     workspace_id: &str,
     server_id: &str,
 ) -> Result<MockServer, AppError> {
-    state
-        .store()
-        .get_mock_server(server_id)
-        .map_err(into_app_error)?
+    workspace::get_mock_server(&*state.db().conn()?, server_id)?
         .filter(|server| server.workspace_id.as_str() == workspace_id)
         .ok_or_else(|| AppError::not_found(format!("mock server {server_id} not found")))
 }
 
 /// Returns `base`, or `base__N` with the smallest free suffix, as an unused mock server ID.
-fn unique_mock_server_id(store: &WorkspaceStore, base: &str) -> Result<String, AppError> {
+fn unique_mock_server_id(
+    store: &spanbay_store::DbConnection,
+    base: &str,
+) -> Result<String, AppError> {
     let mut id = base.to_owned();
     let mut suffix = 0_u64;
-    while store
-        .get_mock_server(&id)
-        .map_err(into_app_error)?
-        .is_some()
-    {
+    while workspace::get_mock_server(store, &id)?.is_some() {
         suffix = suffix
             .checked_add(1)
             .ok_or_else(|| AppError::internal("exhausted mock server IDs"))?;
@@ -120,10 +113,8 @@ pub fn mock_server_list_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<MockServer>, AppError> {
-    let store = state.store();
-    store
-        .list_mock_servers(&workspace_id)
-        .map_err(into_app_error)
+    let store = state.db().conn()?;
+    workspace::list_mock_servers(&store, &workspace_id).map_err(AppError::from)
 }
 
 /// Validates and persists a mock server, refusing port changes while it runs.
@@ -131,7 +122,7 @@ pub fn mock_server_save_impl(
     state: &AppState,
     mut server: MockServer,
 ) -> Result<MockServer, AppError> {
-    server.workspace_id = WorkspaceId::new(server.workspace_id.as_str()).map_err(into_app_error)?;
+    server.workspace_id = WorkspaceId::new(server.workspace_id.as_str())?;
     validate_mock_server(&server)?;
     if let Some(bound) = state.mocks.bound_addr(&server.id)
         && bound.port() != server.port
@@ -143,11 +134,10 @@ pub fn mock_server_save_impl(
     }
     server.updated_at_ms = current_time_ms();
 
-    {
-        let store = state.store();
-        ensure_workspace_exists(&store, server.workspace_id.as_str())?;
-        store.save_mock_server(&server).map_err(into_app_error)?;
-    }
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, server.workspace_id.as_str())?;
+        Ok(workspace::save_mock_server(tx, &server)?)
+    })?;
     if state.mocks.is_running(&server.id) {
         state.mocks.update(mock_runtime_config(state, &server)?);
     }
@@ -162,12 +152,9 @@ pub fn mock_server_delete_impl(
     workspace_id: String,
     server_id: String,
 ) -> Result<(), AppError> {
-    let deleted = {
-        let store = state.store();
-        store
-            .delete_mock_server(&server_id, &workspace_id)
-            .map_err(into_app_error)?
-    };
+    let deleted = state
+        .db()
+        .write(|tx| workspace::delete_mock_server(tx, &server_id, &workspace_id))?;
     // Only stop a listener whose row was really removed from this workspace.
     if deleted {
         state.mocks.stop(&server_id);
@@ -184,10 +171,8 @@ pub fn mock_server_start_impl(
     server_id: String,
 ) -> Result<MockServerStatusDto, AppError> {
     let server = {
-        let store = state.store();
-        let server = store
-            .get_mock_server(&server_id)
-            .map_err(into_app_error)?
+        let store = state.db().conn()?;
+        let server = workspace::get_mock_server(&store, &server_id)?
             .ok_or_else(|| AppError::not_found(format!("mock server {server_id} not found")))?;
         if server.workspace_id.as_str() != workspace_id {
             return Err(AppError::not_found(format!(
@@ -198,10 +183,7 @@ pub fn mock_server_start_impl(
     };
     validate_mock_server(&server)?;
 
-    state
-        .mocks
-        .start(mock_runtime_config(state, &server)?)
-        .map_err(into_app_error)?;
+    state.mocks.start(mock_runtime_config(state, &server)?)?;
 
     Ok(mock_server_status(&server, &state.mocks))
 }
@@ -225,10 +207,8 @@ pub fn mock_server_status_list_impl(
     workspace_id: String,
 ) -> Result<Vec<MockServerStatusDto>, AppError> {
     let servers = {
-        let store = state.store();
-        store
-            .list_mock_servers(&workspace_id)
-            .map_err(into_app_error)?
+        let store = state.db().conn()?;
+        workspace::list_mock_servers(&store, &workspace_id)?
     };
 
     Ok(servers
@@ -260,10 +240,8 @@ pub fn mock_server_logs_subscribe_impl(
     sink: Arc<dyn EventSink<MockLogEvent>>,
 ) -> Result<u64, AppError> {
     {
-        let store = state.store();
-        let server = store
-            .get_mock_server(&server_id)
-            .map_err(into_app_error)?
+        let store = state.db().conn()?;
+        let server = workspace::get_mock_server(&store, &server_id)?
             .ok_or_else(|| AppError::not_found(format!("mock server {server_id} not found")))?;
         if server.workspace_id.as_str() != workspace_id {
             return Err(AppError::not_found(format!(
@@ -375,18 +353,17 @@ pub fn mock_server_import_mockoon_impl(
     workspace_id: String,
     json_text: String,
 ) -> Result<MockoonImportResultDto, AppError> {
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
     let (mut server, warnings) =
         import_mockoon_environment(&workspace_id, &json_text).map_err(AppError::validation)?;
     server.updated_at_ms = current_time_ms();
 
-    {
-        let store = state.store();
-        ensure_workspace_exists(&store, workspace_id.as_str())?;
-        server.id = unique_mock_server_id(&store, &server.id)?;
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, workspace_id.as_str())?;
+        server.id = unique_mock_server_id(tx, &server.id)?;
         validate_mock_server(&server)?;
-        store.save_mock_server(&server).map_err(into_app_error)?;
-    }
+        Ok(workspace::save_mock_server(tx, &server)?)
+    })?;
     state.sync.notify_changed();
 
     Ok(MockoonImportResultDto { server, warnings })
@@ -400,7 +377,7 @@ pub fn mock_openapi_import_impl(
     workspace_id: String,
     text: String,
 ) -> Result<MockoonImportResultDto, AppError> {
-    let generated = crate::importers::openapi_mock_routes(&text).map_err(into_app_error)?;
+    let generated = crate::importers::openapi_mock_routes(&text)?;
     let mut server = mock_server_new(state, &workspace_id)?;
     server.name = generated.name;
     server.endpoint_prefix = generated.endpoint_prefix;
@@ -409,9 +386,8 @@ pub fn mock_openapi_import_impl(
     server.updated_at_ms = current_time_ms();
     validate_mock_server(&server)?;
     state
-        .store()
-        .save_mock_server(&server)
-        .map_err(into_app_error)?;
+        .db()
+        .write(|tx| workspace::save_mock_server(tx, &server))?;
     state.sync.notify_changed();
     Ok(MockoonImportResultDto {
         server,
@@ -439,9 +415,9 @@ pub(crate) fn mock_port_suggest_with(
     is_bindable: impl Fn(u16) -> bool,
 ) -> Result<u16, AppError> {
     let ports = {
-        let store = state.store();
+        let store = state.db().conn()?;
         ensure_workspace_exists(&store, workspace_id)?;
-        store.list_mock_server_ports().map_err(into_app_error)?
+        workspace::list_mock_server_ports(&store)?
     };
     first_free_port(from_port.max(1), &ports, is_bindable)
 }
@@ -466,17 +442,12 @@ pub(crate) fn mock_server_duplicate_with(
 ) -> Result<MockServer, AppError> {
     let mut copy = owned_mock_server(state, workspace_id, server_id)?;
     let (names, ports) = {
-        let store = state.store();
-        let names: Vec<String> = store
-            .list_mock_servers(workspace_id)
-            .map_err(into_app_error)?
+        let store = state.db().conn()?;
+        let names: Vec<String> = workspace::list_mock_servers(&store, workspace_id)?
             .into_iter()
             .map(|server| server.name)
             .collect();
-        (
-            names,
-            store.list_mock_server_ports().map_err(into_app_error)?,
-        )
+        (names, workspace::list_mock_server_ports(&store)?)
     };
     reissue_ids(&mut copy, new_entity_id);
     copy.name = copy_name(&copy.name, &names);
@@ -485,9 +456,8 @@ pub(crate) fn mock_server_duplicate_with(
     validate_mock_server(&copy)?;
 
     state
-        .store()
-        .save_mock_server(&copy)
-        .map_err(into_app_error)?;
+        .db()
+        .write(|tx| workspace::save_mock_server(tx, &copy))?;
     state.sync.notify_changed();
     Ok(copy)
 }
@@ -533,11 +503,9 @@ pub fn mock_server_export_save_to_path_impl(
     };
 
     let mut servers = {
-        let store = state.store();
+        let store = state.db().conn()?;
         ensure_workspace_exists(&store, &workspace_id)?;
-        let all = store
-            .list_mock_servers(&workspace_id)
-            .map_err(into_app_error)?;
+        let all = workspace::list_mock_servers(&store, &workspace_id)?;
         match server_ids {
             None => all,
             Some(ids) => {
@@ -565,7 +533,7 @@ pub fn mock_server_export_save_to_path_impl(
     } else {
         strip_literal_credentials(&mut servers)
     };
-    let json = export_json(servers, current_time_ms()).map_err(into_app_error)?;
+    let json = export_json(servers, current_time_ms())?;
     write_private_file(&path, json)
         .map_err(|error| AppError::io(format!("failed to write mock server export: {error}")))?;
     state.note_user_file(&path);
@@ -654,7 +622,7 @@ pub(crate) fn mock_server_import_json_with(
     json_text: &str,
     is_bindable: impl Fn(u16) -> bool,
 ) -> Result<MockImportResultDto, AppError> {
-    let workspace_id = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(workspace_id)?;
     let mut servers = parse_export(json_text).map_err(|error| match error {
         TransferError::Invalid(_) => AppError::validation(error.to_string()),
         TransferError::Newer { .. } => AppError::unsupported(error.to_string()),
@@ -669,43 +637,44 @@ pub(crate) fn mock_server_import_json_with(
     }
 
     let mut warnings = Vec::new();
-    let store = state.store();
-    ensure_workspace_exists(&store, workspace_id.as_str())?;
-    let mut ports = store.list_mock_server_ports().map_err(into_app_error)?;
-    let now = current_time_ms();
-    for server in &mut servers {
-        server.id = new_entity_id("mock");
-        server.workspace_id = workspace_id.clone();
-        server.updated_at_ms = now;
-        if ports.contains(&server.port) {
-            let free = first_free_port(server.port, &ports, &is_bindable)?;
-            warnings.push(format!(
-                "{}: port {} is used by another mock server; using {free}",
-                server.name, server.port
-            ));
-            server.port = free;
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, workspace_id.as_str())?;
+        let mut ports = workspace::list_mock_server_ports(tx)?;
+        let now = current_time_ms();
+        for server in &mut servers {
+            server.id = new_entity_id("mock");
+            server.workspace_id = workspace_id.clone();
+            server.updated_at_ms = now;
+            if ports.contains(&server.port) {
+                let free = first_free_port(server.port, &ports, &is_bindable)?;
+                warnings.push(format!(
+                    "{}: port {} is used by another mock server; using {free}",
+                    server.name, server.port
+                ));
+                server.port = free;
+            }
+            ports.push(server.port);
+            if server.proxy_enabled {
+                server.proxy_enabled = false;
+                warnings.push(format!(
+                    "{}: proxying was switched off on import; review the target URL and enable it manually",
+                    server.name
+                ));
+            }
+            let files = file_body_paths(server);
+            if !files.is_empty() {
+                warnings.push(format!(
+                    "{}: responses serve these local files to the mock's clients once started: {}; check the paths before starting the server",
+                    server.name,
+                    files.join(", ")
+                ));
+            }
         }
-        ports.push(server.port);
-        if server.proxy_enabled {
-            server.proxy_enabled = false;
-            warnings.push(format!(
-                "{}: proxying was switched off on import; review the target URL and enable it manually",
-                server.name
-            ));
+        for server in &servers {
+            workspace::save_mock_server(tx, server)?;
         }
-        let files = file_body_paths(server);
-        if !files.is_empty() {
-            warnings.push(format!(
-                "{}: responses serve these local files to the mock's clients once started: {}; check the paths before starting the server",
-                server.name,
-                files.join(", ")
-            ));
-        }
-    }
-    for server in &servers {
-        store.save_mock_server(server).map_err(into_app_error)?;
-    }
-    drop(store);
+        Ok(())
+    })?;
     state.sync.notify_changed();
 
     Ok(MockImportResultDto { servers, warnings })

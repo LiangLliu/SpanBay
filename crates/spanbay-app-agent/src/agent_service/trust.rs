@@ -8,12 +8,14 @@
 
 use std::path::Path;
 
+use spanbay_store::agent;
+
 use crate::agent::instructions::{SelectedInstructions, select, trust_digest};
 use crate::agent::model::AgentFolderTrust;
 use crate::error::AppError;
 use crate::platform::normalize_display_path;
 
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 /// The canonical key of a folder; a path that no longer exists keeps the text it was given so
 /// Settings can still revoke it.
@@ -47,10 +49,9 @@ pub fn agent_folder_trust_set_impl(
     } else {
         None
     };
-    state
-        .store()
-        .folder_trust_set(&key, trusted, hash.as_deref(), current_time_ms())
-        .map_err(into_app_error)
+    Ok(state.db().write(|tx| {
+        agent::folder_trust_set(tx, &key, trusted, hash.as_deref(), current_time_ms())
+    })?)
 }
 
 /// Forgets the answer for `path` (Settings "Revoke"); the folder is untrusted again and asks
@@ -60,10 +61,9 @@ pub fn agent_folder_trust_set_impl(
 /// [`AppError::Validation`] for a relative path.
 pub fn agent_folder_trust_revoke_impl(state: &AppState, path: &str) -> Result<bool, AppError> {
     let key = folder_key(path)?;
-    state
-        .store()
-        .folder_trust_revoke(&key)
-        .map_err(into_app_error)
+    Ok(state
+        .db()
+        .write(|tx| agent::folder_trust_revoke(tx, &key))?)
 }
 
 /// Every stored answer, trusted folders first (the Settings list with Revoke).
@@ -71,13 +71,27 @@ pub fn agent_folder_trust_revoke_impl(state: &AppState, path: &str) -> Result<bo
 /// # Errors
 /// [`AppError::Database`] when the store fails.
 pub fn agent_folder_trust_list_impl(state: &AppState) -> Result<Vec<AgentFolderTrust>, AppError> {
-    state.store().folder_trust_list().map_err(into_app_error)
+    Ok(agent::folder_trust_list(&*state.db().conn()?)?)
 }
 
 /// Whether the trusted folder keyed by `key` still has the instructions and skills it had when
 /// it was trusted, given its `digest` now. Blocking.
 pub(crate) fn digest_trusted(state: &AppState, key: &str, digest: &str) -> bool {
-    let Ok(Some(row)) = state.store().folder_trust_get(key) else {
+    let Some(row) = (match state
+        .db()
+        .conn()
+        .and_then(|conn| agent::folder_trust_get(&conn, key))
+    {
+        Ok(row) => row,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.trust",
+                &format!("could not check folder trust digest for {key}: {error}"),
+            );
+            return false;
+        }
+    }) else {
         return false;
     };
     row.trusted && row.instructions_sha256.as_deref() == Some(digest)
@@ -95,7 +109,21 @@ pub(crate) struct FolderTrust {
 /// [`FolderTrust`] of the canonical folder `root`. Blocking.
 pub(crate) fn folder_trust(state: &AppState, root: &Path) -> FolderTrust {
     let key = normalize_display_path(root);
-    let trusted = state.store().is_folder_trusted(&key).unwrap_or(false);
+    let trusted = match state
+        .db()
+        .conn()
+        .and_then(|conn| agent::is_folder_trusted(&conn, &key))
+    {
+        Ok(trusted) => trusted,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.trust",
+                &format!("could not check folder trust for {key}: {error}"),
+            );
+            false
+        }
+    };
     if !trusted {
         return FolderTrust {
             trusted,
@@ -146,7 +174,9 @@ mod tests {
         agent_folder_trust_set_impl(&state, &key, true).unwrap();
         assert!(folder_pinned(&state, &root));
 
-        let row = state.store().folder_trust_get(&key).unwrap().unwrap();
+        let row = agent::folder_trust_get(&state.db().conn().unwrap(), &key)
+            .unwrap()
+            .unwrap();
         let stored_hash = row.instructions_sha256.unwrap();
         assert_eq!(stored_hash.len(), 64);
         assert!(stored_hash.bytes().all(|b| b.is_ascii_hexdigit()));

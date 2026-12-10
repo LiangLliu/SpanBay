@@ -1,14 +1,23 @@
 //! Shared runtime state of the LLM layer: database access, the routing snapshot cache, health.
 //!
 //! Single responsibility: give the gateway, the chat client and the probes one place to get a
-//! consistent view of the configuration without touching the app's store lock. Reads go through
-//! the cached [`RoutingSnapshot`], rebuilt from a *separate* SQLite connection whenever a write
+//! consistent view of the configuration without a database read per request. Reads go through
+//! the cached [`RoutingSnapshot`], rebuilt on a borrowed connection whenever a write
 //! use-case bumped the version counter ([`LlmRuntime::touch`]). Settings are pushed in by the
 //! app (see [`LlmRuntime::set_settings`]), so a token change applies to the very next request.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
+
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::SecretStore;
+use spanbay_model::events::EventSink;
+use spanbay_model::models::{EffectiveNetworkConfig, GlobalProfile};
+use spanbay_model::settings::{
+    AiGatewaySettings, NetworkSettings, Settings, SettingsEvent, SettingsHub, SettingsSection,
+};
+use spanbay_store::{Db, DbConn, DbConnection, workspace};
 
 use crate::llm::events::{LlmEvent, LlmEventHub, new_hub};
 use crate::llm::gateway::logwriter::{LOG_QUEUE, LogQueue};
@@ -20,15 +29,6 @@ use crate::llm::router::{KeyScopes, ProviderHeaders, RoutingSnapshot};
 use crate::llm::services::LlmServices;
 use crate::llm::store::{self, ClientHashEntry};
 use crate::llm::upstream::ConnLedger;
-use spanbay_base::error::AppError;
-use spanbay_base::secrets::SecretStore;
-use spanbay_model::events::EventSink;
-use spanbay_model::models::{EffectiveNetworkConfig, GlobalProfile};
-use spanbay_model::settings::{
-    AiGatewaySettings, NetworkSettings, Settings, SettingsEvent, SettingsHub, SettingsSection,
-};
-use spanbay_store::DbConnection;
-pub use spanbay_store::storage::{DbConn, DbHandle};
 
 mod http;
 use self::http::SharedClients;
@@ -56,7 +56,7 @@ struct CachedPriceBook {
 
 /// The LLM layer's shared state; one per [`spanbay_core::app::AppState`].
 pub struct LlmRuntime {
-    db: DbHandle,
+    db: Db,
     version: AtomicU64,
     settings: RwLock<Arc<Settings>>,
     /// Active app-global profile (network overrides + global variable overrides), pushed in by
@@ -104,7 +104,7 @@ impl LlmRuntime {
     /// # Errors
     /// [`AppError::Internal`] if the HTTP clients cannot be built.
     pub fn new(
-        db: DbHandle,
+        db: Db,
         settings: Arc<Settings>,
         secrets: Arc<dyn SecretStore>,
     ) -> Result<Self, AppError> {
@@ -143,7 +143,7 @@ impl LlmRuntime {
     /// subscriber slot.
     pub fn attach(
         hub: &SettingsHub,
-        db: DbHandle,
+        db: Db,
         secrets: Arc<dyn SecretStore>,
     ) -> Result<Arc<Self>, AppError> {
         let runtime = Arc::new(Self::new(db, hub.snapshot(), secrets)?);
@@ -166,10 +166,21 @@ impl LlmRuntime {
         Ok(runtime)
     }
 
-    /// The database handle (for the gateway's own connection).
+    /// The pooled database handle the gateway, the log writer and the blocking use-cases share.
     #[must_use]
-    pub fn db(&self) -> &DbHandle {
+    pub fn db(&self) -> &Db {
         &self.db
+    }
+
+    /// A connection of the on-disk database for the gateway side (routing snapshot, client
+    /// hashes, the log writer).
+    ///
+    /// # Errors
+    /// [`spanbay_store::StorageError::MemoryDatabase`] for an in-memory database: the gateway
+    /// and its log run on the file only; otherwise as [`Db::conn`].
+    pub fn conn(&self) -> Result<DbConn, spanbay_store::StorageError> {
+        self.db.require_file("the LLM gateway")?;
+        self.db.conn()
     }
 
     /// The secret store (provider keys).
@@ -307,7 +318,7 @@ impl LlmRuntime {
             return Ok(snapshot);
         }
         let wanted = self.version.load(Ordering::SeqCst);
-        let connection = self.db.open()?;
+        let connection = self.conn()?;
         let snapshot = Arc::new(build_snapshot(&connection)?);
         *self.cache.lock().unwrap_or_else(PoisonError::into_inner) = Some(Cached {
             version: wanted,
@@ -358,7 +369,7 @@ impl LlmRuntime {
             return Ok(entries);
         }
         let wanted = self.version.load(Ordering::SeqCst);
-        let entries = Arc::new(store::client_hashes_snapshot(&*self.db.open()?)?);
+        let entries = Arc::new(store::client_hashes_snapshot(&*self.conn()?)?);
         *self.clients.lock().unwrap_or_else(PoisonError::into_inner) = Some(CachedClients {
             version: wanted,
             entries: Arc::clone(&entries),
@@ -424,7 +435,7 @@ impl LlmRuntime {
 
     /// The current price book, rebuilt from `connection` when a write bumped [`Self::version`]
     /// since it was cached. Callers that already hold a connection (including in-memory test
-    /// stores where `DbHandle` is unavailable) use this directly.
+    /// stores, where [`LlmRuntime::conn`] fails) use this directly.
     ///
     /// # Errors
     /// [`AppError::Database`] on SQLite failure.
@@ -482,9 +493,7 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
         let resolved_provider = if needs_provider_scopes {
             let scopes = match global_scopes.as_ref() {
                 Some(s) => s,
-                None => global_scopes.insert(spanbay_store::storage::resolve_global_scopes_on(
-                    connection,
-                )?),
+                None => global_scopes.insert(workspace::resolve_global_scopes(connection)?),
             };
             store::resolve_provider_with_scopes(&raw_provider, scopes)
         } else {
@@ -493,14 +502,14 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
         match resolved_provider {
             Ok(provider) => {
                 if let Some(res) = resolved_headers {
-                    headers.insert(&provider.id, res);
+                    headers.insert(&provider.id, res.map_err(AppError::from));
                 }
                 providers.insert(provider.id.clone(), provider);
             }
             Err(error) => {
                 // Record the unresolved global template error on this provider only so other
                 // providers in the gateway keep routing uninterrupted.
-                headers.insert(&raw_provider.id, Err(error));
+                headers.insert(&raw_provider.id, Err(error.into()));
                 providers.insert(raw_provider.id.clone(), raw_provider);
             }
         }
@@ -551,13 +560,14 @@ pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppE
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use spanbay_base::secrets::SecretStore;
-    use spanbay_store::secrets_sqlite::SqliteSecretStore;
+    use spanbay_store::{secrets::SqliteSecretStore, write};
+
+    use super::*;
 
     fn runtime(settings: Settings) -> LlmRuntime {
         LlmRuntime::new(
-            DbHandle::Unavailable,
+            Db::open_in_memory().unwrap(),
             Arc::new(settings),
             Arc::new(SqliteSecretStore::in_memory().unwrap()),
         )
@@ -587,7 +597,7 @@ mod tests {
         let secrets = Arc::new(SqliteSecretStore::in_memory().unwrap());
         secrets.put("llm.key.k1", "pdk_super_secret").unwrap();
         let runtime = LlmRuntime::new(
-            DbHandle::Unavailable,
+            Db::open_in_memory().unwrap(),
             Arc::new(Settings::default()),
             secrets,
         )
@@ -601,35 +611,37 @@ mod tests {
         use crate::llm::store::{Provider, ProviderKey};
         use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
-        let c = spanbay_store::storage::memory_connection();
-        store::save_provider(
-            &c,
-            &Provider {
-                id: "p1".into(),
-                name: "P1".into(),
-                preset_id: None,
-                category: "custom".into(),
-                base_url: "https://example.test".into(),
-                auth: AuthStyle::Bearer,
-                endpoints: vec![ProviderEndpoint {
-                    protocol: Protocol::OpenaiChat,
-                    path_prefix: "/v1".into(),
-                    auth: None,
-                    url_mode: Default::default(),
+        let c = spanbay_store::test_support::memory_connection();
+        write(&c, |tx| {
+            store::save_provider(
+                tx,
+                &Provider {
+                    id: "p1".into(),
+                    name: "P1".into(),
+                    preset_id: None,
+                    category: "custom".into(),
+                    base_url: "https://example.test".into(),
+                    auth: AuthStyle::Bearer,
+                    endpoints: vec![ProviderEndpoint {
+                        protocol: Protocol::OpenaiChat,
+                        path_prefix: "/v1".into(),
+                        auth: None,
+                        url_mode: Default::default(),
+                        enabled: true,
+                    }],
+                    models_endpoint: None,
+                    quirks: Quirks::default(),
+                    proxy_url: String::new(),
                     enabled: true,
-                }],
-                models_endpoint: None,
-                quirks: Quirks::default(),
-                proxy_url: String::new(),
-                enabled: true,
-                position: 0,
-                notes: String::new(),
-                created_at_ms: 0,
-                updated_at_ms: 0,
-                ..Default::default()
-            },
-            1,
-        )
+                    position: 0,
+                    notes: String::new(),
+                    created_at_ms: 0,
+                    updated_at_ms: 0,
+                    ..Default::default()
+                },
+                1,
+            )
+        })
         .unwrap();
         for (id, secret) in [("k1", "sk-first-111111"), ("k2", "sk-second-222222")] {
             let key = ProviderKey {
@@ -643,7 +655,7 @@ mod tests {
                 updated_at_ms: 0,
                 ..Default::default()
             };
-            store::save_key(&c, &key, Some(secret), 1).unwrap();
+            write(&c, |tx| store::save_key(tx, &key, Some(secret), 1)).unwrap();
         }
         let snapshot = build_snapshot(&c).unwrap();
         let targets = snapshot.direct_targets("p1", None, "m").unwrap();
@@ -683,34 +695,36 @@ mod tests {
         quirks
             .extra_headers
             .insert("x-org".into(), "org-secret-7".into());
-        store::save_provider(
-            c,
-            &Provider {
-                id: "p1".into(),
-                name: "P1".into(),
-                category: "custom".into(),
-                base_url: "https://example.test".into(),
-                auth: AuthStyle::Bearer,
-                endpoints: vec![ProviderEndpoint {
-                    protocol: Protocol::OpenaiChat,
-                    path_prefix: "/v1".into(),
-                    auth: None,
-                    url_mode: Default::default(),
+        write(c, |tx| {
+            store::save_provider(
+                tx,
+                &Provider {
+                    id: "p1".into(),
+                    name: "P1".into(),
+                    category: "custom".into(),
+                    base_url: "https://example.test".into(),
+                    auth: AuthStyle::Bearer,
+                    endpoints: vec![ProviderEndpoint {
+                        protocol: Protocol::OpenaiChat,
+                        path_prefix: "/v1".into(),
+                        auth: None,
+                        url_mode: Default::default(),
+                        enabled: true,
+                    }],
+                    quirks,
                     enabled: true,
-                }],
-                quirks,
-                enabled: true,
-                ..Default::default()
-            },
-            1,
-        )
+                    ..Default::default()
+                },
+                1,
+            )
+        })
         .unwrap();
     }
 
     #[test]
     fn the_snapshot_resolves_provider_header_secrets_into_targets() {
         use crate::llm::store::ProviderKey;
-        let c = spanbay_store::storage::memory_connection();
+        let c = spanbay_store::test_support::memory_connection();
         provider_with_header(&c);
         let key = ProviderKey {
             id: "k1".into(),
@@ -719,7 +733,7 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        store::save_key(&c, &key, Some("sk-111111111"), 1).unwrap();
+        write(&c, |tx| store::save_key(tx, &key, Some("sk-111111111"), 1)).unwrap();
         let snapshot = build_snapshot(&c).unwrap();
         let target = snapshot.target_for("p1", None, "m", None).unwrap();
         assert_eq!(target.quirks.extra_headers["x-org"], "org-secret-7");
@@ -736,9 +750,12 @@ mod tests {
     #[test]
     fn a_missing_header_secret_breaks_only_that_provider_and_names_the_header() {
         use crate::llm::store::ProviderKey;
-        let c = spanbay_store::storage::memory_connection();
+        let c = spanbay_store::test_support::memory_connection();
         provider_with_header(&c);
-        spanbay_store::storage::secrets::delete(&c, "llm.p1.header.x-org").unwrap();
+        write(&c, |tx| {
+            spanbay_store::secrets::delete(tx, "llm.p1.header.x-org")
+        })
+        .unwrap();
         let key = ProviderKey {
             id: "k1".into(),
             provider_id: "p1".into(),
@@ -746,7 +763,7 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        store::save_key(&c, &key, Some("sk-111111111"), 1).unwrap();
+        write(&c, |tx| store::save_key(tx, &key, Some("sk-111111111"), 1)).unwrap();
         let snapshot = build_snapshot(&c).unwrap();
         let error = snapshot.target_for("p1", None, "m", None).unwrap_err();
         assert!(error.message().contains("x-org"), "{}", error.message());
@@ -786,7 +803,7 @@ mod tests {
             .expect("tokio runtime");
         pool.block_on(async {
             let runtime = Arc::new(self::runtime(Settings::default()));
-            let connection = spanbay_store::storage::memory_connection();
+            let connection = spanbay_store::test_support::memory_connection();
             let snapshot = Arc::new(build_snapshot(&connection).unwrap());
             let version = runtime.version();
             *runtime.cache.lock().unwrap() = Some(Cached {

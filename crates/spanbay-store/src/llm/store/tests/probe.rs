@@ -3,13 +3,6 @@
 use serde_json::json;
 
 use super::{connection, key, model, raw_text, seeded, single_endpoint_provider};
-use crate::llm::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
-use crate::llm::failure::FailureKind;
-use crate::llm::probe::apply::{ApplyReport, Measured, PreviousState, plan_capabilities};
-use crate::llm::probe::capability::CapabilityUpdate;
-use crate::llm::probe::plan::SkipReason;
-use crate::llm::probe::run::{CellRecord, RequestRecord};
-use crate::llm::probe::{ProbeRequest, ProbeStatus, ProbeTest};
 use crate::llm::store::probe_runs::{delete_probe_apply, latest_probe_apply};
 use crate::llm::store::{
     HISTORY_RUNS_PER_PAIR, LogPage, MAX_APPLY_LOG, ProbeResult, ResolvedKey, count_log, delete_key,
@@ -19,7 +12,17 @@ use crate::llm::store::{
     save_provider, set_model_capabilities_override, start_probe_run, swap_capability_states,
     undo_bulk,
 };
+use crate::write;
 use spanbay_base::error::AppError;
+use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::apply::{
+    ApplyReport, Measured, PreviousState, plan_capabilities,
+};
+use spanbay_llm_domain::llm::probe::capability::CapabilityUpdate;
+use spanbay_llm_domain::llm::probe::plan::SkipReason;
+use spanbay_llm_domain::llm::probe::run::{CellRecord, RequestRecord};
+use spanbay_llm_domain::llm::probe::{ProbeRequest, ProbeStatus, ProbeTest};
+use spanbay_model::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
 
 fn result(test: ProbeTest, ok: bool, at: i64) -> ProbeResult {
     ProbeResult {
@@ -60,7 +63,7 @@ fn cell(test: ProbeTest, ok: bool, at: i64) -> CellRecord {
 fn setup() -> rusqlite::Connection {
     let c = connection();
     seeded(&c, "p1", "k1");
-    save_model(&c, &model("p1", "m")).unwrap();
+    write(&c, |tx| save_model(tx, &model("p1", "m"))).unwrap();
     c
 }
 
@@ -76,7 +79,7 @@ fn a_failed_vision_check_is_evidence_until_applied_and_the_undo_restores_it() {
         measurement: Measurement::No,
         dimension: None,
     });
-    persist_cell(&c, "run-a", &blue, 50).unwrap();
+    write(&c, |tx| persist_cell(tx, "run-a", &blue, 50)).unwrap();
     let matrix = |c: &rusqlite::Connection| get_model(c, "p1", "m").unwrap().unwrap().capabilities;
     assert!(!matrix(&c).known_absent(Capability::Vision));
 
@@ -89,7 +92,7 @@ fn a_failed_vision_check_is_evidence_until_applied_and_the_undo_restores_it() {
     }];
     let changes = plan_capabilities(&measured, &[("m".to_owned(), matrix(&c))], &[]);
     assert_eq!(
-        swap_capability_states(&c, "p1", &changes, false).unwrap(),
+        write(&c, |tx| swap_capability_states(tx, "p1", &changes, false)).unwrap(),
         ["m"]
     );
     assert!(matrix(&c).known_absent(Capability::Vision));
@@ -100,15 +103,24 @@ fn a_failed_vision_check_is_evidence_until_applied_and_the_undo_restores_it() {
         previous: Vec::new(),
         capabilities: changes,
     };
-    record_probe_apply(&c, "apply-v", "run-a", "p1", &report, 60).unwrap();
-    assert_eq!(undo_bulk(&c, "apply-v").unwrap().restored, ["m"]);
+    write(&c, |tx| {
+        record_probe_apply(tx, "apply-v", "run-a", "p1", &report, 60)
+    })
+    .unwrap();
+    assert_eq!(
+        write(&c, |tx| undo_bulk(tx, "apply-v")).unwrap().restored,
+        ["m"]
+    );
     assert!(!matrix(&c).known_absent(Capability::Vision));
 }
 
 #[test]
 fn cell_persistence_history_cap_and_key_cascade() {
     let c = setup();
-    save_probe_result(&c, &result(ProbeTest::Auth, false, 1)).unwrap();
+    write(&c, |tx| {
+        save_probe_result(tx, &result(ProbeTest::Auth, false, 1))
+    })
+    .unwrap();
     assert_eq!(
         list_probe_results(&c, Some("k1")).unwrap()[0].status_word,
         "rejected"
@@ -118,13 +130,16 @@ fn cell_persistence_history_cap_and_key_cascade() {
     orphan.key_id = "nope".into();
     orphan.result.as_mut().unwrap().key_id = "nope".into();
     assert!(matches!(
-        persist_cell(&c, "run-1", &orphan, 1),
+        write(&c, |tx| persist_cell(tx, "run-1", &orphan, 1)).map_err(AppError::from),
         Err(AppError::Database { .. })
     ));
 
     let mut matrix = ModelCapabilities::default();
     matrix.apply(Capability::Tools, false, CapabilitySource::UserOverride);
-    set_model_capabilities_override(&c, "p1", "m", &matrix).unwrap();
+    write(&c, |tx| {
+        set_model_capabilities_override(tx, "p1", "m", &matrix)
+    })
+    .unwrap();
 
     for (test, cap) in [
         (ProbeTest::Vision, Capability::Vision),
@@ -136,7 +151,7 @@ fn cell_persistence_history_cap_and_key_cascade() {
             measurement: Measurement::Yes,
             dimension: None,
         });
-        persist_cell(&c, "run-1", &c_rec, 1).unwrap();
+        write(&c, |tx| persist_cell(tx, "run-1", &c_rec, 1)).unwrap();
     }
     // Probing writes no capability; the override stays.
     let stored = get_model(&c, "p1", "m").unwrap().unwrap();
@@ -157,7 +172,7 @@ fn cell_persistence_history_cap_and_key_cascade() {
         result: None,
         capability: None,
     };
-    persist_cell(&c, "run-2", &skipped, 777).unwrap();
+    write(&c, |tx| persist_cell(tx, "run-2", &skipped, 777)).unwrap();
     let v = list_probe_results(&c, Some("k1"))
         .unwrap()
         .into_iter()
@@ -168,7 +183,10 @@ fn cell_persistence_history_cap_and_key_cascade() {
         ("skipped", Some("chat_failed"))
     );
 
-    persist_cell(&c, "run-3", &cell(ProbeTest::Decision, true, 2), 2).unwrap();
+    write(&c, |tx| {
+        persist_cell(tx, "run-3", &cell(ProbeTest::Decision, true, 2), 2)
+    })
+    .unwrap();
     let mut tests: Vec<String> = list_probe_results(&c, Some("k1"))
         .unwrap()
         .into_iter()
@@ -180,12 +198,14 @@ fn cell_persistence_history_cap_and_key_cascade() {
     // History keeps 25 runs per pair and cascades on key delete.
     for run in 0..=HISTORY_RUNS_PER_PAIR {
         for test in [ProbeTest::Chat, ProbeTest::Tools] {
-            persist_cell(
-                &c,
-                &format!("run-{run:02}"),
-                &cell(test, true, run as i64),
-                0,
-            )
+            write(&c, |tx| {
+                persist_cell(
+                    tx,
+                    &format!("run-{run:02}"),
+                    &cell(test, true, run as i64),
+                    0,
+                )
+            })
             .unwrap();
         }
     }
@@ -194,7 +214,7 @@ fn cell_persistence_history_cap_and_key_cascade() {
     assert!(!rows.iter().any(|r| r.run_id.as_deref() == Some("run-00")));
     assert_eq!(probe_run_results(&c, "run-25").unwrap().len(), 2);
 
-    delete_key(&c, "k1").unwrap();
+    write(&c, |tx| delete_key(tx, "k1")).unwrap();
     assert!(list_probe_history(&c, "k1", "m", 10).unwrap().is_empty());
 }
 
@@ -202,12 +222,21 @@ fn cell_persistence_history_cap_and_key_cascade() {
 fn a_run_starts_finishes_and_lists_newest_first() {
     let c = setup();
     assert!(matches!(
-        finish_probe_run(&c, "nope", 0, 0, &json!({}), 1),
+        write(&c, |tx| finish_probe_run(tx, "nope", 0, 0, &json!({}), 1)).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
-    start_probe_run(&c, "run-1", Some("p1"), "standard", None, 100).unwrap();
-    start_probe_run(&c, "run-2", None, "quick", Some("run-1"), 200).unwrap();
-    finish_probe_run(&c, "run-1", 12, 38, &json!({"failed": 2}), 500).unwrap();
+    write(&c, |tx| {
+        start_probe_run(tx, "run-1", Some("p1"), "standard", None, 100)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        start_probe_run(tx, "run-2", None, "quick", Some("run-1"), 200)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        finish_probe_run(tx, "run-1", 12, 38, &json!({"failed": 2}), 500)
+    })
+    .unwrap();
     assert_eq!(get_probe_run(&c, "run-1").unwrap().unwrap().passed, 12);
     assert!(
         get_probe_run(&c, "run-2")
@@ -233,19 +262,21 @@ fn the_apply_log_is_capped_undoable_for_a_day_and_per_provider() {
         capabilities: Vec::new(),
     };
     for n in 0..(MAX_APPLY_LOG + 2) {
-        record_probe_apply(
-            &c,
-            &format!("apply-{n}"),
-            "run-1",
-            "p1",
-            &report,
-            (n as i64 + 1) * 1_000,
-        )
+        write(&c, |tx| {
+            record_probe_apply(
+                tx,
+                &format!("apply-{n}"),
+                "run-1",
+                "p1",
+                &report,
+                (n as i64 + 1) * 1_000,
+            )
+        })
         .unwrap();
     }
     assert!(get_probe_apply(&c, "apply-1").unwrap().is_none());
     assert_eq!(latest_probe_apply(&c).unwrap().unwrap().apply_id, "apply-6");
-    delete_probe_apply(&c, "apply-6").unwrap();
+    write(&c, |tx| delete_probe_apply(tx, "apply-6")).unwrap();
     assert_eq!(get_probe_apply(&c, "apply-6").unwrap(), None);
 }
 
@@ -273,20 +304,26 @@ fn probe_requests_are_logged_linked_and_rolled_up_as_probe() {
     };
     let ok_rec = req(Some(200), None);
     let req_id = ok_rec.request.request_id.clone();
-    let row_id = record_probe_request(&c, "run-9", &ok_rec, 0).unwrap();
+    let row_id = write(&c, |tx| record_probe_request(tx, "run-9", &ok_rec, 0)).unwrap();
     assert_eq!(log_id_for_request_id(&c, &req_id).unwrap(), Some(row_id));
 
     let mut chat = cell(ProbeTest::Chat, true, 10);
     chat.result.as_mut().unwrap().request_id = Some(req_id.clone());
-    persist_cell(&c, "run-9", &chat, 10).unwrap();
+    write(&c, |tx| persist_cell(tx, "run-9", &chat, 10)).unwrap();
     let stored = &list_probe_results(&c, None).unwrap()[0];
     assert_eq!(
         (stored.request_id.as_deref(), &stored.detail),
         (Some(req_id.as_str()), &json!({"n": 1}))
     );
 
-    record_probe_request(&c, "run-9", &req(Some(403), Some(FailureKind::Auth)), 0).unwrap();
-    record_probe_request(&c, "run-9", &req(None, Some(FailureKind::Cancelled)), 0).unwrap();
+    write(&c, |tx| {
+        record_probe_request(tx, "run-9", &req(Some(403), Some(FailureKind::Auth)), 0)
+    })
+    .unwrap();
+    write(&c, |tx| {
+        record_probe_request(tx, "run-9", &req(None, Some(FailureKind::Cancelled)), 0)
+    })
+    .unwrap();
     let rows = list_log(&c, &LogPage::default()).unwrap();
     assert_eq!(count_log(&c, &Default::default()).unwrap(), 3);
     assert_eq!(
@@ -314,17 +351,19 @@ fn a_priced_probe_is_booked_on_the_local_day() {
     use spanbay_model::model_catalog::{ModelPricing, PricingMode};
     let c = connection();
     seeded(&c, "p1", "k1");
-    save_pricing(
-        &c,
-        ModelPricing {
-            mode: PricingMode::Custom,
-            input_per_mtok: Some(2.0),
-            output_per_mtok: Some(8.0),
-            currency: "CNY".into(),
-            ..ModelPricing::dynamic("p1", "m")
-        },
-        1,
-    )
+    write(&c, |tx| {
+        save_pricing(
+            tx,
+            ModelPricing {
+                mode: PricingMode::Custom,
+                input_per_mtok: Some(2.0),
+                output_per_mtok: Some(8.0),
+                currency: "CNY".into(),
+                ..ModelPricing::dynamic("p1", "m")
+            },
+            1,
+        )
+    })
     .unwrap();
     // 2026-11-07 20:00 UTC is 2026-11-08 in UTC+8.
     let started_ms = 1_794_081_600_000;
@@ -347,7 +386,7 @@ fn a_priced_probe_is_booked_on_the_local_day() {
             request_id: new_request_id(),
         },
     };
-    record_probe_request(&c, "run-1", &record, 480).unwrap();
+    write(&c, |tx| record_probe_request(tx, "run-1", &record, 480)).unwrap();
     let row = &list_log(&c, &LogPage::default()).unwrap()[0];
     assert_eq!(row.cost_currency, "CNY");
     assert!(
@@ -376,8 +415,11 @@ fn a_priced_probe_is_booked_on_the_local_day() {
 #[test]
 fn probe_results_replace_per_test() {
     let c = connection();
-    save_provider(&c, &single_endpoint_provider("p1"), 1).unwrap();
-    save_key(&c, &key("k1", "p1"), Some("sk-test"), 1).unwrap();
+    write(&c, |tx| {
+        save_provider(tx, &single_endpoint_provider("p1"), 1)
+    })
+    .unwrap();
+    write(&c, |tx| save_key(tx, &key("k1", "p1"), Some("sk-test"), 1)).unwrap();
     let mut result = ProbeResult {
         key_id: "k1".into(),
         model_id: "m".into(),
@@ -396,11 +438,11 @@ fn probe_results_replace_per_test() {
         checked_at_ms: 5,
         ..Default::default()
     };
-    save_probe_result(&c, &result).unwrap();
+    write(&c, |tx| save_probe_result(tx, &result)).unwrap();
     result.ok = true;
     result.failure_kind = None;
     result.checked_at_ms = 6;
-    save_probe_result(&c, &result).unwrap();
+    write(&c, |tx| save_probe_result(tx, &result)).unwrap();
     let stored = list_probe_results(&c, Some("k1")).unwrap();
     // The store derives the status word of a result that carries none.
     result.status_word = "ready".into();
@@ -411,9 +453,12 @@ fn probe_results_replace_per_test() {
 fn an_embeddings_cell_drops_chat_family_results() {
     let c = setup();
     for test in [ProbeTest::Auth, ProbeTest::Chat, ProbeTest::Tools] {
-        persist_cell(&c, "run-1", &cell(test, true, 1), 1).unwrap();
+        write(&c, |tx| persist_cell(tx, "run-1", &cell(test, true, 1), 1)).unwrap();
     }
-    persist_cell(&c, "run-2", &cell(ProbeTest::Embeddings, true, 2), 2).unwrap();
+    write(&c, |tx| {
+        persist_cell(tx, "run-2", &cell(ProbeTest::Embeddings, true, 2), 2)
+    })
+    .unwrap();
     let mut tests: Vec<String> = list_probe_results(&c, Some("k1"))
         .unwrap()
         .into_iter()
@@ -430,7 +475,7 @@ fn a_keyless_cell_is_not_persisted() {
     let mut keyless = cell(ProbeTest::Chat, true, 1);
     keyless.key_id.clone_from(&keyless_id);
     keyless.result.as_mut().unwrap().key_id = keyless_id;
-    persist_cell(&c, "run-1", &keyless, 1).unwrap();
+    write(&c, |tx| persist_cell(tx, "run-1", &keyless, 1)).unwrap();
     assert!(list_probe_results(&c, None).unwrap().is_empty());
     assert_eq!(raw_text(&c, "SELECT COUNT(*) FROM llm_probe_history"), "0");
 }

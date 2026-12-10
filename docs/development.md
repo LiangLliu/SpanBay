@@ -57,7 +57,7 @@ Rust 工作区采用四层完全解耦结构（`crates/` + `xtask/` + `tokens/` 
 
 生产代码不写 stderr：失败与提示走 `spanbay_base::logging::log_line`，进 `<数据目录>/logs/spanbay.log`（每条先脱敏）。没有日志文件时与调试构建里，同一行也写到 stderr。工作区 lint 把 `clippy::print_stderr` 设为 deny，测试内豁免（`clippy.toml` 的 `allow-print-in-tests`）。
 
-SQLite 只在 `spanbay-store`。连接池借出独占连接，归还时回滚遗留事务；拿住共享存储锁挡不住池连接上的写者，锁也不跨 `.await` 持有。固定形状的高频 SQL 走语句缓存，文本变体可能多于缓存容量的动态查询不进缓存。
+SQLite 只在 `spanbay-store`。连接一律经 `Db` 借出，文件库用连接池、内存库用单连接，归还时回滚遗留事务；连接与事务不跨 `.await`。固定形状的高频 SQL 走语句缓存，文本变体可能多于缓存容量的动态查询不进缓存。
 
 ### 2.2 桌面与无头 UI 测试基建
 

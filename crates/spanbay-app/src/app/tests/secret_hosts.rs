@@ -5,6 +5,8 @@
 
 use std::collections::HashSet;
 
+use spanbay_store::{workspace, write};
+
 use super::support::{
     SECRET, TestServer, TestServerAction, env_input, request, row, save_env, state,
 };
@@ -57,7 +59,7 @@ async fn send(
     origin: HistoryOrigin,
 ) -> Result<crate::executor::ExecutionResult, AppError> {
     let context = {
-        let store = state.store();
+        let store = state.db().conn()?;
         execution_context(&store, &request, Some("env_a")).unwrap()
     };
     execute_request_pipeline(
@@ -73,8 +75,9 @@ async fn send(
 
 fn history_rows(state: &AppState) -> i64 {
     state
-        .store()
-        .connection()
+        .db()
+        .conn()
+        .unwrap()
         .query_row("SELECT COUNT(*) FROM execution_history", [], |row| {
             row.get(0)
         })
@@ -84,7 +87,7 @@ fn history_rows(state: &AppState) -> i64 {
 fn host_check(state: &AppState, url: &str, untrusted: &HashSet<String>) -> Result<(), AppError> {
     let request = token_request(url);
     let context = {
-        let store = state.store();
+        let store = state.db().conn()?;
         execution_context(&store, &request, Some("env_a")).unwrap()
     };
     ensure_secret_hosts_declared(
@@ -212,7 +215,7 @@ async fn agent_draft_secret_host_guard_redirects_and_ssrf_enforcement() {
         async move {
             let request = request("plain", &url);
             let context = {
-                let store = state.store();
+                let store = state.db().conn().unwrap();
                 execution_context(&store, &request, Some("env_a")).unwrap()
             };
             crate::app::execution_service::execute_request_pipeline_traced(
@@ -251,7 +254,10 @@ async fn agent_draft_secret_host_guard_redirects_and_ssrf_enforcement() {
 
     let mut no_secret = request("plain", &format!("{}/ok", other.base_url));
     no_secret.headers.clear();
-    state.store().save_request(&no_secret).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &no_secret))
+        .unwrap();
     send(&state, no_secret, agent_origin()).await.unwrap();
     let other_reqs = other.received_requests(4);
     assert!(other_reqs[2].contains(&SECRET.to_lowercase()));
@@ -266,7 +272,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
     let mut plain = request("p", "https://anywhere.example/x");
     plain.headers.clear();
     let plain_ctx = {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         execution_context(&store, &plain, Some("env_a")).unwrap()
     };
     assert!(
@@ -286,13 +292,15 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
     assert!(host_check(&state, "https://API.EXAMPLE.COM:8443", &none).is_ok());
 
     {
-        let store = state.store();
-        store
-            .save_request(&request("saved", "https://billing.example/v1/pay"))
-            .unwrap();
-        store
-            .save_request(&request("templated", "{{base_url}}/x"))
-            .unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| {
+            workspace::save_request(tx, &request("saved", "https://billing.example/v1/pay"))
+        })
+        .unwrap();
+        write(&store, |tx| {
+            workspace::save_request(tx, &request("templated", "{{base_url}}/x"))
+        })
+        .unwrap();
     }
     assert!(host_check(&state, "https://billing.example/other", &none).is_ok());
     assert!(host_check(&state, "https://billing.example:9000/other", &none).is_ok());
@@ -403,10 +411,13 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
     ]);
     let host = srv.base_url.trim_start_matches("http://").to_owned();
     let touched = request("touched", &format!("{}/ok", srv.base_url));
-    state.store().save_request(&touched).unwrap();
     state
-        .store()
-        .mark_request_agent_touched("ws1", "touched", 1)
+        .db()
+        .write(|tx| workspace::save_request(tx, &touched))
+        .unwrap();
+    state
+        .db()
+        .write(|tx| workspace::mark_request_agent_touched(tx, "ws1", "touched", 1))
         .unwrap();
     let declared_list = |state: &AppState| {
         crate::app::environment_declared_hosts_impl(state, "ws1".into(), "env_a".into())
@@ -441,7 +452,10 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
     assert!(!declared_list(&state).contains(&host));
     let mut with_token = token_request(&format!("{}/ok", srv.base_url));
     with_token.id = touched.id.clone();
-    state.store().save_request(&with_token).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &with_token))
+        .unwrap();
     let send_touched = |confirmed: Option<bool>| {
         crate::app::request_execute_impl(
             &state,
@@ -489,12 +503,13 @@ async fn a_run_refuses_an_agent_changed_request_that_sends_its_inherited_credent
     changed.collection_id = Some(crate::workspace::CollectionId::new("col_run").unwrap());
     changed.auth = crate::workspace::AuthConfig::Inherit;
     {
-        let store = state.store();
-        store.save_collection(&collection).unwrap();
-        store.save_request(&changed).unwrap();
-        store
-            .mark_request_agent_touched("ws1", "changed", 1)
-            .unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &changed)).unwrap();
+        write(&store, |tx| {
+            workspace::mark_request_agent_touched(tx, "ws1", "changed", 1)
+        })
+        .unwrap();
     }
     let run = |confirmed: Option<bool>| {
         crate::app::run_collection_impl(
@@ -520,8 +535,8 @@ async fn a_run_refuses_an_agent_changed_request_that_sends_its_inherited_credent
 
     // Once the user owns it again, the run goes out.
     state
-        .store()
-        .clear_request_agent_touched("ws1", "changed")
+        .db()
+        .write(|tx| workspace::clear_request_agent_touched(tx, "ws1", "changed"))
         .unwrap();
     assert_eq!(run(None).await.unwrap().items.len(), 1);
     srv.received_request();

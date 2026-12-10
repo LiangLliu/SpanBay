@@ -9,9 +9,9 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::DbConnection as Connection;
+use spanbay_store::{DbConnection as Connection, workspace};
 
-use super::{AppState, safe_http_for, with_db_blocking};
+use super::{AppState, safe_http_for};
 pub(super) use crate::app::sniff_runner::{SniffScanParams, run_sniff_scan, sniff_error};
 use crate::error::AppError;
 use crate::events::EventSink;
@@ -90,7 +90,7 @@ fn resolve_stored(
     if input.base_url.trim().is_empty() {
         input.base_url.clone_from(&provider.base_url);
     } else if spanbay_model::variables::contains_global_ref(&input.base_url) {
-        let scopes = spanbay_store::storage::resolve_global_scopes_on(connection)?;
+        let scopes = workspace::resolve_global_scopes(connection)?;
         input.base_url =
             spanbay_model::variables::resolve_global_template(&input.base_url, &scopes).map_err(
                 |missing| {
@@ -162,13 +162,14 @@ pub async fn llm_provider_sniff_impl(
 ) -> Result<SniffReport, AppError> {
     let (base_url, proxy_url) = match input.provider_id.clone() {
         Some(id) => {
-            with_db_blocking(state, move |connection| {
-                let raw = store::get_provider(connection, &id)?
-                    .ok_or_else(|| AppError::not_found(format!("provider {id} not found")))?;
-                let provider = store::resolve_provider_for_runtime(connection, &raw)?;
-                Ok((provider.base_url, provider.proxy_url))
-            })
-            .await?
+            state
+                .db_blocking(move |connection| -> Result<_, AppError> {
+                    let raw = store::get_provider(connection, &id)?
+                        .ok_or_else(|| AppError::not_found(format!("provider {id} not found")))?;
+                    let provider = store::resolve_provider_for_runtime(connection, &raw)?;
+                    Ok((provider.base_url, provider.proxy_url))
+                })
+                .await?
         }
         None => (
             input.base_url.clone(),
@@ -194,13 +195,14 @@ pub(crate) async fn llm_provider_sniff_in(
 ) -> Result<SniffReport, AppError> {
     let provider_id = input.provider_id.clone();
     let is_resniff = provider_id.is_some();
-    let (input, index) = with_db_blocking(state, move |connection| {
-        if let Some(id) = provider_id {
-            resolve_stored(connection, &mut input, &id)?;
-        }
-        Ok((input, CatalogIndex::load(connection)?))
-    })
-    .await?;
+    let (input, index) = state
+        .db_blocking(move |connection| -> Result<_, AppError> {
+            if let Some(id) = provider_id {
+                resolve_stored(connection, &mut input, &id)?;
+            }
+            Ok((input, CatalogIndex::load(connection)?))
+        })
+        .await?;
     run_sniff_scan(
         state,
         http,

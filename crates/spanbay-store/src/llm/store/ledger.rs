@@ -8,10 +8,9 @@
 
 use rusqlite::{Connection, Row, params};
 
-use super::{atomic, db};
-use crate::llm::client_config::{AppliedFile, ClientApp};
+use crate::{StorageError, Tx};
 use spanbay_base::crypto::random_hex;
-use spanbay_base::error::AppError;
+use spanbay_client_config::{AppliedFile, ClientApp};
 
 pub use spanbay_llm_domain::llm::records::LedgerEntry;
 
@@ -47,61 +46,52 @@ fn query_entries(
     connection: &Connection,
     sql: &str,
     param: &str,
-) -> Result<Vec<LedgerEntry>, AppError> {
-    let mut statement = connection.prepare_cached(sql).map_err(db)?;
-    let rows = statement
-        .query_map(params![param], entry_from_row)
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+) -> Result<Vec<LedgerEntry>, StorageError> {
+    let mut statement = connection.prepare_cached(sql)?;
+    let rows = statement.query_map(params![param], entry_from_row)?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
-/// Records `files` as written for `client_id` and `app` at `applied_at_ms`, one row per file,
-/// atomically: in its own immediate transaction, or as a savepoint inside the caller's
-/// transaction. Returns the rows.
+/// Records `files` as written for `client_id` and `app` at `applied_at_ms`, one row per file, in
+/// the caller's transaction. Returns the rows.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure, [`AppError::Internal`] without OS randomness.
+/// [`StorageError::Sqlite`] on SQLite failure, [`StorageError::Internal`] without OS randomness.
 pub fn record_applied(
-    connection: &Connection,
+    tx: &Tx<'_>,
     client_id: &str,
     app: ClientApp,
     files: &[AppliedFile],
     applied_at_ms: i64,
-) -> Result<Vec<LedgerEntry>, AppError> {
-    atomic(connection, |transaction| {
-        insert_rows(transaction, client_id, app, files, applied_at_ms)
-    })
+) -> Result<Vec<LedgerEntry>, StorageError> {
+    insert_rows(tx, client_id, app, files, applied_at_ms)
 }
 
 /// The inserts of [`record_applied`] inside a transaction the caller owns.
 pub(super) fn insert_rows(
-    connection: &Connection,
+    tx: &Tx<'_>,
     client_id: &str,
     app: ClientApp,
     files: &[AppliedFile],
     applied_at_ms: i64,
-) -> Result<Vec<LedgerEntry>, AppError> {
-    let mut insert = connection
-        .prepare_cached(
-            "INSERT INTO llm_client_applied \
+) -> Result<Vec<LedgerEntry>, StorageError> {
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO llm_client_applied \
                  (id, client_id, app, path, backup_path, sha256_after, applied_at_ms) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )
-        .map_err(db)?;
+    )?;
     let mut entries = Vec::with_capacity(files.len());
     for file in files {
         let id = format!("ap_{}", random_hex::<6>()?);
-        insert
-            .execute(params![
-                id,
-                client_id,
-                app.as_str(),
-                file.path,
-                file.backup_path.as_deref().unwrap_or(""),
-                file.sha256_after,
-                applied_at_ms,
-            ])
-            .map_err(db)?;
+        insert.execute(params![
+            id,
+            client_id,
+            app.as_str(),
+            file.path,
+            file.backup_path.as_deref().unwrap_or(""),
+            file.sha256_after,
+            applied_at_ms,
+        ])?;
         entries.push(LedgerEntry {
             id,
             client_id: client_id.to_owned(),
@@ -119,9 +109,12 @@ pub(super) fn insert_rows(
 /// Every row of `client_id`, newest write first.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(test)]
-fn list_applied(connection: &Connection, client_id: &str) -> Result<Vec<LedgerEntry>, AppError> {
+fn list_applied(
+    connection: &Connection,
+    client_id: &str,
+) -> Result<Vec<LedgerEntry>, StorageError> {
     query_entries(
         connection,
         &format!(
@@ -136,11 +129,11 @@ fn list_applied(connection: &Connection, client_id: &str) -> Result<Vec<LedgerEn
 /// app's newest `applied_at_ms`. These are the files that hold the client's current token.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn latest_applied(
     connection: &Connection,
     client_id: &str,
-) -> Result<Vec<LedgerEntry>, AppError> {
+) -> Result<Vec<LedgerEntry>, StorageError> {
     query_entries(
         connection,
         &format!(
@@ -157,27 +150,26 @@ pub fn latest_applied(
 /// replaces reading every client's latest write to answer the same yes/no.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn has_applied_client_config(connection: &Connection) -> Result<bool, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn has_applied_client_config(connection: &Connection) -> Result<bool, StorageError> {
     connection
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM llm_client_applied AS entry
                            WHERE entry.client_id IN (SELECT id FROM llm_gateway_clients))",
-        )
-        .map_err(db)?
+        )?
         .query_row([], |row| row.get(0))
-        .map_err(db)
+        .map_err(StorageError::from)
 }
 
 /// The files of the newest write for `app` by any client (what "Restore previous config" of a
 /// tool undoes): the rows with the app's newest `applied_at_ms`.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn latest_applied_for_app(
     connection: &Connection,
     app: ClientApp,
-) -> Result<Vec<LedgerEntry>, AppError> {
+) -> Result<Vec<LedgerEntry>, StorageError> {
     query_entries(
         connection,
         &format!(
@@ -193,60 +185,47 @@ pub fn latest_applied_for_app(
 /// Deletes one row (after its file was restored); `true` when it existed.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(test)]
-pub fn delete_applied(connection: &Connection, id: &str) -> Result<bool, AppError> {
-    let deleted = connection
-        .execute("DELETE FROM llm_client_applied WHERE id = ?1", params![id])
-        .map_err(db)?;
+pub(crate) fn delete_applied(tx: &Tx<'_>, id: &str) -> Result<bool, StorageError> {
+    let deleted = tx.execute("DELETE FROM llm_client_applied WHERE id = ?1", params![id])?;
     Ok(deleted > 0)
 }
 
 /// Deletes the rows `ids` (files that no longer hold what the row says); returns how many.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn delete_applied_ids(connection: &Connection, ids: &[String]) -> Result<u64, AppError> {
-    atomic(connection, |transaction| {
-        let mut delete = transaction
-            .prepare_cached("DELETE FROM llm_client_applied WHERE id = ?1")
-            .map_err(db)?;
-        let mut deleted = 0;
-        for id in ids {
-            deleted += delete.execute(params![id]).map_err(db)? as u64;
-        }
-        Ok(deleted)
-    })
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn delete_applied_ids(tx: &Tx<'_>, ids: &[String]) -> Result<u64, StorageError> {
+    let mut delete = tx.prepare_cached("DELETE FROM llm_client_applied WHERE id = ?1")?;
+    let mut deleted = 0;
+    for id in ids {
+        deleted += delete.execute(params![id])? as u64;
+    }
+    Ok(deleted)
 }
 
 /// Deletes every row of `app` (its files are back to the user's original); returns how many.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn delete_applied_for_app(connection: &Connection, app: ClientApp) -> Result<u64, AppError> {
-    let deleted = connection
-        .execute(
-            "DELETE FROM llm_client_applied WHERE app = ?1",
-            params![app.as_str()],
-        )
-        .map_err(db)?;
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn delete_applied_for_app(tx: &Tx<'_>, app: ClientApp) -> Result<u64, StorageError> {
+    let deleted = tx.execute(
+        "DELETE FROM llm_client_applied WHERE app = ?1",
+        params![app.as_str()],
+    )?;
     Ok(deleted as u64)
 }
 
 /// Deletes every row of `client_id` (the client is deleted); returns how many.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn delete_applied_for_client(
-    connection: &Connection,
-    client_id: &str,
-) -> Result<u64, AppError> {
-    let deleted = connection
-        .execute(
-            "DELETE FROM llm_client_applied WHERE client_id = ?1",
-            params![client_id],
-        )
-        .map_err(db)?;
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn delete_applied_for_client(tx: &Tx<'_>, client_id: &str) -> Result<u64, StorageError> {
+    let deleted = tx.execute(
+        "DELETE FROM llm_client_applied WHERE client_id = ?1",
+        params![client_id],
+    )?;
     Ok(deleted as u64)
 }
 
@@ -254,45 +233,35 @@ pub fn delete_applied_for_client(
 /// latest write of the app; returns how many.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn prune_history(
-    connection: &Connection,
-    app: ClientApp,
-    keep_writes: usize,
-) -> Result<u64, AppError> {
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn prune_history(tx: &Tx<'_>, app: ClientApp, keep_writes: usize) -> Result<u64, StorageError> {
     let keep = i64::try_from(keep_writes).unwrap_or(i64::MAX);
-    let mut statement = connection
-        .prepare_cached(
-            "DELETE FROM llm_client_applied AS entry WHERE app = ?1 \
+    let mut statement = tx.prepare_cached(
+        "DELETE FROM llm_client_applied AS entry WHERE app = ?1 \
                AND applied_at_ms < (SELECT coalesce(min(at), 0) FROM \
                      (SELECT DISTINCT applied_at_ms AS at FROM llm_client_applied \
                        WHERE app = ?1 ORDER BY at DESC LIMIT ?2)) \
                AND applied_at_ms < (SELECT max(applied_at_ms) FROM llm_client_applied \
                      WHERE app = ?1 AND client_id = entry.client_id)",
-        )
-        .map_err(db)?;
-    let deleted = statement.execute(params![app.as_str(), keep]).map_err(db)?;
+    )?;
+    let deleted = statement.execute(params![app.as_str(), keep])?;
     Ok(deleted as u64)
 }
 
 /// The backups the rows of `app` name (display paths); they must not be pruned.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn referenced_backups(
     connection: &Connection,
     app: ClientApp,
-) -> Result<Vec<String>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT DISTINCT backup_path FROM llm_client_applied \
+) -> Result<Vec<String>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT DISTINCT backup_path FROM llm_client_applied \
              WHERE app = ?1 AND backup_path <> ''",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![app.as_str()], |row| row.get::<_, String>(0))
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    )?;
+    let rows = statement.query_map(params![app.as_str()], |row| row.get::<_, String>(0))?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 #[cfg(test)]

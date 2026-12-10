@@ -8,6 +8,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+use spanbay_app_llm::{
+    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
+};
+use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
@@ -24,11 +28,7 @@ use crate::llm::store::{
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use crate::settings::{Settings, ToolApproval};
 use crate::workspace::models::{Collection, Folder, KeyValue, Request};
-use crate::workspace::storage::SpanBayBinding;
 use crate::workspace::{Environment, EnvironmentVariable, Workspace};
-use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
-};
 
 /// The chat the tools run in.
 pub(super) const SESSION: &str = "sess_a";
@@ -94,18 +94,21 @@ impl World {
     }
 
     fn seed(&self) {
-        let store = self.state.store();
+        let store = self.state.db().conn().unwrap();
         for (id, name) in [(WS_A, "Billing platform"), (WS_B, "Other workspace")] {
-            store
-                .save_workspace(&Workspace::new(id, name).unwrap())
-                .unwrap();
+            write(&store, |tx| {
+                workspace::save_workspace(tx, &Workspace::new(id, name).unwrap())
+            })
+            .unwrap();
         }
-        store
-            .save_collection(&Collection::new("col_a", WS_A, "Billing API").unwrap())
-            .unwrap();
-        store
-            .save_folder(&Folder::new("fld_inv", "col_a", "Invoices").unwrap())
-            .unwrap();
+        write(&store, |tx| {
+            workspace::save_collection(tx, &Collection::new("col_a", WS_A, "Billing API").unwrap())
+        })
+        .unwrap();
+        write(&store, |tx| {
+            workspace::save_folder(tx, &Folder::new("fld_inv", "col_a", "Invoices").unwrap())
+        })
+        .unwrap();
         let mut invoices =
             Request::new("req_inv", WS_A, "GET /invoices", "{{base_url}}/invoices").unwrap();
         invoices.collection_id =
@@ -117,14 +120,15 @@ impl World {
             enabled: true,
             description: None,
         }];
-        store.save_request(&invoices).unwrap();
-        store
-            .save_collection(&Collection::new("col_b", WS_B, "Other API").unwrap())
-            .unwrap();
+        write(&store, |tx| workspace::save_request(tx, &invoices)).unwrap();
+        write(&store, |tx| {
+            workspace::save_collection(tx, &Collection::new("col_b", WS_B, "Other API").unwrap())
+        })
+        .unwrap();
         let mut other =
             Request::new("req_other", WS_B, "GET /secret", "https://other.test/x").unwrap();
         other.collection_id = Some(crate::workspace::models::CollectionId::new("col_b").unwrap());
-        store.save_request(&other).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &other)).unwrap();
         for (id, name, guarded) in [
             ("env_stg", "Staging", false),
             ("env_prod", "Production", true),
@@ -135,18 +139,23 @@ impl World {
                 EnvironmentVariable::plain("base_url", self.base_url()).unwrap(),
                 EnvironmentVariable::masked("token", TOKEN).unwrap(),
             ];
-            store.save_environment(&environment).unwrap();
+            write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
         }
-        store.save_agent_session(&session(SESSION)).unwrap();
-        store
-            .set_session_spanbay_binding(
+        write(&store, |tx| {
+            agent::save_agent_session(tx, &session(SESSION))
+        })
+        .unwrap();
+        write(&store, |tx| {
+            agent::set_session_spanbay_binding(
+                tx,
                 SESSION,
                 Some(&SpanBayBinding {
                     workspace_id: WS_A.to_owned(),
                     environment_id: Some("env_stg".to_owned()),
                 }),
             )
-            .unwrap();
+        })
+        .unwrap();
     }
 
     /// A context of the bound chat, run `run`.
@@ -169,10 +178,7 @@ impl World {
 
     /// The history rows of workspace A, newest first.
     pub(super) fn history(&self) -> Vec<crate::workspace::models::ExecutionHistoryEntry> {
-        self.state
-            .store()
-            .list_execution_history(WS_A, 100)
-            .unwrap()
+        workspace::list_execution_history(&self.state.db().conn().unwrap(), WS_A, 100).unwrap()
     }
 }
 
@@ -368,13 +374,18 @@ pub(super) fn log_row(world: &World, edit: impl FnOnce(&mut RequestLogEntry)) {
         ..RequestLogEntry::default()
     };
     edit(&mut entry);
-    insert_log(
-        world.state.store().connection(),
-        &LogWrite {
-            entry: &entry,
-            capture: None,
-            rollup: None,
-        },
-    )
-    .expect("log row");
+    world
+        .state
+        .db()
+        .write(|tx| {
+            insert_log(
+                tx,
+                &LogWrite {
+                    entry: &entry,
+                    capture: None,
+                    rollup: None,
+                },
+            )
+        })
+        .expect("log row");
 }

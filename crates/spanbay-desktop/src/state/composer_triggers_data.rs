@@ -724,8 +724,14 @@ mod tests {
         )
         .expect("history model");
         rt.state()
-            .store()
-            .save_execution_history(&hist)
+            .db()
+            .write(|tx| {
+                spanbay_core::store::workspace::save_execution_history(
+                    tx,
+                    &hist,
+                    spanbay_core::store::workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                )
+            })
             .expect("save history");
 
         environment_save_impl(
@@ -911,7 +917,7 @@ mod tests {
 
         // Seed 115 history entries; the oldest one carries the unique needle beyond the 100-row cap.
         {
-            let store = rt.state().store();
+            let store = rt.state().db().conn().expect("conn");
             for i in 0..115_u32 {
                 let (name, url) = if i == 0 {
                     ("Legacy Billing", "https://api.acme.dev/v1/legacy-billing")
@@ -935,14 +941,21 @@ mod tests {
                     &ts,
                 )
                 .expect("history model");
-                store.save_execution_history(&hist).expect("save history");
+                spanbay_core::store::write(&store, |tx| {
+                    spanbay_core::store::workspace::save_execution_history(
+                        tx,
+                        &hist,
+                        spanbay_core::store::workspace::HISTORY_RETENTION_PER_WORKSPACE,
+                    )
+                })
+                .expect("save history");
             }
         }
 
         // Seed 205 active chat sessions; the oldest one carries the unique needle beyond the 200-row cap.
         {
-            let conn = rt.state().store();
-            conn.connection().execute_batch("BEGIN").expect("begin");
+            let conn = rt.state().db().conn().expect("conn");
+            conn.execute_batch("BEGIN").expect("begin");
             for i in 0..205_i64 {
                 let title = if i == 0 {
                     "Legacy Migration Plan"
@@ -950,7 +963,7 @@ mod tests {
                     "Recent Chat"
                 };
                 let ts = 1_700_000_000_000 + i * 1_000;
-                conn.connection()
+                conn
                     .execute(
                         "INSERT INTO agent_sessions (id, title, permission_mode, updated_at_ms, created_at_ms)
                          VALUES (?1, ?2, 'ask', ?3, ?3)",
@@ -958,7 +971,7 @@ mod tests {
                     )
                     .expect("insert chat");
             }
-            conn.connection().execute_batch("COMMIT").expect("commit");
+            conn.execute_batch("COMMIT").expect("commit");
         }
         let _ = agent_session_create_impl(
             rt.state(),

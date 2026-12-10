@@ -34,9 +34,18 @@ pub fn window_focused(state: &app::AppState) -> bool {
 /// The title of a live chat, for a system notification; `None` when it is unknown or deleted.
 #[must_use]
 pub fn agent_session_title_impl(state: &app::AppState, session_id: &str) -> Option<String> {
-    state
-        .store()
-        .get_agent_session(session_id)
+    let conn = match state.db().conn() {
+        Ok(conn) => conn,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.session",
+                &format!("could not borrow database for session title {session_id}: {error}"),
+            );
+            return None;
+        }
+    };
+    spanbay_store::agent::get_agent_session(&conn, session_id)
         .ok()
         .flatten()
         .filter(|session| session.deleted_at_ms.is_none())

@@ -1,6 +1,6 @@
 //! Cross-domain startup and shutdown orchestration for [`spanbay_app::app::AppState`].
 
-use std::{future::Future, path::Path, sync::Arc, time::UNIX_EPOCH};
+use std::{future::Future, path::Path, time::UNIX_EPOCH};
 
 use spanbay_app::app::{AppState, current_time_ms};
 use spanbay_app_agent::{
@@ -11,6 +11,7 @@ use spanbay_app_llm::{
     GatewayStart, StartOptions, StartReport, llm_start_routine_impl, stop_balance_scheduler,
 };
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_store::agent;
 
 /// What [`AppLifecycleExt::bootstrap_ai`] did.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,11 +47,9 @@ impl AppLifecycleExt for AppState {
     async fn bootstrap_ai(&self, options: StartOptions) -> BootstrapReport {
         spanbay_app_sync::attach_auto_export(self);
         let mut warnings = Vec::new();
-        spanbay_agent::agent::process_ledger::install(Arc::clone(self.store_arc()));
-        let reaped = spanbay_agent::agent::process_ledger::reap_leftover_processes(Arc::clone(
-            self.store_arc(),
-        ))
-        .await;
+        spanbay_agent::agent::process_ledger::install(self.db().clone());
+        let reaped =
+            spanbay_agent::agent::process_ledger::reap_leftover_processes(self.db().clone()).await;
         if reaped.tool_calls > 0 {
             warnings.push(format!(
                 "stopped {} leftover process(es) of a previous run",
@@ -122,12 +121,15 @@ fn bootstrap_ai_blocking(state: &AppState) -> Vec<String> {
         warnings.push(format!("old tool output was not fully cleaned: {error}"));
     }
     sweep_session_temp_dirs(SESSION_TEMP_MAX_AGE);
-    if let Err(error) = state.store().prune_orphan_transport_secrets() {
+    if let Err(error) = state
+        .db()
+        .write(spanbay_store::secrets::prune_orphan_transport)
+    {
         warnings.push(format!("orphan transport secrets were not pruned: {error}"));
     }
     match state
-        .store()
-        .purge_deleted_sessions(now - DELETED_SESSION_GRACE_MS)
+        .db()
+        .write(|tx| agent::purge_deleted_sessions(tx, now - DELETED_SESSION_GRACE_MS))
     {
         Ok(purged) => {
             for session_id in &purged {

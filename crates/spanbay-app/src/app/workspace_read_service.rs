@@ -5,23 +5,21 @@
 //! never reach into [`AppState::store`] directly.
 
 use spanbay_model::hierarchy::SidebarRequest;
+use spanbay_store::workspace;
 
 use crate::error::AppError;
 use crate::workspace::{Folder, Request, RequestId, WorkspaceId};
 
+use super::AppState;
 use super::workspace_service::{with_folder_revision, with_request_revision};
-use super::{AppState, into_app_error};
 
 /// Lists all folders in `workspace_id` with optimistic-concurrency revision hashes attached.
 pub fn workspace_folder_list_impl(
     state: &AppState,
     workspace_id: &str,
 ) -> Result<Vec<Folder>, AppError> {
-    let ws = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-    let folders = state
-        .store()
-        .list_workspace_folders(&ws)
-        .map_err(into_app_error)?;
+    let ws = WorkspaceId::new(workspace_id)?;
+    let folders = workspace::list_workspace_folders(&*state.db().conn()?, &ws)?;
     Ok(folders.into_iter().map(with_folder_revision).collect())
 }
 
@@ -30,11 +28,8 @@ pub fn request_sidebar_rows_impl(
     state: &AppState,
     workspace_id: &str,
 ) -> Result<Vec<SidebarRequest>, AppError> {
-    let ws = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-    state
-        .store()
-        .list_request_sidebar_rows(&ws)
-        .map_err(into_app_error)
+    let ws = WorkspaceId::new(workspace_id)?;
+    workspace::list_request_sidebar_rows(&*state.db().conn()?, &ws).map_err(AppError::from)
 }
 
 /// Loads a single request inside `workspace_id` without attaching a revision hash.
@@ -43,9 +38,9 @@ pub fn request_get_impl(
     workspace_id: &str,
     request_id: &str,
 ) -> Result<Option<Request>, AppError> {
-    let ws = WorkspaceId::new(workspace_id).map_err(into_app_error)?;
-    let id = RequestId::new(request_id).map_err(into_app_error)?;
-    state.store().get_request(&ws, &id).map_err(into_app_error)
+    let ws = WorkspaceId::new(workspace_id)?;
+    let id = RequestId::new(request_id)?;
+    workspace::get_request(&*state.db().conn()?, &ws, &id).map_err(AppError::from)
 }
 
 /// Loads a single request inside `workspace_id` with its optimistic-concurrency revision hash.
@@ -66,23 +61,25 @@ pub fn request_get_any_workspace_impl(
     request_id: &str,
     known_workspace: Option<&str>,
 ) -> Result<Option<Request>, AppError> {
-    let id = RequestId::new(request_id).map_err(into_app_error)?;
-    let store = state.store();
+    let id = RequestId::new(request_id)?;
+    let store = state.db().conn()?;
     if let Some(ws_str) = known_workspace
         && let Ok(ws) = WorkspaceId::new(ws_str)
-        && let Some(req) = store.get_request(&ws, &id).map_err(into_app_error)?
+        && let Some(req) = workspace::get_request(&store, &ws, &id)?
     {
         return Ok(Some(with_request_revision(req)));
     }
-    let Some(workspace) = store.request_workspace(&id).map_err(into_app_error)? else {
+    let Some(workspace) = workspace::request_workspace(&store, &id)? else {
         return Ok(None);
     };
-    let req = store.get_request(&workspace, &id).map_err(into_app_error)?;
+    let req = workspace::get_request(&store, &workspace, &id)?;
     Ok(req.map(with_request_revision))
 }
 
 #[cfg(test)]
 mod tests {
+    use spanbay_store::write;
+
     use super::*;
     use crate::app::{folder_revision, request_revision, workspace_create_impl};
     use crate::workspace::{Collection, Folder, Request};
@@ -102,13 +99,13 @@ mod tests {
         req_b.collection_id = Some(col_b.id.clone());
         req_b.folder_id = Some(fld_b.id.clone());
 
-        let store = state.store();
-        store.save_collection(&col_a).unwrap();
-        store.save_collection(&col_b).unwrap();
-        store.save_folder(&fld_a).unwrap();
-        store.save_folder(&fld_b).unwrap();
-        store.save_request(&req_a).unwrap();
-        store.save_request(&req_b).unwrap();
+        let store = state.db().conn().unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &col_a)).unwrap();
+        write(&store, |tx| workspace::save_collection(tx, &col_b)).unwrap();
+        write(&store, |tx| workspace::save_folder(tx, &fld_a)).unwrap();
+        write(&store, |tx| workspace::save_folder(tx, &fld_b)).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &req_a)).unwrap();
+        write(&store, |tx| workspace::save_request(tx, &req_b)).unwrap();
     }
 
     #[test]
@@ -116,10 +113,11 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         seed_two_workspaces(&state);
 
-        let raw_folders_a = state
-            .store()
-            .list_workspace_folders(&WorkspaceId::new("ws-alpha").unwrap())
-            .unwrap();
+        let raw_folders_a = workspace::list_workspace_folders(
+            &state.db().conn().unwrap(),
+            &WorkspaceId::new("ws-alpha").unwrap(),
+        )
+        .unwrap();
         let folders_a = workspace_folder_list_impl(&state, "ws-alpha").unwrap();
         assert_eq!(folders_a.len(), 1);
         assert_eq!(folders_a[0].id.as_str(), "fld-a");

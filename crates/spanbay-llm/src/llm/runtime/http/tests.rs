@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
+use spanbay_model::settings::Settings;
+use spanbay_store::{Db, secrets::SqliteSecretStore};
+
 use super::*;
 use crate::llm::ca_bundle::TEST_CA_PEM as CA_PEM;
-use crate::llm::runtime::DbHandle;
-use spanbay_model::settings::Settings;
-use spanbay_store::secrets_sqlite::SqliteSecretStore;
 
 const PROXY: &str = "http://proxy.test:3128";
 
@@ -20,7 +20,7 @@ fn settings(proxy: &str, no_proxy: &[&str], ca: &str) -> Settings {
 
 fn runtime(settings: Settings) -> LlmRuntime {
     LlmRuntime::new(
-        DbHandle::Unavailable,
+        Db::open_in_memory().unwrap(),
         Arc::new(settings),
         Arc::new(SqliteSecretStore::in_memory().unwrap()),
     )

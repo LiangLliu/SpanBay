@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use spanbay_model::StoredSetting;
+use spanbay_store::{StorageError, workspace, write};
 
 use crate::error::AppError;
 use crate::events::EventSink;
@@ -21,10 +23,8 @@ use crate::secrets::{SEARCH_BRAVE, SEARCH_TAVILY, SecretHint};
 use crate::settings::{
     SETTINGS_VERSION, Settings, SettingsEvent, SettingsHub, SettingsSection, put_path, remove_path,
 };
-use crate::workspace::{StorageError, WorkspaceStore};
-use spanbay_model::StoredSetting;
 
-use super::{AppState, current_time_ms, into_app_error};
+use super::{AppState, current_time_ms};
 
 pub use spanbay_model::settings::policy::{SettingsSecret, local_only_fields};
 
@@ -34,24 +34,20 @@ pub use role_checks::{load_routing_facts, role_kind_of};
 #[cfg(test)]
 mod registry_tests;
 
-/// Reads the stored settings, applies the values the store itself needs and returns the hub.
-/// Called once while the state is built.
-pub(super) fn load_settings(store: &mut WorkspaceStore) -> Result<SettingsHub, StorageError> {
-    let mut settings = Settings::from_rows(&store.list_app_settings()?);
+/// Reads the stored settings and returns the hub. Called once while the state is built.
+pub(super) fn load_settings(
+    store: &spanbay_store::DbConnection,
+) -> Result<SettingsHub, StorageError> {
+    let mut settings = Settings::from_rows(&workspace::list_app_settings(store)?);
     // The stored row holds the proxy URL masked; the password comes from the secret store.
     let url = settings.network.proxy_url.clone();
     if proxy_url::split(&url).is_masked
-        && let Some(password) = store.secret_get(proxy_url::SETTINGS_PASSWORD_SECRET)?
+        && let Some(password) =
+            spanbay_store::secrets::get(store, proxy_url::SETTINGS_PASSWORD_SECRET)?
     {
         settings.network.proxy_url = proxy_url::restore(&url, &password);
     }
-    apply_to_store(store, &settings);
     Ok(SettingsHub::new(settings))
-}
-
-/// Pushes the settings the store owns (history retention) into it.
-fn apply_to_store(store: &mut WorkspaceStore, settings: &Settings) {
-    store.set_history_retention(settings.data.history_retention as usize);
 }
 
 /// Pushes the settings the mock server manager owns (log capacity, extra allowed hosts) into it.
@@ -178,15 +174,14 @@ fn commit_many(
 ) -> Result<Settings, AppError> {
     settle_proxy_password(state, &mut next)?;
     {
-        let mut store = state.store();
+        let store = state.db().conn()?;
         let rows: Vec<StoredSetting> = sections
             .iter()
             .map(|&section| stored_section(section, &next))
             .collect();
-        store
-            .save_app_settings(&rows, current_time_ms())
-            .map_err(into_app_error)?;
-        apply_to_store(&mut store, &next);
+        write(&store, |tx| {
+            workspace::save_app_settings(tx, &rows, current_time_ms())
+        })?;
     }
     apply_to_mocks(&state.mocks, &next);
     state.settings_undo.writes.fetch_add(1, Ordering::SeqCst);

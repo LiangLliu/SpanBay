@@ -6,12 +6,13 @@
 //! whether one is set and can replace or clear it.
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::{workspace, write};
 
 use crate::error::AppError;
 use crate::workspace::WorkspaceId;
 use crate::workspace::models::{TlsCertificate, TlsCertificateId, TlsCertificateKind};
 
-use super::{AppState, deleted_or_not_found, ensure_workspace_exists, into_app_error};
+use super::{AppState, deleted_or_not_found, ensure_workspace_exists};
 
 fn enabled_by_default() -> bool {
     true
@@ -75,10 +76,8 @@ pub fn certificate_list_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<TlsCertificateDto>, AppError> {
-    let store = state.store();
-    Ok(store
-        .list_tls_certificates(&workspace_id)
-        .map_err(into_app_error)?
+    let store = state.db().conn()?;
+    Ok(workspace::list_tls_certificates(&store, &workspace_id)?
         .iter()
         .map(TlsCertificateDto::from)
         .collect())
@@ -91,9 +90,8 @@ pub fn certificate_save_impl(
     certificate: TlsCertificateDto,
 ) -> Result<TlsCertificateDto, AppError> {
     // serde skips the id constructors, so a blank or padded id must be rejected/trimmed here.
-    let id = TlsCertificateId::new(certificate.id.as_str()).map_err(into_app_error)?;
-    let workspace_id =
-        WorkspaceId::new(certificate.workspace_id.as_str()).map_err(into_app_error)?;
+    let id = TlsCertificateId::new(certificate.id.as_str())?;
+    let workspace_id = WorkspaceId::new(certificate.workspace_id.as_str())?;
     let mut model = TlsCertificate {
         id,
         workspace_id,
@@ -104,14 +102,12 @@ pub fn certificate_save_impl(
         passphrase_ref: None,
         enabled: certificate.enabled,
     };
-    model.validate().map_err(into_app_error)?;
+    model.validate()?;
     let secret_ref = passphrase_secret_ref(&model.workspace_id, &model.id);
     let previous = {
-        let store = state.store();
+        let store = state.db().conn()?;
         ensure_workspace_exists(&store, model.workspace_id.as_str())?;
-        store
-            .list_tls_certificates(model.workspace_id.as_str())
-            .map_err(into_app_error)?
+        workspace::list_tls_certificates(&store, model.workspace_id.as_str())?
             .into_iter()
             .find(|stored| stored.id == model.id)
     };
@@ -125,10 +121,9 @@ pub fn certificate_save_impl(
     };
     // The row goes first: a rejected save (a cross-workspace id clash) leaves no orphan secret.
     state
-        .store()
-        .save_tls_certificate(&model)
-        .map_err(into_app_error)?;
-    // The secret store shares the store lock: touch it only once the lock is released.
+        .db()
+        .write(|tx| workspace::save_tls_certificate(tx, &model))?;
+    // Secrets are written after the row commits: on an in-memory state they share its connection.
     let applied = match passphrase {
         None => Ok(()),
         Some("") => state.secrets().delete(&secret_ref).map(|_| ()),
@@ -136,12 +131,17 @@ pub fn certificate_save_impl(
     };
     if let Err(error) = applied {
         // Undo the row so it never names a passphrase that was not stored.
-        let store = state.store();
+        let store = state.db().conn()?;
         let _ = match previous {
-            Some(stored) => store.save_tls_certificate(&stored),
-            None => store
-                .delete_tls_certificate(model.id.as_str(), model.workspace_id.as_str())
-                .map(|_| ()),
+            Some(stored) => write(&store, |tx| workspace::save_tls_certificate(tx, &stored)),
+            None => write(&store, |tx| {
+                workspace::delete_tls_certificate(
+                    tx,
+                    model.id.as_str(),
+                    model.workspace_id.as_str(),
+                )
+            })
+            .map(|_| ()),
         };
         return Err(error);
     }
@@ -155,11 +155,10 @@ pub fn certificate_delete_impl(
     workspace_id: String,
     certificate_id: String,
 ) -> Result<(), AppError> {
-    let certificate_id = TlsCertificateId::new(&certificate_id).map_err(into_app_error)?;
-    let deleted = state
-        .store()
-        .delete_tls_certificate(certificate_id.as_str(), &workspace_id)
-        .map_err(into_app_error)?;
+    let certificate_id = TlsCertificateId::new(&certificate_id)?;
+    let deleted = state.db().write(|tx| {
+        workspace::delete_tls_certificate(tx, certificate_id.as_str(), &workspace_id)
+    })?;
     if deleted && let Ok(workspace) = WorkspaceId::new(&workspace_id) {
         state
             .secrets()

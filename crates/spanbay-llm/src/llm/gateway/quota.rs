@@ -265,7 +265,7 @@ fn read_spent(llm: &LlmRuntime, client_id: &str, currency: &str) -> Option<Spent
     let today = local_day(now, tz);
     let month_start = format!("{}-01", today.get(..7)?);
     let from_ms = local_midnight_ms(&month_start, tz)?;
-    let connection = llm.db().open().ok()?;
+    let connection = llm.conn().ok()?;
     let query = UsageQuery {
         provider_id: None,
         key_id: None,
@@ -378,7 +378,7 @@ mod tests {
         let h = super::super::tests::Harness::build(|_| {});
         let broken = Arc::new(
             LlmRuntime::new(
-                crate::llm::runtime::DbHandle::Unavailable,
+                spanbay_store::Db::open_in_memory().unwrap(),
                 h.llm.settings(),
                 Arc::clone(h.llm.secrets()),
             )

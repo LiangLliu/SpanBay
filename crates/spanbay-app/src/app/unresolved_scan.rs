@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use spanbay_store::workspace;
 
 use crate::error::AppError;
 use crate::executor::{auth_templates, body_templates, template_tokens};
@@ -18,7 +19,7 @@ use crate::workspace::{
     effective_auth,
 };
 
-use super::{AppState, into_app_error};
+use super::AppState;
 
 /// A saved request that uses an unresolved token: enough to list it without a second lookup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,18 +79,16 @@ pub fn environment_unresolved_scan_impl(
     workspace_id: String,
     environment_id: Option<String>,
 ) -> Result<Vec<UnresolvedVariableDto>, AppError> {
-    let workspace = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace = WorkspaceId::new(&workspace_id)?;
     let environment_id = environment_id
-        .map(|id| EnvironmentId::new(&id).map_err(into_app_error))
+        .map(|id| EnvironmentId::new(&id).map_err(AppError::from))
         .transpose()?;
     let (environment, globals, global_profile, app_globals, collections, folders, requests, flows) = {
-        let store = state.store();
+        let store = state.db().conn()?;
         // No environment: only globals, global profile/vault, and collections can define a name.
         let environment = match &environment_id {
             Some(environment_id) => {
-                store
-                    .get_environment(&workspace, environment_id)
-                    .map_err(into_app_error)?
+                workspace::get_environment(&store, &workspace, environment_id)?
                     .ok_or_else(|| {
                         AppError::not_found(format!(
                             "environment {} not found in workspace {workspace_id}",
@@ -100,29 +99,21 @@ pub fn environment_unresolved_scan_impl(
             }
             None => Vec::new(),
         };
-        let collections = store
-            .list_collections(&workspace_id)
-            .map_err(into_app_error)?;
-        let folders = store
-            .list_workspace_folders(&workspace)
-            .map_err(into_app_error)?;
-        let global_profile = store
-            .active_global_profile()
-            .map_err(into_app_error)?
+        let collections = workspace::list_collections(&store, &workspace_id)?;
+        let folders = workspace::list_workspace_folders(&store, &workspace)?;
+        let global_profile = workspace::active_global_profile(&store)?
             .map(|profile| profile.variables)
             .unwrap_or_default();
-        let app_globals = store.list_app_global_variables().map_err(into_app_error)?;
+        let app_globals = workspace::list_app_global_variables(&store)?;
         (
             environment,
-            store
-                .list_global_variables(&workspace_id)
-                .map_err(into_app_error)?,
+            workspace::list_global_variables(&store, &workspace_id)?,
             global_profile,
             app_globals,
             collections,
             folders,
-            store.list_requests(&workspace_id).map_err(into_app_error)?,
-            store.list_flows(&workspace_id).map_err(into_app_error)?,
+            workspace::list_requests(&store, &workspace_id)?,
+            workspace::list_flows(&store, &workspace_id)?,
         )
     };
 

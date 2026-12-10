@@ -15,11 +15,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use spanbay_store::write;
 
 use super::client_writers::llm_client_inspect_in;
-use super::{
-    current_time_ms, llm_subscribe_impl, llm_unsubscribe_impl, with_connection, with_db_blocking,
-};
+use super::{current_time_ms, llm_subscribe_impl, llm_unsubscribe_impl};
 use crate::app::AppState;
 use crate::client_config::{self, ClientApp, DetectEnv};
 use crate::crypto::sha256_hex;
@@ -120,9 +119,7 @@ pub fn llm_client_first_request_impl(
     else {
         return Ok(None);
     };
-    let log_id = with_connection(state, |connection| {
-        store::log_id_for_request_id(connection, &seen.request_id)
-    })?;
+    let log_id = store::log_id_for_request_id(&*state.db().conn()?, &seen.request_id)?;
     Ok(Some(FirstRequest {
         request_id: seen.request_id,
         log_id,
@@ -248,8 +245,9 @@ pub(crate) async fn llm_client_verify_in(
     home: &std::path::Path,
 ) -> Result<VerifyResult, AppError> {
     let id = client_id.to_owned();
-    let client =
-        with_db_blocking(state, move |connection| store::get_client(connection, &id)).await?;
+    let client = state
+        .db_blocking(move |connection| store::get_client(connection, &id))
+        .await?;
     if !client.is_active() {
         return Err(AppError::not_found(format!(
             "gateway client {client_id} is revoked"
@@ -261,7 +259,7 @@ pub(crate) async fn llm_client_verify_in(
             app.display_name()
         ))
     })?;
-    let hashes = with_db_blocking(state, store::client_hashes_snapshot).await?;
+    let hashes = state.db_blocking(store::client_hashes_snapshot).await?;
     let own = hashes.iter().any(|entry| {
         entry.client.id == client.id && entry.token_sha256 == sha256_hex(token.as_bytes())
     });
@@ -336,11 +334,14 @@ pub(crate) async fn llm_client_verify_in(
                 // The token the file holds passed: the status says "Verified" from now on.
                 // A failed write only leaves the status at "Configured".
                 let verified_id = client.id.clone();
-                let marked = with_db_blocking(state, move |connection| {
-                    store::mark_client_verified(connection, &verified_id, current_time_ms())
-                })
-                .await
-                .unwrap_or(false);
+                let marked = state
+                    .db_blocking(move |connection| {
+                        write(connection, |tx| {
+                            store::mark_client_verified(tx, &verified_id, current_time_ms())
+                        })
+                    })
+                    .await
+                    .unwrap_or(false);
                 if marked {
                     state.llm.emit(LlmEvent::ClientsChanged);
                 }

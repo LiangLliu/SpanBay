@@ -8,6 +8,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use spanbay_store::agent;
+
 use crate::agent::mcp::{
     CONNECT_TIMEOUT, McpResourceTool, McpTool, McpToolAdapter, resolve_transport_with_globals,
 };
@@ -46,7 +48,21 @@ async fn resolved_servers(
     let secrets = Arc::clone(state.secrets());
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let servers = state.store().list_agent_mcp_servers().unwrap_or_default();
+        let servers = match state
+            .db()
+            .conn()
+            .and_then(|conn| agent::list_agent_mcp_servers(&conn))
+        {
+            Ok(servers) => servers,
+            Err(error) => {
+                spanbay_base::logging::log_line(
+                    spanbay_base::logging::LogLevel::Warn,
+                    "agent.tools",
+                    &format!("could not list MCP servers for tool resolution: {error}"),
+                );
+                Vec::new()
+            }
+        };
         let scopes = crate::app::current_global_scopes(&state).ok();
         servers
             .into_iter()

@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::agent;
 
 use crate::agent::model::{AgentSkill, AgentToolInfo};
 use crate::agent::permissions::{
@@ -198,19 +199,26 @@ fn build_rule_views(state: &AppState, rules: Vec<PermissionRule>) -> Vec<Permiss
     let blocked = state.settings().ai.agent.blocked_commands.clone();
     let mut titles: HashMap<String, Option<String>> = HashMap::new();
     {
-        let store = state.store();
-        for rule in &rules {
-            if let Some(sid) = rule.session_id.as_deref()
-                && !titles.contains_key(sid)
-            {
-                let title = store
-                    .get_agent_session(sid)
-                    .ok()
-                    .flatten()
-                    .filter(|s| s.deleted_at_ms.is_none() && !s.title.trim().is_empty())
-                    .map(|s| s.title);
-                titles.insert(sid.to_owned(), title);
+        match state.db().conn() {
+            Ok(store) => {
+                for rule in &rules {
+                    if let Some(sid) = rule.session_id.as_deref()
+                        && !titles.contains_key(sid)
+                    {
+                        let title = agent::get_agent_session(&store, sid)
+                            .ok()
+                            .flatten()
+                            .filter(|s| s.deleted_at_ms.is_none() && !s.title.trim().is_empty())
+                            .map(|s| s.title);
+                        titles.insert(sid.to_owned(), title);
+                    }
+                }
             }
+            Err(error) => spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.catalog",
+                &format!("could not borrow database for rule session titles: {error}"),
+            ),
         }
     }
     rules
@@ -259,10 +267,7 @@ fn agent_permission_rule_views_impl(
 pub fn agent_permission_rule_views_all_impl(
     state: &AppState,
 ) -> Result<Vec<PermissionRuleView>, AppError> {
-    let rules = state
-        .store()
-        .list_all_permission_rules()
-        .map_err(crate::app::into_app_error)?;
+    let rules = agent::list_all_permission_rules(&*state.db().conn()?)?;
     Ok(build_rule_views(state, rules))
 }
 
@@ -353,7 +358,12 @@ mod tests {
         .unwrap();
         let temp = std::env::temp_dir();
         let existing = temp.to_string_lossy().into_owned();
-        let save = |rule: PermissionRule| state.store().save_permission_rule(&rule).unwrap();
+        let save = |rule: PermissionRule| {
+            state
+                .db()
+                .write(|tx| agent::save_permission_rule(tx, &rule))
+                .unwrap()
+        };
         save(rule("shell", Some("sudo *"), Some(&existing)));
         let ask = |dir: &str| PermissionRule {
             action: PermissionAction::Ask,

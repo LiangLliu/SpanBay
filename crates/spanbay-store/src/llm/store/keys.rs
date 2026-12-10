@@ -9,16 +9,17 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::key_secrets::delete_key_secrets;
 use super::providers::get_provider;
-use super::{ProviderKey, atomic, db, flag, json_text};
-use crate::llm::balance_state::{BalanceErrorRecord, BalanceReport, StoredBalance};
-use crate::llm::providers::{MAX_KEY_NOTES_CHARS, next_stamp, validate_name};
-use crate::llm::wire::Protocol;
-use crate::storage::{StorageError, secrets};
+use super::{ProviderKey, flag, json_text};
+use crate::secrets;
+use crate::{StorageError, Tx};
 use spanbay_base::error::{AppError, ErrorCode};
 use spanbay_base::secrets::SecretRef;
+use spanbay_llm_domain::llm::balance_state::{BalanceErrorRecord, BalanceReport, StoredBalance};
+use spanbay_llm_domain::llm::providers::{MAX_KEY_NOTES_CHARS, next_stamp, validate_name};
+use spanbay_model::wire::Protocol;
 
 /// Longest key group name, in characters (the same limit as provider and key names).
-pub const MAX_GROUP_NAME_CHARS: usize = crate::llm::providers::MAX_NAME_CHARS;
+pub(crate) const MAX_GROUP_NAME_CHARS: usize = spanbay_llm_domain::llm::providers::MAX_NAME_CHARS;
 
 /// Columns of a key plus the management token's presence and hint (one join, no per-key query);
 /// the order is what `key_from_row` reads.
@@ -94,35 +95,30 @@ pub(super) fn key_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderKey> {
 /// Keys of `provider_id`, or of every provider when `None`, in order (masked hints only).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_keys(
     connection: &Connection,
     provider_id: Option<&str>,
-) -> Result<Vec<ProviderKey>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!(
-            "{KEY_SELECT_COLUMNS} {KEY_FROM} WHERE (?1 IS NULL OR k.provider_id = ?1) \
+) -> Result<Vec<ProviderKey>, StorageError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "{KEY_SELECT_COLUMNS} {KEY_FROM} WHERE (?1 IS NULL OR k.provider_id = ?1) \
              ORDER BY k.provider_id, k.position, k.name, k.id"
-        ))
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![provider_id], key_from_row)
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    ))?;
+    let rows = statement.query_map(params![provider_id], key_from_row)?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// The key with `id` (masked hints only).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn get_key(connection: &Connection, id: &str) -> Result<Option<ProviderKey>, AppError> {
-    let mut statement = connection
-        .prepare_cached(&format!("{KEY_SELECT_COLUMNS} {KEY_FROM} WHERE k.id = ?1"))
-        .map_err(db)?;
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn get_key(connection: &Connection, id: &str) -> Result<Option<ProviderKey>, StorageError> {
+    let mut statement =
+        connection.prepare_cached(&format!("{KEY_SELECT_COLUMNS} {KEY_FROM} WHERE k.id = ?1"))?;
     statement
         .query_row(params![id], key_from_row)
         .optional()
-        .map_err(db)
+        .map_err(StorageError::from)
 }
 
 /// Inserts or updates a key. `secret` is the new plaintext (`Some("")` clears it); `None` keeps
@@ -135,58 +131,57 @@ pub fn get_key(connection: &Connection, id: &str) -> Result<Option<ProviderKey>,
 /// the stored balance and test of the old one.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the provider does not exist, [`AppError::Conflict`] when the key
-/// belongs to another provider, [`AppError::Validation`] for a bad name, notes or group name,
-/// [`AppError::Database`] otherwise (coded [`ErrorCode::KeyStoreUnavailable`] when the secret
-/// store fails).
+/// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Conflict`] when the key
+/// belongs to another provider, [`StorageError::Validation`] for a bad name, notes or group name,
+/// [`StorageError::App`] coded [`ErrorCode::KeyStoreUnavailable`] when the secret store fails,
+/// [`StorageError::Sqlite`] otherwise.
 pub fn save_key(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key: &ProviderKey,
     secret: Option<&str>,
     now_ms: i64,
-) -> Result<ProviderKey, AppError> {
-    save_key_guarded(connection, key, secret, None, now_ms)
+) -> Result<ProviderKey, StorageError> {
+    save_key_guarded(tx, key, secret, None, now_ms)
 }
 
 /// [`save_key`] that refuses when the stored key is not the version the caller read
 /// (`expected_updated_at_ms`); `None` saves whatever is stored.
 ///
 /// # Errors
-/// As [`save_key`], plus [`AppError::Conflict`] coded `stale_write` when the stored version
+/// As [`save_key`], plus [`StorageError::App`] (a conflict coded `stale_write`) when the stored version
 /// differs or the key is gone.
 pub fn save_key_guarded(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key: &ProviderKey,
     secret: Option<&str>,
     expected_updated_at_ms: Option<i64>,
     now_ms: i64,
-) -> Result<ProviderKey, AppError> {
-    atomic(connection, |connection| {
-        save_key_rows(connection, key, secret, expected_updated_at_ms, now_ms)
-    })
+) -> Result<ProviderKey, StorageError> {
+    save_key_rows(tx, key, secret, expected_updated_at_ms, now_ms)
 }
 
 /// A failed read or write of the secret store, coded so the UI can say the vault is down.
-fn vault_error(error: StorageError) -> AppError {
-    AppError::from(error).coded(ErrorCode::KeyStoreUnavailable, None)
+fn vault_error(error: StorageError) -> StorageError {
+    AppError::from(error)
+        .coded(ErrorCode::KeyStoreUnavailable, None)
+        .into()
 }
 
 fn save_key_rows(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key: &ProviderKey,
     secret: Option<&str>,
     expected_updated_at_ms: Option<i64>,
     now_ms: i64,
-) -> Result<ProviderKey, AppError> {
-    let (stored, position, stamp) =
-        check_key_write(connection, key, expected_updated_at_ms, now_ms)?;
+) -> Result<ProviderKey, StorageError> {
+    let (stored, position, stamp) = check_key_write(tx, key, expected_updated_at_ms, now_ms)?;
     check_key_text(key, stored.as_ref())?;
     let (hint, global_secret_ref, replaced) =
-        write_key_secret(connection, &key.id, stored.as_ref(), secret, now_ms)?;
+        write_key_secret(tx, &key.id, stored.as_ref(), secret, now_ms)?;
     // After the secret write: a vault failure is reported before a bad group name.
     let columns = key_columns(key)?;
     upsert_key_row(
-        connection,
+        tx,
         key,
         &hint,
         global_secret_ref.as_deref(),
@@ -195,9 +190,9 @@ fn save_key_rows(
         &columns,
     )?;
     if secret.is_some() {
-        reset_after_secret_change(connection, &key.id, replaced)?;
+        reset_after_secret_change(tx, &key.id, replaced)?;
     }
-    get_key(connection, &key.id)?.ok_or_else(|| AppError::internal("key vanished after save"))
+    get_key(tx, &key.id)?.ok_or_else(|| StorageError::internal("key vanished after save"))
 }
 
 /// The checks against the stored rows: the provider exists, the key keeps its owner, and the
@@ -207,9 +202,9 @@ fn check_key_write(
     key: &ProviderKey,
     expected_updated_at_ms: Option<i64>,
     now_ms: i64,
-) -> Result<(Option<ProviderKey>, i64, i64), AppError> {
+) -> Result<(Option<ProviderKey>, i64, i64), StorageError> {
     if get_provider(connection, &key.provider_id)?.is_none() {
-        return Err(AppError::not_found(format!(
+        return Err(StorageError::not_found(format!(
             "provider {} not found",
             key.provider_id
         )));
@@ -220,7 +215,7 @@ fn check_key_write(
         .as_ref()
         .is_some_and(|stored| stored.provider_id != key.provider_id)
     {
-        return Err(AppError::conflict(format!(
+        return Err(StorageError::conflict(format!(
             "key {} belongs to another provider",
             key.id
         )));
@@ -242,17 +237,17 @@ fn check_key_write(
 }
 
 /// The name and notes limits (the group name is checked later, see [`key_columns`]).
-fn check_key_text(key: &ProviderKey, stored: Option<&ProviderKey>) -> Result<(), AppError> {
+fn check_key_text(key: &ProviderKey, stored: Option<&ProviderKey>) -> Result<(), StorageError> {
     if let Err(error) = validate_name("key", &key.name) {
         // A name stored before the length limit stays saveable until it is edited.
         if stored.is_none_or(|stored| stored.name.trim() != key.name.trim()) {
-            return Err(error);
+            return Err(error.into());
         }
     }
     if let Some(notes) = &key.notes
         && notes.trim().chars().count() > MAX_KEY_NOTES_CHARS
     {
-        return Err(AppError::validation(format!(
+        return Err(StorageError::validation(format!(
             "key notes have at most {MAX_KEY_NOTES_CHARS} characters"
         )));
     }
@@ -263,30 +258,30 @@ fn check_key_text(key: &ProviderKey, stored: Option<&ProviderKey>) -> Result<(),
 /// `{{global.KEY}}` is stored as a global reference (never duplicated into the provider key's
 /// private vault slot). Returns `(secret_hint, global_secret_ref, replaced)`.
 fn write_key_secret(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key_id: &str,
     stored: Option<&ProviderKey>,
     secret: Option<&str>,
     now_ms: i64,
-) -> Result<(String, Option<String>, bool), AppError> {
+) -> Result<(String, Option<String>, bool), StorageError> {
     let secret_ref = SecretRef::llm_key(key_id);
     let previous_global = stored.and_then(|k| k.global_secret_ref.clone());
     match secret.map(str::trim) {
         Some("") => {
-            let had_private = secrets::get(connection, secret_ref.as_str())
+            let had_private = secrets::get(tx, secret_ref.as_str())
                 .map_err(vault_error)?
                 .is_some();
             let replaced = had_private || previous_global.is_some();
-            secrets::delete(connection, secret_ref.as_str()).map_err(vault_error)?;
+            secrets::delete(tx, secret_ref.as_str()).map_err(vault_error)?;
             Ok((String::new(), None, replaced))
         }
         Some(raw) => {
             if let Some(global_key) = spanbay_model::variables::is_single_global_ref(raw) {
                 let replaced = previous_global.as_deref() != Some(global_key)
-                    || secrets::get(connection, secret_ref.as_str())
+                    || secrets::get(tx, secret_ref.as_str())
                         .map_err(vault_error)?
                         .is_some();
-                secrets::delete(connection, secret_ref.as_str()).map_err(vault_error)?;
+                secrets::delete(tx, secret_ref.as_str()).map_err(vault_error)?;
                 Ok((
                     format!("global:{global_key}"),
                     Some(global_key.to_owned()),
@@ -294,11 +289,11 @@ fn write_key_secret(
                 ))
             } else {
                 let replaced = previous_global.is_some()
-                    || secrets::get(connection, secret_ref.as_str())
+                    || secrets::get(tx, secret_ref.as_str())
                         .map_err(vault_error)?
                         .as_deref()
                         != Some(raw);
-                let hint = secrets::put(connection, secret_ref.as_str(), raw, now_ms)
+                let hint = secrets::put(tx, secret_ref.as_str(), raw, now_ms)
                     .map_err(vault_error)?
                     .hint;
                 Ok((hint, None, replaced))
@@ -308,7 +303,7 @@ fn write_key_secret(
             if let Some(global_key) = previous_global {
                 Ok((format!("global:{global_key}"), Some(global_key), false))
             } else {
-                let hint = secrets::hint(connection, secret_ref.as_str())
+                let hint = secrets::hint(tx, secret_ref.as_str())
                     .map_err(vault_error)?
                     .hint;
                 Ok((hint, None, false))
@@ -325,7 +320,7 @@ struct KeyColumns<'a> {
     protocols_json: Option<String>,
 }
 
-fn key_columns(key: &ProviderKey) -> Result<KeyColumns<'_>, AppError> {
+fn key_columns(key: &ProviderKey) -> Result<KeyColumns<'_>, StorageError> {
     let api_user_id = key
         .api_user_id
         .as_deref()
@@ -333,7 +328,7 @@ fn key_columns(key: &ProviderKey) -> Result<KeyColumns<'_>, AppError> {
         .filter(|id| !id.is_empty());
     let group_name = key.group_name.as_deref().map(str::trim);
     if group_name.is_some_and(|name| name.chars().count() > MAX_GROUP_NAME_CHARS) {
-        return Err(AppError::validation(format!(
+        return Err(StorageError::validation(format!(
             "a key group name has at most {MAX_GROUP_NAME_CHARS} characters"
         )));
     }
@@ -367,80 +362,76 @@ const UPSERT_KEY_SQL: &str = "INSERT INTO llm_keys (id, provider_id, name, secre
                  protocols_json = CASE WHEN ?13 THEN ?12 ELSE protocols_json END";
 
 fn upsert_key_row(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key: &ProviderKey,
     hint: &str,
     global_secret_ref: Option<&str>,
     position: i64,
     stamp: i64,
     columns: &KeyColumns<'_>,
-) -> Result<(), AppError> {
-    connection
-        .execute(
-            UPSERT_KEY_SQL,
-            params![
-                key.id,
-                key.provider_id,
-                key.name.trim(),
-                hint,
-                global_secret_ref,
-                flag(key.enabled),
-                position,
-                stamp,
-                columns.api_user_id,
-                key.notes.as_deref().map(str::trim),
-                columns.group_name,
-                columns.protocols_json,
-                flag(key.protocols.is_some()),
-            ],
-        )
-        .map_err(db)?;
+) -> Result<(), StorageError> {
+    tx.execute(
+        UPSERT_KEY_SQL,
+        params![
+            key.id,
+            key.provider_id,
+            key.name.trim(),
+            hint,
+            global_secret_ref,
+            flag(key.enabled),
+            position,
+            stamp,
+            columns.api_user_id,
+            key.notes.as_deref().map(str::trim),
+            columns.group_name,
+            columns.protocols_json,
+            flag(key.protocols.is_some()),
+        ],
+    )?;
     Ok(())
 }
 
 /// After a secret write: a new credential invalidates what the last test said about the old one,
 /// and another secret (`replaced`) is another account, so the old balance and model list go.
 fn reset_after_secret_change(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key_id: &str,
     replaced: bool,
-) -> Result<(), AppError> {
-    connection
-        .execute(
-            "UPDATE llm_keys SET last_test_json = NULL, \
+) -> Result<(), StorageError> {
+    tx.execute(
+        "UPDATE llm_keys SET last_test_json = NULL, \
                  balance_json = CASE WHEN ?2 THEN NULL ELSE balance_json END, \
                  balance_error_json = CASE WHEN ?2 THEN NULL ELSE balance_error_json END, \
                  balance_attempt_ms = CASE WHEN ?2 THEN NULL ELSE balance_attempt_ms END \
              WHERE id = ?1",
-            params![key_id, flag(replaced)],
-        )
-        .map_err(db)?;
+        params![key_id, flag(replaced)],
+    )?;
     if replaced {
         // Another secret may sit in another relay group: its old model list is not this one's.
-        super::key_models::forget_key_models(connection, key_id)?;
+        super::key_models::forget_key_models(tx, key_id)?;
     }
     Ok(())
 }
 
 /// The position after the last key of `provider_id` (0 for a provider without keys).
-fn next_key_position(connection: &Connection, provider_id: &str) -> Result<i64, AppError> {
+fn next_key_position(connection: &Connection, provider_id: &str) -> Result<i64, StorageError> {
     connection
         .prepare_cached(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM llm_keys WHERE provider_id = ?1",
         )
         .and_then(|mut statement| statement.query_row(params![provider_id], |row| row.get(0)))
-        .map_err(db)
+        .map_err(StorageError::from)
 }
 
 /// `base`, or `base 2`, `base 3`, … when a key of `provider_id` already has that name.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn unique_key_name(
     connection: &Connection,
     provider_id: &str,
     base: &str,
-) -> Result<String, AppError> {
+) -> Result<String, StorageError> {
     let base = base.trim();
     let taken: Vec<String> = list_keys(connection, Some(provider_id))?
         .into_iter()
@@ -460,25 +451,23 @@ pub fn unique_key_name(
 /// [`StoredBalance`] clears both (the adapter went away).
 ///
 /// # Errors
-/// [`AppError::NotFound`] when the key does not exist, [`AppError::Database`] otherwise.
+/// [`StorageError::NotFound`] when the key does not exist, [`StorageError::Sqlite`] otherwise.
 pub fn set_key_balance(
-    connection: &Connection,
+    tx: &Tx<'_>,
     key_id: &str,
     balance: &StoredBalance,
     attempt_ms: i64,
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     let report = balance.last_good.as_ref().map(json_text).transpose()?;
     let error = balance.error.as_ref().map(json_text).transpose()?;
-    let updated = connection
+    let updated = tx
         .prepare_cached(
             "UPDATE llm_keys SET balance_json = ?2, balance_error_json = ?3, \
                  balance_attempt_ms = ?4 WHERE id = ?1",
-        )
-        .map_err(db)?
-        .execute(params![key_id, report, error, attempt_ms])
-        .map_err(db)?;
+        )?
+        .execute(params![key_id, report, error, attempt_ms])?;
     if updated == 0 {
-        return Err(AppError::not_found(format!("key {key_id} not found")));
+        return Err(StorageError::not_found(format!("key {key_id} not found")));
     }
     Ok(())
 }
@@ -490,26 +479,22 @@ pub fn set_key_balance(
 /// never used are absent.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn key_last_used(
     connection: &Connection,
     tz_offset_minutes: i16,
-) -> Result<BTreeMap<String, i64>, AppError> {
+) -> Result<BTreeMap<String, i64>, StorageError> {
     let mut last_used = BTreeMap::new();
     let mut missing = false;
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT id, (SELECT MAX(ts_ms) FROM llm_request_log WHERE key_id = llm_keys.id) \
+    let mut statement = connection.prepare_cached(
+        "SELECT id, (SELECT MAX(ts_ms) FROM llm_request_log WHERE key_id = llm_keys.id) \
              FROM llm_keys",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
-        })
-        .map_err(db)?;
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+    })?;
     for row in rows {
-        match row.map_err(db)? {
+        match row? {
             (id, Some(at_ms)) => {
                 last_used.insert(id, at_ms);
             }
@@ -522,19 +507,16 @@ pub fn key_last_used(
     // `llm_usage_daily` has no `key_id` prefix index, so its scan is skipped while every key
     // still has a log row.
     if missing {
-        let mut days = connection
-            .prepare_cached(
-                "SELECT key_id, MAX(day) FROM llm_usage_daily WHERE key_id <> '' GROUP BY key_id",
-            )
-            .map_err(db)?;
-        for row in days
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(db)?
-        {
-            let (id, day) = row.map_err(db)?;
-            if let Some(at_ms) = crate::llm::usage::local_midnight_ms(&day, tz_offset_minutes) {
+        let mut days = connection.prepare_cached(
+            "SELECT key_id, MAX(day) FROM llm_usage_daily WHERE key_id <> '' GROUP BY key_id",
+        )?;
+        for row in days.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (id, day) = row?;
+            if let Some(at_ms) =
+                spanbay_llm_domain::llm::usage::local_midnight_ms(&day, tz_offset_minutes)
+            {
                 last_used.entry(id).or_insert(at_ms);
             }
         }
@@ -547,36 +529,30 @@ pub fn key_last_used(
 /// vault entry.
 ///
 /// # Errors
-/// [`AppError::NotFound`] when it does not exist.
-pub fn delete_key(connection: &Connection, id: &str) -> Result<(), AppError> {
-    atomic(connection, |connection| {
-        let deleted = connection
-            .execute("DELETE FROM llm_keys WHERE id = ?1", params![id])
-            .map_err(db)?;
-        if deleted == 0 {
-            return Err(AppError::not_found(format!("key {id} not found")));
-        }
-        delete_key_secrets(connection, id)
-    })
+/// [`StorageError::NotFound`] when it does not exist.
+pub fn delete_key(tx: &Tx<'_>, id: &str) -> Result<(), StorageError> {
+    let deleted = tx.execute("DELETE FROM llm_keys WHERE id = ?1", params![id])?;
+    if deleted == 0 {
+        return Err(StorageError::not_found(format!("key {id} not found")));
+    }
+    delete_key_secrets(tx, id)
 }
 
 /// Test-only helper: toggles a key's `enabled` flag and stamps `updated_at_ms` directly without
 /// advancing the monotonic timestamp.
 #[cfg(feature = "test-support")]
 pub fn set_key_enabled_at_for_test(
-    connection: &Connection,
+    tx: &Tx<'_>,
     id: &str,
     enabled: bool,
     updated_at_ms: i64,
-) -> Result<(), AppError> {
-    let updated = connection
-        .execute(
-            "UPDATE llm_keys SET enabled = ?2, updated_at_ms = ?3 WHERE id = ?1",
-            params![id, flag(enabled), updated_at_ms],
-        )
-        .map_err(db)?;
+) -> Result<(), StorageError> {
+    let updated = tx.execute(
+        "UPDATE llm_keys SET enabled = ?2, updated_at_ms = ?3 WHERE id = ?1",
+        params![id, flag(enabled), updated_at_ms],
+    )?;
     if updated == 0 {
-        return Err(AppError::not_found(format!("key {id} not found")));
+        return Err(StorageError::not_found(format!("key {id} not found")));
     }
     Ok(())
 }

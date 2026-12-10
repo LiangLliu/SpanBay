@@ -618,8 +618,8 @@ pub fn ai_compare_estimate_impl(
         let book = if let Some(book) = state.llm.cached_price_book() {
             book
         } else {
-            let store = state.store();
-            state.llm.price_book_with(store.connection())?
+            let store = state.db().conn()?;
+            state.llm.price_book_with(&store)?
         };
         Some(book)
     } else {

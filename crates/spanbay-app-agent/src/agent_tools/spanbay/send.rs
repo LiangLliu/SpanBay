@@ -25,9 +25,8 @@ use futures_util::future::BoxFuture;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-use crate::agent::untrusted::sanitize_untrusted;
 use spanbay_response::response_viewer::json_path_value;
+use spanbay_store::workspace;
 
 use super::common::{
     RunLimit, Scope, Tree, bound_scope, error_output, find_environment, json_output, timed_out,
@@ -40,6 +39,8 @@ use crate::agent::limits::SENDS_PER_RUN;
 use crate::agent::tools::{
     AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
+use crate::agent::untrusted::sanitize_untrusted;
+use crate::app::AppState;
 use crate::app::execution_service::{
     ExecutionContext, ExecutionMeta, Persistence, SentCredentials, execute_request_pipeline_traced,
     execution_context_for, response_cookie_entries, runs_pre_request_scripts,
@@ -49,7 +50,6 @@ use crate::app::secret_hosts::{
     environment_hosts, host_listed, host_of_url,
 };
 use crate::app::unresolved_scan::request_tokens;
-use crate::app::{AppState, into_app_error};
 use crate::error::AppError;
 use crate::executor::ExecutionResult;
 use crate::net_guard::{self, HostClass};
@@ -227,7 +227,7 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
     }
     let scope = bound_scope(state, session_id)?;
     let workspace_id = scope.workspace.id.clone();
-    let store = state.store();
+    let store = state.db().conn()?;
     let environment = find_environment(
         &store,
         &workspace_id,
@@ -239,22 +239,17 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
         req.network_options = NetworkOptions::from(&state.settings().network);
         req
     } else if let Some(id) = &args.request_id {
-        let id = RequestId::new(id.trim()).map_err(into_app_error)?;
-        store
-            .get_request(&workspace_id, &id)
-            .map_err(into_app_error)?
-            .ok_or_else(|| {
-                AppError::not_found(format!(
-                    "No saved request {} in workspace \"{}\".",
-                    id.as_str(),
-                    scope.workspace.name
-                ))
-            })?
+        let id = RequestId::new(id.trim())?;
+        workspace::get_request(&store, &workspace_id, &id)?.ok_or_else(|| {
+            AppError::not_found(format!(
+                "No saved request {} in workspace \"{}\".",
+                id.as_str(),
+                scope.workspace.name
+            ))
+        })?
     } else {
         let tree = Tree::load(&store, &workspace_id)?;
-        let requests = store
-            .list_requests(workspace_id.as_str())
-            .map_err(into_app_error)?;
+        let requests = workspace::list_requests(&store, workspace_id.as_str())?;
         request_by_path(
             &tree,
             requests,
@@ -277,9 +272,7 @@ fn prepare(state: &AppState, session_id: &str, args: &SendArgs) -> Result<Prepar
             .as_ref()
             .map(|environment| environment.id.as_str()),
     )?;
-    let untrusted = store
-        .agent_touched_request_ids(workspace_id.as_str())
-        .map_err(into_app_error)?;
+    let untrusted = workspace::agent_touched_request_ids(&store, workspace_id.as_str())?;
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let strict = args.draft.is_some() || untrusted.contains(request.id.as_str());
     let mut effective = request.clone();
@@ -430,10 +423,8 @@ fn guarded_owner(
     if host_listed(&own, host) {
         return Ok(None);
     }
-    let environments = state
-        .store()
-        .list_environments(prepared.scope.workspace.id.as_str())
-        .map_err(into_app_error)?;
+    let environments =
+        workspace::list_environments(&*state.db().conn()?, prepared.scope.workspace.id.as_str())?;
     Ok(environments
         .into_iter()
         .find(|environment| {

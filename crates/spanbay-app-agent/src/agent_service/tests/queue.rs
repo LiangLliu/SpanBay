@@ -1,5 +1,7 @@
 //! Queue use-case tests: the messages a chat holds back behind its active run.
 
+use spanbay_store::agent;
+
 use super::*;
 use crate::agent::model::QueuedTurn;
 use crate::agent_service::{
@@ -177,10 +179,14 @@ fn a_deleted_chat_keeps_its_queue_for_restore_and_loses_it_on_purge() {
 
     agent_session_delete_impl(&state, &chat.id).expect("deletes");
     state
-        .store()
-        .purge_deleted_sessions(i64::MAX)
+        .db()
+        .write(|tx| agent::purge_deleted_sessions(tx, i64::MAX))
         .expect("purge");
-    assert!(state.store().list_queue(&chat.id).expect("rows").is_empty());
+    assert!(
+        agent::list_queue(&state.db().conn().unwrap(), &chat.id)
+            .expect("rows")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -285,8 +291,8 @@ fn corrupt_queued_context_ref_errors_and_requeues_without_silent_drop() {
     // Enqueue the corrupt turn directly and dispatch: it must be requeued + queue paused rather
     // than dispatched with its context silently dropped.
     state
-        .store()
-        .requeue_front(&chat.id, &bad_content)
+        .db()
+        .write(|tx| agent::requeue_front(tx, &chat.id, &bad_content))
         .expect("seed corrupt queued turn");
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -1,8 +1,10 @@
 use super::*;
-use crate::llm::client_config::{AppliedFile, ClientApp};
 use crate::llm::store::test_support::connection;
 use crate::llm::store::{TokenLookup, match_token};
+use crate::write;
+use spanbay_base::error::AppError;
 use spanbay_base::secrets::CLIENT_TOKEN_PREFIX;
+use spanbay_client_config::{AppliedFile, ClientApp};
 
 fn input(name: &str) -> ClientInput {
     ClientInput {
@@ -14,7 +16,7 @@ fn input(name: &str) -> ClientInput {
 }
 
 fn create(connection: &Connection, name: &str) -> ClientWithToken {
-    create_client(connection, &input(name), 10).unwrap()
+    write(connection, |tx| create_client(tx, &input(name), 10)).unwrap()
 }
 
 /// `^pd_[a-z]{2,4}_[A-Za-z0-9]{32}$`.
@@ -31,8 +33,8 @@ fn is_token_shaped(token: &str) -> bool {
         && random.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn validation(result: Result<impl std::fmt::Debug, AppError>) -> String {
-    match result {
+fn validation(result: Result<impl std::fmt::Debug, crate::StorageError>) -> String {
+    match result.map_err(AppError::from) {
         Err(AppError::Validation { message, .. }) => message,
         other => panic!("expected a validation error, got {other:?}"),
     }
@@ -108,9 +110,11 @@ fn no_database_text_contains_a_full_token() {
         .iter()
         .map(|name| create(&c, name).token)
         .collect();
-    let rotated = rotate_client_token(&c, &list_clients(&c).unwrap()[0].id)
-        .unwrap()
-        .token;
+    let rotated = write(&c, |tx| {
+        rotate_client_token(tx, &list_clients(&c).unwrap()[0].id)
+    })
+    .unwrap()
+    .token;
     let dump = dump_all_text(&c);
     assert!(dump.contains("cl_"), "the dump holds the client rows");
     for token in tokens.iter().chain([&rotated]) {
@@ -147,7 +151,7 @@ fn tokens_are_found_by_hash_and_the_lookup_distinguishes_revoked_from_unknown() 
         find_client_by_token(&c, &hash).unwrap(),
         TokenLookup::Unknown
     );
-    revoke_client(&c, &created.client.id, 20).unwrap();
+    write(&c, |tx| revoke_client(tx, &created.client.id, 20)).unwrap();
     assert_eq!(
         find_client_by_token(&c, &created.token).unwrap(),
         TokenLookup::Revoked
@@ -173,17 +177,19 @@ fn the_lookup_checks_every_entry_whatever_the_position() {
 #[test]
 fn rotating_replaces_the_token_and_keeps_the_record() {
     let c = connection();
-    let created = create_client(
-        &c,
-        &ClientInput {
-            allow_all: false,
-            allowed_aliases: vec!["fast".into()],
-            ..input("Claude Code")
-        },
-        10,
-    )
+    let created = write(&c, |tx| {
+        create_client(
+            tx,
+            &ClientInput {
+                allow_all: false,
+                allowed_aliases: vec!["fast".into()],
+                ..input("Claude Code")
+            },
+            10,
+        )
+    })
     .unwrap();
-    let rotated = rotate_client_token(&c, &created.client.id).unwrap();
+    let rotated = write(&c, |tx| rotate_client_token(tx, &created.client.id)).unwrap();
     assert_ne!(rotated.token, created.token);
     assert_eq!(rotated.client.id, created.client.id);
     assert_eq!(rotated.client.allowed_aliases, ["fast"]);
@@ -197,7 +203,7 @@ fn rotating_replaces_the_token_and_keeps_the_record() {
         TokenLookup::Active(rotated.client)
     );
     assert!(matches!(
-        rotate_client_token(&c, "cl_missing"),
+        write(&c, |tx| rotate_client_token(tx, "cl_missing")).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -206,8 +212,8 @@ fn rotating_replaces_the_token_and_keeps_the_record() {
 fn a_revoked_client_cannot_be_rotated() {
     let c = connection();
     let created = create(&c, "Zed");
-    revoke_client(&c, &created.client.id, 5).unwrap();
-    validation(rotate_client_token(&c, &created.client.id));
+    write(&c, |tx| revoke_client(tx, &created.client.id, 5)).unwrap();
+    validation(write(&c, |tx| rotate_client_token(tx, &created.client.id)));
     assert_eq!(
         find_client_by_token(&c, &created.token).unwrap(),
         TokenLookup::Revoked
@@ -218,17 +224,17 @@ fn a_revoked_client_cannot_be_rotated() {
 fn revoking_keeps_the_record_and_its_first_time() {
     let c = connection();
     let created = create(&c, "Zed");
-    let first = revoke_client(&c, &created.client.id, 100).unwrap();
+    let first = write(&c, |tx| revoke_client(tx, &created.client.id, 100)).unwrap();
     assert_eq!((first.revoked_at_ms, first.is_active()), (Some(100), false));
     assert_eq!(
-        revoke_client(&c, &created.client.id, 200)
+        write(&c, |tx| revoke_client(tx, &created.client.id, 200))
             .unwrap()
             .revoked_at_ms,
         Some(100)
     );
     assert_eq!(list_clients(&c).unwrap().len(), 1);
     assert!(matches!(
-        revoke_client(&c, "cl_missing", 1),
+        write(&c, |tx| revoke_client(tx, "cl_missing", 1)).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -237,13 +243,13 @@ fn revoking_keeps_the_record_and_its_first_time() {
 fn only_revoked_clients_can_be_deleted() {
     let c = connection();
     let created = create(&c, "Zed");
-    assert!(validation(delete_client(&c, &created.client.id)).contains("Revoke"));
+    assert!(validation(write(&c, |tx| delete_client(tx, &created.client.id))).contains("Revoke"));
     assert_eq!(list_clients(&c).unwrap().len(), 1);
-    revoke_client(&c, &created.client.id, 1).unwrap();
-    delete_client(&c, &created.client.id).unwrap();
+    write(&c, |tx| revoke_client(tx, &created.client.id, 1)).unwrap();
+    write(&c, |tx| delete_client(tx, &created.client.id)).unwrap();
     assert!(list_clients(&c).unwrap().is_empty());
     assert!(matches!(
-        delete_client(&c, &created.client.id),
+        write(&c, |tx| delete_client(tx, &created.client.id)).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
     assert_eq!(
@@ -256,12 +262,14 @@ fn only_revoked_clients_can_be_deleted() {
 fn names_are_unique_case_insensitively_across_all_records() {
     let c = connection();
     let first = create(&c, "Claude Code");
-    validation(create_client(&c, &input("claude code"), 1));
-    validation(create_client(&c, &input("  CLAUDE CODE  "), 1));
+    validation(write(&c, |tx| create_client(tx, &input("claude code"), 1)));
+    validation(write(&c, |tx| {
+        create_client(tx, &input("  CLAUDE CODE  "), 1)
+    }));
     create(&c, "Ünïcode");
-    validation(create_client(&c, &input("üNÏCODE"), 1));
-    revoke_client(&c, &first.client.id, 1).unwrap();
-    validation(create_client(&c, &input("Claude Code"), 1));
+    validation(write(&c, |tx| create_client(tx, &input("üNÏCODE"), 1)));
+    write(&c, |tx| revoke_client(tx, &first.client.id, 1)).unwrap();
+    validation(write(&c, |tx| create_client(tx, &input("Claude Code"), 1)));
     assert_eq!(list_clients(&c).unwrap().len(), 2);
 }
 
@@ -269,9 +277,14 @@ fn names_are_unique_case_insensitively_across_all_records() {
 fn replace_revoked_takes_the_name_of_a_revoked_record_but_never_an_active_one() {
     let c = connection();
     let old = create(&c, "Codex");
-    validation(create_client_replacing_revoked(&c, &input("codex"), 1));
-    revoke_client(&c, &old.client.id, 1).unwrap();
-    let new = create_client_replacing_revoked(&c, &input("codex"), 2).unwrap();
+    validation(write(&c, |tx| {
+        create_client_replacing_revoked(tx, &input("codex"), 1)
+    }));
+    write(&c, |tx| revoke_client(tx, &old.client.id, 1)).unwrap();
+    let new = write(&c, |tx| {
+        create_client_replacing_revoked(tx, &input("codex"), 2)
+    })
+    .unwrap();
     let names: Vec<_> = list_clients(&c)
         .unwrap()
         .into_iter()
@@ -287,23 +300,25 @@ fn replace_revoked_takes_the_name_of_a_revoked_record_but_never_an_active_one() 
 #[test]
 fn a_grant_joins_the_new_model_into_a_limited_allow_list_only() {
     let c = connection();
-    let limited = create_client(
-        &c,
-        &ClientInput {
-            name: "Codex".into(),
-            allow_all: false,
-            allowed_aliases: Vec::new(),
-            allowed_models: vec!["ds/v4-flash".into()],
-        },
-        1,
-    )
+    let limited = write(&c, |tx| {
+        create_client(
+            tx,
+            &ClientInput {
+                name: "Codex".into(),
+                allow_all: false,
+                allowed_aliases: Vec::new(),
+                allowed_models: vec!["ds/v4-flash".into()],
+            },
+            1,
+        )
+    })
     .unwrap();
     let grant = ModelGrant {
         default_model: Some("ds/v4-pro".into()),
         extend: vec!["ds/v4-pro".into(), "ds/v4-flash".into()],
         unknown_model_to_default: Some(true),
     };
-    let after = grant_model(&c, &limited.client.id, &grant).unwrap();
+    let after = write(&c, |tx| grant_model(tx, &limited.client.id, &grant)).unwrap();
     assert_eq!(after.allowed_models, ["ds/v4-flash", "ds/v4-pro"]);
     assert!(after.allows("ds/v4-pro"));
     assert_eq!(after.default_model.as_deref(), Some("ds/v4-pro"));
@@ -313,7 +328,7 @@ fn a_grant_joins_the_new_model_into_a_limited_allow_list_only() {
     );
     assert_eq!(after.unknown_model_target("ds/other", &|_| false), None);
     let open = create(&c, "Zed");
-    let after = grant_model(&c, &open.client.id, &grant).unwrap();
+    let after = write(&c, |tx| grant_model(tx, &open.client.id, &grant)).unwrap();
     assert!(after.allow_all && after.allowed_models.is_empty());
 }
 
@@ -321,7 +336,7 @@ fn a_grant_joins_the_new_model_into_a_limited_allow_list_only() {
 fn names_must_be_short_clean_text() {
     let c = connection();
     for bad in ["", "   ", "a\nb", "ta\tb", &"x".repeat(41)] {
-        validation(create_client(&c, &input(bad), 1));
+        validation(write(&c, |tx| create_client(tx, &input(bad), 1)));
     }
     create(&c, &"x".repeat(40));
     assert_eq!(list_clients(&c).unwrap().len(), 1);
@@ -334,14 +349,14 @@ fn the_sixty_fifth_client_is_refused_until_one_is_deleted() {
     for n in 0..MAX_CLIENTS {
         ids.push(create(&c, &format!("client {n}")).client.id);
     }
-    assert!(validation(create_client(&c, &input("one more"), 1)).contains("64"));
+    assert!(validation(write(&c, |tx| create_client(tx, &input("one more"), 1))).contains("64"));
     assert_eq!(list_clients(&c).unwrap().len(), 64);
-    revoke_client(&c, &ids[0], 1).unwrap();
+    write(&c, |tx| revoke_client(tx, &ids[0], 1)).unwrap();
     assert!(
-        create_client(&c, &input("one more"), 1).is_err(),
+        write(&c, |tx| create_client(tx, &input("one more"), 1)).is_err(),
         "revoked records count"
     );
-    delete_client(&c, &ids[0]).unwrap();
+    write(&c, |tx| delete_client(tx, &ids[0])).unwrap();
     create(&c, "one more");
 }
 
@@ -354,50 +369,56 @@ fn an_empty_allow_list_needs_all() {
         ..input("Zed")
     };
     assert_eq!(
-        validation(create_client(&c, &none, 1)),
+        validation(write(&c, |tx| create_client(tx, &none, 1))),
         "Pick at least one alias or model, or choose All"
     );
     let by_model = ClientInput {
         allowed_models: vec!["openai/gpt-4o".into()],
         ..none
     };
-    assert!(create_client(&c, &by_model, 1).is_ok());
+    assert!(write(&c, |tx| create_client(tx, &by_model, 1)).is_ok());
 }
 
 #[test]
 fn allow_lists_are_trimmed_and_deduplicated() {
     let c = connection();
-    let created = create_client(
-        &c,
-        &ClientInput {
-            allow_all: false,
-            allowed_aliases: vec![" fast ".into(), "fast".into(), "deep".into(), String::new()],
-            allowed_models: vec!["a/b".into(), "a/b".into()],
-            ..input("Zed")
-        },
-        1,
-    )
+    let created = write(&c, |tx| {
+        create_client(
+            tx,
+            &ClientInput {
+                allow_all: false,
+                allowed_aliases: vec![" fast ".into(), "fast".into(), "deep".into(), String::new()],
+                allowed_models: vec!["a/b".into(), "a/b".into()],
+                ..input("Zed")
+            },
+            1,
+        )
+    })
     .unwrap();
     assert_eq!(created.client.allowed_aliases, ["fast", "deep"]);
     assert_eq!(created.client.allowed_models, ["a/b"]);
-    validation(create_client(
-        &c,
-        &ClientInput {
-            allow_all: false,
-            allowed_aliases: vec!["x".repeat(201)],
-            ..input("Other")
-        },
-        1,
-    ));
-    validation(create_client(
-        &c,
-        &ClientInput {
-            allow_all: false,
-            allowed_aliases: (0..=MAX_ALLOW_ENTRIES).map(|n| format!("a{n}")).collect(),
-            ..input("Big")
-        },
-        1,
-    ));
+    validation(write(&c, |tx| {
+        create_client(
+            tx,
+            &ClientInput {
+                allow_all: false,
+                allowed_aliases: vec!["x".repeat(201)],
+                ..input("Other")
+            },
+            1,
+        )
+    }));
+    validation(write(&c, |tx| {
+        create_client(
+            tx,
+            &ClientInput {
+                allow_all: false,
+                allowed_aliases: (0..=MAX_ALLOW_ENTRIES).map(|n| format!("a{n}")).collect(),
+                ..input("Big")
+            },
+            1,
+        )
+    }));
 }
 
 #[test]
@@ -405,15 +426,17 @@ fn updating_changes_the_name_and_list_and_nothing_else() {
     let c = connection();
     let created = create(&c, "Zed");
     let other = create(&c, "Codex");
-    let updated = update_client(
-        &c,
-        &created.client.id,
-        &ClientInput {
-            allow_all: false,
-            allowed_models: vec!["a/b".into()],
-            ..input("Zed editor")
-        },
-    )
+    let updated = write(&c, |tx| {
+        update_client(
+            tx,
+            &created.client.id,
+            &ClientInput {
+                allow_all: false,
+                allowed_models: vec!["a/b".into()],
+                ..input("Zed editor")
+            },
+        )
+    })
     .unwrap();
     assert_eq!(updated.name, "Zed editor");
     assert!(!updated.allow_all);
@@ -424,10 +447,19 @@ fn updating_changes_the_name_and_list_and_nothing_else() {
     };
     assert!(found.allows("a/b") && !found.allows("c/d"));
     // Keeping its own name is fine; taking another client's is not.
-    assert!(update_client(&c, &created.client.id, &input("ZED EDITOR")).is_ok());
-    validation(update_client(&c, &created.client.id, &input("codex")));
+    assert!(
+        write(&c, |tx| update_client(
+            tx,
+            &created.client.id,
+            &input("ZED EDITOR")
+        ))
+        .is_ok()
+    );
+    validation(write(&c, |tx| {
+        update_client(tx, &created.client.id, &input("codex"))
+    }));
     assert!(matches!(
-        update_client(&c, "cl_missing", &input("x")),
+        write(&c, |tx| update_client(tx, "cl_missing", &input("x"))).map_err(AppError::from),
         Err(AppError::NotFound { .. })
     ));
     assert_eq!(get_client(&c, &other.client.id).unwrap().name, "Codex");
@@ -438,16 +470,16 @@ fn last_use_is_written_at_most_once_per_thirty_seconds() {
     let c = connection();
     let created = create(&c, "Zed");
     let id = &created.client.id;
-    assert!(touch_client(&c, id, 1_000_000).unwrap());
-    assert!(!touch_client(&c, id, 1_000_000 + 29_999).unwrap());
+    assert!(write(&c, |tx| touch_client(tx, id, 1_000_000)).unwrap());
+    assert!(!write(&c, |tx| touch_client(tx, id, 1_000_000 + 29_999)).unwrap());
     assert_eq!(get_client(&c, id).unwrap().last_used_ms, Some(1_000_000));
-    assert!(touch_client(&c, id, 1_000_000 + TOUCH_INTERVAL_MS).unwrap());
+    assert!(write(&c, |tx| touch_client(tx, id, 1_000_000 + TOUCH_INTERVAL_MS)).unwrap());
     assert_eq!(get_client(&c, id).unwrap().last_used_ms, Some(1_030_000));
     assert!(
-        !touch_client(&c, id, 500).unwrap(),
+        !write(&c, |tx| touch_client(tx, id, 500)).unwrap(),
         "a clock that went back writes nothing"
     );
-    assert!(!touch_client(&c, "cl_missing", 9_999_999).unwrap());
+    assert!(!write(&c, |tx| touch_client(tx, "cl_missing", 9_999_999)).unwrap());
 }
 
 #[test]
@@ -465,13 +497,13 @@ fn a_passed_request_is_remembered_until_the_token_is_rotated() {
     let c = connection();
     let a = create(&c, "Zed");
     assert_eq!(client_verified_at(&c, &a.client.id).unwrap(), None);
-    assert!(mark_client_verified(&c, &a.client.id, 100).unwrap());
+    assert!(write(&c, |tx| mark_client_verified(tx, &a.client.id, 100)).unwrap());
     assert!(
-        !mark_client_verified(&c, &a.client.id, 50).unwrap(),
+        !write(&c, |tx| mark_client_verified(tx, &a.client.id, 50)).unwrap(),
         "an older instant loses"
     );
     assert_eq!(client_verified_at(&c, &a.client.id).unwrap(), Some(100));
-    rotate_client_token(&c, &a.client.id).unwrap();
+    write(&c, |tx| rotate_client_token(tx, &a.client.id)).unwrap();
     assert_eq!(
         client_verified_at(&c, &a.client.id).unwrap(),
         None,
@@ -500,25 +532,30 @@ fn written_files() -> Vec<(ClientApp, Vec<AppliedFile>)> {
 #[test]
 fn a_rotation_committed_against_a_stale_hash_changes_nothing() {
     let c = connection();
-    let created = create_client(
-        &c,
-        &ClientInput {
-            allow_all: false,
-            allowed_models: vec!["a/b".into()],
-            ..input("Codex")
-        },
-        10,
-    )
+    let created = write(&c, |tx| {
+        create_client(
+            tx,
+            &ClientInput {
+                allow_all: false,
+                allowed_models: vec!["a/b".into()],
+                ..input("Codex")
+            },
+            10,
+        )
+    })
     .unwrap();
     let id = &created.client.id;
     let seen = sha256_hex(created.token.as_bytes());
-    let rotated = rotate_client_token(&c, id).unwrap();
+    let rotated = write(&c, |tx| rotate_client_token(tx, id)).unwrap();
     let minted = mint_token("Codex").unwrap();
     let grant = ModelGrant {
         extend: vec!["c/d".into()],
         ..ModelGrant::default()
     };
-    let result = commit_rotation(&c, id, &seen, &minted, &written_files(), &grant, 20);
+    let result = write(&c, |tx| {
+        commit_rotation(tx, id, &seen, &minted, &written_files(), &grant, 20)
+    })
+    .map_err(AppError::from);
     assert!(
         matches!(result, Err(AppError::Conflict { .. })),
         "{result:?}"
@@ -540,17 +577,19 @@ fn a_revoked_client_cannot_commit_a_rotation() {
     let c = connection();
     let created = create(&c, "Zed");
     let id = &created.client.id;
-    revoke_client(&c, id, 5).unwrap();
+    write(&c, |tx| revoke_client(tx, id, 5)).unwrap();
     let minted = mint_token("Zed").unwrap();
-    validation(commit_rotation(
-        &c,
-        id,
-        &sha256_hex(created.token.as_bytes()),
-        &minted,
-        &written_files(),
-        &ModelGrant::default(),
-        20,
-    ));
+    validation(write(&c, |tx| {
+        commit_rotation(
+            tx,
+            id,
+            &sha256_hex(created.token.as_bytes()),
+            &minted,
+            &written_files(),
+            &ModelGrant::default(),
+            20,
+        )
+    }));
     assert_eq!(ledger_rows(&c), 0, "the ledger is unchanged");
 }
 
@@ -566,17 +605,21 @@ fn limits_live_next_to_the_aliases_and_survive_an_update() {
         },
         unknown_model_to_default: Some(true),
     };
-    let saved = set_client_policy(&connection, &created.client.id, &policy).unwrap();
+    let saved = write(&connection, |tx| {
+        set_client_policy(tx, &created.client.id, &policy)
+    })
+    .unwrap();
     assert_eq!(saved.limits.rpm, Some(30));
     assert!(saved.unknown_model_to_default);
-    let renamed = update_client(&connection, &created.client.id, &input("Zed 2")).unwrap();
+    let renamed = write(&connection, |tx| {
+        update_client(tx, &created.client.id, &input("Zed 2"))
+    })
+    .unwrap();
     assert_eq!(renamed.limits, saved.limits, "a rename keeps the limits");
     assert!(renamed.allowed_aliases.is_empty());
-    let cleared = set_client_policy(
-        &connection,
-        &created.client.id,
-        &ClientPolicyInput::default(),
-    )
+    let cleared = write(&connection, |tx| {
+        set_client_policy(tx, &created.client.id, &ClientPolicyInput::default())
+    })
     .unwrap();
     assert!(cleared.limits.is_empty() && cleared.unknown_model_to_default);
     let stored: String = connection
@@ -591,8 +634,8 @@ fn limits_live_next_to_the_aliases_and_survive_an_update() {
         "without limits the column is the bare list again"
     );
     assert!(
-        set_client_policy(
-            &connection,
+        write(&connection, |tx| set_client_policy(
+            tx,
             &created.client.id,
             &ClientPolicyInput {
                 limits: ClientLimits {
@@ -601,7 +644,7 @@ fn limits_live_next_to_the_aliases_and_survive_an_update() {
                 },
                 unknown_model_to_default: None,
             },
-        )
+        ))
         .is_err()
     );
 }

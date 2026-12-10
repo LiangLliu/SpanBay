@@ -9,9 +9,11 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, Row};
 
 use super::index::CatalogIndex;
-use super::{COLUMNS, db_error, row_record};
-use crate::llm::usage::{Offer, Price, PriceSource, PricingRows, decide, default_price};
-use spanbay_base::error::AppError;
+use super::{COLUMNS, row_record};
+use crate::StorageError;
+use spanbay_llm_domain::llm::usage::{
+    Offer, Price, PriceSource, PricingRows, decide, default_price,
+};
 use spanbay_model::model_catalog::{
     DefaultBasis, ModelCatalogFamily, ModelCatalogRow, ModelRecord, PriceBasisKind, PricingMode,
 };
@@ -57,8 +59,8 @@ fn read_offer(row: &Row<'_>) -> rusqlite::Result<(String, String, Offer)> {
 /// The offers of `model_key` (none for an unlisted model), family order.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub(crate) fn offers_of(conn: &Connection, model_key: &str) -> Result<ModelOffers, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub(crate) fn offers_of(conn: &Connection, model_key: &str) -> Result<ModelOffers, StorageError> {
     let run = || -> rusqlite::Result<ModelOffers> {
         let mut out = ModelOffers::default();
         let mut statement = conn.prepare_cached(&format!(
@@ -71,18 +73,18 @@ pub(crate) fn offers_of(conn: &Connection, model_key: &str) -> Result<ModelOffer
         }
         Ok(out)
     };
-    run().map_err(db_error)
+    run().map_err(StorageError::from)
 }
 
 /// Batch-fetches offers for every model key in `model_keys` in one query, preserving family order
 /// per key (equivalent to calling [`offers_of`] for each key).
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn offers_of_many(
     conn: &Connection,
     model_keys: &[&str],
-) -> Result<HashMap<String, ModelOffers>, AppError> {
+) -> Result<HashMap<String, ModelOffers>, StorageError> {
     if model_keys.is_empty() {
         return Ok(HashMap::new());
     }
@@ -102,7 +104,7 @@ pub(crate) fn offers_of_many(
         }
         Ok(by_key)
     };
-    run().map_err(db_error)
+    run().map_err(StorageError::from)
 }
 
 /// Everything read from `model_catalog` in one pass for [`crate::llm::store::PriceBookSnapshot`].
@@ -141,8 +143,8 @@ fn offer_from_record(record: &ModelRecord) -> Offer {
 /// map, and the family/publisher facets.
 ///
 /// # Errors
-/// [`AppError::database`] on any `SQLite` failure.
-pub(crate) fn load_index_and_offers(conn: &Connection) -> Result<CatalogLoad, AppError> {
+/// [`StorageError::Sqlite`] on any `SQLite` failure.
+pub(crate) fn load_index_and_offers(conn: &Connection) -> Result<CatalogLoad, StorageError> {
     let extra_start = COLUMNS.split(", ").count();
     let run = || -> rusqlite::Result<CatalogLoad> {
         let mut records: Vec<ModelRecord> = Vec::new();
@@ -238,7 +240,7 @@ pub(crate) fn load_index_and_offers(conn: &Connection) -> Result<CatalogLoad, Ap
             publishers,
         })
     };
-    run().map_err(db_error)
+    run().map_err(StorageError::from)
 }
 
 /// Sets the catalog prices of a listed `row`: when its global pricing is `dynamic` with a

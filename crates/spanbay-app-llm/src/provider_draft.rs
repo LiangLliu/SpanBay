@@ -7,7 +7,7 @@
 //! rule: auth comes from the preset (an endpoint that worked with another style declares it),
 //! mounts come from the preset unless a scan verified others, and the typed key rides along.
 
-use spanbay_store::DbConnection as Connection;
+use spanbay_store::{DbConnection as Connection, Tx};
 
 use super::providers::category_text;
 use super::{next_provider_position, unique_provider_id};
@@ -264,11 +264,11 @@ pub(super) fn place(connection: &Connection, draft: &mut ProviderDraft) -> Resul
 ///
 /// # Errors
 /// As `store::save_provider` and `store::save_key`.
-pub(super) fn save(connection: &Connection, draft: &ProviderDraft) -> Result<Provider, AppError> {
+pub(super) fn save(tx: &Tx<'_>, draft: &ProviderDraft) -> Result<Provider, AppError> {
     let now = draft.provider.updated_at_ms;
-    let saved = store::save_provider(connection, &draft.provider, now)?;
+    let saved = store::save_provider(tx, &draft.provider, now)?;
     if let Some((key, secret)) = &draft.key {
-        store::save_key(connection, key, Some(secret), now)?;
+        store::save_key(tx, key, Some(secret), now)?;
     }
     Ok(saved)
 }

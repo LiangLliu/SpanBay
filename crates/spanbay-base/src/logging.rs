@@ -8,8 +8,8 @@
 //! to stderr when no log file is open and in debug builds.
 //!
 //! Limit: only the pattern rules apply, not the stored secret values. `log_line` may be called
-//! while the store lock is held, and reading the stored values takes that lock, so a log call
-//! never asks the secret store; a secret that matches no pattern must not be put in a message.
+//! while a database connection is held, and reading the stored values would borrow one, so a log
+//! call never asks the secret store; a secret that matches no pattern must not be put in a message.
 
 use std::{
     fs,

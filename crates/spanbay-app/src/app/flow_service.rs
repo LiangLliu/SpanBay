@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use spanbay_store::workspace;
 
 use crate::error::AppError;
 use crate::events::EventSink;
@@ -29,7 +30,7 @@ use super::prod_guard::guard_run;
 use super::run_activity::RunKind;
 use super::{
     AppState, ExecutionContext, ExecutionMeta, Persistence, current_time_ms, deleted_or_not_found,
-    ensure_workspace_exists, execution_context, execution_context_for, into_app_error, new_run_id,
+    ensure_workspace_exists, execution_context, execution_context_for, new_run_id,
 };
 
 /// A flow with its most recent stored run, as `flow_list` returns it.
@@ -46,11 +47,9 @@ pub fn flow_list_impl(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<FlowListEntryDto>, AppError> {
-    let store = state.store();
-    let flows = store.list_flows(&workspace_id).map_err(into_app_error)?;
-    let mut last_runs = store
-        .last_flow_runs(&workspace_id)
-        .map_err(into_app_error)?;
+    let store = state.db().conn()?;
+    let flows = workspace::list_flows(&store, &workspace_id)?;
+    let mut last_runs = workspace::last_flow_runs(&store, &workspace_id)?;
 
     Ok(flows
         .into_iter()
@@ -68,25 +67,24 @@ pub fn flow_run_list_impl(
     workspace_id: String,
     flow_id: String,
 ) -> Result<Vec<FlowRunSummary>, AppError> {
-    let store = state.store();
-    store
-        .get_flow(&flow_id)
-        .map_err(into_app_error)?
+    let store = state.db().conn()?;
+    workspace::get_flow(&store, &flow_id)?
         .filter(|flow| flow.workspace_id.as_str() == workspace_id)
         .ok_or_else(|| AppError::not_found(format!("flow {flow_id} not found")))?;
-    store.list_flow_runs(&flow_id).map_err(into_app_error)
+    workspace::list_flow_runs(&store, &flow_id).map_err(AppError::from)
 }
 
 /// Validates the flow (see [`validate_flow`]), then persists it. A step issue names the step id
 /// and the field in the error's keys.
 pub fn flow_save_impl(state: &AppState, mut flow: Flow) -> Result<Flow, AppError> {
-    flow.workspace_id = WorkspaceId::new(flow.workspace_id.as_str()).map_err(into_app_error)?;
+    flow.workspace_id = WorkspaceId::new(flow.workspace_id.as_str())?;
     first_flow_issue_error(&flow, validate_flow(&flow))?;
     flow.updated_at_ms = current_time_ms();
 
-    let store = state.store();
-    ensure_workspace_exists(&store, flow.workspace_id.as_str())?;
-    store.save_flow(&flow).map_err(into_app_error)?;
+    state.db().write(|tx| -> Result<(), AppError> {
+        ensure_workspace_exists(tx, flow.workspace_id.as_str())?;
+        Ok(workspace::save_flow(tx, &flow)?)
+    })?;
     state.sync.notify_changed();
 
     Ok(flow)
@@ -103,10 +101,9 @@ pub fn flow_delete_impl(
     workspace_id: String,
     flow_id: String,
 ) -> Result<(), AppError> {
-    let store = state.store();
-    let deleted = store
-        .delete_flow(&flow_id, &workspace_id)
-        .map_err(into_app_error)?;
+    let deleted = state
+        .db()
+        .write(|tx| workspace::delete_flow(tx, &flow_id, &workspace_id))?;
 
     state.sync.notify_changed();
     deleted_or_not_found(deleted, "flow", &flow_id, &workspace_id)
@@ -148,17 +145,15 @@ pub async fn flow_run_impl(
 ) -> Result<FlowRunResult, AppError> {
     let guard = state.cancellations.register(cancel_token.as_deref())?;
     let _running = state.track_run(RunKind::Flow);
-    let workspace_id = WorkspaceId::new(&workspace_id).map_err(into_app_error)?;
+    let workspace_id = WorkspaceId::new(&workspace_id)?;
 
     let (flow, requests, environment) = {
         let flow_id = flow_id.clone();
         let workspace_id = workspace_id.clone();
         let env_id = environment_id.clone();
         blocking(state, move |state| {
-            let store = state.store();
-            let flow = store
-                .get_flow(&flow_id)
-                .map_err(into_app_error)?
+            let store = state.db().conn()?;
+            let flow = workspace::get_flow(&store, &flow_id)?
                 .ok_or_else(|| AppError::not_found(format!("flow {flow_id} not found")))?;
             if flow.workspace_id != workspace_id {
                 return Err(AppError::not_found(format!("flow {flow_id} not found")));
@@ -172,12 +167,11 @@ pub async fn flow_run_impl(
                 .collect();
             step_request_ids.sort();
             step_request_ids.dedup();
-            let requests = store
-                .get_requests_by_ids(workspace_id.as_str(), &step_request_ids)
-                .map_err(into_app_error)?
-                .into_iter()
-                .map(|request| (request.id.as_str().to_owned(), request))
-                .collect::<HashMap<_, _>>();
+            let requests =
+                workspace::get_requests_by_ids(&store, workspace_id.as_str(), &step_request_ids)?
+                    .into_iter()
+                    .map(|request| (request.id.as_str().to_owned(), request))
+                    .collect::<HashMap<_, _>>();
             // Fail fast on an unknown environment or one from another workspace.
             let context = execution_scopes_context_for(
                 &store,
@@ -276,7 +270,7 @@ pub async fn flow_run_impl(
                 let context = match prepared {
                     // The condition already loaded the scopes; only the transport is still missing.
                     Some(mut prepared) => {
-                        with_transport(&state.store(), &ws, &mut prepared)?;
+                        with_transport(&*state.db().conn()?, &ws, &mut prepared)?;
                         prepared
                     }
                     None => flow_step_context(
@@ -424,9 +418,9 @@ async fn store_run_summary(state: &AppState, workspace_id: &str, result: &FlowRu
     let run_id = result.run_id.clone();
     let saved = blocking(state, move |state| {
         state
-            .store()
-            .save_flow_run(&workspace_id, &summary)
-            .map_err(into_app_error)
+            .db()
+            .write(|tx| workspace::save_flow_run(tx, &workspace_id, &summary))
+            .map_err(AppError::from)
     })
     .await;
     if let Err(error) = saved {
@@ -451,7 +445,7 @@ fn flow_step_context(
     include_transport: bool,
 ) -> Result<ExecutionContext, AppError> {
     let mut context = {
-        let store = state.store();
+        let store = state.db().conn()?;
         match (request, include_transport) {
             (Some(request), true) => execution_context(&store, request, environment_id)?,
             (None, true) => {

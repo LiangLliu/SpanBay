@@ -47,7 +47,7 @@ async fn retry_failed_reruns_only_failed_cells_and_links_previous_run() {
     let (second, _) = run_ok(&state, retry(&first.run_id)).await;
     assert_eq!((second.total, second.passed), (6, 6));
     assert_eq!(a.gets().len(), gets);
-    let second_row = crate::llm::store::get_probe_run(state.store().connection(), &second.run_id)
+    let second_row = crate::llm::store::get_probe_run(&state.db().conn().unwrap(), &second.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(

@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::balance::llm_balance_refresh_if_due_impl;
 use super::models::llm_models_refresh_impl;
 use super::provider_draft::{self, DraftInput, Mounts, ProviderDraft};
-use super::sniff_create::in_transaction;
-use super::{check_id, next_provider_position, unique_provider_id, with_connection};
+use super::{check_id, next_provider_position, unique_provider_id};
 use crate::app::factory_service::new_entity_id;
 use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
@@ -135,36 +134,34 @@ pub fn llm_provider_create_from_preset_impl(
         .ok_or_else(|| AppError::not_found(format!("preset {} not found", input.preset_id)))?;
     let now = current_time_ms();
     let mut draft = preset_draft(preset, &input, now)?;
-    let provider = with_connection(state, |connection| {
-        // One transaction: a failure after the provider row leaves nothing behind, so a retry
-        // does not create `<preset>-2`.
-        in_transaction(connection, |connection| {
-            provider_draft::place(connection, &mut draft)?;
-            let saved = provider_draft::save(connection, &draft)?;
-            for model in &preset.models {
-                store::save_model(
-                    connection,
-                    &ProviderModel {
-                        provider_id: saved.id.clone(),
-                        model_id: model.id.clone(),
-                        source: ModelSource::Preset,
-                        role: Some(model.role),
-                        context: model.context,
-                        max_output: model.max_output,
-                        vision: model.vision,
-                        tools: model.tools,
-                        notes: model.notes.clone(),
-                        enabled: true,
-                        ..ProviderModel::default()
-                    },
-                )?;
-            }
-            if preset.category == PresetCategory::Official {
-                store::set_gateway_family(connection, &saved.id, GatewayFamily::Official)?;
-            }
-            store::get_provider(connection, &saved.id)?
-                .ok_or_else(|| AppError::internal("provider vanished after create"))
-        })
+    // One transaction: a failure after the provider row leaves nothing behind, so a retry does
+    // not create `<preset>-2`.
+    let provider = state.db().write(|tx| -> Result<_, AppError> {
+        provider_draft::place(tx, &mut draft)?;
+        let saved = provider_draft::save(tx, &draft)?;
+        for model in &preset.models {
+            store::save_model(
+                tx,
+                &ProviderModel {
+                    provider_id: saved.id.clone(),
+                    model_id: model.id.clone(),
+                    source: ModelSource::Preset,
+                    role: Some(model.role),
+                    context: model.context,
+                    max_output: model.max_output,
+                    vision: model.vision,
+                    tools: model.tools,
+                    notes: model.notes.clone(),
+                    enabled: true,
+                    ..ProviderModel::default()
+                },
+            )?;
+        }
+        if preset.category == PresetCategory::Official {
+            store::set_gateway_family(tx, &saved.id, GatewayFamily::Official)?;
+        }
+        store::get_provider(tx, &saved.id)?
+            .ok_or_else(|| AppError::internal("provider vanished after create"))
     })?;
     state.llm.touch();
     state.sync.notify_changed();
@@ -185,7 +182,7 @@ pub fn llm_provider_create_from_preset_impl(
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_provider_list_impl(state: &AppState) -> Result<Vec<Provider>, AppError> {
-    with_connection(state, store::list_providers)
+    Ok(store::list_providers(&*state.db().conn()?)?)
 }
 
 /// Creates (empty `id`: an id is made from the name) or updates a provider. The server-owned
@@ -215,14 +212,15 @@ pub fn llm_provider_save_guarded_impl(
         check_id("provider", &provider.id)?;
     }
     let now = current_time_ms();
-    let saved = with_connection(state, |connection| {
+    // The free id and position are picked inside the write: two creates cannot take the same.
+    let saved = state.db().write(|tx| -> Result<_, AppError> {
         if provider.id.trim().is_empty() {
-            let existing = store::list_providers(connection)?;
-            let buried = store::tombstone_ids(connection)?;
+            let existing = store::list_providers(tx)?;
+            let buried = store::tombstone_ids(tx)?;
             provider.id = unique_provider_id(&provider.name, &existing, &buried);
             provider.position = next_provider_position(&existing);
         }
-        store::save_provider_with(connection, &provider, options, now)
+        Ok(store::save_provider_with(tx, &provider, options, now)?)
     })?;
     state.llm.touch();
     state.sync.notify_changed();
@@ -319,11 +317,7 @@ fn drop_agent_fallbacks_to(state: &AppState, gone: impl Fn(&str) -> bool) {
 /// # Errors
 /// [`AppError::NotFound`] when it does not exist.
 pub fn llm_provider_delete_impl(state: &AppState, id: &str) -> Result<(), AppError> {
-    let purged = with_connection(state, |connection| {
-        in_transaction(connection, |connection| {
-            store::delete_provider(connection, id)
-        })
-    })?;
+    let purged = state.db().write(|tx| store::delete_provider(tx, id))?;
     let touched = purged.chains;
     let prefix = format!("{id}/");
     clear_default_target(state, |target| {
@@ -360,13 +354,14 @@ pub fn llm_key_list_impl(
     state: &AppState,
     provider_id: Option<&str>,
 ) -> Result<Vec<ProviderKey>, AppError> {
-    let (mut keys, logged, listed) = with_connection(state, |connection| {
-        Ok((
+    let (mut keys, logged, listed) = {
+        let connection = &*state.db().conn()?;
+        (
             store::list_keys(connection, provider_id)?,
             store::key_last_used(connection, state.llm.tz_offset_minutes())?,
             store::list_key_models(connection, provider_id)?,
-        ))
-    })?;
+        )
+    };
     let groups = group_keys(&listed);
     let circuits = state.llm.health.open_circuits(None);
     let listing = state
@@ -476,7 +471,7 @@ fn models_listing(key: &ProviderKey, memo: Option<&Option<String>>) -> ModelsLis
 /// # Errors
 /// [`AppError::NotFound`] when the key does not exist or holds no secret.
 pub fn llm_key_reveal_impl(state: &AppState, key_id: &str) -> Result<String, AppError> {
-    with_connection(state, |connection| store::reveal_key(connection, key_id))
+    Ok(store::reveal_key(&*state.db().conn()?, key_id)?)
 }
 
 /// Ends a key's cooldown now, so the next request may use it.
@@ -488,7 +483,10 @@ pub fn llm_key_clear_cooldown_impl(state: &AppState, key_id: &str) {
 
 /// Tells the UI the run state of `key_id`'s provider changed.
 pub(crate) fn announce_key_runtime(state: &AppState, key_id: &str) {
-    let provider = with_connection(state, |connection| store::get_key(connection, key_id))
+    let provider = state
+        .db()
+        .conn()
+        .and_then(|connection| store::get_key(&connection, key_id))
         .ok()
         .flatten();
     if let Some(key) = provider {
@@ -579,56 +577,50 @@ pub fn llm_key_save_guarded_impl(
     check_id("key", &id)?;
     let mut repeated = false;
     let mut was_enabled: Option<bool> = None;
-    let saved = with_connection(state, |connection| {
+    // The duplicate check runs inside the write: a double click cannot add the secret twice.
+    let saved = state.db().write(|tx| -> Result<_, AppError> {
         // A repeated "Add" of the same secret (a double click) creates one key.
         if creating
             && let Some(secret) = input.secret.as_deref().map(str::trim)
             && !secret.is_empty()
-            && let Some(held) =
-                store::list_resolved_keys(connection)?
-                    .into_iter()
-                    .find(|resolved| {
-                        resolved.key.provider_id == input.provider_id
-                            && resolved.secret.trim() == secret
-                    })
+            && let Some(held) = store::list_resolved_keys(tx)?.into_iter().find(|resolved| {
+                resolved.key.provider_id == input.provider_id && resolved.secret.trim() == secret
+            })
         {
             repeated = true;
             return Ok(held.key);
         }
-        in_transaction(connection, |connection| {
-            let stored = store::get_key(connection, &id)?;
-            was_enabled = stored.as_ref().map(|stored| stored.enabled);
-            let api_user_id = match input.api_user_id.clone() {
-                Some(account) => Some(account),
-                None => stored.and_then(|stored| stored.api_user_id),
-            };
-            let key = ProviderKey {
-                id: id.clone(),
-                provider_id: input.provider_id.clone(),
-                name: input.name.clone(),
-                enabled: input.enabled,
-                position: input.position,
-                created_at_ms: now,
-                updated_at_ms: now,
-                api_user_id,
-                notes: input.notes.clone(),
-                group_name: input.group_name.clone(),
-                protocols: input.protocols.clone(),
-                ..ProviderKey::default()
-            };
-            store::save_key_guarded(
-                connection,
-                &key,
-                input.secret.as_deref(),
-                expected_updated_at_ms,
-                now,
-            )?;
-            if let Some(token) = input.management_token.as_deref() {
-                store::set_key_management_token(connection, &id, Some(token), now)?;
-            }
-            store::get_key(connection, &id)?
-                .ok_or_else(|| AppError::internal("key vanished after save"))
-        })
+        let stored = store::get_key(tx, &id)?;
+        was_enabled = stored.as_ref().map(|stored| stored.enabled);
+        let api_user_id = match input.api_user_id.clone() {
+            Some(account) => Some(account),
+            None => stored.and_then(|stored| stored.api_user_id),
+        };
+        let key = ProviderKey {
+            id: id.clone(),
+            provider_id: input.provider_id.clone(),
+            name: input.name.clone(),
+            enabled: input.enabled,
+            position: input.position,
+            created_at_ms: now,
+            updated_at_ms: now,
+            api_user_id,
+            notes: input.notes.clone(),
+            group_name: input.group_name.clone(),
+            protocols: input.protocols.clone(),
+            ..ProviderKey::default()
+        };
+        store::save_key_guarded(
+            tx,
+            &key,
+            input.secret.as_deref(),
+            expected_updated_at_ms,
+            now,
+        )?;
+        if let Some(token) = input.management_token.as_deref() {
+            store::set_key_management_token(tx, &id, Some(token), now)?;
+        }
+        store::get_key(tx, &id)?.ok_or_else(|| AppError::internal("key vanished after save"))
     })?;
     if repeated {
         return Ok(saved);
@@ -662,12 +654,13 @@ pub fn llm_key_save_guarded_impl(
 
 /// Whether the provider has a model-list endpoint (a read of a key's own list can work).
 fn lists_models(state: &AppState, provider_id: &str) -> bool {
-    with_connection(state, |connection| {
-        store::get_provider(connection, provider_id)
-    })
-    .ok()
-    .flatten()
-    .is_some_and(|provider| provider.models_endpoint.is_some())
+    state
+        .db()
+        .conn()
+        .and_then(|connection| store::get_provider(&connection, provider_id))
+        .ok()
+        .flatten()
+        .is_some_and(|provider| provider.models_endpoint.is_some())
 }
 
 /// Reads the model list of a key that was just added or whose value was just replaced: the
@@ -723,10 +716,10 @@ fn emit_key_change(state: &AppState, provider_id: &str) {
 /// # Errors
 /// [`AppError::NotFound`] when it does not exist.
 pub fn llm_key_delete_impl(state: &AppState, id: &str) -> Result<(), AppError> {
-    let provider_id = with_connection(state, |connection| {
-        let key = store::get_key(connection, id)?
+    let provider_id = state.db().write(|tx| -> Result<_, AppError> {
+        let key = store::get_key(tx, id)?
             .ok_or_else(|| AppError::not_found(format!("key {id} not found")))?;
-        store::delete_key(connection, id)?;
+        store::delete_key(tx, id)?;
         Ok(key.provider_id)
     })?;
     state.llm.touch();
@@ -746,9 +739,7 @@ pub fn llm_model_list_impl(
     state: &AppState,
     provider_id: Option<&str>,
 ) -> Result<Vec<ProviderModel>, AppError> {
-    with_connection(state, |connection| {
-        store::list_models(connection, provider_id)
-    })
+    Ok(store::list_models(&*state.db().conn()?, provider_id)?)
 }
 
 /// A stored model with the kind the Providers UI tags it with (`ProviderModelDto`).
@@ -895,37 +886,36 @@ pub fn llm_model_list_view_impl(
     state: &AppState,
     provider_id: Option<&str>,
 ) -> Result<Vec<ProviderModelView>, AppError> {
-    with_connection(state, |connection| {
-        let models = store::list_models(connection, provider_id)?;
-        if models.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Reuse the version-keyed cached price book and its preloaded CatalogIndex.
-        let book = state.llm.price_book_with(connection)?;
-        let index = book.catalog_index();
-        let keys = store::list_keys(connection, provider_id)?;
-        let owners = keys
-            .iter()
-            .map(|key| (key.id.clone(), key.provider_id.clone()))
-            .collect();
-        let scopes = KeyScopes::new(store::list_key_models(connection, provider_id)?, &owners)
-            .with_confirmed(&models);
-        Ok(models
-            .into_iter()
-            .map(|model| {
-                let enabled = keys
-                    .iter()
-                    .filter(|key| key.enabled && key.provider_id == model.provider_id);
-                let key_ids = scopes.listing_keys(enabled, &model.model_id);
-                let effective_price = Some(book.price_state(&model.provider_id, &model.model_id));
-                ProviderModelView {
-                    key_ids,
-                    effective_price,
-                    ..ProviderModelView::new(model, index)
-                }
-            })
-            .collect())
-    })
+    let connection = &*state.db().conn()?;
+    let models = store::list_models(connection, provider_id)?;
+    if models.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Reuse the version-keyed cached price book and its preloaded CatalogIndex.
+    let book = state.llm.price_book_with(connection)?;
+    let index = book.catalog_index();
+    let keys = store::list_keys(connection, provider_id)?;
+    let owners = keys
+        .iter()
+        .map(|key| (key.id.clone(), key.provider_id.clone()))
+        .collect();
+    let scopes = KeyScopes::new(store::list_key_models(connection, provider_id)?, &owners)
+        .with_confirmed(&models);
+    Ok(models
+        .into_iter()
+        .map(|model| {
+            let enabled = keys
+                .iter()
+                .filter(|key| key.enabled && key.provider_id == model.provider_id);
+            let key_ids = scopes.listing_keys(enabled, &model.model_id);
+            let effective_price = Some(book.price_state(&model.provider_id, &model.model_id));
+            ProviderModelView {
+                key_ids,
+                effective_price,
+                ..ProviderModelView::new(model, index)
+            }
+        })
+        .collect())
 }
 
 /// Creates or updates a model entry.
@@ -933,7 +923,7 @@ pub fn llm_model_list_view_impl(
 /// # Errors
 /// [`AppError::Validation`] for a blank id.
 pub fn llm_model_save_impl(state: &AppState, model: ProviderModel) -> Result<(), AppError> {
-    with_connection(state, |connection| store::save_model(connection, &model))?;
+    state.db().write(|tx| store::save_model(tx, &model))?;
     state.llm.touch();
     state.sync.notify_changed();
     state.llm.emit(LlmEvent::ModelsChanged {
@@ -951,11 +941,9 @@ pub fn llm_model_delete_impl(
     provider_id: &str,
     model_id: &str,
 ) -> Result<(), AppError> {
-    let purged = with_connection(state, |connection| {
-        in_transaction(connection, |connection| {
-            store::delete_model(connection, provider_id, model_id)?;
-            store::purge_references(connection, provider_id, Some(model_id))
-        })
+    let purged = state.db().write(|tx| {
+        store::delete_model(tx, provider_id, model_id)?;
+        store::purge_references(tx, provider_id, Some(model_id))
     })?;
     let gone = format!("{provider_id}/{model_id}");
     drop_agent_fallbacks_to(state, |model| model == gone);
@@ -983,9 +971,10 @@ pub fn llm_model_delete_impl(
 mod tests {
     use super::*;
     use crate::llm::catalog::{ModelRecord, apply_sync};
+    use spanbay_store::write;
 
     fn index(modalities: &[&str], context: Option<u64>) -> CatalogIndex {
-        let connection = crate::storage::memory_connection();
+        let connection = spanbay_store::test_support::memory_connection();
         let record = ModelRecord {
             family: "fam".into(),
             model_id: "m".into(),
@@ -998,7 +987,7 @@ mod tests {
             currency: "USD".into(),
             ..ModelRecord::default()
         };
-        apply_sync(&connection, &[record], 1, 0).unwrap();
+        write(&connection, |tx| apply_sync(tx, &[record], 1, 0)).unwrap();
         CatalogIndex::load(&connection).unwrap()
     }
 

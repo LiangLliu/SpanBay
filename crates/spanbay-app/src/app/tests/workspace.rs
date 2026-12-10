@@ -1,5 +1,7 @@
 //! Workspace, global, environment, collection, folder and request use-case tests.
 
+use spanbay_store::workspace;
+
 use crate::workspace::{
     AuthConfig, EnvironmentVariable, HttpMethod, KeyValue, NetworkOptions, ProtocolKind,
     RequestBody, WorkspaceId,
@@ -12,11 +14,12 @@ fn workspace_commands_create_and_get_workspace() {
     let created =
         crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into())
             .unwrap();
-    let loaded = state
-        .store()
-        .get_workspace(&WorkspaceId::new("ws_billing").unwrap())
-        .unwrap()
-        .expect("workspace should exist");
+    let loaded = workspace::get_workspace(
+        &state.db().conn().unwrap(),
+        &WorkspaceId::new("ws_billing").unwrap(),
+    )
+    .unwrap()
+    .expect("workspace should exist");
 
     assert_eq!(loaded, created);
 }
@@ -104,7 +107,8 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
         },
     )
     .unwrap();
-    let mut stored = state.store().list_global_variables("ws_globals").unwrap();
+    let mut stored =
+        workspace::list_global_variables(&state.db().conn().unwrap(), "ws_globals").unwrap();
     assert!(
         stored
             .iter()
@@ -191,14 +195,13 @@ fn request_commands_save_and_get_graphql_request() {
     )
     .unwrap();
 
-    let stored = state
-        .store()
-        .get_request(
-            &saved.workspace_id,
-            &crate::workspace::RequestId::new("req_list_invoices").unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let stored = workspace::get_request(
+        &state.db().conn().unwrap(),
+        &saved.workspace_id,
+        &crate::workspace::RequestId::new("req_list_invoices").unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     // The save answers the stored request with the revision the next save echoes.
     assert_eq!(
         saved.revision.as_deref(),
@@ -397,29 +400,25 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
     ));
 
     {
-        let store = state.store();
+        let store = state.db().conn().unwrap();
         let ws = WorkspaceId::new("ws_owner").unwrap();
         assert!(
-            store
-                .get_collection(&ws, &CollectionId::new("col_1").unwrap())
+            workspace::get_collection(&store, &ws, &CollectionId::new("col_1").unwrap())
                 .unwrap()
                 .is_some()
         );
         assert!(
-            store
-                .get_folder(&ws, &FolderId::new("fold_1").unwrap())
+            workspace::get_folder(&store, &ws, &FolderId::new("fold_1").unwrap())
                 .unwrap()
                 .is_some()
         );
         assert!(
-            store
-                .get_request(&ws, &RequestId::new("req_1").unwrap())
+            workspace::get_request(&store, &ws, &RequestId::new("req_1").unwrap())
                 .unwrap()
                 .is_some()
         );
         assert!(
-            store
-                .get_environment(&ws, &EnvironmentId::new("env_1").unwrap())
+            workspace::get_environment(&store, &ws, &EnvironmentId::new("env_1").unwrap())
                 .unwrap()
                 .is_some()
         );
@@ -558,7 +557,10 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
     crate::app::workspace_create_impl(&state, "ws_cas".into(), "CAS".into()).unwrap();
     let mut request =
         crate::workspace::Request::new("req_cas", "ws_cas", "Read", "https://x.test/read").unwrap();
-    state.store().save_request(&request).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &request))
+        .unwrap();
     let read = request_list_impl(&state, "ws_cas".into())
         .unwrap()
         .into_iter()
@@ -568,7 +570,10 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
 
     // The agent changes the request after the editor read it.
     request.url = "https://x.test/agent".into();
-    state.store().save_request(&request).unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &request))
+        .unwrap();
     let mut input: SaveRequestInput =
         serde_json::from_value(serde_json::to_value(&read).unwrap()).unwrap();
     input.name = "Edited".into();

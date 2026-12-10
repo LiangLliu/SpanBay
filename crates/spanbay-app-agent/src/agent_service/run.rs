@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use spanbay_store::{agent, agent::SpanBayBinding};
 
 use crate::agent::attachments::attachment_parts;
 use crate::agent::attention::FinishedRun;
@@ -33,7 +34,6 @@ use crate::events::{EventSink, Sequenced};
 use crate::llm::client::ChatTarget;
 use crate::llm::hub::HubPart;
 use crate::settings::AgentFallbacks;
-use crate::workspace::storage::SpanBayBinding;
 
 use super::attachments::load_sendable;
 use super::host::{HostParts, ServiceHost, blocking, new_message, persist_run, store_user_message};
@@ -45,7 +45,7 @@ use super::sessions::{
 };
 use super::tools::Role;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 
 /// Maximum characters retained when deriving a provisional title from the user's first question.
 pub(super) const PROVISIONAL_TITLE_MAX_CHARS: usize = 30;
@@ -240,19 +240,16 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                     && !session.title_locked
                     && settings.ai.agent.auto_title
                 {
-                    let has_prior_user_turn = state
-                        .store()
-                        .agent_session_has_user_messages(session_id)
-                        .map_err(into_app_error)?;
+                    let has_prior_user_turn =
+                        agent::agent_session_has_user_messages(&*state.db().conn()?, session_id)?;
                     if !has_prior_user_turn {
                         let named = title_of(&parts);
                         if !named.is_empty() {
                             session.title.clone_from(&named);
                             session.updated_at_ms = current_time_ms();
                             state
-                                .store()
-                                .save_agent_session(&session)
-                                .map_err(into_app_error)?;
+                                .db()
+                                .write(|tx| agent::save_agent_session(tx, &session))?;
                             title = Some(named);
                         }
                     }
@@ -266,9 +263,8 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
             Turn::Stored(message) => *message,
         };
         state
-            .store()
-            .insert_agent_run(&run.summary())
-            .map_err(into_app_error)?;
+            .db()
+            .write(|tx| agent::insert_agent_run(tx, &run.summary()))?;
         Ok::<_, AppError>((user, title))
     })();
     match stored {
@@ -418,22 +414,17 @@ fn bind_workspace(
     let Some(workspace_id) = workspace_id else {
         return Ok(());
     };
-    let store = state.store();
-    if store
-        .session_spanbay_binding(session_id)
-        .map_err(into_app_error)?
-        .is_some()
-    {
-        return Ok(());
-    }
-    let binding = SpanBayBinding {
-        workspace_id: workspace_id.to_owned(),
-        environment_id: environment_id.map(str::to_owned),
-    };
-    store
-        .set_session_spanbay_binding(session_id, Some(&binding))
-        .map(|_| ())
-        .map_err(into_app_error)
+    state.db().write(|tx| -> Result<(), AppError> {
+        if agent::session_spanbay_binding(tx, session_id)?.is_some() {
+            return Ok(());
+        }
+        let binding = SpanBayBinding {
+            workspace_id: workspace_id.to_owned(),
+            environment_id: environment_id.map(str::to_owned),
+        };
+        agent::set_session_spanbay_binding(tx, session_id, Some(&binding))?;
+        Ok(())
+    })
 }
 
 /// The file changes the turn that opened with `boundary_message_id` left pending, newest first:
@@ -447,18 +438,16 @@ pub fn agent_turn_changes_impl(
     boundary_message_id: &str,
 ) -> Result<Vec<FileChange>, AppError> {
     load_session(state, session_id)?;
-    let mut rows: Vec<FileChange> = state
-        .store()
-        .turn_file_changes(session_id, boundary_message_id)
-        .map_err(into_app_error)?
-        .into_iter()
-        .filter(|row| {
-            matches!(
-                row.status,
-                FileChangeStatus::Pending | FileChangeStatus::Conflict
-            )
-        })
-        .collect();
+    let mut rows: Vec<FileChange> =
+        agent::turn_file_changes(&*state.db().conn()?, session_id, boundary_message_id)?
+            .into_iter()
+            .filter(|row| {
+                matches!(
+                    row.status,
+                    FileChangeStatus::Pending | FileChangeStatus::Conflict
+                )
+            })
+            .collect();
     rows.reverse();
     Ok(rows)
 }
@@ -513,7 +502,7 @@ pub async fn agent_message_edit_impl(
         let user = agent_message_prepare_edit_impl(&owner, &id, &message, parts)?;
         if undo_first && let Err(error) = undo_turn_changes(state, &id, &message) {
             if let Some(head) = &head {
-                let _ = state.store().set_head(&id, head);
+                let _ = state.db().write(|tx| agent::set_head(tx, &id, head));
             }
             return Err(error);
         }
@@ -542,7 +531,7 @@ pub async fn agent_message_retry_impl(
         let user = agent_message_prepare_retry_impl(&owner, &id, &message)?;
         if undo_first && let Err(error) = undo_turn_changes(state, &id, &user.id) {
             if let Some(head) = &head {
-                let _ = state.store().set_head(&id, head);
+                let _ = state.db().write(|tx| agent::set_head(tx, &id, head));
             }
             return Err(error);
         }
@@ -565,7 +554,10 @@ async fn launch_stored(
         Err(error) => {
             if let Some(head) = previous_head {
                 let id = session_id.to_owned();
-                let _ = blocking(state, move |state| state.store().set_head(&id, &head)).await;
+                let _ = blocking(state, move |state| {
+                    state.db().write(|tx| agent::set_head(tx, &id, &head))
+                })
+                .await;
             }
             Err(error)
         }
@@ -746,7 +738,7 @@ pub async fn agent_queue_resume_impl(
     }
     let id = session_id.to_owned();
     blocking(state, move |state| {
-        state.store().list_queue(&id).map_err(into_app_error)
+        Ok(agent::list_queue(&*state.db().conn()?, &id)?)
     })
     .await?
 }
@@ -763,11 +755,13 @@ pub(super) fn dispatch_next(state: &AppState, session_id: &str) -> BoxFuture<'st
             return;
         }
         let id = session_id.clone();
-        let popped = blocking(&state, move |state| state.store().pop_queue_front(&id))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten();
+        let popped = blocking(&state, move |state| {
+            state.db().write(|tx| agent::pop_queue_front(tx, &id))
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
         let Some(turn) = popped else { return };
         let content = QueuedContent {
             parts: turn.parts,
@@ -861,15 +855,21 @@ pub(super) fn queued_parts(
 pub(super) async fn requeue_front(state: &AppState, session_id: &str, content: QueuedContent) {
     let id = session_id.to_owned();
     let _ = blocking(state, move |state| {
-        state.store().requeue_front(&id, &content)
+        state
+            .db()
+            .write(|tx| agent::requeue_front(tx, &id, &content))
     })
     .await;
     state.agent.runs.pause_queue(session_id);
 }
 
 /// The chat's queue, for the `QueuedUpdated` event.
-fn queue_of(state: &AppState, session_id: &str) -> Vec<QueuedTurn> {
-    state.store().list_queue(session_id).unwrap_or_default()
+fn queue_of(
+    state: &AppState,
+    session_id: &str,
+) -> Result<Vec<QueuedTurn>, spanbay_store::StorageError> {
+    let conn = state.db().conn()?;
+    agent::list_queue(&conn, session_id)
 }
 
 /// The chat's queue changed (a message added, edited, removed, moved or cleared): tells the
@@ -877,9 +877,20 @@ fn queue_of(state: &AppState, session_id: &str) -> Vec<QueuedTurn> {
 /// no stream; its next read of the queue shows the change.
 pub fn queue_changed(state: &AppState, session_id: &str) {
     if let Some(run) = state.agent.runs.active_for_session(session_id) {
+        let queued = match queue_of(state, session_id) {
+            Ok(queued) => queued,
+            Err(error) => {
+                spanbay_base::logging::log_line(
+                    spanbay_base::logging::LogLevel::Warn,
+                    "agent.queue",
+                    &format!("could not read queue for session {session_id}: {error}"),
+                );
+                return;
+            }
+        };
         run.emit(AgentEvent::QueuedUpdated {
             session_id: session_id.to_owned(),
-            queued: queue_of(state, session_id),
+            queued,
             paused: state.agent.runs.queue_paused(session_id),
         });
     }
@@ -919,13 +930,13 @@ pub(super) async fn prepare(
     let (skills, skills_undelivered, queued) = blocking(state, move |state| {
         let skills_undelivered = super::resolve::undelivered_skills(&skills, &names);
         let queued = if role == Role::Main {
-            queue_of(state, &session_id)
+            queue_of(state, &session_id)?
         } else {
             Vec::new()
         };
-        (skills, skills_undelivered, queued)
+        Ok::<_, AppError>((skills, skills_undelivered, queued))
     })
-    .await?;
+    .await??;
     resolved.skills = skills;
     let agent = &settings.ai.agent;
     let input = RunInput {
@@ -1107,39 +1118,29 @@ pub(super) async fn finish(
     let session_id = run.session_id.clone();
     let (awake_ms, flagged) = (run.awake_ms(), run.approval_timed_out());
     let persisted = blocking(state, move |state| {
-        let store = state.store();
-        store.with_transaction(
-            |_| {
-                store.update_agent_run(&summary).map_err(into_app_error)?;
-                if let Some((message_id, reason)) = &message_end {
-                    store
-                        .set_message_stop_reason(message_id, *reason)
-                        .map_err(into_app_error)?;
+        state.db().write(|tx| -> Result<Vec<QueuedTurn>, AppError> {
+            agent::update_agent_run(tx, &summary)?;
+            if let Some((message_id, reason)) = &message_end {
+                agent::set_message_stop_reason(tx, message_id, *reason)?;
+            }
+            agent::set_agent_run_extras(tx, &summary.run_id, None, awake_ms, flagged)?;
+            if main {
+                // Keep the original parts and refs, not the expanded context payload.
+                for steer in unconsumed.into_iter().rev() {
+                    let content = QueuedContent {
+                        parts: steer.parts,
+                        skills: steer.skills,
+                        contexts: steer.contexts,
+                    };
+                    agent::requeue_front(tx, &session_id, &content)?;
                 }
-                store
-                    .set_agent_run_extras(&summary.run_id, None, awake_ms, flagged)
-                    .map_err(into_app_error)?;
-                if main {
-                    // Keep the original parts and refs, not the expanded context payload.
-                    for steer in unconsumed.into_iter().rev() {
-                        let content = QueuedContent {
-                            parts: steer.parts,
-                            skills: steer.skills,
-                            contexts: steer.contexts,
-                        };
-                        store
-                            .requeue_front(&session_id, &content)
-                            .map_err(into_app_error)?;
-                    }
-                }
-                if pause_queue {
-                    store.list_queue(&session_id).map_err(into_app_error)
-                } else {
-                    Ok(Vec::new())
-                }
-            },
-            |error| AppError::database(error.to_string()),
-        )
+            }
+            if pause_queue {
+                Ok(agent::list_queue(tx, &session_id)?)
+            } else {
+                Ok(Vec::new())
+            }
+        })
     })
     .await;
     match persisted {
@@ -1197,7 +1198,9 @@ async fn record_end(state: &AppState, run: &Arc<ActiveRun>, status: AgentRunStat
     } else {
         let id = run.run_id.clone();
         let _ = blocking(state, move |state| {
-            state.store().mark_agent_run_seen(&id, current_time_ms())
+            state
+                .db()
+                .write(|tx| agent::mark_agent_run_seen(tx, &id, current_time_ms()))
         })
         .await;
     }
@@ -1225,9 +1228,12 @@ pub async fn agent_context_compact_impl(
         summary.status = AgentRunStatus::Running;
         let run = ActiveRun::new(summary, CancelToken::new());
         state.agent.runs.register(&run)?;
-        if let Err(error) = state.store().insert_agent_run(&run.summary()) {
+        if let Err(error) = state
+            .db()
+            .write(|tx| agent::insert_agent_run(tx, &run.summary()))
+        {
             state.agent.runs.discard(&run.run_id);
-            return Err(into_app_error(error));
+            return Err(AppError::from(error));
         }
         Ok((run, session))
     })

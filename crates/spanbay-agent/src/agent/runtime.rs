@@ -16,6 +16,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 use spanbay_model::events::EventHub;
+use spanbay_store::{Tx, agent};
 
 use super::approvals::Approvals;
 use super::attention::AgentAttention;
@@ -141,16 +142,16 @@ impl AgentRuntime {
     }
 
     /// Cancels an active run for `session_id`, clears runtime state, kills session background
-    /// processes and soft-deletes the session row.
+    /// processes and soft-deletes the session row inside the caller's `tx`.
     ///
     /// # Errors
-    /// [`spanbay_store::storage::StorageError`] when updating the session row fails.
+    /// [`spanbay_store::StorageError`] when updating the session row fails.
     pub fn cancel_and_soft_delete(
         &self,
-        store: &spanbay_store::storage::WorkspaceStore,
+        tx: &Tx<'_>,
         session_id: &str,
         now_ms: i64,
-    ) -> Result<bool, spanbay_store::storage::StorageError> {
+    ) -> Result<bool, spanbay_store::StorageError> {
         if let Some(run) = self.runs.active_for_session(session_id) {
             run.cancel.cancel();
         }
@@ -159,7 +160,7 @@ impl AgentRuntime {
             let (processes, id) = (self.processes.clone(), session_id.to_owned());
             runtime.spawn(async move { processes.kill_session(&id).await });
         }
-        store.soft_delete_session(session_id, now_ms)
+        agent::soft_delete_session(tx, session_id, now_ms)
     }
 
     /// `true` for the first caller only: it reads the unopened finished runs from the store.
@@ -168,11 +169,11 @@ impl AgentRuntime {
     }
 
     /// Reads unfinished-opened runs from the store into the attention registry, once.
-    pub fn seed_unseen_runs(&self, store: &spanbay_store::storage::WorkspaceStore) {
+    pub fn seed_unseen_runs(&self, store: &spanbay_store::DbConnection) {
         if !self.claim_unseen_seed() {
             return;
         }
-        if let Ok(runs) = store.list_unseen_agent_runs() {
+        if let Ok(runs) = agent::list_unseen_agent_runs(store) {
             self.runs
                 .seed_unseen(runs.into_iter().map(|run| (run.run_id, run.session_id)));
             self.publish_attention();
@@ -180,8 +181,8 @@ impl AgentRuntime {
     }
 
     /// Reads the chats left in Plan mode at the last exit (`agent_sessions.plan_mode`).
-    pub fn seed_plans(&self, store: &spanbay_store::storage::WorkspaceStore) {
-        if let Ok(ids) = store.plan_mode_sessions() {
+    pub fn seed_plans(&self, store: &spanbay_store::DbConnection) {
+        if let Ok(ids) = agent::plan_mode_sessions(store) {
             self.plans
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

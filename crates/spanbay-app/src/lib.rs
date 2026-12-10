@@ -17,13 +17,7 @@ pub use spanbay_workbench::{flows, importers, mock, postman, workspace};
 pub use spanbay_base::{cancel, crypto, error, logging, platform, proxy_url, regex};
 pub use spanbay_response::{bodies, response_viewer};
 
-pub use spanbay_store::storage;
-
-/// The [`spanbay_base::secrets::SecretStore`] trait plus the SQLite implementation.
-pub mod secrets {
-    pub use spanbay_base::secrets::*;
-    pub use spanbay_store::secrets_sqlite::SqliteSecretStore;
-}
+pub use spanbay_base::secrets;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_upstream;

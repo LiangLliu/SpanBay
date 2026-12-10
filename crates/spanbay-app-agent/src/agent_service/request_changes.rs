@@ -11,14 +11,15 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use spanbay_store::{agent, workspace, write};
 
 use crate::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
 use crate::agent::tools::fs::unified_diff;
 use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 use crate::error::AppError;
 use crate::workspace::models::Request;
-use crate::workspace::{FolderId, RequestId, WorkspaceId, WorkspaceStore};
+use crate::workspace::{FolderId, RequestId, WorkspaceId};
 
 use super::attachments::{agent_blob_put_impl, agent_blob_read_impl};
 use super::change_diff::ChangeDiff;
@@ -67,10 +68,7 @@ fn ids_of(row: &FileChange) -> Result<(WorkspaceId, RequestId), AppError> {
     let (workspace, request) = rest
         .split_once('/')
         .ok_or_else(|| AppError::internal("a saved-request change without its request id"))?;
-    Ok((
-        WorkspaceId::new(workspace).map_err(into_app_error)?,
-        RequestId::new(request).map_err(into_app_error)?,
-    ))
+    Ok((WorkspaceId::new(workspace)?, RequestId::new(request)?))
 }
 
 /// `request` as compared and restored: without the editor revision and the agent marker, which a
@@ -102,15 +100,15 @@ pub(crate) fn put_before(
         .transpose()
 }
 
-/// Inserts the pending journal row of a request write, inside the caller's transaction on
-/// `store`: `after` is the request as stored after the write, `created_folders` the folders it
+/// Inserts the pending journal row of a request write, inside the caller's transaction `tx`:
+/// `after` is the request as stored after the write, `created_folders` the folders it
 /// created, `place` where the request is shown. The after blob is written first (outside the
 /// database). When the blob store cannot take it, or the row cannot be stored, the write goes on
 /// unjournaled (`Ok(None)`), as a file change does.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn journal_request_write(
     state: &AppState,
-    store: &WorkspaceStore,
+    tx: &spanbay_store::Tx<'_>,
     key: &RequestChangeKey<'_>,
     before: Option<&Request>,
     before_sha256: Option<String>,
@@ -147,10 +145,7 @@ pub(crate) fn journal_request_write(
     };
     // A savepoint of the caller's transaction: a row that cannot be stored leaves the write
     // unjournaled instead of failing it, as a file change does.
-    let inserted = store.with_transaction(
-        |_| store.insert_file_change(&row).map_err(into_app_error),
-        |error| AppError::database(error.to_string()),
-    );
+    let inserted = write(tx, |savepoint| agent::insert_file_change(savepoint, &row));
     Ok(inserted.is_ok().then_some(row))
 }
 
@@ -197,12 +192,10 @@ pub(crate) fn undo_request_change(
     let (workspace_id, request_id) = ids_of(row)?;
     let after = read_after(state, row)?;
     let before = read_before(state, row)?;
-    let store = state.store();
-    store.with_transaction(
-        |_| {
-            let current = store
-                .get_request(&workspace_id, &request_id)
-                .map_err(into_app_error)?;
+    state
+        .db()
+        .write(|tx| -> Result<FileChangeStatus, AppError> {
+            let current = workspace::get_request(tx, &workspace_id, &request_id)?;
             let unchanged = match &current {
                 Some(current) => normalized(current)? == after.request,
                 None => false,
@@ -212,67 +205,55 @@ pub(crate) fn undo_request_change(
             }
             match &before {
                 Some(before) => {
-                    store.save_request(before).map_err(into_app_error)?;
+                    workspace::save_request(tx, before)?;
                     match before.agent_touched_ms {
-                        Some(touched) => store
-                            .mark_request_agent_touched(
-                                workspace_id.as_str(),
-                                request_id.as_str(),
-                                touched,
-                            )
-                            .map_err(into_app_error)?,
-                        None => store
-                            .clear_request_agent_touched(workspace_id.as_str(), request_id.as_str())
-                            .map_err(into_app_error)?,
+                        Some(touched) => workspace::mark_request_agent_touched(
+                            tx,
+                            workspace_id.as_str(),
+                            request_id.as_str(),
+                            touched,
+                        )?,
+                        None => workspace::clear_request_agent_touched(
+                            tx,
+                            workspace_id.as_str(),
+                            request_id.as_str(),
+                        )?,
                     };
                 }
                 None => {
                     if current.is_some() {
-                        store
-                            .delete_request(&workspace_id, &request_id)
-                            .map_err(into_app_error)?;
+                        workspace::delete_request(tx, &workspace_id, &request_id)?;
                     }
-                    delete_empty_folders(&store, &workspace_id, &after.created_folders)?;
+                    delete_empty_folders(tx, &workspace_id, &after.created_folders)?;
                 }
             }
             Ok(FileChangeStatus::Undone)
-        },
-        |error| AppError::database(error.to_string()),
-    )
+        })
 }
 
 /// Deletes the folders a write created, deepest first, while they hold no request and no folder.
 fn delete_empty_folders(
-    store: &WorkspaceStore,
+    tx: &spanbay_store::Tx<'_>,
     workspace_id: &WorkspaceId,
     created: &[String],
 ) -> Result<(), AppError> {
     if created.is_empty() {
         return Ok(());
     }
-    let requests = store
-        .list_requests(workspace_id.as_str())
-        .map_err(into_app_error)?;
+    let requests = workspace::list_requests(tx, workspace_id.as_str())?;
     for id in created.iter().rev() {
-        let folder_id = FolderId::new(id).map_err(into_app_error)?;
-        let Some(folder) = store
-            .get_folder(workspace_id, &folder_id)
-            .map_err(into_app_error)?
-        else {
+        let folder_id = FolderId::new(id)?;
+        let Some(folder) = workspace::get_folder(tx, workspace_id, &folder_id)? else {
             continue;
         };
         let holds_request = requests
             .iter()
             .any(|request| request.folder_id.as_ref() == Some(&folder_id));
-        let holds_folder = store
-            .list_folders(workspace_id, &folder.collection_id)
-            .map_err(into_app_error)?
+        let holds_folder = workspace::list_folders(tx, workspace_id, &folder.collection_id)?
             .iter()
             .any(|other| other.parent_folder_id.as_ref() == Some(&folder_id));
         if !holds_request && !holds_folder {
-            store
-                .delete_folder(workspace_id, &folder_id)
-                .map_err(into_app_error)?;
+            workspace::delete_folder(tx, workspace_id, &folder_id)?;
         }
     }
     Ok(())

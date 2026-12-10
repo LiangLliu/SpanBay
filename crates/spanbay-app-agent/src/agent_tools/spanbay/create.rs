@@ -11,6 +11,7 @@
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use spanbay_store::workspace;
 
 use super::common::{
     Scope, Tree, bound_scope, error_output, json_output, tool_spec, workspace_secrets,
@@ -25,7 +26,7 @@ use crate::agent::tools::{
     ToolSpec,
 };
 use crate::agent_service::request_changes::{RequestChangeKey, journal_request_write, put_before};
-use crate::app::{AppState, current_time_ms, into_app_error};
+use crate::app::{AppState, current_time_ms};
 use crate::cancel::CancelToken;
 use crate::error::AppError;
 use crate::secrets::redact_secrets;
@@ -358,23 +359,20 @@ fn plan(state: &AppState, session_id: &str, args: &CreateArgs) -> Result<Plan, A
     check_patch(args)?;
     let scope = bound_scope(state, session_id)?;
     let workspace_id = scope.workspace.id.clone();
-    let store = state.store();
+    let store = state.db().conn()?;
     let tree = Tree::load(&store, &workspace_id)?;
     let secrets = workspace_secrets(&store, workspace_id.as_str())?;
     let existing = match &args.request_id {
         Some(id) => {
-            let id = RequestId::new(id.trim()).map_err(into_app_error)?;
+            let id = RequestId::new(id.trim())?;
             Some(
-                store
-                    .get_request(&workspace_id, &id)
-                    .map_err(into_app_error)?
-                    .ok_or_else(|| {
-                        AppError::not_found(format!(
-                            "No saved request {} in workspace \"{}\".",
-                            id.as_str(),
-                            scope.workspace.name
-                        ))
-                    })?,
+                workspace::get_request(&store, &workspace_id, &id)?.ok_or_else(|| {
+                    AppError::not_found(format!(
+                        "No saved request {} in workspace \"{}\".",
+                        id.as_str(),
+                        scope.workspace.name
+                    ))
+                })?,
             )
         }
         None => None,
@@ -424,17 +422,16 @@ fn plan(state: &AppState, session_id: &str, args: &CreateArgs) -> Result<Plan, A
                 workspace_id.as_str(),
                 name,
                 url,
-            )
-            .map_err(into_app_error)?;
+            )?;
             req.network_options = NetworkOptions::from(&state.settings().network);
             req
         }
     };
     if let Some(name) = &args.name {
-        request.name = validate_name("request", name).map_err(into_app_error)?;
+        request.name = validate_name("request", name)?;
     }
     if let Some(url) = &args.url {
-        request.url = validate_url(url).map_err(into_app_error)?;
+        request.url = validate_url(url)?;
     }
     if let Some(method) = &args.method {
         request.method = method_of(method)?;
@@ -495,8 +492,8 @@ fn plan(state: &AppState, session_id: &str, args: &CreateArgs) -> Result<Plan, A
         request.folder_id = folder;
         missing_folders = missing;
     }
-    request.validate_assertions().map_err(into_app_error)?;
-    request.validate_ai().map_err(into_app_error)?;
+    request.validate_assertions()?;
+    request.validate_ai()?;
     refuse_secret_literals(&request, &secrets)?;
     drop(store);
     Ok(Plan {
@@ -678,83 +675,74 @@ fn apply(
     let summary;
     let journaled;
     {
-        let store = state.store();
-        let (place, row, tree) = store.with_transaction(
-            |_| {
-                // Re-check after acquiring the store mutex and write transaction lock so a
-                // cancellation that arrived while waiting leaves zero database side effects.
-                if cancel.is_cancelled() {
-                    return Err(AppError::cancelled());
+        let (place, row, tree) = state.db().write(|tx| -> Result<_, AppError> {
+            // Re-check after borrowing the connection and acquiring the write transaction lock so a
+            // cancellation while waiting never writes to the database.
+            if cancel.is_cancelled() {
+                return Err(AppError::cancelled());
+            }
+            let before = match &plan.existing {
+                Some(existing) => {
+                    workspace::get_request(tx, &plan.scope.workspace.id, &existing.id)?
                 }
-                let before = match &plan.existing {
-                    Some(existing) => store
-                        .get_request(&plan.scope.workspace.id, &existing.id)
-                        .map_err(into_app_error)?,
-                    None => None,
-                };
-                let mut parent = plan.request.folder_id.clone();
-                let mut created = Vec::new();
-                for name in &plan.missing_folders {
-                    let mut folder = Folder::new(
-                        format!("fld_{}", uuid_v4()),
-                        plan.collection.id.as_str(),
-                        name,
-                    )
-                    .map_err(into_app_error)?;
-                    if let Some(parent) = &parent {
-                        folder = folder
-                            .with_parent(parent.as_str())
-                            .map_err(into_app_error)?;
-                    }
-                    store.save_folder(&folder).map_err(into_app_error)?;
-                    created.push(folder.id.as_str().to_owned());
-                    parent = Some(folder.id);
+                None => None,
+            };
+            let mut parent = plan.request.folder_id.clone();
+            let mut created = Vec::new();
+            for name in &plan.missing_folders {
+                let mut folder = Folder::new(
+                    format!("fld_{}", uuid_v4()),
+                    plan.collection.id.as_str(),
+                    name,
+                )?;
+                if let Some(parent) = &parent {
+                    folder = folder.with_parent(parent.as_str())?;
                 }
-                plan.request.folder_id = parent;
-                store.save_request(&plan.request).map_err(into_app_error)?;
-                store
-                    .mark_request_agent_touched(
-                        &workspace_id,
-                        plan.request.id.as_str(),
-                        current_time_ms(),
-                    )
-                    .map_err(into_app_error)?;
-                let tree = Tree::load(&store, &plan.scope.workspace.id)?;
-                let place = {
-                    let location = tree.location(&plan.request);
-                    if location.is_empty() {
-                        "the workspace".to_owned()
-                    } else {
-                        location
-                    }
-                };
-                let row = match &before_blob {
-                    Ok(before_sha256) => {
-                        let after = store
-                            .get_request(&plan.scope.workspace.id, &plan.request.id)
-                            .map_err(into_app_error)?
+                workspace::save_folder(tx, &folder)?;
+                created.push(folder.id.as_str().to_owned());
+                parent = Some(folder.id);
+            }
+            plan.request.folder_id = parent;
+            workspace::save_request(tx, &plan.request)?;
+            workspace::mark_request_agent_touched(
+                tx,
+                &workspace_id,
+                plan.request.id.as_str(),
+                current_time_ms(),
+            )?;
+            let tree = Tree::load(tx, &plan.scope.workspace.id)?;
+            let place = {
+                let location = tree.location(&plan.request);
+                if location.is_empty() {
+                    "the workspace".to_owned()
+                } else {
+                    location
+                }
+            };
+            let row = match &before_blob {
+                Ok(before_sha256) => {
+                    let after =
+                        workspace::get_request(tx, &plan.scope.workspace.id, &plan.request.id)?
                             .ok_or_else(|| AppError::internal("the saved request is gone"))?;
-                        journal_request_write(
-                            state,
-                            &store,
-                            key,
-                            before.as_ref(),
-                            before_sha256.clone(),
-                            &after,
-                            &created,
-                            &tree.full_path(&plan.request),
-                        )?
-                    }
-                    Err(_) => None,
-                };
-                // If cancelled before commit, return Err so SQLite rolls back the transaction.
-                if cancel.is_cancelled() {
-                    return Err(AppError::cancelled());
+                    journal_request_write(
+                        state,
+                        tx,
+                        key,
+                        before.as_ref(),
+                        before_sha256.clone(),
+                        &after,
+                        &created,
+                        &tree.full_path(&plan.request),
+                    )?
                 }
-                Ok((place, row, tree))
-            },
-            |error| AppError::database(error.to_string()),
-        )?;
+                Err(_) => None,
+            };
+            // If cancelled before commit, return Err so SQLite rolls back the transaction.
+            if cancel.is_cancelled() {
+                return Err(AppError::cancelled());
+            }
+            Ok((place, row, tree))
+        })?;
         journaled = row;
         summary = match &plan.existing {
             None => format!(

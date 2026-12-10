@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::Tree;
-use crate::app::into_app_error;
+
 use crate::error::AppError;
 use crate::workspace::models::Request;
 use crate::workspace::variables::uuid_v4;
@@ -159,8 +159,7 @@ pub(super) fn draft_request(workspace_id: &str, draft: &Draft) -> Result<Request
         workspace_id,
         format!("{} {shown}", method.as_str()),
         draft.url.trim(),
-    )
-    .map_err(into_app_error)?;
+    )?;
     request.method = method;
     request.headers = pairs(&draft.headers);
     request.query_params = pairs(&draft.query);

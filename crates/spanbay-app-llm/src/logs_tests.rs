@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+use spanbay_store::write;
 
 use super::uc_support::Fx;
 use super::{
@@ -12,7 +13,6 @@ use super::{
     llm_log_id_for_request_id_impl, llm_log_list_impl, llm_log_open_in_api_client_impl,
     llm_log_page_impl, llm_log_search_bodies_impl,
 };
-
 use crate::error::AppError;
 use crate::llm::capture::CurlKind;
 use crate::llm::capture_record::{CapturedBody, CapturedExchange, RedactedHeader, TimingJson};
@@ -90,15 +90,17 @@ fn chat_response(text: &str) -> String {
 }
 
 fn put(fx: &Fx, entry: &RequestLogEntry, capture: Option<&CapturedExchange>) -> i64 {
-    let store = fx.state.store();
-    store::insert_log(
-        store.connection(),
-        &LogWrite {
-            entry,
-            capture,
-            rollup: None,
-        },
-    )
+    let store = fx.state.db().conn().unwrap();
+    write(&store, |tx| {
+        store::insert_log(
+            tx,
+            &LogWrite {
+                entry,
+                capture,
+                rollup: None,
+            },
+        )
+    })
     .unwrap()
 }
 
@@ -160,29 +162,29 @@ async fn search_clear_and_capture_deletion_preserve_rollups_and_escape_wildcards
     let fx = Fx::new();
     fx.state.llm().set_tz_offset_minutes(0);
     let day = local_day(crate::app::current_time_ms(), 0);
-    store::upsert_rollup(
-        fx.state.store().connection(),
-        &RollupDelta {
-            day,
-            source: "gateway".to_owned(),
-            provider_id: "relay".to_owned(),
-            key_id: "k".to_owned(),
-            model: "m".to_owned(),
-            client_id: "c".to_owned(),
-            alias: "smart".to_owned(),
-            currency: "USD".to_owned(),
-            requests: 7,
-            ok_requests: 7,
-            input_tokens: 1,
-            output_tokens: 1,
-            cached_tokens: 0,
-            cache_write_tokens: 0,
-            reasoning_tokens: 0,
-            cost_micro: 0,
-            failure_kind: None,
-        },
-    )
-    .unwrap();
+    let delta = RollupDelta {
+        day,
+        source: "gateway".to_owned(),
+        provider_id: "relay".to_owned(),
+        key_id: "k".to_owned(),
+        model: "m".to_owned(),
+        client_id: "c".to_owned(),
+        alias: "smart".to_owned(),
+        currency: "USD".to_owned(),
+        requests: 7,
+        ok_requests: 7,
+        input_tokens: 1,
+        output_tokens: 1,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+        reasoning_tokens: 0,
+        cost_micro: 0,
+        failure_kind: None,
+    };
+    fx.state
+        .db()
+        .write(|tx| store::upsert_rollup_batch(tx, std::slice::from_ref(&delta)))
+        .unwrap();
 
     let a = put(
         &fx,

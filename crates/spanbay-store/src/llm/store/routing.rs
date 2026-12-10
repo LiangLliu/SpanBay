@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
 
-use super::{ModelRef, atomic, db};
-use crate::sqlite::i64_from_usize;
-use spanbay_base::error::AppError;
+use super::ModelRef;
+use crate::sql::i64_from_usize;
+use crate::{StorageError, Tx};
 
 /// Longest fallback chain of one model.
 pub const MAX_FALLBACKS: usize = 5;
@@ -14,33 +14,29 @@ pub const MAX_FALLBACKS: usize = 5;
 /// Every stored chain, keyed by its primary model.
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_fallbacks(
     connection: &Connection,
-) -> Result<HashMap<ModelRef, Vec<ModelRef>>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT provider_id, model_id, target_provider_id, target_model_id \
+) -> Result<HashMap<ModelRef, Vec<ModelRef>>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT provider_id, model_id, target_provider_id, target_model_id \
              FROM llm_model_fallbacks ORDER BY provider_id, model_id, position",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                ModelRef {
-                    provider_id: row.get(0)?,
-                    model: row.get(1)?,
-                },
-                ModelRef {
-                    provider_id: row.get(2)?,
-                    model: row.get(3)?,
-                },
-            ))
-        })
-        .map_err(db)?;
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            ModelRef {
+                provider_id: row.get(0)?,
+                model: row.get(1)?,
+            },
+            ModelRef {
+                provider_id: row.get(2)?,
+                model: row.get(3)?,
+            },
+        ))
+    })?;
     let mut chains: HashMap<ModelRef, Vec<ModelRef>> = HashMap::new();
     for row in rows {
-        let (primary, fallback) = row.map_err(db)?;
+        let (primary, fallback) = row?;
         chains.entry(primary).or_default().push(fallback);
     }
     Ok(chains)
@@ -49,86 +45,73 @@ pub fn list_fallbacks(
 /// The chain of one model, in order (empty when it has none).
 ///
 /// # Errors
-/// [`AppError::Database`] on SQLite failure.
+/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn fallbacks_of(
     connection: &Connection,
     provider_id: &str,
     model_id: &str,
-) -> Result<Vec<ModelRef>, AppError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT target_provider_id, target_model_id FROM llm_model_fallbacks \
+) -> Result<Vec<ModelRef>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT target_provider_id, target_model_id FROM llm_model_fallbacks \
              WHERE provider_id = ?1 AND model_id = ?2 ORDER BY position",
-        )
-        .map_err(db)?;
-    let rows = statement
-        .query_map(params![provider_id, model_id], |row| {
-            Ok(ModelRef {
-                provider_id: row.get(0)?,
-                model: row.get(1)?,
-            })
+    )?;
+    let rows = statement.query_map(params![provider_id, model_id], |row| {
+        Ok(ModelRef {
+            provider_id: row.get(0)?,
+            model: row.get(1)?,
         })
-        .map_err(db)?;
-    rows.collect::<Result<_, _>>().map_err(db)
+    })?;
+    rows.collect::<Result<_, _>>().map_err(StorageError::from)
 }
 
 /// Replaces the chain of `primary`. Checks the shape only (at most [`MAX_FALLBACKS`], no
 /// self-reference, no duplicate); call-kind compatibility is the caller's.
 ///
 /// # Errors
-/// [`AppError::Validation`] for a bad chain, [`AppError::Database`] otherwise.
+/// [`StorageError::Validation`] for a bad chain, [`StorageError::Sqlite`] otherwise.
 pub fn set_model_fallbacks(
-    connection: &Connection,
+    tx: &Tx<'_>,
     primary: &ModelRef,
     fallbacks: &[ModelRef],
-) -> Result<(), AppError> {
+) -> Result<(), StorageError> {
     if fallbacks.len() > MAX_FALLBACKS {
-        return Err(AppError::validation(format!(
+        return Err(StorageError::validation(format!(
             "a model has at most {MAX_FALLBACKS} fallbacks"
         )));
     }
     for (index, fallback) in fallbacks.iter().enumerate() {
         if fallback.provider_id.trim().is_empty() || fallback.model.trim().is_empty() {
-            return Err(AppError::validation(
+            return Err(StorageError::validation(
                 "a fallback needs a provider and a model",
             ));
         }
         if fallback == primary {
-            return Err(AppError::validation("a model cannot be its own fallback"));
+            return Err(StorageError::validation(
+                "a model cannot be its own fallback",
+            ));
         }
         if fallbacks[..index].contains(fallback) {
-            return Err(AppError::validation(format!(
+            return Err(StorageError::validation(format!(
                 "fallback {} is listed twice",
                 fallback.id_form()
             )));
         }
     }
-    atomic(connection, |connection| {
-        connection
-            .prepare_cached(
-                "DELETE FROM llm_model_fallbacks WHERE provider_id = ?1 AND model_id = ?2",
-            )
-            .map_err(db)?
-            .execute(params![primary.provider_id, primary.model])
-            .map_err(db)?;
-        let mut insert = connection
-            .prepare_cached(
-                "INSERT INTO llm_model_fallbacks \
+    tx.prepare_cached("DELETE FROM llm_model_fallbacks WHERE provider_id = ?1 AND model_id = ?2")?
+        .execute(params![primary.provider_id, primary.model])?;
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO llm_model_fallbacks \
                  (provider_id, model_id, position, target_provider_id, target_model_id) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-            )
-            .map_err(db)?;
-        for (position, fallback) in fallbacks.iter().enumerate() {
-            insert
-                .execute(params![
-                    primary.provider_id,
-                    primary.model,
-                    i64_from_usize(position),
-                    fallback.provider_id,
-                    fallback.model
-                ])
-                .map_err(db)?;
-        }
-        Ok(())
-    })
+    )?;
+    for (position, fallback) in fallbacks.iter().enumerate() {
+        insert.execute(params![
+            primary.provider_id,
+            primary.model,
+            i64_from_usize(position),
+            fallback.provider_id,
+            fallback.model
+        ])?;
+    }
+    Ok(())
 }
