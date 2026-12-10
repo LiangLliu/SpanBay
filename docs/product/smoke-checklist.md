@@ -1,6 +1,6 @@
 # 发布前 UI 冒烟清单
 
-这份清单在**发布构建**上人工执行，覆盖脚本无法驱动的端到端闭环。先跑脚本化的那一半：
+这份清单在发布构建上人工执行，覆盖脚本驱动不了的端到端流程。先跑脚本化的那一半：
 
 ```bash
 scripts/smoke.sh target/release/spanbay
@@ -10,8 +10,8 @@ scripts/smoke.sh target/release/spanbay
 
 范围说明：
 
-- **桌面**：发布构建（`cargo build --release -p spanbay-gpui --locked` / `cargo xtask bundle`）+ 隔离数据目录，验证真实 SQLite、网络、Mock 监听、网关、智能体、交互、视觉与平台行为。
-- **原型对照**（可选）：`docs/design/prototype/index.html` 可离线打开对照静态布局与色板，不替代桌面实测。
+- 桌面：发布构建（`cargo build --release -p spanbay-gpui --locked` / `cargo xtask bundle`）加隔离数据目录，验证 SQLite、网络、Mock 监听、网关、智能体、交互、视觉与平台行为。
+- 原型对照（可选）：`docs/design/prototype/index.html` 可离线打开，对照静态布局与色板，不能代替桌面实测。
 
 ## 0. 准备
 

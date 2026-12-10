@@ -4,9 +4,9 @@
 
 ## 1. 前提与启动模式
 
-Rust 版本由 `rust-toolchain.toml` 固定，含 `clippy` 与 `rustfmt`；应用完全由纯 Rust（GPUI + `gpui-kit`）构建，不依赖 Node.js。
+Rust 版本由 `rust-toolchain.toml` 固定，含 `clippy` 与 `rustfmt`；应用只用 Rust（GPUI + `gpui-kit`）构建，运行不需要 Node.js。
 
-Linux 需安装 X11/Wayland/Vulkan/XKB/Fontconfig 开发包（详见 `.github/actions/setup-linux-deps/action.yml`）。冒烟需要 `sqlite3` 与 `curl`，Linux 退出步骤需要 `xdotool`（或 `wmctrl`）与 `xvfb-run`。
+Linux 需安装 X11/Wayland/Vulkan/XKB/Fontconfig 开发包（清单见 `.github/actions/setup-linux-deps/action.yml`）。冒烟需要 `sqlite3` 与 `curl`，Linux 退出步骤需要 `xdotool`（或 `wmctrl`）与 `xvfb-run`。
 
 启动之前先定数据目录：
 
@@ -27,7 +27,7 @@ cargo xtask bundle                                                      # 组装
 
 ### 2.1 代码分层
 
-Rust 工作区采用四层完全解耦结构（`crates/` + `xtask/` + `tokens/` + `locales/`）。依赖方向与各层机制见 [`architecture.md`](architecture.md) §2。
+Rust 工作区分四层（`crates/` + `xtask/` + `tokens/` + `locales/`）。依赖方向与各层机制见 [`architecture.md`](architecture.md) §2。
 
 | 位置 | 职责 |
 | --- | --- |
@@ -51,18 +51,18 @@ Rust 工作区采用四层完全解耦结构（`crates/` + `xtask/` + `tokens/` 
 | `spanbay-core` | 桌面运行时装配（第二段启动与退出编排）、核心门面，跨 crate 集成测试也在这里 |
 | `spanbay-desktop` | Layer 2 桌面宿主：运行时、合帧、OS 服务、主题、i18n、持久化与状态机 |
 | `spanbay-gpui` | Layer 3 薄 GPUI 渲染壳：仅 `ui` 适配组件库，`views` 渲染 11 个模块 |
-| `xtask` | 纯 Rust 门禁与打包：`check-arch`、`check-i18n`、`check-tokens`、`docs`、`bundle` |
+| `xtask` | 门禁、生成与打包子命令（`check-*`、`docs`、`bundle` 等），完整列表见 `cargo xtask help` |
 
-四层依赖边界和视图代码约束由 `cargo xtask check-arch` 在真实源码树上强制执行。
+四层依赖边界和视图代码约束由 `cargo xtask check-arch` 在源码树上检查。
 
 生产代码不写 stderr：失败与提示走 `spanbay_base::logging::log_line`，进 `<数据目录>/logs/spanbay.log`（每条先脱敏）。没有日志文件时与调试构建里，同一行也写到 stderr。工作区 lint 把 `clippy::print_stderr` 设为 deny，测试内豁免（`clippy.toml` 的 `allow-print-in-tests`）。
 
-SQLite 只在 `spanbay-store`。连接一律经 `Db` 借出，文件库用连接池、内存库用单连接，归还时回滚遗留事务；连接与事务不跨 `.await`。固定形状的高频 SQL 走语句缓存，文本变体可能多于缓存容量的动态查询不进缓存。
+SQLite 只在 `spanbay-store`。连接一律经 `Db` 借出，文件库用连接池、内存库用单连接，归还时回滚遗留事务；连接与事务不跨 `.await`。写者在 SQLite 里按 5 秒忙超时排队，进程内没有全局写锁。固定形状的高频 SQL 走语句缓存，文本变体可能多于缓存容量的动态查询不进缓存。
 
 ### 2.2 桌面与无头 UI 测试基建
 
-- **Layer 2 无头逻辑测试**：`cargo test -p spanbay-desktop --locked` 在无窗口、零 GPU 环境下直接测试 OKLCH 编译、双语 i18n、原子 `0600` 持久化、命令面板模糊排序、流合帧与聊天线程 Reducer。
-- **Layer 3 无头 GPUI 测试**：运行 `cargo test -p spanbay-gpui --features test-support --locked`。它在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 11 个模块、8 套主题、21 页设置及导入/导出实用工具浮层。
+- Layer 2 无头逻辑测试：`cargo test -p spanbay-desktop --locked` 在无窗口、无 GPU 的环境下测试 OKLCH 编译、双语 i18n、原子 `0600` 持久化、命令面板模糊排序、流合帧与聊天线程 Reducer。
+- Layer 3 无头 GPUI 测试：`cargo test -p spanbay-gpui --features test-support --locked` 在 `TestAppContext` 中挂载 `AppShell` 与内存宿主，验证 11 个模块、8 套主题、20 页设置及导入/导出浮层。
 
 ### 2.3 契约与夹具
 
@@ -93,17 +93,17 @@ workspace 三件套是 `cargo fmt --all -- --check`、`cargo clippy --workspace 
 
 `cargo xtask docs` 依次跑 `xtask/src/docs.rs`（链接、锚点、章节引用、路径、运行限制表）与 `xtask/src/docs_lint.rs`（文风零误差检查），修改 `xtask` 后跑 `cargo test -p xtask --locked`。
 
-CI/CD 为 100% 纯 Rust 双管线（统一 CI + 独立 Release），共用 `.github/actions/` 下的复合动作。Rust 测试在 CI 里用 cargo-nextest（`.config/nextest.toml`），本机用 `cargo test`：
+CI 分两条管线（`ci.yml` 与 `release.yml`），共用 `.github/actions/` 下的复合动作。Rust 测试在 CI 里用 cargo-nextest（`.config/nextest.toml`），本机用 `cargo test`：
 
-- `ci.yml`（统一 CI 管线）：PR 按路径分流，并行跑 `xtask` 静态守卫、`cargo-deny`、双平台 `clippy`、`nextest` 与无头 GPUI 集成测试。推到 `main`/`master` 时补齐双平台全量 `nextest` 与发布版 `scripts/smoke.sh` 冒烟；手动触发并勾选 `run_nightly` 时追加忽略测试、10 MiB 发布压测与 `cargo audit`/`cargo machete`，最终由 `ci-gate` 汇总。
-- `release.yml`（独立发布管线，`v*.*.*` 标签与手动预演）：核对版本号后并行编译 macOS（arm64、x64）与 Linux（x64），经 `cargo xtask bundle` 打包并通过 `scripts/smoke.sh` 冒烟，生成校验和并创建草稿 Release。
+- `ci.yml`：PR 按路径分流，并行跑 `xtask` 静态检查、`cargo-deny`、双平台 `clippy`、`nextest` 与无头 GPUI 集成测试。推到 `main`/`master` 时补齐双平台全量 `nextest` 与发布版 `scripts/smoke.sh` 冒烟；手动触发并勾选 `run_nightly` 时追加忽略测试、10 MiB 发布压测与 `cargo audit`/`cargo machete`，最后由 `ci-gate` 汇总。
+- `release.yml`（`v*.*.*` 标签或手动预演）：核对版本号后并行编译 macOS（arm64、x64）与 Linux（x64），经 `cargo xtask bundle` 打包；macOS arm64 与 Linux 产物跑 `scripts/smoke.sh`，最后生成校验和并创建草稿 Release。
 
 ## 3. 测试、性能与压测
 
 ### 3.1 Rust 测试、并发与文件描述符
 
 - 新测试只写三类：安全不变量；持久化与线格式契约（DDL、DTO、导入导出、网关线格式）；纯业务逻辑的一条主流程加一条错误路径。转发和默认值回显不写测试，取舍见 [`decisions.md`](decisions.md) §25。
-- 单元测试与被测模块同文件，crate 自己的集成测试放它的 `tests/`。跨 crate 集成测试集中在 `spanbay-core`，用 `cargo test -p spanbay-core --test <目标> --locked` 跑。
+- 单元测试放在被测模块里：内联的 `mod tests`，或模块目录下的 `tests.rs`（`spanbay-store` 一律用后者）。crate 自己的集成测试放它的 `tests/`。跨 crate 集成测试集中在 `spanbay-core`，用 `cargo test -p spanbay-core --test <目标> --locked` 跑。
 - 不提高全局测试超时，机器忙时缩小范围或减少并发。不 `pkill`、`killall` 自己没启动的进程。测试自己限住文件描述符：Mock 的高并发连接测试串行化，网关测试限制同时存活的 harness 数。报 “Too many open files” 时不叠跑套件或构建，也不靠提高全局 `ulimit` 掩盖。
 - `deny.toml` 打开 `unmaintained = "all"`，已审查的传递依赖条目逐条写明原因。
 

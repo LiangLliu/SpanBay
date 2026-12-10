@@ -4,7 +4,7 @@ SpanBay 是本地优先的桌面 API 工作台，也是 LLM 网关和编码智�
 
 你可以在一个应用里调试 HTTP 与 GraphQL 请求，起本地 Mock，编排多步流程，回看历史，管理环境变量。它也能接入 LLM 服务商，开本地网关给 Claude Code、Codex 等客户端用，或在对话里让智能体读代码、改文件、跑命令。数据只写在本机的 SQLite 与文件里，没有账号、云同步和遥测。
 
-技术栈：纯 Rust 2024、GPUI + `gpui-kit` 原生 GPU 渲染（零 WebView、零 IPC、零 Node.js 运行时）。
+技术栈：Rust 2024，GPUI + `gpui-kit` 原生 GPU 渲染，不用 WebView、IPC 或 Node.js 运行时。
 
 ## 平台与获取
 

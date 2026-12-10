@@ -101,7 +101,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 ### 4.1 四层边界与模块隔离
 
-`crates/spanbay-desktop` 承载 UI 无关宿主（运行时、合帧、OS、4 色系 OKLCH 后合并主题、i18n、状态机与 `state/process_graph` 排版引擎）。`crates/spanbay-gpui/src/ui` 是全仓唯一引入 `gpui_kit::component` 的边界，映射全部 `ThemeColor` 字段并含共用画布 `dag_canvas` 与 `process_chrome`。
+`crates/spanbay-desktop` 承载 UI 无关宿主（运行时、合帧、OS、4 色系 OKLCH 后合并主题、i18n、状态机与 `state/process_graph` 排版引擎）。`crates/spanbay-gpui/src/ui`（及 `src/app/` 启动代码）是唯一引入 `gpui_kit::component` 的位置，映射全部 `ThemeColor` 字段并含共用画布 `dag_canvas` 与 `process_chrome`。
 
 `crates/spanbay-gpui/src/views/shell` 注册 11 个模块（10 主模块与设置）及实用工具浮层（导入/导出），按需实例化并保活；层间依赖与文件行数（≤ 600 行）由 `cargo xtask check-arch` 检查。
 
@@ -144,7 +144,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 - 聚合保存、历史插入及该类历史的修剪、Flow 与集合运行摘要及修剪、设置的批量保存，各自一个事务。
 - 写事务统一经 `spanbay_store::write` 在开始时取写锁（`BEGIN IMMEDIATE`），其余连接的写入排队等候，避免读后升级撞上已变化快照。在 `Tx` 内再调 `write` 会转为 savepoint：失败只回滚内层，提交随外层事务；`read` 为单快照只读。
-- 前置与后置脚本分阶段提交变量，同键并发修改报 Conflict。没有一个长事务包住脚本、网络、历史和 Cookie。
+- 前置与后置脚本分阶段提交变量，同键并发修改报 Conflict。没有一个长事务包住脚本、网络、历史和 Cookie。环境、Globals、集合、目录、请求、服务商与密钥的保存带上读到的版本，存储里的已变就报 `stale_write` 冲突，不静默覆盖。
 - 一次发送先写历史，再另写 Cookie。历史没写成时实时响应照常返回，并标明这次没有留下记录。响应带回 `cookie_report`：保留的 Cookie 是否写进了 Cookie 罐（已存、未存、失败），以及每条没保留的 Set-Cookie 和原因（格式错误、Domain 不覆盖来源主机、公共后缀、超过 4096 字节）。
 - Cookie 的过期时间在收到时定下：`Max-Age` 换算成绝对的 `Expires` 存进同一列，之后编辑不会续命；`Expires` 还接受 `21-Oct-2025` 这类连字符写法和两位年份，解析不了的属性按 RFC 6265 忽略。`Domain` 是公共后缀（`localhost`、单标签主机）且等于请求主机时存为仅限主机。直连的回环主机（`localhost`、`127.0.0.0/8`、`::1`）算安全上下文，Secure Cookie 会经 http 发给它；走代理或 `*.localhost`（解析器不钉回环）不算。
 - 发送视图里的 Cookie 头只显示名字，值打码。
@@ -160,7 +160,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 主库连接设 `secure_delete = FAST`：被删除的行在 SQLite 本来就要重写的页里清零，不额外增加 I/O；挪进空闲页链表的页要等复用或压缩才覆盖。秘密库设 `secure_delete = ON`。
 
-「设置 › 数据与同步」的“压缩”在借来的连接上对主库与秘密库执行 `VACUUM` 并截断 WAL，期间其他写者在 5 秒忙超时后报 `DatabaseBusy`。“备份数据库”用 `VACUUM INTO` 写出主库与 `.secrets` 的 0600 临时副本再改名覆盖，目标不能在数据目录内。
+「设置 › 数据与同步」的“压缩”在借来的连接上对主库与秘密库执行 `VACUUM` 并截断 WAL：压缩连接最多等在途写者 60 秒，期间开始的写者等 5 秒忙超时后报 `DatabaseBusy`。“备份数据库”用 `VACUUM INTO` 写出主库与 `.secrets` 的 0600 临时副本再改名覆盖，目标不能在数据目录内。
 
 请求的响应示例不占列：它们和网络选项存在同一个 JSON 对象（`requests.network_options_json` 的 `examples` 键）里，读写时由存储层拆开，编辑器保存不带示例时沿用已存的。历史里的请求快照不含示例。
 
@@ -313,7 +313,7 @@ LLM 运行时持有路由快照、健康账本、密钥冷却簿、HTTP 客户�
 
 ## 9. 文件夹配置同步
 
-`spanbay-app-sync` 在锁内收集短快照，在锁外做文件 I/O 与比较。自动导出用自己的数据库连接和专职线程，变更通知先防抖。防抖线程与上次导出结果由 `AppState` 持有（`spanbay-app` 的 `sync_runtime`），导出任务由 `spanbay-app-sync` 以闭包注入。同步文件格式由 `spanbay-app-sync` 自己定义，DTO 不直接当同步格式。
+`spanbay-app-sync` 借一次连接收集短快照，归还后再做文件 I/O 与比较。自动导出在专职线程运行，经同一个 `Db` 借连接，变更通知先防抖。防抖线程与上次导出结果由 `AppState` 持有（`spanbay-app` 的 `sync_runtime`），导出任务由 `spanbay-app-sync` 以闭包注入。同步文件格式由 `spanbay-app-sync` 自己定义，DTO 不直接当同步格式。
 
 ```mermaid
 flowchart LR

@@ -200,7 +200,7 @@ Staging 的 10 个变量（顺序与 fixtures 一致）：
 
 其他对话标题依次为：`Compare TTFT across relays`（`ses_compare`）、`Summarise today's request trace`、`Write assertions for /invoices`、新 relay 为什么没有余额接口、`Mock the refunds API`、`Gateway failover rules`（置顶）。
 
-**重要边界**：录制脚本里展示的虚构路径（"crates/spanbay-core/src/llm/router.rs"）、`14 passed`、`9.2 s`、`cargo clippy` 被拒绝与改动结论都是演示叙事，不是仓库的测试结果、代码变更或真实缺陷，不能引用为测试通过的证据。
+录制脚本里的虚构路径（"crates/spanbay-core/src/llm/router.rs"）、`14 passed`、`9.2 s`、`cargo clippy` 被拒绝与改动结论都是演示叙事，不是仓库的测试结果、代码变更或真实缺陷，不能引用为测试通过的证据。
 
 ### 3.8 AI 请求、测试台与样例
 

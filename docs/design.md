@@ -153,7 +153,7 @@
 
 ## 5. 组件边界
 
-全仓仅 `crates/spanbay-gpui/src/ui` 允许引入 `gpui_kit::component` 并封装语义原语，业务模块视图留在 `crates/spanbay-gpui/src/views`。每个原语只读 OKLCH 编译后的语义色板。边界按行为分；层叠类的焦点与 Esc 见 §7，长内容见 §10，破坏动作见 §9.3。
+只有 `crates/spanbay-gpui/src/ui`（及 `src/app/` 启动代码）能引入 `gpui_kit::component`，`ui` 封装语义原语，业务模块视图留在 `crates/spanbay-gpui/src/views`。每个原语只读 OKLCH 编译后的语义色板。边界按行为分；层叠类的焦点与 Esc 见 §7，长内容见 §10，破坏动作见 §9.3。
 
 - 编辑类（输入框、文本域、数字框）保留光标、选区、输入法组合与撤销，错误挂在字段下，长文本自动增高。
 - 选择类（选择器、菜单、命令面板、模型选择器）外观像输入框、列表是浮层，支持方向键、首字跳转和 Esc，不用原生下拉弹窗。所有选模型的地方共用一个模型选择器。
@@ -227,7 +227,7 @@ Escape 归最上层、最内层，不按组件种类排全局优先级：对话�
 - 没有 HTML 与 DOM，界面全是 GPUI 元素。附件与缩略图由核心给出原始字节后直接渲染。
 - Markdown 由 `markdown_view` / `streaming_markdown_view`（`TextView::markdown`，见 `configure_markdown_security`）渲染成 GPUI 元素。内嵌图片一律不加载，`file:`、相对路径、`data:` 和远程都一样。链接先过核心的 `open_external_validate`，只有 `http`、`https` 与不带 `attach` 参数的 `mailto` 可点，其余画成纯文本。点击经 `system_open_external_impl` 在界面线程之外打开。
 - 剪贴板写入只发生在用户显式的动作上。导入内容先预览再应用；不可信的 HTML、脚本和 MCP 配置不直接执行。
-- 秘密在界面上的显示规则见[产品手册 §1](product.md#哪些会保存哪些只在当前进程存在)。层间隔离与视图边界规则由 `cargo xtask check-arch` 在真实源码上检查。
+- 秘密在界面上的显示规则见[产品手册 §1](product.md#哪些会保存哪些只在当前进程存在)。层间隔离与视图边界规则由 `cargo xtask check-arch` 检查。
 
 ## 9. 草稿、保存、撤销与危险操作
 
