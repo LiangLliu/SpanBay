@@ -12,18 +12,18 @@
 
 use std::sync::Arc;
 
-use spanbay_store::agent;
-
-use crate::agent::model::{
+use spanbay_agent::agent::model::{
     AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult, AgentRunStatus,
     AgentSession, AgentStopReason, AgentTarget, AttachmentKind, SubagentRole,
 };
-use crate::agent::registry::ActiveRun;
-use crate::agent::runner::run_agent;
-use crate::agent_tools::subagent::{ChildEnd, ChildReport, ChildRequest, SubagentKind, TaskBrief};
-use crate::error::AppError;
-use crate::events::{EventSink, Sequenced};
-use crate::llm::hub::{HubImage, HubPart, HubUsage, text_of};
+use spanbay_agent::agent::registry::ActiveRun;
+use spanbay_agent::agent::runner::run_agent;
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::{HubImage, HubPart, HubUsage, text_of};
+use spanbay_model::events::{EventSink, Sequenced};
+use spanbay_store::agent;
 
 use super::host::{blocking, new_message, persist_run, store_user_message};
 use super::model_info::resolve_model;
@@ -31,8 +31,7 @@ use super::roles::role_target;
 use super::run::{finish, initial_summary, prepare};
 use super::sessions::load_session;
 use super::tools::Role;
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms};
+use crate::agent_tools::subagent::{ChildEnd, ChildReport, ChildRequest, SubagentKind, TaskBrief};
 
 /// The model a child with a role runs on: the role, the session target and the model's name
 /// form for the report's first line.
@@ -212,7 +211,7 @@ fn begin(
         (existing, false)
     } else {
         let session = AgentSession {
-            id: new_entity_id("as"),
+            id: prefixed_uuid_id("as"),
             title: brief.description.clone(),
             target: Some(target.clone()),
             workspace_dir: source.workspace_dir.clone(),

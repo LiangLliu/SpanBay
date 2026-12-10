@@ -29,7 +29,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
 pub use spanbay_base::secrets::SecretHint;
+use spanbay_base::secrets::redact_secrets;
+use spanbay_llm::llm::hub::HubPart;
 pub use spanbay_model::agent::mcp::{
     MCP_CALL_TIMEOUT_DEFAULT_S, MCP_CALL_TIMEOUT_MAX_S, MCP_CALL_TIMEOUT_MIN_S, McpJsonImport,
     McpTransportConfig, ParsedMcpServer, export_mcp_servers_json, mask_secret_last4,
@@ -39,10 +44,6 @@ pub use spanbay_model::agent::mcp::{
 use crate::agent::untrusted::sanitize_untrusted;
 use http::HttpTransport;
 use signals::Signals;
-use spanbay_base::cancel::{CancelToken, until_cancelled};
-use spanbay_base::error::AppError;
-use spanbay_base::secrets::redact_secrets;
-use spanbay_llm::llm::hub::HubPart;
 use sse::SseTransport;
 use stdio::StdioTransport;
 
@@ -359,7 +360,7 @@ pub struct McpConnection {
 /// The user's login-shell `PATH` for a stdio server, resolved off the async threads.
 #[cfg(not(test))]
 async fn login_path() -> Option<std::ffi::OsString> {
-    tokio::task::spawn_blocking(spanbay_base::platform::login_path)
+    tokio::task::spawn_blocking(crate::agent::login_path::login_path)
         .await
         .ok()
 }

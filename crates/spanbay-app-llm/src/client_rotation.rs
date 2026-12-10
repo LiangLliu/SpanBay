@@ -17,17 +17,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_client_config::{
+    ApplyResult, ClientConfigPlan, ClientConfigRequest, Clock, RestoreEnv,
+};
+use spanbay_llm::llm::records::{AppliedFile, ClientApp};
+use spanbay_llm::llm::store::{self, GatewayClient, MintedToken};
+
 use super::client_writers::{RotateUpdateResult, RotatedFiles, SkippedFile, backup_root};
 use super::current_time_ms;
 use super::overview::token_hint;
-use crate::app::AppState;
-use crate::client_config::{
-    self, AppliedFile, ApplyResult, ClientApp, ClientConfigPlan, ClientConfigRequest, Clock,
-    RestoreEnv,
-};
-use crate::error::AppError;
-use crate::llm::store::{self, GatewayClient, MintedToken};
-use crate::logging::{LogLevel, log_line};
 
 /// The files one rotation wrote, per tool.
 pub(super) type Written = Vec<(ClientApp, Vec<AppliedFile>)>;
@@ -42,7 +43,7 @@ pub(super) struct Rewritten {
     pub(super) stale_ids: Vec<String>,
 }
 
-/// How a tool's config is written; the system's [`client_config::apply`], or a test's double that
+/// How a tool's config is written; the system's [`spanbay_client_config::apply`], or a test's double that
 /// fails part-way.
 pub(super) type Applier<'a> = &'a dyn Fn(
     &Path,
@@ -52,7 +53,7 @@ pub(super) type Applier<'a> = &'a dyn Fn(
     Clock,
 ) -> Result<ApplyResult, AppError>;
 
-/// [`client_config::apply`] as an [`Applier`].
+/// [`spanbay_client_config::apply`] as an [`Applier`].
 pub(super) fn system_apply(
     home: &Path,
     backup_root: &Path,
@@ -60,7 +61,7 @@ pub(super) fn system_apply(
     reviewed: Option<&ClientConfigPlan>,
     clock: Clock,
 ) -> Result<ApplyResult, AppError> {
-    client_config::apply(home, backup_root, request, reviewed, clock)
+    spanbay_client_config::apply(home, backup_root, request, reviewed, clock)
 }
 
 /// Puts every file of `written` back to its pre-write content (the backup, or deleted when the
@@ -79,7 +80,9 @@ pub(super) fn restore_all(state: &AppState, home: &Path, written: &Written) -> V
             token_is_active: &any,
         };
         for file in files {
-            if let Err(error) = client_config::restore(std::slice::from_ref(file), &env, true) {
+            if let Err(error) =
+                spanbay_client_config::restore(std::slice::from_ref(file), &env, true)
+            {
                 log_line(
                     LogLevel::Warn,
                     "llm.clients",
@@ -112,7 +115,7 @@ pub(super) fn tidy_kept(state: &AppState, home: &Path, apps: &[ClientApp]) {
         match referenced {
             Ok(referenced) => {
                 let keep = |path: &str| referenced.iter().any(|known| known == path);
-                client_config::prune_kept(&root, *app, &keep, Clock::system());
+                spanbay_client_config::prune_kept(&root, *app, &keep, Clock::system());
             }
             Err(error) => log_line(
                 LogLevel::Warn,
@@ -190,7 +193,7 @@ pub(super) fn rewrite_others(
     let mut done = Rewritten::default();
     let mut failed: Vec<(String, String)> = Vec::new();
     for (app, files) in by_app.into_values() {
-        match client_config::rewrite_token(
+        match spanbay_client_config::rewrite_token(
             home,
             &root,
             app,

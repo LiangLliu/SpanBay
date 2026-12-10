@@ -7,24 +7,25 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 
 #[cfg(test)]
-use crate::agent::model::MessageDeletion;
-use crate::agent::model::{
+use spanbay_agent::agent::model::MessageDeletion;
+use spanbay_agent::agent::model::{
     AgentExportFormat, AgentMessage, AgentMessageMeta, AgentPathWindow, AgentRole, AgentRunSummary,
     AgentSession, AgentSessionDetail, AgentSessionFilter, AgentSessionInput, AgentSessionPage,
     AgentSessionPatch, AgentTodoItem, AgentTodoStatus, LiveRunSnapshot, ReasoningEffort,
     SessionSearchHit,
 };
-use crate::error::AppError;
-use crate::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart, HubUsage};
-use crate::platform::normalize_display_path;
-use crate::settings::{ReasoningEffortOrAuto, ToolApproval};
-use crate::workspace::{EnvironmentId, WorkspaceId};
-
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms, ensure_workspace_exists};
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms, ensure_workspace_exists};
+use spanbay_base::error::AppError;
+use spanbay_base::platform::normalize_display_path;
+use spanbay_llm::llm::hub::{
+    HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart, HubUsage,
+};
+use spanbay_model::settings::{ReasoningEffortOrAuto, ToolApproval};
+use spanbay_model::{EnvironmentId, WorkspaceId};
+use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 
 /// Title of a session before its first message names it.
 pub(super) const DEFAULT_TITLE: &str = "New chat";
@@ -84,7 +85,8 @@ fn validate_todos(todos: &[AgentTodoItem]) -> Result<(), AppError> {
              1 to {MAX_TODO_CHARS} characters of text"
         )));
     }
-    crate::agent::model::validate_task_graph_dependencies(todos).map_err(AppError::validation)?;
+    spanbay_agent::agent::model::validate_task_graph_dependencies(todos)
+        .map_err(AppError::validation)?;
     Ok(())
 }
 
@@ -155,7 +157,7 @@ pub(super) fn canonical_workspace_dir(
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from);
-    crate::agent::tools::fs::check_workspace(&canonical, home.as_deref(), data_root)?;
+    spanbay_agent::agent::tools::fs::check_workspace(&canonical, home.as_deref(), data_root)?;
     Ok(normalize_display_path(&canonical))
 }
 
@@ -188,11 +190,13 @@ fn effort_from_setting(effort: ReasoningEffortOrAuto) -> Option<ReasoningEffort>
 /// The error of a chat that needs a model when none is set up.
 pub(super) fn no_model() -> AppError {
     AppError::validation("Choose a model for this chat first: no model is set up yet")
-        .coded(crate::error::ErrorCode::NoModel, None)
+        .coded(spanbay_base::error::ErrorCode::NoModel, None)
 }
 
 /// The model of the newest chat that has one.
-fn newest_target(state: &AppState) -> Result<Option<crate::agent::model::AgentTarget>, AppError> {
+fn newest_target(
+    state: &AppState,
+) -> Result<Option<spanbay_agent::agent::model::AgentTarget>, AppError> {
     let page =
         agent::list_agent_sessions(&*state.db().conn()?, &Default::default(), Some(20), None)?;
     Ok(page.sessions.into_iter().find_map(|session| session.target))
@@ -201,9 +205,9 @@ fn newest_target(state: &AppState) -> Result<Option<crate::agent::model::AgentTa
 /// Whether `target` names a provider that a sync import brought in and the user has not reviewed
 /// (C-S1): such a provider is not taken as the default target. Unreadable routing facts count as
 /// reviewed; the run itself reports a broken target.
-fn awaits_review(state: &AppState, target: &crate::agent::model::AgentTarget) -> bool {
-    use crate::agent::model::AgentTarget;
-    let Ok((snapshot, _)) = crate::app::settings_service::load_routing_facts(state) else {
+fn awaits_review(state: &AppState, target: &spanbay_agent::agent::model::AgentTarget) -> bool {
+    use spanbay_agent::agent::model::AgentTarget;
+    let Ok((snapshot, _)) = spanbay_app::app::settings_service::load_routing_facts(state) else {
         return false;
     };
     match target {
@@ -253,7 +257,7 @@ pub fn agent_session_create_impl(
     }
     let now = current_time_ms();
     let session = AgentSession {
-        id: new_entity_id("as"),
+        id: prefixed_uuid_id("as"),
         title: clean_title(input.title.as_deref().unwrap_or_default()),
         target,
         workspace_dir,
@@ -783,7 +787,7 @@ pub fn agent_session_branch_impl(
     }
     let now = current_time_ms();
     let branch = AgentSession {
-        id: new_entity_id("as"),
+        id: prefixed_uuid_id("as"),
         title: clean_title(&title.unwrap_or_else(|| branch_title(&source.title).to_owned())),
         title_locked: true,
         permission_mode: match source.permission_mode {
@@ -1006,7 +1010,7 @@ fn redacted_export(
 ) -> Result<(String, u32), AppError> {
     let raw = raw_export(state, session_id, format)?;
     let needles = match state.secrets().try_active_redaction_needles() {
-        Ok(raw_needles) => crate::agent::secret_guard::expand_needles(raw_needles),
+        Ok(raw_needles) => spanbay_agent::agent::secret_guard::expand_needles(raw_needles),
         Err(error) => {
             spanbay_base::logging::log_line(
                 spanbay_base::logging::LogLevel::Warn,
@@ -1021,7 +1025,7 @@ fn redacted_export(
             ));
         }
     };
-    Ok(crate::llm::capture::redact_text(&raw, &needles))
+    Ok(spanbay_llm::llm::capture::redact_text(&raw, &needles))
 }
 
 /// The session as a Markdown transcript of the active path (messages, attachments, documents,

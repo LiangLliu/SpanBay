@@ -5,18 +5,19 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+
 use spanbay_desktop::core::app::{OnExisting, SnippetTone, VerifyOutcome};
-use spanbay_desktop::core::client_config::{ClientApp, SnippetClient};
+use spanbay_desktop::core::client_config::SnippetClient;
+use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::services::clipboard;
 
+use super::connect_sheet::{ConnectClientSheet, ConnectToolKind};
 use crate::ui::{
     Anchor, Disableable as _, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_primary,
     btn_secondary, card, diff_lines_preview, field_row, h_row, icon_xs, menu_divider, menu_option,
     palette, popover, section_heading, select_pill, settings_sub_well, tab_bar_segmented, tab_item,
     text_input, to_hsla, toggle_switch, v_col,
 };
-
-use super::connect_sheet::{ConnectClientSheet, ConnectToolKind};
 
 pub fn verify_outcome_label(outcome: VerifyOutcome) -> &'static str {
     match outcome {

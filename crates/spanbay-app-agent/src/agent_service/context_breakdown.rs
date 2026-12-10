@@ -6,19 +6,19 @@
 //! figure the loop compares with the window.
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::agent;
 
-use crate::agent::context::{compaction_cut, estimate_context_tokens};
-use crate::agent::model::AgentRole;
-use crate::error::AppError;
-use crate::llm::hub::{HubMessage, HubPart, HubRole};
+use spanbay_agent::agent::context::{compaction_cut, estimate_context_tokens};
+use spanbay_agent::agent::model::AgentRole;
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::{HubMessage, HubPart, HubRole};
+use spanbay_store::agent;
 
 use super::host::blocking;
 use super::model_info::resolve_model;
 use super::resolve::resolve;
 use super::sessions::load_session;
 use super::tools::Role;
-use crate::app::AppState;
 
 /// Estimated tokens per part of the next request of one chat.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,12 +84,12 @@ pub async fn agent_context_breakdown_impl(
     .await??;
     let model = match &session.target {
         Some(target) => resolve_model(state, target).await,
-        None => crate::agent::runner::ModelInfo::default(),
+        None => spanbay_agent::agent::runner::ModelInfo::default(),
     };
     let resolved = resolve(state, &session, &model, Role::Main, false).await;
     let roles: Vec<HubRole> = history
         .iter()
-        .map(|message| crate::agent::runner::hub_role(message.role))
+        .map(|message| spanbay_agent::agent::runner::hub_role(message.role))
         .collect();
     let keep_turns = usize::from(state.settings().ai.agent.keep_recent_turns);
     let compact_turns = session

@@ -3,17 +3,18 @@
 
 use serde_json::{Value, json};
 
+use spanbay_app::app::settings_update_impl;
+use spanbay_llm::llm::balance_state::{BalanceScope, BalanceUnit};
+use spanbay_llm::llm::safe_http::SafeMethod;
+use spanbay_llm::llm::safe_http::scripted::{Reply, ScriptedHttp};
+use spanbay_llm::llm::wire::GatewayFamily;
+use spanbay_model::settings::SettingsSection;
+
 use super::super::test_support::{
     MINUTE, NOW, SECRET, add_key, add_provider, deepseek, events_of, header, open, set_family,
     stored_keys,
 };
 use super::*;
-use crate::app::settings_update_impl;
-use crate::llm::balance_state::{BalanceScope, BalanceUnit};
-use crate::llm::safe_http::SafeMethod;
-use crate::llm::safe_http::scripted::{Reply, ScriptedHttp};
-use crate::llm::wire::GatewayFamily;
-use crate::settings::SettingsSection;
 use crate::{SaveProviderKeyInput, llm_key_save_guarded_impl, llm_provider_save_impl};
 
 pub(super) fn deepseek_body(total: &str) -> Value {

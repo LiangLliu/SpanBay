@@ -3,10 +3,11 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_model::hub::{HubCitation, HubFinish, HubUsage, signature_usable};
+use spanbay_model::wire::Protocol;
+
 use super::OWN;
 use crate::llm::adapters::{WEB_SEARCH_TOOL_NAME, insert_some, object, unix_now};
-use crate::llm::hub::{HubCitation, HubFinish, HubUsage, signature_usable};
-use crate::llm::wire::Protocol;
 
 /// A completed assistant message with one `output_text` part.
 pub(super) fn message_item(id: &str, text: &str, annotations: Vec<Value>) -> Value {

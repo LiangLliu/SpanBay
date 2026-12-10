@@ -3,6 +3,12 @@
 
 use serde_json::Value;
 
+use spanbay_model::hub::{
+    HubCitation, HubEvent, HubFinish, HubUsage, MAX_REASONING_BYTES, MAX_TEXT_BYTES,
+    MAX_TOOL_ARGUMENT_BYTES, too_large,
+};
+use spanbay_model::wire::Protocol;
+
 use super::DEFAULT_RESPONSE_ID;
 use super::encode_items::{
     ResponseHead, annotation_json, client_reasoning_item, function_call_item, is_own_search,
@@ -10,11 +16,6 @@ use super::encode_items::{
 };
 use super::stream_emit::Emitter;
 use crate::llm::adapters::{StreamEncoder, object_map, unix_now, utf16_len};
-use crate::llm::hub::{
-    HubCitation, HubEvent, HubFinish, HubUsage, MAX_REASONING_BYTES, MAX_TEXT_BYTES,
-    MAX_TOOL_ARGUMENT_BYTES, too_large,
-};
-use crate::llm::wire::Protocol;
 
 /// Appends `delta` to `acc` unless that would take it past `cap` bytes; `false` when refused.
 fn append_capped(acc: &mut String, delta: &str, cap: usize) -> bool {

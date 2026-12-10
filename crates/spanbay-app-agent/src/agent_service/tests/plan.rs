@@ -4,19 +4,20 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use spanbay_agent::agent::model::{AgentEvent, AgentRunStatus, GateOutcomeDto, HumanGateBody};
+use spanbay_agent::agent::tools::submit_plan::{
+    PLAN_APPROVED_RESULT, PLAN_REVISE_RESULT, SUBMIT_PLAN,
+};
+use spanbay_llm::llm::hub::text_of;
+use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
-
-use super::run::{chat, events, input, wait_terminal, wait_until, watch, world};
-use super::upstream::{Recorded, Reply, call_answer, has_tool_result, offers, text_answer};
-use super::*;
-use crate::agent::model::{AgentEvent, AgentRunStatus, GateOutcomeDto, HumanGateBody};
-use crate::agent::tools::submit_plan::{PLAN_APPROVED_RESULT, PLAN_REVISE_RESULT, SUBMIT_PLAN};
-use crate::llm::hub::text_of;
-use crate::settings::ToolApproval;
 
 use super::super::{
     agent_plan_approve_impl, agent_plan_set_impl, agent_run_start_impl, agent_run_steer_impl,
 };
+use super::run::{chat, events, input, wait_terminal, wait_until, watch, world};
+use super::upstream::{Recorded, Reply, call_answer, has_tool_result, offers, text_answer};
+use super::*;
 
 const PLAN: &str = "1. Read router.rs\n2. Move 429 out of on_failure\n3. Add two tests";
 
@@ -174,13 +175,13 @@ async fn writing_instead_of_approving_keeps_the_run_planning() {
 #[test]
 fn a_plan_nobody_answered_reads_timed_out_on_its_first_line_and_ends_the_run() {
     use super::super::host::plan_answer;
-    use crate::agent::gate::GateOutcome;
+    use spanbay_agent::agent::gate::GateOutcome;
     let (text, resolved, ends) = plan_answer(GateOutcome::TimedOut);
     assert!(
         text.starts_with("{\"plan\":{\"outcome\":\"timed_out\"}}\n"),
         "{text}"
     );
-    assert!(text.contains(crate::agent::tools::submit_plan::PLAN_TIMED_OUT_RESULT));
+    assert!(text.contains(spanbay_agent::agent::tools::submit_plan::PLAN_TIMED_OUT_RESULT));
     assert_eq!(resolved, GateOutcomeDto::TimedOut);
     assert!(ends);
     // A cancellation is an error text, not a plan outcome.
@@ -191,7 +192,7 @@ fn a_plan_nobody_answered_reads_timed_out_on_its_first_line_and_ends_the_run() {
 #[tokio::test(flavor = "multi_thread")]
 async fn structured_task_graph_plan_persists_on_approval_and_supports_node_recovery() {
     use super::super::{agent_run_topology_impl, agent_task_node_recover_impl};
-    use crate::agent::model::{AgentTodoStatus, NodeRecoveryAction};
+    use spanbay_agent::agent::model::{AgentTodoStatus, NodeRecoveryAction};
 
     fn graph_planner(_: usize, request: &Recorded) -> Reply {
         if offers(request, SUBMIT_PLAN) && !has_tool_result(request) {

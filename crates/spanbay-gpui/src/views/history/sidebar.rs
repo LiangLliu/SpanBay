@@ -4,11 +4,13 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, div, px,
 };
+
+use spanbay_desktop::core::app::HISTORY_PAGE_SIZE;
 use spanbay_desktop::core::app::current_time_ms;
-use spanbay_desktop::core::app::misc_logic_service::HISTORY_PAGE_SIZE;
 use spanbay_desktop::core::model::HistorySource;
 use spanbay_desktop::time::{date_bucket, format_local_time};
 
+use super::state::{HistoryModal, HistoryView};
 use crate::ui::{
     Anchor, CursorPaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon,
     choice_chip, cursor_pagination_bar, empty_inline, h_row, icon_xs, list_row, master_pane,
@@ -16,8 +18,6 @@ use crate::ui::{
     section_heading, select_pill_with_dot, to_hsla, v_col,
 };
 use crate::views::global_ref_picker::env_color_hsla;
-
-use super::state::{HistoryModal, HistoryView};
 
 pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyElement {
     let p = palette(cx);

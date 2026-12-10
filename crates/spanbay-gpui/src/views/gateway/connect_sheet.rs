@@ -7,25 +7,26 @@ use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
+
 use spanbay_desktop::core::app::{
     ClientConnectInput, ClientConnectResult, ClientPlanInput, OnExisting, SnippetSet, VerifyResult,
     llm_client_connect_impl, llm_client_preview_impl, llm_client_restore_impl,
     llm_client_snippets_impl, llm_client_verify_impl, llm_gateway_client_create_impl,
 };
-use spanbay_desktop::core::client_config::{ClientApp, ClientConfigPlan, SnippetClient};
+use spanbay_desktop::core::client_config::{ClientConfigPlan, SnippetClient};
+use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::core::llm::store::ClientInput;
 
+use super::connect_sheet_body::{
+    render_advanced_section, render_connect_details, render_modal_footer, render_tool_picker,
+};
+use super::{GatewayHandoff, GatewayView};
 use crate::bridge::{TaskBag, spawn_blocking_into};
 use crate::ui::{
     InputState, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerState,
     ScrollableElement as _, Tone, alert_banner, badge, btn_secondary, h_row, modal_dialog,
     model_picker_popover, palette, select_pill, to_hsla, v_col,
 };
-
-use super::connect_sheet_body::{
-    render_advanced_section, render_connect_details, render_modal_footer, render_tool_picker,
-};
-use super::{GatewayHandoff, GatewayView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectToolKind {

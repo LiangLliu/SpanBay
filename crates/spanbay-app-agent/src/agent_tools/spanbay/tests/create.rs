@@ -2,12 +2,13 @@
 //! validated like the UI and never carries a secret literal.
 
 use serde_json::{Value, json};
+
+use spanbay_model::models::{HttpMethod, RequestBody};
+use spanbay_model::{RequestId, WorkspaceId};
 use spanbay_store::{agent, workspace, write};
 
 use super::super::{CreateRequestTool, ListRequestsTool};
 use super::support::{TOKEN, WS_A, WS_B, World, call, json_of, text};
-use crate::workspace::models::{HttpMethod, RequestBody};
-use crate::workspace::{RequestId, WorkspaceId};
 
 const SECRET_MESSAGE: &str = "Put secrets in an environment variable and reference it as {{name}}.";
 
@@ -21,7 +22,7 @@ fn new_request() -> Value {
     })
 }
 
-fn stored(world: &World, id: &str) -> crate::workspace::models::Request {
+fn stored(world: &World, id: &str) -> spanbay_model::models::Request {
     workspace::get_request(
         &world.state.db().conn().unwrap(),
         &WorkspaceId::new(WS_A).unwrap(),
@@ -94,7 +95,7 @@ async fn existing_folders_are_reused_and_only_missing_ones_are_created() {
         workspace::list_folders(
             &store,
             &WorkspaceId::new(WS_A).unwrap(),
-            &crate::workspace::models::CollectionId::new("col_a").unwrap(),
+            &spanbay_model::models::CollectionId::new("col_a").unwrap(),
         )
         .unwrap()
         .len()
@@ -356,8 +357,12 @@ async fn a_chat_without_a_workspace_creates_nothing() {
         .write(|tx| agent::save_agent_session(tx, &super::support::session("sess_unbound")))
         .unwrap();
     let ctx = world.ctx_in("sess_unbound", "run_1");
-    let out =
-        crate::agent::tools::AgentTool::call(&CreateRequestTool::new(), &ctx, new_request()).await;
+    let out = spanbay_agent::agent::tools::AgentTool::call(
+        &CreateRequestTool::new(),
+        &ctx,
+        new_request(),
+    )
+    .await;
     assert!(out.is_error && text(&out).contains("not bound to a SpanBay workspace"));
     assert_eq!(
         workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
@@ -374,7 +379,7 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
     {
         let mut request = stored(&world, "req_inv");
         let store = world.state.db().conn().unwrap();
-        request.headers.push(crate::workspace::KeyValue {
+        request.headers.push(spanbay_model::KeyValue {
             key: "X-Trace".to_owned(),
             value: "on".to_owned(),
             enabled: true,
@@ -395,7 +400,9 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
         .unwrap()
         .preview
     {
-        Some(crate::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => unified_diff,
+        Some(spanbay_agent::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => {
+            unified_diff
+        }
         other => panic!("a diff preview, got {other:?}"),
     };
     assert!(
@@ -439,7 +446,9 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
         .unwrap()
         .preview
     {
-        Some(crate::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => unified_diff,
+        Some(spanbay_agent::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => {
+            unified_diff
+        }
         other => panic!("a diff preview, got {other:?}"),
     };
     assert!(diff.contains("-Authorization: Bearer {{token}}\n-accept: application/json\n+Authorization: Bearer {{prod_token}}\n"), "{diff}");
@@ -493,7 +502,10 @@ async fn a_created_request_is_in_the_change_journal_and_undo_removes_it_with_its
             .path
             .ends_with("Billing API/Invoices/Refunds/POST /refunds")
     );
-    assert_eq!(rows[0].kind, crate::agent::model::FileChangeKind::Create);
+    assert_eq!(
+        rows[0].kind,
+        spanbay_agent::agent::model::FileChangeKind::Create
+    );
     let diff = crate::agent_change_diff_impl(&world.state, &rows[0].id).unwrap();
     assert!(
         diff.unified_diff
@@ -503,7 +515,7 @@ async fn a_created_request_is_in_the_change_journal_and_undo_removes_it_with_its
     let undone = crate::agent_change_undo_impl(&world.state, &[rows[0].id.clone()], false).unwrap();
     assert_eq!(
         undone[0].status,
-        crate::agent::model::FileChangeStatus::Undone
+        spanbay_agent::agent::model::FileChangeStatus::Undone
     );
     assert!(
         workspace::get_request(
@@ -538,7 +550,7 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
         crate::agent_changes_list_impl(&world.state, super::support::SESSION).unwrap()[0].clone()
     };
     let row = latest(&world);
-    assert_eq!(row.kind, crate::agent::model::FileChangeKind::Edit);
+    assert_eq!(row.kind, spanbay_agent::agent::model::FileChangeKind::Edit);
 
     crate::agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), false).unwrap();
     let restored = stored(&world, &id);
@@ -563,14 +575,14 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
         crate::agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), false).unwrap();
     assert_eq!(
         touched[0].status,
-        crate::agent::model::FileChangeStatus::Conflict
+        spanbay_agent::agent::model::FileChangeStatus::Conflict
     );
     assert_eq!(stored(&world, &id).description, "changed by the user");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_write_lock() {
-    use crate::agent::tools::AgentTool;
+    use spanbay_agent::agent::tools::AgentTool;
 
     let world = World::new().await;
     let tool = CreateRequestTool::new();
@@ -622,10 +634,10 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_writ
         let state = world.state.clone();
         let settings = world.settings.clone();
         let cancel = world.cancel.clone();
-        let parts = crate::agent::tools::TestParts::default();
+        let parts = spanbay_agent::agent::tools::TestParts::default();
         let tool = std::sync::Arc::clone(&tool);
         tokio::spawn(async move {
-            let mut ctx = crate::agent::tools::ToolContext::for_test(
+            let mut ctx = spanbay_agent::agent::tools::ToolContext::for_test(
                 Some(&state as &(dyn std::any::Any + Send + Sync)),
                 &settings,
                 &cancel,

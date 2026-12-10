@@ -17,23 +17,23 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::Value;
-use spanbay_store::agent;
 
-use crate::agent::model::{
+use spanbay_agent::agent::model::{
     AgentEvent, FileChange, FileChangeKind as JournalKind, FileChangeStatus,
 };
-use crate::agent::tools::fs::{
+use spanbay_agent::agent::tools::fs::{
     FileChangeRecord, RevertHunkOutcome, UndoOutcome, apply_write, revert_file_hunk,
     undo_file_change,
 };
-use crate::agent::tools::{FileChangeKind, ToolContext, ToolOutput};
-use crate::error::AppError;
+use spanbay_agent::agent::tools::{FileChangeKind, ToolContext, ToolOutput};
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_store::agent;
 
 use super::attachments::{agent_blob_put_impl, agent_blob_read_impl};
 use super::request_changes::{is_request_change, undo_request_change};
 use super::sessions::load_session;
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms};
 
 /// Stores the pre-edit bytes and inserts the pending journal row of one applied write.
 /// Blocking: the blob store and the database.
@@ -49,7 +49,7 @@ fn journal(
         .map(|bytes| agent_blob_put_impl(state, bytes))
         .transpose()?;
     let row = FileChange {
-        id: new_entity_id("fc"),
+        id: prefixed_uuid_id("fc"),
         session_id: ctx.session_id.clone(),
         run_id: ctx.run_id.clone(),
         call_id: ctx.call_id.clone(),

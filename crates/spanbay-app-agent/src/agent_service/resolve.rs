@@ -13,23 +13,24 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use spanbay_agent::agent::context::estimate_context_tokens;
+use spanbay_agent::agent::git_head::read_branch;
+use spanbay_agent::agent::model::AgentSession;
+use spanbay_agent::agent::prompt::{PromptInput, build_system_prompt};
+use spanbay_agent::agent::runner::ModelInfo;
+use spanbay_agent::agent::skills::{
+    SkillInfo, render_skill_blocks, skill_bodies, skills_prompt_section,
+};
+use spanbay_agent::agent::tools::{ToolClass, ToolRegistry, ToolSpec};
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_llm::llm::usage::local_day;
+use spanbay_model::settings::{RoleModels, ToolApproval};
 use spanbay_store::{agent, workspace};
-
-use crate::agent::context::estimate_context_tokens;
-use crate::agent::git_head::read_branch;
-use crate::agent::model::AgentSession;
-use crate::agent::prompt::{PromptInput, build_system_prompt};
-use crate::agent::runner::ModelInfo;
-use crate::agent::skills::{SkillInfo, render_skill_blocks, skill_bodies, skills_prompt_section};
-use crate::agent::tools::{ToolClass, ToolRegistry, ToolSpec};
-use crate::llm::usage::local_day;
-use crate::settings::{RoleModels, ToolApproval};
 
 use super::config::enabled_skills;
 use super::host::blocking;
 use super::roles::roles_prompt_section;
 use super::tools::{Role, register_session_tools};
-use crate::app::{AppState, current_time_ms};
 
 /// Tools Plan mode offers besides the Read and SpanBay-read classes. `task` is allowed for
 /// read-only `kind: "explore"` delegation (non-explore sub-agents are rejected during Plan mode).
@@ -39,8 +40,8 @@ const PLAN_TOOLS: [&str; 7] = [
     "read_output",
     "todo_write",
     crate::agent_tools::subagent::TASK,
-    crate::agent::tools::submit_plan::SUBMIT_PLAN,
-    crate::agent::tools::ask_user::ASK_USER,
+    spanbay_agent::agent::tools::submit_plan::SUBMIT_PLAN,
+    spanbay_agent::agent::tools::ask_user::ASK_USER,
 ];
 
 /// What the next model call is built from: when two fingerprints are equal, nothing needs
@@ -145,7 +146,7 @@ struct FolderFacts {
 /// The chat's SpanBay workspace name and its bound environment with whether it is guarded, for
 /// the environment block; nothing for an unbound chat or a deleted workspace. Blocking.
 fn spanbay_binding(state: &AppState, session_id: &str) -> (Option<String>, Option<(String, bool)>) {
-    use crate::workspace::{EnvironmentId, WorkspaceId};
+    use spanbay_model::{EnvironmentId, WorkspaceId};
     let store = match state.db().conn() {
         Ok(store) => store,
         Err(error) => {
@@ -195,7 +196,7 @@ async fn folder_facts(state: &AppState, session: &AgentSession) -> FolderFacts {
         let workspace = workspace.and_then(|dir| {
             dir.canonicalize()
                 .ok()
-                .map(|real| PathBuf::from(crate::platform::normalize_display_path(&real)))
+                .map(|real| PathBuf::from(spanbay_base::platform::normalize_display_path(&real)))
         });
         let (trusted, instructions) = trusted_instructions(&owner, workspace.as_deref());
         let skills = chat_skills(&owner, &settings, workspace.as_deref(), &disabled);
@@ -218,7 +219,7 @@ async fn folder_facts(state: &AppState, session: &AgentSession) -> FolderFacts {
 /// The enabled skills of a chat in `workspace`, its own switches applied. Blocking.
 fn chat_skills(
     state: &AppState,
-    settings: &crate::settings::Settings,
+    settings: &spanbay_model::settings::Settings,
     workspace: Option<&Path>,
     disabled: &[String],
 ) -> Vec<SkillInfo> {
@@ -250,7 +251,7 @@ pub(super) async fn session_skills(state: &AppState, session: &AgentSession) -> 
 pub(super) fn undelivered_skills(
     skills: &[SkillInfo],
     names: &[String],
-) -> Vec<crate::agent::model::SkillUndelivered> {
+) -> Vec<spanbay_agent::agent::model::SkillUndelivered> {
     if names.is_empty() {
         return Vec::new();
     }
@@ -312,7 +313,7 @@ pub(super) async fn resolve(
             }
         }
         // Only a main run in Plan mode hands its plan to the user.
-        crate::agent::tools::submit_plan::register(&mut kept);
+        spanbay_agent::agent::tools::submit_plan::register(&mut kept);
         let specs = kept.specs();
         (kept, specs)
     } else {

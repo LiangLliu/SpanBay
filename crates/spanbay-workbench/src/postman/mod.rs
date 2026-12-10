@@ -14,10 +14,11 @@ pub use export::export_collection;
 pub use import::import_collection;
 
 use std::collections::HashMap;
+
 use thiserror::Error;
 
-use crate::workspace::models::{Collection, EnvironmentVariable, Folder, Request};
-use crate::workspace::validation::WorkspaceError;
+use spanbay_model::models::{Collection, EnvironmentVariable, Folder, Request};
+use spanbay_model::validation::WorkspaceError;
 
 /// Schema URL written to exported Postman collections' `info.schema`.
 pub const POSTMAN_SCHEMA_URL: &str =
@@ -34,6 +35,17 @@ pub enum PostmanError {
     Serialization { message: String },
     #[error(transparent)]
     Workspace(#[from] WorkspaceError),
+}
+
+impl From<PostmanError> for spanbay_base::error::AppError {
+    fn from(error: PostmanError) -> Self {
+        let message = error.to_string();
+        match error {
+            PostmanError::Serialization { .. } => Self::internal(message),
+            PostmanError::Workspace(inner) => inner.into(),
+            _ => Self::validation(message),
+        }
+    }
 }
 
 /// Entities and warnings produced by importing a Postman collection.

@@ -39,21 +39,11 @@
 
 mod draft;
 mod effective_auth;
-mod url_sync;
-pub(crate) use url_sync::{encode_component, map_outside_tokens};
 
 pub use draft::draft_normalize;
 pub use effective_auth::{
     AuthPreview, AuthPreviewLocation, AuthSource, EffectiveAuth, EffectiveAuthInput,
     request_effective_auth,
-};
-pub use url_sync::{
-    UrlSyncEdit, UrlSyncInput, UrlSyncOutput, merge_path_variables, path_variable_names,
-    query_params_from_url, sync_request_url, url_with_query_params,
-};
-
-pub use crate::workspace::ai_request::{
-    ensure_sendable as request_ensure_sendable, switch_mode as request_switch_mode,
 };
 
 #[cfg(test)]

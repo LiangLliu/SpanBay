@@ -1,11 +1,10 @@
 //! Workspace, global, environment, collection, folder and request use-case tests.
 
-use spanbay_store::workspace;
-
-use crate::workspace::{
+use spanbay_model::{
     AuthConfig, EnvironmentVariable, HttpMethod, KeyValue, NetworkOptions, ProtocolKind,
     RequestBody, WorkspaceId,
 };
+use spanbay_store::workspace;
 
 #[test]
 fn workspace_commands_create_and_get_workspace() {
@@ -198,7 +197,7 @@ fn request_commands_save_and_get_graphql_request() {
     let stored = workspace::get_request(
         &state.db().conn().unwrap(),
         &saved.workspace_id,
-        &crate::workspace::RequestId::new("req_list_invoices").unwrap(),
+        &spanbay_model::RequestId::new("req_list_invoices").unwrap(),
     )
     .unwrap()
     .unwrap();
@@ -208,7 +207,7 @@ fn request_commands_save_and_get_graphql_request() {
         Some(crate::app::request_revision(&stored).as_str())
     );
     assert_eq!(
-        crate::workspace::Request {
+        spanbay_model::Request {
             revision: None,
             ..saved
         },
@@ -313,21 +312,24 @@ fn delete_commands_remove_entities_and_report_missing_rows() {
     crate::app::request_delete_impl(&state, ws(), request.id.as_str().into()).unwrap();
     let missing =
         crate::app::request_delete_impl(&state, ws(), request.id.as_str().into()).unwrap_err();
-    assert!(matches!(missing, crate::error::AppError::NotFound { .. }));
+    assert!(matches!(
+        missing,
+        spanbay_base::error::AppError::NotFound { .. }
+    ));
     crate::app::environment_delete_impl(&state, ws(), environment.id.as_str().into()).unwrap();
     crate::app::folder_delete_impl(&state, ws(), folder.id.as_str().into()).unwrap();
     crate::app::collection_delete_impl(&state, ws(), collection.id.as_str().into()).unwrap();
     crate::app::workspace_delete_impl(&state, workspace.id.as_str().into()).unwrap();
     assert!(matches!(
         crate::app::workspace_delete_impl(&state, workspace.id.as_str().into()).unwrap_err(),
-        crate::error::AppError::NotFound { .. }
+        spanbay_base::error::AppError::NotFound { .. }
     ));
 }
 
 #[test]
 fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
-    use crate::error::AppError;
-    use crate::workspace::{CollectionId, EnvironmentId, FolderId, RequestId, WorkspaceId};
+    use spanbay_base::error::AppError;
+    use spanbay_model::{CollectionId, EnvironmentId, FolderId, RequestId, WorkspaceId};
 
     let state = crate::app::AppState::open_in_memory().expect("state should open");
     for id in ["ws_owner", "ws_other"] {
@@ -491,7 +493,7 @@ fn workspace_touch_impl_moves_workspace_to_front_of_list() {
 
 #[test]
 fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
-    use crate::error::AppError;
+    use spanbay_base::error::AppError;
     let state = crate::app::AppState::open_in_memory().expect("state should open");
     let not_found = |result: Result<(), AppError>| {
         assert!(
@@ -552,11 +554,11 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
         SaveRequestInput, collection_list_impl, collection_save_checked_impl, folder_list_impl,
         folder_save_checked_impl, request_list_impl, request_save_checked_impl,
     };
-    use crate::error::AppError;
+    use spanbay_base::error::AppError;
     let state = crate::app::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_cas".into(), "CAS".into()).unwrap();
     let mut request =
-        crate::workspace::Request::new("req_cas", "ws_cas", "Read", "https://x.test/read").unwrap();
+        spanbay_model::Request::new("req_cas", "ws_cas", "Read", "https://x.test/read").unwrap();
     state
         .db()
         .write(|tx| workspace::save_request(tx, &request))

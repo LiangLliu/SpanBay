@@ -12,18 +12,18 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use spanbay_store::agent;
 
-use crate::agent::model::{
+use spanbay_agent::agent::model::{
     AgentEvent, AgentTodoItem, AgentTodoStatus, SubagentRole, TaskNodeKind, downstream_dependents,
     validate_task_graph_dependencies,
 };
-use crate::agent::tools::{
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
     ToolSpec,
 };
-use crate::app::factory_service::new_entity_id;
-use crate::error::AppError;
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_base::error::AppError;
+use spanbay_store::agent;
 
 /// The tool's function name.
 pub const TODO_WRITE: &str = "todo_write";
@@ -94,7 +94,7 @@ fn validate(arguments: &Value) -> Result<Vec<AgentTodoItem>, AppError> {
             )));
         }
         let id = match item.id.as_deref().map(str::trim) {
-            Some("") | None => new_entity_id("td"),
+            Some("") | None => prefixed_uuid_id("td"),
             Some(id) if id.chars().count() > MAX_ID_CHARS => {
                 return Err(AppError::validation(format!(
                     "todos[{index}].id is longer than {MAX_ID_CHARS} characters"
@@ -320,11 +320,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::agent::model::AgentSessionInput;
-    use crate::agent::tools::TestParts;
     use crate::agent_service::agent_session_create_impl;
-    use crate::app::AppState;
-    use crate::cancel::CancelToken;
+    use spanbay_agent::agent::model::AgentSessionInput;
+    use spanbay_agent::agent::tools::TestParts;
+    use spanbay_app::app::AppState;
+    use spanbay_base::cancel::CancelToken;
 
     fn item(content: &str, status: &str) -> Value {
         json!({"content": content, "status": status})
@@ -465,8 +465,8 @@ mod tests {
 
     async fn ctx_gone(
         tool: &TodoWriteTool,
-        state: &crate::app::AppState,
-        settings: &crate::settings::Settings,
+        state: &spanbay_app::app::AppState,
+        settings: &spanbay_model::settings::Settings,
         cancel: &CancelToken,
         parts: &TestParts,
     ) {

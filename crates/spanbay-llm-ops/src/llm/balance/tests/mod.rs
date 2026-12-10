@@ -3,12 +3,12 @@
 
 use serde_json::{Value, json};
 
-use crate::llm::safe_http::SafeMethod;
-use crate::llm::safe_http::scripted::{Reply, ScriptedHttp};
-use crate::llm::wire::GatewayFamily;
 use spanbay_base::cancel::CancelToken;
+use spanbay_model::wire::GatewayFamily;
 
 use super::*;
+use crate::llm::safe_http::SafeMethod;
+use crate::llm::safe_http::scripted::{Reply, ScriptedHttp};
 
 mod adapters_gateway;
 mod adapters_quota;

@@ -1,12 +1,14 @@
 //! Response body capture: size cap, truncation and binary payloads.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+
+use spanbay_model::Request;
+use spanbay_model::settings::limits::{INLINE_BODY_LIMIT_BYTES, MAX_STORED_BYTES};
+
 use super::support::{TestServer, TestServerAction};
 use crate::executor::response::MAX_RESPONSE_BODY_BYTES;
 use crate::executor::send::execute_request;
 use crate::executor::types::{BodyIncomplete, ExecutionError, ExecutorOptions};
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use spanbay_model::Request;
-use spanbay_response::bodies::INLINE_BODY_LIMIT_BYTES;
 
 #[tokio::test]
 async fn response_body_caps_binary_base64_thresholds_and_error_redaction_hold() {
@@ -14,13 +16,10 @@ async fn response_body_caps_binary_base64_thresholds_and_error_redaction_hold() 
         response_body_cap_bytes: 512 * 1024 * 1024,
         ..Default::default()
     };
-    assert_eq!(
-        data.response_body_cap(),
-        spanbay_response::bodies::MAX_STORED_BYTES
-    );
+    assert_eq!(data.response_body_cap(), MAX_STORED_BYTES);
     assert_eq!(
         crate::executor::ExecutorLimits::from(&data).max_body_bytes,
-        spanbay_response::bodies::MAX_STORED_BYTES
+        MAX_STORED_BYTES
     );
 
     let over_cap = "a".repeat(MAX_RESPONSE_BODY_BYTES + 4096);

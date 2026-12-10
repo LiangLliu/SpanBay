@@ -1,10 +1,12 @@
+use ProbeStatus as S;
+use ProbeTest as T;
+
+use spanbay_model::wire::Protocol;
+
 use super::*;
 use crate::llm::probe::listing::ModelKind;
 use crate::llm::probe::plan::{CheckSelection, CheckSet, plan_run};
 use crate::llm::probe::test_support::{chat_item, embedding_item, plan_item, set};
-use crate::llm::wire::Protocol;
-use ProbeStatus as S;
-use ProbeTest as T;
 
 fn cell(item: usize, test: ProbeTest, status: ProbeStatus) -> PreviousCell {
     PreviousCell {

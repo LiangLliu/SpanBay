@@ -1,10 +1,11 @@
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::CLIENT_TOKEN_PREFIX;
+use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
+
 use super::*;
 use crate::llm::store::test_support::connection;
 use crate::llm::store::{TokenLookup, match_token};
 use crate::write;
-use spanbay_base::error::AppError;
-use spanbay_base::secrets::CLIENT_TOKEN_PREFIX;
-use spanbay_client_config::{AppliedFile, ClientApp};
 
 fn input(name: &str) -> ClientInput {
     ClientInput {

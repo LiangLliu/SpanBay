@@ -1,32 +1,35 @@
 //! Client construction and caching: proxy handling, TLS versions, certificates and cache keys.
 
-use super::support::{TestServer, write_temp_file};
-use crate::executor::client::{
-    build_client, build_client_async, cached_entries, certificate_host_score, client_cache_key,
-    http_version, insert_client,
-};
-use crate::executor::trace::{mask_proxy_credentials, transport_trace};
-use crate::executor::types::{AuxiliaryNetwork, ExecutorOptions};
+use std::fs;
+
 use reqwest::Version as HttpVersion;
+use url::Url;
+
 use spanbay_model::Request;
 use spanbay_model::models::{
     HttpVersionPreference, TlsCertificate, TlsCertificateId, TlsCertificateKind,
     TlsVersionPreference,
 };
-use std::fs;
-use url::Url;
+
+use super::support::{TestServer, write_temp_file};
+use crate::executor::client::{
+    build_client, build_client_async, cached_entries, certificate_host_score, client_cache_key,
+    http_version, insert_client,
+};
+use crate::executor::trace::transport_trace;
+use crate::executor::types::{AuxiliaryNetwork, ExecutorOptions};
 
 #[test]
 fn proxy_masking_http_versions_tls_validation_host_scores_and_cache_keys_hold() {
     for (raw, masked) in [
         (
             "http://alice:s3cret@proxy.local:8080",
-            "http://alice:****@proxy.local:8080/",
+            "http://alice:****@proxy.local:8080",
         ),
         ("socks5://:pw@10.0.0.1:1080", "socks5://:****@10.0.0.1:1080"),
         (
             "alice:s3cret@proxy.local:3128",
-            "alice:****@proxy.local:3128/",
+            "alice:****@proxy.local:3128",
         ),
         (
             "http://alice@proxy.local:8080",
@@ -35,7 +38,7 @@ fn proxy_masking_http_versions_tls_validation_host_scores_and_cache_keys_hold() 
         ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
         ("127.0.0.1:8080", "127.0.0.1:8080"),
     ] {
-        assert_eq!(mask_proxy_credentials(raw), masked, "{raw}");
+        assert_eq!(spanbay_base::proxy_url::mask(raw), masked, "{raw}");
     }
 
     let mut request =
@@ -61,7 +64,7 @@ fn proxy_masking_http_versions_tls_validation_host_scores_and_cache_keys_hold() 
     );
     assert_eq!(
         (proxied.proxy_url.as_deref(), proxied.proxy_bypassed),
-        (Some("http://alice:****@proxy.local:8080/"), false)
+        (Some("http://alice:****@proxy.local:8080"), false)
     );
 
     assert_eq!(http_version(HttpVersionPreference::Auto), None);

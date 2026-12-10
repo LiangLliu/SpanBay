@@ -10,8 +10,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog_entry::CatalogEntry;
-
 /// Where a capability bit came from, weakest first (the order is the precedence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -302,26 +300,6 @@ impl ModelCapabilities {
         state.is_solid() && !state.supported
     }
 
-    /// Fills the bits a bundled catalogue entry knows (`Catalog` strength). Only positive facts
-    /// are recorded: the catalogue omits flags it does not know, so `false` means "unknown", not
-    /// "unsupported".
-    pub fn apply_catalog(&mut self, entry: &CatalogEntry) {
-        let lists = |modality: &str| entry.input_modalities.iter().any(|m| m == modality);
-        for (capability, flag) in [
-            (Capability::Vision, entry.vision),
-            (Capability::Tools, entry.tools),
-            (Capability::Reasoning, entry.reasoning),
-            (Capability::PromptCaching, entry.prompt_caching),
-            (Capability::Embeddings, entry.mode == "embedding"),
-            (Capability::Document, lists("pdf")),
-            (Capability::AudioIn, lists("audio")),
-        ] {
-            if flag {
-                self.apply(capability, true, CapabilitySource::Catalog);
-            }
-        }
-    }
-
     /// Whether any bit was measured or set by the user.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -336,24 +314,6 @@ impl ModelCapabilities {
 mod tests {
     use super::*;
 
-    fn entry() -> CatalogEntry {
-        CatalogEntry {
-            model_id: "m".into(),
-            provider: "p".into(),
-            mode: "chat".into(),
-            max_input_tokens: None,
-            max_output_tokens: None,
-            vision: true,
-            tools: false,
-            reasoning: true,
-            prompt_caching: false,
-            input_cost_per_mtok: None,
-            output_cost_per_mtok: None,
-            cache_read_cost_per_mtok: None,
-            input_modalities: Vec::new(),
-        }
-    }
-
     #[test]
     fn stronger_source_wins_and_equal_replaces() {
         let mut caps = ModelCapabilities::default();
@@ -367,32 +327,6 @@ mod tests {
         assert_eq!(caps.known(Capability::Vision), Some(false));
         caps.clear_override(Capability::Vision);
         assert_eq!(caps.known(Capability::Vision), None);
-    }
-
-    #[test]
-    fn catalogue_records_only_positive_facts() {
-        let mut caps = ModelCapabilities::default();
-        caps.apply_catalog(&entry());
-        assert_eq!(caps.known(Capability::Vision), Some(true));
-        assert_eq!(caps.known(Capability::Reasoning), Some(true));
-        // `tools: false` in the catalogue means "unknown", not "unsupported".
-        assert_eq!(caps.known(Capability::Tools), None);
-        assert!(!caps.known_absent(Capability::Tools));
-        assert!(!caps.has_solid_bit());
-    }
-
-    #[test]
-    fn catalogue_pdf_and_audio_inputs_become_document_and_audio_in() {
-        let mut caps = ModelCapabilities::default();
-        caps.apply_catalog(&CatalogEntry {
-            input_modalities: vec!["text".into(), "audio".into(), "pdf".into()],
-            ..entry()
-        });
-        assert_eq!(caps.known(Capability::Document), Some(true));
-        assert_eq!(caps.known(Capability::AudioIn), Some(true));
-        let mut plain = ModelCapabilities::default();
-        plain.apply_catalog(&entry());
-        assert_eq!(plain.known(Capability::Document), None);
     }
 
     #[test]

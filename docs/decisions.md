@@ -1222,3 +1222,11 @@
 - **理由。** 编译期保证写在事务内且不跨 `.await`；clippy 另外拦截跨 `.await` 持有裸 `DbConn`（`Option<DbConn>` 这类包装类型不在该 lint 覆盖范围内）。这与 rusqlite `Transaction`、sqlx `&mut Transaction` 的惯例一致，读也不必排队等同一把共享锁。
 - **代价。** 应用内没有进程级写串行，原来靠锁的读-改-写序列改由显式事务承担；同一环境、集合、目录、请求、服务商或密钥的并发保存由版本检查报 `stale_write`。UI 写在长 `VACUUM` 期间可能 5 秒后报 `DatabaseBusy`，LLM 数据库错误消息带 `sqlite storage error:` 前缀。
 - **何时重议。** `SQLITE_BUSY` 频发或需要可重入访问时，先评估专用写队列线程，不恢复全局共享锁。
+
+## 147. 按纯度与职责理顺 20 个 crate 的依赖边界
+
+- **约束。** 早期拆分残留了反向依赖（`llm-domain`/`store` 依赖 `client-config`）、纯领域 crate 携带 `reqwest`、非 SQL 附件 CAS 与 PDF 解析混在 `store`、`app` 堆积跨领域逻辑与伪模块重导出，以及 3 份重复 CA 读取与代理脱敏实现。
+- **选择。** 保持 4 层边界，新建无 SQL 的 `spanbay-attachments`（工作区共 20 个 `spanbay-*` crate），翻转 `client-config → llm-domain`（D-387）。同步迁移 `models_dev` 下载、`shell`、崩溃恢复、`BodyStore`、`instance_lock`/`dotenv` 与 `ai_config_service`，收敛 CA 读取与脱敏至 `base`，剥离冗余边并清理伪模块重导出。
+- **理由。** 每条依赖边与模块归属由编译器强制，无 SQL/无网络 crate 保持纯粹，消除重复胶水与误导别名。
+- **代价。** 跨 crate 引用写完整路径；`app/ai_run_service` 因绑定 `AppState` 与执行管线暂留 `app`。
+- **何时重议。** 若 `ai_run_service` 脱离请求执行管线或 `app` 继续膨胀时，再评估独立用例 crate。

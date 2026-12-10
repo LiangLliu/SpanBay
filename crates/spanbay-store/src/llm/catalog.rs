@@ -8,19 +8,8 @@
 //!
 //! This file answers "which row describes this model id?" ([`lookup`], [`lookup_record`],
 //! [`search`]) and shares the row mapping. Normalisation is limited to the lookup fallbacks (case,
-//! `/<id>` suffix, date or `@version` suffix). Parsing and downloading the models.dev `api.json`
-//! is [`spanbay_llm_domain::llm::models_dev`]; the user's pricing is `llm::store::pricing`.
-
-use rusqlite::{Connection, OptionalExtension, Row, params};
-
-pub use spanbay_model::catalog_entry::CatalogEntry;
-pub use spanbay_model::model_catalog::ModelRecord;
-use spanbay_model::model_catalog::{CatalogKind, CatalogSource};
-
-use crate::StorageError;
-use spanbay_llm_domain::llm::models_dev;
-
-use crate::sql::{escape_like, i64_from_usize};
+//! `/<id>` suffix, date or `@version` suffix). Parsing the models.dev `api.json` is
+//! [`spanbay_llm_domain::llm::models_dev`]; the user's pricing is `llm::store::pricing`.
 
 mod grouping;
 mod index;
@@ -33,6 +22,15 @@ mod sync_state;
 mod tests;
 mod user_models;
 
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+pub use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
+use spanbay_llm_domain::llm::models_dev;
+pub use spanbay_model::model_catalog::ModelRecord;
+use spanbay_model::model_catalog::{CatalogKind, CatalogSource};
+
+use crate::StorageError;
+use crate::sql::{escape_like, i64_from_usize};
 #[cfg(test)]
 pub(crate) use grouping::regroup;
 pub use index::CatalogIndex;
@@ -42,7 +40,7 @@ pub(crate) use list::list_page;
 pub use list::list_page;
 pub(crate) use list::{PRICING_COLUMNS, model_row, pricing_from_row};
 pub use list::{list_catalog_families, list_page_with};
-pub use models_dev::{download, parse_remote};
+pub use models_dev::parse_remote;
 pub use offers::ModelOffers;
 #[cfg(test)]
 pub(crate) use offers::offers_of_many;

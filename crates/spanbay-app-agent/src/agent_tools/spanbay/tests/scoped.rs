@@ -4,11 +4,12 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+
+use spanbay_agent::agent::tools::ToolRegistry;
 use spanbay_store::{agent, workspace};
 
 use super::super::{WORKSPACE_SCOPED, register};
 use super::support::{World, session};
-use crate::agent::tools::ToolRegistry;
 
 /// Arguments that pass a tool's own validation, so a failure can only be about the binding.
 fn minimal_args(name: &str) -> Value {
@@ -64,7 +65,7 @@ async fn a_deleted_workspace_reads_workspace_deleted_not_not_bound() {
         .write(|tx| {
             workspace::delete_workspace(
                 tx,
-                &crate::workspace::WorkspaceId::new(super::support::WS_A).unwrap(),
+                &spanbay_model::WorkspaceId::new(super::support::WS_A).unwrap(),
             )
         })
         .unwrap();

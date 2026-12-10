@@ -9,18 +9,17 @@
 //! with the user's localised text. Plan is stored on the chat (`agent_sessions.plan_mode`) and
 //! survives a relaunch; a branch or a sub-agent never inherits it.
 
+use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted};
+use spanbay_agent::agent::gate::{GateAnswer, GateKind, GatePayload, PlanDecision};
+use spanbay_agent::agent::model::{AgentSessionPatch, AgentTodoItem, HumanGateBody};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
-
-use crate::agent::dto::{AgentRunInput, AgentRunStarted};
-use crate::agent::gate::{GateAnswer, GateKind, GatePayload, PlanDecision};
-use crate::agent::model::{AgentSessionPatch, AgentTodoItem, HumanGateBody};
-use crate::error::AppError;
-use crate::settings::ToolApproval;
 
 use super::host::blocking;
 use super::run::{agent_run_start_impl, dispatch_next};
 use super::sessions::{agent_session_update_impl, load_session};
-use crate::app::AppState;
 
 /// The first message of the run after Approve plan when the caller sent no text.
 pub const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";

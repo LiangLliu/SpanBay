@@ -6,6 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_agent::agent::mcp::mcp_transport_global_refs;
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_base::proxy_url::validate_proxy_url;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::store::{self as llm_store, Provider, outbound_hosts};
+use spanbay_model::models::{EffectiveNetworkConfig, EnvColor, GlobalProfile, ProfileProxyMode};
+use spanbay_model::variables::{
+    GLOBAL_NAMESPACE_PREFIX, VariableScopes, contains_global_ref, extract_global_refs,
+    global_scopes, resolve_global_template_lenient,
+};
 use spanbay_store::{
     agent, workspace,
     workspace::{app_globals_revision, global_profile_revision, resolve_global_scopes},
@@ -16,18 +27,9 @@ use super::environment_service::{
     EnvironmentVariableDto, effective_variable_id, ensure_revision, redact_variables,
     variables_from_rows,
 };
-use super::factory_service::new_entity_id;
+use super::factory_service::prefixed_uuid_id;
 use super::unresolved_scan::request_tokens;
 use super::{AppState, EnvironmentVariableInput, current_time_ms};
-use crate::agent::mcp::mcp_transport_global_refs;
-use crate::error::{AppError, ErrorCode};
-use crate::llm::events::LlmEvent;
-use crate::llm::store::{self as llm_store, Provider, outbound_hosts, validate_proxy_url};
-use crate::workspace::models::{EffectiveNetworkConfig, EnvColor, GlobalProfile, ProfileProxyMode};
-use crate::workspace::variables::{
-    GLOBAL_NAMESPACE_PREFIX, VariableScopes, contains_global_ref, extract_global_refs,
-    global_scopes, resolve_global_template_lenient,
-};
 
 /// One entity (provider, MCP server, or saved request) referencing a `{{global.KEY}}` variable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -359,8 +361,8 @@ fn stale_mcp_servers_for_change(
             let net_hit = network_changed
                 && matches!(
                     server.transport,
-                    crate::agent::mcp::McpTransportConfig::Http { .. }
-                        | crate::agent::mcp::McpTransportConfig::Sse { .. }
+                    spanbay_agent::agent::mcp::McpTransportConfig::Http { .. }
+                        | spanbay_agent::agent::mcp::McpTransportConfig::Sse { .. }
                 );
             key_hit || net_hit
         })
@@ -435,7 +437,7 @@ pub fn global_profile_save_impl(
 ) -> Result<GlobalProfileDto, AppError> {
     validate_profile_network(&input)?;
     let id = if input.id.trim().is_empty() {
-        new_entity_id("prof")
+        prefixed_uuid_id("prof")
     } else {
         input.id.trim().to_owned()
     };
@@ -802,9 +804,9 @@ mod tests {
         EnvironmentVariableInput, SaveEnvironmentInput, environment_save_impl,
         workspace_create_impl,
     };
-    use crate::llm::store::{ProviderKey, SaveProviderOptions};
-    use crate::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
-    use crate::workspace::models::Request;
+    use spanbay_llm::llm::store::{ProviderKey, SaveProviderOptions};
+    use spanbay_llm::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
+    use spanbay_model::models::Request;
 
     fn var(key: &str, value: &str, is_secret: bool) -> EnvironmentVariableInput {
         EnvironmentVariableInput {
@@ -1048,8 +1050,8 @@ mod tests {
             .unwrap(),
             "vault.example.com/profile"
         );
-        let ws1 = crate::workspace::WorkspaceId::new("ws1").unwrap();
-        let env_dev = crate::workspace::EnvironmentId::new("env_dev").unwrap();
+        let ws1 = spanbay_model::WorkspaceId::new("ws1").unwrap();
+        let env_dev = spanbay_model::EnvironmentId::new("env_dev").unwrap();
         let env = workspace::get_environment(&state.db().conn().unwrap(), &ws1, &env_dev)
             .unwrap()
             .unwrap();

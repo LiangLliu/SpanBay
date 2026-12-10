@@ -8,27 +8,38 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use super::common;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{FAKE_MCP_SERVER, TempDir, python_available};
 use serde_json::{Value, json};
+
 use spanbay_core::agent::mcp::{McpConnection, McpTransportConfig};
 use spanbay_core::agent::model::AgentMcpServer;
 use spanbay_core::app::{
-    AppState, EnvironmentVariableInput, SaveEnvironmentInput, agent_mcp_server_restart_impl,
-    agent_mcp_server_save_impl, agent_mcp_server_test_impl, agent_tool_list_impl,
-    environment_list_impl, environment_save_impl, settings_get_impl, settings_update_impl,
-    sync_export_impl, sync_import_impl, sync_preview_impl, workspace_create_impl,
-    workspace_list_impl,
+    AppState, EnvironmentVariableInput, ExecuteDraftRequestInput, ExecuteRequestInput,
+    SaveEnvironmentInput, agent_mcp_server_restart_impl, agent_mcp_server_save_impl,
+    agent_mcp_server_test_impl, agent_tool_list_impl, environment_list_impl, environment_save_impl,
+    flow_run_impl, flow_save_impl, history_get_impl, history_page_impl, mock_server_logs_impl,
+    mock_server_save_impl, mock_server_start_impl, mock_server_stop_impl,
+    request_execute_draft_impl, request_execute_impl, request_save_impl, settings_get_impl,
+    settings_update_impl, sync_export_impl, sync_import_impl, sync_preview_impl,
+    workspace_create_impl, workspace_list_impl,
 };
+use spanbay_core::model::events::NoEvents;
+use spanbay_core::model::items::{
+    FlowStep, MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRule, MockRuleOperator,
+    MockRuleTarget, MockRulesOperator,
+};
+use spanbay_core::model::models::Assertion;
 use spanbay_core::model::settings::SettingsSection;
+use spanbay_core::model::{Flow, HistoryFilter, MockServer, WorkspaceId};
 use spanbay_core::platform::create_private_dir_all;
 use spanbay_core::sync::{SyncChange, SyncImportOptions, SyncKind};
 
+use super::common::{
+    FAKE_MCP_SERVER, Reply, TempDir, Upstream, free_port, python_available, request_input,
+};
 /// Golden path G8 (skeleton): settings, a workspace and a vault secret survive a reopen under the
 /// baseline schema without creating any backup files.
 #[test]
@@ -263,21 +274,6 @@ fn sync_export_edit_preview_import_round_trip() {
 }
 
 // ------------------------------------------------------------------------- golden paths
-
-use common::{Reply, Upstream, free_port, request_input};
-use spanbay_core::app::misc_logic_service::history_page_impl;
-use spanbay_core::app::{
-    ExecuteDraftRequestInput, ExecuteRequestInput, flow_run_impl, flow_save_impl, history_get_impl,
-    mock_server_logs_impl, mock_server_save_impl, mock_server_start_impl, mock_server_stop_impl,
-    request_execute_draft_impl, request_execute_impl, request_save_impl,
-};
-use spanbay_core::model::events::NoEvents;
-use spanbay_core::model::items::{
-    FlowStep, MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRule, MockRuleOperator,
-    MockRuleTarget, MockRulesOperator,
-};
-use spanbay_core::model::models::Assertion;
-use spanbay_core::model::{Flow, HistoryFilter, MockServer, WorkspaceId};
 
 const GOLDEN_WS: &str = "ws_golden";
 

@@ -202,9 +202,9 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn requests_workbench_full_lifecycle(cx: &mut TestAppContext) {
-        use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
         use spanbay_desktop::core::model::ai_request::RequestMode;
         use spanbay_desktop::core::model::{AuthConfig, RequestBody};
+        use spanbay_desktop::core::snippets::SnippetLanguage;
 
         use crate::views::requests::RequestsView;
         use crate::views::requests::model::{
@@ -5645,7 +5645,8 @@ mod gpui_integration {
     fn flow_graph_step_click_and_drag_discrimination(cx: &mut TestAppContext) {
         use crate::views::flows::FlowsView;
         use gpui_kit::{Modifiers, MouseButton, point, px};
-        use spanbay_desktop::core::app::factory_service::{flow_new, flow_step_new};
+        use spanbay_desktop::core::app::factory_service::flow_new;
+        use spanbay_desktop::core::model::factories::flow_step_new;
         use spanbay_desktop::state::FlowViewMode;
 
         cx.background_executor.allow_parking();
@@ -10608,13 +10609,13 @@ mod gpui_integration {
         use crate::views::mock::state::{MockModal, MockSubTab};
         use crate::views::requests::ActiveModal as ReqModal;
         use gpui_kit::Focusable as _;
-        use spanbay_desktop::core::app::factory_service::{
-            environment_new, flow_new, flow_step_new, mock_server_add_route, mock_server_new,
-        };
+        use spanbay_desktop::core::app::factory_service::{flow_new, mock_server_new};
         use spanbay_desktop::core::app::{
             SaveEnvironmentInput, environment_save_impl, flow_save_impl, mock_server_save_impl,
         };
+        use spanbay_desktop::core::mock::routes::mock_server_add_route;
         use spanbay_desktop::core::model::HttpMethod;
+        use spanbay_desktop::core::model::factories::{environment_new, flow_step_new};
         use std::collections::BTreeMap;
 
         let sec = |tail: &str| {

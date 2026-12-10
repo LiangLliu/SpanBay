@@ -7,12 +7,6 @@
 //! database (`llm::store`); every write bumps the runtime version so the gateway and the chat
 //! client see it on their next request. Nothing here holds a connection across an `.await`.
 
-pub(crate) use spanbay_app::{app, secrets, workspace};
-pub(crate) use spanbay_base::{cancel, crypto, error, logging};
-pub(crate) use spanbay_client_config as client_config;
-pub(crate) use spanbay_llm::llm;
-pub(crate) use spanbay_model::{events, settings};
-
 mod balance;
 mod client_rotation;
 mod client_snippets;
@@ -43,6 +37,7 @@ mod replay_tests;
 mod routing;
 mod sniff;
 mod sniff_create;
+pub mod sniff_runner;
 mod start;
 #[cfg(test)]
 mod start_tests;
@@ -86,10 +81,6 @@ pub use gateway::{
 pub use impact::{
     GatewayRule, Impact, ImpactClient, RoutePreview, RoutePreviewItem, llm_gateway_rules_impl,
     llm_provider_impact_impl, llm_provider_mark_reviewed_impl, llm_route_preview_impl,
-};
-pub use llm::price_book::{
-    EffectivePriceState, EffectivePriceView, ModelPriceDetail, ProviderModelPrice,
-    ProviderPricingView, UnlistedModel,
 };
 pub use logs::{
     Availability, DiagnosticsBundleInput, LogDetailDto, ReplayStarted, llm_log_capture_stats_impl,
@@ -139,6 +130,10 @@ pub use sniff_create::{
     llm_provider_create_from_sniff_impl, llm_provider_create_unverified_impl,
     llm_provider_duplicate_check_impl,
 };
+pub use spanbay_llm::llm::price_book::{
+    EffectivePriceState, EffectivePriceView, ModelPriceDetail, ProviderModelPrice,
+    ProviderPricingView, UnlistedModel,
+};
 pub use start::{GatewayStart, StartOptions, StartReport, llm_start_routine_impl};
 pub use status::{
     OpenCircuitDto, ProviderHealthDto, TypicalRequestDto, llm_provider_health_impl,
@@ -150,11 +145,10 @@ pub use usage::{
     llm_usage_set_tz_offset_impl, llm_usage_summary_impl,
 };
 
-use app::{AppState, current_time_ms};
-use error::AppError;
-use llm::safe_http::client::ReqwestSafeHttp;
-use llm::store::Provider;
-
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::safe_http::client::ReqwestSafeHttp;
+use spanbay_llm::llm::store::Provider;
 const MAX_SLUG_LEN: usize = 48;
 const MAX_ID_LEN: usize = 64;
 

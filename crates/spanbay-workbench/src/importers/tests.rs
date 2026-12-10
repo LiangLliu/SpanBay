@@ -1,10 +1,11 @@
 use serde_json::Value;
 
-use super::curl::tokenize_curl;
-use super::*;
-use crate::workspace::models::{
+use spanbay_model::models::{
     ApiKeyLocation, AuthConfig, HttpMethod, KeyValue, Request, RequestBody,
 };
+
+use super::curl::tokenize_curl;
+use super::*;
 
 fn request_named<'a>(imported: &'a ImportedCollection, name: &str) -> &'a Request {
     imported

@@ -3,6 +3,7 @@
 //! and the status and probe facts derived from keys and models. SQLite persistence lives in
 //! `spanbay-store`.
 
+mod client_app;
 mod clients;
 mod facts;
 mod keys;
@@ -11,6 +12,7 @@ mod log_reason;
 mod models;
 mod ops;
 
+pub use client_app::{AppliedFile, ClientApp};
 pub use clients::{
     CheckedClientInput, ClientHashEntry, ClientInput, ClientLimits, ClientPolicyInput,
     ClientWithToken, GatewayClient, MAX_ALLOW_ENTRIES, MAX_CLIENTS, MAX_LIMIT_CONCURRENT,

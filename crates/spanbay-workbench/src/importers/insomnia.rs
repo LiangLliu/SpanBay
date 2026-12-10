@@ -4,13 +4,14 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::helpers::{RequestDraft, non_empty_or, parse_json, query_pairs, split_url_query};
-use super::tree::{TreeBuilder, method_or_get, note_count, rows, text};
-use super::{ImportError, ImportedCollection};
-use crate::workspace::models::{
+use spanbay_model::models::{
     ApiKeyLocation, AuthConfig, EnvironmentVariable, FolderId, FormPart, OAuth2ClientAuth,
     OAuth2GrantType, RawLanguage, RequestBody,
 };
+
+use super::helpers::{RequestDraft, non_empty_or, parse_json, query_pairs, split_url_query};
+use super::tree::{TreeBuilder, method_or_get, note_count, rows, text};
+use super::{ImportError, ImportedCollection};
 
 /// Imports an Insomnia v4 (or v3) JSON export: the first workspace becomes the collection, its
 /// request groups folders, its requests requests and the base environment's values collection
@@ -433,7 +434,7 @@ impl Walker<'_> {
                         .into_iter()
                         .filter_map(|name| {
                             let value = field(name);
-                            (!value.is_empty()).then(|| crate::workspace::models::KeyValue {
+                            (!value.is_empty()).then(|| spanbay_model::models::KeyValue {
                                 key: name.to_owned(),
                                 value,
                                 enabled: true,

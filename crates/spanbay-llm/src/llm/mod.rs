@@ -5,10 +5,10 @@
 //! gateway and the client API are built on top.
 
 pub use spanbay_llm_domain::llm::{
-    balance_state, capture_record, failure, health, models_dev, presets, providers, sniff_summary,
-    status, usage,
+    balance_state, capture_record, catalog_entry, failure, health, models_dev, presets, providers,
+    records, sniff_summary, status, usage,
 };
-pub use spanbay_llm_ops::llm::{balance, ca_bundle, capture, safe_http, sniff};
+pub use spanbay_llm_ops::llm::{balance, capture, catalog_fetch, safe_http, sniff};
 pub use spanbay_llm_protocol::llm::{adapters, sse};
 pub use spanbay_model::{capabilities, hub, model_catalog, wire};
 pub use spanbay_store::llm::{catalog, store};

@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::WorkspaceId;
+use spanbay_model::WorkspaceId;
 
-use super::factory_service::new_entity_id;
+use super::factory_service::prefixed_uuid_id;
 
 /// The longest a deleted value stays restorable, whatever the toast does.
 const UNDO_LIMIT: Duration = Duration::from_secs(60);
@@ -80,7 +80,7 @@ impl<T: Send + 'static> Default for UndoStore<T> {
 impl<T: UndoHeld + Send + 'static> UndoStore<T> {
     /// Holds `value` until `now + 60 s` and returns its token.
     pub(crate) fn insert_at(&self, now: Instant, value: T) -> UndoToken {
-        let token = new_entity_id("undo");
+        let token = prefixed_uuid_id("undo");
         let mut state = self.shared.lock();
         state.entries.retain(|entry| entry.expires_at > now);
         state.entries.push(UndoEntry {

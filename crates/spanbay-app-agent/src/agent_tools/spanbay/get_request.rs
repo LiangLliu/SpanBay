@@ -10,21 +10,22 @@
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use spanbay_agent::agent::limits::GET_REQUEST_BODY_BYTES;
+use spanbay_agent::agent::tools::{
+    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
+};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::models::{AuthConfig, Request};
+use spanbay_model::{KeyValue, RequestBody, RequestId};
 use spanbay_store::workspace;
 
 use super::common::{Tree, bound_scope, error_output, json_output, tool_spec, workspace_secrets};
 use super::draft::request_by_path;
 use super::redact::{is_credential_row, redact_for_model, row_value_shown, template_only};
 use super::schema::parse_args;
-use crate::agent::limits::GET_REQUEST_BODY_BYTES;
-use crate::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::llm::hub::HubPart;
-use crate::workspace::models::{AuthConfig, Request};
-use crate::workspace::{KeyValue, RequestBody, RequestId};
 
 /// Name of the tool.
 pub const GET_REQUEST: &str = "get_request";

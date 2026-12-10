@@ -11,15 +11,15 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use spanbay_store::{agent, workspace, write};
 
-use crate::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
-use crate::agent::tools::fs::unified_diff;
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms};
-use crate::error::AppError;
-use crate::workspace::models::Request;
-use crate::workspace::{FolderId, RequestId, WorkspaceId};
+use spanbay_agent::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
+use spanbay_agent::agent::tools::fs::unified_diff;
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_model::models::Request;
+use spanbay_model::{FolderId, RequestId, WorkspaceId};
+use spanbay_store::{agent, workspace, write};
 
 use super::attachments::{agent_blob_put_impl, agent_blob_read_impl};
 use super::change_diff::ChangeDiff;
@@ -125,7 +125,7 @@ pub(crate) fn journal_request_write(
     };
     let (added, removed) = line_counts(before, after)?;
     let row = FileChange {
-        id: new_entity_id("fc"),
+        id: prefixed_uuid_id("fc"),
         session_id: key.session_id.to_owned(),
         run_id: key.run_id.to_owned(),
         call_id: key.call_id.to_owned(),

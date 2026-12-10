@@ -8,19 +8,20 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use super::spec::{RunDoc, RunSpec, protocols_of};
-use super::types::{MAX_PROBE_ITEMS, ProbeItem, ProbeRunInput};
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::llm::capabilities::Capability;
-use crate::llm::probe::listing::{ModelKind, model_kind};
-use crate::llm::probe::plan::{
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capabilities::Capability;
+use spanbay_llm::llm::probe::listing::{ModelKind, model_kind};
+use spanbay_llm::llm::probe::plan::{
     CheckSelection, CheckSet, PlanItem, ProbePlan, plan_remaining, plan_retry, plan_run,
 };
-use crate::llm::probe::run::RunItem;
-use crate::llm::probe::{ProbeOptions, ProbeTest};
-use crate::llm::router::RoutingSnapshot;
-use crate::llm::store;
+use spanbay_llm::llm::probe::run::RunItem;
+use spanbay_llm::llm::probe::{ProbeOptions, ProbeTest};
+use spanbay_llm::llm::router::RoutingSnapshot;
+use spanbay_llm::llm::store;
+
+use super::spec::{RunDoc, RunSpec, protocols_of};
+use super::types::{MAX_PROBE_ITEMS, ProbeItem, ProbeRunInput};
 
 /// A run ready to be estimated or started.
 pub(super) struct Planned {
@@ -35,7 +36,7 @@ pub(super) struct Planned {
     /// The run this one retries or resumes.
     pub previous_run_id: Option<String>,
     /// The chat protocol to force.
-    pub protocol: Option<crate::llm::wire::Protocol>,
+    pub protocol: Option<spanbay_llm::llm::wire::Protocol>,
 }
 
 impl Planned {

@@ -10,9 +10,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::capabilities::{Capability, CapabilityState, Measurement, ModelCapabilities};
+
 use super::ProbeStatus;
 use super::capability::CapabilityUpdate;
-use crate::llm::capabilities::{Capability, CapabilityState, Measurement, ModelCapabilities};
 
 /// How long "Undo last apply" stays available.
 pub const UNDO_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;

@@ -6,12 +6,13 @@
 
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubEvent, HubFinish, HubUsage, MAX_TOOL_ARGUMENT_BYTES, too_large};
+
 use super::decode_blocks::{citation, search_hits};
 use super::{OWN, decode_stop_reason, read_usage};
 use crate::llm::adapters::{StreamDecoder, WEB_SEARCH_TOOL_NAME, parse_sse_json, take_str};
-use crate::llm::hub::{HubEvent, HubFinish, HubUsage, MAX_TOOL_ARGUMENT_BYTES, too_large};
 use crate::llm::sse::SseEvent;
-use spanbay_base::error::AppError;
 
 /// Decodes one upstream `/v1/messages` stream into hub events.
 #[derive(Default)]

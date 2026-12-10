@@ -32,24 +32,25 @@ Rust 工作区分四层（`crates/` + `xtask/` + `tokens/` + `locales/`）。依
 | 位置 | 职责 |
 | --- | --- |
 | `tokens/`、`locales/`、`assets/` | Layer 0 资产：4 套护眼 OKLCH 色系定义、14 域双语 JSON 词表、应用图标与依赖许可清单 |
-| `spanbay-base` | 错误与秘密契约、取消、平台路径与文件权限、SSRF 守卫、代理 URL、URL 编码、脱敏、诊断日志 |
-| `spanbay-response` | 大正文缓存、响应正文视图与唯一的 JSONPath 方言，只依赖 base |
-| `spanbay-model` | 纯类型、设置注册表与校验、协议规则，没有 I/O |
-| `spanbay-llm-protocol` | 各协议与 hub 互转的编解码、有界 SSE 解析，无网络与文件 I/O |
+| `spanbay-base` | 共享错误码注册表、秘密与脱敏契约、取消、平台路径与 `DataDirs`、CA PEM 缓存、SSRF 守卫、代理 URL、日志 |
+| `spanbay-response` | 无状态响应正文格式化与唯一 JSONPath 方言（纯叶 crate） |
+| `spanbay-attachments` | 无 SQLite 的附件内容寻址 CAS、格式嗅探与有界 PDF 文本提取 |
+| `spanbay-model` | 纯类型、工厂与生产守卫、URL 同步、设置注册表与校验、凭据键、协议规则，无 I/O |
+| `spanbay-llm-protocol` | 各协议与 hub 互转编解码、有界 SSE 解析，无网络与文件 I/O |
+| `spanbay-llm-domain` | LLM 记录（含 `ClientApp`/`AppliedFile`）、校验、预设、探针规划、健康状态、计价、目录条，无网络与 SQLite |
 | `spanbay-client-config` | AI 编码工具配置的预览、写入、检查、还原与换令牌，只做文件 I/O |
-| `spanbay-llm-domain` | LLM 记录类型、服务商校验、预设、探针规划、健康与状态规则、用量计价、目录分组，以及余额、抓包、扫描摘要的存储形状；无 SQLite |
-| `spanbay-llm-ops` | 嗅探、余额适配器、抓包脱敏与计时、SSRF 守卫传输与 CA 包 |
-| `spanbay-store` | 唯一依赖 SQLite 的仓储层：schema、连接池、明文保险库、附件；LLM 记录类型取自 llm-domain |
-| `spanbay-executor` | HTTP 发送、重定向与重试、认证、脚本沙箱 |
-| `spanbay-workbench` | 导入导出、Mock 与 Flow 引擎 |
-| `spanbay-llm` | 路由与备用、探测执行、本地网关，并转出 llm-protocol 的协议编解码与 llm-domain 的记录和规则 |
-| `spanbay-agent` | 运行循环、权限、MCP、技能、文件与终端工具、外部文本的提示围栏，以及聊天附件桥接与窗口路径授权 |
-| `spanbay-app` | 组合根，以及请求、工作区、Flow、Mock、设置、系统用例和请求代码片段生成 |
-| `spanbay-app-llm` | 服务商、网关、模型目录、余额与用量用例 |
-| `spanbay-app-agent` | 对话、智能体运行、MCP 与技能用例 |
+| `spanbay-llm-ops` | 无 SQLite 的 LLM 运维工具：嗅探、余额、目录下载、抓包脱敏、SSRF 守卫传输 |
+| `spanbay-store` | 唯一依赖 SQLite 的仓储层：schema、连接池、明文保险库与附件元数据 SQL |
+| `spanbay-executor` | HTTP 发送、重定向与重试、认证、脚本沙箱与断言 |
+| `spanbay-workbench` | 导入导出与合并、代码片段渲染、Mock 与 Flow 引擎，不依赖 store |
+| `spanbay-llm` | 路由与备用、探测执行、本地网关，并转出 llm 底层模块 |
+| `spanbay-agent` | 运行循环、权限、MCP、技能、文件与 shell 工具、崩溃恢复、保留清理与附件桥接 |
+| `spanbay-app` | 组合根、`BodyStore`，以及请求、工作区、Flow、Mock、历史/校验、设置与系统用例 |
+| `spanbay-app-llm` | 服务商、嗅探编排、探测用例、网关、目录、余额与用量用例 |
+| `spanbay-app-agent` | 对话、智能体运行、MCP/技能、附件打开、搜索检测与 SpanBay 数据工具用例 |
 | `spanbay-app-sync` | 文件夹同步与秘密清理用例 |
-| `spanbay-core` | 桌面运行时装配（第二段启动与退出编排）、核心门面，跨 crate 集成测试也在这里 |
-| `spanbay-desktop` | Layer 2 桌面宿主：运行时、合帧、OS 服务、主题、i18n、持久化与状态机 |
+| `spanbay-core` | 桌面运行时装配、跨领域 `ai_config_service` 聚合、核心门面与跨 crate 集成测试 |
+| `spanbay-desktop` | Layer 2 桌面宿主：运行时、单实例锁、`dotenv`、合帧、OS 服务、主题、i18n、持久化与状态机 |
 | `spanbay-gpui` | Layer 3 薄 GPUI 渲染壳：仅 `ui` 适配组件库，`views` 渲染 11 个模块 |
 | `xtask` | 门禁、生成与打包子命令（`check-*`、`docs`、`bundle` 等），完整列表见 `cargo xtask help` |
 

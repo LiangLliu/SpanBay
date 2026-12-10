@@ -6,6 +6,8 @@ use regex::Regex;
 
 pub const REDACTED: &str = "••••••";
 pub const MIN_REDACTION_CHARS: usize = 8;
+/// Placeholder used when masking persisted HTTP header values in execution history.
+pub const MASKED_HEADER_VALUE: &str = "[redacted]";
 
 /// How a pattern match is masked.
 #[derive(Clone, Copy)]
@@ -1005,4 +1007,66 @@ pub fn redact_json(value: &serde_json::Value, needles: &[String]) -> serde_json:
         ),
         Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
     }
+}
+
+/// Masks the value of a credential-bearing header ([`is_secret_header_name`]):
+/// `Authorization: Bearer x` keeps its scheme, `Set-Cookie: sid=abc; Path=/` keeps the cookie
+/// name and attributes, other sensitive headers become [`MASKED_HEADER_VALUE`]. Any other header
+/// is returned unchanged.
+#[must_use]
+pub fn mask_sensitive_header(name: &str, value: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower == "set-cookie" {
+        return match value.split_once(';') {
+            Some((pair, attributes)) => {
+                format!("{};{attributes}", mask_cookie_pair(pair))
+            }
+            None => mask_cookie_pair(value),
+        };
+    }
+    if !is_secret_header_name(&lower) {
+        return value.to_owned();
+    }
+    match value.trim().split_once(' ') {
+        Some((scheme, _)) if lower.ends_with("authorization") => {
+            format!("{scheme} {MASKED_HEADER_VALUE}")
+        }
+        _ => MASKED_HEADER_VALUE.to_owned(),
+    }
+}
+
+/// `name=value` -> `name=[redacted]`; a pair without `=` is masked whole.
+fn mask_cookie_pair(pair: &str) -> String {
+    match pair.split_once('=') {
+        Some((name, _)) => format!("{name}={MASKED_HEADER_VALUE}"),
+        None => MASKED_HEADER_VALUE.to_owned(),
+    }
+}
+
+/// Captured authorization header values keep only their scheme (`Basic ••••••`); scheme-less or
+/// `=`-containing values are fully masked with [`REDACTED`].
+#[must_use]
+pub fn mask_credential_header(value: &str) -> String {
+    match value.split_once(' ') {
+        Some((scheme, _)) if !scheme.is_empty() && !scheme.contains('=') => {
+            format!("{scheme} {REDACTED}")
+        }
+        _ => REDACTED.to_owned(),
+    }
+}
+
+/// A sent `Cookie` header with every value masked using [`REDACTED`] and cookie names kept
+/// (`a=••••••; b=••••••`), so sent views show which cookies went out without their values.
+#[must_use]
+pub fn mask_cookie_header(value: &str) -> String {
+    value
+        .split(';')
+        .map(str::trim)
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| match pair.split_once('=') {
+            Some((name, _)) => format!("{}={REDACTED}", name.trim()),
+            None => REDACTED.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }

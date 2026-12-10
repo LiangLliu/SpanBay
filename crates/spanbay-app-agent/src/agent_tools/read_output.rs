@@ -13,17 +13,18 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent::secret_guard::expand_needles;
-use crate::agent::tool_output_files::{READ_OUTPUT, truncation_marker};
-use crate::agent::tools::shell_meta::valid_call_id;
-use crate::agent::tools::{
+use spanbay_agent::agent::secret_guard::expand_needles;
+use spanbay_agent::agent::tool_output_files::{READ_OUTPUT, truncation_marker};
+use spanbay_agent::agent::tools::shell::valid_call_id;
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
     ToolSpec,
 };
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::redact_secrets;
+
 use crate::agent_service::agent_tool_output_read_impl;
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::secrets::redact_secrets;
 
 /// Most matches one `grep` returns.
 const MAX_MATCHES: usize = 200;
@@ -278,9 +279,9 @@ mod tests {
     use spanbay_store::agent;
 
     use super::*;
-    use crate::agent::model::{AgentSessionInput, AgentToolCallRecord};
-    use crate::agent::tool_output_files::{SpillCaps, write_spill};
     use crate::agent_service::agent_session_create_impl;
+    use spanbay_agent::agent::model::{AgentSessionInput, AgentToolCallRecord};
+    use spanbay_agent::agent::tool_output_files::{SpillCaps, write_spill};
 
     fn kept(session_id: &str, call_id: &str) -> AgentToolCallRecord {
         AgentToolCallRecord {
@@ -362,9 +363,12 @@ mod tests {
 
         let refused = read(&state, &stranger, &args("call-1", None, None), 4096).unwrap_err();
         assert!(matches!(refused, AppError::NotFound { .. }), "{refused:?}");
-        crate::agent::tool_output_files::purge(&root, Some(&owner));
+        spanbay_agent::agent::tool_output_files::purge(&root, Some(&owner));
         let cleared = read(&state, &owner, &args("call-1", None, None), 4096).unwrap_err();
-        assert_eq!(cleared.message(), crate::agent::tool_output_files::CLEARED);
+        assert_eq!(
+            cleared.message(),
+            spanbay_agent::agent::tool_output_files::CLEARED
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

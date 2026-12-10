@@ -13,11 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
+use spanbay_agent::agent::model::{AgentEvent, FileChange};
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::crypto::sha256_hex;
 use spanbay_store::agent;
-
-use crate::agent::model::{AgentEvent, FileChange};
-use crate::app::{AppState, current_time_ms};
-use crate::crypto::sha256_hex;
 
 /// Files a listing covers; a larger folder is not checked.
 pub(super) const MAX_FILES: usize = 20_000;
@@ -232,13 +231,13 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
-    use crate::agent::model::{FileChangeKind, FileChangeStatus};
+    use spanbay_agent::agent::model::{FileChangeKind, FileChangeStatus};
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "pd-untracked-{}-{}",
             std::process::id(),
-            crate::app::factory_service::new_entity_id("t")
+            spanbay_app::app::factory_service::prefixed_uuid_id("t")
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir

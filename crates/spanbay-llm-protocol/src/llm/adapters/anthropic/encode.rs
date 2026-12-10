@@ -2,6 +2,12 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    CacheBreakpoint, CacheHint, HubMessage, HubPart, HubRequest, HubResponse, HubResponseFormat,
+    HubRole, HubToolChoice, signature_usable,
+};
+
 use super::encode_blocks::{
     client_reasoning_block, document_block, encode_native_tool, encode_tool, image_block, no_audio,
     part_kind, reasoning_block, server_tool_result_block, server_tool_use_block, tool_result_block,
@@ -11,11 +17,6 @@ use super::thinking::encode_thinking;
 use super::{JSON_OBJECT_NOTE, OWN, encode_stop_reason, text_block, usage_json};
 use crate::llm::adapters::generation::{self, claude_prefill_generation};
 use crate::llm::adapters::{EncodeCtx, insert_some};
-use crate::llm::hub::{
-    CacheBreakpoint, CacheHint, HubMessage, HubPart, HubRequest, HubResponse, HubResponseFormat,
-    HubRole, HubToolChoice, signature_usable,
-};
-use spanbay_base::error::AppError;
 
 pub(super) fn request(req: &HubRequest, ctx: &EncodeCtx<'_>) -> Result<Value, AppError> {
     let mut body = Map::new();

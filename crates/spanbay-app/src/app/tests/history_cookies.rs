@@ -2,10 +2,15 @@
 
 use std::fs;
 
+use spanbay_base::error::AppError;
+use spanbay_model::{
+    CookieJarEntry, CookieJarExport, ExecutionHistoryEntry, HISTORY_BODY_PREVIEW_LIMIT_BYTES,
+    HistoryFilter, KeyValue, Request,
+};
 use spanbay_store::{workspace, write};
 
 use super::support::{history_list, temp_path};
-use crate::app::misc_logic_service::{history_entries_delete_impl, history_page_impl};
+use crate::app::history_cookies_service::{history_entries_delete_impl, history_page_impl};
 use crate::app::{
     AppState, cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl, cookie_jar_export_impl,
     cookie_jar_export_save_to_path_impl, cookie_jar_import_impl,
@@ -13,11 +18,6 @@ use crate::app::{
     cookie_jar_timestamp, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
     history_clear_filtered_impl, history_get_impl, history_restore_many_impl, request_delete_impl,
     workspace_create_impl,
-};
-use crate::error::AppError;
-use crate::workspace::{
-    CookieJarEntry, CookieJarExport, ExecutionHistoryEntry, HISTORY_BODY_PREVIEW_LIMIT_BYTES,
-    HistoryFilter, KeyValue, Request,
 };
 
 fn state_with_workspaces(ids: &[&str]) -> AppState {
@@ -630,7 +630,7 @@ fn history_restore_rebounds_hostile_payloads_and_prunes_to_retention() {
 
     crate::app::settings_update_impl(
         &state,
-        crate::settings::SettingsSection::Data,
+        spanbay_model::settings::SettingsSection::Data,
         &serde_json::json!({"history_retention": 10}),
     )
     .expect("valid");
@@ -708,7 +708,7 @@ fn seed_rows(state: &AppState, ws: &str, count: usize) -> Vec<String> {
 
 #[test]
 fn history_delete_undo_restores_full_rows_and_rejects_foreign_expired_or_forged_tokens() {
-    use crate::app::misc_logic_service::{
+    use crate::app::history_cookies_service::{
         history_entries_delete_at, history_entries_delete_impl, history_entries_undo_at,
         history_entries_undo_impl,
     };
@@ -759,7 +759,7 @@ fn history_delete_undo_restores_full_rows_and_rejects_foreign_expired_or_forged_
 
 #[test]
 fn a_delete_of_more_than_200_rows_gets_no_token() {
-    use crate::app::misc_logic_service::{HISTORY_UNDO_MAX_ROWS, history_entries_delete_impl};
+    use crate::app::history_cookies_service::{HISTORY_UNDO_MAX_ROWS, history_entries_delete_impl};
 
     let state = state_with_workspaces(&["ws_a"]);
     let ids = seed_rows(&state, "ws_a", HISTORY_UNDO_MAX_ROWS + 1);
@@ -779,7 +779,7 @@ fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_t
     use crate::app::{
         HistoryExportScope, history_export_har_impl, history_export_save_to_path_impl,
     };
-    use crate::workspace::HttpMethod;
+    use spanbay_model::HttpMethod;
 
     let state = state_with_workspaces(&["ws_har"]);
     let mut post = Request::new(

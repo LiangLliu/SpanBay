@@ -5,18 +5,19 @@
 //! - Collapsible backup ledger at the bottom when SpanBay has managed config backups.
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
+
 use spanbay_desktop::core::app::VerifyOutcome;
-use spanbay_desktop::core::client_config::{ClientApp, ClientStatus};
+use spanbay_desktop::core::client_config::ClientStatus;
+use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::services::clipboard;
 
+use super::GatewayView;
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary,
     card, empty_state_with_actions, h_row, icon_xs, palette, section_heading, status_indicator,
     table_header, text_input, to_hsla, v_col,
 };
 use crate::views::providers::format::{format_client_status, format_relative_time};
-
-use super::GatewayView;
 
 pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> gpui_kit::Div {
     let p = palette(cx);

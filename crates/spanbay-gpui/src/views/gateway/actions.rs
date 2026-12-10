@@ -1,6 +1,7 @@
 //! Gateway, Client & Routing-Rule actions for `GatewayView`.
 
 use gpui_kit::{Context, Window};
+
 use spanbay_desktop::core::app::{
     llm_client_kept_purge_impl, llm_client_restore_impl, llm_client_restore_original_impl,
     llm_client_rewrite_address_impl, llm_client_rotate_and_update_impl, llm_client_verify_impl,
@@ -9,13 +10,12 @@ use spanbay_desktop::core::app::{
     llm_gateway_client_update_impl, llm_gateway_reset_circuits_impl, llm_gateway_restart_impl,
     llm_gateway_start_impl, llm_gateway_stop_impl, settings_update_impl,
 };
-use spanbay_desktop::core::client_config::ClientApp;
+use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::core::llm::store::{ClientInput, ClientLimits, ClientPolicyInput};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
-use crate::ui::Tone;
-
 use super::GatewayView;
+use crate::ui::Tone;
 
 impl GatewayView {
     pub fn gateway_action(&mut self, action: &'static str, cx: &mut Context<Self>) {

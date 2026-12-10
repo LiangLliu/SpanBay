@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
 
 use serde_json::{Value, json};
+
 use spanbay_core::{
     app::{
         AppState, collection_save_impl, folder_save_impl, request_model_service as model,
@@ -13,6 +14,7 @@ use spanbay_core::{
     model::{
         Request,
         models::{AuthConfig, KeyValue},
+        url_sync,
     },
 };
 
@@ -34,7 +36,7 @@ fn text(case: &Value, key: &str) -> String {
 #[test]
 fn url_with_query_params_matches_the_fixture() {
     for case in cases("url_with_query_params") {
-        let actual = model::url_with_query_params(&text(&case, "url"), &rows(&case["params"]));
+        let actual = url_sync::url_with_query_params(&text(&case, "url"), &rows(&case["params"]));
         assert_eq!(json!(actual), case["expected"], "{}", case["name"]);
     }
 }
@@ -42,7 +44,7 @@ fn url_with_query_params_matches_the_fixture() {
 #[test]
 fn query_params_from_url_matches_the_fixture() {
     for case in cases("query_params_from_url") {
-        let actual = model::query_params_from_url(&text(&case, "url"));
+        let actual = url_sync::query_params_from_url(&text(&case, "url"));
         assert_eq!(json!(actual), case["expected"], "{}", case["name"]);
     }
 }
@@ -50,7 +52,7 @@ fn query_params_from_url_matches_the_fixture() {
 #[test]
 fn path_variable_names_match_the_fixture() {
     for case in cases("path_variable_names") {
-        let actual = model::path_variable_names(&text(&case, "url"));
+        let actual = url_sync::path_variable_names(&text(&case, "url"));
         assert_eq!(json!(actual), case["expected"], "{}", case["name"]);
     }
 }
@@ -58,7 +60,7 @@ fn path_variable_names_match_the_fixture() {
 #[test]
 fn merge_path_variables_matches_the_fixture() {
     for case in cases("merge_path_variables") {
-        let actual = model::merge_path_variables(&text(&case, "url"), &rows(&case["existing"]));
+        let actual = url_sync::merge_path_variables(&text(&case, "url"), &rows(&case["existing"]));
         assert_eq!(json!(actual), case["expected"], "{}", case["name"]);
     }
 }
@@ -66,9 +68,9 @@ fn merge_path_variables_matches_the_fixture() {
 #[test]
 fn sync_request_url_matches_the_fixture() {
     for case in cases("sync_request_url") {
-        let input: model::UrlSyncInput = serde_json::from_value(case["input"].clone()).unwrap();
+        let input: url_sync::UrlSyncInput = serde_json::from_value(case["input"].clone()).unwrap();
         assert_eq!(
-            json!(model::sync_request_url(input)),
+            json!(url_sync::sync_request_url(input)),
             case["expected"],
             "{}",
             case["name"]
@@ -81,13 +83,13 @@ fn sync_request_url_matches_the_fixture() {
 fn rows_round_trip_through_the_url() {
     for case in cases("url_with_query_params") {
         let params = rows(&case["params"]);
-        let url = model::url_with_query_params(&text(&case, "url"), &params);
+        let url = url_sync::url_with_query_params(&text(&case, "url"), &params);
         let expected: Vec<KeyValue> = params
             .into_iter()
             .filter(|row| row.enabled && !row.key.trim().is_empty())
             .collect();
         assert_eq!(
-            model::query_params_from_url(&url),
+            url_sync::query_params_from_url(&url),
             expected,
             "{}",
             case["name"]

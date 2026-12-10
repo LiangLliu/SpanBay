@@ -10,12 +10,14 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent::skills::{MAX_SKILL_READ_BYTES, SkillInfo, read_skill_file, read_skill_text};
-use crate::agent::tools::{
+use spanbay_agent::agent::skills::{
+    MAX_SKILL_READ_BYTES, SkillInfo, read_skill_file, read_skill_text,
+};
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
     ToolSpec,
 };
-use crate::error::AppError;
+use spanbay_base::error::AppError;
 
 /// The tool's function name.
 pub const READ_SKILL: &str = "read_skill";
@@ -136,10 +138,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::agent::skills::discover_skills;
-    use crate::agent::tools::TestParts;
-    use crate::app::AppState;
-    use crate::cancel::CancelToken;
+    use spanbay_agent::agent::skills::discover_skills;
+    use spanbay_agent::agent::tools::TestParts;
+    use spanbay_app::app::AppState;
+    use spanbay_base::cancel::CancelToken;
 
     struct TempDir(PathBuf);
 

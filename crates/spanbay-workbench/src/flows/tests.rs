@@ -1,11 +1,14 @@
 use serde_json::Value;
 
+use spanbay_executor::assertions::evaluate_assertions;
+use spanbay_executor::executor::{ExecutorOptions, execute_request_with_scopes};
+use spanbay_model::Assertion;
+use spanbay_model::items::{
+    FailureKind, FlowExtraction, FlowExtractionSource, MockRule, MockRuleOperator, MockRuleTarget,
+};
+
 use super::*;
-use crate::executor::{ExecutorOptions, execute_request_with_scopes};
 use crate::mock::{MockServerManager, response, route, server};
-use crate::workspace::assertions::evaluate_assertions;
-use crate::workspace::items::{FailureKind, FlowExtraction, FlowExtractionSource};
-use crate::workspace::{Assertion, MockRule, MockRuleOperator, MockRuleTarget};
 
 /// Test step executor: sends the step straight through the executor, without scripts, and
 /// evaluates the request's assertions like the Send pipeline does.
@@ -69,7 +72,7 @@ fn step(id: &str, request_id: &str, position: i64) -> FlowStep {
         retry_wait_ms: 0,
         retry_on: Vec::new(),
         timeout_ms: None,
-        step_kind: crate::workspace::items::FlowStepKind::Request,
+        step_kind: spanbay_model::items::FlowStepKind::Request,
         depends_on: Vec::new(),
         branches: Vec::new(),
         lane: None,
@@ -79,7 +82,7 @@ fn step(id: &str, request_id: &str, position: i64) -> FlowStep {
 fn flow(id: &str, steps: Vec<FlowStep>) -> Flow {
     Flow {
         id: id.into(),
-        workspace_id: crate::workspace::WorkspaceId::new("ws_flow").unwrap(),
+        workspace_id: spanbay_model::WorkspaceId::new("ws_flow").unwrap(),
         name: id.into(),
         description: String::new(),
         steps,
@@ -249,7 +252,7 @@ async fn inline_steps_conditions_extractions_and_continue_on_error_work_end_to_e
     )]);
 
     let mut inline = step("step_inline", "", 0);
-    inline.method_override = Some(crate::workspace::HttpMethod::Post);
+    inline.method_override = Some(spanbay_model::HttpMethod::Post);
     inline.url_override = Some(format!("http://{bound}/echo"));
     inline.body_override = Some(r#"{"inline":true}"#.into());
     inline.query_override = vec![header("page", "2")];
@@ -1033,7 +1036,7 @@ async fn only_step_sends_one_request_and_is_summarized_at_its_own_index() {
     let summary = summarize_run(&result, 1);
     assert_eq!(
         summary.scope.kind,
-        crate::workspace::items::FlowRunScopeKind::Only
+        spanbay_model::items::FlowRunScopeKind::Only
     );
     assert_eq!(
         summary
@@ -1047,7 +1050,7 @@ async fn only_step_sends_one_request_and_is_summarized_at_its_own_index() {
 
 #[tokio::test]
 async fn dag_parallel_branches_join_and_merge_variables_deterministically() {
-    use crate::workspace::items::FlowStepKind;
+    use spanbay_model::items::FlowStepKind;
     let s_login = FlowStep {
         url_override: Some("http://stub/login".into()),
         extractions: vec![FlowExtraction {
@@ -1104,7 +1107,7 @@ async fn dag_parallel_branches_join_and_merge_variables_deterministically() {
         direct_scopes,
         |req: Request, vars: Vec<EnvironmentVariable>, _prepared: Option<()>| {
             let scopes = VariableScopes::new().with_local_vars(vars);
-            let resolved = crate::workspace::resolve_template_lenient(&req.url, &scopes);
+            let resolved = spanbay_model::resolve_template_lenient(&req.url, &scopes);
             seen_urls.lock().unwrap().push(resolved.clone());
             async move {
                 if resolved.contains("/login") {
@@ -1132,7 +1135,7 @@ async fn dag_parallel_branches_join_and_merge_variables_deterministically() {
 
 #[tokio::test]
 async fn dag_condition_router_matches_branch_and_skips_unmatched_subtree() {
-    use crate::workspace::items::{FlowBranch, FlowStepKind};
+    use spanbay_model::items::{FlowBranch, FlowStepKind};
     let s_order = FlowStep {
         url_override: Some("http://stub/order".into()),
         extractions: vec![FlowExtraction {
@@ -1255,7 +1258,7 @@ fn dag_cycle_detection_rejects_cyclic_flows_before_running() {
 
 #[tokio::test]
 async fn dag_halt_stops_later_ready_control_nodes() {
-    use crate::workspace::items::{FlowBranch, FlowStepKind};
+    use spanbay_model::items::{FlowBranch, FlowStepKind};
     let first = FlowStep {
         step_kind: FlowStepKind::Condition,
         branches: vec![FlowBranch {
@@ -1429,7 +1432,7 @@ async fn prepared_context_passes_once_on_true_condition_and_stays_isolated_acros
 
 #[tokio::test]
 async fn dag_stops_when_preparation_or_sending_is_cancelled() {
-    use crate::workspace::items::FlowStepKind;
+    use spanbay_model::items::FlowStepKind;
 
     let router = FlowStep {
         step_kind: FlowStepKind::Condition,

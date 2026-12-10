@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::workspace::items::{MockDataBucket, json_path_lookup, json_value_to_string};
-use crate::workspace::variables::{dynamic_variable_names, next_random};
-use crate::workspace::{VariableScopes, resolve_template_lenient};
+use spanbay_model::items::{MockDataBucket, json_path_lookup, json_value_to_string};
+use spanbay_model::variables::{dynamic_variable_names, next_random};
+use spanbay_model::{VariableScopes, resolve_template_lenient};
 
 use super::routing::{header_value, query_value};
 use super::template_extras::{faker_value, format_date, parse_date, random_between};

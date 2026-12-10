@@ -11,9 +11,7 @@ workspace = true
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
 spanbay-model = { path = "../spanbay-model" }
-spanbay-workbench = { path = "../spanbay-workbench" }
 spanbay-llm = { path = "../spanbay-llm" }
-spanbay-agent = { path = "../spanbay-agent" }
 spanbay-app = { path = "../spanbay-app" }
 spanbay-app-llm = { path = "../spanbay-app-llm" }
 spanbay-app-agent = { path = "../spanbay-app-agent" }

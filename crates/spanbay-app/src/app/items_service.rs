@@ -6,11 +6,11 @@
 //! whether one is set and can replace or clear it.
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::{workspace, write};
 
-use crate::error::AppError;
-use crate::workspace::WorkspaceId;
-use crate::workspace::models::{TlsCertificate, TlsCertificateId, TlsCertificateKind};
+use spanbay_base::error::AppError;
+use spanbay_model::WorkspaceId;
+use spanbay_model::models::{TlsCertificate, TlsCertificateId, TlsCertificateKind};
+use spanbay_store::{workspace, write};
 
 use super::{AppState, deleted_or_not_found, ensure_workspace_exists};
 

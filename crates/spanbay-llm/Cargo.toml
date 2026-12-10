@@ -17,6 +17,7 @@ test-support = [
     "spanbay-store/test-support",
 ]
 [dependencies]
+spanbay-attachments = { path = "../spanbay-attachments" }
 spanbay-base = { path = "../spanbay-base" }
 spanbay-model = { path = "../spanbay-model" }
 spanbay-store = { path = "../spanbay-store" }
@@ -44,6 +45,7 @@ tokio.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+spanbay-base = { path = "../spanbay-base", features = ["test-support"] }
 spanbay-llm-ops = { path = "../spanbay-llm-ops", features = ["test-support"] }
 spanbay-llm-domain = { path = "../spanbay-llm-domain", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }

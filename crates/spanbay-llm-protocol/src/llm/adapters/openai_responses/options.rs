@@ -3,15 +3,16 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubNativeTool, HubReasoning, HubRequest, HubResponseFormat, HubTool, HubToolChoice,
+};
+use spanbay_model::wire::ReasoningStyle;
+
 use super::WEB_SEARCH;
 use crate::llm::adapters::{
     EncodeCtx, as_u32, effort_str, insert_some, object, parse_effort, str_of,
 };
-use crate::llm::hub::{
-    HubNativeTool, HubReasoning, HubRequest, HubResponseFormat, HubTool, HubToolChoice,
-};
-use crate::llm::wire::ReasoningStyle;
-use spanbay_base::error::AppError;
 
 // --- Encoding toward an upstream ---
 

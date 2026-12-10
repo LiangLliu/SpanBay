@@ -9,29 +9,9 @@
 use serde::Serializer;
 use url::Url;
 
+use crate::error::AppError;
 /// What a stored or displayed proxy password is replaced with.
 pub const MASK: &str = "****";
-
-/// Secret reference of the password of `network.proxy_url` (Settings).
-pub const SETTINGS_PASSWORD_SECRET: &str = "network.proxy_password";
-
-/// Secret reference of the proxy password of request `request_id`.
-#[must_use]
-pub fn request_secret(request_id: &str) -> String {
-    format!("request.{request_id}.proxy_password")
-}
-
-/// Secret reference of the proxy password of global profile `profile_id`.
-#[must_use]
-pub fn profile_secret(profile_id: &str) -> String {
-    format!("profile.{profile_id}.proxy_password")
-}
-
-/// Secret reference of the proxy password of workspace environment `environment_id`.
-#[must_use]
-pub fn environment_secret(environment_id: &str) -> String {
-    format!("env.{environment_id}.proxy_password")
-}
 
 /// A proxy URL split for storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +231,31 @@ pub fn route(own: &str, global: &str, no_proxy: &[String], host: &str) -> ProxyR
     } else {
         ProxyRoute::Proxy(global.to_owned())
     }
+}
+
+/// Checks a proxy value: empty follows Settings, `direct` uses no proxy, anything else must be
+/// an `http`, `https`, `socks5` or `socks5h` proxy URL with a host.
+///
+/// # Errors
+/// [`AppError::Validation`] (never echoing the URL, which may carry credentials).
+pub fn validate_proxy_url(proxy_url: &str) -> Result<(), AppError> {
+    let proxy_url = proxy_url.trim();
+    if proxy_url.is_empty() || proxy_url.eq_ignore_ascii_case(DIRECT) {
+        return Ok(());
+    }
+    let invalid = || {
+        AppError::validation(
+            "invalid proxy URL: use http://, https://, socks5:// or socks5h:// with a host",
+        )
+    };
+    let usable = Url::parse(proxy_url).is_ok_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h")
+            && parsed.host_str().is_some()
+    });
+    if !usable {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

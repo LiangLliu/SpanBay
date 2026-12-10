@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use spanbay_base::error::AppError;
+use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
 const PRESETS_JSON: &str = include_str!("../../../../fixtures/llm-presets.json");
 

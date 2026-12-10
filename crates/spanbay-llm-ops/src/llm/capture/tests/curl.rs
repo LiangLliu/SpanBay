@@ -1,8 +1,9 @@
 //! Copy as curl.
 
+use spanbay_model::wire::Protocol;
+
 use super::{GATEWAY, PD_TOKEN, SK_KEY, bounded, captured, facts, pairs, raw};
 use crate::llm::capture::{CapturedBody, CurlKind, build_curl, redact_exchange};
-use crate::llm::wire::Protocol;
 
 fn gateway_curl() -> crate::llm::capture::CurlOutput {
     build_curl(&captured(), &facts(), CurlKind::Gateway, GATEWAY).unwrap()

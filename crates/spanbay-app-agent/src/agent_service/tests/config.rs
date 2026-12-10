@@ -5,10 +5,13 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 
 use serde_json::Value;
+
+use spanbay_agent::agent::mcp::{
+    AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, resolve_transport,
+};
 use spanbay_store::agent;
 
 use super::*;
-use crate::agent::mcp::{AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, resolve_transport};
 use crate::agent_service::{agent_folder_trust_set_impl, agent_mcp_server_test_impl};
 
 const GOOD_TOKEN: &str = "Bearer good-token-123456";
@@ -260,8 +263,8 @@ fn skills_import_toggle_remove_and_workspace_trust_gating() {
     );
 }
 
-fn listed_tool(name: &str, description: &str) -> crate::agent::mcp::McpTool {
-    crate::agent::mcp::McpTool {
+fn listed_tool(name: &str, description: &str) -> spanbay_agent::agent::mcp::McpTool {
+    spanbay_agent::agent::mcp::McpTool {
         name: name.to_owned(),
         description: description.to_owned(),
         input_schema: serde_json::json!({"type": "object", "properties": {}}),
@@ -272,7 +275,7 @@ fn listed_tool(name: &str, description: &str) -> crate::agent::mcp::McpTool {
 
 #[test]
 fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
-    use crate::agent::tools::AgentTool;
+    use spanbay_agent::agent::tools::AgentTool;
     let state = state();
     let mut server = agent_mcp_server_save_impl(&state, stdio_server("docs"), true).expect("saves");
     let tools = vec![listed_tool("read", "Reads a page")];
@@ -297,7 +300,7 @@ fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
     );
 
     // Explicit pin (what `agent_mcp_tool_review_impl` writes) clears drift for that tool.
-    let fp = crate::agent::mcp::tool_fingerprint(&tools[0]);
+    let fp = spanbay_agent::agent::mcp::tool_fingerprint(&tools[0]);
     state
         .db()
         .write(|tx| agent::pin_mcp_tools(tx, &server.id, &[("read".to_owned(), fp)]))
@@ -323,13 +326,17 @@ fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
     assert_eq!(drifted, vec!["read".to_owned()]);
 
     let transport = server.transport.clone();
-    let adapter =
-        crate::agent::mcp::McpToolAdapter::pinned(&server, transport, changed[0].clone(), true);
+    let adapter = spanbay_agent::agent::mcp::McpToolAdapter::pinned(
+        &server,
+        transport,
+        changed[0].clone(),
+        true,
+    );
     assert!(!adapter.spec().read_only);
     let settings = state.settings();
-    let cancel = crate::cancel::CancelToken::new();
-    let parts = crate::agent::tools::TestParts::default();
-    let ctx = crate::agent::tools::ToolContext::for_test(None, &settings, &cancel, &parts);
+    let cancel = spanbay_base::cancel::CancelToken::new();
+    let parts = spanbay_agent::agent::tools::TestParts::default();
+    let ctx = spanbay_agent::agent::tools::ToolContext::for_test(None, &settings, &cancel, &parts);
     let inspection = adapter
         .inspect(&ctx, &serde_json::json!({}))
         .expect("inspects");
@@ -383,7 +390,7 @@ fn deleting_a_server_removes_its_tool_policies_and_counts_them() {
         crate::agent_service::agent_tool_policy_set_impl(
             &state,
             &key,
-            Some(crate::agent::permissions::PermissionAction::Block),
+            Some(spanbay_agent::agent::permissions::PermissionAction::Block),
         )
         .expect("sets");
     }
@@ -463,7 +470,7 @@ fn session_create_refuses_spanbay_data_dir_and_skill_remove_cleans_flag() {
     // P2-7: SpanBay's own data_dir cannot be bound as a chat workspace.
     let err = crate::agent_service::agent_session_create_impl(
         &state,
-        crate::agent::model::AgentSessionInput {
+        spanbay_agent::agent::model::AgentSessionInput {
             workspace_dir: Some(data_dir.to_string_lossy().into_owned()),
             ..Default::default()
         },
@@ -508,10 +515,10 @@ fn message_attachment_cap_scales_with_max_file_mb() {
     .expect("updates max_file_mb");
     let store = crate::agent_service::store_for(&state).expect("store");
     let sha256 = store.put_blob(b"hello").expect("blob");
-    let att = crate::agent::model::AgentAttachment {
+    let att = spanbay_agent::agent::model::AgentAttachment {
         id: "att-big".to_owned(),
         sha256,
-        kind: crate::agent::model::AttachmentKind::Text,
+        kind: spanbay_agent::agent::model::AttachmentKind::Text,
         name: "big.txt".to_owned(),
         media_type: "text/plain".to_owned(),
         size_bytes: 60 * 1024 * 1024,
@@ -724,7 +731,10 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
         .get("Authorization")
         .expect("secret hint present");
     assert!(hint.has_secret);
-    assert_eq!(crate::agent::mcp::mask_secret_last4(&hint.hint), "••••9f2a");
+    assert_eq!(
+        spanbay_agent::agent::mcp::mask_secret_last4(&hint.hint),
+        "••••9f2a"
+    );
     assert!(
         !serde_json::to_string(&view)
             .unwrap()
@@ -888,13 +898,16 @@ async fn mcp_subscribe_delivers_live_status_on_save_and_test_works_for_sse() {
     });
 
     let state = state();
-    let events: Arc<std::sync::Mutex<Vec<crate::agent::mcp::McpStreamEvent>>> = Arc::default();
+    let events: Arc<std::sync::Mutex<Vec<spanbay_agent::agent::mcp::McpStreamEvent>>> =
+        Arc::default();
     let sub_id = crate::agent_service::agent_mcp_subscribe_impl(
         &state,
         Some(crate::agent_service::agent_mcp_last_seq(&state)),
         Arc::new({
             let events = Arc::clone(&events);
-            move |ev: crate::events::Sequenced<crate::agent::mcp::McpStreamEvent>| {
+            move |ev: spanbay_model::events::Sequenced<
+                spanbay_agent::agent::mcp::McpStreamEvent,
+            >| {
                 events.lock().unwrap().push(ev.event);
                 true
             }
@@ -918,7 +931,7 @@ async fn mcp_subscribe_delivers_live_status_on_save_and_test_works_for_sse() {
         let ready = seen.iter().any(|ev| {
             matches!(
                 ev,
-                crate::agent::mcp::McpStreamEvent::Status(s)
+                spanbay_agent::agent::mcp::McpStreamEvent::Status(s)
                     if s.server_id == saved.id
                         && s.status == McpServerStatus::Running
                         && s.tool_count == Some(1)

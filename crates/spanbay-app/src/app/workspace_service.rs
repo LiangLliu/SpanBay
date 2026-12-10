@@ -4,15 +4,14 @@
 //! or write saved configuration, with no UI or dialog code involved.
 
 use spanbay_base::crypto::{hex_lower, sha256};
+use spanbay_base::error::AppError;
+use spanbay_model::{
+    Collection, CollectionId, EnvironmentVariable, Folder, FolderId, Request, RequestId, Workspace,
+    WorkspaceId,
+};
 use spanbay_store::{
     workspace,
     workspace::{collection_revision, globals_revision},
-};
-
-use crate::error::AppError;
-use crate::workspace::{
-    Collection, CollectionId, EnvironmentVariable, Folder, FolderId, Request, RequestId, Workspace,
-    WorkspaceId,
 };
 
 use super::environment_service::{ensure_revision, redact_variables, variables_from_rows};

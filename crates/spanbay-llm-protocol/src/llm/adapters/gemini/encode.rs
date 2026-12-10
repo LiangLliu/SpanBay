@@ -3,18 +3,19 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubCitation, HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest,
+    HubResponse, HubRole, signature_usable,
+};
+use spanbay_model::wire::{Protocol, ReasoningStyle};
+
 use super::{
     DUMMY_THOUGHT_SIGNATURE, candidate, candidates_body, client_signature, config, encode_finish,
     encode_usage, function_call_part, function_response, grounding, inline_data_part, text_part,
     thought_part,
 };
 use crate::llm::adapters::{EncodeCtx, WEB_SEARCH_TOOL_NAME, object};
-use crate::llm::hub::{
-    HubCitation, HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest,
-    HubResponse, HubRole, signature_usable,
-};
-use crate::llm::wire::{Protocol, ReasoningStyle};
-use spanbay_base::error::AppError;
 
 /// The `generateContent` request body of a hub request.
 pub(super) fn request(req: &HubRequest, ctx: &EncodeCtx<'_>) -> Result<Value, AppError> {

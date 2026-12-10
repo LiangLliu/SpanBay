@@ -26,8 +26,8 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 
-use crate::events::{EventSink, MockLogEvent};
-use crate::workspace::items::{
+use spanbay_model::events::{EventSink, MockLogEvent};
+use spanbay_model::items::{
     MockFault, MockLogOutcome, MockPhaseTiming, MockServer, MockTransactionLog,
 };
 
@@ -89,6 +89,18 @@ pub enum MockStartError {
     /// The server runtime could not be started.
     #[error("failed to start the mock server thread: {source}")]
     Thread { source: std::io::Error },
+}
+
+impl From<MockStartError> for spanbay_base::error::AppError {
+    fn from(error: MockStartError) -> Self {
+        let message = error.to_string();
+        match error {
+            MockStartError::PortInUse { .. } | MockStartError::Ipv6PortInUse { .. } => {
+                Self::conflict(message)
+            }
+            _ => Self::io(message),
+        }
+    }
 }
 
 /// Why a log subscription was refused.
@@ -684,8 +696,8 @@ async fn serve(
     let listener = match tokio::net::TcpListener::from_std(listener) {
         Ok(listener) => listener,
         Err(error) => {
-            crate::logging::log_line(
-                crate::logging::LogLevel::Error,
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Error,
                 "mock.server",
                 &format!("could not register the listener: {error}"),
             );
@@ -695,8 +707,8 @@ async fn serve(
     let ipv6 = ipv6.and_then(|ipv6| match tokio::net::TcpListener::from_std(ipv6) {
         Ok(ipv6) => Some(ipv6),
         Err(error) => {
-            crate::logging::log_line(
-                crate::logging::LogLevel::Warn,
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
                 "mock.server",
                 &format!("could not register the IPv6 listener: {error}"),
             );
@@ -732,8 +744,8 @@ async fn serve(
                     state.accepted.fetch_add(1, Ordering::SeqCst);
                 }
                 Err(error) => {
-                    crate::logging::log_line(
-                        crate::logging::LogLevel::Warn,
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Warn,
                         "mock.server",
                         &format!("accept failed: {error}"),
                     );
@@ -808,7 +820,8 @@ fn host_allowed(headers: &http::HeaderMap, bound: SocketAddr, extra: &[String]) 
         return false;
     };
     let host = authority.host();
-    crate::net_guard::classify_host_literal(host) == Some(crate::net_guard::HostClass::Loopback)
+    spanbay_base::net_guard::classify_host_literal(host)
+        == Some(spanbay_base::net_guard::HostClass::Loopback)
         || host.trim_matches(['[', ']']) == bound.ip().to_string()
         || extra
             .iter()

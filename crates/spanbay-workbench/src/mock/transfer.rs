@@ -13,9 +13,8 @@ use thiserror::Error;
 
 use spanbay_base::secrets::is_secret_header_name;
 use spanbay_model::credentials::{UrlPart, is_literal, url_credentials};
-
-use crate::workspace::items::{MockBodySource, MockServer};
-use crate::workspace::models::KeyValue;
+use spanbay_model::items::MockServer;
+use spanbay_model::models::KeyValue;
 
 /// `format` value of an export file.
 pub const EXPORT_FORMAT: &str = "spanbay-mock-servers";
@@ -113,20 +112,6 @@ fn strip_url(url: &mut String) -> usize {
         stripped += 1;
     }
     stripped
-}
-
-/// The local file paths the responses of `server` serve as bodies, in route order without
-/// duplicates. Imported content is not authorization: importers name these paths in a warning so
-/// the user sees which local files the mock exposes once started.
-pub fn file_body_paths(server: &MockServer) -> Vec<&str> {
-    let mut paths: Vec<&str> = Vec::new();
-    for response in server.routes.iter().flat_map(|route| &route.responses) {
-        let path = response.body.trim();
-        if response.body_source == Some(MockBodySource::File) && !paths.contains(&path) {
-            paths.push(path);
-        }
-    }
-    paths
 }
 
 /// Parses an export file, checking `format` and `version` before reading the servers, so a file

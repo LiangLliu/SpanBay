@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 
 use url::Url;
 
-use crate::workspace::models::KeyValue;
+use spanbay_model::models::KeyValue;
 
 use super::super::proxy::ensure_target_allowed;
 use super::super::server::MockServerManager;
@@ -24,7 +24,7 @@ fn redirecting_upstream(manager: &MockServerManager, location: &str) -> std::net
     manager.start(upstream).expect("upstream should start")
 }
 
-fn proxying_to(base_url: String) -> crate::workspace::items::MockServer {
+fn proxying_to(base_url: String) -> spanbay_model::items::MockServer {
     let mut downstream = server(Vec::new());
     downstream.proxy_enabled = true;
     downstream.proxy_base_url = base_url;
@@ -177,8 +177,8 @@ fn target_guard_and_outbound_client_refuse_link_local_and_metadata() {
 
 #[test]
 fn cross_site_writes_are_refused_before_buckets_callbacks_and_proxy() {
-    use crate::workspace::items::{MockCallback, MockDataBucket};
-    use crate::workspace::models::HttpMethod;
+    use spanbay_model::items::{MockCallback, MockDataBucket};
+    use spanbay_model::models::HttpMethod;
 
     let sink_manager = MockServerManager::new();
     let mut sink = server(vec![route(

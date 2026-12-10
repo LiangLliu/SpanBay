@@ -2,12 +2,13 @@
 
 use serde_json::Value;
 
+use spanbay_model::models::{
+    ApiKeyLocation, Assertion, AuthConfig, FolderId, FormPart, KeyValue, RawLanguage, RequestBody,
+};
+
 use super::helpers::{RequestDraft, non_empty_or, parse_json};
 use super::tree::{TreeBuilder, method_or_get, note_count, rows, text};
 use super::{ImportError, ImportedCollection};
-use crate::workspace::models::{
-    ApiKeyLocation, Assertion, AuthConfig, FolderId, FormPart, KeyValue, RawLanguage, RequestBody,
-};
 
 /// Imports a Bruno collection exported as JSON (Collection › Share › Bruno Collection): folders,
 /// HTTP and GraphQL requests, query and path parameters, headers, bodies, auth (the collection's
@@ -210,7 +211,7 @@ impl Walker {
         request.test_script = post;
         request.assertions = assertions;
         if graphql {
-            request.protocol = crate::workspace::models::ProtocolKind::Graphql;
+            request.protocol = spanbay_model::models::ProtocolKind::Graphql;
         }
         Ok(())
     }

@@ -7,13 +7,14 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_agent::agent::model::AgentToolPolicy;
+use spanbay_agent::agent::permissions::{
+    NO_TOOL_ALLOW, PINNED_RULES, PermissionAction, PermissionRule,
+};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
 use spanbay_store::agent;
-
-use crate::agent::model::AgentToolPolicy;
-use crate::agent::permissions::{NO_TOOL_ALLOW, PINNED_RULES, PermissionAction, PermissionRule};
-use crate::error::AppError;
-
-use crate::app::AppState;
 
 /// One safety rule as the settings page lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +50,7 @@ pub fn agent_tool_policy_set_impl(
     if policy == Some(PermissionAction::Allow)
         && NO_TOOL_ALLOW
             .iter()
-            .any(|tool| crate::agent::permissions::glob_match(tool_key, tool))
+            .any(|tool| spanbay_agent::agent::permissions::glob_match(tool_key, tool))
     {
         return Err(AppError::validation(format!(
             "`{tool_key}` can only be allowed once or with a narrow rule, never as a whole tool"
@@ -85,11 +86,12 @@ pub fn agent_permission_rule_list_impl(
 ) -> Result<Vec<PermissionRule>, AppError> {
     let mut rules = agent::list_permission_rules(&*state.db().conn()?, session_id)?;
     if let Some(dir) = workspace_dir {
-        let target = crate::platform::normalize_display_path(Path::new(dir));
+        let target = spanbay_base::platform::normalize_display_path(Path::new(dir));
         rules.retain(|rule| {
             rule.workspace_dir.as_deref().is_none_or(|own| {
-                Path::new(&crate::platform::normalize_display_path(Path::new(own)))
-                    == Path::new(&target)
+                Path::new(&spanbay_base::platform::normalize_display_path(Path::new(
+                    own,
+                ))) == Path::new(&target)
             })
         });
     }

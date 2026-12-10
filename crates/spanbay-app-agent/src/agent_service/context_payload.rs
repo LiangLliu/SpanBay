@@ -31,34 +31,35 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use spanbay_base::proxy_url;
-use spanbay_model::items::{Flow, FlowStepKind, MockRouteType, MockServer};
-use spanbay_store::agent;
-
-use crate::agent::attachments::{INLINE_TEXT_LIMIT, count_lines};
-use crate::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
-use crate::agent::model::{
+use spanbay_agent::agent::attachments::INLINE_TEXT_LIMIT;
+use spanbay_agent::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
+use spanbay_agent::agent::model::{
     AgentMessage, AgentRole, AgentSession, MessageContextRef, context_block_label, sanitize_attr,
 };
-use crate::agent::tools::fs::{
+use spanbay_agent::agent::tools::fs::{
     PathGuard, ResolvedPath, approval_reason, canonical_workspace, check_workspace,
     relative_display,
 };
-use crate::agent::tools::fs_safe;
-use crate::agent::untrusted::{envelope_tags, sanitize_untrusted};
+use spanbay_agent::agent::tools::fs_safe;
+use spanbay_agent::agent::untrusted::{envelope_tags, sanitize_untrusted};
+use spanbay_app::app::AppState;
+use spanbay_attachments::count_lines;
+use spanbay_base::error::AppError;
+use spanbay_base::proxy_url;
+use spanbay_base::secrets::redact_secrets;
+use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::items::{Flow, FlowStepKind, MockRouteType, MockServer};
+use spanbay_model::models::{
+    Environment, ExecutionHistoryEntry, FormPart, KeyValue, Request, RequestBody,
+};
+use spanbay_model::{EnvironmentId, HistoryEntryId, RequestId, WorkspaceId};
+use spanbay_store::agent;
+
 use crate::agent_tools::spanbay::{
     NamedSecret, all_secrets, is_credential_header, is_credential_row,
     redact_for_model_with_needles, row_value_shown, template_only, vault_redaction_needles,
     workspace_secrets,
 };
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::llm::hub::HubPart;
-use crate::secrets::redact_secrets;
-use crate::workspace::models::{
-    Environment, ExecutionHistoryEntry, FormPart, KeyValue, Request, RequestBody,
-};
-use crate::workspace::{EnvironmentId, HistoryEntryId, RequestId, WorkspaceId};
 
 /// Most bytes of a SpanBay object `@` mention.
 const MENTION_TOTAL: usize = 8 * 1024;
@@ -1703,7 +1704,7 @@ mod tests {
             remaining_file_budget,
         )
     }
-    use crate::workspace::models::HttpMethod;
+    use spanbay_model::models::HttpMethod;
 
     fn secrets() -> Vec<NamedSecret> {
         vec![NamedSecret {
@@ -2203,12 +2204,12 @@ mod tests {
 
     #[test]
     fn environment_flow_mock_and_chat_session_render_redacted_summaries() {
-        use crate::agent::model::AgentSessionInput;
-        use crate::workspace::models::{Environment, EnvironmentVariable, Workspace};
+        use spanbay_agent::agent::model::AgentSessionInput;
         use spanbay_model::items::{
             Flow, FlowOptions, FlowStep, FlowStepKind, MockResponse, MockResponseMode, MockRoute,
             MockRouteType, MockRulesOperator, MockServer,
         };
+        use spanbay_model::models::{Environment, EnvironmentVariable, Workspace};
 
         let state = AppState::open_in_memory().unwrap();
         let ws = Workspace::new("ws_ctx", "Demo").unwrap();
@@ -2664,8 +2665,8 @@ mod tests {
 
     #[test]
     fn spanbay_objects_redact_headers_spaced_kv_form_fields_userinfo_and_all_vault_secrets() {
-        use crate::workspace::models::{Environment, EnvironmentVariable, Workspace};
         use spanbay_model::items::{Flow, FlowOptions, MockCallback, MockServer};
+        use spanbay_model::models::{Environment, EnvironmentVariable, Workspace};
 
         let state = AppState::open_in_memory().unwrap();
         let ws = Workspace::new("ws_red", "Red").unwrap();
@@ -2873,9 +2874,9 @@ mod tests {
 
     #[test]
     fn cross_workspace_and_unbound_object_refs_are_rejected() {
-        use crate::agent::model::AgentSessionInput;
-        use crate::workspace::models::{Environment, Workspace};
+        use spanbay_agent::agent::model::AgentSessionInput;
         use spanbay_model::items::{Flow, FlowOptions, MockServer};
+        use spanbay_model::models::{Environment, Workspace};
 
         let state = AppState::open_in_memory().unwrap();
         let ws_a = Workspace::new("ws_a", "A").unwrap();

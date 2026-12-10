@@ -5,6 +5,18 @@
 use rusqlite::{Connection, Row, params};
 use serde::de::DeserializeOwned;
 
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_base::proxy_url::validate_proxy_url;
+use spanbay_llm_domain::llm::providers::{
+    Provider, SaveProviderOptions, heal_new_api_tie, next_stamp, origin_label, outbound_hosts,
+    unknown_family, validate_base_url, validate_extra_headers, validate_name,
+    validate_provider_chars, validate_relative_path,
+};
+use spanbay_model::variables::{
+    VariableScopes, contains_global_ref, resolve_global_template, resolve_global_template_lenient,
+};
+use spanbay_model::wire::{GatewayFamily, Quirks};
+
 use super::identity::{Purged, bury, provider_name_holder, purge_references, rename_recorded};
 use super::key_secrets::{delete_key_secrets, management_token_secret};
 use super::keys::list_keys;
@@ -16,16 +28,6 @@ use super::{enum_from_text, enum_text, flag, from_json, json_text};
 use crate::secrets;
 use crate::workspace::resolve_global_scopes;
 use crate::{StorageError, Tx};
-use spanbay_base::error::{AppError, ErrorCode};
-use spanbay_llm_domain::llm::providers::{
-    Provider, SaveProviderOptions, heal_new_api_tie, next_stamp, origin_label, outbound_hosts,
-    unknown_family, validate_base_url, validate_extra_headers, validate_name,
-    validate_provider_chars, validate_proxy_url, validate_relative_path,
-};
-use spanbay_model::variables::{
-    VariableScopes, contains_global_ref, resolve_global_template, resolve_global_template_lenient,
-};
-use spanbay_model::wire::{GatewayFamily, Quirks};
 
 const PROVIDER_COLUMNS: &str = "p.id, p.name, p.preset_id, p.category, p.base_url, p.auth, p.endpoints_json, \
      p.models_endpoint, p.quirks_json, p.enabled, p.position, p.notes, p.created_at_ms, p.updated_at_ms, p.proxy_url, \

@@ -1,5 +1,24 @@
 //! Request authentication: the OAuth 2.0 token request, Digest challenge answering, AWS SigV4 signing and credential masking.
 
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+use reqwest::header::{CONTENT_TYPE, HeaderName};
+use reqwest::redirect::Policy;
+use reqwest::{Method, RequestBuilder};
+use serde_json::Value;
+use url::Url;
+use url::form_urlencoded::Serializer;
+
+use spanbay_base::crypto;
+use spanbay_base::url_encode::encode_path_segment;
+use spanbay_model::{
+    ApiKeyLocation, AuthConfig, KeyValue, OAuth2ClientAuth, Request, VariableScopes,
+};
+
 use crate::executor::body::BodyKind;
 use crate::executor::client::matching_client_certificate;
 use crate::executor::probe::{ConnectProbe, ProbedResolver};
@@ -10,23 +29,6 @@ use crate::executor::types::{
     AuxiliaryNetwork, ExecutionError, ExecutionHeader, ExecutionResult, ExecutorOptions,
     GuardRefusal, ResolveGuard, truncate_message,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use reqwest::header::{CONTENT_TYPE, HeaderName};
-use reqwest::redirect::Policy;
-use reqwest::{Method, RequestBuilder};
-use serde_json::Value;
-use spanbay_base::crypto;
-use spanbay_base::secrets::REDACTED;
-use spanbay_base::url_encode::encode_path_segment;
-use spanbay_model::{
-    ApiKeyLocation, AuthConfig, KeyValue, OAuth2ClientAuth, Request, VariableScopes,
-};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-use url::Url;
-use url::form_urlencoded::Serializer;
 
 /// What a token endpoint answered; the token fields are credentials: never print or log them.
 pub struct TokenGrant {
@@ -317,16 +319,6 @@ pub fn auth_header_pairs(
 /// Whether `key` names the `Authorization` header (case-insensitive).
 pub(super) fn is_authorization_header(key: &str) -> bool {
     key.eq_ignore_ascii_case("authorization") || key.eq_ignore_ascii_case("proxy-authorization")
-}
-
-/// Captured credentials keep only their scheme (`Basic ••••••`); cookies are fully masked.
-pub(super) fn mask_credential_header(value: &str) -> String {
-    match value.split_once(' ') {
-        Some((scheme, _)) if !scheme.is_empty() && !scheme.contains('=') => {
-            format!("{scheme} {REDACTED}")
-        }
-        _ => REDACTED.to_owned(),
-    }
 }
 
 pub(super) struct AwsCredentials {

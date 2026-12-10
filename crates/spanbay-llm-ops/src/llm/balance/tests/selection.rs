@@ -234,7 +234,7 @@ async fn reports_carry_the_evidence_grade_of_their_adapter() {
 
 #[test]
 fn preset_balance_adapters_parse() {
-    for (_, adapter) in crate::llm::presets::BALANCE_ADAPTERS {
+    for (_, adapter) in spanbay_llm_domain::llm::presets::BALANCE_ADAPTERS {
         assert!(AdapterId::parse(adapter).is_some(), "{adapter}");
     }
 }

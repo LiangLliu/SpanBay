@@ -1,7 +1,7 @@
 //! Attachment use-cases: put a file or bytes, describe and read dropped files, read one back,
 //! thumbnails, PDF text, journal blobs, collecting unused blobs, and the retention purges.
 //!
-//! Single responsibility: connect `crate::agent::attachments` (the blob store, sniffing, PDF text)
+//! Single responsibility: connect `spanbay_agent::agent::attachments` (the blob store, sniffing, PDF text)
 //! to the attachment rows in the store and the `ai.agent.{max_image_mb, max_file_mb}` settings, and
 //! offer the run service the helpers it needs: loading sendable attachments for a new message and
 //! resolving references in a request. Everything is synchronous (a shell wraps the calls that
@@ -18,19 +18,18 @@ use std::path::Path;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
-use spanbay_store::agent;
 
-use crate::agent::attachments::{
-    AttachmentStore, DocumentSupport, blobs_lock, extract_pdf_text, resolve_attachment_refs, sniff,
+use spanbay_agent::agent::attachments::{
+    DocumentSupport, content_to_attachment_kind, resolve_attachment_refs,
 };
-use crate::agent::model::{AgentAttachment, AttachmentKind};
-use crate::error::AppError;
-use crate::llm::hub::HubMessage;
-use crate::platform::portable_file_name;
-
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms};
-
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_attachments::{AttachmentStore, ContentKind, blobs_lock, extract_pdf_text, sniff};
+use spanbay_base::error::AppError;
+use spanbay_base::platform::portable_file_name;
+use spanbay_llm::llm::hub::HubMessage;
+use spanbay_model::agent::{AgentAttachment, AttachmentKind};
+use spanbay_store::agent;
 /// Longest display name kept, in characters.
 const MAX_NAME_CHARS: usize = 255;
 
@@ -101,7 +100,7 @@ fn validate_thumb(thumb_data_url: &str) -> Result<(), AppError> {
         )));
     }
     let fits = sniff(&bytes, "", "")
-        .filter(|sniffed| sniffed.kind == AttachmentKind::Image)
+        .filter(|sniffed| sniffed.kind == ContentKind::Image)
         .and_then(|sniffed| sniffed.width.zip(sniffed.height))
         .is_some_and(|(width, height)| width.max(height) <= MAX_THUMB_EDGE_PX);
     if !fits {
@@ -149,7 +148,7 @@ fn put(
 ) -> Result<AgentAttachment, AppError> {
     if let Some(thumb) = &thumb_data_url {
         validate_thumb(thumb)?;
-        if !sniff(bytes, name, hint).is_some_and(|sniffed| sniffed.kind == AttachmentKind::Image) {
+        if !sniff(bytes, name, hint).is_some_and(|sniffed| sniffed.kind == ContentKind::Image) {
             return Err(AppError::validation("only an image has a thumbnail"));
         }
     }
@@ -157,12 +156,12 @@ fn put(
     let _guard = blobs_lock();
     let ingested = store.ingest(&name, hint, bytes)?;
     let row = AgentAttachment {
-        id: new_entity_id("att"),
+        id: prefixed_uuid_id("att"),
         sha256: ingested.sha256,
         name,
         media_type: ingested.media_type,
         size_bytes: ingested.size_bytes,
-        kind: ingested.kind,
+        kind: content_to_attachment_kind(ingested.kind),
         width: ingested.width,
         height: ingested.height,
         thumb_data_url,
@@ -194,7 +193,7 @@ pub fn agent_attachment_put_path_impl(
     }
     let name = name.unwrap_or_else(|| portable_file_name(path).to_owned());
     let bytes = read_file(&store, file)?;
-    if sniff(&bytes, &name, "").is_some_and(|sniffed| sniffed.kind == AttachmentKind::Image) {
+    if sniff(&bytes, &name, "").is_some_and(|sniffed| sniffed.kind == ContentKind::Image) {
         return Err(AppError::validation(format!(
             "{name} is an image: images are stored from the window as bytes, not by path"
         )));
@@ -351,12 +350,12 @@ fn extracted_text_for(
     let _guard = blobs_lock();
     let ingested = store.ingest(&name, "text/plain", text.as_bytes()).ok()?;
     let row = AgentAttachment {
-        id: new_entity_id("att"),
+        id: prefixed_uuid_id("att"),
         sha256: ingested.sha256,
         name,
         media_type: ingested.media_type,
         size_bytes: ingested.size_bytes,
-        kind: ingested.kind,
+        kind: content_to_attachment_kind(ingested.kind),
         width: None,
         height: None,
         thumb_data_url: None,
@@ -507,7 +506,7 @@ fn open_regular(path: &Path) -> Result<(File, u64), AppError> {
 }
 
 /// Names a dropped or picked path: its kind, size and display name. The path should be one the
-/// shell resolved ([`crate::agent::attachments::PathGrants`]); a folder is `Folder` and a path
+/// shell resolved ([`spanbay_agent::agent::attachments::PathGrants`]); a folder is `Folder` and a path
 /// that does not exist `NotFound`.
 ///
 /// # Errors
@@ -535,10 +534,10 @@ pub fn agent_attachment_describe_path_impl(path: &Path) -> Result<PickedFile, Ap
         .map_err(|error| AppError::io(format!("{shown}: {error}")))?;
     let kind = match sniff(&head, &name, "") {
         Some(sniffed) => match sniffed.kind {
-            AttachmentKind::Image => PickedKind::Image,
-            AttachmentKind::Pdf => PickedKind::Pdf,
+            ContentKind::Image => PickedKind::Image,
+            ContentKind::Pdf => PickedKind::Pdf,
             // A text file is valid UTF-8 as a whole; a first block cut mid-character still is.
-            AttachmentKind::Text => PickedKind::Text,
+            ContentKind::Text => PickedKind::Text,
         },
         None if size_bytes > SNIFF_BYTES && std::str::from_utf8(&head).is_err() => {
             // The 64 KiB cut may split a character: the block is text when only its end is bad.
@@ -594,8 +593,7 @@ pub fn agent_attachment_read_image_impl(
             "the image grew past the size limit while it was read",
         ));
     }
-    let is_image =
-        sniff(&bytes, "", "").is_some_and(|sniffed| sniffed.kind == AttachmentKind::Image);
+    let is_image = sniff(&bytes, "", "").is_some_and(|sniffed| sniffed.kind == ContentKind::Image);
     if !is_image {
         return Err(AppError::validation(format!(
             "{} is not an image (PNG, JPEG, WebP or GIF)",

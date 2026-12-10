@@ -3,6 +3,10 @@
 //! definition. Every seeded secret stays masked.
 
 use serde_json::json;
+
+use spanbay_agent::agent::limits::GET_REQUEST_BODY_BYTES;
+use spanbay_agent::agent::tools::{AgentTool, ToolClass};
+use spanbay_llm::llm::probe::test_support::Reply;
 use spanbay_store::{agent, workspace, write};
 
 use super::super::{
@@ -10,9 +14,6 @@ use super::super::{
     SendRequestTool,
 };
 use super::support::{SESSION, TOKEN, WS_A, World, add_provider, call, json_of, log_row, text};
-use crate::agent::limits::GET_REQUEST_BODY_BYTES;
-use crate::agent::tools::{AgentTool, ToolClass};
-use crate::llm::probe::test_support::Reply;
 
 const RESPONSE_BODY: &str = "{\"invoice\":\"INV-1001\",\"card\":\"4111-1111-1111-1111\"}";
 
@@ -91,14 +92,14 @@ async fn get_trace_cannot_read_the_history_of_another_workspace() {
     let (world, _) = sent_world().await;
     // A row of workspace B, planted straight into the store.
     let entry = {
-        let request = crate::workspace::models::Request::new(
+        let request = spanbay_model::models::Request::new(
             "req_other",
             "ws_b",
             "GET /secret",
             "https://other.test/x",
         )
         .unwrap();
-        crate::workspace::ExecutionHistoryEntry::from_success(
+        spanbay_model::ExecutionHistoryEntry::from_success(
             "hist_other_1",
             &request,
             None,
@@ -200,11 +201,11 @@ async fn list_requests_filters_by_collection_folder_method_and_text() {
             ("req_post", "POST /refunds", "{{base_url}}/refunds"),
             ("req_loose", "Loose", "{{base_url}}/loose"),
         ] {
-            let mut request = crate::workspace::models::Request::new(id, WS_A, name, url).unwrap();
+            let mut request = spanbay_model::models::Request::new(id, WS_A, name, url).unwrap();
             if id == "req_post" {
-                request.method = crate::workspace::models::HttpMethod::Post;
+                request.method = spanbay_model::models::HttpMethod::Post;
                 request.collection_id =
-                    Some(crate::workspace::models::CollectionId::new("col_a").unwrap());
+                    Some(spanbay_model::models::CollectionId::new("col_a").unwrap());
             }
             write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
         }
@@ -425,12 +426,12 @@ async fn the_workbench_read_tools_show_names_and_references_but_never_a_secret_v
     let world = World::new().await;
     {
         let store = world.state.db().conn().unwrap();
-        let id = |id: &str| crate::workspace::RequestId::new(id).unwrap();
-        let workspace = crate::workspace::WorkspaceId::new(WS_A).unwrap();
+        let id = |id: &str| spanbay_model::RequestId::new(id).unwrap();
+        let workspace = spanbay_model::WorkspaceId::new(WS_A).unwrap();
         let mut request = workspace::get_request(&store, &workspace, &id("req_inv"))
             .unwrap()
             .unwrap();
-        let row = |key: &str, value: &str| crate::workspace::KeyValue {
+        let row = |key: &str, value: &str| spanbay_model::KeyValue {
             key: key.to_owned(),
             value: value.to_owned(),
             enabled: true,
@@ -440,10 +441,10 @@ async fn the_workbench_read_tools_show_names_and_references_but_never_a_secret_v
         request.headers.push(row("Accept", "application/json"));
         request.query_params = vec![row("api_key", "literal-q-0042"), row("page", "2")];
         let tail = "x".repeat(GET_REQUEST_BODY_BYTES);
-        request.body = crate::workspace::RequestBody::Json {
+        request.body = spanbay_model::RequestBody::Json {
             content: format!("{{\"card\":\"{TOKEN}\",\"pad\":\"{tail}\"}}"),
         };
-        request.assertions = vec![crate::workspace::models::Assertion::StatusEquals { value: 200 }];
+        request.assertions = vec![spanbay_model::models::Assertion::StatusEquals { value: 200 }];
         write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
     }
     let by_id = call(
@@ -565,7 +566,7 @@ async fn the_workbench_read_tools_show_names_and_references_but_never_a_secret_v
 async fn history_pages_by_cursor_and_filters_by_status_and_origin() {
     let world = World::with(|seen| {
         let code = if seen.path.contains("bad") { 500 } else { 200 };
-        crate::llm::probe::test_support::Reply::json(code, &json!({"ok": code == 200}))
+        spanbay_llm::llm::probe::test_support::Reply::json(code, &json!({"ok": code == 200}))
     })
     .await;
     for path in ["a", "b", "bad"] {
@@ -641,10 +642,9 @@ async fn history_pages_by_cursor_and_filters_by_status_and_origin() {
 async fn a_history_page_over_the_size_cap_ends_early_and_the_cursor_skips_no_row() {
     let world = World::new().await;
     let long = format!("https://api.test/{}", "p".repeat(600));
-    let request =
-        crate::workspace::models::Request::new("req_inv", WS_A, "GET long", &long).unwrap();
+    let request = spanbay_model::models::Request::new("req_inv", WS_A, "GET long", &long).unwrap();
     for n in 0..50 {
-        let entry = crate::workspace::ExecutionHistoryEntry::from_success(
+        let entry = spanbay_model::ExecutionHistoryEntry::from_success(
             format!("hist_long_{n:02}"),
             &request,
             None,

@@ -40,6 +40,18 @@ pub enum WorkspaceError {
     InvalidExample { reason: String },
 }
 
+impl From<WorkspaceError> for spanbay_base::error::AppError {
+    fn from(error: WorkspaceError) -> Self {
+        let message = error.to_string();
+        match error {
+            WorkspaceError::UnsupportedCookieJarFormat { .. }
+            | WorkspaceError::UnsupportedCookieJarVersion { .. } => Self::unsupported(message),
+            WorkspaceError::CookieJarWorkspaceMismatch { .. } => Self::conflict(message),
+            _ => Self::validation(message),
+        }
+    }
+}
+
 /// Trims an entity id, rejecting blank values.
 pub fn validate_id(entity: &'static str, value: &str) -> Result<String, WorkspaceError> {
     let trimmed = value.trim();

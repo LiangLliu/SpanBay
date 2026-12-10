@@ -13,7 +13,6 @@
 //! Nothing above it may be named from here.
 
 pub mod assertions;
-mod error_convert;
 pub mod executor;
 mod json_schema;
 pub mod oauth;

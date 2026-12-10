@@ -19,6 +19,27 @@ use spanbay_base::secrets::{REDACT_QUERY_KEYS, is_secret_header_name};
 use crate::items::{FlowBodyKind, FlowStep};
 use crate::models::{AuthConfig, KeyValue, Request, RequestBody};
 
+/// Secret reference of the password of `network.proxy_url` (Settings).
+pub const SETTINGS_PASSWORD_SECRET: &str = "network.proxy_password";
+
+/// Secret reference of the proxy password of request `request_id`.
+#[must_use]
+pub fn request_secret(request_id: &str) -> String {
+    format!("request.{request_id}.proxy_password")
+}
+
+/// Secret reference of the proxy password of global profile `profile_id`.
+#[must_use]
+pub fn profile_secret(profile_id: &str) -> String {
+    format!("profile.{profile_id}.proxy_password")
+}
+
+/// Secret reference of the proxy password of workspace environment `environment_id`.
+#[must_use]
+pub fn environment_secret(environment_id: &str) -> String {
+    format!("env.{environment_id}.proxy_password")
+}
+
 /// Whether a query parameter, form field or variable named `name` carries a credential (`key`,
 /// `signature`, `client_secret`, `x-api-key`, `db_password`).
 #[must_use]

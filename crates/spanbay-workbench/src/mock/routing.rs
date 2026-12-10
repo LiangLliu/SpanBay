@@ -5,13 +5,13 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-use crate::workspace::items::{
+use spanbay_model::items::{
     MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRule, MockRuleOperator,
     MockRuleTarget, MockRulesOperator, MockSelection, MockSelectionKind, MockServer,
     json_path_lookup, json_value_to_string,
 };
-use crate::workspace::models::HttpMethod;
-use crate::workspace::variables::next_random;
+use spanbay_model::models::HttpMethod;
+use spanbay_model::variables::next_random;
 
 use super::http::ParsedRequest;
 use super::server::lock;
@@ -287,10 +287,10 @@ fn evaluate_rule(rule: &MockRule, context: &RuleContext<'_>) -> bool {
         MockRuleOperator::Contains => target.is_some_and(|value| value.contains(&rule.value)),
         MockRuleOperator::StartsWith => target.is_some_and(|value| value.starts_with(&rule.value)),
         MockRuleOperator::Regex => {
-            target.is_some_and(|value| crate::regex::is_match(&rule.value, &value, false))
+            target.is_some_and(|value| spanbay_base::regex::is_match(&rule.value, &value, false))
         }
         MockRuleOperator::RegexIgnoreCase => {
-            target.is_some_and(|value| crate::regex::is_match(&rule.value, &value, true))
+            target.is_some_and(|value| spanbay_base::regex::is_match(&rule.value, &value, true))
         }
         MockRuleOperator::Exists => target.is_some(),
         MockRuleOperator::Null => target.is_none_or(|value| value.trim().is_empty()),

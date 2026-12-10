@@ -8,15 +8,15 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     px,
 };
-use spanbay_desktop::core::model::EnvironmentVariable;
-use spanbay_desktop::core::model::dotenv::{diff_dotenv, format_dotenv, parse_dotenv};
 
+use spanbay_desktop::core::model::EnvironmentVariable;
+use spanbay_desktop::dotenv::{diff_dotenv, format_dotenv, parse_dotenv};
+
+use super::state::{EditableVarRow, EnvironmentsView, VarEditTarget};
 use crate::ui::{
     Tone, UiIcon, alert_banner, badge, btn_primary, btn_secondary, card, choice_chip, code_editor,
     h_row, icon_xs, palette, section_header, to_hsla,
 };
-
-use super::state::{EditableVarRow, EnvironmentsView, VarEditTarget};
 
 #[derive(Default)]
 pub(super) struct DotenvPreview {

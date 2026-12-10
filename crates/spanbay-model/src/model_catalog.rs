@@ -8,8 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use spanbay_base::error::AppError;
 
-use crate::catalog_entry::CatalogEntry;
-
 /// Where the synced rows come from.
 pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 /// Currency of models.dev prices.
@@ -212,26 +210,6 @@ impl ModelRecord {
                 .canonical_id
                 .strip_prefix(self.family.as_str())
                 .is_some_and(|rest| rest.starts_with('/'))
-    }
-}
-
-impl From<&ModelRecord> for CatalogEntry {
-    fn from(record: &ModelRecord) -> Self {
-        Self {
-            model_id: record.model_id.clone(),
-            provider: record.family.clone(),
-            mode: record.kind.as_str().to_owned(),
-            max_input_tokens: record.context_tokens,
-            max_output_tokens: record.max_output_tokens,
-            vision: record.vision,
-            tools: record.tools,
-            reasoning: record.reasoning,
-            prompt_caching: record.prompt_caching,
-            input_cost_per_mtok: record.input_per_mtok,
-            output_cost_per_mtok: record.output_per_mtok,
-            cache_read_cost_per_mtok: record.cache_read_per_mtok,
-            input_modalities: record.input_modalities.clone(),
-        }
     }
 }
 

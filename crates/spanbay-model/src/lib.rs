@@ -11,12 +11,12 @@
 //!
 //! | module | what it is |
 //! |---|---|
-//! | [`models`], [`items`], [`variables`], [`validation`], [`hierarchy`], [`ai_request`], [`history_filter`] | the SpanBay domain: requests, collections, environments, variables and their rules |
-//! | [`credentials`] | where a request carries a credential: the one position rule set of every outlet |
+//! | [`models`], [`items`], [`variables`], [`validation`], [`hierarchy`], [`ai_request`], [`history_filter`], [`prod_guard`], [`url_sync`], [`factories`] | the SpanBay domain: requests, collections, environments, variables, factories and pure rules |
+//! | [`credentials`] | where a request carries a credential: the one position rule set of every outlet, plus proxy secret-key naming |
 //! | [`agent_target`], [`runner_item`], [`assertion`], [`script_result`] | what a run reports |
 //! | [`events`] | the push-event sink and its event payloads |
 //! | [`settings`] | the settings sections, their hub, their registry and their limits |
-//! | [`wire`], [`hub`], [`capabilities`], [`catalog_entry`], [`model_catalog`], [`phase`] | the LLM layer's wire types, the model catalog and its pricing, and the model-chat representation |
+//! | [`wire`], [`hub`], [`capabilities`], [`model_catalog`], [`phase`], [`tokens`] | the LLM layer's wire types, the model catalog and its pricing, and the model-chat representation |
 //! | [`stored_setting`] | the one row shape the settings hub reads |
 
 pub mod agent;
@@ -24,11 +24,9 @@ pub mod agent_target;
 pub mod ai_request;
 pub mod assertion;
 pub mod capabilities;
-pub mod catalog_entry;
 pub mod credentials;
-pub mod dotenv;
-pub mod error_model;
 pub mod events;
+pub mod factories;
 pub mod hierarchy;
 pub mod history_filter;
 pub mod hub;
@@ -36,15 +34,16 @@ pub mod items;
 pub mod model_catalog;
 pub mod models;
 pub mod phase;
+pub mod prod_guard;
 pub mod runner_item;
 pub mod script_result;
 pub mod settings;
 pub mod stored_setting;
 pub mod tokens;
+pub mod url_sync;
 pub mod validation;
 pub mod variables;
 pub mod wire;
-
 pub use assertion::{AiResultView, AssertionResult};
 pub use events::{EventSink, Sequenced};
 pub use hierarchy::{
@@ -72,7 +71,10 @@ pub use runner_item::{CollectionRunStatus, CollectionRunSummary, RunnerItem};
 pub use script_result::{ConsoleEntry, ConsoleLevel, ScriptError, ScriptTestResult};
 pub use settings::{
     Settings, SettingsEvent, SettingsHub, SettingsSection, ToolApproval,
-    limits::{CAPTURE_MAX_BYTES, CAPTURE_MAX_DAYS, CaptureMode, LOG_MAX_DAYS, LOG_MAX_ROWS},
+    limits::{
+        CAPTURE_MAX_BYTES, CAPTURE_MAX_DAYS, CaptureMode, INLINE_BODY_LIMIT_BYTES,
+        LARGE_BODY_PREVIEW_BYTES, LOG_MAX_DAYS, LOG_MAX_ROWS, MAX_STORED_BYTES,
+    },
     policy::{SettingsSecret, local_only_fields},
 };
 pub use stored_setting::StoredSetting;

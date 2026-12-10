@@ -4,17 +4,17 @@
 
 use std::sync::Arc;
 
-use crate::agent::model::SubagentRole;
-use crate::llm::capabilities::Capability;
-use crate::llm::catalog::CatalogIndex;
-use crate::llm::price_book::PriceBook;
-use crate::llm::router::{CallKind, RoutingSnapshot};
-use crate::llm::runtime::build_snapshot;
-use crate::llm::store::ModelRef;
-use crate::settings::{AgentFallbacks, RoleModels};
+use spanbay_agent::agent::model::SubagentRole;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capabilities::Capability;
+use spanbay_llm::llm::catalog::CatalogIndex;
+use spanbay_llm::llm::price_book::PriceBook;
+use spanbay_llm::llm::router::{CallKind, RoutingSnapshot};
+use spanbay_llm::llm::runtime::build_snapshot;
+use spanbay_llm::llm::store::ModelRef;
+use spanbay_model::settings::{AgentFallbacks, RoleModels};
 
 use crate::app::AppState;
-use crate::error::AppError;
 
 /// The call kind of `model`, with the catalogue's mode for its id.
 pub fn role_kind_of(

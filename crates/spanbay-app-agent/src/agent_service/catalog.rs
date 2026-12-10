@@ -10,21 +10,21 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::agent;
 
-use crate::agent::model::{AgentSkill, AgentToolInfo};
-use crate::agent::permissions::{
+use spanbay_agent::agent::model::{AgentSkill, AgentToolInfo};
+use spanbay_agent::agent::permissions::{
     NO_TOOL_ALLOW, PermissionRule, SafetyContext, blocked_by_safety_rules, glob_match,
 };
-use crate::agent::tools::ToolClass;
-use crate::agent::tools::shell_meta::SHELL;
-use crate::error::AppError;
+use spanbay_agent::agent::tools::ToolClass;
+use spanbay_agent::agent::tools::shell::SHELL;
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_store::agent;
 
 use super::config::{agent_skill_list_impl, agent_tool_list_impl};
 #[cfg(test)]
 use super::policies::agent_permission_rule_list_impl;
 use super::tools::builtin_specs;
-use crate::app::AppState;
 
 /// The `source` of a built-in tool in [`AgentToolInfo`].
 const BUILTIN: &str = "builtin";
@@ -124,10 +124,7 @@ pub async fn agent_tool_entries_impl(
 /// What [`agent_tool_entries_impl`] derives from the plain tool facts, without touching the
 /// "seen" baseline: readers that only want the class and the Allow rule (the AI snapshot) pass an
 /// empty `new` set.
-pub(crate) fn tool_entries(
-    tools: Vec<AgentToolInfo>,
-    new: &HashSet<String>,
-) -> Vec<AgentToolEntry> {
+pub fn tool_entries(tools: Vec<AgentToolInfo>, new: &HashSet<String>) -> Vec<AgentToolEntry> {
     let builtin: HashMap<String, ToolClass> = builtin_specs()
         .into_iter()
         .map(|spec| (spec.name, spec.class))
@@ -274,7 +271,7 @@ pub fn agent_permission_rule_views_all_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::permissions::PermissionAction;
+    use spanbay_agent::agent::permissions::PermissionAction;
 
     fn tool(name: &str, source: &str, read_only: bool) -> AgentToolInfo {
         AgentToolInfo {
@@ -353,7 +350,7 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         let session = crate::agent_service::agent_session_create_impl(
             &state,
-            crate::agent::model::AgentSessionInput::default(),
+            spanbay_agent::agent::model::AgentSessionInput::default(),
         )
         .unwrap();
         let temp = std::env::temp_dir();
@@ -422,9 +419,9 @@ mod tests {
             std::fs::write(root.join(dir).join("SKILL.md"), text).unwrap();
         }
         let state = AppState::open_in_memory().unwrap();
-        crate::app::settings_update_impl(
+        spanbay_app::app::settings_update_impl(
             &state,
-            crate::settings::SettingsSection::Ai,
+            spanbay_model::settings::SettingsSection::Ai,
             &serde_json::json!({ "agent": { "skill_dirs": [root.to_string_lossy()] } }),
         )
         .unwrap();
@@ -445,7 +442,7 @@ mod tests {
 
     #[test]
     fn only_tools_that_appear_after_the_first_read_are_new() {
-        let seen = crate::agent::runtime::SeenTools::default();
+        let seen = spanbay_agent::agent::runtime::SeenTools::default();
         assert!(
             seen.observe(["a", "b"]).is_empty(),
             "the first read is the baseline"

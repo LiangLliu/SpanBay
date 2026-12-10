@@ -6,14 +6,13 @@
 
 use std::fmt::Write as _;
 
+use spanbay_llm_domain::llm::presets::{self, KnownHost};
+use spanbay_model::wire::{EndpointUrlMode, Protocol, endpoint_url};
+
 use super::{
     auth::AuthFamily,
     types::{SniffError, SniffInput},
     url::{NormalizedUrl, same_origin_path},
-};
-use crate::llm::{
-    presets::{self, KnownHost},
-    wire::{EndpointUrlMode, Protocol, endpoint_url},
 };
 
 /// Budget with a key.

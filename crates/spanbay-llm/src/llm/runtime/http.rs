@@ -12,14 +12,29 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::LlmRuntime;
-use crate::llm::ca_bundle::{FileStamp, bundle_stamp, load_ca_roots_stamped};
-use crate::llm::store;
-use crate::llm::upstream::{ConnLedger, ConnectTimer, TimedResolver};
+use spanbay_base::ca_bundle::{FileStamp, bundle_stamp, load_ca_pem_stamped};
 use spanbay_base::error::AppError;
 use spanbay_base::net_guard::{self, HostClass};
-use spanbay_base::proxy_url::{ProxyRoute, route};
+use spanbay_base::proxy_url::{ProxyRoute, mask as mask_proxy_url, route, validate_proxy_url};
 
+use super::LlmRuntime;
+use crate::llm::upstream::{ConnLedger, ConnectTimer, TimedResolver};
+
+fn load_ca_roots_stamped(
+    path: &str,
+) -> Result<(Vec<reqwest::Certificate>, Option<FileStamp>), AppError> {
+    let (pem, stamp) = load_ca_pem_stamped(path)?;
+    if pem.is_empty() {
+        return Ok((Vec::new(), stamp));
+    }
+    let roots = reqwest::Certificate::from_pem_bundle(&pem)
+        .ok()
+        .filter(|roots| !roots.is_empty())
+        .ok_or_else(|| {
+            AppError::validation("the CA bundle (network.ca_bundle_path) holds no certificate")
+        })?;
+    Ok((roots, stamp))
+}
 /// Minimum interval between `stat()` checks of an active CA bundle path.
 const CA_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// Backoff after a CA bundle load/build failure so broken bundles are not re-read on every call.
@@ -229,19 +244,19 @@ impl LlmRuntime {
         };
 
         // Build the proxied client outside the lock using the already-loaded roots.
-        store::validate_proxy_url(&proxy_to_build)?;
+        validate_proxy_url(&proxy_to_build)?;
         let client = http_builder(&self.conn_ledger, &roots)
             .proxy(reqwest::Proxy::all(&proxy_to_build).map_err(|_| {
                 AppError::validation(format!(
                     "invalid proxy URL {}",
-                    store::redact_proxy_url(&proxy_to_build)
+                    mask_proxy_url(&proxy_to_build)
                 ))
             })?)
             .build()
             .map_err(|error| {
                 AppError::validation(format!(
                     "cannot use proxy {}: {}",
-                    store::redact_proxy_url(&proxy_to_build),
+                    mask_proxy_url(&proxy_to_build),
                     error.without_url()
                 ))
             })?;

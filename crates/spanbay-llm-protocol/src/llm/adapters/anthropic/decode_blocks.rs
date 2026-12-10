@@ -2,10 +2,11 @@
 
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart};
+
 use super::OWN;
 use crate::llm::adapters::{WEB_SEARCH_TOOL_NAME, str_of, str_or_empty};
-use crate::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart};
-use spanbay_base::error::AppError;
 
 /// Decodes the blocks that may also appear inside a `tool_result`: text (`None` when empty),
 /// image and document. Any other type is unsupported.

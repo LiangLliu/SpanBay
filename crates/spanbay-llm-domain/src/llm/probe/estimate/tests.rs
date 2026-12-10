@@ -1,9 +1,10 @@
+use spanbay_model::wire::Protocol;
+
 use super::*;
 use crate::llm::probe::listing::ModelKind;
 use crate::llm::probe::plan::{CheckSelection, CheckSet, plan_run};
 use crate::llm::probe::test_support::chat_item;
 use crate::llm::usage::PriceSource;
-use crate::llm::wire::Protocol;
 
 fn items(count: usize) -> Vec<PlanItem> {
     (0..count).map(|n| chat_item(&format!("m{n}"))).collect()

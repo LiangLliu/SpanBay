@@ -10,9 +10,10 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::wire::Protocol;
+
 use super::listing::{ModelKind, runs_decision};
 use super::{ProbeStatus, ProbeTest};
-use crate::llm::wire::Protocol;
 
 mod retry;
 

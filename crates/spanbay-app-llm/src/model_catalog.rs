@@ -14,6 +14,16 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::price_book::{
+    ModelPriceDetail, PriceBook, ProviderPricingView, UnlistedModel,
+};
+use spanbay_llm::llm::store;
+use spanbay_llm::llm::{catalog, catalog_fetch};
 use spanbay_model::model_catalog::{
     MODELS_DEV_URL, ModelAlias, ModelCatalogFamily, ModelCatalogPage, ModelCatalogQuery,
     ModelCatalogRow, ModelCatalogStatus, ModelCatalogSyncReport, ModelPricing, UserModelInput,
@@ -21,14 +31,6 @@ use spanbay_model::model_catalog::{
 use spanbay_store::write;
 
 use super::balance::{background_token, begin_flight};
-use crate::app::{AppState, current_time_ms};
-use crate::cancel::{CancelToken, until_cancelled};
-use crate::error::AppError;
-use crate::llm::catalog;
-use crate::llm::events::LlmEvent;
-use crate::llm::price_book::{ModelPriceDetail, PriceBook, ProviderPricingView, UnlistedModel};
-use crate::llm::store;
-use crate::logging::{LogLevel, log_line};
 
 /// The automatic sync waits this long after launch (the window and the gateway are up by then).
 pub(super) const AUTO_SYNC_FIRST_DELAY: Duration = Duration::from_secs(90);
@@ -240,7 +242,7 @@ async fn sync_from(
 ) -> Result<ModelCatalogSyncReport, AppError> {
     let started = Instant::now();
     let applied = async {
-        let body = catalog::download(client, url, cancel).await?;
+        let body = catalog_fetch::download(client, url, cancel).await?;
         state
             .db_blocking(move |connection| {
                 let now = current_time_ms();

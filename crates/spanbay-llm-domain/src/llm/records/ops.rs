@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::client_config::{AppliedFile, ClientApp};
+use super::client_app::{AppliedFile, ClientApp};
 use crate::llm::probe::apply::{ApplyReport, PreviousState};
 
 /// One ledger row: a file written for `client_id` by the writer of `app`.
@@ -14,7 +14,7 @@ pub struct LedgerEntry {
     /// The gateway client whose token the file holds.
     pub client_id: String,
     pub app: ClientApp,
-    /// The file as [`crate::llm::client_config::apply`] reported it (`backup_path` is `None` and
+    /// The file as `spanbay_client_config::apply` reported it (`backup_path` is `None` and
     /// `existed_before` false when the write created the file).
     pub file: AppliedFile,
     pub applied_at_ms: i64,

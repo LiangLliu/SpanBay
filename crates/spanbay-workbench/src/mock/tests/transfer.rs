@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
-use crate::workspace::items::{
+use spanbay_model::items::{
     MockCallback, MockDataBucket, MockRule, MockRuleOperator, MockRuleTarget,
 };
-use crate::workspace::models::HttpMethod;
+use spanbay_model::models::HttpMethod;
 
 use super::super::transfer::{
     EXPORT_VERSION, TransferError, export_json, parse_export, reissue_ids,
@@ -13,7 +13,7 @@ use super::super::transfer::{
 use super::support::*;
 
 /// A server with a CRUD route over a bucket and a response firing a callback.
-fn linked_server() -> crate::workspace::items::MockServer {
+fn linked_server() -> spanbay_model::items::MockServer {
     let mut crud = crud_route("route_users", "/users", "bucket_users");
     crud.responses = vec![response(
         "resp_crud",
@@ -127,7 +127,7 @@ fn reissue_ids_and_export_round_trip_and_validation_hold() {
 #[test]
 fn literal_credentials_in_headers_and_urls_are_left_out_of_an_export_and_counted() {
     use super::super::transfer::strip_literal_credentials;
-    use crate::workspace::models::KeyValue;
+    use spanbay_model::models::KeyValue;
 
     let header = |key: &str, value: &str| KeyValue {
         key: key.into(),
@@ -170,8 +170,7 @@ fn literal_credentials_in_headers_and_urls_are_left_out_of_an_export_and_counted
 
 #[test]
 fn file_body_paths_list_each_served_local_file_once() {
-    use super::super::transfer::file_body_paths;
-    use crate::workspace::items::MockBodySource;
+    use spanbay_model::items::MockBodySource;
 
     let file = |id: &str, path: &str| {
         let mut response = response(id, 200, path, vec![]);
@@ -200,7 +199,7 @@ fn file_body_paths_list_each_served_local_file_once() {
     ]);
     // A template body that happens to look like a path is not a file body.
     assert_eq!(
-        file_body_paths(&config),
+        spanbay_model::items::file_body_paths(&config),
         ["/Users/me/.aws/credentials", "/srv/x.json"]
     );
 }

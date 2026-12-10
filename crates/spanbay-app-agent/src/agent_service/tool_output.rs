@@ -4,19 +4,15 @@
 //! Single responsibility: check that the call belongs to the chat and that the core kept its
 //! output (`agent_tool_calls.spill_ref`), then page through the file the runner wrote
 //! (`<data_dir>/tool-output/<session_id>/<call_id>`); the file name, offset and size limits are
-//! `crate::agent_tools::shell::read_tool_output`'s. Purge removes the files of one chat or all.
+//! `spanbay_agent::agent::tools::shell::read_tool_output`'s. Purge removes the files of one chat or all.
 
+use spanbay_agent::agent::secret_guard::expand_needles;
+use spanbay_agent::agent::tool_output_files::{CLEARED, session_dir, touch_session};
+use spanbay_agent::agent::tools::shell::{ToolOutputChunk, read_tool_output, valid_call_id};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::redact_secrets;
 use spanbay_store::agent;
-
-use crate::agent::secret_guard::expand_needles;
-use crate::agent::tool_output_files::{CLEARED, session_dir, touch_session};
-use crate::agent::tools::shell_meta::ToolOutputChunk;
-use crate::agent::tools::shell_meta::valid_call_id;
-use crate::agent_tools::shell::read_tool_output;
-use crate::error::AppError;
-use crate::secrets::redact_secrets;
-
-use crate::app::AppState;
 
 /// One page of the full output of call `call_id` of chat `session_id`, from byte `offset`, at
 /// most `limit` bytes (capped at 64 KiB; a page never ends inside a character).

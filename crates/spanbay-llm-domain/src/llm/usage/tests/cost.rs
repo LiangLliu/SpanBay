@@ -1,11 +1,12 @@
 //! The cost function, fixed prices, request costs and token estimates.
 
+use spanbay_model::hub::HubUsage;
+use spanbay_model::model_catalog::MAX_PRICE_PER_MTOK;
+
 use super::{price, usage};
-use crate::llm::hub::HubUsage;
 use crate::llm::usage::{
     CostUsage, PriceSource, cost, estimate_tokens, estimate_tokens_bytes, request_cost,
 };
-use spanbay_model::model_catalog::MAX_PRICE_PER_MTOK;
 
 #[test]
 fn cost_rounds_half_up_once() {

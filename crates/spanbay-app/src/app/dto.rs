@@ -8,18 +8,19 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::environment_service::effective_variable_id;
-use super::factory_service::new_entity_id;
+use spanbay_base::error::AppError;
+use spanbay_model::ai_request::{AiRequestConfig, RequestMode};
+use spanbay_model::items::MockRoute;
+use spanbay_model::models::RequestExample;
 pub use spanbay_model::runner_item::{CollectionRunStatus, CollectionRunSummary, RunnerItem};
-
-use crate::error::AppError;
-use crate::mock::MockLiveBucket;
-use crate::workspace::ai_request::{AiRequestConfig, RequestMode};
-use crate::workspace::models::RequestExample;
-use crate::workspace::{
-    Assertion, AuthConfig, EnvironmentVariable, HttpMethod, KeyValue, MockRoute, MockServer,
-    NetworkOptions, ProtocolKind, RequestBody,
+use spanbay_model::{
+    Assertion, AuthConfig, EnvironmentVariable, HttpMethod, KeyValue, MockServer, NetworkOptions,
+    ProtocolKind, RequestBody,
 };
+use spanbay_workbench::mock::MockLiveBucket;
+
+use super::environment_service::effective_variable_id;
+use super::factory_service::prefixed_uuid_id;
 
 /// Input of `environment_save`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,7 +33,7 @@ pub struct SaveEnvironmentInput {
     pub name: String,
     /// Optional visual color tag; `None` keeps the stored color.
     #[serde(default)]
-    pub color: Option<crate::workspace::models::EnvColor>,
+    pub color: Option<spanbay_model::models::EnvColor>,
     /// Optional environment-level proxy URL (`direct` or proxy URL; `""` clears); `None` keeps stored.
     #[serde(default)]
     pub proxy_url: Option<String>,
@@ -140,7 +141,7 @@ impl EnvironmentVariableInput {
         variable.id = match (matched, given_id) {
             (Some(matched), _) if !matched.id.is_empty() => matched.id.clone(),
             (_, Some(id)) => id.to_owned(),
-            (_, None) => new_entity_id("var"),
+            (_, None) => prefixed_uuid_id("var"),
         };
         Ok(variable)
     }

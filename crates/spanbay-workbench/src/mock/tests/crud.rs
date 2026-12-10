@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::workspace::items::MockDataBucket;
-use crate::workspace::models::KeyValue;
+use spanbay_model::items::MockDataBucket;
+use spanbay_model::models::KeyValue;
 
 use super::super::crud::next_crud_id;
 use super::super::server::{MockServerManager, ServerState};

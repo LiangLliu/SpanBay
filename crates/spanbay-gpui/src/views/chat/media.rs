@@ -9,24 +9,24 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, px,
 };
-use spanbay_desktop::core::agent::attachments::sniff;
+
 use spanbay_desktop::core::agent::model::{AgentAttachment, AgentSourceDto, AttachmentKind};
 use spanbay_desktop::core::app::{
     agent_attachment_get_bytes_impl, agent_attachment_open_impl, agent_image_open_impl,
     system_open_external_impl,
 };
+use spanbay_desktop::core::attachments::{ContentKind, sniff};
 use spanbay_desktop::core::model::hub::{HubCitation, HubImage, HubPart};
 use spanbay_desktop::state::{decode_inline_image, format_human_bytes};
 
+use super::ChatView;
+use super::types::{ChatModal, ImageViewerSource};
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, btn_icon, btn_secondary, h_row, icon_xs, image_actual,
     image_fit, image_thumb, kv_chip, mono_font_family, palette, segmented_toggle, to_hsla,
     viewport_modal,
 };
-
-use super::ChatView;
-use super::types::{ChatModal, ImageViewerSource};
 
 /// Maximum raw byte size of an image decoded into the UI texture cache (20 MiB).
 const MAX_DECODE_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -45,7 +45,7 @@ fn image_from(bytes: Vec<u8>, media_type_hint: &str) -> Option<Arc<Image>> {
         return None;
     }
     let info = sniff(&bytes, "", media_type_hint)?;
-    if info.kind != AttachmentKind::Image {
+    if info.kind != ContentKind::Image {
         return None;
     }
     let (w, h) = info.width.zip(info.height)?;

@@ -1,6 +1,8 @@
 //! Re-importing a collection in place ("Update", id-keeping "Replace"), copying subtrees across
 //! workspaces, and saved examples surviving an editor save.
 
+use spanbay_model::models::{Assertion, RequestExample};
+use spanbay_model::{Request, WorkspaceId};
 use spanbay_store::workspace;
 
 use crate::app::ImportConflict::{KeepBoth, Replace, Update};
@@ -8,8 +10,6 @@ use crate::app::{
     AppState, CopyItemInput, CopyItemKind, postman_import_text_impl, restore_deleted_impl,
     tree_copy_impl,
 };
-use crate::workspace::models::{Assertion, RequestExample};
-use crate::workspace::{Request, WorkspaceId};
 
 const V1: &str = r#"{
   "info": {"name": "Shop"},
@@ -132,7 +132,7 @@ fn replace_makes_the_collection_the_file_but_keeps_paired_ids() {
 #[test]
 fn a_replaced_collection_that_cannot_go_is_a_warning_and_the_undo_still_holds_the_rest() {
     use crate::app::tree_service::{hold_update, snapshot_collection};
-    use crate::workspace::CollectionId;
+    use spanbay_model::CollectionId;
     let (state, collection_id, _) = setup();
     let second = postman_import_text_impl(&state, "ws_re".into(), V1.into(), KeepBoth).unwrap();
     let id = CollectionId::new(&collection_id).unwrap();
@@ -199,7 +199,7 @@ fn copies_reach_another_workspace_with_fresh_ids_and_secrets() {
     let copied = workspace::get_collection(
         &store,
         &WorkspaceId::new("ws_b").unwrap(),
-        &crate::workspace::CollectionId::new(&collection.id).unwrap(),
+        &spanbay_model::CollectionId::new(&collection.id).unwrap(),
     )
     .unwrap()
     .unwrap();
@@ -207,7 +207,7 @@ fn copies_reach_another_workspace_with_fresh_ids_and_secrets() {
     let source_folder = workspace::list_folders(
         &store,
         &WorkspaceId::new("ws_a").unwrap(),
-        &crate::workspace::CollectionId::new(&source.collection_id).unwrap(),
+        &spanbay_model::CollectionId::new(&source.collection_id).unwrap(),
     )
     .unwrap()
     .into_iter()
@@ -235,7 +235,7 @@ fn copies_reach_another_workspace_with_fresh_ids_and_secrets() {
     let names: Vec<String> = workspace::list_folders(
         &state.db().conn().unwrap(),
         &WorkspaceId::new("ws_b").unwrap(),
-        &crate::workspace::CollectionId::new(&collection.id).unwrap(),
+        &spanbay_model::CollectionId::new(&collection.id).unwrap(),
     )
     .unwrap()
     .into_iter()
@@ -255,7 +255,10 @@ fn copies_reach_another_workspace_with_fresh_ids_and_secrets() {
             target_folder_id: None,
         },
     );
-    assert!(matches!(lost, Err(crate::error::AppError::NotFound { .. })));
+    assert!(matches!(
+        lost,
+        Err(spanbay_base::error::AppError::NotFound { .. })
+    ));
 }
 
 #[test]
@@ -288,7 +291,7 @@ fn saved_examples_survive_an_editor_save_and_stay_out_of_history_snapshots() {
         (stored.name.as_str(), stored.examples.len()),
         ("Renamed", 1)
     );
-    let entry = crate::workspace::ExecutionHistoryEntry::from_failure(
+    let entry = spanbay_model::ExecutionHistoryEntry::from_failure(
         "h1",
         &stored,
         None,

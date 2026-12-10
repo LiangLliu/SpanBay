@@ -9,19 +9,23 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use spanbay_app::app::current_time_ms;
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_llm::llm::catalog::CatalogIndex;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::probe::listing::{KeyListFailure, ModelDrift};
+use spanbay_llm::llm::safe_http::{
+    SafeHttp, SafeMethod, SafeRequest, SafeResponse, SafeTransportError,
+};
+use spanbay_llm::llm::sniff::{ListCursor, MAX_PAGES, parse_list_page};
+use spanbay_llm::llm::store::{
+    self, BulkEnableReport, ListedModel, Provider, ProviderKey, UndoReport,
+};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol, Quirks, models_url, request_headers};
 use spanbay_store::write;
 
 use super::{AppState, SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for};
-use crate::app::current_time_ms;
-use crate::cancel::CancelToken;
-use crate::error::{AppError, ErrorCode};
-use crate::llm::catalog::CatalogIndex;
-use crate::llm::events::LlmEvent;
-use crate::llm::probe::listing::{KeyListFailure, ModelDrift};
-use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse, SafeTransportError};
-use crate::llm::sniff::{ListCursor, MAX_PAGES, parse_list_page};
-use crate::llm::store::{self, BulkEnableReport, ListedModel, Provider, ProviderKey, UndoReport};
-use crate::llm::wire::{AuthStyle, Protocol, Quirks, models_url, request_headers};
 
 /// Time limit of one list request.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -640,8 +644,8 @@ pub fn llm_models_undo_impl(state: &AppState, op_id: &str) -> Result<UndoReport,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::safe_http::scripted::{Reply, ScriptedHttp};
     use crate::test_support::{deepseek, open};
+    use spanbay_llm::llm::safe_http::scripted::{Reply, ScriptedHttp};
 
     async fn refresh_with(reply: Reply) -> AppError {
         let state = open();

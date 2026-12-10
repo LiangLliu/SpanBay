@@ -1,10 +1,11 @@
 //! Replay eligibility and the API-client draft.
 
+use spanbay_model::wire::Protocol;
+
 use super::{GATEWAY, SK_KEY, bounded, captured, facts, raw};
 use crate::llm::capture::{
     ApiClientTarget, CapturedBody, open_in_api_client, redact_exchange, replay_eligibility,
 };
-use crate::llm::wire::Protocol;
 
 fn body(text: &str, truncated: bool, elided: bool) -> Option<CapturedBody> {
     Some(CapturedBody {

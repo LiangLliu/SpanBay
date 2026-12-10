@@ -1,18 +1,19 @@
 //! Cookie replay, expiry, capture and per-redirect-hop session cookie behaviour.
 
+use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
+use url::Url;
+
+use spanbay_base::secrets::{REDACTED, mask_cookie_header};
+use spanbay_model::models::COOKIE_MAX_BYTES;
+use spanbay_model::{CookieJarEntry, HttpMethod, KeyValue, ProtocolKind, Request, RequestBody};
+
 use super::support::{TestServer, TestServerAction};
 use crate::executor::cookies::{
     capture_hop_cookies, cookie_header_for_url, cookie_is_expired, cookie_matches_url,
-    mask_cookie_header,
 };
 use crate::executor::send::execute_request;
 use crate::executor::types::CookieRejectReason;
 use crate::executor::types::ExecutorOptions;
-use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
-use spanbay_base::secrets::REDACTED;
-use spanbay_model::models::COOKIE_MAX_BYTES;
-use spanbay_model::{CookieJarEntry, HttpMethod, KeyValue, ProtocolKind, Request, RequestBody};
-use url::Url;
 
 #[allow(clippy::too_many_arguments)]
 fn jar_entry(

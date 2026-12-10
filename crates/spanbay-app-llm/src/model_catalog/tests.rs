@@ -7,17 +7,18 @@
 use std::time::Duration;
 
 use serde_json::json;
-use spanbay_model::model_catalog::{
-    CatalogKind, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
-};
-use spanbay_store::write;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+use spanbay_app::app::settings_update_impl;
+use spanbay_model::model_catalog::{
+    CatalogKind, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
+};
+use spanbay_model::settings::SettingsSection;
+use spanbay_store::write;
+
 use super::super::uc_support::Fx;
 use super::*;
-use crate::app::settings_update_impl;
-use crate::settings::SettingsSection;
 
 const DAY: i64 = 86_400_000;
 
@@ -361,10 +362,10 @@ async fn live_sync_against_models_dev() {
 
 #[tokio::test]
 async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
-    use crate::llm::catalog::{ModelRecord, apply_sync};
-    use crate::llm::store::{ProviderModel, get_provider};
     use crate::models::llm_models_set_enabled_impl;
     use crate::providers::{llm_model_save_impl, llm_provider_save_impl};
+    use spanbay_llm::llm::catalog::{ModelRecord, apply_sync};
+    use spanbay_llm::llm::store::{ProviderModel, get_provider};
     use spanbay_model::model_catalog::{ModelAlias, ModelPricing, PricingMode, RelayPricing};
 
     let fx = Fx::new();

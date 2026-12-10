@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::factory_service::new_entity_id;
+
+use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::{
     GlobalsSaveInput, TlsCertificateDto, certificate_delete_impl, certificate_list_impl,
     certificate_save_impl, cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl,
@@ -18,11 +19,10 @@ use spanbay_desktop::services::{
     FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
 };
 
-use crate::bridge::spawn_blocking_into;
-use crate::ui::Tone;
-
 use super::actions::row_to_input;
 use super::state::{EditableVarRow, EnvironmentsView, VarEditTarget};
+use crate::bridge::spawn_blocking_into;
+use crate::ui::Tone;
 
 impl EnvironmentsView {
     pub fn reload_globals(&mut self, ws_id: String, cx: &mut Context<Self>) {
@@ -448,7 +448,7 @@ impl EnvironmentsView {
         if cert_path.is_empty() {
             return;
         }
-        let Ok(id) = TlsCertificateId::new(new_entity_id("cert")) else {
+        let Ok(id) = TlsCertificateId::new(prefixed_uuid_id("cert")) else {
             return;
         };
         let Ok(workspace_id) = WorkspaceId::new(&ws_id) else {

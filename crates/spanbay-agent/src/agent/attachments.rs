@@ -1,8 +1,7 @@
 //! Agent chat attachment bridge and window path grants.
 //!
-//! Re-exports the content-addressed blob store and format sniffers from `spanbay_store::attachments`,
-//! and provides agent-specific path grants plus model-message part construction and reference
-//! resolution (`attachment_parts`, `resolve_attachment_refs`).
+//! Provides agent-specific window path grants plus model-message part construction and reference
+//! resolution (`attachment_parts`, `resolve_attachment_refs`) over [`spanbay_attachments::AttachmentStore`].
 
 mod grants;
 #[cfg(test)]
@@ -10,14 +9,21 @@ mod tests;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
+use spanbay_attachments::{AttachmentStore, ContentKind};
 use spanbay_model::agent::{AgentAttachment, AttachmentKind};
 use spanbay_model::hub::{HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart};
 
 pub use grants::{GRANT_TTL, PathGrants};
-pub use spanbay_store::attachments::{
-    AttachmentLimits, AttachmentStore, Ingested, Sniffed, blobs_lock, count_lines,
-    extract_pdf_text, sniff,
-};
+
+/// Maps [`ContentKind`] (sniffed by `spanbay-attachments`) into the persisted [`AttachmentKind`].
+#[must_use]
+pub const fn content_to_attachment_kind(kind: ContentKind) -> AttachmentKind {
+    match kind {
+        ContentKind::Image => AttachmentKind::Image,
+        ContentKind::Pdf => AttachmentKind::Pdf,
+        ContentKind::Text => AttachmentKind::Text,
+    }
+}
 
 const MIB: u64 = 1024 * 1024;
 
@@ -211,7 +217,7 @@ fn announcement(store: &AttachmentStore, attachment: &AgentAttachment) -> String
         .lines
         .or_else(|| {
             let bytes = store.read(&attachment.sha256).ok()?;
-            Some(count_lines(&bytes))
+            Some(spanbay_attachments::count_lines(&bytes))
         })
         .map_or_else(String::new, |lines| format!(", {lines} lines"));
     format!(

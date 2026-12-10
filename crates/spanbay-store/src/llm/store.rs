@@ -42,7 +42,6 @@ mod usage;
 pub use spanbay_llm_domain::llm::probe::ProbeResult;
 pub use spanbay_llm_domain::llm::providers::{
     KeyStrategy, MAX_SNIFF_EVIDENCE, Provider, SaveProviderOptions, SniffPersist, outbound_hosts,
-    redact_proxy_url, validate_proxy_url,
 };
 pub use spanbay_llm_domain::llm::records::{
     BulkEnableReport, CaptureStats, ClearReport, ClientHashEntry, ClientInput, ClientLimits,

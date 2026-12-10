@@ -5,6 +5,10 @@ use std::io::Write;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
+
+use spanbay_agent::agent::attachments::DocumentSupport;
+use spanbay_agent::agent::model::{AgentAttachment, AttachmentKind};
+use spanbay_llm::llm::hub::{HubDocument, HubDocumentSource, HubImage, HubMessage};
 use spanbay_store::agent;
 
 use super::super::attachments::{
@@ -13,9 +17,6 @@ use super::super::attachments::{
     agent_blob_read_impl, ensure_extracted_text, load_sendable, resolve_for_model, store_for,
 };
 use super::*;
-use crate::agent::attachments::DocumentSupport;
-use crate::agent::model::{AgentAttachment, AttachmentKind};
-use crate::llm::hub::{HubDocument, HubDocumentSource, HubImage, HubMessage};
 
 pub(super) const PNG_1X1: &[u8] = &[
     0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0,
@@ -153,8 +154,8 @@ fn pdf_extraction_sendable_validation_and_model_resolution() {
         .expect("remove blob");
     let make_messages = || {
         vec![HubMessage {
-            role: crate::llm::hub::HubRole::User,
-            content: crate::agent::attachments::attachment_parts(
+            role: spanbay_llm::llm::hub::HubRole::User,
+            content: spanbay_agent::agent::attachments::attachment_parts(
                 &[image.clone(), pdf.clone(), lost.clone()],
                 "look",
             ),
@@ -215,19 +216,19 @@ fn gc_keeps_linked_attachments_derived_text_and_journal_blobs() {
         .write(|tx| {
             agent::insert_file_change(
                 tx,
-                &crate::agent::model::FileChange {
+                &spanbay_agent::agent::model::FileChange {
                     id: "c1".into(),
                     session_id: chat.id.clone(),
                     run_id: "r1".into(),
                     call_id: "call1".into(),
                     path: "/work/a.rs".into(),
                     folder: None,
-                    kind: crate::agent::model::FileChangeKind::Edit,
+                    kind: spanbay_agent::agent::model::FileChangeKind::Edit,
                     before_sha256: Some(before.clone()),
                     after_sha256: None,
                     added: 0,
                     removed: 0,
-                    status: crate::agent::model::FileChangeStatus::Pending,
+                    status: spanbay_agent::agent::model::FileChangeStatus::Pending,
                     created_at_ms: 1,
                 },
             )

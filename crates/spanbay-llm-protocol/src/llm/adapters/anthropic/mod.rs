@@ -16,10 +16,11 @@ mod thinking;
 
 use serde_json::{Value, json};
 
-use crate::llm::adapters::{ChatCodec, EncodeCtx, InboundHint, StreamDecoder, StreamEncoder};
-use crate::llm::hub::{HubFinish, HubRequest, HubResponse, HubUsage};
-use crate::llm::wire::Protocol;
 use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubFinish, HubRequest, HubResponse, HubUsage};
+use spanbay_model::wire::Protocol;
+
+use crate::llm::adapters::{ChatCodec, EncodeCtx, InboundHint, StreamDecoder, StreamEncoder};
 
 /// `max_tokens` when the request sets none; Anthropic requires the field.
 const DEFAULT_MAX_TOKENS: u32 = 8192;

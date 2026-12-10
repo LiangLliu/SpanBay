@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::error::AppError;
-use crate::platform::write_atomic;
+use spanbay_base::error::AppError;
+use spanbay_base::platform::write_atomic;
 
 use super::docs::{Doc, settings_map};
 use super::secrets;
@@ -277,7 +277,7 @@ fn recorded_time(bytes: &[u8]) -> Option<i64> {
 /// Content fingerprint of `bytes` (SHA-256, hex) so the local ledger can tell whether a file
 /// changed on disk since this machine last wrote it.
 pub(crate) fn fingerprint(bytes: &[u8]) -> String {
-    crate::crypto::sha256_hex(bytes)
+    spanbay_base::crypto::sha256_hex(bytes)
 }
 
 /// Whether the ledger's `recorded` fingerprint matches the file's `current` SHA-256 fingerprint.

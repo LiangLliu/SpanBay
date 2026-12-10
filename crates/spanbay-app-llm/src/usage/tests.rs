@@ -1,13 +1,14 @@
 //! Tests of the usage and price use-cases: the two-currency series, local days at UTC+8 and
 //! UTC-8, "Today" against the log, free and unpriced models, and price overrides.
 
-use super::super::test_support::{add_provider, open, provider_template};
-use super::*;
-use crate::llm::failure::FailureKind;
-use crate::llm::store::{LogWrite, RequestLogEntry, insert_log, upsert_rollup_batch};
-use crate::llm::usage::{
+use spanbay_llm::llm::failure::FailureKind;
+use spanbay_llm::llm::store::{LogWrite, RequestLogEntry, insert_log, upsert_rollup_batch};
+use spanbay_llm::llm::usage::{
     RequestOutcome, RollupDelta, RollupInput, UsageGroup, UsageSource, delta_for, local_midnight_ms,
 };
+
+use super::super::test_support::{add_provider, open, provider_template};
+use super::*;
 use crate::llm_provider_save_impl;
 
 const DAY: i64 = 86_400_000;
@@ -102,7 +103,7 @@ async fn summary_latency_and_failures_aggregate_daily_and_minute_buckets() {
     let state = open();
     let remote = add_provider(&state, "Remote", "https://remote.example.net", None);
     let mut local = provider_template("Ollama", "http://127.0.0.1:11434", None);
-    local.auth = crate::llm::wire::AuthStyle::None;
+    local.auth = spanbay_llm::llm::wire::AuthStyle::None;
     let local = llm_provider_save_impl(&state, local).expect("local");
     state
         .db()

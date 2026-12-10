@@ -11,10 +11,10 @@ use std::time::Instant;
 
 use futures_util::future::join_all;
 
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::workspace::items::{Flow, FlowRunInput, FlowRunResult, FlowStep, FlowStepKind};
-use crate::workspace::{EnvironmentVariable, KeyValue, Request, VariableScopes};
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_model::items::{Flow, FlowRunInput, FlowRunResult, FlowStep, FlowStepKind};
+use spanbay_model::{EnvironmentVariable, KeyValue, Request, VariableScopes};
 
 use super::condition::evaluate_condition;
 use super::eval::{apply_local, render_condition, set_variable};

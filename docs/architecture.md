@@ -4,7 +4,7 @@
 
 ## 1. 系统上下文与信任边界
 
-SpanBay 是一个纯 Rust 原生桌面进程：GPUI GPU 渲染壳（`spanbay-gpui`）、UI 无关桌面宿主与无头状态层（`spanbay-desktop`）以及可脱离界面使用的 Rust 业务核心（`spanbay-core` 及其下 16 个 crate）。核心另外运行本地监听器（Mock、LLM 网关）、出站调用和子进程，它们各有安全政策，也不共用一个异步运行时。
+SpanBay 是一个纯 Rust 原生桌面进程：GPUI GPU 渲染壳（`spanbay-gpui`）、UI 无关桌面宿主与无头状态层（`spanbay-desktop`）以及可脱离界面使用的 Rust 业务核心（`spanbay-core` 及其下 17 个 crate，工作区共 20 个 `spanbay-*` crate）。核心另外运行本地监听器（Mock、LLM 网关）、出站调用和子进程，它们各有安全政策，也不共用一个异步运行时。
 
 ```mermaid
 flowchart LR
@@ -39,44 +39,45 @@ flowchart TD
   DH --> C[spanbay-core]
   C --> Y[spanbay-app-sync] & G[spanbay-app-agent] & U[spanbay-app-llm] & P[spanbay-app]
   C --> A[spanbay-agent] & L[spanbay-llm] & W[spanbay-workbench] & E[spanbay-executor] & S[spanbay-store]
-  C --> K[spanbay-client-config] & R[spanbay-response] & M[spanbay-model] & B[spanbay-base]
-  Y --> G & U & P & A & L & W & S & M & B
-  G --> U & P & A & L & E & S & R & M & B
+  C --> K[spanbay-client-config] & T[spanbay-attachments] & R[spanbay-response] & M[spanbay-model] & B[spanbay-base]
+  Y --> G & U & P & L & S & M & B
+  G --> U & P & A & L & E & S & T & R & M & B
   U --> P & L & K & S & M & B
-  P --> A & L & W & E & S & R & M & B
-  A --> L & S & M & B
-  L --> O[spanbay-llm-ops] & D[spanbay-llm-domain] & Q[spanbay-llm-protocol] & S & M & B
+  P --> A & L & W & E & S & T & R & M & B
+  A --> L & S & T & M & B
+  L --> O[spanbay-llm-ops] & D[spanbay-llm-domain] & Q[spanbay-llm-protocol] & S & T & M & B
   O --> D & Q & R & M & B
-  W --> E & S & M & B
-  S --> D & K & M & B
-  D --> K & R & M & B
+  W --> E & M & B
+  S --> D & M & B
+  K --> D & B
+  D --> R & M & B
   E --> R & M & B
   Q --> M & B
-  K --> B
+  T --> B
   M --> R & B
-  R --> B
 ```
 
 | crate | 职责 |
 | --- | --- |
-| `spanbay-base` | 错误与秘密契约、取消、平台路径、SSRF 守卫、代理选路、URL 编码、脱敏、诊断日志；不知道工作区 |
-| `spanbay-response` | 大正文缓存、响应正文视图与唯一的 JSONPath 方言；只依赖 base |
-| `spanbay-model` | 共享实体、设置模型与校验、协议与事件词汇；没有 I/O |
-| `spanbay-llm-protocol` | 各协议与 hub 互转的编解码、有界 SSE 解析；无网络与文件 I/O |
-| `spanbay-client-config` | AI 编码工具配置的预览、写入、检查、还原与换令牌；只做文件 I/O，不碰数据库 |
-| `spanbay-llm-domain` | LLM 记录类型、服务商校验、预设、探针规划、健康与状态规则、用量计价、目录分组，以及余额、抓包、扫描摘要的存储形状；无 SQLite |
-| `spanbay-llm-ops` | 嗅探、余额适配器、抓包脱敏与计时、SSRF 守卫传输与 CA 包 |
-| `spanbay-store` | 唯一的 SQLite 仓储层：schema、连接池、秘密库、按内容寻址的附件；LLM 记录类型取自 llm-domain |
+| `spanbay-base` | 共享错误码注册表、秘密与脱敏契约、取消、平台路径与 `DataDirs`、CA 缓存、SSRF 守卫、代理 URL、日志 |
+| `spanbay-response` | 无状态响应正文格式化与唯一 JSONPath 方言（纯叶 crate） |
+| `spanbay-attachments` | 无 SQLite 的内容寻址附件 CAS、格式嗅探与有界 PDF 文本提取 |
+| `spanbay-model` | 共享实体、纯工厂与生产守卫、URL 同步、设置模型与校验、凭据键、协议与事件词汇；无 I/O |
+| `spanbay-llm-protocol` | 各协议与 hub 互转编解码、有界 SSE 解析；无网络与文件 I/O |
+| `spanbay-llm-domain` | LLM 记录（含 `ClientApp`）、校验、预设、`probe` 纯规划、健康状态、计价与目录条；无网络与 SQLite |
+| `spanbay-client-config` | AI 编码工具配置的预览、写入、检查、还原与换令牌；只做文件 I/O，依赖 llm-domain |
+| `spanbay-llm-ops` | 无 SQLite 的 LLM 运维工具：嗅探、余额、目录下载、抓包脱敏、SSRF 守卫传输；独立于 llm 以解耦网关并行编译 |
+| `spanbay-store` | 唯一依赖 SQLite 的仓储层：schema、连接池、秘密库与附件元数据 SQL |
 | `spanbay-executor` | HTTP 渲染、认证、重试与重定向、脚本与断言、OAuth |
-| `spanbay-workbench` | 导入导出、Mock 与 Flow 引擎 |
-| `spanbay-llm` | 路由与故障转移、探测执行、本地网关，并转出 llm-protocol 的协议编解码与 llm-domain 的记录和规则 |
-| `spanbay-agent` | 运行循环、权限、MCP、技能与工具契约、外部文本的提示围栏，以及聊天附件桥接与窗口路径授权；不依赖组合根与 UI |
-| `spanbay-app` | 组合根，以及请求、工作区、Flow、Mock、设置与系统用例和请求代码片段生成 |
-| `spanbay-app-llm` | 服务商、网关、模型目录、余额与用量用例 |
-| `spanbay-app-agent` | 对话、智能体运行、MCP 与技能用例 |
+| `spanbay-workbench` | 导入导出与合并、代码片段渲染、Mock（注入历史写方）与 Flow 引擎；不碰 SQLite |
+| `spanbay-llm` | 路由与故障转移、探针执行（`probe` 并发调度）、本地网关，并转出 llm 底层模块 |
+| `spanbay-agent` | 运行循环、权限、MCP、技能、文件/shell 工具、崩溃恢复、保留清理与附件桥接 |
+| `spanbay-app` | 组合根、大正文缓存（`BodyStore`），及请求、工作区、Flow、Mock、历史/校验、设置与系统用例 |
+| `spanbay-app-llm` | 服务商、嗅探编排、探针用例（`probe` 持久与事件）、网关、目录、余额与用量用例 |
+| `spanbay-app-agent` | 对话、智能体运行、MCP/技能、附件打开与搜索检测及 SpanBay 数据工具用例 |
 | `spanbay-app-sync` | 文件夹同步与秘密清理用例 |
-| `spanbay-core` | 桌面运行时装配、门面、跨 crate 集成测试 |
-| `spanbay-desktop` | UI 无关桌面宿主：运行时、单实例锁、合帧、OS 服务、主题、i18n 与状态机 |
+| `spanbay-core` | 桌面运行时装配、跨领域 `ai_config_service` 聚合、对外门面与跨 crate 集成测试 |
+| `spanbay-desktop` | UI 无关桌面宿主：运行时、单实例锁、`dotenv`、合帧、OS 服务、主题、i18n 与状态机 |
 | `spanbay-gpui` | 薄 GPUI 渲染壳：仅 `ui` 适配组件库，`views` 渲染 11 个模块，产出 `spanbay` |
 
 SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全部 SQL 读写都封装成自由函数，读收 `&Connection`、写收 `&Tx`。所有用例与后台组件经同一个 `Db` 借连接：文件库连接池空闲上限 8、借出不限，内存库只有一条连接；新连接开启外键与 WAL、附着秘密库，归还时回滚遗留事务。

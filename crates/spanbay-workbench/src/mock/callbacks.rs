@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use url::Url;
 
-use crate::workspace::items::{MockCallback, MockCallbackResult, MockResponse, MockServer};
+use spanbay_model::items::{MockCallback, MockCallbackResult, MockResponse, MockServer};
 
 use super::http::sanitized_header;
 use super::logs::{elapsed_ms, record_callback};
@@ -145,7 +145,10 @@ async fn fire_callback(client: &reqwest::Client, callback: &MockCallback) -> Moc
 async fn send(client: &reqwest::Client, callback: &MockCallback) -> Result<u16, String> {
     let url = Url::parse(&callback.url).map_err(|_| "invalid URL".to_owned())?;
     ensure_target_allowed(&url).await?;
-    let mut builder = client.request(crate::executor::request_method(callback.method), url);
+    let mut builder = client.request(
+        spanbay_executor::executor::request_method(callback.method),
+        url,
+    );
     for header in callback.headers.iter().filter(|header| header.enabled) {
         if let Some((name, value)) = sanitized_header(&header.key, &header.value) {
             builder = builder.header(name, value);

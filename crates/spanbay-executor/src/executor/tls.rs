@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use pkcs8::der::pem::{self, LineEnding};
+
 use spanbay_base::secrets::SecretStore;
 use spanbay_model::models::{TlsCertificate, TlsCertificateKind};
 
@@ -76,7 +77,17 @@ pub(crate) fn trust_roots(
 ) -> Result<Vec<reqwest::Certificate>, String> {
     let mut roots = Vec::new();
     if !ca_bundle_path.is_empty() {
-        roots.extend(read_roots(ca_bundle_path, "CA file")?);
+        let pem = spanbay_base::ca_bundle::load_ca_pem(ca_bundle_path)
+            .map_err(|error| error.message().to_owned())?;
+        if !pem.is_empty() {
+            let parsed = reqwest::Certificate::from_pem_bundle(&pem)
+                .ok()
+                .filter(|certs| !certs.is_empty())
+                .ok_or_else(|| {
+                    "the CA bundle (network.ca_bundle_path) holds no certificate".to_owned()
+                })?;
+            roots.extend(parsed);
+        }
     }
     for certificate in certificates
         .iter()
@@ -88,10 +99,21 @@ pub(crate) fn trust_roots(
 }
 
 fn read_roots(path: &str, label: &str) -> Result<Vec<reqwest::Certificate>, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("failed to read the {label} {path}: {error}"))?;
+    let bytes = spanbay_base::ca_bundle::read_pem_bytes(path).map_err(|error| match error {
+        spanbay_base::ca_bundle::CaBundleError::Io(kind) => {
+            format!("failed to read the {label} {path}: {kind}")
+        }
+        spanbay_base::ca_bundle::CaBundleError::TooLarge => {
+            format!("the {label} {path} is larger than 8 MiB")
+        }
+        spanbay_base::ca_bundle::CaBundleError::NoCertificates => {
+            format!("invalid {label} {path}: holds no certificate")
+        }
+    })?;
     reqwest::Certificate::from_pem_bundle(&bytes)
-        .map_err(|error| format!("invalid {label} {path}: {error}"))
+        .ok()
+        .filter(|certs| !certs.is_empty())
+        .ok_or_else(|| format!("invalid {label} {path}: holds no certificate"))
 }
 
 /// The identity a client presents for `certificate`: a PKCS#12 bundle (by its `.p12`/`.pfx`

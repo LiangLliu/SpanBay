@@ -2,7 +2,8 @@
 //! `⇧⌘C`, `⇧⌘S`, `⌘D`, `F2`, `⌘.`, `⌘F`, `⌘↵`, `⌘S`, `⌘J`).
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::factory_service::new_entity_id;
+
+use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::model::RequestId;
 use spanbay_desktop::core::model::ai_request::AiTarget;
 
@@ -224,7 +225,7 @@ impl RequestsView {
                     return true;
                 }
                 let mut copy = t.draft.clone();
-                if let Ok(new_id) = RequestId::new(new_entity_id("req")) {
+                if let Ok(new_id) = RequestId::new(prefixed_uuid_id("req")) {
                     copy.id = new_id;
                 }
                 copy.name = format!("{} (Copy)", copy.name);

@@ -4,6 +4,12 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use spanbay_base::crypto::{random_hex, sha256_hex};
+use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
+use spanbay_llm_domain::llm::records::{
+    ClientLimits, ClientPolicyInput, check_client_input, check_client_limits,
+};
+
 #[cfg(test)]
 use super::TokenLookup;
 use super::{
@@ -11,11 +17,6 @@ use super::{
     MintedToken, TOUCH_INTERVAL_MS, flag, json_text, mint_token,
 };
 use crate::{StorageError, Tx};
-use spanbay_base::crypto::{random_hex, sha256_hex};
-use spanbay_client_config::{AppliedFile, ClientApp};
-use spanbay_llm_domain::llm::records::{
-    ClientLimits, ClientPolicyInput, check_client_input, check_client_limits,
-};
 
 const CLIENT_COLUMNS: &str = "id, name, token_prefix, token_last4, allow_all, \
      allowed_aliases_json, allowed_models_json, created_at_ms, last_used_at_ms, revoked_at_ms, \

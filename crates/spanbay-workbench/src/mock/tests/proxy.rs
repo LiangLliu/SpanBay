@@ -2,8 +2,8 @@
 
 use std::net::SocketAddr;
 
-use crate::workspace::items::MockServer;
-use crate::workspace::models::KeyValue;
+use spanbay_model::items::MockServer;
+use spanbay_model::models::KeyValue;
 
 use super::super::http::MAX_BODY_BYTES;
 use super::super::server::MockServerManager;
@@ -159,7 +159,7 @@ fn a_server_proxying_to_itself_answers_502_without_recursing() {
 
 #[test]
 fn an_unreachable_proxy_target_is_logged_as_proxy_failed() {
-    use crate::workspace::items::MockLogOutcome;
+    use spanbay_model::items::MockLogOutcome;
 
     let mut config = server(Vec::new());
     config.proxy_enabled = true;

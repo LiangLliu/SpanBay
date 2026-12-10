@@ -2,6 +2,13 @@
 
 use std::{collections::BTreeMap, fs, time::Duration};
 
+use spanbay_base::error::AppError;
+use spanbay_model::{
+    Assertion, AuthConfig, Collection, Environment, EnvironmentVariable,
+    ExecutionHistoryResultKind, Folder, FolderId, HistoryEntryId, HttpMethod, KeyValue,
+    NetworkOptions, OAuth2GrantType, ProtocolKind, Request, RequestBody,
+    RequestBodyFileValidationStatus, RequestId, VariableResolutionSource, WorkspaceId,
+};
 use spanbay_store::{workspace, write};
 
 use super::support::*;
@@ -16,13 +23,6 @@ use crate::app::{
     globals_get_impl, history_get_impl, request_body_validate_file_path_with_context_impl,
     request_execute_draft_impl, request_execute_impl, request_save_impl, run_collection_impl,
     workspace_create_impl,
-};
-use crate::error::AppError;
-use crate::workspace::{
-    Assertion, AuthConfig, Collection, Environment, EnvironmentVariable,
-    ExecutionHistoryResultKind, Folder, FolderId, HistoryEntryId, HttpMethod, KeyValue,
-    NetworkOptions, OAuth2GrantType, ProtocolKind, Request, RequestBody,
-    RequestBodyFileValidationStatus, RequestId, VariableResolutionSource, WorkspaceId,
 };
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
@@ -78,10 +78,10 @@ fn run_pre_script(
     source: &str,
     request: &Request,
     before: &ExecutionContext,
-) -> (ExecutionContext, crate::scripts::ScriptOutput) {
-    let output = crate::scripts::run_scripts(script_input(
-        crate::scripts::ScriptPhase::PreRequest,
-        vec![crate::scripts::ScriptSource {
+) -> (ExecutionContext, spanbay_executor::scripts::ScriptOutput) {
+    let output = spanbay_executor::scripts::run_scripts(script_input(
+        spanbay_executor::scripts::ScriptPhase::PreRequest,
+        vec![spanbay_executor::scripts::ScriptSource {
             label: "test".into(),
             source: source.into(),
         }],
@@ -90,7 +90,7 @@ fn run_pre_script(
         before,
         &ExecutionMeta::default(),
         None,
-        crate::scripts::ScriptLimits::default(),
+        spanbay_executor::scripts::ScriptLimits::default(),
     ));
     assert!(output.error.is_none(), "{:?}", output.error);
     let mut after = before.clone();
@@ -185,7 +185,7 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
     }
     let mut conflicting = before.clone();
     conflicting.globals[0] = EnvironmentVariable::plain("old", "script").unwrap();
-    let mut conflicting_mutations = crate::scripts::ScriptMutations::default();
+    let mut conflicting_mutations = spanbay_executor::scripts::ScriptMutations::default();
     conflicting_mutations.globals.keys.insert("old".into());
     state
         .db()
@@ -227,7 +227,7 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
         &request,
         &before,
         &before,
-        &crate::scripts::ScriptMutations::default(),
+        &spanbay_executor::scripts::ScriptMutations::default(),
     )
     .unwrap();
     let deleted =
@@ -702,7 +702,7 @@ async fn request_execute_impl_persists_and_replays_cookies_and_externalizes_larg
     .unwrap();
     let mut redirect_res = response;
     redirect_res.url = "https://app.example.com/home".into();
-    redirect_res.cookies = vec![crate::executor::ExecutionCookie {
+    redirect_res.cookies = vec![spanbay_executor::executor::ExecutionCookie {
         name: "redir_session".into(),
         value: "xyz".into(),
         domain: Some("auth.example.com".into()),
@@ -939,7 +939,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         &state,
         scope_input(Some("fold_a"), None),
         None,
-        &crate::events::NoEvents,
+        &spanbay_model::events::NoEvents,
     )
     .await
     .unwrap();
@@ -988,7 +988,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     let mut flow_in = scope_input(None, None);
     flow_in.data = Some(vec![BTreeMap::from([("id".into(), "1".into())])]);
     let streamed = std::sync::Mutex::new(Vec::new());
-    let sink = |event: crate::events::RunnerEvent| {
+    let sink = |event: spanbay_model::events::RunnerEvent| {
         streamed.lock().unwrap().push(event);
         true
     };
@@ -1022,7 +1022,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     let streamed = streamed.into_inner().unwrap();
     assert_eq!(streamed.len(), 2);
     for (event, item) in streamed.iter().zip(&flow_res.items) {
-        let crate::events::RunnerEvent::ItemCompleted {
+        let spanbay_model::events::RunnerEvent::ItemCompleted {
             item: streamed_item,
         } = event;
         assert_eq!(streamed_item.iteration, item.iteration);
@@ -1044,7 +1044,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     });
     let mut masked_in = scope_input(None, Some(&["r1", "r2"]));
     masked_in.environment_id = Some("env_scope".into());
-    let masked_run = run_collection_impl(&state, masked_in, None, &crate::events::NoEvents)
+    let masked_run = run_collection_impl(&state, masked_in, None, &spanbay_model::events::NoEvents)
         .await
         .unwrap();
     let sent = &masked_run.items[0];
@@ -1097,7 +1097,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         let mut input = scope_input(None, Some(&["r3"]));
         input.environment_id = Some("env_guard".into());
         input.confirmed = confirmed;
-        run_collection_impl(&state, input, None, &crate::events::NoEvents)
+        run_collection_impl(&state, input, None, &spanbay_model::events::NoEvents)
     };
     assert!(
         run(None).await.unwrap().items[0]
@@ -1140,7 +1140,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     let run_ws = |ws: &str, col: &str, env: Option<&str>| {
         let mut input = run_input(ws, col);
         input.environment_id = env.map(Into::into);
-        run_collection_impl(&state, input, None, &crate::events::NoEvents)
+        run_collection_impl(&state, input, None, &spanbay_model::events::NoEvents)
     };
     for (ws, col, env) in [
         ("ws_other", "col_scope", None),
@@ -1304,7 +1304,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
             &state,
             run_input("ws_run_cancel", "col_run_cancel"),
             Some("tok-run".into()),
-            &crate::events::NoEvents,
+            &spanbay_model::events::NoEvents,
         ),
         async {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1556,7 +1556,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
                 if asked && let Err(error) = &result {
                     assert_eq!(
                         error.code(),
-                        Some(crate::error::ErrorCode::AgentTouchedSecret)
+                        Some(spanbay_base::error::ErrorCode::AgentTouchedSecret)
                     );
                 }
             }
@@ -1577,7 +1577,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
     let guarded = request_execute_draft_impl(&state, draft(&request, None), None).await;
     assert_eq!(
         guarded.err().and_then(|error| error.code()),
-        Some(crate::error::ErrorCode::AgentTouchedSecretGuarded)
+        Some(spanbay_base::error::ErrorCode::AgentTouchedSecretGuarded)
     );
 
     // Confirmed once, the send goes out and clears the marker: the next send does not ask.

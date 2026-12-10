@@ -5,8 +5,8 @@ use std::fmt::Write;
 
 use chrono::{DateTime, NaiveDate, Utc};
 
-use crate::workspace::variables::next_random;
-use crate::workspace::{VariableScopes, resolve_template_lenient};
+use spanbay_model::variables::next_random;
+use spanbay_model::{VariableScopes, resolve_template_lenient};
 
 /// A random integer between `min` and `max` inclusive (either order).
 pub(super) fn random_between(min: i64, max: i64) -> i64 {

@@ -2,16 +2,16 @@
 
 use std::time::{Duration, Instant};
 
+use spanbay_base::error::AppError;
+use spanbay_model::{
+    Collection, EnvironmentVariable, Folder, FolderId, Request, RequestId, WorkspaceId,
+};
 use spanbay_store::{workspace, write};
 
 use crate::app::tree_service::{DeletedKind, delete_at, restore_at};
 use crate::app::{
     AppState, collection_delete_impl, folder_delete_impl, request_delete_impl,
     restore_deleted_impl, workspace_create_impl,
-};
-use crate::error::AppError;
-use crate::workspace::{
-    Collection, EnvironmentVariable, Folder, FolderId, Request, RequestId, WorkspaceId,
 };
 
 const SECRET: &str = "col-s3cr3t-value";
@@ -244,7 +244,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     let stored = workspace::get_collection(
         &state.db().conn().unwrap(),
         &ws1(),
-        &crate::workspace::CollectionId::new("col_a").unwrap(),
+        &spanbay_model::CollectionId::new("col_a").unwrap(),
     )
     .unwrap()
     .unwrap();

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::error::AppError;
+use spanbay_base::error::AppError;
 
 use super::docs::{Doc, syncable_section};
 use super::export::{MANIFEST, Manifest, fingerprint, read_regular};

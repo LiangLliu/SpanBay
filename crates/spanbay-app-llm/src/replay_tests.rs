@@ -7,17 +7,20 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capture_record::{
+    CapturedBody, CapturedExchange, RedactedHeader, TimingJson,
+};
+use spanbay_llm::llm::gateway::replay::{ReplayEvent, ReplayMode};
+use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, Step, canned_json, canned_sse};
+use spanbay_llm::llm::store::{self, LogFilter, LogWrite, RequestLogEntry};
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::events::EventSink;
 use spanbay_store::write;
 
 use super::uc_support::Fx;
 use super::{llm_log_replay_cancel_impl, llm_log_replay_impl};
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::llm::capture_record::{CapturedBody, CapturedExchange, RedactedHeader, TimingJson};
-use crate::llm::gateway::replay::{ReplayEvent, ReplayMode};
-use crate::llm::gateway::tests::{Canned, Fake, Reply, Step, canned_json, canned_sse};
-use crate::llm::store::{self, LogFilter, LogWrite, RequestLogEntry};
-use crate::llm::wire::Protocol;
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -149,7 +152,7 @@ async fn a_pruned_row_is_not_found() {
 #[tokio::test(flavor = "multi_thread")]
 async fn redacted_values_need_a_confirm() {
     let fx = Fx::new();
-    let marker = crate::secrets::REDACTED;
+    let marker = spanbay_base::secrets::REDACTED;
     let text = json!({"model": "smart", "messages": [{"role": "user", "content": "key"}], "api_key": marker})
         .to_string();
     let id = put(&fx, &entry(false), Some(&capture(body(&text))));

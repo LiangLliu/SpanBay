@@ -11,11 +11,12 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use spanbay_base::secrets::redact_json;
+use spanbay_llm_domain::llm::health::HealthSnapshot;
+
 use super::CaptureMode;
 use super::model::{CapturedBody, CapturedExchange, CapturedFrames};
 use super::stored::bare_url;
-use crate::llm::health::HealthSnapshot;
-use spanbay_base::secrets::redact_json;
 
 /// The bundle never exceeds this many bytes.
 pub const DIAGNOSTICS_MAX_BYTES: usize = 256 * 1024;

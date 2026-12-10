@@ -14,11 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
+use spanbay_base::error::AppError;
+use spanbay_base::platform::{HostOs, expand_home};
 use spanbay_store::workspace;
-
-use crate::agent::skills::expand_home;
-use crate::error::AppError;
-use crate::platform::HostOs;
 
 use super::{AppState, AppStateInner};
 
@@ -338,13 +336,13 @@ mod tests {
         let path = |dir: &Path| dir.to_str().unwrap().to_owned();
         crate::app::settings_update_impl(
             &state,
-            crate::settings::SettingsSection::Sync,
+            spanbay_model::settings::SettingsSection::Sync,
             &json!({ "directory": path(&sync) }),
         )
         .unwrap();
         crate::app::settings_update_impl(
             &state,
-            crate::settings::SettingsSection::Ai,
+            spanbay_model::settings::SettingsSection::Ai,
             &json!({ "agent": { "skill_dirs": [path(&skills)] } }),
         )
         .unwrap();

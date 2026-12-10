@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::secrets::redact_secrets;
+
+use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse};
 pub(super) use spanbay_llm_domain::llm::balance_state::BalanceAuth;
 
 use super::error::{BalanceError, BalanceErrorKind};
@@ -240,7 +241,7 @@ mod tests {
     use super::*;
     use crate::llm::balance::tests::{KEY, target};
     use crate::llm::safe_http::scripted::ScriptedHttp;
-    use crate::llm::wire::GatewayFamily;
+    use spanbay_model::wire::GatewayFamily;
 
     fn with_session(check: impl FnOnce(&Session<'_>)) {
         let http = ScriptedHttp::new();

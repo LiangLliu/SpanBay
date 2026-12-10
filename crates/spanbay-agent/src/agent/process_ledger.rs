@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use spanbay_store::{Db, workspace};
 
 #[cfg(unix)]
-use crate::agent::tools::shell_meta::{Signal, kill_group};
+use crate::agent::tools::shell::{Signal, kill_group};
 
 /// What [`reap_leftover_processes`] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

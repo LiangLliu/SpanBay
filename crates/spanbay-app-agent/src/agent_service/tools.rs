@@ -3,30 +3,29 @@
 //! Single responsibility: build the [`ToolRegistry`] of one run from the chat's switches
 //! ([`register_session_tools`] is the one place every tool family is added; sub-agent and task-list
 //! tools register there too), and describe the built-in and MCP tools for the tool picker. The
-//! tools themselves live in `crate::agent::tools` and `crate::agent::mcp`.
+//! tools themselves live in `spanbay_agent::agent::tools` and `spanbay_agent::agent::mcp`.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use spanbay_store::agent;
-
-use crate::agent::mcp::{
+use spanbay_agent::agent::mcp::{
     CONNECT_TIMEOUT, McpResourceTool, McpTool, McpToolAdapter, resolve_transport_with_globals,
 };
-use crate::agent::model::{
+use spanbay_agent::agent::model::{
     AgentMcpServer, AgentSession, SubagentRole, ToolErrorCode, coded_error_text,
 };
-use crate::agent::prompt::PromptKind;
-use crate::agent::runner::ModelInfo;
-use crate::agent::skills::SkillInfo;
-use crate::agent::tools::{ToolClass, ToolRegistry, ToolSource, ToolSpec, fs};
+use spanbay_agent::agent::prompt::PromptKind;
+use spanbay_agent::agent::runner::ModelInfo;
+use spanbay_agent::agent::skills::SkillInfo;
+use spanbay_agent::agent::tools::{ToolClass, ToolRegistry, ToolSource, ToolSpec, fs, shell};
+use spanbay_app::app::AppState;
+use spanbay_llm::llm::capabilities::Capability;
+use spanbay_store::agent;
+
 use crate::agent_tools::skill::READ_SKILL;
 use crate::agent_tools::subagent::SubagentKind;
 use crate::agent_tools::web::{FetchUrlTool, WEB_SEARCH, WebSearchTool};
-use crate::agent_tools::{shell, skill, spanbay, subagent, todo};
-use crate::llm::capabilities::Capability;
-
-use crate::app::AppState;
+use crate::agent_tools::{skill, spanbay, subagent, todo};
 
 /// A run's tools and what building them found out.
 pub(super) struct SessionTools {
@@ -44,7 +43,10 @@ pub(super) struct SessionTools {
 /// is the database). A server whose secret is missing is left out; its status says why.
 async fn resolved_servers(
     state: &AppState,
-) -> Vec<(AgentMcpServer, crate::agent::mcp::McpTransportConfig)> {
+) -> Vec<(
+    AgentMcpServer,
+    spanbay_agent::agent::mcp::McpTransportConfig,
+)> {
     let secrets = Arc::clone(state.secrets());
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
@@ -63,7 +65,7 @@ async fn resolved_servers(
                 Vec::new()
             }
         };
-        let scopes = crate::app::current_global_scopes(&state).ok();
+        let scopes = spanbay_app::app::current_global_scopes(&state).ok();
         servers
             .into_iter()
             .filter(|server| server.enabled)
@@ -114,7 +116,7 @@ fn explore_allows(spec: &ToolSpec) -> bool {
         ToolSource::Builtin => {
             matches!(spec.class, ToolClass::Read | ToolClass::SpanBayRead)
                 || spec.name == WEB_SEARCH
-                || spec.name == crate::agent::tool_output_files::READ_OUTPUT
+                || spec.name == spanbay_agent::agent::tool_output_files::READ_OUTPUT
                 || spec.name == "read_attachment"
         }
     }
@@ -181,7 +183,7 @@ pub(super) async fn register_session_tools(
     }
     // Only the chat's own agent asks the user; a sub-agent writes its question in its report.
     if role == Role::Main {
-        crate::agent::tools::ask_user::register(&mut registry);
+        spanbay_agent::agent::tools::ask_user::register(&mut registry);
     }
 
     let mut connecting = Vec::new();
@@ -254,7 +256,7 @@ fn register_mcp(
     state: &AppState,
     registry: &mut ToolRegistry,
     server: &AgentMcpServer,
-    transport: &crate::agent::mcp::McpTransportConfig,
+    transport: &spanbay_agent::agent::mcp::McpTransportConfig,
     tools: Vec<McpTool>,
 ) {
     let drifted = super::config::drifted_tools(state, server, &tools);

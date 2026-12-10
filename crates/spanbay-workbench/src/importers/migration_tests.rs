@@ -3,11 +3,12 @@
 
 use serde_json::json;
 
-use super::*;
-use crate::workspace::models::{
+use spanbay_model::models::{
     ApiKeyLocation, Assertion, AuthConfig, HttpMethod, HttpVersionPreference, ProtocolKind,
     RawLanguage, Request, RequestBody,
 };
+
+use super::*;
 
 fn named<'a>(imported: &'a ImportedCollection, name: &str) -> &'a Request {
     imported

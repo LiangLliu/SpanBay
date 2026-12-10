@@ -1,5 +1,9 @@
 use serde_json::{Map, Value};
 
+use spanbay_model::models::{
+    Collection, EnvironmentVariable, Folder, ProtocolKind, Request, RequestBody,
+};
+
 use super::fidelity::{
     import_examples, merge_behavior, network_options_from_behavior, take_assertions,
 };
@@ -10,9 +14,6 @@ use super::parse::{
 };
 use super::{PostmanError, PostmanImport};
 use crate::importers::helpers::Ids;
-use crate::workspace::models::{
-    Collection, EnvironmentVariable, Folder, ProtocolKind, Request, RequestBody,
-};
 /// Parses a Postman v2.1 collection JSON into SpanBay entities plus import warnings.
 pub fn import_collection(json: &str, workspace_id: &str) -> Result<PostmanImport, PostmanError> {
     let value: Value = serde_json::from_str(json).map_err(|error| PostmanError::InvalidJson {

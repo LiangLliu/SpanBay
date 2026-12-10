@@ -11,25 +11,21 @@
 //! `NotFound`. The UI shows the "Attachment removed" chip for such a row; a stored flag on
 //! `AgentAttachment` would need a schema change (see `docs/product.md` §7, `docs/decisions.md` §12 D-228).
 
+#[cfg(test)]
+mod tests;
+
 use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::{agent, attachments::blobs_lock, workspace};
 
-use crate::error::AppError;
+use spanbay_agent::agent::retention;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::services::clear_captured_bodies;
+use spanbay_store::workspace;
 
 use super::{AppState, AppStateInner, current_time_ms};
-
-#[cfg(test)]
-mod tests;
-
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-
-/// Longest "older than" age accepted, in days (ten years).
-const MAX_DAYS: u32 = 3650;
-
 /// How often the retention job looks for chats to delete.
 const RETENTION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -230,19 +226,6 @@ pub fn storage_usage_impl(state: &AppState) -> Result<StorageUsageDto, AppError>
     Ok(usage)
 }
 
-fn retention_cutoff(now_ms: i64, days: u32) -> i64 {
-    now_ms.saturating_sub(i64::from(days) * DAY_MS)
-}
-
-fn checked_days(days: u32) -> Result<u32, AppError> {
-    if days > MAX_DAYS {
-        return Err(AppError::validation(format!(
-            "days must be between 1 and {MAX_DAYS}"
-        )));
-    }
-    Ok(days)
-}
-
 /// How many chats deleting those last used more than `days` ago would remove; 0 days is "Off".
 ///
 /// # Errors
@@ -251,14 +234,8 @@ pub fn chat_retention_preview_impl(
     state: &AppState,
     days: u32,
 ) -> Result<ChatRetentionPreviewDto, AppError> {
-    if checked_days(days)? == 0 {
-        return Ok(ChatRetentionPreviewDto::default());
-    }
-    let cutoff = retention_cutoff(current_time_ms(), days);
-    let chats = workspace::retention_candidates(&*state.db().conn()?, cutoff)?;
-    Ok(ChatRetentionPreviewDto {
-        chats: u64::try_from(chats.len()).unwrap_or(u64::MAX),
-    })
+    let chats = retention::chat_retention_preview(state.db(), days, current_time_ms())?;
+    Ok(ChatRetentionPreviewDto { chats })
 }
 
 /// Deletes the chats last used more than `days` ago at `now_ms` (0 days is "Off": nothing). A
@@ -273,27 +250,7 @@ pub fn chat_retention_apply_impl(
     days: u32,
     now_ms: i64,
 ) -> Result<u64, AppError> {
-    if checked_days(days)? == 0 {
-        return Ok(0);
-    }
-    let candidates =
-        workspace::retention_candidates(&*state.db().conn()?, retention_cutoff(now_ms, days))?;
-    let mut deleted = 0;
-    for id in candidates {
-        if state.agent.runs.active_for_session(&id).is_some() {
-            continue;
-        }
-        match state
-            .db()
-            .write(|tx| state.agent.cancel_and_soft_delete(tx, &id, now_ms))
-        {
-            Ok(true) => deleted += 1,
-            // Deleted by the user in the meantime.
-            Ok(false) => {}
-            Err(error) => return Err(AppError::from(error)),
-        }
-    }
-    Ok(deleted)
+    retention::chat_retention_apply(state.db(), &state.agent, days, now_ms)
 }
 
 /// The configured `data.chat_retention_days` (0: Off).
@@ -342,53 +299,24 @@ pub fn clear_attachments_impl(
     state: &AppState,
     options: ClearAttachmentsOptions,
 ) -> Result<DataClearReportDto, AppError> {
-    let cutoff = options
-        .older_than_days
-        .map(|days| checked_days(days).map(|days| retention_cutoff(current_time_ms(), days)))
-        .transpose()?;
+    if let Some(days) = options.older_than_days {
+        retention::checked_days(days)?;
+    }
     let store = state.attachment_store()?;
-    let _blobs = blobs_lock();
-    // One snapshot: the kept blobs, the candidates and the chats they touch agree.
-    let (present, linked, chats) = state.db().read(|connection| -> Result<_, AppError> {
-        let keep = agent::journal_blob_shas(connection)?;
-        // A row cleared before has no blob left and counts for nothing.
-        let present: Vec<_> = workspace::clearable_attachments(connection, cutoff, &keep)?
-            .into_iter()
-            .filter(|row| store.exists(&row.sha256))
-            .collect();
-        let linked: Vec<String> = present
-            .iter()
-            .filter(|row| row.linked)
-            .map(|row| row.id.clone())
-            .collect();
-        let chats = workspace::chats_with_attachments(connection, &linked)?;
-        Ok((present, linked, chats))
-    })?;
-    let report = DataClearReportDto {
-        removed: u64::try_from(present.iter().filter(|row| !row.derived).count())
-            .unwrap_or(u64::MAX),
-        freed_bytes: present.iter().map(|row| row.size_bytes).sum(),
-        chats,
-    };
-    if options.dry_run {
-        return Ok(report);
-    }
-    if let Some(dirs) = state.data_dirs() {
-        let _ = std::fs::remove_dir_all(dirs.tmp.join("open"));
-    }
-    for row in &present {
-        store.remove(&row.sha256)?;
-    }
-    let unlinked: Vec<String> = present
-        .iter()
-        .filter(|row| !row.linked)
-        .map(|row| row.id.clone())
-        .collect();
-    state.db().write(|tx| {
-        workspace::forget_attachment_previews(tx, &linked)?;
-        agent::delete_attachment_rows(tx, &unlinked)
-    })?;
-    Ok(report)
+    let open_dir = state.data_dirs().map(|dirs| dirs.tmp.join("open"));
+    let summary = retention::clear_attachments(
+        state.db(),
+        &store,
+        open_dir.as_deref(),
+        options.older_than_days,
+        options.dry_run,
+        current_time_ms(),
+    )?;
+    Ok(DataClearReportDto {
+        removed: summary.removed,
+        freed_bytes: summary.freed_bytes,
+        chats: summary.chats,
+    })
 }
 
 /// Deletes every captured gateway body and keeps the log rows ("Clear captured bodies").
@@ -398,12 +326,9 @@ pub fn clear_attachments_impl(
 /// # Errors
 /// [`AppError::Database`] on a read or write failure.
 pub async fn clear_captured_bodies_impl(state: &AppState) -> Result<DataClearReportDto, AppError> {
-    let captures = workspace::capture_usage(&*state.db().conn()?)?;
-    let freed_bytes = state
-        .db_blocking(crate::llm::store::delete_captures)
-        .await?;
+    let (removed, freed_bytes) = state.db_blocking(clear_captured_bodies).await?;
     Ok(DataClearReportDto {
-        removed: captures.count,
+        removed,
         freed_bytes,
         chats: 0,
     })

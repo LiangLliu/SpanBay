@@ -147,5 +147,5 @@ pub(super) fn plan_edits(
         fast_model: non_blank(request.fast_alias.as_deref()),
         facts: &request.facts,
     };
-    (request.app.writer().render)(home, &settings)
+    (super::writer(request.app).render)(home, &settings)
 }

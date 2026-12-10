@@ -15,24 +15,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::ai_run::{AiResultDto, AiRunStatus, protocol_label, run_ai_request};
+use spanbay_llm::llm::capture_record::CapturedFrame;
+use spanbay_llm::llm::router::RoutingSnapshot;
+use spanbay_llm::llm::usage::{Cost, CostUsage, cost, estimate_tokens};
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::ai_request::{
+    AiTarget, CompareModel, MAX_COMPARE_MODELS, ScriptRequestPolicy, ensure_sendable,
+};
+use spanbay_model::events::EventSink;
+use spanbay_model::prod_guard::guard_request;
+use spanbay_model::{HistoryOrigin, HttpMethod, Request, RequestBody, effective_auth};
+
 use super::compare_frames::LiveFrames;
 use super::prepare::{Call, Loaded, load, make_spec, resolve_call};
 use super::run::record;
 use super::{AiCompareRunInput, AiRequestRunInput};
-use crate::app::prod_guard::guard_request;
 use crate::app::{AppState, new_run_id};
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::llm::ai_run::{AiResultDto, AiRunStatus, protocol_label, run_ai_request};
-use crate::llm::capture_record::CapturedFrame;
-use crate::llm::router::RoutingSnapshot;
-use crate::llm::usage::{Cost, CostUsage, cost, estimate_tokens};
-use crate::llm::wire::Protocol;
-use crate::workspace::ai_request::{
-    AiTarget, CompareModel, MAX_COMPARE_MODELS, ScriptRequestPolicy, ensure_sendable,
-};
-use crate::workspace::{HistoryOrigin, HttpMethod, Request, RequestBody, effective_auth};
 
 /// Longest first line of a reply in the table.
 const REPLY_LINE_CHARS: usize = 80;
@@ -303,7 +304,7 @@ fn row_request(request: &Request, entry: &CompareModel, protocol: Protocol) -> R
         && let RequestBody::Json { content } | RequestBody::RawText { content, .. } = &mut row.body
         && let Ok(mut json) = serde_json::from_str::<Value>(content)
     {
-        crate::llm::wire::rewrite_model(protocol, &mut json, &entry.model);
+        spanbay_llm::llm::wire::rewrite_model(protocol, &mut json, &entry.model);
         *content = json.to_string();
     }
     row
@@ -387,7 +388,7 @@ impl Shared<'_> {
                 row_token.cancel();
             })
         };
-        let permit = crate::cancel::until_cancelled(
+        let permit = spanbay_base::cancel::until_cancelled(
             Some(&row_token),
             Arc::clone(&self.permits).acquire_owned(),
         )

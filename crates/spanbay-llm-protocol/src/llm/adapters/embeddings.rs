@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use crate::llm::hub::HubUsage;
+use spanbay_model::hub::HubUsage;
 
 /// `POST /embeddings` body: `{"model", "input"}`.
 #[must_use]

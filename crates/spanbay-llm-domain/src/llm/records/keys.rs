@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::wire::Protocol;
+
 use crate::llm::balance_state::StoredBalance;
 use crate::llm::failure::{FailureKind, FailureScope};
-use crate::llm::wire::Protocol;
 
 /// One credential of a provider, as the UI sees it: the secret itself is write-only and lives in
 /// the secret store under [`spanbay_base::secrets::SecretRef::llm_key`]; only a masked hint is

@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-llm-domain"
-description = "Persisted LLM vocabulary and the pure rules on it: gateway and provider records, provider validation, presets, probe planning and apply rules, health, failure and status rules, usage pricing, catalog grouping, models.dev parsing, and the stored shapes of balance readings, captures and scan summaries."
+description = "Persisted LLM vocabulary and the pure rules on it: gateway and provider records, client app records, provider validation, presets, probe planning and apply rules, health, failure and status rules, usage pricing, catalog entries and grouping, models.dev parsing, and the stored shapes of balance readings, captures and scan summaries. No I/O."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,17 +14,13 @@ workspace = true
 test-support = []
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
-spanbay-client-config = { path = "../spanbay-client-config" }
 spanbay-model = { path = "../spanbay-model" }
 spanbay-response = { path = "../spanbay-response" }
 chrono.workspace = true
-reqwest.workspace = true
+http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
-
-[dev-dependencies]
-tokio.workspace = true
 
 [lib]
 doctest = false

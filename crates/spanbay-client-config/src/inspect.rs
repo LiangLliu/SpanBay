@@ -3,8 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ClientApp, DetectEnv, check_gateway_url, detect, non_blank};
 use spanbay_base::{crypto::sha256_hex, error::AppError};
+
+use super::{ClientApp, DetectEnv, check_gateway_url, detect, non_blank};
 
 /// The drift state of one tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,7 +181,7 @@ pub fn inspect(
     ctx: &InspectContext<'_>,
 ) -> Result<Inspection, AppError> {
     let gateway = check_gateway_url(ctx.gateway_url)?;
-    let writer = app.writer();
+    let writer = super::writer(app);
     // A config that cannot be parsed is an error even when the tool does not look installed.
     let found = (writer.inspect)(&env.home)?;
     let drift = if detect::is_installed(env, app) {
@@ -230,7 +231,7 @@ fn drift_of(found: &Found, expected: String, ctx: &InspectContext<'_>) -> Drift 
 pub fn config_models(env: &DetectEnv, app: ClientApp) -> Result<Vec<String>, AppError> {
     let Found {
         alias, fast_alias, ..
-    } = (app.writer().inspect)(&env.home)?;
+    } = (super::writer(app).inspect)(&env.home)?;
     // Without a fast alias, Claude Code's background-task key holds the main alias again.
     let fast_alias = fast_alias.filter(|fast| alias.as_ref() != Some(fast));
     Ok(alias.into_iter().chain(fast_alias).collect())

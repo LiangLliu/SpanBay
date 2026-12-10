@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::backup::backup_dir;
-use super::write::{AppliedFile, ModePolicy, fs_rename, write_edits};
-use super::{ClientApp, Edit, check_token, clock::Clock, display, non_blank, read_optional};
 use spanbay_base::{crypto::sha256_hex, error::AppError};
+
+use super::backup::backup_dir;
+use super::write::{ModePolicy, fs_rename, write_edits};
+use super::{
+    AppliedFile, ClientApp, Edit, check_token, clock::Clock, display, non_blank, read_optional,
+};
 
 /// What a writer's `retoken` decided about one file.
 pub(super) enum Swap {
@@ -149,7 +152,7 @@ fn retoken_file(
         Ok(None) => return Err(Skip::Stale("the file no longer exists".to_owned())),
         Err(e) => return Err(Skip::Failed(e.message().to_owned())),
     };
-    let swap = (app.writer().retoken)(home, path, &text, old_sha256, new_token);
+    let swap = (super::writer(app).retoken)(home, path, &text, old_sha256, new_token);
     match swap.map_err(|e| Skip::Failed(e.message().to_owned()))? {
         Swap::Replaced(after) => Ok(Some(Edit {
             path: path.to_owned(),
@@ -228,7 +231,10 @@ pub fn rewrite_model(
 
 /// Display paths of every file SpanBay manages for `app`.
 fn managed_paths(home: &Path, app: ClientApp) -> Vec<String> {
-    app.files(home).iter().map(|path| display(path)).collect()
+    super::tool_files(app, home)
+        .iter()
+        .map(|path| display(path))
+        .collect()
 }
 
 /// Why a ledger file outside `app`'s managed files is left alone.

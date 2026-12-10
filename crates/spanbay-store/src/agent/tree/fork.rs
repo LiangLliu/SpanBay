@@ -2,9 +2,9 @@
 
 use rusqlite::{Connection, params};
 
+use spanbay_base::id::uuid_v4;
 use spanbay_model::agent::AgentSession;
 use spanbay_model::hub::HubUsage;
-use spanbay_model::variables::uuid_v4;
 
 use super::{restore_plan, set_head_row};
 use crate::agent::invalid_data;

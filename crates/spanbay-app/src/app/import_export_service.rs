@@ -12,16 +12,16 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use spanbay_store::{workspace, write};
 
-use crate::error::AppError;
-use crate::llm::wire::endpoint_url;
-use crate::platform::{normalize_display_path, portable_file_name, write_private_file};
-use crate::workspace::ai_request::{AiTarget, RequestMode};
-use crate::workspace::{
+use spanbay_base::error::AppError;
+use spanbay_base::platform::{normalize_display_path, portable_file_name, write_private_file};
+use spanbay_llm::llm::wire::endpoint_url;
+use spanbay_model::ai_request::{AiTarget, RequestMode};
+use spanbay_model::{
     Collection, CollectionId, Environment, EnvironmentId, Folder, FolderId, Request, RequestId,
     WorkspaceId,
 };
+use spanbay_store::{workspace, write};
 
 use super::environment_service::{first_free_environment_name, save_environment_unique};
 use super::import_service::{ImportConflict, import_collection_text, import_environment_text};
@@ -380,12 +380,18 @@ pub fn postman_export_impl(
 
     let mut context = postman_export_context(&store, &requests);
     context.include_literal_credentials = include_literal_credentials;
-    crate::postman::export_collection(&collection, &folders, &requests, &variables, &context)
-        .map(|export| PostmanExportDto {
-            json: export.json,
-            warnings: export.warnings,
-        })
-        .map_err(AppError::from)
+    spanbay_workbench::postman::export_collection(
+        &collection,
+        &folders,
+        &requests,
+        &variables,
+        &context,
+    )
+    .map(|export| PostmanExportDto {
+        json: export.json,
+        warnings: export.warnings,
+    })
+    .map_err(AppError::from)
 }
 
 /// The resolved URL of every provider-target AI request in `requests`, which the Postman export
@@ -393,8 +399,8 @@ pub fn postman_export_impl(
 fn postman_export_context(
     store: &spanbay_store::DbConnection,
     requests: &[Request],
-) -> crate::postman::PostmanExportContext {
-    let mut context = crate::postman::PostmanExportContext::default();
+) -> spanbay_workbench::postman::PostmanExportContext {
+    let mut context = spanbay_workbench::postman::PostmanExportContext::default();
     for request in requests {
         let Some(ai) = request
             .ai
@@ -409,7 +415,7 @@ fn postman_export_context(
         else {
             continue;
         };
-        let Ok(Some(provider)) = crate::llm::store::get_provider(store, provider_id) else {
+        let Ok(Some(provider)) = spanbay_llm::llm::store::get_provider(store, provider_id) else {
             continue;
         };
         let Some(endpoint) = provider

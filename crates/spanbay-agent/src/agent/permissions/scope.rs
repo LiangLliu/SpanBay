@@ -14,7 +14,7 @@ use super::command;
 use super::glob_match;
 use super::safety::{self, RiskLevel, SafetyContext};
 use crate::agent::model::ApprovalScope;
-use crate::agent::tools::shell_meta::SHELL;
+use crate::agent::tools::shell::SHELL;
 use crate::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 
 /// Shells and interpreters that may never be a rule's whole prefix.

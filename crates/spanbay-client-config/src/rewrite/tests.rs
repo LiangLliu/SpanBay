@@ -39,7 +39,7 @@ fn rewrite(
 }
 
 fn texts(app: ClientApp, home: &TempHome) -> Vec<String> {
-    app.files(&home.0)
+    crate::tool_files(app, &home.0)
         .iter()
         .map(|path| fs::read_to_string(path).unwrap_or_default())
         .collect()

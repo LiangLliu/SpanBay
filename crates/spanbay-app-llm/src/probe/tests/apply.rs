@@ -2,15 +2,16 @@
 
 use std::sync::Arc;
 
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
+use spanbay_llm::llm::probe::apply::ApplySelection;
+use spanbay_llm::llm::probe::test_support::{Reply, Seen, openai_fake};
+use spanbay_llm::llm::store::ModelSource;
+
 use super::support::{
     Upstream, add_model, healthy, model_of, open_state, quick, run_ok, standard, upstream,
 };
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::llm::capabilities::{Capability, CapabilitySource};
-use crate::llm::probe::apply::ApplySelection;
-use crate::llm::probe::test_support::{Reply, Seen, openai_fake};
-use crate::llm::store::ModelSource;
 use crate::{
     ProbeSummary, llm_model_list_impl, llm_model_save_impl, llm_probe_apply_impl,
     llm_probe_apply_preview_impl, llm_probe_apply_undo_impl,

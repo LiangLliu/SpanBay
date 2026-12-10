@@ -8,27 +8,27 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
-};
-use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
-use crate::agent::model::{AgentSession, AgentTarget};
-use crate::agent::tools::{AgentTool, CallInspection, TestParts, ToolContext, ToolOutput};
-use crate::app::AppState;
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::llm::hub::HubUsage;
-use crate::llm::probe::test_support::{Fake, Reply, Seen, read_request, spawn_fake};
-use crate::llm::store::{
+use spanbay_agent::agent::model::{AgentSession, AgentTarget};
+use spanbay_agent::agent::tools::{AgentTool, CallInspection, TestParts, ToolContext, ToolOutput};
+use spanbay_app::app::AppState;
+use spanbay_app_llm::{
+    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
+};
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::HubUsage;
+use spanbay_llm::llm::probe::test_support::{Fake, Reply, Seen, read_request, spawn_fake};
+use spanbay_llm::llm::store::{
     LogWrite, ModelSource, Provider, ProviderModel, RequestLogEntry, insert_log,
 };
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
-use crate::settings::{Settings, ToolApproval};
-use crate::workspace::models::{Collection, Folder, KeyValue, Request};
-use crate::workspace::{Environment, EnvironmentVariable, Workspace};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_model::models::{Collection, Folder, KeyValue, Request};
+use spanbay_model::settings::{Settings, ToolApproval};
+use spanbay_model::{Environment, EnvironmentVariable, Workspace};
+use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 
 /// The chat the tools run in.
 pub(super) const SESSION: &str = "sess_a";
@@ -111,9 +111,8 @@ impl World {
         .unwrap();
         let mut invoices =
             Request::new("req_inv", WS_A, "GET /invoices", "{{base_url}}/invoices").unwrap();
-        invoices.collection_id =
-            Some(crate::workspace::models::CollectionId::new("col_a").unwrap());
-        invoices.folder_id = Some(crate::workspace::models::FolderId::new("fld_inv").unwrap());
+        invoices.collection_id = Some(spanbay_model::models::CollectionId::new("col_a").unwrap());
+        invoices.folder_id = Some(spanbay_model::models::FolderId::new("fld_inv").unwrap());
         invoices.headers = vec![KeyValue {
             key: "Authorization".to_owned(),
             value: "Bearer {{token}}".to_owned(),
@@ -127,7 +126,7 @@ impl World {
         .unwrap();
         let mut other =
             Request::new("req_other", WS_B, "GET /secret", "https://other.test/x").unwrap();
-        other.collection_id = Some(crate::workspace::models::CollectionId::new("col_b").unwrap());
+        other.collection_id = Some(spanbay_model::models::CollectionId::new("col_b").unwrap());
         write(&store, |tx| workspace::save_request(tx, &other)).unwrap();
         for (id, name, guarded) in [
             ("env_stg", "Staging", false),
@@ -177,7 +176,7 @@ impl World {
     }
 
     /// The history rows of workspace A, newest first.
-    pub(super) fn history(&self) -> Vec<crate::workspace::models::ExecutionHistoryEntry> {
+    pub(super) fn history(&self) -> Vec<spanbay_model::models::ExecutionHistoryEntry> {
         workspace::list_execution_history(&self.state.db().conn().unwrap(), WS_A, 100).unwrap()
     }
 }
@@ -366,7 +365,7 @@ pub(super) fn add_provider(state: &AppState, id: &str, base_url: &str, models: &
 /// Stores one gateway log row (a successful request now, unless `edit` changes it).
 pub(super) fn log_row(world: &World, edit: impl FnOnce(&mut RequestLogEntry)) {
     let mut entry = RequestLogEntry {
-        ts_ms: crate::app::current_time_ms(),
+        ts_ms: spanbay_app::app::current_time_ms(),
         protocol_in: "openai_chat".to_owned(),
         requested_model: "gpt-x".to_owned(),
         status: 200,

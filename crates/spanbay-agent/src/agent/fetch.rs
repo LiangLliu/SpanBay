@@ -212,7 +212,7 @@ async fn fetch_guarded_with_ca(
 ) -> Result<String, AppError> {
     let parsed = Url::parse(url.trim()).map_err(|_| AppError::validation("invalid URL"))?;
     let proxy = parse_proxy(proxy)?;
-    let ca_roots = spanbay_llm::llm::ca_bundle::load_ca_roots(ca_bundle_path.trim())?;
+    let ca_roots = crate::agent::load_ca_roots(ca_bundle_path.trim())?;
     until_cancelled(
         cancel,
         download(

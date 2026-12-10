@@ -4,16 +4,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::{AppContext as _, Context, Window};
-use spanbay_desktop::core::app::settings_get_impl;
-use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
-use spanbay_desktop::core::model::NetworkField;
 
+use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::model::NetworkField;
+use spanbay_desktop::core::snippets::SnippetLanguage;
+
+use super::RequestsView;
 use crate::bridge::runtime;
 use crate::ui::{
     CodeLanguage, InputEvent, InputState, ModelPickerState, TextareaState, new_code_editor_state,
 };
-
-use super::RequestsView;
 
 impl RequestsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {

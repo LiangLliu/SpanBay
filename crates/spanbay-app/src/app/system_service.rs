@@ -2,7 +2,7 @@
 
 use std::process::{Command, Stdio};
 
-use crate::error::AppError;
+use spanbay_base::error::AppError;
 
 /// Checks that `url` is an absolute `http`, `https` or `mailto` URL and returns it normalised.
 pub fn open_external_validate(url: &str) -> Result<String, AppError> {

@@ -3,11 +3,12 @@
 
 use serde_json::{Value, json};
 
-use super::*;
-use crate::workspace::models::{
+use spanbay_model::models::{
     Assertion, HttpVersionPreference, KeyValue, NetworkField, RawLanguage, RequestBody,
     RequestExample,
 };
+
+use super::*;
 
 fn request(id: &str, name: &str) -> Request {
     Request::new(id, "ws_1", name, "https://x.test/a")

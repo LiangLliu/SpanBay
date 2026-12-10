@@ -4,15 +4,14 @@
 
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::failure::{FailureKind, classify};
+use spanbay_model::wire::Protocol;
+
 use super::{
     auth::status_passed_auth,
     types::{KeyCheckStatus, KeyEvidence, RouteVerdict},
 };
-use crate::llm::{
-    failure::{FailureKind, classify},
-    safe_http::SafeResponse,
-    wire::Protocol,
-};
+use crate::llm::safe_http::SafeResponse;
 
 fn is_object_with(value: &Value, key: &str) -> bool {
     value.get(key).is_some_and(Value::is_object)

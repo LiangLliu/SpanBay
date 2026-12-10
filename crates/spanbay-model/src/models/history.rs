@@ -1,12 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use crate::items::ExecutedRequestSummary;
-use crate::validation::{WorkspaceError, validate_id};
-
 use super::{
     CallChainTrace, EnvironmentId, HistoryEntryId, HttpMethod, KeyValue, PhaseTiming, Request,
     RequestId, WorkspaceId,
 };
+use crate::items::ExecutedRequestSummary;
+use crate::validation::{WorkspaceError, validate_id};
 
 /// Maximum bytes of response body kept as a history entry preview.
 pub const HISTORY_BODY_PREVIEW_LIMIT_BYTES: usize = 16 * 1024;
@@ -405,7 +404,8 @@ impl ExecutionHistoryEntry {
         self.response_headers_truncated = truncated;
         self.sent_request = sent_request.map(|mut sent| {
             for header in &mut sent.headers {
-                header.value = mask_sensitive_header(&header.key, &header.value);
+                header.value =
+                    spanbay_base::secrets::mask_sensitive_header(&header.key, &header.value);
             }
             sent
         });
@@ -459,50 +459,13 @@ impl HistoryOrigin {
     }
 }
 
-/// Placeholder stored in place of a masked header value.
-const MASKED_HEADER_VALUE: &str = "[redacted]";
-
-/// Masks the value of a credential-bearing header, the names
-/// [`spanbay_base::secrets::is_secret_header_name`] accepts: `Authorization: Bearer x`
-/// keeps its scheme, `Set-Cookie: sid=abc; Path=/` keeps the cookie name and attributes, other
-/// sensitive headers lose the whole value. Any other header is returned unchanged.
-#[must_use]
-pub fn mask_sensitive_header(name: &str, value: &str) -> String {
-    let lower = name.trim().to_ascii_lowercase();
-    if lower == "set-cookie" {
-        return match value.split_once(';') {
-            Some((pair, attributes)) => {
-                format!("{};{attributes}", mask_cookie_pair(pair))
-            }
-            None => mask_cookie_pair(value),
-        };
-    }
-    if !spanbay_base::secrets::is_secret_header_name(&lower) {
-        return value.to_owned();
-    }
-    match value.trim().split_once(' ') {
-        Some((scheme, _)) if lower.ends_with("authorization") => {
-            format!("{scheme} {MASKED_HEADER_VALUE}")
-        }
-        _ => MASKED_HEADER_VALUE.to_owned(),
-    }
-}
-
-/// `name=value` → `name=[redacted]`; a pair without `=` is masked whole.
-fn mask_cookie_pair(pair: &str) -> String {
-    match pair.split_once('=') {
-        Some((name, _)) => format!("{name}={MASKED_HEADER_VALUE}"),
-        None => MASKED_HEADER_VALUE.to_owned(),
-    }
-}
-
 /// Masks credential-bearing headers and keeps rows until [`HISTORY_HEADERS_LIMIT_BYTES`] of
 /// header text is reached; the flag reports that rows were dropped.
 pub fn capped_masked_headers(headers: &[KeyValue]) -> (Vec<KeyValue>, bool) {
     let mut total = 0_usize;
     let mut kept = Vec::with_capacity(headers.len());
     for header in headers {
-        let value = mask_sensitive_header(&header.key, &header.value);
+        let value = spanbay_base::secrets::mask_sensitive_header(&header.key, &header.value);
         total = total.saturating_add(header.key.len() + value.len());
         if total > HISTORY_HEADERS_LIMIT_BYTES {
             return (kept, true);

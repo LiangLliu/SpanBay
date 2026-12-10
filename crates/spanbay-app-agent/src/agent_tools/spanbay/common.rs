@@ -9,17 +9,18 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
+
+use spanbay_agent::agent::model::{ToolErrorCode, coded_error_text};
+use spanbay_agent::agent::tools::{
+    ToolClass, ToolOutput, ToolResultMeta, ToolResultView, ToolSource, ToolSpec,
+};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_model::models::{Collection, EnvironmentVariable, Folder, Request, Workspace};
+use spanbay_model::{Environment, EnvironmentId, WorkspaceId};
 use spanbay_store::{agent, workspace};
 
 use super::redact::{NamedSecret, redact_for_model};
-use crate::agent::model::{ToolErrorCode, coded_error_text};
-use crate::agent::tools::{
-    ToolClass, ToolOutput, ToolResultMeta, ToolResultView, ToolSource, ToolSpec,
-};
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::workspace::models::{Collection, EnvironmentVariable, Folder, Request, Workspace};
-use crate::workspace::{Environment, EnvironmentId, WorkspaceId};
 
 /// The error a tool returns when its chat has no SpanBay workspace.
 const UNBOUND: &str = "This chat is not bound to a SpanBay workspace, so requests and \
@@ -189,7 +190,7 @@ pub fn vault_redaction_needles(state: &AppState) -> Result<Vec<String>, AppError
     state
         .secrets()
         .try_active_redaction_needles()
-        .map(crate::agent::secret_guard::expand_needles)
+        .map(spanbay_agent::agent::secret_guard::expand_needles)
 }
 
 /// The collections and folders of a workspace, to name the place of a request.

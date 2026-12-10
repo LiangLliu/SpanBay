@@ -1,5 +1,12 @@
 //! Mock server, certificate and flow use-case tests.
 
+use spanbay_base::error::AppError;
+use spanbay_model::items::{FlowExtraction, FlowExtractionSource, FlowStep};
+use spanbay_model::models::{TlsCertificateId, TlsCertificateKind};
+use spanbay_model::{
+    Assertion, CollectionId, Environment, EnvironmentId, Flow, HistorySource, HttpMethod, KeyValue,
+    Request, WorkspaceId,
+};
 use spanbay_store::{workspace, write};
 
 use super::support::*;
@@ -12,12 +19,6 @@ use crate::app::{
     mock_server_save_impl, mock_server_start_impl, mock_server_status_list_impl,
     mock_server_stop_impl, request_execute_draft_impl, workspace_create_impl,
     workspace_delete_impl,
-};
-use crate::error::AppError;
-use crate::workspace::models::{TlsCertificateId, TlsCertificateKind};
-use crate::workspace::{
-    Assertion, CollectionId, Environment, EnvironmentId, Flow, FlowExtraction,
-    FlowExtractionSource, FlowStep, HistorySource, HttpMethod, KeyValue, Request, WorkspaceId,
 };
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -76,7 +77,7 @@ async fn run_flow_with(
     environment_id: Option<&str>,
     max_steps: Option<usize>,
     confirmed: Option<bool>,
-) -> Result<crate::workspace::FlowRunResult, AppError> {
+) -> Result<spanbay_model::FlowRunResult, AppError> {
     flow_run_impl(
         state,
         workspace_id.into(),
@@ -88,7 +89,7 @@ async fn run_flow_with(
         None,
         None,
         confirmed,
-        &crate::events::NoEvents,
+        &spanbay_model::events::NoEvents,
     )
     .await
 }
@@ -583,7 +584,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
         None,
         None,
         None,
-        &|event: crate::flows::FlowEvent| {
+        &|event: spanbay_workbench::flows::FlowEvent| {
             events.lock().unwrap().push(event);
             true
         },
@@ -642,7 +643,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
     let events = events.into_inner().unwrap();
     assert_eq!(
         events.last(),
-        Some(&crate::flows::FlowEvent::RunFinished {
+        Some(&spanbay_workbench::flows::FlowEvent::RunFinished {
             run_id: result.run_id.clone(),
             passed: true,
             cancelled: false,
@@ -651,11 +652,11 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
     let streamed: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            crate::flows::FlowEvent::StepsFinished { run_id, steps, .. } => {
+            spanbay_workbench::flows::FlowEvent::StepsFinished { run_id, steps, .. } => {
                 assert_eq!(run_id, &result.run_id);
                 Some(steps.iter().map(|step| step.step_id.clone()))
             }
-            crate::flows::FlowEvent::RunFinished { .. } => None,
+            spanbay_workbench::flows::FlowEvent::RunFinished { .. } => None,
         })
         .flatten()
         .collect();
@@ -725,7 +726,7 @@ async fn a_flow_step_aiming_an_agent_written_credential_at_an_undeclared_host_se
         let store = state.db().conn().unwrap();
         let mut environment = Environment::new("env_flow_ag", "ws_flow_ag", "Dev").unwrap();
         environment.variables =
-            vec![crate::workspace::EnvironmentVariable::masked("token", "tok_ag_1").unwrap()];
+            vec![spanbay_model::EnvironmentVariable::masked("token", "tok_ag_1").unwrap()];
         environment.declared_hosts = vec!["api.example.test".to_owned()];
         write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
         let mut request = Request::new(
@@ -793,7 +794,7 @@ async fn flow_step_retries_a_503_until_it_succeeds_and_every_sent_attempt_leaves
         &format!("{}/status", server.base_url),
     );
     step.retries = 2;
-    step.retry_on = vec![crate::workspace::items::FlowRetryOn::Status5xx];
+    step.retry_on = vec![spanbay_model::items::FlowRetryOn::Status5xx];
     step.assertions = vec![Assertion::StatusEquals { value: 200 }];
     flow_save_impl(
         &state,
@@ -869,7 +870,7 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
             None,
             Some("tok-flow".into()),
             None,
-            &crate::events::NoEvents,
+            &spanbay_model::events::NoEvents,
         ),
         async {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -1038,8 +1039,8 @@ fn mock_runtime_config_expands_plain_environment_variables_and_never_secrets() {
     let state = state_with_workspaces(&["ws_bridge"]);
     let mut staging = Environment::new("env_staging", "ws_bridge", "Staging").unwrap();
     staging.variables = vec![
-        crate::workspace::EnvironmentVariable::plain("host", "staging.example.com").unwrap(),
-        crate::workspace::EnvironmentVariable::masked("token", "s3cr3t").unwrap(),
+        spanbay_model::EnvironmentVariable::plain("host", "staging.example.com").unwrap(),
+        spanbay_model::EnvironmentVariable::masked("token", "s3cr3t").unwrap(),
     ];
     state
         .db()

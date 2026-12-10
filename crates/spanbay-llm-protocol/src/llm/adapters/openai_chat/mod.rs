@@ -10,13 +10,14 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubCitation, HubFinish, HubPart, HubRequest, HubResponse, HubUsage};
+use spanbay_model::wire::Protocol;
+
 use crate::llm::adapters::{
     ChatCodec, EncodeCtx, InboundHint, StreamDecoder, StreamEncoder, arguments_text, insert_some,
     str_or_empty, to_u32, utf16_len,
 };
-use crate::llm::hub::{HubCitation, HubFinish, HubPart, HubRequest, HubResponse, HubUsage};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 mod decode;
 mod encode;

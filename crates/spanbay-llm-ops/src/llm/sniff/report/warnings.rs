@@ -1,5 +1,7 @@
 //! The report's warnings: the address's and the executor's, the scan's own, then the preset's.
 
+use spanbay_llm_domain::llm::presets::ProviderPreset;
+
 use super::super::{
     key_guard::KeyConcern,
     plan::Plan,
@@ -7,7 +9,6 @@ use super::super::{
     types::{KeyCheckStatus, RouteVerdict, SniffWarning},
 };
 use super::ScanEnd;
-use crate::llm::presets::ProviderPreset;
 
 /// The report's warnings, each kept once in the order first seen.
 pub(super) struct Warnings(Vec<SniffWarning>);

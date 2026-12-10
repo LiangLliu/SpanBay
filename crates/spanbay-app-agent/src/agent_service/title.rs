@@ -12,14 +12,13 @@
 
 use std::time::Duration;
 
+use spanbay_agent::agent::model::{AgentEvent, AgentRole, AgentTarget};
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_llm::llm::client::{CallMeta, CallPurpose, ChatTarget};
+use spanbay_llm::llm::hub::HubRequest;
 use spanbay_store::agent;
-
-use crate::agent::model::{AgentEvent, AgentRole, AgentTarget};
-use crate::app::{AppState, current_time_ms};
-use crate::error::AppError;
-use crate::llm::client::{CallMeta, CallPurpose, ChatTarget};
-use crate::llm::hub::HubRequest;
 
 use super::host::blocking;
 use super::sessions::load_session;
@@ -252,7 +251,7 @@ async fn lock_provisional_title(
     .await?
 }
 
-fn extract_prompt_for_title(messages: &[crate::agent::model::AgentMessage]) -> String {
+fn extract_prompt_for_title(messages: &[spanbay_agent::agent::model::AgentMessage]) -> String {
     let mut user_text = String::new();
     let mut context_label: Option<String> = None;
     for msg in messages {

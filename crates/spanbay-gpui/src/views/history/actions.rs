@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::{Context, WeakEntity, Window};
-use spanbay_desktop::core::app::factory_service::new_entity_id;
-use spanbay_desktop::core::app::misc_logic_service::{
+
+use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
+use spanbay_desktop::core::app::history_cookies_service::{
     HISTORY_PAGE_SIZE, history_entries_delete_impl, history_entries_undo_impl, history_page_impl,
     history_run_children_impl,
 };
@@ -21,10 +22,9 @@ use spanbay_desktop::core::model::{
 use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
 use spanbay_desktop::state::models_settings::MODELS_SEARCH_DEBOUNCE_MS;
 
+use super::state::{HistoryHandoff, HistoryView};
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::Tone;
-
-use super::state::{HistoryHandoff, HistoryView};
 
 impl HistoryView {
     pub fn on_search_edited(&mut self, immediate: bool, cx: &mut Context<Self>) {
@@ -474,7 +474,9 @@ impl HistoryView {
         };
         let req = if let Some(snap) = &entry.request_snapshot {
             let mut copy = snap.clone();
-            if let Ok(new_id) = spanbay_desktop::core::model::RequestId::new(new_entity_id("req")) {
+            if let Ok(new_id) =
+                spanbay_desktop::core::model::RequestId::new(prefixed_uuid_id("req"))
+            {
                 copy.id = new_id;
             }
             copy.revision = None;
@@ -490,7 +492,7 @@ impl HistoryView {
             } else {
                 entry.request_name.clone()
             };
-            let Ok(mut r) = Request::new(new_entity_id("req"), ws_id, name, url) else {
+            let Ok(mut r) = Request::new(prefixed_uuid_id("req"), ws_id, name, url) else {
                 return;
             };
             r.network_options =

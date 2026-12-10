@@ -1,19 +1,20 @@
 //! One-shot inline Try-It route tester and Callback Test Now executor for `MockView`.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::factory_service::{mock_route_test_request, new_entity_id};
+
+use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::{
     ExecuteDraftRequestInput, SaveRequestInput, request_execute_draft_impl, settings_get_impl,
 };
+use spanbay_desktop::core::mock::routes::mock_route_test_request;
 use spanbay_desktop::core::model::ai_request::RequestMode;
 use spanbay_desktop::core::model::{
     AuthConfig, HttpMethod, KeyValue, NetworkOptions, ProtocolKind, RequestBody,
 };
 
+use super::state::{MockHandoff, MockSubTab, MockView};
 use crate::bridge::runtime;
 use crate::ui::Tone;
-
-use super::state::{MockHandoff, MockSubTab, MockView};
 
 impl MockView {
     pub fn test_route_in_requests(&mut self, route_id: &str, cx: &mut Context<Self>) {
@@ -262,7 +263,7 @@ fn quick_draft_input(
     network_options: NetworkOptions,
 ) -> SaveRequestInput {
     SaveRequestInput {
-        id: new_entity_id("req"),
+        id: prefixed_uuid_id("req"),
         workspace_id,
         collection_id: None,
         folder_id: None,

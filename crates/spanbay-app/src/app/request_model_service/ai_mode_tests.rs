@@ -1,14 +1,15 @@
 //! `mode` and `ai` survive the draft and URL-sync functions; the mode switch is reachable here.
 
-use super::{
-    UrlSyncEdit, UrlSyncInput, draft_normalize, request_ensure_sendable, request_switch_mode,
-    sync_request_url,
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::KeyValue;
+use spanbay_model::ai_request::{
+    AiRequestConfig, AiTarget, RequestMode, ensure_sendable as request_ensure_sendable,
+    non_routable_label, switch_mode as request_switch_mode,
 };
-use crate::llm::wire::Protocol;
-use crate::workspace::KeyValue;
-use crate::workspace::ai_request::{AiRequestConfig, AiTarget, RequestMode, non_routable_label};
-use crate::workspace::models::Request;
+use spanbay_model::models::Request;
+use spanbay_model::url_sync::{UrlSyncEdit, UrlSyncInput, sync_request_url};
 
+use super::draft_normalize;
 fn provider_request() -> Request {
     let mut request = Request::new(
         "r1",

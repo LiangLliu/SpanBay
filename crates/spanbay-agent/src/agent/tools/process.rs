@@ -19,11 +19,12 @@ use tokio::process::Child;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 
-use super::super::process_ledger::{LedgerHandle, LedgerKind};
-use super::shell_meta::{KILL_GRACE, TERM_GRACE, incomplete_tail_len, signal_group};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::runtime::now_ms;
+
+use super::super::process_ledger::{LedgerHandle, LedgerKind};
+use super::shell::{KILL_GRACE, TERM_GRACE, incomplete_tail_len, signal_group};
 
 /// Background processes per session, in the app, and the longest life of one (run limits table).
 pub use crate::agent::limits::{

@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use crate::agent::limits::{
     TOOL_OUTPUT_CHAT_BYTES, TOOL_OUTPUT_FILE_BYTES, TOOL_OUTPUT_TOTAL_BYTES,
 };
-use crate::agent::tools::shell_meta::valid_call_id;
+use crate::agent::tools::shell::valid_call_id;
 
 /// The name of the tool that reads a spill file back.
 pub const READ_OUTPUT: &str = "read_output";
@@ -265,6 +265,152 @@ pub fn remove_session(root: &Path, session_id: &str) -> usize {
     usize::try_from(purge(root, Some(session_id)).files).unwrap_or(usize::MAX)
 }
 
+/// Removes expired spill files under `dir` (session subdirectories and root files) whose modified
+/// time is older than `max_age_ms` relative to `now_ms`, skipping symlinks.
+///
+/// # Errors
+/// Returns the first non-`NotFound` I/O error encountered after continuing past unreadable entries.
+pub fn sweep_old_files(dir: &Path, max_age_ms: i64, now_ms: i64) -> io::Result<()> {
+    use std::time::UNIX_EPOCH;
+
+    fn is_expired(meta: &fs::Metadata, max_age_ms: i64, now_ms: i64) -> io::Result<bool> {
+        Ok(meta
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|age| i64::try_from(age.as_millis()).ok())
+            .is_some_and(|modified_ms| now_ms.saturating_sub(modified_ms) > max_age_ms))
+    }
+    fn remember_err(first_err: &mut Option<io::Error>, error: io::Error) {
+        if error.kind() != io::ErrorKind::NotFound && first_err.is_none() {
+            *first_err = Some(error);
+        }
+    }
+    fn remove_old_files(
+        dir: &Path,
+        max_age_ms: i64,
+        now_ms: i64,
+        first_err: &mut Option<io::Error>,
+    ) -> bool {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                remember_err(first_err, error);
+                return false;
+            }
+        };
+        let mut removed_any = false;
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    remember_err(first_err, error);
+                    continue;
+                }
+            };
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(error) => {
+                    remember_err(first_err, error);
+                    continue;
+                }
+            };
+            if file_type.is_symlink() || !file_type.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(error) => {
+                    remember_err(first_err, error);
+                    continue;
+                }
+            };
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                continue;
+            }
+            match is_expired(&meta, max_age_ms, now_ms) {
+                Ok(true) => match fs::remove_file(&path) {
+                    Ok(()) => removed_any = true,
+                    Err(error) => remember_err(first_err, error),
+                },
+                Ok(false) => {}
+                Err(error) => remember_err(first_err, error),
+            }
+        }
+        removed_any
+    }
+    let root_meta = match fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Ok(());
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut first_err: Option<io::Error> = None;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                remember_err(&mut first_err, error);
+                continue;
+            }
+        };
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                remember_err(&mut first_err, error);
+                continue;
+            }
+        };
+        if file_type.is_symlink() || !file_type.is_dir() {
+            continue;
+        }
+        let session = entry.path();
+        let session_meta = match fs::symlink_metadata(&session) {
+            Ok(meta) => meta,
+            Err(error) => {
+                remember_err(&mut first_err, error);
+                continue;
+            }
+        };
+        if session_meta.file_type().is_symlink() || !session_meta.is_dir() {
+            continue;
+        }
+        let removed_any = remove_old_files(&session, max_age_ms, now_ms, &mut first_err);
+        let remove_empty = removed_any
+            || match is_expired(&session_meta, max_age_ms, now_ms) {
+                Ok(expired) => expired,
+                Err(error) => {
+                    remember_err(&mut first_err, error);
+                    false
+                }
+            };
+        if remove_empty {
+            match fs::remove_dir(&session) {
+                Ok(()) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotFound
+                    ) => {}
+                Err(error) => remember_err(&mut first_err, error),
+            }
+        }
+    }
+    remove_old_files(dir, max_age_ms, now_ms, &mut first_err);
+    match first_err {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +509,171 @@ mod tests {
         assert!(outside.join("keep").exists());
         assert!(fs::symlink_metadata(root.join("as_9")).is_err());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    const TOOL_OUTPUT_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+    #[test]
+    fn retention_removes_old_spills_and_preserves_fresh_empty_session_dirs() {
+        use std::time::Duration;
+        let root =
+            std::env::temp_dir().join(format!("spanbay-spill-retention-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let old_dir = root.join("old-session");
+        let live_dir = root.join("live-session");
+        let fresh_empty_dir = root.join("fresh-empty-session");
+        fs::create_dir_all(&old_dir).unwrap();
+        fs::create_dir_all(&live_dir).unwrap();
+        fs::create_dir_all(&fresh_empty_dir).unwrap();
+        let old = old_dir.join("call");
+        let fresh = live_dir.join("call");
+        fs::write(&old, "old").unwrap();
+        fs::write(&fresh, "fresh").unwrap();
+        let old_time = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(old_time))
+            .unwrap();
+        sweep_old_files(&root, TOOL_OUTPUT_MAX_AGE_MS, spanbay_base::time::now_ms()).unwrap();
+        assert!(!old.exists() && !old_dir.exists());
+        assert!(fresh.exists());
+        assert!(
+            fresh_empty_dir.exists(),
+            "freshly created empty session dir must not be deleted while active"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retention_ignores_symlinked_root_and_child_entries() {
+        use std::os::unix::fs::symlink;
+        use std::time::Duration;
+
+        let base =
+            std::env::temp_dir().join(format!("spanbay-spill-symlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let target_dir = base.join("external-target");
+        let target_subdir = base.join("external-child");
+        let root_link = base.join("root-link");
+        let real_root = base.join("real-root");
+        fs::create_dir_all(&target_dir).unwrap();
+        fs::create_dir_all(&target_subdir).unwrap();
+        fs::create_dir_all(&real_root).unwrap();
+
+        let old_time = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+        let write_old = |path: &Path| {
+            fs::write(path, "old").unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(old_time))
+                .unwrap();
+        };
+        let root_target_file = target_dir.join("keep-root");
+        let child_target_file = target_subdir.join("keep-child");
+        let file_target = base.join("keep-file");
+        write_old(&root_target_file);
+        write_old(&child_target_file);
+        write_old(&file_target);
+
+        symlink(&target_dir, &root_link).unwrap();
+        sweep_old_files(
+            &root_link,
+            TOOL_OUTPUT_MAX_AGE_MS,
+            spanbay_base::time::now_ms(),
+        )
+        .unwrap();
+        assert!(
+            root_target_file.exists(),
+            "symlinked root must not be swept"
+        );
+
+        symlink(&target_subdir, real_root.join("linked-session")).unwrap();
+        symlink(&file_target, real_root.join("linked-file")).unwrap();
+        sweep_old_files(
+            &real_root,
+            TOOL_OUTPUT_MAX_AGE_MS,
+            spanbay_base::time::now_ms(),
+        )
+        .unwrap();
+        assert!(
+            child_target_file.exists(),
+            "symlinked child directory must not be entered"
+        );
+        assert!(
+            file_target.exists(),
+            "symlinked file target must not be deleted"
+        );
+        assert!(
+            real_root.join("linked-file").symlink_metadata().is_ok(),
+            "symlinked file entry must be skipped"
+        );
+
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retention_continues_past_unreadable_child_and_returns_first_error() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Duration;
+
+        let root =
+            std::env::temp_dir().join(format!("spanbay-spill-continue-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let blocked = root.join("a-blocked");
+        let cleanable = root.join("z-cleanable");
+        fs::create_dir_all(&blocked).unwrap();
+        fs::create_dir_all(&cleanable).unwrap();
+        let old_file = cleanable.join("old");
+        let root_old = root.join("root-old");
+        let old_time = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+        for path in [&old_file, &root_old] {
+            fs::write(path, "old").unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(old_time))
+                .unwrap();
+        }
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        let blocked_error = fs::read_dir(&blocked).err().map(|error| error.kind());
+        let outcome = sweep_old_files(&root, TOOL_OUTPUT_MAX_AGE_MS, spanbay_base::time::now_ms());
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(!old_file.exists() && !cleanable.exists());
+        assert!(!root_old.exists());
+        match blocked_error {
+            Some(kind) => assert_eq!(outcome.unwrap_err().kind(), kind),
+            None => assert!(outcome.is_ok()),
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retention_removes_expired_empty_dirs_and_ignores_missing_roots() {
+        use std::time::Duration;
+
+        let root =
+            std::env::temp_dir().join(format!("spanbay-spill-empty-age-{}", std::process::id()));
+        let old_empty = root.join("old-empty-session");
+        fs::create_dir_all(&old_empty).unwrap();
+        fs::File::open(&old_empty)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60)),
+            )
+            .unwrap();
+        sweep_old_files(&root, TOOL_OUTPUT_MAX_AGE_MS, spanbay_base::time::now_ms()).unwrap();
+        assert!(!old_empty.exists());
+        fs::remove_dir_all(&root).unwrap();
+        sweep_old_files(&root, TOOL_OUTPUT_MAX_AGE_MS, spanbay_base::time::now_ms()).unwrap();
     }
 }

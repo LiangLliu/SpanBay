@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-app-agent"
-description = "Agent use-cases: chats, agent runs, MCP and skills, the agent tools over SpanBay data, and the aggregated AI config read."
+description = "Agent use-cases: chats, agent runs, MCP and skills, and the agent tools over SpanBay data."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+spanbay-attachments = { path = "../spanbay-attachments" }
 spanbay-base = { path = "../spanbay-base" }
 spanbay-response = { path = "../spanbay-response" }
 spanbay-model = { path = "../spanbay-model" }

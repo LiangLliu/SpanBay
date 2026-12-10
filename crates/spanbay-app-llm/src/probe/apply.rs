@@ -11,21 +11,23 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_base::id::uuid_v4;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::probe::apply::{
+    ApplyPlan, ApplyRow, ApplySelection, CurrentModel, FallbackUse, Measured, merge_measurements,
+    plan_apply, plan_capabilities, run_applicable,
+};
+use spanbay_llm::llm::probe::capability::derive_capability;
+use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm::llm::store::{
+    self, EnabledChange, ListedModel, ProbeResult, Provider, UndoReport,
+};
 use spanbay_store::{DbConnection as Connection, write};
 
 use super::spec::RunDoc;
 use super::types::{ApplyReportDto, ProbeApplyPreviewDto};
-use crate::app::{AppState, current_time_ms};
-use crate::error::AppError;
-use crate::llm::events::LlmEvent;
-use crate::llm::probe::apply::{
-    ApplyPlan, ApplyRow, ApplySelection, CurrentModel, FallbackUse, Measured, merge_measurements,
-    plan_apply, plan_capabilities, run_applicable,
-};
-use crate::llm::probe::capability::derive_capability;
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::store::{self, EnabledChange, ListedModel, ProbeResult, Provider, UndoReport};
-use crate::workspace::variables::uuid_v4;
 
 /// What an apply or its preview reads: the run, its provider and the plan.
 struct Loaded {

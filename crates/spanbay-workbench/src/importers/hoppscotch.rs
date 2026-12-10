@@ -2,12 +2,13 @@
 
 use serde_json::Value;
 
+use spanbay_model::models::{
+    ApiKeyLocation, AuthConfig, FolderId, FormPart, RawLanguage, RequestBody,
+};
+
 use super::helpers::{RequestDraft, non_empty_or, parse_json, query_pairs, split_url_query};
 use super::tree::{TreeBuilder, method_or_get, note_count, rows, text};
 use super::{ImportError, ImportedCollection};
-use crate::workspace::models::{
-    ApiKeyLocation, AuthConfig, FolderId, FormPart, RawLanguage, RequestBody,
-};
 
 /// Imports a Hoppscotch collection export: one collection object, or an array of them (one
 /// becomes the collection; several become top-level folders of a `Hoppscotch import`
@@ -207,7 +208,7 @@ impl Walker {
                         .filter_map(|line| {
                             let (key, value) = line.split_once(':')?;
                             let key = key.trim();
-                            (!key.is_empty()).then(|| crate::workspace::models::KeyValue {
+                            (!key.is_empty()).then(|| spanbay_model::models::KeyValue {
                                 key: key.trim_start_matches('#').trim().to_owned(),
                                 value: value.trim().to_owned(),
                                 enabled: !key.starts_with('#'),

@@ -6,6 +6,10 @@ use std::{sync::Mutex, time::Duration};
 
 use serde_json::{Value, json};
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
+use spanbay_model::wire::{GatewayFamily, Protocol};
+
 use super::{
     auth::AuthMemory,
     engine::scan_with_limits,
@@ -16,16 +20,11 @@ use super::{
         SniffInput, SniffPhase, SniffReport, SniffWarning,
     },
 };
-use crate::llm::{
-    safe_http::{
-        SafeMethod::{Get, Post},
-        SafeRequest, SafeTransportError,
-        scripted::{Reply, ScriptedHttp},
-    },
-    wire::{GatewayFamily, Protocol},
+use crate::llm::safe_http::{
+    SafeMethod::{Get, Post},
+    SafeRequest, SafeTransportError,
+    scripted::{Reply, ScriptedHttp},
 };
-use spanbay_base::cancel::CancelToken;
-use spanbay_model::catalog_entry::CatalogEntry;
 
 const KEY: &str = "sk-test-0123456789abcdefABCD";
 

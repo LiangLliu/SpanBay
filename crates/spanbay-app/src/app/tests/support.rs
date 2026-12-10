@@ -9,13 +9,15 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use spanbay_base::error::AppError;
+use spanbay_model::items::{
+    MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRulesOperator,
+};
+use spanbay_model::{MockServer, Request, WorkspaceId};
+
 use crate::app::{
     AppState, EnvironmentDto, EnvironmentVariableInput, SaveEnvironmentInput,
     environment_save_impl, workspace_create_impl,
-};
-use crate::error::AppError;
-use crate::workspace::{
-    MockResponse, MockResponseMode, MockRoute, MockRulesOperator, MockServer, Request, WorkspaceId,
 };
 
 /// Placeholder secret value shared by the environment and secret-host tests.
@@ -28,11 +30,11 @@ pub(super) fn history_list(
     workspace_id: String,
     limit: Option<u32>,
     cursor: Option<String>,
-) -> Result<Vec<crate::workspace::ExecutionHistoryEntry>, crate::error::AppError> {
-    crate::app::misc_logic_service::history_page_impl(
+) -> Result<Vec<spanbay_model::ExecutionHistoryEntry>, spanbay_base::error::AppError> {
+    crate::app::history_cookies_service::history_page_impl(
         state,
         workspace_id,
-        crate::workspace::HistoryFilter::default(),
+        spanbay_model::HistoryFilter::default(),
         limit,
         cursor,
     )
@@ -117,7 +119,7 @@ pub(super) fn mock_server_fixture(workspace_id: &str, port: u16) -> MockServer {
             path: "/hello".into(),
             enabled: true,
             description: String::new(),
-            route_type: crate::workspace::MockRouteType::Http,
+            route_type: MockRouteType::Http,
             data_bucket_id: String::new(),
             crud_id_key: "id".into(),
             response_mode: MockResponseMode::FirstMatch,

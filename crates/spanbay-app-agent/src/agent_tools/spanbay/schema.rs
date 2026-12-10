@@ -9,7 +9,7 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::error::AppError;
+use spanbay_base::error::AppError;
 
 /// Validates `arguments` against `schema` and deserializes them into `T`.
 ///

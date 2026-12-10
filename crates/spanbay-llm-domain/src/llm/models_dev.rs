@@ -1,4 +1,4 @@
-//! models.dev `api.json`: parse it into [`ModelRecord`]s and download a live copy.
+//! models.dev `api.json`: pure parsing into [`ModelRecord`]s and stored sync-error classification.
 //!
 //! Single responsibility: turn the models.dev JSON (`{ "<provider id>": { name, models: { "<model
 //! id>": { … } } } }`, prices in USD per million tokens) into catalog rows.
@@ -11,36 +11,31 @@
 //! skipped on its own, the rest still imports; only a body that is not a JSON object fails.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
 use spanbay_model::model_catalog::{
     CatalogKind, CatalogSource, CatalogSyncErrorKind, DEFAULT_CURRENCY, MAX_PRICE_PER_MTOK,
     MAX_TOKEN_LIMIT, ModelRecord,
 };
 
-/// Longest download accepted.
-const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
-/// Whole-request budget of [`download`].
-const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest download accepted (enforced by `spanbay_llm_ops::llm::catalog_fetch::download`).
+pub const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
 /// A download that parses to fewer models than this is a truncated or odd body, not a catalog.
 const MIN_REMOTE_MODELS: usize = 50;
 
 // The English sync failures start with these prefixes. They are frozen: a failure is stored in
 // `model_catalog_sync.last_error` and `error_kind` reads its kind back from the stored text.
-const FAILED_PREFIX: &str = "Model catalog download failed: ";
-const HTTP_PREFIX: &str = "Model catalog download failed: HTTP ";
-const TIMED_OUT: &str = "Model catalog download timed out";
-const TOO_LARGE: &str = "Model catalog is larger than 16 MiB";
+pub const FAILED_PREFIX: &str = "Model catalog download failed: ";
+pub const HTTP_PREFIX: &str = "Model catalog download failed: HTTP ";
+pub const TIMED_OUT: &str = "Model catalog download timed out";
+pub const TOO_LARGE: &str = "Model catalog is larger than 16 MiB";
 const _: () = assert!(MAX_BODY_BYTES == 16 * 1024 * 1024, "TOO_LARGE names 16 MiB");
-const NOT_UTF8: &str = "Model catalog download is not valid UTF-8";
+pub const NOT_UTF8: &str = "Model catalog download is not valid UTF-8";
 const INVALID_PREFIX: &str = "Invalid models.dev catalog: ";
 const TOO_FEW_PREFIX: &str = "The models.dev catalog has only ";
-
 /// The kind of a stored sync failure (and the HTTP status for [`CatalogSyncErrorKind::Http`]), so
 /// the page can say it in the user's language; messages of other origins are `Other`.
 pub fn error_kind(message: &str) -> (CatalogSyncErrorKind, Option<u16>) {
@@ -65,14 +60,6 @@ pub fn error_kind(message: &str) -> (CatalogSyncErrorKind, Option<u16>) {
         CatalogSyncErrorKind::Other
     };
     (kind, None)
-}
-
-fn transport_error(error: reqwest::Error) -> AppError {
-    if error.is_timeout() {
-        AppError::network(TIMED_OUT)
-    } else {
-        AppError::network(format!("{FAILED_PREFIX}{}", error.without_url()))
-    }
 }
 
 /// What a models.dev body holds.
@@ -307,57 +294,6 @@ pub fn parse_remote(json: &str, synced_at_ms: i64) -> Result<ParsedCatalog, AppE
         )));
     }
     Ok(parsed)
-}
-
-/// The body of `url` fetched with `client`: 30 s for the whole request, at most 16 MiB.
-///
-/// The caller's client must not follow redirects (the shared upstream client of `spanbay-llm`
-/// uses `Policy::none()`); a 3xx answer fails and its message says redirects are not followed.
-///
-/// # Errors
-/// [`AppError::cancelled`] when `cancel` fires, [`AppError::network`] on transport, status,
-/// size or encoding problems.
-pub async fn download(
-    client: &reqwest::Client,
-    url: &str,
-    cancel: Option<&CancelToken>,
-) -> Result<String, AppError> {
-    until_cancelled(cancel, fetch_body(client, url))
-        .await
-        .ok_or_else(AppError::cancelled)?
-}
-
-async fn fetch_body(client: &reqwest::Client, url: &str) -> Result<String, AppError> {
-    let mut response = client
-        .get(url)
-        .timeout(FETCH_TIMEOUT)
-        .send()
-        .await
-        .map_err(transport_error)?;
-    let status = response.status();
-    if !status.is_success() {
-        let note = if status.is_redirection() {
-            " (redirects are not followed)"
-        } else {
-            ""
-        };
-        return Err(AppError::network(format!("{HTTP_PREFIX}{status}{note}")));
-    }
-    let too_large = || AppError::network(TOO_LARGE);
-    let announced = response.content_length();
-    if announced.is_some_and(|len| len > MAX_BODY_BYTES) {
-        return Err(too_large());
-    }
-    // At most MAX_BODY_BYTES (checked above), so the reservation is bounded.
-    let mut body =
-        Vec::with_capacity(announced.map_or(0, |len| usize::try_from(len).unwrap_or_default()));
-    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        if u64::try_from(body.len() + chunk.len()).map_or(true, |len| len > MAX_BODY_BYTES) {
-            return Err(too_large());
-        }
-        body.extend_from_slice(&chunk);
-    }
-    String::from_utf8(body).map_err(|_| AppError::network(NOT_UTF8))
 }
 
 #[cfg(test)]

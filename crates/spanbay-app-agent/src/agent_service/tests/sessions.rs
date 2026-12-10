@@ -1,21 +1,21 @@
 //! Session use-case tests: create, get, list, update, tombstone delete and restore, search,
 //! export, and the message-tree edits.
 
-use spanbay_store::{agent, workspace, write};
-
-use super::*;
-use crate::agent::model::{
+use spanbay_agent::agent::model::{
     AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSessionDetail, AgentSessionFilter,
     AgentTodoItem, AgentTodoStatus, ReasoningEffort,
 };
+use spanbay_llm::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubUsage};
+use spanbay_model::settings::ToolApproval;
+use spanbay_store::{agent, workspace, write};
+
+use super::*;
 use crate::agent_service::{
     agent_message_prepare_edit_impl, agent_message_prepare_retry_impl, agent_session_branch_impl,
     agent_session_delete_message_impl, agent_session_delete_message_preview_impl,
     agent_session_export_redacted_impl, agent_session_restore_impl, agent_session_search_impl,
     agent_session_set_head_impl,
 };
-use crate::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubUsage};
-use crate::settings::ToolApproval;
 
 fn run_row(id: &str, session_id: &str, status: AgentRunStatus) -> AgentRunSummary {
     AgentRunSummary {
@@ -64,7 +64,7 @@ fn text_part(text: &str) -> Vec<HubPart> {
 }
 
 fn put_attachment(state: &AppState, attachment_id: &str, name: &str) {
-    use crate::agent::model::{AgentAttachment, AttachmentKind};
+    use spanbay_agent::agent::model::{AgentAttachment, AttachmentKind};
     state
         .db()
         .write(|tx| {
@@ -120,7 +120,7 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
     let state = state();
     let root = TempDir::new("ws-session");
     let canonical =
-        crate::platform::normalize_display_path(&fs::canonicalize(root.path()).expect("c"));
+        spanbay_base::platform::normalize_display_path(&fs::canonicalize(root.path()).expect("c"));
     settings_update_impl(
         &state,
         SettingsSection::Ai,
@@ -214,9 +214,9 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
 
 #[test]
 fn list_search_and_get_page_turns_live_run_and_attachments() {
-    use crate::agent::model::AgentEvent;
-    use crate::agent::registry::ActiveRun;
-    use crate::cancel::CancelToken;
+    use spanbay_agent::agent::model::AgentEvent;
+    use spanbay_agent::agent::registry::ActiveRun;
+    use spanbay_base::cancel::CancelToken;
 
     let state = state();
     let made = session(&state, "Long");
@@ -520,8 +520,8 @@ fn an_export_is_redacted_by_default_unless_redaction_is_disabled() {
 #[test]
 fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
     use crate::agent_service::agent_session_bind_spanbay_impl;
-    use crate::workspace::Environment;
-    use crate::workspace::models::Workspace;
+    use spanbay_model::Environment;
+    use spanbay_model::models::Workspace;
     let state = state();
     {
         let store = state.db().conn().unwrap();
@@ -586,7 +586,7 @@ async fn context_breakdown_reports_compact_turns_from_compaction_cut() {
         &state,
         &made.id,
         AgentSessionPatch {
-            target: Some(crate::agent::model::AgentTarget::Named {
+            target: Some(spanbay_agent::agent::model::AgentTarget::Named {
                 name: "fast".into(),
             }),
             ..AgentSessionPatch::default()

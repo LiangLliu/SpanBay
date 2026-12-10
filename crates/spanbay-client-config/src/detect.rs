@@ -96,7 +96,7 @@ pub struct DetectedSnippetClient {
 
 /// `true` when `app`'s config directory exists or its executable is on `PATH`.
 pub(super) fn is_installed(env: &DetectEnv, app: ClientApp) -> bool {
-    app.dir(&env.home).is_dir() || env.has_executable(app.executable())
+    super::tool_dir(app, &env.home).is_dir() || env.has_executable(super::executable(app))
 }
 
 /// How a tool's config files stand, worst last: a tool is only as healthy as its worst file.
@@ -172,7 +172,7 @@ pub fn detect_all(env: &DetectEnv) -> Vec<DetectedClient> {
     ClientApp::ALL
         .into_iter()
         .map(|app| {
-            let files = app.files(&env.home);
+            let files = super::tool_files(app, &env.home);
             let (config_state, broken_link) = config_state(&files);
             DetectedClient {
                 app,
@@ -266,7 +266,7 @@ mod tests {
     }
 
     fn first_file(home: &TempHome) -> PathBuf {
-        let file = ClientApp::ClaudeCode.files(&home.0).remove(0);
+        let file = super::super::tool_files(ClientApp::ClaudeCode, &home.0).remove(0);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         file
     }

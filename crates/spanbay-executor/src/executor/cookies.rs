@@ -1,15 +1,16 @@
 //! Cookie jar matching, `Set-Cookie` parsing and the per-hop session cookie capture and replay.
 
-use crate::executor::types::{CookieRejectReason, ExecutionCookie, ExecutionError, RejectedCookie};
 use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
-use spanbay_base::secrets::REDACTED;
+use url::Url;
+
 use spanbay_model::CookieJarEntry;
 use spanbay_model::models::{
     COOKIE_MAX_BYTES, cookie_domain_is_public_suffix, effective_cookie_domain,
     effective_cookie_path,
 };
 use spanbay_model::validation::WorkspaceError;
-use url::Url;
+
+use crate::executor::types::{CookieRejectReason, ExecutionCookie, ExecutionError, RejectedCookie};
 
 const SESSION_COOKIE_WORKSPACE_ID: &str = "ws_execution";
 
@@ -87,21 +88,6 @@ fn resolve_cookie_scope(
     cookie.host_only = host_only;
     cookie.path = Some(effective_cookie_path(cookie.path.as_deref(), url.path()));
     Ok(())
-}
-
-/// A sent `Cookie` header with every value masked and the names kept (`a=<REDACTED>; b=…`), so
-/// the sent view shows which cookies went out without their values.
-pub(super) fn mask_cookie_header(value: &str) -> String {
-    value
-        .split(';')
-        .map(str::trim)
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| match pair.split_once('=') {
-            Some((name, _)) => format!("{}={REDACTED}", name.trim()),
-            None => REDACTED.to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
 }
 
 fn record_captured_cookie(captured_cookies: &mut Vec<ExecutionCookie>, cookie: &ExecutionCookie) {

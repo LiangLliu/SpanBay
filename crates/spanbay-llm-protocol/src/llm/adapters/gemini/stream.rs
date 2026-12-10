@@ -5,6 +5,13 @@
 
 use serde_json::Value;
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubCitation, HubEvent, HubFinish, HubPart, HubUsage, MAX_TOOL_ARGUMENT_BYTES, too_large,
+    wrap_signature,
+};
+use spanbay_model::wire::Protocol;
+
 use super::decode::model_part;
 use super::grounding::{self, GROUNDING_CALL_ID};
 use super::{
@@ -15,13 +22,7 @@ use super::{
 use crate::llm::adapters::{
     ChatCodec, StreamDecoder, StreamEncoder, WEB_SEARCH_TOOL_NAME, parse_sse_json,
 };
-use crate::llm::hub::{
-    HubCitation, HubEvent, HubFinish, HubPart, HubUsage, MAX_TOOL_ARGUMENT_BYTES, too_large,
-    wrap_signature,
-};
 use crate::llm::sse::{SseEvent, frame_json};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 /// Decodes an upstream Gemini stream.
 #[derive(Default)]

@@ -1,12 +1,13 @@
+use spanbay_model::models::{
+    AuthConfig, Collection, FormPart, HttpMethod, HttpVersionPreference, KeyValue,
+    MAX_REDIRECT_HOPS, NetworkField, NetworkOptions, RequestBody,
+};
+
 use super::helpers::{
     Ids, RequestDraft, body_from_text, build_request, collection_name_from_url, non_empty_or,
     query_pairs, request_name, set_header, split_url_query, take_authorization_auth,
 };
 use super::{ImportError, ImportedCollection};
-use crate::workspace::models::{
-    AuthConfig, Collection, FormPart, HttpMethod, HttpVersionPreference, KeyValue,
-    MAX_REDIRECT_HOPS, NetworkField, NetworkOptions, RequestBody,
-};
 
 /// The network options a cURL command sets; `None` leaves the request's default.
 #[derive(Debug, Default)]

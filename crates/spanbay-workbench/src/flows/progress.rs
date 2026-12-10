@@ -13,9 +13,9 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::events::{EventSink, StreamCoalescer};
-use crate::workspace::KeyValue;
-use crate::workspace::items::{
+use spanbay_model::KeyValue;
+use spanbay_model::events::{EventSink, StreamCoalescer};
+use spanbay_model::items::{
     FlowRunResult, FlowRunScopeKind, FlowRunSummary, FlowStepResult, FlowStepSummary,
 };
 
@@ -248,7 +248,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::events::COALESCE_WINDOW;
+    use spanbay_model::events::COALESCE_WINDOW;
 
     fn finished(index: usize) -> FlowEvent {
         FlowEvent::StepsFinished {

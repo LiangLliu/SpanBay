@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
-use crate::workspace::items::{MockBodySource, MockFault, MockSelectionKind};
+use spanbay_model::items::{MockBodySource, MockFault, MockSelectionKind};
 
 use super::super::server::{MockServerManager, MockStartError};
 use super::support::*;

@@ -1,19 +1,19 @@
 //! The copyable blocks of the snippet-only clients.
 //!
 //! Single responsibility: [`llm_client_snippets_impl`], the shell-facing call over
-//! `client_config::snippets`, so the shapes live in one place. The answer holds the token
+//! `spanbay_client_config::snippets`, so the shapes live in one place. The answer holds the token
 //! *placeholder* only: the one component that holds a freshly revealed token splices it in.
 //! The core's "Note" and "Warning" blocks become notes with a stable code the UI can translate;
 //! the Zed `max_tokens` comes from the context window of the alias's first enabled target.
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::AppState;
-use crate::client_config::{
-    self, NOTE_TITLE, SnippetBlock, SnippetClient, SnippetRequest, TOKEN_PLACEHOLDER, WARNING_TITLE,
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_client_config::{
+    NOTE_TITLE, SnippetBlock, SnippetClient, SnippetRequest, TOKEN_PLACEHOLDER, WARNING_TITLE,
 };
-use crate::error::AppError;
-use crate::llm::store;
+use spanbay_llm::llm::store;
 
 /// How loudly a note speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,7 +116,7 @@ pub fn llm_client_snippets_impl(
         notes: Vec::new(),
         blocks: Vec::new(),
     };
-    for block in client_config::client_snippets(client, &request)? {
+    for block in spanbay_client_config::client_snippets(client, &request)? {
         match (client, block.title.as_str()) {
             (SnippetClient::GenericEnv, NOTE_TITLE) => set.notes.push(SnippetNote {
                 tone: SnippetTone::Info,

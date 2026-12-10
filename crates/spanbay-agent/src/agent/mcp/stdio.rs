@@ -18,9 +18,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use spanbay_base::error::AppError;
+
 use super::lock;
 use super::signals::Signals;
-use spanbay_base::error::AppError;
 
 /// Receives every line a stdio server writes to stderr (the manager's per-server log).
 pub type LogSink = Arc<dyn Fn(String) + Send + Sync>;
@@ -285,9 +286,9 @@ impl Drop for StdioTransport {
 /// itself.
 fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
-    crate::agent::tools::shell_meta::kill_group(
+    crate::agent::tools::shell::kill_group(
         child.id(),
-        Some(crate::agent::tools::shell_meta::Signal::SIGKILL),
+        Some(crate::agent::tools::shell::Signal::SIGKILL),
     );
     let _ = child.kill();
 }
@@ -322,9 +323,9 @@ fn stop(child: Child, key: Option<crate::agent::process_ledger::LedgerKey>) {
         };
         if !exits_within(&mut child, STDIN_GRACE) {
             #[cfg(unix)]
-            crate::agent::tools::shell_meta::kill_group(
+            crate::agent::tools::shell::kill_group(
                 child.id(),
-                Some(crate::agent::tools::shell_meta::Signal::SIGTERM),
+                Some(crate::agent::tools::shell::Signal::SIGTERM),
             );
             if !exits_within(&mut child, TERM_GRACE) {
                 kill_tree(&mut child);
@@ -333,9 +334,9 @@ fn stop(child: Child, key: Option<crate::agent::process_ledger::LedgerKey>) {
         let _ = child.wait();
         // The leader is gone; a member that ignored SIGTERM must not outlive the server.
         #[cfg(unix)]
-        crate::agent::tools::shell_meta::kill_group(
+        crate::agent::tools::shell::kill_group(
             child.id(),
-            Some(crate::agent::tools::shell_meta::Signal::SIGKILL),
+            Some(crate::agent::tools::shell::Signal::SIGKILL),
         );
         if let Some(key) = key {
             crate::agent::process_ledger::clear_installed(&key);
@@ -503,7 +504,7 @@ pub fn check_stdio_executable(
     let search_path = explicit_path.or_else(|| {
         #[cfg(not(test))]
         {
-            Some(spanbay_base::platform::login_path())
+            Some(crate::agent::login_path::login_path())
         }
         #[cfg(test)]
         {
@@ -538,7 +539,7 @@ pub(super) fn server_env(
             let allowed = env_allow
                 .iter()
                 .any(|allowed| allowed.eq_ignore_ascii_case(&upper));
-            (base || allowed) && !spanbay_base::platform::is_sensitive_env_name(&upper)
+            (base || allowed) && !crate::agent::is_sensitive_env_name(&upper)
         })
         .collect();
     if let Some(path) = login_path {

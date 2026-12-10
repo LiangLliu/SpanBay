@@ -1,39 +1,17 @@
-//! Entity factories, ids and reorder/duplicate helpers.
+//! Store-aware entity factories (`mock_server_new`, `flow_new`) and UUID-based entity ids.
 //!
-//! Single responsibility: everything a shell needs to *create* or *rearrange* workspace
-//! entities without re-implementing the rules: the one id generator, the starter workspace,
-//! the unsaved `*_new` defaults, pure reorder/duplicate/remove over DTO lists, and the mock
-//! route helpers (from a log entry, test request, CRUD endpoint listing).
-//!
-//! The `*_new` functions never persist. Store-aware ones (`mock_server_new`, `flow_new`) only read the
-//! store under a short lock to pick a free port or an unused name; the shell saves the result with the regular `*_save` use-case.
+//! Pure entity defaults and list helpers live in `spanbay_model::factories`; mock route helpers
+//! live in `spanbay_workbench::mock::routes`.
 
 mod defaults;
-mod lists;
-mod mock_routes;
 #[cfg(test)]
 mod tests;
 
-use crate::workspace::variables::uuid_v4;
-
-pub use defaults::{
-    assertion_new, environment_new, flow_new, flow_step_new, mock_bucket_new, mock_callback_new,
-    mock_response_new, mock_route_new, mock_rule_new, mock_server_new,
-};
 pub(crate) use defaults::{first_free_port, port_is_bindable};
-pub use lists::{
-    flow_duplicate, flow_step_duplicate, flow_step_remove, flow_steps_reorder,
-    mock_response_duplicate, mock_route_duplicate,
-};
-pub use mock_routes::{
-    MockCrudEndpoint, MockRouteTestRequest, mock_crud_endpoints, mock_route_from_exchange,
-    mock_route_from_log, mock_route_test_request, mock_routes_from_recordings,
-    mock_server_add_route,
-};
+pub use defaults::{flow_new, mock_server_new};
 
-/// Returns a collision-resistant id `<prefix>_<random UUID v4>`: the one generator for every
-/// workspace entity id (mock servers, routes, flows, environments, ...).
+/// Collision-resistant `<prefix>_<random UUID v4>` entity id generator.
 #[must_use]
-pub fn new_entity_id(prefix: &str) -> String {
-    format!("{prefix}_{}", uuid_v4())
+pub fn prefixed_uuid_id(prefix: &str) -> String {
+    spanbay_base::id::prefixed_uuid(prefix)
 }

@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::events::MockLogEvent;
-use crate::workspace::items::{MockCallbackResult, MockTransactionLog};
+use spanbay_model::events::MockLogEvent;
+use spanbay_model::items::{MockCallbackResult, MockTransactionLog};
 
 use super::server::{LogSink, MAX_LOG_SUBSCRIBERS, lock};
 
@@ -28,7 +28,7 @@ pub(super) const MAX_RING_BYTES: usize = 32 * 1024 * 1024;
 
 /// Approximate heap size of `entry`: the text it carries.
 fn entry_bytes(entry: &MockTransactionLog) -> usize {
-    let headers = |headers: &[crate::workspace::models::KeyValue]| -> usize {
+    let headers = |headers: &[spanbay_model::models::KeyValue]| -> usize {
         headers
             .iter()
             .map(|header| header.key.len() + header.value.len())

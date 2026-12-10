@@ -13,11 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_llm::llm::ai_run::AiRunEvent;
+use spanbay_llm::llm::capture_record::CapturedFrame;
+use spanbay_model::events::{COALESCE_WINDOW, EventSink};
+
 use super::compare::AiCompareEvent;
-use crate::cancel::CancelToken;
-use crate::events::{COALESCE_WINDOW, EventSink};
-use crate::llm::ai_run::AiRunEvent;
-use crate::llm::capture_record::CapturedFrame;
 
 /// The frames one row gained, in order.
 type Batch = (usize, Vec<CapturedFrame>);

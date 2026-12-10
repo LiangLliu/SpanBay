@@ -8,23 +8,21 @@ use std::collections::{BTreeMap, HashSet};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use spanbay_app::app::settings_service::local_only_fields;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::catalog;
+use spanbay_llm::llm::store::{self, KeyStrategy, Provider, ProviderModel};
+use spanbay_model::agent::{AgentMcpServer, McpTransportConfig};
 use spanbay_model::model_catalog::{
     MAX_ID_CHARS, ModelAlias, ModelPricing, ProviderPricing, UNLISTED_PREFIX, UserModelInput,
 };
-use spanbay_store::{agent, workspace};
-
-use crate::agent::mcp::McpTransportConfig;
-use crate::agent::model::AgentMcpServer;
-use crate::agent::skills::SkillInfo;
-use crate::app::settings_service::local_only_fields;
-use crate::error::AppError;
-use crate::llm::catalog;
-use crate::llm::store::{self, KeyStrategy, Provider, ProviderModel};
-use crate::settings::{Settings, SettingsSection, remove_path};
-use crate::workspace::models::{
-    Collection, Environment, EnvironmentVariable, Folder, GlobalProfile, Request, Workspace,
+use spanbay_model::settings::{Settings, SettingsSection, remove_path};
+use spanbay_model::{
+    Collection, Environment, EnvironmentVariable, Flow, Folder, GlobalProfile, MockServer, Request,
+    Workspace,
 };
-use crate::workspace::{Flow, MockServer};
+use spanbay_store::{agent, workspace};
 
 use super::SyncKind;
 
@@ -109,7 +107,7 @@ pub(super) struct SyncKey {
     pub(super) group_name: Option<String>,
     /// The protocols the key is limited to (format 2); absent when not limited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) protocols: Option<Vec<crate::llm::wire::Protocol>>,
+    pub(super) protocols: Option<Vec<spanbay_llm::llm::wire::Protocol>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -527,7 +525,7 @@ fn by_position<T>(items: &mut [T], key: impl Fn(&T) -> (i64, String)) {
 pub(crate) fn collect_local(
     store: &spanbay_store::DbConnection,
     settings: &Settings,
-    skills: &[SkillInfo],
+    skills: &[(String, String)],
 ) -> Result<Vec<Doc>, AppError> {
     let storage = AppError::from;
     let connection = store;
@@ -857,10 +855,10 @@ pub(crate) fn collect_local(
     let flags = agent::list_agent_skill_flags(store).map_err(storage)?;
     let mut refs: Vec<SkillRef> = skills
         .iter()
-        .map(|skill| SkillRef {
-            name: skill.name.clone(),
-            origin: skill.origin.clone(),
-            enabled: flags.get(&skill.name).copied().unwrap_or(true),
+        .map(|(name, origin)| SkillRef {
+            name: name.clone(),
+            origin: origin.clone(),
+            enabled: flags.get(name).copied().unwrap_or(true),
         })
         .collect();
     refs.sort_by(|a, b| a.name.cmp(&b.name));
@@ -888,8 +886,8 @@ pub(crate) fn collect_local(
             // The search keys travel with the `search` group (as values only under "Include
             // secrets", else as placeholders); they are stored apart from the settings.
             for (field, secret_ref) in [
-                ("tavily_key", crate::secrets::SEARCH_TAVILY),
-                ("brave_key", crate::secrets::SEARCH_BRAVE),
+                ("tavily_key", spanbay_base::secrets::SEARCH_TAVILY),
+                ("brave_key", spanbay_base::secrets::SEARCH_BRAVE),
             ] {
                 let key = spanbay_store::secrets::get(store, secret_ref)
                     .map_err(storage)?

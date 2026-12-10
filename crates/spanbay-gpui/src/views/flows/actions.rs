@@ -3,10 +3,8 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::factory_service::{
-    flow_duplicate, flow_new, flow_step_duplicate, flow_step_new, flow_step_remove,
-    flow_steps_reorder, new_entity_id,
-};
+
+use spanbay_desktop::core::app::factory_service::{flow_new, prefixed_uuid_id};
 use spanbay_desktop::core::app::flow_service::flow_save_async_impl;
 use spanbay_desktop::core::app::{
     environment_list_impl, execution_cancel_impl, flow_delete_impl, flow_list_impl, flow_run_impl,
@@ -14,13 +12,15 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::flows::FlowEvent;
+use spanbay_desktop::core::model::factories::{
+    flow_duplicate, flow_step_duplicate, flow_step_new, flow_step_remove, flow_steps_reorder,
+};
 use spanbay_desktop::core::model::{HttpMethod, Request};
 use spanbay_desktop::streams::channel_sink;
 
+use super::state::{FlowModal, FlowStepTab, FlowsView};
 use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::Tone;
-
-use super::state::{FlowModal, FlowStepTab, FlowsView};
 
 impl FlowsView {
     pub fn sync_settings(
@@ -425,7 +425,7 @@ impl FlowsView {
         let flow_id = flow.id.clone();
         let env_id = self.selected_env_id.clone();
         let dirty_save = self.dirty.then_some(flow.clone());
-        let token = new_entity_id("flow_cancel");
+        let token = prefixed_uuid_id("flow_cancel");
 
         // When running a single step, seed from the previous run's captured variables if any.
         let seed_vars: Option<BTreeMap<String, String>> = if only_step.is_some() {

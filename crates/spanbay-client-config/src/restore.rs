@@ -7,12 +7,12 @@ use std::{fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_base::{crypto::sha256_hex, diff::unified_diff_text, error::AppError, platform};
+
 use super::backup::{Original, backup_dir, create_safety_backup, original_of};
 use super::fsio::{check_target, existing_mode, replace_file, write_error};
 use super::mask::{gateway_tokens, mask_secrets, mask_token};
-use super::write::AppliedFile;
-use super::{ClientApp, clock::Clock, display, read_optional};
-use spanbay_base::{crypto::sha256_hex, diff::unified_diff_text, error::AppError, platform};
+use super::{AppliedFile, ClientApp, clock::Clock, display, read_optional};
 
 /// A token a backup holds that no active client has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,7 +282,7 @@ pub fn restore_original(
 ) -> Result<Vec<(String, RestoreOutcome)>, AppError> {
     let backups = backup_dir(env.backup_root, env.app);
     let mut entries = Vec::new();
-    for target in env.app.files(home) {
+    for target in super::tool_files(env.app, home) {
         let Some(original) = original_of(&backups, &target) else {
             continue;
         };

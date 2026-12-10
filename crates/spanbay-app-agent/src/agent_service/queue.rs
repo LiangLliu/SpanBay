@@ -1,20 +1,18 @@
 //! Queue use-cases: the messages a chat holds back while a run is active. Whether the queue
 //! runs on or waits for a resume is the run registry's state, not stored here.
 
+use spanbay_agent::agent::dto::ContextRef;
+use spanbay_agent::agent::model::{QueuedContent, QueuedTurn};
+use spanbay_agent::agent::registry::SteerMessage;
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::HubPart;
 use spanbay_store::agent;
-
-use crate::agent::dto::ContextRef;
-use crate::agent::model::{QueuedContent, QueuedTurn};
-use crate::error::AppError;
-use crate::llm::hub::HubPart;
-
-use crate::agent::registry::SteerMessage;
 
 use super::context_payload::MAX_CONTEXTS_PER_MESSAGE;
 use super::host::blocking;
 use super::run::{dispatch_next, queue_changed, queued_context_parts, requeue_front};
 use super::sessions::{load_session, validate_user_parts_with_contexts};
-use crate::app::AppState;
 
 /// A queued message's content from the command's arguments.
 fn content(parts: Vec<HubPart>, skills: Vec<String>, contexts: &[ContextRef]) -> QueuedContent {

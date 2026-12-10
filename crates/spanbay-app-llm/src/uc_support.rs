@@ -11,17 +11,18 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
+
+use spanbay_app::app::{AppState, settings_update_impl};
+use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, canned_json, canned_sse, free_port};
+use spanbay_llm::llm::store::{self, ModelRef, ModelSource, Provider, ProviderModel};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_model::settings::SettingsSection;
 use spanbay_store::write;
 
 use super::{
     SaveProviderKeyInput, llm_gateway_start_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl,
     llm_model_save_impl, llm_provider_save_impl,
 };
-use crate::app::{AppState, settings_update_impl};
-use crate::llm::gateway::tests::{Canned, Fake, Reply, canned_json, canned_sse, free_port};
-use crate::llm::store::{self, ModelRef, ModelSource, Provider, ProviderModel};
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
-use crate::settings::SettingsSection;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -209,13 +210,13 @@ pub(super) fn chat(model: &str) -> Value {
 
 /// The stored log rows the gateway announced since [`watch_rows`] was called.
 pub(super) struct RowWatch {
-    rows: std::sync::mpsc::Receiver<crate::llm::store::RequestLogEntry>,
-    leftover: std::cell::RefCell<Vec<crate::llm::store::RequestLogEntry>>,
+    rows: std::sync::mpsc::Receiver<spanbay_llm::llm::store::RequestLogEntry>,
+    leftover: std::cell::RefCell<Vec<spanbay_llm::llm::store::RequestLogEntry>>,
 }
 
 impl RowWatch {
     /// Blocks (event-driven, 10 s deadline) until `count` rows arrived in total, oldest first.
-    pub(super) fn rows(&self, count: usize) -> Vec<crate::llm::store::RequestLogEntry> {
+    pub(super) fn rows(&self, count: usize) -> Vec<spanbay_llm::llm::store::RequestLogEntry> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut seen = self.leftover.borrow_mut();
         while seen.len() < count {
@@ -235,8 +236,9 @@ pub(super) fn watch_rows(fx: &Fx) -> RowWatch {
     super::llm_subscribe_impl(
         &fx.state,
         std::sync::Arc::new(
-            move |event: crate::events::Sequenced<crate::llm::events::LlmEvent>| {
-                if let crate::llm::events::LlmEvent::GatewayLogBatch { entries } = event.event {
+            move |event: spanbay_model::events::Sequenced<spanbay_llm::llm::events::LlmEvent>| {
+                if let spanbay_llm::llm::events::LlmEvent::GatewayLogBatch { entries } = event.event
+                {
                     for entry in entries {
                         if sender.send(entry).is_err() {
                             return false;
@@ -258,13 +260,13 @@ pub(super) fn watch_rows(fx: &Fx) -> RowWatch {
 /// Listens to the hub for gateway status events; they arrive in order.
 pub(super) fn watch_status(
     fx: &Fx,
-) -> std::sync::mpsc::Receiver<crate::llm::gateway::GatewayStatus> {
+) -> std::sync::mpsc::Receiver<spanbay_llm::llm::gateway::GatewayStatus> {
     let (sender, receiver) = std::sync::mpsc::channel();
     super::llm_subscribe_impl(
         &fx.state,
         std::sync::Arc::new(
-            move |event: crate::events::Sequenced<crate::llm::events::LlmEvent>| {
-                if let crate::llm::events::LlmEvent::GatewayStatus { status } = event.event {
+            move |event: spanbay_model::events::Sequenced<spanbay_llm::llm::events::LlmEvent>| {
+                if let spanbay_llm::llm::events::LlmEvent::GatewayStatus { status } = event.event {
                     return sender.send(status).is_ok();
                 }
                 true
@@ -278,9 +280,9 @@ pub(super) fn watch_status(
 
 /// The next status event satisfying `wanted` within 10 s (earlier ones are skipped).
 pub(super) fn wait_status(
-    heard: &std::sync::mpsc::Receiver<crate::llm::gateway::GatewayStatus>,
-    wanted: impl Fn(&crate::llm::gateway::GatewayStatus) -> bool,
-) -> crate::llm::gateway::GatewayStatus {
+    heard: &std::sync::mpsc::Receiver<spanbay_llm::llm::gateway::GatewayStatus>,
+    wanted: impl Fn(&spanbay_llm::llm::gateway::GatewayStatus) -> bool,
+) -> spanbay_llm::llm::gateway::GatewayStatus {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());

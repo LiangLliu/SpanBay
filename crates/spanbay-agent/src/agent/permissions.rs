@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use spanbay_model::settings::ToolApproval;
 
 use super::model::ApprovalScope;
-use super::tools::shell_meta::SHELL;
+use super::tools::shell::SHELL;
 use super::tools::{CallInspection, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec};
 
 pub use safety::{

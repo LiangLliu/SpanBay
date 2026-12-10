@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::llm::wire::GatewayFamily;
+use spanbay_model::wire::GatewayFamily;
 
 use super::adapter_id::Evidence;
 use super::error::{BalanceError, BalanceErrorKind};
@@ -230,7 +230,7 @@ mod tests {
     use crate::llm::balance::BalanceUnit;
     use crate::llm::balance::rules::{UnitName, UnitSpec};
     use crate::llm::balance::tests::is_iso_date;
-    use crate::llm::presets::presets;
+    use spanbay_llm_domain::llm::presets::presets;
 
     #[test]
     fn the_file_parses_and_has_the_four_declarative_adapters() {

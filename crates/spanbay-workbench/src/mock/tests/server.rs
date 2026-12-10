@@ -19,8 +19,8 @@ fn lock_connection_burst() -> MutexGuard<'static, ()> {
 
 #[test]
 fn server_lifecycle_restarts_races_and_callback_cancellation_hold() {
-    use crate::workspace::items::MockCallback;
-    use crate::workspace::models::HttpMethod;
+    use spanbay_model::items::MockCallback;
+    use spanbay_model::models::HttpMethod;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -200,7 +200,7 @@ fn connection_cap_flood_recovery_and_async_latency_hold() {
 
 #[test]
 fn foreign_hosts_and_busy_connections_are_logged_without_hits() {
-    use crate::workspace::items::MockLogOutcome;
+    use spanbay_model::items::MockLogOutcome;
 
     let _burst = lock_connection_burst();
     let manager = MockServerManager::new();
@@ -244,7 +244,7 @@ fn foreign_hosts_and_busy_connections_are_logged_without_hits() {
 
 #[test]
 fn reset_state_rewinds_cursors_and_request_numbers_but_keeps_live_data() {
-    use crate::workspace::items::{
+    use spanbay_model::items::{
         MockDataBucket, MockResponseMode, MockRuleOperator, MockRuleTarget, MockSelectionKind,
     };
 

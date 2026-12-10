@@ -9,8 +9,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use super::common;
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -22,14 +20,18 @@ use common::{
     wait_for_requests,
 };
 use serde_json::{Value, json};
+
 use spanbay_core::app::{
     AppState, ProbeEvent, ProbeItem, ProbeRunInput, SaveProviderKeyInput, llm_gateway_start_impl,
     llm_gateway_status_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl, llm_log_list_impl,
     llm_probe_results_impl, llm_probe_run_impl,
 };
-use spanbay_core::client_config::{ClientApp, ClientConfigRequest, DetectEnv, detect_all, preview};
+use spanbay_core::client_config::{ClientConfigRequest, DetectEnv, detect_all, preview};
 use spanbay_core::llm::probe::ProbeTest;
 use spanbay_core::llm::probe::plan::CheckSelection;
+use spanbay_core::llm::records::ClientApp;
+
+use super::common;
 
 fn weather_tool_anthropic() -> Value {
     json!({"name": "get_weather", "description": "Weather of a city",

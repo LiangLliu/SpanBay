@@ -1,21 +1,24 @@
 //! Building, caching and configuring the `reqwest` clients: proxy, TLS versions, CA and client certificates.
 
-use crate::executor::probe::{ConnectProbe, ConnectTimer, ProbedResolver};
-use crate::executor::tls::{client_identity, trust_roots};
-use crate::executor::types::{AuxiliaryNetwork, ExecutionError, ResolveGuard};
+use std::collections::VecDeque;
+use std::ops::Deref;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
 use reqwest::Version as HttpVersion;
 use reqwest::redirect::Policy;
+use url::Url;
+
 use spanbay_base::proxy_url::{self, ProxyRoute};
 use spanbay_model::Request;
 use spanbay_model::models::{
     HttpVersionPreference, NetworkField, NetworkOptions, TlsCertificate, TlsCertificateKind,
     TlsVersionPreference,
 };
-use std::collections::VecDeque;
-use std::ops::Deref;
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
-use url::Url;
+
+use crate::executor::probe::{ConnectProbe, ConnectTimer, ProbedResolver};
+use crate::executor::tls::{client_identity, trust_roots};
+use crate::executor::types::{AuxiliaryNetwork, ExecutionError, ResolveGuard};
 
 /// Builds the blocking client used by `pm.sendRequest`: the configured proxy or none (never the
 /// system proxy), up to 10 redirects. Link-local, metadata, multicast and reserved addresses are
@@ -474,14 +477,10 @@ fn cache_key_for_options(
     )
 }
 
-/// `size-mtime_nanos` of a PEM file, or `?` when it cannot be inspected.
+/// File identity token of a PEM file, or `?` when it cannot be inspected.
 fn file_stamp(path: &str) -> String {
-    let stamp = || {
-        let metadata = std::fs::metadata(path).ok()?;
-        let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-        Some(format!("{}-{}", metadata.len(), modified.as_nanos()))
-    };
-    stamp().unwrap_or_else(|| "?".to_owned())
+    spanbay_base::ca_bundle::bundle_stamp(path)
+        .map_or_else(|| "?".to_owned(), |stamp| stamp.cache_token())
 }
 
 fn http_version_key(preference: HttpVersionPreference) -> &'static str {

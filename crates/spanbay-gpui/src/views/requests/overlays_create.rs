@@ -1,17 +1,17 @@
 //! Creation, Code Snippets, Save As, and Move Request modal contents for `RequestsView`.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::snippet_service::SnippetLanguage;
-use spanbay_desktop::services::clipboard;
 
-use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, code_editor, h_row, icon_xs,
-    palette, section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
-};
+use spanbay_desktop::core::snippets::SnippetLanguage;
+use spanbay_desktop::services::clipboard;
 
 use super::RequestsView;
 use super::model::ActiveModal;
 use super::overlays::cancel_btn;
+use crate::ui::{
+    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, code_editor, h_row, icon_xs,
+    palette, section_heading, segmented_toggle, select_dropdown, text_input, to_hsla, v_col,
+};
 
 fn collection_dropdown(
     id_prefix: &'static str,

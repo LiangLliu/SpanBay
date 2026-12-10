@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-llm-ops"
-description = "Provider sniffing, balance adapters, capture redaction and the SSRF-guarded HTTP transport."
+description = "LLM provider operations: sniffing, balance adapters, models.dev HTTP download, capture redaction, timing DNS resolver and the SSRF-guarded HTTP transport."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,8 +9,7 @@ license.workspace = true
 workspace = true
 
 [features]
-# Exposes test doubles and fixtures to other crates' tests: `safe_http::scripted` and
-# `ca_bundle::TEST_CA_PEM`; never enabled by a release build.
+# Exposes test doubles to other crates' tests (`safe_http::scripted`); never enabled by a release build.
 test-support = []
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }

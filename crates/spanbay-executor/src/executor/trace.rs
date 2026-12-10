@@ -1,8 +1,8 @@
 //! Call-chain trace construction: resolved variables, auth summary and transport details.
 
-use crate::executor::client::{disabled_tls_version_key, matching_client_certificate};
-use crate::executor::types::ExecutorOptions;
 use reqwest::Version as HttpVersion;
+use url::Url;
+
 use spanbay_base::proxy_url::ProxyRoute;
 use spanbay_model::models::{
     AuthTraceSummary, RedirectHopTrace, ResolvedVariableTrace, TlsCertificateKind,
@@ -11,7 +11,9 @@ use spanbay_model::models::{
 use spanbay_model::{
     ApiKeyLocation, AuthConfig, KeyValue, OAuth2GrantType, Request, RequestBody, VariableScopes,
 };
-use url::Url;
+
+use crate::executor::client::{disabled_tls_version_key, matching_client_certificate};
+use crate::executor::types::ExecutorOptions;
 
 /// Replacement placed over a secret variable value in the call-chain trace.
 const MASKED_VARIABLE: &str = "••••••••";
@@ -278,33 +280,6 @@ pub(super) fn auth_trace(auth: &AuthConfig) -> AuthTraceSummary {
     }
 }
 
-/// Replaces the password of a proxy URL with `****`, keeping scheme, user, host and port.
-/// A scheme-less `user:pass@host:port` is read the way `reqwest` reads it (as `http://`).
-/// A value that cannot be parsed is hidden entirely rather than risk leaking a credential.
-pub(super) fn mask_proxy_credentials(proxy_url: &str) -> String {
-    let has_scheme = proxy_url.contains("://");
-    let candidate = if has_scheme {
-        proxy_url.to_owned()
-    } else {
-        format!("http://{proxy_url}")
-    };
-    let Ok(mut parsed) = Url::parse(&candidate) else {
-        return "****".to_owned();
-    };
-    if parsed.password().is_none() {
-        return proxy_url.to_owned();
-    }
-    if parsed.set_password(Some("****")).is_err() {
-        return "****".to_owned();
-    }
-    let masked = parsed.to_string();
-    if has_scheme {
-        masked
-    } else {
-        masked.strip_prefix("http://").unwrap_or(&masked).to_owned()
-    }
-}
-
 /// Summarises the transport used for the request: protocol, proxy, remote address and certificates.
 pub(super) fn transport_trace(
     request: &Request,
@@ -330,7 +305,7 @@ pub(super) fn transport_trace(
             .trim()
             .eq_ignore_ascii_case(spanbay_base::proxy_url::DIRECT);
     let proxy_url = match &route {
-        ProxyRoute::Proxy(url) => Some(mask_proxy_credentials(url)),
+        ProxyRoute::Proxy(url) => Some(spanbay_base::proxy_url::mask(url)),
         _ => None,
     };
 

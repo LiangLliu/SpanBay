@@ -6,24 +6,23 @@
 
 use std::collections::HashMap;
 
-use spanbay_store::agent;
-
-use crate::agent::attention::PendingApprovalSummary;
-use crate::agent::dto::{
+use spanbay_agent::agent::attention::PendingApprovalSummary;
+use spanbay_agent::agent::dto::{
     AgentRunTopology, BoardChanges, BoardSubagentCounts, BoardWait, ExecutionWave,
     SessionRunHistoryItem, TopologySubagent, TopologyToolStep,
 };
-use crate::agent::model::{
+use spanbay_agent::agent::model::{
     AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSession,
     AgentTodoStatus, AgentToolCallRecord, FileChange, LiveRunSnapshot, LiveToolState,
     ToolCallStatus,
 };
-use crate::agent_tools::subagent::TASK;
-use crate::error::AppError;
-use crate::llm::hub::HubPart;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::HubPart;
+use spanbay_store::agent;
 
 use super::board::COST_LIMIT_STEP;
-use crate::app::{AppState, current_time_ms};
+use crate::agent_tools::subagent::TASK;
 
 const LAST_ANSWER_CHARS: usize = 180;
 const SUMMARY_MAX_CHARS: usize = 96;
@@ -472,9 +471,9 @@ fn assemble_subagents(
 /// Binds matching runtime sub-agents onto structured Task Graph nodes (`run_id` or normalized
 /// description match) so nodes without an explicit `run_id` still reflect live runtime progress.
 fn overlay_task_graph_runtime(
-    todos: &[crate::agent::model::AgentTodoItem],
+    todos: &[spanbay_agent::agent::model::AgentTodoItem],
     waves: &[ExecutionWave],
-) -> Vec<crate::agent::model::AgentTodoItem> {
+) -> Vec<spanbay_agent::agent::model::AgentTodoItem> {
     if todos.is_empty() {
         return Vec::new();
     }
@@ -840,7 +839,7 @@ fn index_changes(rows: Vec<FileChange>) -> HashMap<String, FileChange> {
             Entry::Occupied(mut entry) => {
                 let added = entry.get().added.saturating_add(change.added);
                 let removed = entry.get().removed.saturating_add(change.removed);
-                if change.kind == crate::agent::model::FileChangeKind::Create {
+                if change.kind == spanbay_agent::agent::model::FileChangeKind::Create {
                     *entry.get_mut() = change;
                 }
                 entry.get_mut().added = added;
@@ -980,8 +979,8 @@ fn format_args_preview(args: &str) -> Option<String> {
 }
 
 fn format_output_preview(raw: &str, class: &str) -> Option<String> {
-    let (unwrapped, _) = crate::agent::untrusted::strip_external_envelope(raw);
-    let (_, body) = crate::agent::untrusted::strip_coded_error_prefix(unwrapped.as_ref());
+    let (unwrapped, _) = spanbay_agent::agent::untrusted::strip_external_envelope(raw);
+    let (_, body) = spanbay_agent::agent::untrusted::strip_coded_error_prefix(unwrapped.as_ref());
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return None;
@@ -1401,9 +1400,9 @@ mod tests {
     use spanbay_store::write;
 
     use super::*;
-    use crate::agent::model::{AgentRunKind, AgentSessionInput, AgentTarget};
     use crate::agent_service::sessions::agent_session_create_impl;
-    use crate::llm::hub::HubUsage;
+    use spanbay_agent::agent::model::{AgentRunKind, AgentSessionInput, AgentTarget};
+    use spanbay_llm::llm::hub::HubUsage;
 
     fn make_run(
         run_id: &str,

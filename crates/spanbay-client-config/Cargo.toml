@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
+spanbay-llm-domain = { path = "../spanbay-llm-domain" }
 chrono.workspace = true
 jsonc-parser.workspace = true
 memchr.workspace = true

@@ -3,6 +3,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::events::NoEvents;
+use spanbay_model::items::FlowStep;
+use spanbay_model::models::{AiStepSummary, HistoryCheckSummary, HistoryEntryId};
+use spanbay_model::{Assertion, Collection, Flow, Request, WorkspaceId};
 use spanbay_store::{workspace, write};
 
 use super::support::{Fx, WS, body_for, pong, upstream};
@@ -10,11 +16,6 @@ use crate::app::{
     ExecuteDraftRequestInput, RunCollectionInput, flow_run_impl, flow_save_impl,
     request_execute_draft_impl, run_collection_impl,
 };
-use crate::events::NoEvents;
-use crate::llm::model_catalog::{ModelPricing, PricingMode};
-use crate::llm::wire::Protocol;
-use crate::workspace::models::{AiStepSummary, HistoryCheckSummary, HistoryEntryId};
-use crate::workspace::{Assertion, Collection, Flow, FlowStep, Request, WorkspaceId};
 
 const COLLECTION: &str = "col_ai";
 

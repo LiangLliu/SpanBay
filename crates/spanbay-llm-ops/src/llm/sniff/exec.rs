@@ -26,6 +26,13 @@ use std::{
 
 use tokio::sync::Semaphore;
 
+use spanbay_base::{
+    cancel::{CancelToken, until_cancelled},
+    secrets::redact_url_path,
+};
+use spanbay_model::events::EventSink;
+use spanbay_model::wire::Protocol;
+
 pub(super) use self::budget::{
     Spend, TIER_BALANCE, TIER_BALANCE_EXTRA, TIER_IDENTIFY, TIER_KEY_CHECK, TIER_MODELS,
 };
@@ -38,15 +45,7 @@ use super::{
     route_verdict::route_conclusion,
     types::{EvidenceItem, PlannedRow, SkippedItem, SniffEvent, SniffPhase, SniffWarning},
 };
-use crate::llm::{
-    safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse, SafeTransportError},
-    wire::Protocol,
-};
-use spanbay_base::{
-    cancel::{CancelToken, until_cancelled},
-    secrets::redact_url_path,
-};
-use spanbay_model::events::EventSink;
+use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse, SafeTransportError};
 
 /// Response cap of every request except the model list.
 pub(super) const BODY_CAP: usize = 256 * 1024;

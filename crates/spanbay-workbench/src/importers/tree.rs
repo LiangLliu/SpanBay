@@ -3,9 +3,10 @@
 
 use serde_json::Value;
 
+use spanbay_model::models::{Collection, Folder, FolderId, HttpMethod, KeyValue, Request};
+
 use super::helpers::{Ids, RequestDraft, build_request, non_empty_or};
 use super::{ImportError, ImportedCollection};
-use crate::workspace::models::{Collection, Folder, FolderId, HttpMethod, KeyValue, Request};
 
 pub(super) struct TreeBuilder {
     ids: Ids,

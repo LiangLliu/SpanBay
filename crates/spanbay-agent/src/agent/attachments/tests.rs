@@ -6,9 +6,10 @@ use std::collections::HashMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
+use spanbay_attachments::{AttachmentLimits, AttachmentStore, Ingested};
+
 use super::*;
 use crate::agent::test_dir::TempDir;
-
 fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
     bytes.extend_from_slice(b"IHDR");
@@ -35,7 +36,7 @@ fn row(id: &str, name: &str, ingested: &Ingested) -> AgentAttachment {
         name: name.to_owned(),
         media_type: ingested.media_type.clone(),
         size_bytes: ingested.size_bytes,
-        kind: ingested.kind,
+        kind: content_to_attachment_kind(ingested.kind),
         width: ingested.width,
         height: ingested.height,
         thumb_data_url: None,

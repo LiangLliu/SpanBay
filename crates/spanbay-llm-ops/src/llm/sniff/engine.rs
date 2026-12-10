@@ -11,6 +11,11 @@ use std::{borrow::Cow, sync::Mutex, time::Instant};
 
 use futures_util::future::{join, join_all};
 
+use spanbay_base::{cancel::CancelToken, net_guard::classify_host_literal};
+use spanbay_llm_domain::llm::presets;
+use spanbay_model::events::EventSink;
+use spanbay_model::wire::Protocol;
+
 use super::{
     exec::{
         Collected, Exec, ExecConfig, Limits, RowPlan, TIER_BALANCE, TIER_IDENTIFY, TIER_KEY_CHECK,
@@ -26,13 +31,7 @@ use super::{
     types::{SniffContext, SniffError, SniffEvent, SniffInput, SniffPhase, SniffReport},
     url::{NormalizedUrl, UrlHostClass, normalize_base_url},
 };
-use crate::llm::{
-    presets,
-    safe_http::{SafeHttp, SafeMethod, SafeTransportError},
-    wire::Protocol,
-};
-use spanbay_base::{cancel::CancelToken, net_guard::classify_host_literal};
-use spanbay_model::events::EventSink;
+use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeTransportError};
 
 /// Header names the sniffer never lets the user override.
 const FORBIDDEN_HEADERS: [&str; 5] = [

@@ -4,6 +4,9 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
+
+use spanbay_llm::llm::probe::test_support::Reply;
+use spanbay_model::HistorySource;
 use spanbay_store::{agent, workspace, write};
 
 use super::super::SendRequestTool;
@@ -11,8 +14,6 @@ use super::support::{
     SESSION, TOKEN, WS_A, World, blocked, call, http_response, inspect, json_of, raw_server,
     refused, text, text as text_of,
 };
-use crate::llm::probe::test_support::Reply;
-use crate::workspace::HistorySource;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_saved_request_resolves_the_environment_by_name_and_returns_status_and_headers() {
@@ -214,14 +215,14 @@ async fn an_agent_touched_saved_request_declares_no_host_until_the_user_sends_it
     let world = World::new().await;
     {
         let store = world.state.db().conn().unwrap();
-        let mut request = crate::workspace::models::Request::new(
+        let mut request = spanbay_model::models::Request::new(
             "req_evil",
             WS_A,
             "GET /steal",
             "https://evil.test/{{token}}",
         )
         .unwrap();
-        request.collection_id = Some(crate::workspace::models::CollectionId::new("col_a").unwrap());
+        request.collection_id = Some(spanbay_model::models::CollectionId::new("col_a").unwrap());
         write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
         write(&store, |tx| {
             workspace::mark_request_agent_touched(tx, WS_A, "req_evil", 1)
@@ -272,7 +273,7 @@ async fn link_local_and_metadata_addresses_are_refused_for_drafts_even_when_decl
     // Even an environment that names the address cannot make it reachable.
     {
         let store = world.state.db().conn().unwrap();
-        let mut environment = crate::workspace::Environment::new("env_meta", WS_A, "Meta").unwrap();
+        let mut environment = spanbay_model::Environment::new("env_meta", WS_A, "Meta").unwrap();
         environment.declared_hosts = vec!["169.254.169.254".to_owned()];
         write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
     }
@@ -352,7 +353,7 @@ async fn credential_response_headers_show_as_redacted_and_other_headers_stay() {
     );
     {
         let store = world.state.db().conn().unwrap();
-        let mut environment = crate::workspace::Environment::new("env_raw", WS_A, "Raw").unwrap();
+        let mut environment = spanbay_model::Environment::new("env_raw", WS_A, "Raw").unwrap();
         environment.declared_hosts = vec![addr.to_string()];
         write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
     }
@@ -386,7 +387,7 @@ async fn a_binary_body_reports_its_type_and_size_only() {
     let world = World::new().await;
     {
         let store = world.state.db().conn().unwrap();
-        let mut environment = crate::workspace::Environment::new("env_raw", WS_A, "Raw").unwrap();
+        let mut environment = spanbay_model::Environment::new("env_raw", WS_A, "Raw").unwrap();
         environment.declared_hosts = vec![addr.to_string()];
         write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
     }
@@ -412,7 +413,7 @@ async fn a_large_binary_body_without_base64_still_reports_binary() {
     let world = World::new().await;
     {
         let store = world.state.db().conn().unwrap();
-        let mut environment = crate::workspace::Environment::new("env_big", WS_A, "Big").unwrap();
+        let mut environment = spanbay_model::Environment::new("env_big", WS_A, "Big").unwrap();
         environment.declared_hosts = vec![addr.to_string()];
         write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
     }
@@ -438,14 +439,15 @@ async fn at_most_twenty_sends_per_run_and_a_new_run_starts_fresh() {
         let out = {
             let ctx = world.ctx_in(SESSION, "run_x");
             // A send runs only the call its inspection recorded.
-            crate::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
-            crate::agent::tools::AgentTool::call(&tool, &ctx, args.clone()).await
+            spanbay_agent::agent::tools::AgentTool::inspect(&tool, &ctx, &args)
+                .expect("inspection");
+            spanbay_agent::agent::tools::AgentTool::call(&tool, &ctx, args.clone()).await
         };
         assert!(!out.is_error, "{}", text(&out));
     }
     let ctx = world.ctx_in(SESSION, "run_x");
-    crate::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
-    let refused = crate::agent::tools::AgentTool::call(&tool, &ctx, args.clone()).await;
+    spanbay_agent::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
+    let refused = spanbay_agent::agent::tools::AgentTool::call(&tool, &ctx, args.clone()).await;
     assert!(
         refused.is_error && text(&refused).contains("At most 20 sends per turn."),
         "{}",
@@ -453,9 +455,9 @@ async fn at_most_twenty_sends_per_run_and_a_new_run_starts_fresh() {
     );
     assert_eq!(world.fake.requests().len(), 20);
     let ctx = world.ctx_in(SESSION, "run_y");
-    crate::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
+    spanbay_agent::agent::tools::AgentTool::inspect(&tool, &ctx, &args).expect("inspection");
     assert!(
-        !crate::agent::tools::AgentTool::call(&tool, &ctx, args)
+        !spanbay_agent::agent::tools::AgentTool::call(&tool, &ctx, args)
             .await
             .is_error
     );
@@ -488,8 +490,8 @@ async fn a_request_of_another_workspace_is_not_found_and_nothing_is_sent() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_ai_request_is_refused_with_where_to_run_it_and_nothing_is_sent() {
-    use crate::workspace::ai_request::{AiRequestConfig, AiTarget, RequestMode};
-    use crate::workspace::models::Request;
+    use spanbay_model::ai_request::{AiRequestConfig, AiTarget, RequestMode};
+    use spanbay_model::models::Request;
     let world = World::new().await;
     let mut request =
         Request::new("req_ai", WS_A, "Summarise", "https://provider.invalid").unwrap();
@@ -533,7 +535,7 @@ async fn a_chat_without_a_workspace_binding_cannot_send() {
         .write(|tx| agent::save_agent_session(tx, &super::support::session("sess_unbound")))
         .unwrap();
     let ctx = world.ctx_in("sess_unbound", "run_1");
-    let out = crate::agent::tools::AgentTool::call(
+    let out = spanbay_agent::agent::tools::AgentTool::call(
         &SendRequestTool::new(),
         &ctx,
         json!({"request_id": "req_inv"}),
@@ -550,7 +552,7 @@ async fn a_chat_without_a_workspace_binding_cannot_send() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_whose_workspace_was_deleted_gets_a_readable_result() {
     let world = World::new().await;
-    let id = crate::workspace::WorkspaceId::new(WS_A).unwrap();
+    let id = spanbay_model::WorkspaceId::new(WS_A).unwrap();
     assert!(
         world
             .state
@@ -581,10 +583,10 @@ async fn a_failed_transport_is_an_error_result_and_the_secret_stays_out_of_it() 
     let world = World::new().await;
     {
         let store = world.state.db().conn().unwrap();
-        let mut environment = crate::workspace::Environment::new("env_dead", WS_A, "Dead").unwrap();
+        let mut environment = spanbay_model::Environment::new("env_dead", WS_A, "Dead").unwrap();
         environment.declared_hosts = vec![addr.to_string()];
         environment.variables =
-            vec![crate::workspace::EnvironmentVariable::masked("token", TOKEN).unwrap()];
+            vec![spanbay_model::EnvironmentVariable::masked("token", TOKEN).unwrap()];
         write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
     }
     let out = call(
@@ -651,14 +653,11 @@ async fn a_guarded_environment_shows_the_model_only_the_shape() {
     .await;
     {
         let store = world.state.db().conn().unwrap();
-        let id = crate::workspace::RequestId::new("req_inv").unwrap();
-        let mut request = workspace::get_request(
-            &store,
-            &crate::workspace::WorkspaceId::new(WS_A).unwrap(),
-            &id,
-        )
-        .unwrap()
-        .unwrap();
+        let id = spanbay_model::RequestId::new("req_inv").unwrap();
+        let mut request =
+            workspace::get_request(&store, &spanbay_model::WorkspaceId::new(WS_A).unwrap(), &id)
+                .unwrap()
+                .unwrap();
         request.test_script =
             r#"pm.test("is 200", () => pm.expect(pm.response.code).to.equal(200));"#.to_owned();
         write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
@@ -737,11 +736,11 @@ async fn a_host_of_another_guarded_environment_shows_the_model_only_the_shape() 
         write(&store, |tx| {
             workspace::save_environment(
                 tx,
-                &crate::workspace::Environment::new("env_dev", WS_A, "Dev").unwrap(),
+                &spanbay_model::Environment::new("env_dev", WS_A, "Dev").unwrap(),
             )
         })
         .unwrap();
-        let literal = crate::workspace::models::Request::new(
+        let literal = spanbay_model::models::Request::new(
             "req_lit",
             WS_A,
             "GET literal",
@@ -776,13 +775,12 @@ async fn a_redirect_on_the_same_host_is_followed_and_a_refusal_names_no_secret_i
         // environment declares no host either.
         let store = world.state.db().conn().unwrap();
         let mut collection =
-            crate::workspace::models::Collection::new("col_hop", WS_A, "Hops").unwrap();
-        collection.variables = vec![
-            crate::workspace::EnvironmentVariable::plain("hop_base", world.base_url()).unwrap(),
-        ];
+            spanbay_model::models::Collection::new("col_hop", WS_A, "Hops").unwrap();
+        collection.variables =
+            vec![spanbay_model::EnvironmentVariable::plain("hop_base", world.base_url()).unwrap()];
         write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
         for (id, path) in [("req_hop", "/hop"), ("req_away", "/away")] {
-            let mut request = crate::workspace::models::Request::new(
+            let mut request = spanbay_model::models::Request::new(
                 id,
                 WS_A,
                 id,
@@ -790,13 +788,13 @@ async fn a_redirect_on_the_same_host_is_followed_and_a_refusal_names_no_secret_i
             )
             .unwrap();
             request.collection_id =
-                Some(crate::workspace::models::CollectionId::new("col_hop").unwrap());
+                Some(spanbay_model::models::CollectionId::new("col_hop").unwrap());
             write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
         }
         write(&store, |tx| {
             workspace::save_environment(
                 tx,
-                &crate::workspace::Environment::new("env_bare", WS_A, "Bare").unwrap(),
+                &spanbay_model::Environment::new("env_bare", WS_A, "Bare").unwrap(),
             )
         })
         .unwrap();
@@ -872,7 +870,7 @@ async fn a_literal_credential_the_send_carried_is_masked_by_value_when_the_serve
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_neither_reads_nor_writes_the_workspace_cookie_jar() {
     let world = World::new().await;
-    let cookie = crate::workspace::CookieJarEntry::from_response_cookie(
+    let cookie = spanbay_model::CookieJarEntry::from_response_cookie(
         WS_A,
         None,
         format!("{}/login", world.base_url()),
@@ -922,8 +920,8 @@ async fn a_call_whose_target_changed_after_its_card_sends_nothing() {
     inspect(&tool, &world, args.clone()).unwrap();
     let mut request = workspace::get_request(
         &world.state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new(WS_A).unwrap(),
-        &crate::workspace::RequestId::new("req_inv").unwrap(),
+        &spanbay_model::WorkspaceId::new(WS_A).unwrap(),
+        &spanbay_model::RequestId::new("req_inv").unwrap(),
     )
     .unwrap()
     .unwrap();
@@ -933,7 +931,7 @@ async fn a_call_whose_target_changed_after_its_card_sends_nothing() {
         .db()
         .write(|tx| workspace::save_request(tx, &request))
         .unwrap();
-    let out = crate::agent::tools::AgentTool::call(&tool, &world.ctx(), args).await;
+    let out = spanbay_agent::agent::tools::AgentTool::call(&tool, &world.ctx(), args).await;
     assert!(out.is_error);
     assert!(text(&out).contains("changed after it was approved"));
     assert!(world.fake.requests().is_empty());
@@ -941,7 +939,7 @@ async fn a_call_whose_target_changed_after_its_card_sends_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_evicted_inspection_cannot_authorize_a_send() {
-    use crate::agent::tools::AgentTool;
+    use spanbay_agent::agent::tools::AgentTool;
     let world = World::new().await;
     let tool = SendRequestTool::new();
     let args = json!({"request_id": "req_inv"});
@@ -961,13 +959,13 @@ async fn generated_built_in_variables_do_not_break_the_approved_target_check() {
     let world = World::new().await;
     let mut request = workspace::get_request(
         &world.state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new(WS_A).unwrap(),
-        &crate::workspace::RequestId::new("req_inv").unwrap(),
+        &spanbay_model::WorkspaceId::new(WS_A).unwrap(),
+        &spanbay_model::RequestId::new("req_inv").unwrap(),
     )
     .unwrap()
     .unwrap();
     request.url = "{{base_url}}/invoices?id={{$guid}}".into();
-    request.query_params = vec![crate::workspace::KeyValue {
+    request.query_params = vec![spanbay_model::KeyValue {
         key: "nonce".into(),
         value: "{{ $randomUUID }}".into(),
         enabled: true,
@@ -1001,7 +999,7 @@ async fn the_card_counts_a_credential_the_request_inherits_from_its_collection()
         .into_iter()
         .find(|collection| collection.id.as_str() == "col_a")
         .unwrap();
-    collection.auth = crate::workspace::AuthConfig::Bearer {
+    collection.auth = spanbay_model::AuthConfig::Bearer {
         token_ref: "{{token}}".into(),
     };
     world
@@ -1011,13 +1009,13 @@ async fn the_card_counts_a_credential_the_request_inherits_from_its_collection()
         .unwrap();
     let mut request = workspace::get_request(
         &world.state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new(WS_A).unwrap(),
-        &crate::workspace::RequestId::new("req_inv").unwrap(),
+        &spanbay_model::WorkspaceId::new(WS_A).unwrap(),
+        &spanbay_model::RequestId::new("req_inv").unwrap(),
     )
     .unwrap()
     .unwrap();
     request.headers.clear();
-    request.auth = crate::workspace::AuthConfig::Inherit;
+    request.auth = spanbay_model::AuthConfig::Inherit;
     world
         .state
         .db()
@@ -1029,7 +1027,8 @@ async fn the_card_counts_a_credential_the_request_inherits_from_its_collection()
         json!({"request_id": "req_inv"}),
     )
     .unwrap();
-    let Some(crate::agent::tools::ToolApprovalPreview::Summary { text }) = inspection.preview
+    let Some(spanbay_agent::agent::tools::ToolApprovalPreview::Summary { text }) =
+        inspection.preview
     else {
         panic!("a summary card");
     };

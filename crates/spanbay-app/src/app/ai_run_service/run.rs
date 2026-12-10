@@ -11,6 +11,18 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_executor::assertions::evaluate_assertions_with_ai;
+use spanbay_executor::executor::ExecutionResult;
+use spanbay_executor::scripts::{ScriptLimits, ScriptPhase};
+use spanbay_llm::llm::ai_run::{AiResultDto, AiRunEvent, AiRunStatus, run_ai_request};
+use spanbay_model::ai_request::{ScriptRequestPolicy, ensure_sendable};
+use spanbay_model::events::{EventSink, NoEvents};
+use spanbay_model::prod_guard::guard_request;
+use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
+use spanbay_model::{ExecutionHistoryEntry, HistoryOrigin, HttpMethod, Request, effective_auth};
+
 use super::AiRequestRunInput;
 use super::history::{
     console_entry, execution_result, failure_entry, script_result, step_summary, success_entry,
@@ -22,18 +34,7 @@ use crate::app::execution_service::{
     persist_failure, persist_script_state, run_script_phase,
     save_execution_history_if_workspace_exists, script_input, script_sources,
 };
-use crate::app::prod_guard::guard_request;
 use crate::app::{AppState, new_run_id};
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::events::{EventSink, NoEvents};
-use crate::executor::ExecutionResult;
-use crate::llm::ai_run::{AiResultDto, AiRunEvent, AiRunStatus, run_ai_request};
-use crate::scripts::{ScriptLimits, ScriptPhase};
-use crate::workspace::ai_request::{ScriptRequestPolicy, ensure_sendable};
-use crate::workspace::assertions::evaluate_assertions_with_ai;
-use crate::workspace::{ExecutionHistoryEntry, HistoryOrigin, HttpMethod, Request, effective_auth};
-use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
 
 /// Runs a saved request or draft and records its history entry; `cancel_token` lets
 /// [`ai_request_cancel_impl`] stop it. A stop keeps the partial result (status `Stopped`); only a
@@ -184,11 +185,11 @@ async fn execute(
     let started = Instant::now();
     let settings = state.settings();
     let mut limits = ScriptLimits::from(&*settings);
-    limits.network.tls = crate::executor::TlsMaterial {
+    limits.network.tls = spanbay_executor::executor::TlsMaterial {
         certificates: context.certificates.clone(),
-        passphrases: crate::executor::CertificatePassphrases::new(std::sync::Arc::clone(
-            state.secrets(),
-        )),
+        passphrases: spanbay_executor::executor::CertificatePassphrases::new(
+            std::sync::Arc::clone(state.secrets()),
+        ),
     };
     let Recording {
         origin,
@@ -224,8 +225,8 @@ async fn execute(
                     false
                 }
                 Err(error) => {
-                    crate::logging::log_line(
-                        crate::logging::LogLevel::Error,
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Error,
                         "ai-run.history",
                         &format!("failed to save failed AI run history: {error}"),
                     );
@@ -366,8 +367,8 @@ pub(super) fn record(
         },
     );
     saved.unwrap_or_else(|error| {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Error,
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Error,
             "ai-run.history",
             &format!("failed to save AI run history: {error}"),
         );

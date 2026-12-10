@@ -6,6 +6,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::Duration;
 
+use spanbay_model::{AuthConfig, Environment, EnvironmentVariable, OAuth2GrantType, Request};
 use spanbay_store::{workspace, write};
 
 use super::support::TestServer;
@@ -15,7 +16,6 @@ use crate::app::{
     oauth_token_refresh_impl, oauth_token_status_impl, oauth_token_store_as_impl,
     request_execute_impl, workspace_create_impl,
 };
-use crate::workspace::{AuthConfig, Environment, EnvironmentVariable, OAuth2GrantType, Request};
 
 const CC_TOKEN: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 94\r\n\r\n{\"access_token\":\"cc_access_token_1234\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\"}";
 const PKCE_TOKEN: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 144\r\n\r\n{\"access_token\":\"pkce_access_token_5678\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"pkce_refresh_token_9012\",\"scope\":\"read write\"}";
@@ -226,7 +226,7 @@ async fn pkce_fetch_sends_a_s256_challenge_and_proves_it_with_the_verifier() {
     assert_eq!(
         query("code_challenge").expect("challenge"),
         base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(crate::crypto::sha256(verifier.as_bytes()))
+            .encode(spanbay_base::crypto::sha256(verifier.as_bytes()))
     );
     assert!(requests[1].contains("grant_type=refresh_token"));
     assert!(requests[1].contains("refresh_token=pkce_refresh_token_9012"));
@@ -340,8 +340,8 @@ async fn store_as_variable_writes_a_secret_and_keeps_every_other_variable() {
 
     let saved = workspace::get_environment(
         &state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new("ws_oauth").expect("id"),
-        &crate::workspace::EnvironmentId::new("env_a").expect("id"),
+        &spanbay_model::WorkspaceId::new("ws_oauth").expect("id"),
+        &spanbay_model::EnvironmentId::new("env_a").expect("id"),
     )
     .expect("read")
     .expect("environment");
@@ -468,8 +468,8 @@ async fn an_agent_send_never_carries_a_stored_oauth_token_to_an_undeclared_host(
         context,
         crate::app::ExecutionMeta::default(),
         None,
-        crate::app::Persistence::Record(crate::workspace::HistoryOrigin {
-            source: crate::workspace::HistorySource::Agent,
+        crate::app::Persistence::Record(spanbay_model::HistoryOrigin {
+            source: spanbay_model::HistorySource::Agent,
             source_name: "agent".into(),
             source_id: String::new(),
             run_id: None,
@@ -479,7 +479,7 @@ async fn an_agent_send_never_carries_a_stored_oauth_token_to_an_undeclared_host(
     .expect_err("an undeclared host must be refused");
 
     assert!(
-        matches!(error, crate::error::AppError::Validation { .. }),
+        matches!(error, spanbay_base::error::AppError::Validation { .. }),
         "{error:?}"
     );
     assert!(
@@ -493,7 +493,7 @@ async fn an_agent_send_never_carries_a_stored_oauth_token_to_an_undeclared_host(
 fn the_token_card_resolves_collection_variables_like_the_send_path() {
     let state = state();
     let mut collection =
-        crate::workspace::Collection::new("col_oauth", "ws_oauth", "Scoped").expect("collection");
+        spanbay_model::Collection::new("col_oauth", "ws_oauth", "Scoped").expect("collection");
     collection.variables = vec![
         EnvironmentVariable::plain("token_url", "https://auth.example/token").expect("variable"),
     ];

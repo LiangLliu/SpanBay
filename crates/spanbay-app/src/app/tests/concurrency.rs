@@ -12,21 +12,20 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_llm::llm::store::{self, LogWrite, RequestLogEntry};
+use spanbay_model::{Collection, Environment, Folder, FolderId, HistoryFilter, WorkspaceId};
 use spanbay_store::test_support::DEFAULT_BUSY_TIMEOUT;
 use spanbay_store::{DbConn, read, workspace, write};
 
+use super::support::{draft_request_input, env_input, row, temp_path};
+use crate::app::history_cookies_service::history_page_impl;
 use crate::app::import_export_service::save_imported_environment;
-use crate::app::misc_logic_service::history_page_impl;
 use crate::app::{
     AppState, CopyItemInput, CopyItemKind, SaveFolderInput, environment_list_impl,
     environment_save_impl, folder_save_checked_impl, request_save_checked_impl, tree_copy_impl,
     workspace_create_impl,
 };
-use crate::error::{AppError, ErrorCode};
-use crate::llm::store::{self, LogWrite, RequestLogEntry};
-use crate::workspace::{Collection, Environment, Folder, FolderId, HistoryFilter, WorkspaceId};
-
-use super::support::{draft_request_input, env_input, row, temp_path};
 
 /// A file-backed state in its own directory, removed on drop.
 struct FileState {
@@ -213,7 +212,7 @@ fn folder_input(description: &str) -> SaveFolderInput {
         parent_folder_id: None,
         name: "Folder".into(),
         description: description.into(),
-        auth: crate::workspace::AuthConfig::default(),
+        auth: spanbay_model::AuthConfig::default(),
         pre_request_script: String::new(),
         test_script: String::new(),
         position: 0,

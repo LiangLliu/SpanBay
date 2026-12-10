@@ -2,17 +2,18 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use spanbay_model::items::{
+    MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRulesOperator,
+};
+use spanbay_model::models::{
+    ApiKeyLocation, AuthConfig, Collection, EnvironmentVariable, FolderId, FormPart, HttpMethod,
+    KeyValue, MAX_REQUEST_EXAMPLES, RequestBody, RequestExample,
+};
+
 use super::helpers::{
     Ids, RequestDraft, build_request, folder_for, non_empty_or, parse_json_or_yaml, scalar_string,
 };
 use super::{ImportError, ImportedCollection};
-use crate::workspace::items::{
-    MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRulesOperator,
-};
-use crate::workspace::models::{
-    ApiKeyLocation, AuthConfig, Collection, EnvironmentVariable, FolderId, FormPart, HttpMethod,
-    KeyValue, MAX_REQUEST_EXAMPLES, RequestBody, RequestExample,
-};
 
 const MAX_SCHEMA_DEPTH: usize = 8;
 const MAX_REF_HOPS: usize = 16;

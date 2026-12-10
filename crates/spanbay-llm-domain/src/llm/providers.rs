@@ -8,20 +8,21 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_model::wire::{AuthStyle, GatewayFamily, Protocol, ProviderEndpoint, Quirks};
+
 use crate::llm::balance_state::CustomBalanceQuery;
 use crate::llm::probe::listing::ModelDrift;
 use crate::llm::sniff_summary::{
     EvidenceItem, PROXY_DNS_NOTE, RunnerUp, SYSTEM_NAME_NOTE, SniffSummary, clean_field,
 };
-use crate::llm::wire::{AuthStyle, GatewayFamily, Protocol, ProviderEndpoint, Quirks};
-use spanbay_base::error::{AppError, ErrorCode};
 
 mod validate;
 
 pub use validate::{
     MAX_EXTRA_HEADERS, MAX_HEADER_VALUE_BYTES, MAX_KEY_NOTES_CHARS, MAX_NAME_CHARS,
-    redact_proxy_url, validate_base_url, validate_extra_headers, validate_name,
-    validate_provider_chars, validate_proxy_url, validate_relative_path,
+    validate_base_url, validate_extra_headers, validate_name, validate_provider_chars,
+    validate_relative_path,
 };
 
 /// Which enabled key of a provider a request starts with (failover then walks forward, wrapping).
@@ -130,7 +131,7 @@ impl std::fmt::Debug for Provider {
         let proxy_url = if self.proxy_url.is_empty() {
             String::new()
         } else {
-            redact_proxy_url(&self.proxy_url)
+            spanbay_base::proxy_url::mask(self.proxy_url.trim())
         };
         f.debug_struct("Provider")
             .field("id", &self.id)

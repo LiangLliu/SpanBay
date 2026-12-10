@@ -39,13 +39,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde_json::Value;
+
 use spanbay_model::credentials::{
     AuthSecret, CredentialPosition, UrlPart, credential_positions, flow_step_credential_positions,
     form_line_credentials, is_credential_key, url_credentials,
 };
-
-use crate::workspace::FlowStep;
-use crate::workspace::models::Request;
+use spanbay_model::items::FlowStep;
+use spanbay_model::models::Request;
 
 use super::SyncKind;
 
@@ -745,13 +745,17 @@ fn slots(kind: SyncKind, body: &mut Value) -> Slots<'_> {
                     match field.as_str() {
                         "tavily_key" => {
                             out.push((
-                                crate::secrets::SEARCH_TAVILY.to_owned(),
+                                spanbay_base::secrets::SEARCH_TAVILY.to_owned(),
                                 Part::Whole,
                                 value,
                             ));
                         }
                         "brave_key" => {
-                            out.push((crate::secrets::SEARCH_BRAVE.to_owned(), Part::Whole, value));
+                            out.push((
+                                spanbay_base::secrets::SEARCH_BRAVE.to_owned(),
+                                Part::Whole,
+                                value,
+                            ));
                         }
                         _ => {}
                     }

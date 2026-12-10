@@ -1,10 +1,11 @@
 //! Builders shared by the sniffer's unit tests: blank reports, endpoints and models, so a test
 //! only states the fields it is about.
 
+use spanbay_model::wire::GatewayFamily;
+
 use super::types::{
     BalanceFinding, EvidenceRefs, IdentityLabel, KeyCheck, KeyCheckStatus, KeyEvidence, SniffReport,
 };
-use crate::llm::wire::GatewayFamily;
 /// A report with every field empty.
 pub(super) fn blank_report(report_id: &str) -> SniffReport {
     SniffReport {

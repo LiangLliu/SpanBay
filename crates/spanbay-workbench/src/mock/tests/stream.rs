@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::workspace::items::{MockStream, MockStreamEnd, MockStreamEvent};
+use spanbay_model::items::{MockStream, MockStreamEnd, MockStreamEvent};
 
 use super::super::reply::{MAX_STREAM_EVENTS, plan_stream};
 use super::super::server::MockServerManager;

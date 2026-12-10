@@ -4,10 +4,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::auth::AuthMemory;
-use crate::llm::wire::Protocol;
 use spanbay_base::error::AppError;
-use spanbay_model::catalog_entry::CatalogEntry;
+use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
+use spanbay_model::wire::Protocol;
+
+use super::super::auth::AuthMemory;
 
 /// What the user typed in the Add-provider wizard.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

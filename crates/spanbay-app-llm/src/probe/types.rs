@@ -5,13 +5,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::probe::apply::{ApplyPlan, ApplySelection};
-use crate::llm::probe::estimate::{CurrencyAmount, ProbeEstimate};
-use crate::llm::probe::plan::{CheckSelection, CheckSet, SkipReason};
-use crate::llm::probe::run::{CellRecord, RunSummary};
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::store;
-use crate::llm::wire::Protocol;
+use spanbay_llm::llm::probe::apply::{ApplyPlan, ApplySelection};
+use spanbay_llm::llm::probe::estimate::{CurrencyAmount, ProbeEstimate};
+use spanbay_llm::llm::probe::plan::{CheckSelection, CheckSet, SkipReason};
+use spanbay_llm::llm::probe::run::{CellRecord, RunSummary};
+use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm::llm::store;
+use spanbay_llm::llm::wire::Protocol;
 
 /// Most (key, model) pairs one probe run accepts.
 pub(super) const MAX_PROBE_ITEMS: usize = 500;

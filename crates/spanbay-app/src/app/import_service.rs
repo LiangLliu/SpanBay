@@ -8,20 +8,20 @@
 //! paired requests keep their ids.
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::{workspace, write};
 
-use crate::error::AppError;
-use crate::mock::import_mockoon_environment;
-use crate::workspace::{
+use spanbay_base::error::AppError;
+use spanbay_model::{
     AuthConfig, Collection, CollectionId, Environment, EnvironmentVariable, Folder, Request,
     WorkspaceId,
 };
+use spanbay_store::{workspace, write};
+use spanbay_workbench::importers::merge::{MergeMode, count_matches, plan_merge};
+use spanbay_workbench::mock::import_mockoon_environment;
 
 use super::environment_service::{EnvironmentDto, save_environment_unique};
 use super::import_export_service::{
     SPANBAY_EXTENSION, persist_imported_collection, save_imported_environment,
 };
-use super::import_merge::{MergeMode, count_matches, plan_merge};
 use super::tree_service::{hold_update, snapshot_collection};
 use super::{AppState, PostmanImportResult};
 
@@ -87,7 +87,7 @@ pub struct ScriptCompatIssue {
 /// The APIs one script uses that the sandbox lacks, in order of first use.
 #[must_use]
 pub fn script_compat_list_impl(source: &str) -> Vec<ScriptCompatIssue> {
-    crate::scripts::script_compat_issues(source)
+    spanbay_executor::scripts::script_compat_issues(source)
         .into_iter()
         .map(|issue| ScriptCompatIssue {
             api: issue.api,
@@ -104,7 +104,7 @@ fn import_script_issues<'a>(
 ) -> Vec<ScriptCompatIssue> {
     let mut issues: Vec<ScriptCompatIssue> = Vec::new();
     for (owner, source) in scripts.filter(|(_, source)| !source.trim().is_empty()) {
-        for issue in crate::scripts::script_compat_issues(source) {
+        for issue in spanbay_executor::scripts::script_compat_issues(source) {
             match issues.iter_mut().find(|seen| seen.api == issue.api) {
                 Some(seen) => seen.uses = seen.uses.saturating_add(1),
                 None => issues.push(ScriptCompatIssue {
@@ -175,7 +175,7 @@ fn parse_collection(
     let workspace = workspace_id.as_str();
     let (collection, folders, requests, variables, warnings) = match format {
         "postman" => {
-            let imported = crate::postman::import_collection(payload, workspace)?;
+            let imported = spanbay_workbench::postman::import_collection(payload, workspace)?;
             (
                 imported.collection,
                 imported.folders,
@@ -186,12 +186,14 @@ fn parse_collection(
         }
         other => {
             let imported = match other {
-                "curl" => crate::importers::import_curl(payload, workspace),
-                "har" => crate::importers::import_har(payload, workspace),
-                "openapi" | "swagger" => crate::importers::import_openapi(payload, workspace),
-                "insomnia" => crate::importers::import_insomnia(payload, workspace),
-                "bruno" => crate::importers::import_bruno(payload, workspace),
-                "hoppscotch" => crate::importers::import_hoppscotch(payload, workspace),
+                "curl" => spanbay_workbench::importers::import_curl(payload, workspace),
+                "har" => spanbay_workbench::importers::import_har(payload, workspace),
+                "openapi" | "swagger" => {
+                    spanbay_workbench::importers::import_openapi(payload, workspace)
+                }
+                "insomnia" => spanbay_workbench::importers::import_insomnia(payload, workspace),
+                "bruno" => spanbay_workbench::importers::import_bruno(payload, workspace),
+                "hoppscotch" => spanbay_workbench::importers::import_hoppscotch(payload, workspace),
                 _ => {
                     return Err(AppError::unsupported(format!(
                         "unsupported import format: {other}"
@@ -717,7 +719,7 @@ pub fn import_preview_impl(
 /// URL box keeps the pasted text.
 pub fn request_curl_import_impl(workspace_id: String, text: String) -> Result<Request, AppError> {
     let workspace_id = WorkspaceId::new(&workspace_id)?;
-    let imported = crate::importers::import_curl(&text, workspace_id.as_str())
+    let imported = spanbay_workbench::importers::import_curl(&text, workspace_id.as_str())
         .map_err(|error| AppError::validation(error.to_string()))?;
     let mut request = imported
         .requests

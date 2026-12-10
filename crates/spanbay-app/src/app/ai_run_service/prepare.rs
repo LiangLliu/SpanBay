@@ -8,20 +8,21 @@
 use std::time::Duration;
 
 use serde_json::Value;
+
+use spanbay_base::error::AppError;
 use spanbay_base::secrets::mask_secrets;
+use spanbay_executor::executor::{ExecutionError, ExecutorLimits, auth_header_pairs, request_url};
+use spanbay_llm::llm::ai_run::{AiRunSpec, Destination, missing_endpoint};
+use spanbay_llm::llm::safe_http::client::ReqwestSafeHttp;
+use spanbay_llm::llm::wire::{Protocol, rewrite_model};
+use spanbay_model::ai_request::{AiTarget, CompareModel, RequestMode};
+use spanbay_model::variables::{VariableResolutionError, resolve_template};
+use spanbay_model::{Request, RequestBody, RequestId, VariableScopes, WorkspaceId};
 use spanbay_store::workspace;
 
 use crate::app::dto::SaveRequestInput;
 use crate::app::execution_service::{ExecutionContext, execution_context};
 use crate::app::{AppState, request_from_input};
-use crate::error::AppError;
-use crate::executor::{ExecutionError, ExecutorLimits, auth_header_pairs, request_url};
-use crate::llm::ai_run::{AiRunSpec, Destination, missing_endpoint};
-use crate::llm::safe_http::client::ReqwestSafeHttp;
-use crate::llm::wire::{Protocol, rewrite_model};
-use crate::workspace::ai_request::{AiTarget, CompareModel, RequestMode};
-use crate::workspace::variables::{VariableResolutionError, resolve_template};
-use crate::workspace::{Request, RequestBody, RequestId, VariableScopes, WorkspaceId};
 
 /// Timeout of a request that has none (the 120 s of the chat presets).
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
@@ -308,7 +309,7 @@ pub(super) async fn make_spec(
                     url: url.clone(),
                     http,
                 },
-                crate::llm::usage::PriceResolution::default(),
+                spanbay_llm::llm::usage::PriceResolution::default(),
             )
         }
         (None, None) => return Err(AppError::validation("Enter a URL")),

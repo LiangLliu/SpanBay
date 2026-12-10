@@ -17,20 +17,21 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::common::{RunLimit, all_secrets, error_output, json_output, timed_out, tool_spec};
-use super::schema::parse_args;
-use crate::agent::tools::{
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::llm::probe::ProbeTest;
-use crate::llm::probe::plan::CheckSelection;
+use spanbay_app::app::AppState;
 use spanbay_app_llm::{
     ProbeCellDto, ProbeEstimateDto, ProbeEvent, ProbeItem, ProbeRunInput, llm_key_list_impl,
     llm_probe_estimate_impl, llm_probe_run_impl, llm_provider_list_impl,
 };
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::probe::ProbeTest;
+use spanbay_llm::llm::probe::plan::CheckSelection;
+use spanbay_model::events::EventSink;
+
+use super::common::{RunLimit, all_secrets, error_output, json_output, timed_out, tool_spec};
+use super::schema::parse_args;
 
 /// Name of the tool.
 pub const RUN_PROBE: &str = "run_probe";

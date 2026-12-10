@@ -14,14 +14,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::{agent, workspace};
 
-use crate::agent::git_head::read_head;
-use crate::agent::instructions::select;
-use crate::agent::skills::discover_skills;
-use crate::agent::tools::fs::{PathGuard, approval_reason, canonical_workspace, check_workspace};
-use crate::app::AppState;
-use crate::error::AppError;
+use spanbay_agent::agent::git_head::read_head;
+use spanbay_agent::agent::instructions::select;
+use spanbay_agent::agent::skills::discover_skills;
+use spanbay_agent::agent::tools::fs::{
+    PathGuard, approval_reason, canonical_workspace, check_workspace,
+};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_store::{agent, workspace};
 
 /// Skill folders of a workspace, relative to it (the folders `agent::skills` scans).
 const WORKSPACE_SKILL_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
@@ -158,7 +160,7 @@ pub fn agent_workspace_info_impl(state: &AppState, path: &str) -> Result<Workspa
     }
     info.exists = true;
     info.skill_dirs = skill_dirs(&root);
-    let key = crate::platform::normalize_display_path(&root);
+    let key = spanbay_base::platform::normalize_display_path(&root);
     info.trusted = agent::is_folder_trusted(&*state.db().conn()?, &key)?;
     if info.trusted {
         let trust = super::trust::folder_trust(state, &root);
@@ -543,7 +545,7 @@ pub fn workspace_search_files_impl(
             "{path} is a protected location and cannot be searched"
         )));
     }
-    let key = crate::platform::normalize_display_path(&root);
+    let key = spanbay_base::platform::normalize_display_path(&root);
     let bound_folders = workspace::agent_session_folders(&*state.db().conn()?)?;
     let is_bound = bound_folders.iter().any(|dir| {
         dir == &key
@@ -710,7 +712,7 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         crate::agent_service::agent_session_create_impl(
             &state,
-            crate::agent::model::AgentSessionInput {
+            spanbay_agent::agent::model::AgentSessionInput {
                 workspace_dir: Some(folder.path().to_owned()),
                 ..Default::default()
             },
@@ -1030,7 +1032,7 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         crate::agent_service::agent_session_create_impl(
             &state,
-            crate::agent::model::AgentSessionInput {
+            spanbay_agent::agent::model::AgentSessionInput {
                 workspace_dir: Some(sub_str.to_owned()),
                 ..Default::default()
             },
@@ -1080,10 +1082,10 @@ mod tests {
                 &state,
                 Some(sub_str),
                 None,
-                &[crate::agent::dto::ContextRef::Folder {
+                &[spanbay_agent::agent::dto::ContextRef::Folder {
                     path: blocked.into(),
                 }],
-                crate::agent::dto::ContextUse::Mention,
+                spanbay_agent::agent::dto::ContextUse::Mention,
             )
             .unwrap_err();
             assert!(

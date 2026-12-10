@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use spanbay_llm::llm::ai_run::{AiRunEvent, AiRunStatus};
+use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, Step};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol};
+
 use super::support::{Fx, body_for, pong, upstream};
-use crate::llm::ai_run::{AiRunEvent, AiRunStatus};
-use crate::llm::gateway::tests::{Canned, Fake, Reply, Step};
-use crate::llm::wire::{AuthStyle, Protocol};
 
 /// Runs `protocol` against a fake upstream that answers `pong`, and checks the answer.
 async fn answers(protocol: Protocol, prefix: &str, auth: AuthStyle, stream: bool, path: &str) {
@@ -21,7 +22,7 @@ async fn answers(protocol: Protocol, prefix: &str, auth: AuthStyle, stream: bool
     // Gemini's streaming is the URL action, which the label carries.
     let request = if protocol == Protocol::Gemini && stream {
         let mut request = request;
-        request.url = crate::workspace::ai_request::non_routable_label(
+        request.url = spanbay_model::ai_request::non_routable_label(
             &provider,
             "/models/m:streamGenerateContent",
         );
@@ -385,7 +386,7 @@ async fn silence_before_the_first_byte_times_out() {
     assert!(started.elapsed() < Duration::from_secs(3));
     assert_eq!(
         fx.log(dto).entry.failure_kind,
-        Some(crate::llm::failure::FailureKind::Timeout)
+        Some(spanbay_llm::llm::failure::FailureKind::Timeout)
     );
 }
 
@@ -480,7 +481,7 @@ async fn a_401_reads_rejected_with_the_provider_message() {
     assert_eq!(log.entry.outcome, "failure");
     assert_eq!(
         log.entry.failure_kind,
-        Some(crate::llm::failure::FailureKind::Auth)
+        Some(spanbay_llm::llm::failure::FailureKind::Auth)
     );
 }
 

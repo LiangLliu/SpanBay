@@ -11,29 +11,33 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use spanbay_store::{agent, agent::SpanBayBinding};
 
-use crate::agent::attachments::attachment_parts;
-use crate::agent::attention::FinishedRun;
-use crate::agent::compaction;
-use crate::agent::dto::{
+use spanbay_agent::agent::attachments::attachment_parts;
+use spanbay_agent::agent::attention::FinishedRun;
+use spanbay_agent::agent::compaction;
+use spanbay_agent::agent::dto::{
     AgentRunInput, AgentRunStarted, AgentSubscribeTarget, ContextRef, ContextUse,
 };
-use crate::agent::failure::error_kind_name;
-use crate::agent::gate::{GateAnswer, GateKind};
-use crate::agent::model::{
+use spanbay_agent::agent::failure::error_kind_name;
+use spanbay_agent::agent::gate::{GateAnswer, GateKind};
+use spanbay_agent::agent::model::{
     AgentEnvelope, AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult,
     AgentRunStatus, AgentRunSummary, AgentSession, AgentStopReason, AgentTarget, FileChange,
     FileChangeStatus, MessageContextRef, QueuedContent, QueuedTurn, SkillUndelivered,
 };
-use crate::agent::registry::{ActiveRun, CostDecision, SteerMessage};
-use crate::agent::runner::{CompactionPolicy, CostCap, ModelInfo, RunHost, RunInput, run_agent};
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::events::{EventSink, Sequenced};
-use crate::llm::client::ChatTarget;
-use crate::llm::hub::HubPart;
-use crate::settings::AgentFallbacks;
+use spanbay_agent::agent::registry::{ActiveRun, CostDecision, SteerMessage};
+use spanbay_agent::agent::runner::{
+    CompactionPolicy, CostCap, ModelInfo, RunHost, RunInput, run_agent,
+};
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::client::ChatTarget;
+use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::events::{EventSink, Sequenced};
+use spanbay_model::settings::AgentFallbacks;
+use spanbay_store::{agent, agent::SpanBayBinding};
 
 use super::attachments::load_sendable;
 use super::host::{HostParts, ServiceHost, blocking, new_message, persist_run, store_user_message};
@@ -44,8 +48,6 @@ use super::sessions::{
     validate_user_parts,
 };
 use super::tools::Role;
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms};
 
 /// Maximum characters retained when deriving a provisional title from the user's first question.
 pub(super) const PROVISIONAL_TITLE_MAX_CHARS: usize = 30;
@@ -155,7 +157,7 @@ pub(super) fn initial_summary(
     target: &AgentTarget,
 ) -> AgentRunSummary {
     AgentRunSummary {
-        run_id: new_entity_id("ar"),
+        run_id: prefixed_uuid_id("ar"),
         session_id: session_id.to_owned(),
         kind,
         parent_run_id: None,
@@ -164,7 +166,7 @@ pub(super) fn initial_summary(
         model_label: target.label(),
         target: Some(target.clone()),
         iterations: 0,
-        usage: crate::llm::hub::HubUsage::default(),
+        usage: spanbay_llm::llm::hub::HubUsage::default(),
         cost_micro_usd: 0,
         started_at_ms: current_time_ms(),
         finished_at_ms: None,
@@ -195,8 +197,10 @@ fn background_exit_notes(state: &AppState, session_id: &str) -> Vec<HubPart> {
 }
 
 /// What the model reads about a background process that ended (once, and how it ended).
-pub(super) fn background_exit_line(process: &crate::agent::tools::BackgroundProcess) -> String {
-    use crate::agent::tools::ProcessState;
+pub(super) fn background_exit_line(
+    process: &spanbay_agent::agent::tools::BackgroundProcess,
+) -> String {
+    use spanbay_agent::agent::tools::ProcessState;
     let how = match (process.state, process.exit_code) {
         (ProcessState::Exited, Some(code)) => format!("exited with code {code}"),
         (ProcessState::Exited, None) | (ProcessState::Running, _) => "exited".to_owned(),
@@ -283,7 +287,7 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
 
 /// The cost caps in force, one per currency whose setting is on, whatever the run's own model is
 /// priced in: a sub-agent on another model spends in its own currency.
-fn cost_caps(settings: &crate::settings::Settings) -> Vec<CostCap> {
+fn cost_caps(settings: &spanbay_model::settings::Settings) -> Vec<CostCap> {
     [
         ("USD", settings.ai.agent.cost_cap_usd),
         ("CNY", settings.ai.agent.cost_cap_cny),
@@ -564,7 +568,7 @@ async fn launch_stored(
     }
 }
 
-/// Subscribes `sink` to a run's events or a chat's runs; see [`crate::agent::registry`]. A chat
+/// Subscribes `sink` to a run's events or a chat's runs; see [`spanbay_agent::agent::registry`]. A chat
 /// subscription clears the chat's unseen-failure mark.
 ///
 /// # Errors
@@ -595,7 +599,7 @@ pub fn agent_run_unsubscribe_impl(state: &AppState, subscription_id: u64) -> boo
 pub fn agent_attention_subscribe_impl(
     state: &AppState,
     from_seq: Option<u64>,
-    sink: Arc<dyn EventSink<Sequenced<crate::agent::attention::AgentAttention>>>,
+    sink: Arc<dyn EventSink<Sequenced<spanbay_agent::agent::attention::AgentAttention>>>,
 ) -> Result<u64, AppError> {
     super::board::ensure_seeded(state);
     let hub = &state.agent.attention_hub;
@@ -911,7 +915,7 @@ pub(super) async fn prepare(
     state: &AppState,
     run: &Arc<ActiveRun>,
     session: &AgentSession,
-    slot: Option<crate::agent::registry::SlotGuard>,
+    slot: Option<spanbay_agent::agent::registry::SlotGuard>,
     role: Role,
     model: ModelInfo,
     attached_skills: &[String],
@@ -1015,7 +1019,10 @@ async fn execute(state: &AppState, begun: &Begun) -> Result<AgentRunResult, AppE
     let model = resolve_model(state, target).await;
     // A cap the model's price cannot reach is said up front.
     let cap_inapplicable = (!cost_caps(&state.settings()).is_empty()
-        && matches!(&model.price, crate::llm::usage::PriceResolution::Unknown(_)))
+        && matches!(
+            &model.price,
+            spanbay_llm::llm::usage::PriceResolution::Unknown(_)
+        ))
     .then_some(true);
     let summary = run.update(|summary| {
         summary.status = AgentRunStatus::Running;
@@ -1247,7 +1254,7 @@ pub async fn agent_context_compact_impl(
         message_id: compacted.summary_message_id,
         stop_reason: AgentStopReason::Completed,
         iterations: 0,
-        usage: crate::llm::hub::HubUsage::default(),
+        usage: spanbay_llm::llm::hub::HubUsage::default(),
     });
     let failure = result.as_ref().err().cloned();
     finish(state, &run, result).await;

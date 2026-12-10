@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::workspace::items::MockServer;
+use spanbay_model::items::MockServer;
 
 /// Fills `{{name}}` in the proxy target, the proxy request and response header values and the
 /// URL and header values of every callback with `variables` (the caller passes plain variables

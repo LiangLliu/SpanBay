@@ -9,31 +9,33 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use serde::de::DeserializeOwned;
+
+use spanbay_app::app::environment_service::{
+    first_free_environment_name, notify_environments_changed,
+};
+use spanbay_app::app::mock_service::validate_mock_server;
+use spanbay_app::app::settings_service::{
+    SettingsSecret, settings_replace_section_impl, settings_secret_set_impl,
+};
+use spanbay_app::app::tree_service::{DeletedKind, delete_discarding};
+use spanbay_app::app::validation_service::{first_issue_error, validate_flow};
+use spanbay_app::app::{
+    AppState, current_time_ms, ensure_workspace_exists, environment_delete_discarding_secrets,
+    flow_delete_impl, mock_server_delete_impl, workspace_delete_impl,
+};
 use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_from_sync_impl};
 use spanbay_app_llm::import_policy::{
     ImportOptions, ImportedKey, ImportedProvider, apply_imported_provider,
 };
 use spanbay_app_llm::llm_provider_delete_impl;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::catalog;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::store;
+use spanbay_model::ai_request::{AiTarget, Relink, RequestMode, relink_provider};
+use spanbay_model::items::file_body_paths;
+use spanbay_model::models::{Environment, EnvironmentVariable, Request, Workspace};
 use spanbay_store::{agent, workspace};
-use spanbay_workbench::mock::file_body_paths;
-
-use crate::app::environment_service::{first_free_environment_name, notify_environments_changed};
-use crate::app::misc_logic_service::{first_issue_error, validate_flow};
-use crate::app::mock_service::validate_mock_server;
-use crate::app::settings_service::{
-    SettingsSecret, settings_replace_section_impl, settings_secret_set_impl,
-};
-use crate::app::tree_service::{DeletedKind, delete_discarding};
-use crate::app::{
-    AppState, current_time_ms, ensure_workspace_exists, environment_delete_discarding_secrets,
-    flow_delete_impl, mock_server_delete_impl, workspace_delete_impl,
-};
-use crate::error::AppError;
-use crate::llm::catalog;
-use crate::llm::events::LlmEvent;
-use crate::llm::store;
-use crate::workspace::ai_request::{AiTarget, Relink, RequestMode, relink_provider};
-use crate::workspace::models::{Environment, EnvironmentVariable, Request, Workspace};
 
 use super::diff::{Item, mock_proxy_target, refused_fields};
 use super::docs::{
@@ -193,7 +195,7 @@ fn put(
                     workspace::save_app_global_variables(tx, &body.variables)
                 })
                 .map_err(text)?;
-            crate::app::notify_global_context_changed(state, "sync");
+            spanbay_app::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
         SyncKind::GlobalProfile => {
@@ -231,7 +233,7 @@ fn put(
                     Ok(())
                 })
                 .map_err(text)?;
-            crate::app::notify_global_context_changed(state, "sync");
+            spanbay_app::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
         SyncKind::Workspace => {
@@ -325,7 +327,7 @@ fn put(
                         let before: LooseBody = parse(local).map_err(AppError::internal)?;
                         let kept: HashSet<&str> =
                             body.requests.iter().map(|r| r.id.as_str()).collect();
-                        let workspace = crate::workspace::WorkspaceId::new(&body.workspace_id)?;
+                        let workspace = spanbay_model::WorkspaceId::new(&body.workspace_id)?;
                         let gone: Vec<_> = before
                             .requests
                             .iter()
@@ -495,7 +497,7 @@ fn put(
                     .map_err(text)?;
             }
             if state.mocks.is_running(&server.id) {
-                let runtime = crate::app::mock_service::mock_runtime_config(state, &server)
+                let runtime = spanbay_app::app::mock_service::mock_runtime_config(state, &server)
                     .map_err(|e| text(e.message()))?;
                 state.mocks.update(runtime);
             }
@@ -701,14 +703,15 @@ fn put(
 
 fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
     let workspace = local.workspace.clone().unwrap_or_default();
-    let done = |result: Result<(), crate::error::AppError>| result.map_err(|e| text(e.message()));
+    let done =
+        |result: Result<(), spanbay_base::error::AppError>| result.map_err(|e| text(e.message()));
     match local.kind {
         SyncKind::AppGlobals => {
             state
                 .db()
                 .write(|tx| workspace::save_app_global_variables(tx, &[]))
                 .map_err(text)?;
-            crate::app::notify_global_context_changed(state, "sync");
+            spanbay_app::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
         SyncKind::GlobalProfile => {
@@ -716,7 +719,7 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
                 .db()
                 .write(|tx| workspace::delete_global_profile(tx, &local.key))
                 .map_err(text)?;
-            crate::app::notify_global_context_changed(state, "sync");
+            spanbay_app::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
         SyncKind::Workspace => done(workspace_delete_impl(state, local.key.clone())),

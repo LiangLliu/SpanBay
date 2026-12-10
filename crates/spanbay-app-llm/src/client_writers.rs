@@ -16,6 +16,17 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_client_config::{
+    ApplyResult, ClientConfigPlan, ClientConfigRequest, ClientStatus, Clock, DetectEnv,
+    DetectedClient, DetectedSnippetClient, InspectContext, Inspection, KeptCopy, ModelFacts,
+    NO_REQUEST_AFTER_MS, RestoreEnv, RestoreOutcome, StatusFacts,
+};
+use spanbay_llm::llm::capabilities::Capability;
+use spanbay_llm::llm::records::{AppliedFile, ClientApp};
+use spanbay_llm::llm::store::{self, ClientInput, GatewayClient, ModelGrant};
 use spanbay_store::write;
 
 use super::client_rotation::{
@@ -24,15 +35,6 @@ use super::client_rotation::{
 };
 use super::current_time_ms;
 use super::overview::token_hint;
-use crate::app::AppState;
-use crate::client_config::{
-    self, AppliedFile, ApplyResult, ClientApp, ClientConfigPlan, ClientConfigRequest, ClientStatus,
-    Clock, DetectEnv, DetectedClient, DetectedSnippetClient, InspectContext, Inspection, KeptCopy,
-    ModelFacts, NO_REQUEST_AFTER_MS, RestoreEnv, RestoreOutcome, StatusFacts,
-};
-use crate::error::AppError;
-use crate::llm::capabilities::Capability;
-use crate::llm::store::{self, ClientInput, GatewayClient, ModelGrant};
 
 // ------------------------------------------------------------------ DTOs
 
@@ -210,7 +212,7 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
 /// a legacy client without a last four masks as a pending token.
 fn masked_standin(client: &GatewayClient) -> String {
     if client.token_last4.is_empty() {
-        return client_config::pending_token(&store::token_tag(&client.name));
+        return spanbay_client_config::pending_token(&store::token_tag(&client.name));
     }
     format!(
         "{}{}{}",
@@ -242,7 +244,7 @@ pub struct ClientDetection {
 /// [`AppError::Internal`] when the home directory is unknown.
 pub fn llm_client_detect_impl() -> Result<ClientDetection, AppError> {
     Ok(llm_client_detect_in(&DetectEnv::system(
-        &client_config::home_dir()?,
+        &spanbay_base::platform::home_dir()?,
     )))
 }
 
@@ -250,8 +252,8 @@ pub fn llm_client_detect_impl() -> Result<ClientDetection, AppError> {
 #[must_use]
 pub(crate) fn llm_client_detect_in(env: &DetectEnv) -> ClientDetection {
     ClientDetection {
-        clients: client_config::detect_all(env),
-        snippet_clients: client_config::detect_snippet_clients(env),
+        clients: spanbay_client_config::detect_all(env),
+        snippet_clients: spanbay_client_config::detect_snippet_clients(env),
     }
 }
 
@@ -267,7 +269,11 @@ pub fn llm_client_inspect_impl(
     state: &AppState,
     app: ClientApp,
 ) -> Result<ClientInspectDto, AppError> {
-    llm_client_inspect_in(state, app, &DetectEnv::system(&client_config::home_dir()?))
+    llm_client_inspect_in(
+        state,
+        app,
+        &DetectEnv::system(&spanbay_base::platform::home_dir()?),
+    )
 }
 
 /// [`llm_client_inspect_impl`] for explicit detection roots.
@@ -291,7 +297,7 @@ pub(crate) fn llm_client_inspect_in(
     // A legacy alias name still routes, but shows as drift so the file gets written again.
     let alias_exists = |name: &str| name.contains('/') && snapshot.resolve_ref(name).is_some();
     let url = gateway_url(state);
-    let inspection = client_config::inspect(
+    let inspection = spanbay_client_config::inspect(
         env,
         app,
         &InspectContext {
@@ -316,17 +322,17 @@ pub(crate) fn llm_client_inspect_in(
                 current_time_ms().saturating_sub(written) >= NO_REQUEST_AFTER_MS
             });
         // Dry run: can this client use every model the file names?
-        facts.model_allowed = client_config::config_models(env, app)?
+        facts.model_allowed = spanbay_client_config::config_models(env, app)?
             .iter()
             .all(|model| snapshot.allowed_by(model, &|name: &str| client.allows(name)));
         // Only Gemini CLI's `.env` can be shadowed by a project folder's; the others skip the
         // read of the tools' project lists.
         let projects = if app == ClientApp::GeminiCli {
-            client_config::recent_project_dirs(&env.home)
+            spanbay_client_config::recent_project_dirs(&env.home)
         } else {
             Vec::new()
         };
-        facts.override_source = client_config::override_source(
+        facts.override_source = spanbay_client_config::override_source(
             &env.home,
             app,
             &|name| std::env::var(name).ok(),
@@ -334,7 +340,7 @@ pub(crate) fn llm_client_inspect_in(
         );
     }
     Ok(ClientInspectDto {
-        status: client_config::client_status(&inspection.drift, &facts),
+        status: spanbay_client_config::client_status(&inspection.drift, &facts),
         client_id: client.as_ref().map(|client| client.id.clone()),
         client_name: client.map(|client| client.name),
         written_at_ms,
@@ -401,7 +407,7 @@ pub fn llm_client_preview_impl(
     state: &AppState,
     input: ClientPlanInput,
 ) -> Result<ClientConfigPlan, AppError> {
-    llm_client_preview_in(state, input, &client_config::home_dir()?)
+    llm_client_preview_in(state, input, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_preview_impl`] for an explicit home directory.
@@ -417,7 +423,7 @@ pub(crate) fn llm_client_preview_in(
         }
         None => {
             let name = input.app.display_name().to_owned();
-            let token = client_config::pending_token(&store::token_tag(&name));
+            let token = spanbay_client_config::pending_token(&store::token_tag(&name));
             (name, token)
         }
     };
@@ -430,7 +436,7 @@ pub(crate) fn llm_client_preview_in(
             .unwrap_or_default(),
         None => ModelFacts::default(),
     };
-    client_config::preview(
+    spanbay_client_config::preview(
         home,
         &ClientConfigRequest {
             app: input.app,
@@ -519,8 +525,8 @@ fn second_client_name(clients: &[store::ClientHashEntry], name: &str) -> String 
 /// revoked clients); either failure is logged.
 fn discard_client(state: &AppState, client: &GatewayClient) {
     let warn = |step: &str, error: &dyn std::fmt::Display| {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Warn,
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Warn,
             "llm.clients",
             &format!(
                 "could not {step} the discarded client {}: {error}",
@@ -735,7 +741,7 @@ fn connect_core(
     let (name, preflight_token) = match &subject {
         Subject::New(input, _) => (
             input.name.clone(),
-            client_config::pending_token(&store::token_tag(&input.name)),
+            spanbay_client_config::pending_token(&store::token_tag(&input.name)),
         ),
         Subject::Existing(entry) => (entry.client.name.clone(), masked_standin(&entry.client)),
     };
@@ -748,7 +754,7 @@ fn connect_core(
         fast_alias,
         facts,
     };
-    client_config::preview(home, &request)?;
+    spanbay_client_config::preview(home, &request)?;
     let result = match subject {
         Subject::New(input, replace) => connect_new(
             state, home, &input, replace, &grant, request, reviewed, apply,
@@ -776,7 +782,7 @@ pub fn llm_client_connect_impl(
     state: &AppState,
     input: ClientConnectInput,
 ) -> Result<ClientConnectResult, AppError> {
-    llm_client_connect_in(state, input, &client_config::home_dir()?)
+    llm_client_connect_in(state, input, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_connect_impl`] for an explicit home directory.
@@ -863,11 +869,13 @@ pub(crate) fn llm_client_connect_with(
 /// failure (the files are written; the Access page still offers the switch).
 fn start_on_launch(state: &AppState) {
     let on = serde_json::json!({"gateway": {"enabled_on_start": true}});
-    if let Err(error) =
-        crate::app::settings_update_impl(state, crate::settings::SettingsSection::Ai, &on)
-    {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Warn,
+    if let Err(error) = spanbay_app::app::settings_update_impl(
+        state,
+        spanbay_model::settings::SettingsSection::Ai,
+        &on,
+    ) {
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Warn,
             "llm.clients",
             &format!("could not turn on start on launch: {}", error.message()),
         );
@@ -885,7 +893,7 @@ pub fn llm_client_rewrite_address_impl(
     state: &AppState,
     app: ClientApp,
 ) -> Result<ApplyResult, AppError> {
-    llm_client_rewrite_address_in(state, app, &client_config::home_dir()?)
+    llm_client_rewrite_address_in(state, app, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_rewrite_address_impl`] for an explicit home directory.
@@ -894,13 +902,13 @@ pub(crate) fn llm_client_rewrite_address_in(
     app: ClientApp,
     home: &Path,
 ) -> Result<ApplyResult, AppError> {
-    let token = client_config::read_written_token(home, app)?.ok_or_else(|| {
+    let token = spanbay_client_config::read_written_token(home, app)?.ok_or_else(|| {
         AppError::validation(format!(
             "{} holds no gateway token: connect it first",
             app.display_name()
         ))
     })?;
-    let digest = crate::crypto::sha256_hex(token.as_bytes());
+    let digest = spanbay_base::crypto::sha256_hex(token.as_bytes());
     let client = active_hashes(state)?
         .into_iter()
         .find(|entry| entry.client.is_active() && entry.token_sha256 == digest)
@@ -920,7 +928,7 @@ pub(crate) fn llm_client_rewrite_address_in(
         fast_alias: None,
         facts: ModelFacts::default(),
     };
-    let applied = client_config::apply(
+    let applied = spanbay_client_config::apply(
         home,
         &backup_root(state, home),
         &request,
@@ -957,7 +965,7 @@ pub fn llm_client_rotate_and_update_impl(
     state: &AppState,
     client_id: &str,
 ) -> Result<RotateUpdateResult, AppError> {
-    llm_client_rotate_and_update_in(state, client_id, &client_config::home_dir()?)
+    llm_client_rotate_and_update_in(state, client_id, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_rotate_and_update_impl`] for an explicit home directory.
@@ -1002,7 +1010,7 @@ pub fn llm_client_restore_impl(
     app: ClientApp,
     force: bool,
 ) -> Result<RestoreResult, AppError> {
-    llm_client_restore_in(state, app, force, &client_config::home_dir()?)
+    llm_client_restore_in(state, app, force, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_restore_impl`] for an explicit home directory.
@@ -1023,7 +1031,7 @@ pub(crate) fn llm_client_restore_in(
     let is_active = |hash: &str| active.iter().any(|known| known == hash);
     let root = backup_root(state, home);
     let files: Vec<AppliedFile> = entries.iter().map(|entry| entry.file.clone()).collect();
-    let outcomes = client_config::restore(
+    let outcomes = spanbay_client_config::restore(
         &files,
         &RestoreEnv {
             app,
@@ -1063,7 +1071,7 @@ pub fn llm_client_restore_original_impl(
     app: ClientApp,
     force: bool,
 ) -> Result<RestoreResult, AppError> {
-    llm_client_restore_original_in(state, app, force, &client_config::home_dir()?)
+    llm_client_restore_original_in(state, app, force, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_restore_original_impl`] for an explicit home directory.
@@ -1076,7 +1084,7 @@ pub(crate) fn llm_client_restore_original_in(
     let active = active_token_hashes(state)?;
     let is_active = |hash: &str| active.iter().any(|known| known == hash);
     let root = backup_root(state, home);
-    let restored = client_config::restore_original(
+    let restored = spanbay_client_config::restore_original(
         home,
         &RestoreEnv {
             app,
@@ -1139,7 +1147,7 @@ pub struct ManagedTool {
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_client_managed_list_impl(state: &AppState) -> Result<Vec<ManagedTool>, AppError> {
-    llm_client_managed_list_in(state, &client_config::home_dir()?)
+    llm_client_managed_list_in(state, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_managed_list_impl`] for an explicit home directory.
@@ -1153,7 +1161,7 @@ pub(crate) fn llm_client_managed_list_in(
     let mut tools = Vec::new();
     for app in ClientApp::ALL {
         let entries = store::latest_applied_for_app(&*state.db().conn()?, app)?;
-        let kept = client_config::kept_copies(&root, app, clock);
+        let kept = spanbay_client_config::kept_copies(&root, app, clock);
         if entries.is_empty() && kept.is_empty() {
             continue;
         }
@@ -1176,7 +1184,8 @@ pub(crate) fn llm_client_managed_list_in(
             has_original: kept.iter().any(|copy| {
                 matches!(
                     copy.kind,
-                    client_config::KeptKind::Original | client_config::KeptKind::AbsentMarker
+                    spanbay_client_config::KeptKind::Original
+                        | spanbay_client_config::KeptKind::AbsentMarker
                 )
             }),
             kept,
@@ -1193,7 +1202,7 @@ pub(crate) fn llm_client_managed_list_in(
 /// # Errors
 /// [`AppError::Database`] on failure, [`AppError::Io`] when a copy cannot be deleted.
 pub fn llm_client_kept_purge_impl(state: &AppState, app: ClientApp) -> Result<usize, AppError> {
-    llm_client_kept_purge_in(state, app, &client_config::home_dir()?)
+    llm_client_kept_purge_in(state, app, &spanbay_base::platform::home_dir()?)
 }
 
 /// [`llm_client_kept_purge_impl`] for an explicit home directory.
@@ -1208,5 +1217,5 @@ pub(crate) fn llm_client_kept_purge_in(
         store::referenced_backups(connection, app)?
     };
     let keep = |path: &str| referenced.iter().any(|known| known == path);
-    client_config::purge_kept(&backup_root(state, home), app, &keep, Clock::system())
+    spanbay_client_config::purge_kept(&backup_root(state, home), app, &keep, Clock::system())
 }

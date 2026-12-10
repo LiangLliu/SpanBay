@@ -6,9 +6,10 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_model::hub::HubCitation;
+
 use super::field;
 use crate::llm::adapters::object;
-use crate::llm::hub::HubCitation;
 
 /// The id of the synthetic web search call that carries Gemini's search queries.
 pub(super) const GROUNDING_CALL_ID: &str = "grounding_1";

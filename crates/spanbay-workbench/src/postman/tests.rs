@@ -1,12 +1,13 @@
 use serde_json::Value;
 
-use super::*;
-use crate::workspace::ai_request::AiTarget;
-use crate::workspace::models::{
+use spanbay_model::ai_request::AiTarget;
+use spanbay_model::models::{
     AuthConfig, FolderId, FormPart, HttpMethod, KeyValue, OAuth2GrantType, ProtocolKind,
     RequestBody,
 };
 use spanbay_model::wire::Protocol;
+
+use super::*;
 
 const SAMPLE: &str = r#"{
   "info": {"name": "Billing APIs", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
@@ -499,7 +500,7 @@ fn validation_warnings_file_path_stripping_and_pkce_descriptions_work() {
 
 #[test]
 fn ai_requests_export_with_protocol_placeholder_or_custom_target() {
-    use crate::workspace::ai_request::{AiRequestConfig, RequestMode, non_routable_label};
+    use spanbay_model::ai_request::{AiRequestConfig, RequestMode, non_routable_label};
     let make = |id: &str, protocol: Protocol, target: AiTarget, url: &str| {
         let mut req = Request::new(id, "ws_1", id, url)
             .unwrap()

@@ -8,14 +8,12 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_base::error::AppError;
+use spanbay_model::{Collection, CollectionId, Folder, FolderId, Request, RequestId, WorkspaceId};
 use spanbay_store::{Tx, workspace};
 
-use crate::error::AppError;
-use crate::workspace::{
-    Collection, CollectionId, Folder, FolderId, Request, RequestId, WorkspaceId,
-};
-
-use super::factory_service::new_entity_id;
+use super::factory_service::prefixed_uuid_id;
 use super::tree_service::snapshot_collection;
 use super::{AppState, ensure_workspace_exists};
 
@@ -63,7 +61,7 @@ pub struct CopyItemResult {
 }
 
 fn fresh_folder_id() -> Result<FolderId, AppError> {
-    FolderId::new(new_entity_id("fold")).map_err(AppError::from)
+    FolderId::new(prefixed_uuid_id("fold")).map_err(AppError::from)
 }
 
 /// The fresh id `map` gave `id`.
@@ -74,7 +72,7 @@ fn mapped(map: &HashMap<FolderId, FolderId>, id: &FolderId) -> Result<FolderId, 
 }
 
 fn fresh_request_id() -> Result<RequestId, AppError> {
-    RequestId::new(new_entity_id("req")).map_err(AppError::from)
+    RequestId::new(prefixed_uuid_id("req")).map_err(AppError::from)
 }
 
 /// `name`, or `name (copy)`, `name (copy 2)`, … when `taken` already uses it (ignoring case).
@@ -339,7 +337,7 @@ fn copy_collection(
         .map(|other| other.position + 1)
         .max()
         .unwrap_or(0);
-    collection.id = CollectionId::new(new_entity_id("col"))?;
+    collection.id = CollectionId::new(prefixed_uuid_id("col"))?;
     collection.workspace_id = target_workspace.clone();
     let mut map: HashMap<FolderId, FolderId> = HashMap::new();
     for folder in &folders {

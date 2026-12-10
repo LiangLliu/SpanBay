@@ -8376,6 +8376,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "spanbay-attachments",
  "spanbay-base",
  "spanbay-llm",
  "spanbay-model",
@@ -8392,13 +8393,13 @@ dependencies = [
  "bytes",
  "futures-util",
  "http",
- "percent-encoding",
  "regex",
  "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "spanbay-agent",
+ "spanbay-attachments",
  "spanbay-base",
  "spanbay-executor",
  "spanbay-llm",
@@ -8425,6 +8426,7 @@ dependencies = [
  "spanbay-agent",
  "spanbay-app",
  "spanbay-app-llm",
+ "spanbay-attachments",
  "spanbay-base",
  "spanbay-executor",
  "spanbay-llm",
@@ -8459,7 +8461,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "spanbay-agent",
  "spanbay-app",
  "spanbay-app-agent",
  "spanbay-app-llm",
@@ -8467,8 +8468,16 @@ dependencies = [
  "spanbay-llm",
  "spanbay-model",
  "spanbay-store",
- "spanbay-workbench",
  "url",
+]
+
+[[package]]
+name = "spanbay-attachments"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "memchr",
+ "spanbay-base",
 ]
 
 [[package]]
@@ -8504,6 +8513,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spanbay-base",
+ "spanbay-llm-domain",
  "toml_edit 0.25.21+spec-1.1.0",
  "url",
 ]
@@ -8519,6 +8529,7 @@ dependencies = [
  "spanbay-app-agent",
  "spanbay-app-llm",
  "spanbay-app-sync",
+ "spanbay-attachments",
  "spanbay-base",
  "spanbay-client-config",
  "spanbay-executor",
@@ -8613,6 +8624,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "spanbay-attachments",
  "spanbay-base",
  "spanbay-llm-domain",
  "spanbay-llm-ops",
@@ -8628,14 +8640,12 @@ name = "spanbay-llm-domain"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "reqwest",
+ "http",
  "serde",
  "serde_json",
  "spanbay-base",
- "spanbay-client-config",
  "spanbay-model",
  "spanbay-response",
- "tokio",
  "url",
 ]
 
@@ -8677,6 +8687,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "httpdate",
+ "percent-encoding",
  "psl",
  "serde",
  "serde_json",
@@ -8691,24 +8702,19 @@ name = "spanbay-response"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "bytes",
  "memchr",
  "serde",
  "serde_json",
- "spanbay-base",
 ]
 
 [[package]]
 name = "spanbay-store"
 version = "0.1.0"
 dependencies = [
- "flate2",
- "memchr",
  "rusqlite",
  "serde",
  "serde_json",
  "spanbay-base",
- "spanbay-client-config",
  "spanbay-llm-domain",
  "spanbay-model",
  "thiserror 2.0.21",
@@ -8733,7 +8739,6 @@ dependencies = [
  "spanbay-base",
  "spanbay-executor",
  "spanbay-model",
- "spanbay-store",
  "thiserror 2.0.21",
  "tokio",
  "url",

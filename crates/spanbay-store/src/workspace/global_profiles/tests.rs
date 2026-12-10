@@ -1,3 +1,6 @@
+use spanbay_model::models::{Environment, Workspace};
+use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+
 use super::*;
 use crate::Db;
 use crate::llm::store::{
@@ -5,8 +8,6 @@ use crate::llm::store::{
     resolve_provider_for_runtime, resolve_provider_headers, save_key, save_provider,
 };
 use crate::{workspace, write};
-use spanbay_model::models::{Environment, Workspace};
-use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
 #[test]
 fn global_profiles_vault_env_color_proxy_and_local_override_roundtrip() {
@@ -47,9 +48,12 @@ fn global_profiles_vault_env_color_proxy_and_local_override_roundtrip() {
     assert_eq!(active.color, EnvColor::Blue);
     assert_eq!(active.proxy_url, "http://user:pw123@proxy.corp:8080");
     assert!(
-        crate::secrets::get(&store, &proxy_url::profile_secret("prof_office"))
-            .unwrap()
-            .as_deref()
+        crate::secrets::get(
+            &store,
+            &spanbay_model::credentials::profile_secret("prof_office")
+        )
+        .unwrap()
+        .as_deref()
             == Some("pw123")
     );
 
@@ -99,7 +103,11 @@ fn global_profiles_vault_env_color_proxy_and_local_override_roundtrip() {
         .unwrap()
     );
     assert_eq!(
-        crate::secrets::get(&store, &proxy_url::profile_secret("prof_office")).unwrap(),
+        crate::secrets::get(
+            &store,
+            &spanbay_model::credentials::profile_secret("prof_office")
+        )
+        .unwrap(),
         None
     );
     assert_eq!(

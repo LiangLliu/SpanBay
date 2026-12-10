@@ -2,9 +2,10 @@
 
 use std::fs;
 
+use spanbay_base::{crypto::sha256_hex, secrets::REDACTED};
+
 use super::test_util::{TempHome, apply_now, request};
 use super::*;
-use spanbay_base::{crypto::sha256_hex, secrets::REDACTED};
 
 #[test]
 fn app_names_round_trip() {
@@ -127,8 +128,7 @@ fn a_preview_never_shows_the_token_while_apply_writes_it() {
         assert!(shown.contains("pdk_••••66ff"), "{app:?}: {shown}");
 
         apply_now(&home, &req).unwrap();
-        let written: String = app
-            .files(&home.0)
+        let written: String = crate::tool_files(app, &home.0)
             .iter()
             .filter_map(|path| fs::read_to_string(path).ok())
             .collect();

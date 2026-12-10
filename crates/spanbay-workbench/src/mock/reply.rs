@@ -10,11 +10,11 @@ use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
 use serde_json::Value;
 
-use crate::workspace::items::{
+use spanbay_model::items::{
     MockBodySource, MockCallbackResult, MockFault, MockLogOutcome, MockResponse, MockRoute,
     MockRouteType, MockSelection, MockServer, MockStream, MockStreamEnd,
 };
-use crate::workspace::models::{HttpMethod, KeyValue};
+use spanbay_model::models::{HttpMethod, KeyValue};
 
 use super::callbacks::{PendingCallback, prepare_callbacks};
 use super::crud::{BucketSnapshot, crud_reply, find_crud_route};
@@ -649,8 +649,8 @@ fn origin_is_loopback(origin: &str) -> bool {
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
         .is_some_and(|host| {
-            crate::net_guard::classify_host_literal(&host)
-                == Some(crate::net_guard::HostClass::Loopback)
+            spanbay_base::net_guard::classify_host_literal(&host)
+                == Some(spanbay_base::net_guard::HostClass::Loopback)
         })
 }
 

@@ -5,21 +5,20 @@
 
 use std::collections::BTreeSet;
 
+use spanbay_agent::agent::model::AgentEvent;
+use spanbay_agent::agent::runner::ModelInfo;
+use spanbay_llm::llm::hub::text_of;
+use spanbay_model::Workspace;
+use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
-
-use super::run::{chat, events, input, wait_terminal, watch, world};
-use super::upstream::{call_answer, has_tool_result, offers, text_answer};
-use super::*;
-use crate::agent::model::AgentEvent;
-use crate::agent::runner::ModelInfo;
-use crate::agent_tools::spanbay::WORKSPACE_SCOPED;
-use crate::llm::hub::text_of;
-use crate::settings::ToolApproval;
-use crate::workspace::Workspace;
 
 use super::super::agent_run_start_impl;
 use super::super::resolve::resolve;
 use super::super::tools::Role;
+use super::run::{chat, events, input, wait_terminal, watch, world};
+use super::upstream::{call_answer, has_tool_result, offers, text_answer};
+use super::*;
+use crate::agent_tools::spanbay::WORKSPACE_SCOPED;
 
 fn scoped() -> BTreeSet<String> {
     WORKSPACE_SCOPED
@@ -84,10 +83,7 @@ async fn binding_a_workspace_brings_the_scoped_tools_and_its_name_into_the_next_
     state
         .db()
         .write(|tx| {
-            workspace::delete_workspace(
-                tx,
-                &crate::workspace::WorkspaceId::new("ws_bound").unwrap(),
-            )
+            workspace::delete_workspace(tx, &spanbay_model::WorkspaceId::new("ws_bound").unwrap())
         })
         .unwrap();
     let gone = resolve(&state, &chat, &ModelInfo::default(), Role::Main, false).await;
@@ -127,7 +123,7 @@ async fn a_scoped_tool_called_in_an_unbound_chat_reads_not_bound_first() {
 
 #[test]
 fn a_name_the_run_does_not_have_reads_tool_unavailable() {
-    use crate::agent::tools::ToolRegistry;
+    use spanbay_agent::agent::tools::ToolRegistry;
     let registry = ToolRegistry::new();
     let none = super::super::tools::unknown_tool_text("no_such_tool", &registry, &[], false);
     assert!(

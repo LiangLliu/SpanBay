@@ -1,11 +1,12 @@
 //! The stored plan of a run: it must survive `summary_json` unchanged and read stored rows back.
 
+use spanbay_llm::llm::probe::ProbeStatus;
+use spanbay_llm::llm::probe::listing::ModelKind;
+use spanbay_llm::llm::probe::plan::{CheckSelection, CheckSet, PlanItem, SkipReason, plan_run};
+use spanbay_llm::llm::store::{ProbeResult, ProbeRunRow};
+use spanbay_llm::llm::wire::Protocol;
+
 use super::super::spec::{RunDoc, RunSpec};
-use crate::llm::probe::ProbeStatus;
-use crate::llm::probe::listing::ModelKind;
-use crate::llm::probe::plan::{CheckSelection, CheckSet, PlanItem, SkipReason, plan_run};
-use crate::llm::store::{ProbeResult, ProbeRunRow};
-use crate::llm::wire::Protocol;
 
 fn item(key: &str, model: &str, kind: ModelKind) -> PlanItem {
     PlanItem {
@@ -84,17 +85,17 @@ fn run_spec_and_doc_round_trip_and_convert_stored_rows() {
 
 #[test]
 fn planned_protocols_exclude_disabled_endpoints() {
-    let provider = crate::llm::store::Provider {
+    let provider = spanbay_llm::llm::store::Provider {
         id: "p".to_owned(),
         endpoints: vec![
-            crate::llm::wire::ProviderEndpoint {
+            spanbay_llm::llm::wire::ProviderEndpoint {
                 protocol: Protocol::OpenaiChat,
                 path_prefix: "/v1".to_owned(),
                 auth: None,
                 url_mode: Default::default(),
                 enabled: true,
             },
-            crate::llm::wire::ProviderEndpoint {
+            spanbay_llm::llm::wire::ProviderEndpoint {
                 protocol: Protocol::AnthropicMessages,
                 path_prefix: "/v1".to_owned(),
                 auth: None,
@@ -102,9 +103,9 @@ fn planned_protocols_exclude_disabled_endpoints() {
                 enabled: false,
             },
         ],
-        ..crate::llm::store::Provider::default()
+        ..spanbay_llm::llm::store::Provider::default()
     };
-    let mut snapshot = crate::llm::router::RoutingSnapshot::default();
+    let mut snapshot = spanbay_llm::llm::router::RoutingSnapshot::default();
     snapshot.providers.insert(provider.id.clone(), provider);
     let items = items();
     let spec = RunSpec::new(

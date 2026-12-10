@@ -2,11 +2,12 @@
 
 use serde_json::Value;
 
-use crate::llm::adapters::{ChatCodec, EncodeCtx};
-use crate::llm::hub::{HubEvent, HubPart, HubRequest};
-use crate::llm::sse::SseParser;
-use crate::llm::wire::Quirks;
 use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubEvent, HubPart, HubRequest};
+use spanbay_model::wire::Quirks;
+
+use crate::llm::adapters::{ChatCodec, EncodeCtx};
+use crate::llm::sse::SseParser;
 
 /// Encodes `req` toward an upstream with `quirks`.
 pub(crate) fn try_encode(

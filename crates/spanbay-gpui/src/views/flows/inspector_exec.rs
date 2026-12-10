@@ -4,18 +4,18 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     px,
 };
-use spanbay_desktop::core::app::factory_service::assertion_new;
+
 use spanbay_desktop::core::model::Assertion;
+use spanbay_desktop::core::model::factories::assertion_new;
 use spanbay_desktop::core::model::items::{FlowExtraction, FlowRetryOn, FlowStep};
 
+use super::state::FlowsView;
 use crate::ui::{
     Anchor, PayloadBlockOptions, Tone, UiIcon, alert_banner, badge, btn_icon, btn_secondary, card,
     choice_chip, data_row, empty_inline, h_row, kv_line, meta_pill, number_field, palette,
     payload_block, section_header, select_dropdown, setting_row, text_input, to_hsla,
     toggle_switch, v_col,
 };
-
-use super::state::FlowsView;
 
 pub fn render_control_tab(
     view: &FlowsView,

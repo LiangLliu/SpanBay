@@ -12,17 +12,18 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_llm::llm::catalog;
+use spanbay_llm::llm::gateway::GatewayError;
+use spanbay_llm::llm::store::{self, PruneLimits};
 use spanbay_model::model_catalog::MODELS_DEV_URL;
 use spanbay_store::write;
 
 use super::model_catalog::{AUTO_SYNC_FIRST_DELAY, AUTO_SYNC_RECHECK, spawn_auto_sync};
 use super::{current_time_ms, llm_probe_recover_impl, start_balance_scheduler};
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::llm::catalog;
-use crate::llm::gateway::GatewayError;
-use crate::llm::store::{self, PruneLimits};
-use crate::logging::{LogLevel, log_line};
 
 /// How the shell (or a test) drives [`llm_start_routine_impl`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

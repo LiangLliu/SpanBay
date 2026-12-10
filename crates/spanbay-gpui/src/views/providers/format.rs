@@ -1,6 +1,6 @@
 //! Pure formatting and semantic-label helpers for the Providers, Gateway & Test Bench views.
 
-use spanbay_desktop::core::app::EffectivePriceState;
+use spanbay_desktop::core::app::{EffectivePriceState, current_time_ms};
 use spanbay_desktop::core::client_config::{ClientStatus, Drift};
 use spanbay_desktop::core::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
@@ -11,13 +11,6 @@ use spanbay_desktop::core::llm::wire::{AuthStyle, GatewayFamily, Protocol, Reaso
 use spanbay_desktop::core::model::settings::Language;
 
 use crate::ui::{StatusShape, Tone, currency_symbol};
-
-#[must_use]
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
 
 #[must_use]
 pub const fn provider_status_shape(status: ProviderStatus) -> StatusShape {
@@ -247,7 +240,7 @@ pub fn format_relative_time(ts_ms: i64, lang: Language) -> String {
     if ts_ms <= 0 {
         return "—".into();
     }
-    let delta_s = ((now_ms() - ts_ms).max(0)) / 1000;
+    let delta_s = ((current_time_ms() - ts_ms).max(0)) / 1000;
     if delta_s < 45 {
         crate::ui::Tr(lang).common().time_just_now().into()
     } else if delta_s < 3600 {

@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use spanbay_store::workspace;
-
-use super::super::AppState;
-use crate::error::AppError;
-use crate::workspace::models::TlsCertificate;
-use crate::workspace::{
+use spanbay_base::error::AppError;
+use spanbay_model::models::TlsCertificate;
+use spanbay_model::{
     Collection, CollectionId, CookieJarEntry, Environment, EnvironmentId, EnvironmentVariable,
     Folder, FolderId, Request, VariableScopes, WorkspaceId,
 };
+use spanbay_store::workspace;
+
+use super::super::AppState;
 
 /// Loop position and data row a collection run hands to scripts as `pm.info` and iteration data,
 /// plus the caller's answer to the production guard.
@@ -433,7 +433,7 @@ mod shared_scope_tests {
     use spanbay_store::write;
 
     use super::*;
-    use crate::workspace::Workspace;
+    use spanbay_model::Workspace;
 
     #[test]
     fn shared_preflight_keeps_request_collection_precedence_and_placement_validation() {
@@ -462,7 +462,7 @@ mod shared_scope_tests {
         let shared = execution_scopes_context(&store, &one, None).unwrap();
         let context = execution_scopes_context_reusing_workspace(&store, &two, &shared).unwrap();
         assert_eq!(
-            crate::workspace::resolve_template("{{TOKEN}}", &context.scopes()).unwrap(),
+            spanbay_model::resolve_template("{{TOKEN}}", &context.scopes()).unwrap(),
             "second"
         );
         let wrong = two.with_folder("f").unwrap();

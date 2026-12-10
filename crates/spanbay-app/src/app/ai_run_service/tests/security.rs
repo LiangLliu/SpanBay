@@ -7,17 +7,18 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
-use spanbay_store::workspace;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::ai_run::AiRunStatus;
+use spanbay_llm::llm::gateway::tests::{Fake, Reply};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol, Quirks};
+use spanbay_model::{AuthConfig, Environment, KeyValue};
+use spanbay_store::workspace;
+
 use super::support::{Fx, KEY, WS, body_for, pong, upstream};
 use crate::app::{ExecuteDraftRequestInput, request_execute_draft_impl};
-use crate::error::AppError;
-use crate::llm::ai_run::AiRunStatus;
-use crate::llm::gateway::tests::{Fake, Reply};
-use crate::llm::wire::{AuthStyle, Protocol, Quirks};
-use crate::workspace::{AuthConfig, Environment, KeyValue};
 
 fn header(name: &str, value: &str) -> KeyValue {
     KeyValue {
@@ -66,9 +67,12 @@ async fn raw_server() -> (u16, Recorded) {
                     }
                 };
                 log.lock().unwrap().push((head, body));
-                let answer =
-                    crate::llm::gateway::tests::canned_json(Protocol::OpenaiChat, "m", &pong())
-                        .to_string();
+                let answer = spanbay_llm::llm::gateway::tests::canned_json(
+                    Protocol::OpenaiChat,
+                    "m",
+                    &pong(),
+                )
+                .to_string();
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
                     answer.len()
@@ -434,9 +438,9 @@ async fn the_provider_key_placeholder_blocks_sending_in_both_modes() {
 
     // The HTTP pipeline refuses the same text in an HTTP-mode request.
     let mut http = custom.clone();
-    http.mode = crate::workspace::ai_request::RequestMode::Http;
+    http.mode = spanbay_model::ai_request::RequestMode::Http;
     http.ai = None;
-    http.id = crate::workspace::RequestId::new("r2").unwrap();
+    http.id = spanbay_model::RequestId::new("r2").unwrap();
     let result = request_execute_draft_impl(
         &fx.state,
         ExecuteDraftRequestInput {
@@ -493,8 +497,8 @@ async fn the_http_pipeline_runs_a_provider_request_but_refuses_it_from_the_agent
         let store = fx.state.db().conn().unwrap();
         crate::app::execution_context_for(&store, WS, None, None, None).unwrap()
     };
-    let origin = crate::workspace::HistoryOrigin {
-        source: crate::workspace::HistorySource::Agent,
+    let origin = spanbay_model::HistoryOrigin {
+        source: spanbay_model::HistorySource::Agent,
         source_name: "Agent chat".to_owned(),
         source_id: "s1".to_owned(),
         run_id: Some("run_1".to_owned()),

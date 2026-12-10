@@ -2,11 +2,12 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_model::hub::{HubEffort, HubReasoning, HubRequest};
+use spanbay_model::wire::ReasoningStyle;
+
 use super::DEFAULT_MAX_TOKENS;
 use crate::llm::adapters::EncodeCtx;
 use crate::llm::adapters::generation::{self, Thinking};
-use crate::llm::hub::{HubEffort, HubReasoning, HubRequest};
-use crate::llm::wire::ReasoningStyle;
 
 /// What [`encode_thinking`] decided.
 pub(super) struct ThinkingPlan {

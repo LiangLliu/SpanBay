@@ -4,21 +4,21 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use spanbay_agent::agent::model::{AgentEvent, AgentQuestionAnswer, GateOutcomeDto, HumanGateBody};
+use spanbay_agent::agent::tools::ask_user::{ASK_USER, NOT_AN_APPROVAL};
+use spanbay_llm::llm::hub::text_of;
+use spanbay_model::settings::ToolApproval;
+
+use super::super::{
+    agent_question_answer_impl, agent_run_start_impl, agent_run_steer_impl, agent_run_stop_impl,
+};
 use super::run::{chat, events, input, wait_terminal, wait_until, watch, workspace_with, world};
 use super::upstream::{
     Recorded, Reply, call_answer, has_tool_result, is_subagent, offers, text_answer,
     tool_result_count,
 };
 use super::*;
-use crate::agent::model::{AgentEvent, AgentQuestionAnswer, GateOutcomeDto, HumanGateBody};
-use crate::agent::tools::ask_user::{ASK_USER, NOT_AN_APPROVAL};
 use crate::agent_tools::subagent::ASK_REFUSAL;
-use crate::llm::hub::text_of;
-use crate::settings::ToolApproval;
-
-use super::super::{
-    agent_question_answer_impl, agent_run_start_impl, agent_run_steer_impl, agent_run_stop_impl,
-};
 
 fn question() -> String {
     serde_json::json!({
@@ -185,7 +185,7 @@ async fn a_subagent_cannot_ask_and_is_told_to_report() {
             .state
             .agent
             .gates
-            .list(crate::agent::gate::GateKind::Question)
+            .list(spanbay_agent::agent::gate::GateKind::Question)
             .is_empty()
     );
 }

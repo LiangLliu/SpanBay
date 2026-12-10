@@ -18,9 +18,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use spanbay_store::{Tx, workspace};
 
-use crate::error::AppError;
+use spanbay_base::error::AppError;
+use spanbay_store::{Tx, workspace};
 
 use super::{SyncErrorKind, SyncKind};
 

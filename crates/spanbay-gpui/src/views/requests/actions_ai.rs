@@ -2,25 +2,25 @@
 //! AI execution (`ai_request_run_impl`).
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::request_model_service::request_switch_mode;
+
 use spanbay_desktop::core::app::{AiRequestRunInput, ai_request_run_impl, current_time_ms};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::ai_run::AiRunEvent;
 use spanbay_desktop::core::llm::wire::Protocol;
 use spanbay_desktop::core::model::RequestBody;
+use spanbay_desktop::core::model::ai_request::switch_mode as request_switch_mode;
 use spanbay_desktop::core::model::ai_request::{
     AiRequestConfig, AiTarget, RequestMode, non_routable_label,
 };
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::subscribe_stream_into;
-
 use super::RequestsView;
 use super::model::{
     ActiveModal, AiMessageDraft, RequestFailureInfo, build_ai_body_json,
     parse_ai_builder_from_request,
 };
+use crate::bridge::subscribe_stream_into;
 
 impl RequestsView {
     /// Safely switches the active request between HTTP and AI API mode via `request_switch_mode`.

@@ -192,7 +192,7 @@ fn resolve_dir(
 /// home: a test's temporary home never follows the machine's variables (so a test can never
 /// write into the user's real `~/.claude`).
 pub(super) fn tool_dir(home: &Path, app: ClientApp, default: PathBuf) -> PathBuf {
-    let real = super::home_dir().is_ok_and(|real| real == home);
+    let real = spanbay_base::platform::home_dir().is_ok_and(|real| real == home);
     if !real {
         return default;
     }
@@ -324,7 +324,7 @@ pub fn recent_project_dirs(home: &Path) -> Vec<PathBuf> {
     for key in json_keys(home.join(".claude.json"), Some("projects")) {
         add(&key);
     }
-    let gemini_dir = super::ClientApp::GeminiCli.dir(home);
+    let gemini_dir = super::tool_dir(super::ClientApp::GeminiCli, home);
     for key in json_keys(gemini_dir.join("trustedFolders.json"), None) {
         add(&key);
     }

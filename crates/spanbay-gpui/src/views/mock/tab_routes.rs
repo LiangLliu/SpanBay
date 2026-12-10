@@ -4,20 +4,20 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, div, px,
 };
-use spanbay_desktop::core::app::factory_service::mock_crud_endpoints;
+
+use spanbay_desktop::core::mock::routes::mock_crud_endpoints;
 use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::items::{MockResponseMode, MockRouteType};
 
+use super::state::MockView;
+use super::tab_route_detail::render_response_branches;
+use super::tab_route_strip::{render_live_traffic_strip, render_try_it_card};
 use crate::ui::{
     ScrollableElement as _, Scrollbar, UiIcon, btn_ghost, btn_primary, btn_secondary, card,
     data_row, empty_inline, empty_state, h_row, icon_xs, meta_pill, method_badge, palette,
     search_input, section_header, select_dropdown, table_header, text_input, to_hsla, uniform_list,
     v_col,
 };
-
-use super::state::MockView;
-use super::tab_route_detail::render_response_branches;
-use super::tab_route_strip::{render_live_traffic_strip, render_try_it_card};
 
 pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElement {
     let p = palette(cx);

@@ -7,6 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::ai_run::{AiResultDto, AiRunStatus};
+use spanbay_llm::llm::gateway::tests::{Fake, Reply, Step, canned_json};
+use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+use spanbay_llm::llm::usage::{Cost, PriceSource};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol};
+use spanbay_model::ai_request::CompareModel;
+use spanbay_model::events::NoEvents;
 use spanbay_store::workspace;
 
 use super::super::compare::{idle_row, row_of, tag_best};
@@ -15,14 +24,6 @@ use crate::app::{
     AiCompareEvent, AiCompareResultDto, AiCompareRow, AiCompareRunInput, ai_compare_estimate_impl,
     ai_compare_run_impl, ai_request_cancel_impl, history_get_impl,
 };
-use crate::error::AppError;
-use crate::events::NoEvents;
-use crate::llm::ai_run::{AiResultDto, AiRunStatus};
-use crate::llm::gateway::tests::{Fake, Reply, Step, canned_json};
-use crate::llm::model_catalog::{ModelPricing, PricingMode};
-use crate::llm::usage::{Cost, PriceSource};
-use crate::llm::wire::{AuthStyle, Protocol};
-use crate::workspace::ai_request::CompareModel;
 
 fn entry(provider: &str, model: &str) -> CompareModel {
     CompareModel {
@@ -150,7 +151,9 @@ async fn every_row_has_its_own_log_row_and_history_entry_sharing_the_run_id() {
         let dto = row.result.as_ref().unwrap();
         let id = dto.log_row_id.expect("a log row per model");
         let store = fx.state.db().conn().unwrap();
-        let log = crate::llm::store::get_log(&store, id).unwrap().unwrap();
+        let log = spanbay_llm::llm::store::get_log(&store, id)
+            .unwrap()
+            .unwrap();
         assert_eq!(log.entry.source, "api");
         assert_eq!(
             log.entry.source_ref.as_deref(),
@@ -163,10 +166,10 @@ async fn every_row_has_its_own_log_row_and_history_entry_sharing_the_run_id() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), 3);
-    let page = crate::app::misc_logic_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page_impl(
         &fx.state,
         WS.to_owned(),
-        crate::workspace::HistoryFilter::default(),
+        spanbay_model::HistoryFilter::default(),
         None,
         None,
     )
@@ -488,7 +491,7 @@ async fn a_guarded_environment_refuses_the_whole_run_and_a_confirmation_covers_i
     let fx = Fx::new();
     let pa = fx.chat_provider("Alpha", a.port);
     base_request(&fx, &pa);
-    let mut environment = crate::workspace::Environment::new("env_prod", WS, "Production").unwrap();
+    let mut environment = spanbay_model::Environment::new("env_prod", WS, "Production").unwrap();
     environment.confirm_before_send = true;
     fx.state
         .db()

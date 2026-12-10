@@ -10,16 +10,16 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use spanbay_store::agent;
 
-use crate::agent::attachments::count_lines;
-use crate::agent::model::{AgentAttachment, AttachmentKind};
-use crate::agent::tools::{
+use spanbay_agent::agent::model::{AgentAttachment, AttachmentKind};
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
     ToolSpec,
 };
-use crate::app::AppState;
-use crate::error::AppError;
+use spanbay_app::app::AppState;
+use spanbay_attachments::count_lines;
+use spanbay_base::error::AppError;
+use spanbay_store::agent;
 
 /// Name of the tool.
 pub const READ_ATTACHMENT: &str = "read_attachment";

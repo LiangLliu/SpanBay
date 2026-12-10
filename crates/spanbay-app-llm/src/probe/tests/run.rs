@@ -3,17 +3,18 @@
 
 use std::sync::Arc;
 
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
+use spanbay_llm::llm::probe::test_support::{Reply, openai_fake, spawn_fake};
+use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm::llm::store::{self, LogFilter};
+use spanbay_llm::llm::wire::Quirks;
+use spanbay_model::events::NoEvents;
+
 use super::support::{
     add_model, attach, custom, healthy, open_state, quick, run, run_ok, standard, status_of,
     upstream,
 };
-use crate::error::AppError;
-use crate::events::NoEvents;
-use crate::llm::capabilities::{Capability, CapabilitySource};
-use crate::llm::probe::test_support::{Reply, openai_fake, spawn_fake};
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::store::{self, LogFilter};
-use crate::llm::wire::Quirks;
 use crate::{
     ProbeEvent, ProbeItem, llm_model_list_impl, llm_probe_results_impl, llm_probe_run_impl,
 };

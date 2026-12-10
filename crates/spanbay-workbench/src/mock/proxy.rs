@@ -10,7 +10,7 @@ use bytes::Bytes;
 use reqwest::Method;
 use url::{Host, Url};
 
-use crate::workspace::items::{MockLogOutcome, MockServer};
+use spanbay_model::items::{MockLogOutcome, MockServer};
 
 use super::http::{MAX_BODY_BYTES, ParsedRequest, sanitized_header};
 use super::reply::MockReply;
@@ -145,7 +145,7 @@ fn proxy_failure(message: &str) -> MockReply {
 }
 
 /// Resolver of the shared outbound client: every name a proxy target or callback connects to
-/// is resolved through [`crate::net_guard::resolve_with`], and reqwest connects to exactly the
+/// is resolved through [`spanbay_base::net_guard::resolve_with`], and reqwest connects to exactly the
 /// addresses it returns. The address that was checked is therefore the address that is used, so
 /// a DNS answer that changes between a pre-check and the connect (a rebind) cannot reach a
 /// link-local or metadata address. IP-literal hosts skip DNS and are classified by
@@ -158,7 +158,7 @@ impl reqwest::dns::Resolve for GuardedResolver {
         let host = name.as_str().to_owned();
         Box::pin(async move {
             // Port 0: reqwest substitutes the URL's port.
-            let (_, addresses) = crate::net_guard::resolve_with(&host, 0, true, true)
+            let (_, addresses) = spanbay_base::net_guard::resolve_with(&host, 0, true, true)
                 .await
                 .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
                     error.to_string().into()
@@ -188,7 +188,7 @@ pub(super) fn outbound_client() -> reqwest::Result<reqwest::Client> {
 pub(super) async fn ensure_target_allowed(url: &Url) -> Result<(), String> {
     let host = url.host_str().ok_or("the target URL has no host")?;
     let port = url.port_or_known_default().unwrap_or(80);
-    crate::net_guard::resolve_with(host, port, true, true)
+    spanbay_base::net_guard::resolve_with(host, port, true, true)
         .await
         .map(drop)
         .map_err(|error| error.to_string())

@@ -8,12 +8,12 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::common::Tree;
+use spanbay_base::error::AppError;
+use spanbay_base::id::uuid_v4;
+use spanbay_model::models::Request;
+use spanbay_model::{HttpMethod, KeyValue, RequestBody};
 
-use crate::error::AppError;
-use crate::workspace::models::Request;
-use crate::workspace::variables::uuid_v4;
-use crate::workspace::{HttpMethod, KeyValue, RequestBody};
+use super::common::Tree;
 
 /// Largest request body a tool call may carry (PRD §6).
 pub(super) const MAX_BODY: usize = 256 * 1024;

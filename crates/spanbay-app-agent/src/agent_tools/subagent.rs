@@ -14,15 +14,14 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent::untrusted::sanitize_untrusted;
-
-use crate::agent::model::{AgentRunKind, SubagentRole};
-use crate::agent::registry::ActiveRun;
-use crate::agent::tools::{
+use spanbay_agent::agent::model::{AgentRunKind, SubagentRole};
+use spanbay_agent::agent::registry::ActiveRun;
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
     ToolSpec,
 };
-use crate::error::AppError;
+use spanbay_agent::agent::untrusted::sanitize_untrusted;
+use spanbay_base::error::AppError;
 
 /// The tool's function name.
 pub const TASK: &str = "task";
@@ -265,7 +264,7 @@ impl ChildReport {
             output
         } else {
             ToolOutput {
-                parts: std::iter::once(crate::llm::hub::HubPart::text(prefix))
+                parts: std::iter::once(spanbay_llm::llm::hub::HubPart::text(prefix))
                     .chain(output.parts)
                     .collect(),
                 ..output

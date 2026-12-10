@@ -127,7 +127,10 @@ fn profile_from_row(
 ) -> Result<GlobalProfile, StorageError> {
     let proxy_password = if !row.proxy_url.is_empty() && proxy_url::split(&row.proxy_url).is_masked
     {
-        secrets::get(connection, &proxy_url::profile_secret(&row.id))?
+        secrets::get(
+            connection,
+            &spanbay_model::credentials::profile_secret(&row.id),
+        )?
     } else {
         None
     };
@@ -317,7 +320,7 @@ pub fn save_global_profile(tx: &Tx<'_>, profile: &GlobalProfile) -> Result<(), S
     let now = now_ms();
     let id = profile.id.as_str();
     let split = proxy_url::split(profile.proxy_url.trim());
-    let proxy_ref = proxy_url::profile_secret(id);
+    let proxy_ref = spanbay_model::credentials::profile_secret(id);
     if let Some(password) = split.password {
         secrets::put(tx, &proxy_ref, &password, now)?;
     } else if !split.is_masked {
@@ -437,7 +440,7 @@ pub fn delete_global_profile(tx: &Tx<'_>, id: &str) -> Result<bool, StorageError
          )",
         params![id],
     )?;
-    secrets::delete(tx, &proxy_url::profile_secret(id))?;
+    secrets::delete(tx, &spanbay_model::credentials::profile_secret(id))?;
     let affected = tx.execute("DELETE FROM global_profiles WHERE id = ?1", params![id])?;
     Ok(affected > 0)
 }

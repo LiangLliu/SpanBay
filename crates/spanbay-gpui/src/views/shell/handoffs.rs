@@ -3,8 +3,11 @@
 use std::time::Duration;
 
 use gpui_kit::{Context, WeakEntity, Window};
+
 use spanbay_desktop::state::{EnvironmentResourceTarget, NavModule, PaletteAction, ToastKind};
 
+use super::AppShell;
+use super::module_host::ModuleHost;
 use crate::views::{
     chat::ChatHandoff,
     environments::state::EnvResourceTab,
@@ -18,9 +21,6 @@ use crate::views::{
     usage::UsageHandoff,
     utility::IoTab,
 };
-
-use super::AppShell;
-use super::module_host::ModuleHost;
 
 fn poll_entity<T: 'static, H>(
     slot: &Option<gpui_kit::Entity<T>>,
@@ -338,7 +338,7 @@ impl AppShell {
             self.modules.poll_mock_handoff(cx)
             && let Some(ws_id) = self.state.active_workspace_id.clone()
             && let Ok(mut req) = spanbay_desktop::core::model::Request::new(
-                spanbay_desktop::core::app::factory_service::new_entity_id("req"),
+                spanbay_desktop::core::app::factory_service::prefixed_uuid_id("req"),
                 &ws_id,
                 name,
                 url,

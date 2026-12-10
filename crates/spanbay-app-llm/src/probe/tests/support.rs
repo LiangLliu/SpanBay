@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::llm::probe::plan::{CheckSelection, CheckSet};
-use crate::llm::probe::test_support::{Fake, Reply, Seen, openai_fake, spawn_fake};
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::store::Provider;
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::probe::plan::{CheckSelection, CheckSet};
+use spanbay_llm::llm::probe::test_support::{Fake, Reply, Seen, openai_fake, spawn_fake};
+use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm::llm::store::Provider;
+use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_model::events::EventSink;
+
 use crate::{
     ProbeCellDto, ProbeEvent, ProbeItem, ProbeRunInput, ProbeSummary, SaveProviderKeyInput,
     llm_key_save_guarded_impl, llm_probe_run_impl, llm_provider_save_impl,

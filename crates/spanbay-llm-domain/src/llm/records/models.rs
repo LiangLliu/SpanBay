@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::capabilities::ModelCapabilities;
+use spanbay_model::capabilities::ModelCapabilities;
+
 use crate::llm::presets::ModelRole;
 use crate::llm::probe::listing::Presence;
 

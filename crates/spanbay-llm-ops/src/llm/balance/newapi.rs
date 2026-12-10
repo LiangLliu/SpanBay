@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::llm::wire::GatewayFamily;
+use spanbay_model::wire::GatewayFamily;
 
 use super::error::{BalanceError, BalanceErrorKind};
 use super::extract::{dig, dig_decimal, dig_str};

@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::executor::ExecutionResult;
-use crate::workspace::items::{
+use spanbay_executor::executor::ExecutionResult;
+use spanbay_model::items::{
     FlowExtraction, FlowExtractionSource, json_path_lookup, json_value_to_string,
 };
-use crate::workspace::{EnvironmentVariable, VariableScopes};
+use spanbay_model::{EnvironmentVariable, VariableScopes};
 
 use super::condition::resolve_side;
 
@@ -64,7 +64,7 @@ pub(super) fn extract_value(
             }),
         FlowExtractionSource::StatusCode => Ok(result.status_code.to_string()),
         FlowExtractionSource::BodyRegex => {
-            crate::regex::first_capture(&extraction.expression, &result.body_text, false)
+            spanbay_base::regex::first_capture(&extraction.expression, &result.body_text, false)
                 .ok_or_else(|| {
                     format!(
                         "extraction '{}': regex '{}' did not match",

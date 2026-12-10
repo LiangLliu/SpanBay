@@ -25,6 +25,31 @@ use futures_util::future::BoxFuture;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use spanbay_agent::agent::limits::SENDS_PER_RUN;
+use spanbay_agent::agent::tools::{
+    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSpec,
+};
+use spanbay_agent::agent::untrusted::sanitize_untrusted;
+use spanbay_app::app::AppState;
+use spanbay_app::app::execution_service::{
+    ExecutionContext, ExecutionMeta, Persistence, SentCredentials, execute_request_pipeline_traced,
+    execution_context_for, response_cookie_entries, runs_pre_request_scripts,
+};
+use spanbay_app::app::secret_hosts::{
+    DeclaredHostDto, carried_secret, declared_hosts, ensure_secret_hosts_declared,
+    environment_hosts, host_listed, host_of_url,
+};
+use spanbay_app::app::unresolved_scan::request_tokens;
+use spanbay_base::error::AppError;
+use spanbay_base::net_guard::{self, HostClass};
+use spanbay_executor::executor::ExecutionResult;
+use spanbay_model::models::{NetworkOptions, Request};
+use spanbay_model::variables::resolve_template_lenient;
+use spanbay_model::{
+    CookieJarEntry, Environment, HistoryOrigin, HistorySource, HttpMethod, RequestId,
+    VariableResolutionSource, VariableScopes, effective_auth,
+};
 use spanbay_response::response_viewer::json_path_value;
 use spanbay_store::workspace;
 
@@ -35,30 +60,6 @@ use super::common::{
 use super::draft::{Draft, draft_request, pair_schema, request_by_path};
 use super::redact::{NamedSecret, header_value_for_model, redact_for_model};
 use super::schema::parse_args;
-use crate::agent::limits::SENDS_PER_RUN;
-use crate::agent::tools::{
-    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
-use crate::agent::untrusted::sanitize_untrusted;
-use crate::app::AppState;
-use crate::app::execution_service::{
-    ExecutionContext, ExecutionMeta, Persistence, SentCredentials, execute_request_pipeline_traced,
-    execution_context_for, response_cookie_entries, runs_pre_request_scripts,
-};
-use crate::app::secret_hosts::{
-    DeclaredHostDto, carried_secret, declared_hosts, ensure_secret_hosts_declared,
-    environment_hosts, host_listed, host_of_url,
-};
-use crate::app::unresolved_scan::request_tokens;
-use crate::error::AppError;
-use crate::executor::ExecutionResult;
-use crate::net_guard::{self, HostClass};
-use crate::workspace::models::{NetworkOptions, Request};
-use crate::workspace::variables::resolve_template_lenient;
-use crate::workspace::{
-    CookieJarEntry, Environment, HistoryOrigin, HistorySource, HttpMethod, RequestId,
-    VariableResolutionSource, VariableScopes, effective_auth,
-};
 
 /// Name of the tool.
 pub const SEND_REQUEST: &str = "send_request";
@@ -600,12 +601,8 @@ fn plain_words(
         let shown = hosts.iter().take(CARD_HOSTS).cloned().collect::<Vec<_>>();
         let what = match credential {
             Some(credential) => {
-                let inherited =
-                    matches!(prepared.request.auth, crate::workspace::AuthConfig::Inherit)
-                        && !matches!(
-                            prepared.effective.auth,
-                            crate::workspace::AuthConfig::Inherit
-                        );
+                let inherited = matches!(prepared.request.auth, spanbay_model::AuthConfig::Inherit)
+                    && !matches!(prepared.effective.auth, spanbay_model::AuthConfig::Inherit);
                 format!(
                     "carries {}{}",
                     credential.to_lowercase(),

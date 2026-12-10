@@ -9,6 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
+use spanbay_model::wire::{AuthStyle, Protocol, Quirks, request_headers};
+
 use super::{
     auth::{AuthFamily, AuthTrial, status_passed_auth},
     balance_hook::BalanceStep,
@@ -21,10 +23,7 @@ use super::{
     types::{SniffContext, SniffInput},
     url::NormalizedUrl,
 };
-use crate::llm::{
-    safe_http::SafeResponse,
-    wire::{AuthStyle, Protocol, Quirks, request_headers},
-};
+use crate::llm::safe_http::SafeResponse;
 
 /// The first model-list request of a scan, for "Copy as curl".
 #[derive(Debug, Clone)]

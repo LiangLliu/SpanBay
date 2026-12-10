@@ -8,10 +8,11 @@
 
 use serde_json::Value;
 
-use crate::llm::hub::{HubEvent, HubRequest, HubResponse};
-use crate::llm::sse::SseEvent;
-use crate::llm::wire::{Protocol, Quirks};
 use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubEvent, HubRequest, HubResponse};
+use spanbay_model::wire::{Protocol, Quirks};
+
+use crate::llm::sse::SseEvent;
 
 pub(crate) mod anthropic;
 pub mod decision;
@@ -131,8 +132,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::llm::hub::{HubImage, HubTool, HubToolChoice};
     use crate::llm::sse::OVERFLOW_EVENT;
+    use spanbay_model::hub::{HubImage, HubTool, HubToolChoice};
 
     const CHAT: [Protocol; 4] = [
         Protocol::OpenaiChat,
@@ -154,7 +155,7 @@ mod tests {
         let mut request = HubRequest::user_prompt("m", "look");
         request.messages[0]
             .content
-            .push(crate::llm::hub::HubPart::Image {
+            .push(spanbay_model::hub::HubPart::Image {
                 image: HubImage::AttachmentRef {
                     attachment_id: "a".into(),
                     media_type: "image/png".into(),

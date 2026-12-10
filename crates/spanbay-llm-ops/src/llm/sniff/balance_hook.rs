@@ -7,6 +7,9 @@
 
 use futures_util::future::BoxFuture;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_model::wire::GatewayFamily;
+
 use super::{
     exec::{
         BODY_CAP, Call, Exec, Purpose, Sent, SkipReason, Spend, TIER_BALANCE, TIER_BALANCE_EXTRA,
@@ -18,9 +21,7 @@ use super::{
 use crate::llm::{
     balance::{BalanceOutcome, BalanceReport, BalanceTarget, query_balance, select_adapter},
     safe_http::{SafeHttp, SafeRequest, SafeResponse, SafeTransportError},
-    wire::GatewayFamily,
 };
-use spanbay_base::cancel::CancelToken;
 
 /// What the balance step found.
 #[derive(Debug, Clone)]

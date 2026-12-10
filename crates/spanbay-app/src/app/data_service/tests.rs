@@ -4,19 +4,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use spanbay_store::{agent, write};
-
-use super::*;
-use crate::agent::model::{
+use spanbay_agent::agent::model::{
     AgentAttachment, AgentMessage, AgentMessageMeta, AgentRole, AgentSession, AttachmentKind,
     FileChange, FileChangeKind, FileChangeStatus,
 };
-use crate::error::AppError;
-use crate::llm::capture_record::CapturedExchange;
-use crate::llm::hub::HubUsage;
-use crate::llm::store::{LogFilter, LogWrite, RequestLogEntry};
-use crate::llm::wire::Protocol;
-use crate::settings::ToolApproval;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capture_record::CapturedExchange;
+use spanbay_llm::llm::hub::HubUsage;
+use spanbay_llm::llm::store::{LogFilter, LogWrite, RequestLogEntry};
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::settings::ToolApproval;
+use spanbay_store::{agent, write};
+
+use super::*;
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 struct TempDir(PathBuf);
 
@@ -129,7 +131,7 @@ fn attach(state: &AppState, name: &str, bytes: &[u8]) -> AgentAttachment {
         .put_blob(bytes)
         .expect("blob stores");
     let row = AgentAttachment {
-        id: crate::app::factory_service::new_entity_id("att"),
+        id: crate::app::factory_service::prefixed_uuid_id("att"),
         sha256,
         name: name.to_owned(),
         media_type: "text/plain".to_owned(),
@@ -411,7 +413,7 @@ async fn clearing_captured_bodies_keeps_the_log_rows() {
             redacted_count: 0,
         };
         write(&store, |tx| {
-            crate::llm::store::insert_log(
+            spanbay_llm::llm::store::insert_log(
                 tx,
                 &LogWrite {
                     entry: &entry,
@@ -430,8 +432,9 @@ async fn clearing_captured_bodies_keeps_the_log_rows() {
             chats: 0
         }
     );
-    let rows = crate::llm::store::count_log(&state.db().conn().unwrap(), &LogFilter::default())
-        .expect("count");
+    let rows =
+        spanbay_llm::llm::store::count_log(&state.db().conn().unwrap(), &LogFilter::default())
+            .expect("count");
     assert_eq!(rows, 1);
     assert_eq!(
         clear_captured_bodies_impl(&state).await.expect("again"),

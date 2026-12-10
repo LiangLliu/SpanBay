@@ -15,6 +15,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_base::{crypto::sha256_hex, error::AppError, platform};
+
 use super::backup::{
     KeptOriginal, backup_dir, clear_purged, create_backup, keep_original, put_original,
     read_original, refresh_original,
@@ -26,27 +28,12 @@ use super::fsio::{
 #[cfg(doc)]
 use super::restore::restore;
 use super::{
-    ClientApp, ClientConfigPlan, ClientConfigRequest, Edit,
+    AppliedFile, ClientApp, ClientConfigPlan, ClientConfigRequest, Edit,
     clock::Clock,
     display, display_in_home,
     mask::{OPEN_GATEWAY_TOKEN, gateway_tokens},
-    plan_edits,
+    plan_edits, writer,
 };
-use spanbay_base::{crypto::sha256_hex, error::AppError, platform};
-
-/// A file [`apply`] wrote; the caller stores one ledger row per entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AppliedFile {
-    /// Absolute display path of the written file.
-    pub path: String,
-    /// Display path of the backup (in the data folder) of the previous content, when the file
-    /// existed.
-    pub backup_path: Option<String>,
-    /// SHA-256 (lower-case hex) of the content written; [`restore`] compares it with the file.
-    pub sha256_after: String,
-    /// `false` when the file was created by the write (restoring deletes it).
-    pub existed_before: bool,
-}
 
 /// Outcome of [`apply`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,7 +198,7 @@ fn taken_over(home: &Path, app: ClientApp, edits: &[Edit]) -> bool {
         edit.before
             .as_deref()
             .is_some_and(|text| !gateway_tokens(text).is_empty())
-    }) || (app.writer().inspect)(home).is_ok_and(|found| {
+    }) || (writer(app).inspect)(home).is_ok_and(|found| {
         found.token_sha256.is_some() && found.base_url.as_deref().is_some_and(loopback)
     })
 }

@@ -9,28 +9,29 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_app::app::current_time_ms;
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_base::crypto::sha256_hex;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::balance_state::StoredBalance;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::presets;
+use spanbay_llm::llm::sniff::{
+    KeyCheckStatus, RouteVerdict, SniffError, SniffReport, SniffWarning, SniffedEndpoint,
+    UrlHostClass, duplicate_key, normalize_base_url,
+};
+use spanbay_llm::llm::sniff_summary::SniffSummary;
+use spanbay_llm::llm::store::{
+    self, KeyCheck, ListedModel, MAX_SNIFF_EVIDENCE, ModelSource, NewKeyFromSniff,
+    NewProviderFromSniff, Provider, ProviderKey, ProviderModel, SniffChecks, SniffPersist,
+};
+use spanbay_llm::llm::wire::{EndpointUrlMode, GatewayFamily, Protocol, ProviderEndpoint};
 use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 use spanbay_store::DbConnection as Connection;
 
 use super::AppState;
 use super::provider_draft::{self, DraftInput, Mounts, Scanned};
-use crate::app::current_time_ms;
-use crate::app::factory_service::new_entity_id;
-use crate::crypto::sha256_hex;
-use crate::error::AppError;
-use crate::llm::balance_state::StoredBalance;
-use crate::llm::events::LlmEvent;
-use crate::llm::presets;
-use crate::llm::sniff::{
-    KeyCheckStatus, RouteVerdict, SniffError, SniffReport, SniffWarning, SniffedEndpoint,
-    UrlHostClass, duplicate_key, normalize_base_url,
-};
-use crate::llm::sniff_summary::SniffSummary;
-use crate::llm::store::{
-    self, KeyCheck, ListedModel, MAX_SNIFF_EVIDENCE, ModelSource, NewKeyFromSniff,
-    NewProviderFromSniff, Provider, ProviderKey, ProviderModel, SniffChecks, SniffPersist,
-};
-use crate::llm::wire::{EndpointUrlMode, GatewayFamily, Protocol, ProviderEndpoint};
 use crate::sniff::{ExtraInput, sniff_error};
 
 /// Most hand-typed models one Add accepts.
@@ -532,7 +533,7 @@ pub fn llm_provider_create_from_sniff_impl(
     })?;
     draft.name_typed = !suggested;
     if let Some(proxy) = extra.proxy_url.as_deref().map(str::trim) {
-        crate::llm::store::validate_proxy_url(proxy)?;
+        spanbay_base::proxy_url::validate_proxy_url(proxy)?;
         proxy.clone_into(&mut draft.provider.proxy_url);
     }
     draft
@@ -685,7 +686,7 @@ pub fn llm_provider_add_key_from_sniff_impl(
         Ok(store::save_key(
             tx,
             &ProviderKey {
-                id: new_entity_id("key"),
+                id: prefixed_uuid_id("key"),
                 provider_id: provider.id,
                 name: key_name,
                 created_at_ms: now,

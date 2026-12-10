@@ -4,7 +4,7 @@
 //! function. Values of secret variables (four characters or longer, also URL-encoded, base64 and
 //! JSON-escaped, and base64 embedded in a longer base64 text) become `{{secret:<name>}}`;
 //! credential header values become `<redacted>`; everything else the shared corpus of
-//! [`crate::secrets::redact_secrets`] catches (query parameters named `key` or `token`, `sk-…`
+//! [`spanbay_base::secrets::redact_secrets`] catches (query parameters named `key` or `token`, `sk-…`
 //! and gateway client tokens, `Bearer …`, PEM keys, JWTs) is masked; finally the text is cut at
 //! the caller's cap with the standard truncation marker.
 
@@ -15,7 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use regex::{Regex, RegexBuilder};
 
-use crate::secrets::{REDACTED, redact_secrets};
+use spanbay_base::secrets::{REDACTED, redact_secrets};
 
 /// Shortest secret value the step masks.
 const MIN_SECRET_CHARS: usize = 4;
@@ -44,10 +44,10 @@ impl std::fmt::Debug for NamedSecret {
 }
 
 /// Whether `name` is a header whose value is a credential or a session identifier.
-/// Unified on [`crate::secrets::is_secret_header_name`] so every header classifier agrees.
+/// Unified on [`spanbay_base::secrets::is_secret_header_name`] so every header classifier agrees.
 #[must_use]
 pub fn is_credential_header(name: &str) -> bool {
-    crate::secrets::is_secret_header_name(name)
+    spanbay_base::secrets::is_secret_header_name(name)
 }
 
 /// The value of header `name` as the model may see it: `<redacted>` for a credential header.
@@ -97,7 +97,7 @@ pub(crate) fn is_credential_row(name: &str, header: bool) -> bool {
     if header {
         is_credential_header(name)
     } else {
-        is_credential_param(name) || crate::secrets::is_credential_key_name(name)
+        is_credential_param(name) || spanbay_base::secrets::is_credential_key_name(name)
     }
 }
 
@@ -142,7 +142,7 @@ pub fn redact_for_model_with_needles(
 /// The corpus masks a credential header value with [`REDACTED`]; the model sees the word
 /// `<redacted>` instead.
 static CREDENTIAL_HEADER_MASK: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    let headers = crate::secrets::REDACT_HEADERS.join("|");
+    let headers = spanbay_base::secrets::REDACT_HEADERS.join("|");
     Regex::new(&format!(
         r#"(?i)(\b(?:{headers})\b["']?\s*[:=]\s*["']?){REDACTED}"#
     ))

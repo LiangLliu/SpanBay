@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, Task, WeakEntity, Window};
+
 use spanbay_desktop::core::app::{
     ClientInspectDto, GatewayOverviewDto, GatewayRule, LogDetailDto, ManagedTool,
     ProviderModelView, ProviderView, llm_client_detect_impl, llm_client_inspect_impl,
@@ -12,8 +13,9 @@ use spanbay_desktop::core::app::{
     llm_gateway_rules_impl, llm_model_list_view_impl, llm_provider_list_view_impl,
     llm_subscribe_impl, settings_get_impl, storage_usage_impl,
 };
-use spanbay_desktop::core::client_config::{ClientApp, DetectedClient, DetectedSnippetClient};
+use spanbay_desktop::core::client_config::{DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::events::LlmEvent;
+use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::core::llm::store::GatewayClient;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::settings::AiGatewaySettings;

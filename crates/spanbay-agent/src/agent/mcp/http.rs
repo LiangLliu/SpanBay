@@ -13,10 +13,11 @@ use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
-use super::lock;
-use super::signals::Signals;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::sse::{OVERFLOW_EVENT, SseParser};
+
+use super::lock;
+use super::signals::Signals;
 
 /// Longest server error body quoted in an error message.
 pub(super) const MAX_ERROR_BODY: usize = 512;
@@ -105,7 +106,7 @@ pub(super) fn build_http_client(
         .redirect(reqwest::redirect::Policy::none());
     let host = url.host_str().unwrap_or_default();
     if let Some(net) = network {
-        for root in spanbay_llm::llm::ca_bundle::load_ca_roots(net.ca_bundle_path.trim())? {
+        for root in crate::agent::load_ca_roots(net.ca_bundle_path.trim())? {
             builder = builder.add_root_certificate(root);
         }
         match spanbay_base::proxy_url::route("", &net.proxy_url, &net.no_proxy, host) {

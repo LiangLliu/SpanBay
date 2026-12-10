@@ -23,6 +23,7 @@ mod mockoon;
 mod proxy;
 mod recording;
 mod reply;
+pub mod routes;
 mod routing;
 mod server;
 mod template;
@@ -47,6 +48,6 @@ pub use server::{
 #[cfg(test)]
 pub(crate) use tests::support::{response, route, server};
 pub use transfer::{
-    EXPORT_FORMAT, EXPORT_VERSION, TransferError, export_json, file_body_paths, parse_export,
-    reissue_ids, strip_literal_credentials,
+    EXPORT_FORMAT, EXPORT_VERSION, TransferError, export_json, parse_export, reissue_ids,
+    strip_literal_credentials,
 };

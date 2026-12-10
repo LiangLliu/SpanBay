@@ -10,29 +10,29 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_base::crypto::constant_time_eq;
+use spanbay_base::error::AppError;
+use spanbay_base::error::ErrorCode;
+use spanbay_base::secrets::mask_secret_hint;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_model::{
+    AuthConfig, Collection, Environment, EnvironmentId, EnvironmentVariable,
+    VariableResolutionSource, VariableScopes, WorkspaceId,
+};
 use spanbay_store::{
     DbConnection, StorageError, Tx, workspace,
     workspace::{collection_revision, environment_revision},
     write,
 };
 
-use crate::crypto::constant_time_eq;
-use crate::error::AppError;
-use crate::llm::events::LlmEvent;
-use crate::secrets::mask_secret_hint;
-use crate::workspace::{
-    AuthConfig, Collection, Environment, EnvironmentId, EnvironmentVariable,
-    VariableResolutionSource, VariableScopes, WorkspaceId,
-};
-
-use super::factory_service::new_entity_id;
+use super::factory_service::prefixed_uuid_id;
 use super::secret_hosts::normalize_declared_hosts;
 use super::undo_store::{UndoHeld, UndoStore};
 use super::{
     AppState, EnvironmentVariableInput, SaveEnvironmentInput, deleted_or_not_found,
     ensure_workspace_exists,
 };
-use crate::error::ErrorCode;
 
 /// One variable as the UI sees it: a secret's value is never included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,7 +122,7 @@ pub struct EnvironmentDto {
     pub name: String,
     /// Visual color tag.
     #[serde(default)]
-    pub color: crate::workspace::models::EnvColor,
+    pub color: spanbay_model::models::EnvColor,
     /// Optional environment-level proxy URL (masked, never containing plaintext password).
     #[serde(default)]
     pub proxy_url: String,
@@ -339,7 +339,7 @@ pub fn environment_save_impl(
         environment.proxy_url = match input.proxy_url {
             Some(raw) => {
                 let trimmed = raw.trim();
-                crate::llm::store::validate_proxy_url(trimmed)?;
+                spanbay_base::proxy_url::validate_proxy_url(trimmed)?;
                 trimmed.to_owned()
             }
             None => stored
@@ -497,7 +497,7 @@ pub fn environment_duplicate_impl(
     let source_id = EnvironmentId::new(&environment_id)?;
     let copy = state.db().write(|tx| -> Result<_, AppError> {
         let mut copy = load_environment(tx, &workspace, &source_id)?;
-        copy.id = EnvironmentId::new(new_entity_id("env"))?;
+        copy.id = EnvironmentId::new(prefixed_uuid_id("env"))?;
         let base = format!("{} copy", copy.name);
         copy.name = first_free_environment_name(
             tx,
@@ -507,7 +507,7 @@ pub fn environment_duplicate_impl(
         )?;
         copy.guard_changed_at = None;
         for variable in &mut copy.variables {
-            variable.id = new_entity_id("var");
+            variable.id = prefixed_uuid_id("var");
         }
         save_environment_unique(tx, &copy)?;
         Ok(copy)
@@ -793,7 +793,7 @@ fn upsert_variable(
             } else {
                 EnvironmentVariable::plain(key, value)
             }?;
-            variable.id = new_entity_id("var");
+            variable.id = prefixed_uuid_id("var");
             variables.push(variable);
         }
     }
@@ -830,7 +830,7 @@ pub fn environment_variable_define(
                         (load_environment(tx, &workspace, &id)?, false)
                     }
                     None => {
-                        let id = EnvironmentId::new(new_entity_id("env"))?;
+                        let id = EnvironmentId::new(prefixed_uuid_id("env"))?;
                         let candidates = std::iter::once("Local".to_owned())
                             .chain((2..100).map(|n| format!("Local {n}")));
                         let name = first_free_environment_name(tx, &workspace, &id, candidates)?;
@@ -848,7 +848,7 @@ pub fn environment_variable_define(
                 Ok((environment.id.as_str().to_owned(), created))
             }
             (VariableScope::Collection, Some(id)) => {
-                let id = crate::workspace::CollectionId::new(id)?;
+                let id = spanbay_model::CollectionId::new(id)?;
                 let mut collection =
                     workspace::get_collection(tx, &workspace, &id)?.ok_or_else(|| {
                         AppError::not_found(format!("collection {} not found", id.as_str()))
@@ -891,8 +891,8 @@ pub fn environment_variable_define(
             )
         });
         if let Err(error) = rewritten {
-            crate::logging::log_line(
-                crate::logging::LogLevel::Warn,
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
                 "environment.secret",
                 &format!("could not rewrite the new secret {key} in the history: {error}"),
             );
@@ -964,7 +964,7 @@ pub fn environment_resolved_list_impl(
         };
         let collection = match collection_id.as_deref() {
             Some(id) => {
-                let id = crate::workspace::CollectionId::new(id)?;
+                let id = spanbay_model::CollectionId::new(id)?;
                 workspace::get_collection(&store, &workspace, &id)?
                     .map(|collection| collection.variables)
                     .unwrap_or_default()
@@ -1038,7 +1038,7 @@ pub fn environment_resolved_list_impl(
                 builtin
             } else {
                 let winner = if let Some(key) =
-                    name.strip_prefix(crate::workspace::variables::GLOBAL_NAMESPACE_PREFIX)
+                    name.strip_prefix(spanbay_model::variables::GLOBAL_NAMESPACE_PREFIX)
                 {
                     global_by_name.get(key)
                 } else {

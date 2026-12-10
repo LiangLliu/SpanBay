@@ -11,12 +11,11 @@
 
 use std::collections::HashMap;
 
-use spanbay_store::Tx;
-
-use crate::error::AppError;
-use crate::llm::store::{
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::store::{
     self, ModelRef, Provider, ProviderKey, ProviderModel, SaveProviderOptions,
 };
+use spanbay_store::Tx;
 
 /// A key as an import carries it: the metadata and the secret text of the file (empty: none).
 pub struct ImportedKey {
@@ -98,7 +97,7 @@ pub fn apply_imported_provider(
         key_cooldown: Some(incoming.provider.key_cooldown.unwrap_or(true)),
         // A provider the import brings in waits for the user's review (the column is written on
         // insert only, so a known provider keeps its own mark).
-        review_pending_since_ms: local.is_none().then(crate::app::current_time_ms),
+        review_pending_since_ms: local.is_none().then(spanbay_app::app::current_time_ms),
         ..incoming.provider.clone()
     };
     store::save_provider_with(tx, &provider, options_store, provider.updated_at_ms)?;

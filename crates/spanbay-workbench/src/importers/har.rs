@@ -2,14 +2,13 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use spanbay_model::models::{AuthConfig, Collection, FolderId, HttpMethod, KeyValue, RequestBody};
+
 use super::helpers::{
     Ids, RequestDraft, build_request, folder_for, json_body_like, parse_json, query_pairs,
     request_name, scalar_string, split_url_query, take_authorization_auth, url_host,
 };
 use super::{ImportError, ImportedCollection};
-use crate::workspace::models::{
-    AuthConfig, Collection, FolderId, HttpMethod, KeyValue, RequestBody,
-};
 
 /// Imports a HAR archive; every entry becomes a request grouped by host.
 pub fn import_har(text: &str, workspace_id: &str) -> Result<ImportedCollection, ImportError> {

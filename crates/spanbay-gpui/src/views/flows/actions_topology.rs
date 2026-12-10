@@ -2,17 +2,18 @@
 //! history playback stepping, and hybrid drag-to-reposition actions for `FlowsView`.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::factory_service::{flow_step_new, new_entity_id};
+
+use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::flows::{check_flow_dag_cycles, has_dag_topology};
+use spanbay_desktop::core::model::factories::flow_step_new;
 use spanbay_desktop::core::model::items::{
     FlowBranch, FlowLaneDef, FlowLayoutDirectionPref, FlowStepKind,
 };
 use spanbay_desktop::core::model::{HttpMethod, Request};
 use spanbay_desktop::state::FlowViewMode;
 
-use crate::ui::Tone;
-
 use super::state::{FlowStepTab, FlowsView};
+use crate::ui::Tone;
 
 impl FlowsView {
     /// Converts a purely linear flow into explicit `depends_on` edges before applying a DAG edit
@@ -83,17 +84,17 @@ impl FlowsView {
                     let fl = crate::ui::Tr(self.lang).flows();
                     flow.options.lanes = vec![
                         FlowLaneDef {
-                            id: new_entity_id("lane"),
+                            id: prefixed_uuid_id("lane"),
                             title: fl.lane_default_auth().to_owned(),
                             accent_index: 0,
                         },
                         FlowLaneDef {
-                            id: new_entity_id("lane"),
+                            id: prefixed_uuid_id("lane"),
                             title: fl.lane_default_core().to_owned(),
                             accent_index: 1,
                         },
                         FlowLaneDef {
-                            id: new_entity_id("lane"),
+                            id: prefixed_uuid_id("lane"),
                             title: fl.lane_default_verify().to_owned(),
                             accent_index: 2,
                         },
@@ -146,7 +147,7 @@ impl FlowsView {
         if let Some(flow) = self.draft.as_mut() {
             let accent = flow.options.lanes.len();
             flow.options.lanes.push(FlowLaneDef {
-                id: new_entity_id("lane"),
+                id: prefixed_uuid_id("lane"),
                 title,
                 accent_index: accent,
             });
@@ -192,13 +193,13 @@ impl FlowsView {
                 step.name = fl.kind_condition_default_name().to_owned();
                 step.branches = vec![
                     FlowBranch {
-                        id: new_entity_id("br"),
+                        id: prefixed_uuid_id("br"),
                         label: fl.branch_default_true().to_owned(),
                         expression: "{{status}} == 200".to_owned(),
                         target_step_ids: Vec::new(),
                     },
                     FlowBranch {
-                        id: new_entity_id("br"),
+                        id: prefixed_uuid_id("br"),
                         label: fl.branch_default_else().to_owned(),
                         expression: String::new(),
                         target_step_ids: Vec::new(),
@@ -295,13 +296,13 @@ impl FlowsView {
                     step.name = fl.kind_condition_default_name().to_owned();
                     step.branches = vec![
                         FlowBranch {
-                            id: new_entity_id("br"),
+                            id: prefixed_uuid_id("br"),
                             label: fl.branch_default_true().to_owned(),
                             expression: "{{status}} == 200".to_owned(),
                             target_step_ids: vec![to_id.to_owned()],
                         },
                         FlowBranch {
-                            id: new_entity_id("br"),
+                            id: prefixed_uuid_id("br"),
                             label: fl.branch_default_else().to_owned(),
                             expression: String::new(),
                             target_step_ids: Vec::new(),
@@ -373,13 +374,13 @@ impl FlowsView {
             if kind == FlowStepKind::Condition && step.branches.is_empty() {
                 step.branches = vec![
                     FlowBranch {
-                        id: new_entity_id("br"),
+                        id: prefixed_uuid_id("br"),
                         label: fl.branch_default_true().to_owned(),
                         expression: "{{status}} == 200".to_owned(),
                         target_step_ids: Vec::new(),
                     },
                     FlowBranch {
-                        id: new_entity_id("br"),
+                        id: prefixed_uuid_id("br"),
                         label: fl.branch_default_else().to_owned(),
                         expression: String::new(),
                         target_step_ids: Vec::new(),
@@ -442,7 +443,7 @@ impl FlowsView {
         }
         if let Some(step) = self.selected_step_mut() {
             step.branches.push(FlowBranch {
-                id: new_entity_id("br"),
+                id: prefixed_uuid_id("br"),
                 label,
                 expression: expr,
                 target_step_ids: Vec::new(),

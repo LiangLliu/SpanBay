@@ -2,14 +2,15 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{OWN, WEB_SEARCH_TOOL, text_block};
-use crate::llm::adapters::{WEB_SEARCH_TOOL_NAME, insert_some, parse_args_object};
-use crate::llm::hub::{
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
     HubDocument, HubDocumentSource, HubImage, HubNativeTool, HubPart, HubTool, signature_usable,
     wrap_signature,
 };
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
+use spanbay_model::wire::Protocol;
+
+use super::{OWN, WEB_SEARCH_TOOL, text_block};
+use crate::llm::adapters::{WEB_SEARCH_TOOL_NAME, insert_some, parse_args_object};
 
 /// The error for an attachment that should have been inlined before encoding.
 pub(super) fn unresolved(what: &str, id: &str) -> AppError {

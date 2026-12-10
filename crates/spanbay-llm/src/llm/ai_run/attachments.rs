@@ -14,8 +14,7 @@ use std::path::Path;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-use spanbay_model::agent::AttachmentKind;
-use spanbay_store::attachments::{AttachmentLimits, AttachmentStore, sniff};
+use spanbay_attachments::{AttachmentLimits, AttachmentStore, ContentKind, sniff};
 
 const OPEN: &str = "{{attachment:";
 const CLOSE: &str = "}}";
@@ -103,8 +102,8 @@ fn read_blob(store: Option<&Path>, reference: &str) -> Result<Vec<u8>, Attachmen
         .read_prefix(&sha256, file_limit + 1)
         .map_err(|_| missing(reference))?;
     let limit = match sniff(&bytes, "", "") {
-        Some(sniffed) if sniffed.kind == AttachmentKind::Image => store.max_image_bytes(),
-        Some(sniffed) if sniffed.kind == AttachmentKind::Pdf => file_limit,
+        Some(sniffed) if sniffed.kind == ContentKind::Image => store.max_image_bytes(),
+        Some(sniffed) if sniffed.kind == ContentKind::Pdf => file_limit,
         _ => return Err(not_an_attachment(reference)),
     };
     if bytes.len() as u64 > limit {

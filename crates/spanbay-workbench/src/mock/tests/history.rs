@@ -3,40 +3,26 @@
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use spanbay_store::{Db, workspace};
+use spanbay_model::models::{ExecutionHistoryEntry, HistoryOriginRef, HistorySource, KeyValue};
 
-use crate::workspace::HistoryFilter;
-use crate::workspace::models::{
-    ExecutionHistoryEntry, HistoryOriginRef, HistorySource, KeyValue, Workspace, WorkspaceId,
-};
-
-use super::super::history::{MockHistoryWriter, hit_row};
+use super::super::history::{HISTORY_QUEUE_CAPACITY, MockHistoryWriter, hit_row};
 use super::super::http::ParsedRequest;
 use super::super::reply::MockReply;
 use super::super::server::MockServerManager;
 use super::support::*;
 
-fn store_with_workspace(id: &str) -> Db {
-    let db = Db::open_in_memory().expect("store should open");
-    db.write(|tx| {
-        workspace::save_workspace(tx, &Workspace::new(id, "Workspace").expect("workspace"))
+fn memory_writer() -> (
+    Arc<MockHistoryWriter>,
+    Arc<Mutex<Vec<ExecutionHistoryEntry>>>,
+) {
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&recorded);
+    let writer = MockHistoryWriter::spawn(HISTORY_QUEUE_CAPACITY, move |rows| {
+        sink.lock().unwrap().extend_from_slice(rows);
     })
-    .expect("workspace should save");
-    db
+    .expect("writer thread should spawn");
+    (Arc::new(writer), recorded)
 }
-
-fn rows_of(db: &Db, workspace: &str) -> Vec<ExecutionHistoryEntry> {
-    workspace::query_execution_history(
-        &db.conn().unwrap(),
-        workspace,
-        &HistoryFilter::default(),
-        200,
-        None,
-    )
-    .expect("history should load")
-    .entries
-}
-
 fn request(method: &str, path: &str, query: &str) -> ParsedRequest {
     ParsedRequest {
         method: method.into(),
@@ -73,8 +59,7 @@ fn row(number: usize) -> ExecutionHistoryEntry {
 
 #[test]
 fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_methods() {
-    let store = store_with_workspace("ws_mock");
-    let writer = Arc::new(MockHistoryWriter::with_db(store.clone()).unwrap());
+    let (writer, recorded) = memory_writer();
     let manager = MockServerManager::with_history(Arc::clone(&writer));
     let mut ok_route = route(
         "route_ok",
@@ -114,7 +99,7 @@ fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_m
     writer.flush();
 
     assert_eq!(manager.logs("mock_flow").len(), 4);
-    let rows = rows_of(&store, "ws_mock");
+    let rows = recorded.lock().unwrap().clone();
     assert_eq!(rows.len(), 3, "PURGE is not recorded in history");
 
     let hit = rows.iter().find(|r| r.status_code == 200).unwrap();
@@ -142,12 +127,8 @@ fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_m
         hit.origin_ref,
         Some(HistoryOriginRef::MockTxn { id: log.id.clone() })
     );
-    let detail = workspace::get_execution_history(&store.conn().unwrap(), "ws_mock", &hit.id)
-        .unwrap()
-        .unwrap();
     assert!(
-        detail
-            .response_headers
+        hit.response_headers
             .iter()
             .any(|h| h.key.eq_ignore_ascii_case("x-mock") && h.value == "1")
     );
@@ -155,10 +136,7 @@ fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_m
     let miss = rows.iter().find(|r| r.status_code == 404).unwrap();
     assert_eq!(miss.request_name, "/missing");
 
-    let refund_id = &rows.iter().find(|r| r.status_code == 201).unwrap().id;
-    let refund = workspace::get_execution_history(&store.conn().unwrap(), "ws_mock", refund_id)
-        .unwrap()
-        .unwrap();
+    let refund = rows.iter().find(|r| r.status_code == 201).unwrap().clone();
     let sent = refund.sent_request.expect("sent request stored");
     assert_eq!(
         (
@@ -177,19 +155,7 @@ fn served_requests_record_history_rows_with_redacted_auth_and_skip_unsupported_m
 }
 
 #[test]
-fn writer_skips_deleted_workspaces_drops_when_full_and_flushes_on_drop() {
-    let store = store_with_workspace("ws_mock");
-    let writer = MockHistoryWriter::with_db(store.clone()).unwrap();
-    let mut orphan = row(1);
-    orphan.workspace_id = WorkspaceId::new("ws_gone").unwrap();
-    writer.submit(orphan);
-    for number in 2..=151 {
-        writer.submit(row(number));
-    }
-    writer.flush();
-    assert_eq!(rows_of(&store, "ws_mock").len(), 150);
-    assert!(rows_of(&store, "ws_gone").is_empty());
-
+fn writer_drops_when_full_and_flushes_on_drop() {
     let (entered_tx, entered_rx) = mpsc::channel();
     let (gate_tx, gate_rx) = mpsc::channel::<()>();
     let persisted = Arc::new(Mutex::new(Vec::<String>::new()));

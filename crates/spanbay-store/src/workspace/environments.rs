@@ -191,7 +191,7 @@ pub fn list_global_variables(
 pub fn save_environment(tx: &Tx<'_>, environment: &Environment) -> Result<(), StorageError> {
     let now = now_ms();
     let split_proxy = proxy_url::split(environment.proxy_url.trim());
-    let proxy_ref = proxy_url::environment_secret(environment.id.as_str());
+    let proxy_ref = spanbay_model::credentials::environment_secret(environment.id.as_str());
     if let Some(password) = split_proxy.password {
         secrets::put(tx, &proxy_ref, &password, now)?;
     } else if !split_proxy.is_masked {
@@ -390,7 +390,10 @@ fn environment_from_row(
 ) -> Result<Environment, StorageError> {
     let proxy_password = if !row.proxy_url.is_empty() && proxy_url::split(&row.proxy_url).is_masked
     {
-        secrets::get(connection, &proxy_url::environment_secret(&row.id))?
+        secrets::get(
+            connection,
+            &spanbay_model::credentials::environment_secret(&row.id),
+        )?
     } else {
         None
     };
@@ -443,7 +446,10 @@ pub fn delete_environment(
         params![workspace_id.as_str(), id.as_str()],
     )?;
     if affected_rows > 0 {
-        secrets::delete(tx, &proxy_url::environment_secret(id.as_str()))?;
+        secrets::delete(
+            tx,
+            &spanbay_model::credentials::environment_secret(id.as_str()),
+        )?;
     }
     Ok(affected_rows > 0)
 }

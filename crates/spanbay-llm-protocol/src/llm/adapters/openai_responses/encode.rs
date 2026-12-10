@@ -5,6 +5,13 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubDocument, HubDocumentSource, HubMessage, HubPart, HubRequest, HubResponse, HubRole,
+    signature_usable,
+};
+use spanbay_model::wire::Protocol;
+
 use super::OWN;
 use super::encode_items::{
     ResponseHead, annotation_json, client_reasoning_item, function_call_item, is_own_search,
@@ -16,12 +23,6 @@ use super::options::{
 use crate::llm::adapters::{
     EncodeCtx, WEB_SEARCH_TOOL_NAME, image_data_url, insert_some, utf16_len,
 };
-use crate::llm::hub::{
-    HubDocument, HubDocumentSource, HubMessage, HubPart, HubRequest, HubResponse, HubRole,
-    signature_usable,
-};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 /// The upstream request body for `req`.
 ///

@@ -10,10 +10,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-mod login_path;
-pub use login_path::{
-    LOGIN_PATH_TIMEOUT, fallback_path, login_path, path_between_marks, path_from_shell, user_shell,
-};
+use crate::error::AppError;
 
 /// Reverse-DNS application identifier shared across macOS, Linux, and Windows.
 pub const APP_IDENTIFIER: &str = "com.spanbay.desktop";
@@ -476,19 +473,42 @@ fn join_windows_segments(base: &Path, segments: &[&str]) -> PathBuf {
     }
 }
 
-/// Whether an upper-cased environment variable name falls below the credential security floor
-/// and must never be inherited by child processes (`shell` commands or MCP stdio servers).
-#[must_use]
-pub fn is_sensitive_env_name(upper: &str) -> bool {
-    const FLOOR_PREFIXES: [&str; 4] = ["SPANBAY_", "TAURI_", "AWS_", "AZURE_"];
-    const FLOOR_WORDS: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"];
-    upper == "SSH_AUTH_SOCK"
-        || FLOOR_PREFIXES
-            .iter()
-            .any(|prefix| upper.starts_with(prefix))
-        || FLOOR_WORDS.iter().any(|word| upper.contains(word))
+/// Resolves the user's home directory from `$HOME` (`%USERPROFILE%` on Windows).
+///
+/// # Errors
+/// [`AppError::Internal`] when neither variable is set to a non-empty value.
+pub fn home_dir() -> Result<PathBuf, AppError> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| AppError::internal("unable to determine the home directory"))
 }
 
+/// Expands a leading `~` using `HOME` (or `USERPROFILE`); other paths are returned unchanged.
+#[must_use]
+pub fn expand_home(dir: &str) -> PathBuf {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok();
+    expand_home_with(dir, home.as_deref())
+}
+
+/// Expands a leading `~` in `dir` against an explicit `home` directory.
+#[must_use]
+pub fn expand_home_with(dir: &str, home: Option<&str>) -> PathBuf {
+    let Some(home) = home.filter(|home| !home.is_empty()) else {
+        return PathBuf::from(dir);
+    };
+    if dir == "~" {
+        PathBuf::from(home)
+    } else if let Some(rest) = dir.strip_prefix("~/").or_else(|| dir.strip_prefix("~\\")) {
+        Path::new(home).join(rest)
+    } else {
+        PathBuf::from(dir)
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::{

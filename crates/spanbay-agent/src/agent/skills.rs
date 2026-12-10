@@ -14,6 +14,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_base::platform::expand_home;
 use spanbay_base::{error::AppError, yaml};
 use spanbay_model::agent::{SkillUndelivered, SkillUndeliveredReason};
 use spanbay_model::settings::Settings;
@@ -54,28 +55,6 @@ pub struct SkillInfo {
 struct Frontmatter {
     name: Option<String>,
     description: Option<String>,
-}
-
-/// Expands a leading `~` using `HOME` (or `USERPROFILE`); other paths are returned unchanged.
-#[must_use]
-pub fn expand_home(dir: &str) -> PathBuf {
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok();
-    expand_home_with(dir, home.as_deref())
-}
-
-fn expand_home_with(dir: &str, home: Option<&str>) -> PathBuf {
-    let Some(home) = home.filter(|home| !home.is_empty()) else {
-        return PathBuf::from(dir);
-    };
-    if dir == "~" {
-        PathBuf::from(home)
-    } else if let Some(rest) = dir.strip_prefix("~/").or_else(|| dir.strip_prefix("~\\")) {
-        Path::new(home).join(rest)
-    } else {
-        PathBuf::from(dir)
-    }
 }
 
 /// Parses the `---` delimited YAML block at the top of a skill file; no block means defaults.
@@ -691,6 +670,7 @@ mod tests {
 
     #[test]
     fn expand_home_replaces_only_a_leading_tilde() {
+        use spanbay_base::platform::expand_home_with;
         let home = Some("/home/me");
         assert_eq!(expand_home_with("~", home), PathBuf::from("/home/me"));
         assert_eq!(

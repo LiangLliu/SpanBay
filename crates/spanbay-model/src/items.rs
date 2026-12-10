@@ -1164,6 +1164,21 @@ pub fn json_value_to_string(value: &Value) -> String {
     }
 }
 
+/// The local file paths the responses of `server` serve as bodies, in route order without
+/// duplicates. Imported content is not authorization: importers name these paths in a warning so
+/// the user sees which local files the mock exposes once started.
+#[must_use]
+pub fn file_body_paths(server: &MockServer) -> Vec<&str> {
+    let mut paths: Vec<&str> = Vec::new();
+    for response in server.routes.iter().flat_map(|route| &route.responses) {
+        let path = response.body.trim();
+        if response.body_source == Some(MockBodySource::File) && !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

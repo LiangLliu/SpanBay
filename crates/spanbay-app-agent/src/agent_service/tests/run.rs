@@ -9,24 +9,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
-use spanbay_store::agent;
 
-use super::upstream::{
-    ALIAS, Recorded, Reply, Upstream, call_answer, configure_llm, has_tool_result, json_answer,
-    last_user_text, offers, text_answer,
-};
-use super::*;
-use crate::agent::attention::AgentAttention;
-use crate::agent::dto::{AgentRunInput, AgentRunStarted, AgentSubscribeTarget};
-use crate::agent::model::{
+use spanbay_agent::agent::attention::AgentAttention;
+use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted, AgentSubscribeTarget};
+use spanbay_agent::agent::model::{
     AgentEnvelope, AgentEvent, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentStopReason,
     ApprovalDecision, ApprovalScope,
 };
-use crate::agent::permissions::PermissionAction;
-use crate::events::{EventSink, Sequenced};
-use crate::llm::hub::text_of;
-use crate::llm::model_catalog::{ModelPricing, PricingMode};
-use crate::settings::ToolApproval;
+use spanbay_agent::agent::permissions::PermissionAction;
+use spanbay_llm::llm::hub::text_of;
+use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+use spanbay_model::events::{EventSink, Sequenced};
+use spanbay_model::settings::ToolApproval;
+use spanbay_store::agent;
 
 use super::super::{
     agent_approval_answer_impl, agent_attention_subscribe_impl, agent_context_compact_impl,
@@ -35,6 +30,11 @@ use super::super::{
     agent_run_steer_impl, agent_run_stop_all_impl, agent_run_stop_impl, agent_run_subscribe_impl,
     agent_run_unsubscribe_impl,
 };
+use super::upstream::{
+    ALIAS, Recorded, Reply, Upstream, call_answer, configure_llm, has_tool_result, json_answer,
+    last_user_text, offers, text_answer,
+};
+use super::*;
 
 pub(super) type Seen = Arc<Mutex<Vec<AgentEnvelope>>>;
 
@@ -53,7 +53,7 @@ pub(super) fn answer(
         state,
         run_id,
         call_id,
-        crate::agent::approvals::ApprovalAnswer {
+        spanbay_agent::agent::approvals::ApprovalAnswer {
             decision,
             scope,
             message,
@@ -205,7 +205,7 @@ async fn text_and_tool_runs_stream_title_audit_instructions_and_redact_stored_se
     world
         .state
         .secrets()
-        .put(crate::secrets::SEARCH_TAVILY, secret)
+        .put(spanbay_base::secrets::SEARCH_TAVILY, secret)
         .unwrap();
     let workspace = workspace_with("note.txt", &format!("hello file {secret}"));
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
@@ -578,7 +578,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
         .state
         .db()
         .write(|tx| {
-            crate::llm::store::save_pricing(
+            spanbay_llm::llm::store::save_pricing(
                 tx,
                 ModelPricing {
                     mode: PricingMode::Custom,
@@ -586,7 +586,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
                     output_per_mtok: Some(1_000_000.0),
                     ..ModelPricing::dynamic("fake", super::upstream::MODEL)
                 },
-                crate::app::current_time_ms(),
+                spanbay_app::app::current_time_ms(),
             )
         })
         .unwrap();
@@ -626,7 +626,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
             .state
             .agent
             .gates
-            .count(crate::agent::gate::GateKind::Cost),
+            .count(spanbay_agent::agent::gate::GateKind::Cost),
         1
     );
     assert!(agent_run_continue_impl(&world.state, &started.run_id, true));
@@ -828,7 +828,7 @@ async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
         model_label: "m".into(),
         target: None,
         iterations: 1,
-        usage: crate::llm::hub::HubUsage::default(),
+        usage: spanbay_llm::llm::hub::HubUsage::default(),
         cost_micro_usd: 0,
         started_at_ms: 1,
         finished_at_ms: None,
@@ -1038,8 +1038,8 @@ async fn model_title_generation_follows_six_rule_lifecycle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn mentioned_context_domains_never_seed_seen_hosts_and_user_visible_text_hides_xml() {
-    use crate::agent::dto::{ContextRef, ContextUse};
-    use crate::agent::model::user_visible_text;
+    use spanbay_agent::agent::dto::{ContextRef, ContextUse};
+    use spanbay_agent::agent::model::user_visible_text;
 
     let world = world(|_, request| {
         if has_tool_result(request) {
@@ -1115,7 +1115,7 @@ async fn mentioned_context_domains_never_seed_seen_hosts_and_user_visible_text_h
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unconsumed_steer_requeues_original_refs_and_steer_after_finish_returns_false() {
-    use crate::agent::dto::ContextRef;
+    use spanbay_agent::agent::dto::ContextRef;
 
     let release = Arc::new(AtomicBool::new(false));
     let released = Arc::clone(&release);

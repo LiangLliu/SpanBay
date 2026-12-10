@@ -4,18 +4,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+
+use spanbay_llm::llm::ai_run::{AiRunStatus, CostNoteCode};
+use spanbay_llm::llm::gateway::tests::{Fake, Reply};
+use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+use spanbay_llm::llm::usage::PriceSource;
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::ai_request::RequestMode;
+use spanbay_model::models::HistoryOriginRef;
+use spanbay_model::{Assertion, ExecutionHistoryResultKind};
 use spanbay_store::workspace;
 
 use super::support::{Fx, WS, body_for, pong, upstream};
 use crate::app::history_get_impl;
-use crate::llm::ai_run::{AiRunStatus, CostNoteCode};
-use crate::llm::gateway::tests::{Fake, Reply};
-use crate::llm::model_catalog::{ModelPricing, PricingMode};
-use crate::llm::usage::PriceSource;
-use crate::llm::wire::Protocol;
-use crate::workspace::ai_request::RequestMode;
-use crate::workspace::models::HistoryOriginRef;
-use crate::workspace::{Assertion, ExecutionHistoryResultKind};
 
 async fn streamed_fixture() -> (Fx, Fake, String) {
     let fake = upstream(Protocol::OpenaiChat, pong()).await;
@@ -161,10 +162,10 @@ async fn one_history_entry_per_run_with_the_ai_shape() {
     let (fx, _fake, _) = streamed_fixture().await;
     let run = fx.run("r1").await;
     let dto = run.ok();
-    let page = crate::app::misc_logic_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page_impl(
         &fx.state,
         WS.to_owned(),
-        crate::workspace::HistoryFilter::default(),
+        spanbay_model::HistoryFilter::default(),
         None,
         None,
     )
@@ -233,10 +234,10 @@ async fn a_failed_call_without_an_answer_is_a_failure_entry() {
     );
     let run = fx.run("r1").await;
     assert_eq!(run.ok().status, AiRunStatus::Unreachable);
-    let page = crate::app::misc_logic_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page_impl(
         &fx.state,
         WS.to_owned(),
-        crate::workspace::HistoryFilter::default(),
+        spanbay_model::HistoryFilter::default(),
         None,
         None,
     )
@@ -253,8 +254,8 @@ async fn the_console_gets_one_line_per_run_next_to_the_scripts_output() {
     let (fx, _fake, _) = streamed_fixture().await;
     let mut request = workspace::get_request(
         &fx.state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new(WS).unwrap(),
-        &crate::workspace::RequestId::new("r1").unwrap(),
+        &spanbay_model::WorkspaceId::new(WS).unwrap(),
+        &spanbay_model::RequestId::new("r1").unwrap(),
     )
     .unwrap()
     .unwrap();
@@ -279,8 +280,8 @@ async fn the_six_ai_assertions_run_on_the_merged_reply_and_the_numbers() {
     let (fx, _fake, _) = streamed_fixture().await;
     let mut request = workspace::get_request(
         &fx.state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new(WS).unwrap(),
-        &crate::workspace::RequestId::new("r1").unwrap(),
+        &spanbay_model::WorkspaceId::new(WS).unwrap(),
+        &spanbay_model::RequestId::new("r1").unwrap(),
     )
     .unwrap()
     .unwrap();
@@ -331,8 +332,8 @@ async fn pm_response_ai_is_filled_for_the_test_script() {
     let (fx, _fake, _) = streamed_fixture().await;
     let mut request = workspace::get_request(
         &fx.state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new(WS).unwrap(),
-        &crate::workspace::RequestId::new("r1").unwrap(),
+        &spanbay_model::WorkspaceId::new(WS).unwrap(),
+        &spanbay_model::RequestId::new("r1").unwrap(),
     )
     .unwrap()
     .unwrap();
@@ -387,10 +388,10 @@ async fn a_failing_pre_request_script_sends_nothing_and_leaves_a_failure_entry()
         "{error}"
     );
     assert_eq!(fake.count(), 0);
-    let page = crate::app::misc_logic_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page_impl(
         &fx.state,
         WS.to_owned(),
-        crate::workspace::HistoryFilter::default(),
+        spanbay_model::HistoryFilter::default(),
         None,
         None,
     )
@@ -401,7 +402,7 @@ async fn a_failing_pre_request_script_sends_nothing_and_leaves_a_failure_entry()
 #[tokio::test]
 async fn a_draft_or_a_saved_request_but_never_both_or_neither() {
     let fx = Fx::new();
-    let sink = crate::events::NoEvents;
+    let sink = spanbay_model::events::NoEvents;
     let run = |request_id: Option<&str>| {
         crate::app::ai_request_run_impl(
             &fx.state,
@@ -419,14 +420,13 @@ async fn a_draft_or_a_saved_request_but_never_both_or_neither() {
     };
     assert!(matches!(
         run(None).await,
-        Err(crate::error::AppError::Validation { .. })
+        Err(spanbay_base::error::AppError::Validation { .. })
     ));
     assert!(matches!(
         run(Some("nope")).await,
-        Err(crate::error::AppError::NotFound { .. })
+        Err(spanbay_base::error::AppError::NotFound { .. })
     ));
-    let mut http =
-        crate::workspace::Request::new("h1", WS, "Plain", "http://127.0.0.1:1/").unwrap();
+    let mut http = spanbay_model::Request::new("h1", WS, "Plain", "http://127.0.0.1:1/").unwrap();
     http.mode = RequestMode::Http;
     fx.save(&http);
     let error = run(Some("h1")).await.unwrap_err();

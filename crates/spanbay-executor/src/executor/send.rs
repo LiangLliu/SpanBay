@@ -1,15 +1,27 @@
 //! The request send loop: protocol dispatch, redirect following, timing and cancellation.
 
-use crate::executor::auth::{
-    apply_aws_signature, is_authorization_header, mask_credential_header, retry_with_digest_auth,
-};
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use reqwest::Method;
+use reqwest::header::{COOKIE, LOCATION};
+use url::Url;
+
+use spanbay_base::cancel::until_cancelled;
+use spanbay_base::error::NetworkCause;
+use spanbay_base::secrets::{REDACTED, is_secret_header_name, mask_secrets};
+use spanbay_base::secrets::{mask_cookie_header, mask_credential_header};
+#[cfg(test)]
+use spanbay_model::Environment;
+use spanbay_model::models::{CallChainTrace, PhaseTiming, RedirectHopTrace};
+use spanbay_model::{AuthConfig, HttpMethod, ProtocolKind, Request, VariableScopes};
+
+use crate::executor::auth::{apply_aws_signature, is_authorization_header, retry_with_digest_auth};
 use crate::executor::body::{
     BodyKind, apply_graphql_body, apply_http_rest_body, payload_sha256, sent_body_preview,
 };
 use crate::executor::client::{build_client_async, proxy_route};
-use crate::executor::cookies::{
-    capture_hop_cookies, cookie_header_for_url, cookie_header_value, mask_cookie_header,
-};
+use crate::executor::cookies::{capture_hop_cookies, cookie_header_for_url, cookie_header_value};
 use crate::executor::oauth_flow::oauth2_token;
 #[cfg(test)]
 use crate::executor::request::variable_scopes;
@@ -25,18 +37,6 @@ use crate::executor::types::{
     ExecutorOptions, GuardRefusal, SentRequest,
 };
 use crate::executor::view::suggest_view;
-use reqwest::Method;
-use reqwest::header::{COOKIE, LOCATION};
-use spanbay_base::cancel::until_cancelled;
-use spanbay_base::error::NetworkCause;
-use spanbay_base::secrets::{REDACTED, is_secret_header_name, mask_secrets};
-#[cfg(test)]
-use spanbay_model::Environment;
-use spanbay_model::models::{CallChainTrace, PhaseTiming, RedirectHopTrace};
-use spanbay_model::{AuthConfig, HttpMethod, ProtocolKind, Request, VariableScopes};
-use std::future::Future;
-use std::time::{Duration, Instant};
-use url::Url;
 
 /// Awaits `future`, resolving to [`ExecutionError::Cancelled`] if the options' token fires first.
 pub(super) async fn await_or_cancel<F: Future>(

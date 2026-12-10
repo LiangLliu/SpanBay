@@ -11,6 +11,19 @@
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use spanbay_agent::agent::tools::{
+    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolEvent, ToolOutput,
+    ToolSpec,
+};
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_base::id::uuid_v4;
+use spanbay_base::secrets::redact_secrets;
+use spanbay_model::models::{Collection, Folder, NetworkOptions, Request};
+use spanbay_model::validation::{validate_name, validate_url};
+use spanbay_model::{FolderId, HttpMethod, KeyValue, RequestBody, RequestId};
 use spanbay_store::workspace;
 
 use super::common::{
@@ -21,19 +34,7 @@ use super::draft::{
 };
 use super::redact::{NamedSecret, is_credential_param, row_value_shown, template_only};
 use super::schema::parse_args;
-use crate::agent::tools::{
-    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolEvent, ToolOutput,
-    ToolSpec,
-};
 use crate::agent_service::request_changes::{RequestChangeKey, journal_request_write, put_before};
-use crate::app::{AppState, current_time_ms};
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::secrets::redact_secrets;
-use crate::workspace::models::{Collection, Folder, NetworkOptions, Request};
-use crate::workspace::validation::{validate_name, validate_url};
-use crate::workspace::variables::uuid_v4;
-use crate::workspace::{FolderId, HttpMethod, KeyValue, RequestBody, RequestId};
 
 /// Name of the tool.
 pub const CREATE_REQUEST: &str = "create_request";
@@ -775,9 +776,9 @@ fn apply(
     let event = journaled.as_ref().map(|row| ToolEvent::FileChanged {
         path: row.path.clone(),
         kind: if plan.existing.is_some() {
-            crate::agent::tools::FileChangeKind::Edit
+            spanbay_agent::agent::tools::FileChangeKind::Edit
         } else {
-            crate::agent::tools::FileChangeKind::Create
+            spanbay_agent::agent::tools::FileChangeKind::Create
         },
         added: row.added,
         removed: row.removed,

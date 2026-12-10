@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-store"
-description = "SQLite schema ownership (single baseline schema, user_version = DDL fingerprint), typed workspace/agent/LLM repository, secret vault and attachment CAS."
+description = "SQLite schema ownership (single baseline schema, user_version = DDL fingerprint), typed workspace/agent/LLM repository and plaintext secret vault."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,11 +14,8 @@ test-support = []
 
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
-spanbay-client-config = { path = "../spanbay-client-config" }
 spanbay-llm-domain = { path = "../spanbay-llm-domain" }
 spanbay-model = { path = "../spanbay-model" }
-flate2.workspace = true
-memchr.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

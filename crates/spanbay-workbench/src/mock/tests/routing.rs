@@ -3,8 +3,8 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
-use crate::workspace::items::{MockResponse, MockResponseMode, MockRuleOperator, MockRuleTarget};
-use crate::workspace::models::KeyValue;
+use spanbay_model::items::{MockResponse, MockResponseMode, MockRuleOperator, MockRuleTarget};
+use spanbay_model::models::KeyValue;
 
 use super::super::server::MockServerManager;
 use super::support::*;

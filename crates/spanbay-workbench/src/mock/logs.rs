@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::workspace::items::{
+use spanbay_model::items::{
     MOCK_LOG_BODY_LIMIT_BYTES, MockCallbackResult, MockPhaseTiming, MockServer, MockTransactionLog,
 };
-use crate::workspace::models::{HISTORY_HEADERS_LIMIT_BYTES, KeyValue, bounded_body_preview};
+use spanbay_model::models::{HISTORY_HEADERS_LIMIT_BYTES, KeyValue, bounded_body_preview};
 
 use super::fanout::Subscriber;
 use super::history::hit_row;

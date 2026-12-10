@@ -14,15 +14,16 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::fetch::decode_entities;
-use super::tools::ToolOutput;
-use crate::agent::untrusted::sanitize_untrusted;
 use spanbay_base::{
     cancel::{CancelToken, until_cancelled},
     error::AppError,
 };
 use spanbay_llm::llm::hub::{HubCitation, HubPart};
 use spanbay_model::settings::{AiSearchSettings, SearchBackend};
+
+use super::fetch::decode_entities;
+use super::tools::ToolOutput;
+use crate::agent::untrusted::sanitize_untrusted;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -173,7 +174,7 @@ pub fn http_client_with_ca(
         .connect_timeout(CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::limited(5))
         .user_agent("SpanBay");
-    for root in spanbay_llm::llm::ca_bundle::load_ca_roots(ca_bundle_path.trim())? {
+    for root in crate::agent::load_ca_roots(ca_bundle_path.trim())? {
         builder = builder.add_root_certificate(root);
     }
     let proxy = proxy.map(str::trim).filter(|proxy| !proxy.is_empty());

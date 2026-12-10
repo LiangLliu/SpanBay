@@ -11,25 +11,26 @@ use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::future::BoxFuture;
+
+use spanbay_app::app::run_activity::RunKind;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+use spanbay_base::id::uuid_v4;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::probe::run::{
+    CONCURRENCY_RANGE, CellRecord, ProbePersist, ProbeRun, ProbeRunEvent, RequestRecord,
+    RunSettings, RunSummary, run_plan,
+};
+use spanbay_llm::llm::services::ActiveProbeRun;
+use spanbay_llm::llm::store;
+use spanbay_model::events::EventSink;
 use spanbay_store::write;
 
 use super::estimate::estimate_input;
 use super::plan::run_items;
 use super::spec::RunDoc;
 use super::types::{ProbeCellDto, ProbeEvent, ProbeRunInput, ProbeSummary};
-use crate::app::run_activity::RunKind;
-use crate::app::{AppState, current_time_ms};
-use crate::cancel::{CancelToken, until_cancelled};
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::llm::events::LlmEvent;
-use crate::llm::probe::run::{
-    CONCURRENCY_RANGE, CellRecord, ProbePersist, ProbeRun, ProbeRunEvent, RequestRecord,
-    RunSettings, RunSummary, run_plan,
-};
-use crate::llm::services::ActiveProbeRun;
-use crate::llm::store;
-use crate::workspace::variables::uuid_v4;
 
 /// The claim on the one active-run slot; dropping it frees the slot, then the queue.
 pub(super) struct ActiveRun<'a> {

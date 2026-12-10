@@ -5,22 +5,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
-use spanbay_store::agent;
 
-use super::run::{
-    Seen, chat, events, input, wait_terminal, wait_until, watch, workspace_with, world,
-};
-use super::upstream::scripted;
-use super::*;
-use crate::agent::model::{AgentEvent, FileChange, FileChangeKind, FileChangeStatus};
-use crate::crypto::sha256_hex;
-use crate::settings::ToolApproval;
+use spanbay_agent::agent::model::{AgentEvent, FileChange, FileChangeKind, FileChangeStatus};
+use spanbay_base::crypto::sha256_hex;
+use spanbay_model::settings::ToolApproval;
+use spanbay_store::agent;
 
 use super::super::{
     agent_blob_put_impl, agent_blob_read_impl, agent_change_keep_impl,
     agent_change_revert_hunk_impl, agent_change_undo_impl, agent_changes_list_impl,
     agent_run_start_impl, agent_run_stop_impl,
 };
+use super::run::{
+    Seen, chat, events, input, wait_terminal, wait_until, watch, workspace_with, world,
+};
+use super::upstream::scripted;
+use super::*;
 
 /// A pending edit of `path` in `folder` from `before` to the bytes hashed as `after_sha256`.
 fn edit_row(

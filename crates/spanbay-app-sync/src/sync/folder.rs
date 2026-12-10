@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::AppError;
+use spanbay_base::error::AppError;
 
 use super::SyncKind;
 use super::export::{fingerprint, pretty, read_regular};
@@ -203,7 +203,7 @@ pub(crate) fn remove_secrets(directory: &Path) -> Result<Vec<(String, String)>, 
     for (relative, _, masked) in masked_files(directory) {
         let bytes = pretty(&masked)?;
         let path = directory.join(&relative);
-        crate::platform::write_atomic(&path, &bytes, true)
+        spanbay_base::platform::write_atomic(&path, &bytes, true)
             .map_err(|error| AppError::io(format!("{}: {error}", path.display())))?;
         written.push((relative, fingerprint(&bytes)));
     }
@@ -215,7 +215,7 @@ pub(crate) fn remove_secrets(directory: &Path) -> Result<Vec<(String, String)>, 
     {
         manifest["secrets_included"] = Value::Bool(false);
         let bytes = pretty(&manifest)?;
-        crate::platform::write_atomic(&manifest_path, &bytes, true)
+        spanbay_base::platform::write_atomic(&manifest_path, &bytes, true)
             .map_err(|error| AppError::io(format!("{}: {error}", manifest_path.display())))?;
     }
     Ok(written)

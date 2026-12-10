@@ -2,8 +2,13 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
+use spanbay_model::ai_request::plain_http_for_export;
 use spanbay_model::credentials::{
     CredentialPosition, UrlPart, credential_positions, credential_value_mut,
+};
+use spanbay_model::models::{
+    ApiKeyLocation, AuthConfig, Collection, EnvironmentVariable, Folder, FormPart, KeyValue,
+    RawLanguage, Request, RequestBody,
 };
 
 use super::fidelity::{
@@ -11,11 +16,6 @@ use super::fidelity::{
 };
 use super::parse::{is_variable_template, key_values_from_query_string, raw_language_name};
 use super::{POSTMAN_SCHEMA_URL, PostmanError, PostmanExport, PostmanExportContext};
-use crate::workspace::ai_request::plain_http_for_export;
-use crate::workspace::models::{
-    ApiKeyLocation, AuthConfig, Collection, EnvironmentVariable, Folder, FormPart, KeyValue,
-    RawLanguage, Request, RequestBody,
-};
 
 /// AI requests and literal credentials seen while emitting items.
 struct AiExport<'a> {
@@ -548,11 +548,11 @@ fn export_auth(auth: &AuthConfig, ai: &mut AiExport<'_>) -> Value {
                 entry(
                     "grant_type",
                     match grant_type {
-                        crate::workspace::models::OAuth2GrantType::ClientCredentials => {
+                        spanbay_model::models::OAuth2GrantType::ClientCredentials => {
                             "client_credentials"
                         }
-                        crate::workspace::models::OAuth2GrantType::Password => "password",
-                        crate::workspace::models::OAuth2GrantType::AuthorizationCodePkce => {
+                        spanbay_model::models::OAuth2GrantType::Password => "password",
+                        spanbay_model::models::OAuth2GrantType::AuthorizationCodePkce => {
                             "authorization_code_with_pkce"
                         }
                     },
@@ -603,7 +603,7 @@ fn export_auth(auth: &AuthConfig, ai: &mut AiExport<'_>) -> Value {
                     "type": "any",
                 }));
                 let interactive =
-                    *grant_type == crate::workspace::models::OAuth2GrantType::AuthorizationCodePkce;
+                    *grant_type == spanbay_model::models::OAuth2GrantType::AuthorizationCodePkce;
                 if interactive {
                     fields.push(json!({
                         "key": "authRequestParams",

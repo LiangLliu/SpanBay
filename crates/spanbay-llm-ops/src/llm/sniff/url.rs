@@ -11,12 +11,11 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 use url::{Host, ParseError, Url};
 
-use super::types::{SniffError, SniffWarning};
-use crate::llm::{
-    presets::{self, KnownHost},
-    wire::Protocol,
-};
 use spanbay_base::net_guard::{self, HostClass};
+use spanbay_llm_domain::llm::presets::{self, KnownHost};
+use spanbay_model::wire::Protocol;
+
+use super::types::{SniffError, SniffWarning};
 
 /// Longest accepted input, in characters.
 const MAX_INPUT_CHARS: usize = 2048;

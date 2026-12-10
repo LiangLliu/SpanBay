@@ -3,11 +3,12 @@
 
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubCitation, HubFinish, HubPart, HubUsage};
+use spanbay_model::wire::Protocol;
+
 use super::OWN;
 use crate::llm::adapters::{WEB_SEARCH_TOOL_NAME, arguments_text, as_u32, str_of, str_or_empty};
-use crate::llm::hub::{HubCitation, HubFinish, HubPart, HubUsage};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 /// The error message of a failed reply (an `error` value or `status: failed`); `None` otherwise.
 pub(super) fn failure_message(response: &Value) -> Option<String> {

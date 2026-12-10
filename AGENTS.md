@@ -55,7 +55,7 @@ cargo test -p spanbay-core --test use_case_contract --locked           # 跨 cra
 四层边界由 Cargo 依赖图和 CI 里的 `cargo xtask check-arch` 强制：
 
 1. Layer 0（资产与契约）：`tokens/tokens.json`（4 套 OKLCH 色系）、`locales/<area>/{en,zh-CN}.json`（14 域双语词表）、`assets/icons/`、`assets/licenses/`。
-2. Layer 1（业务核心）：`crates/` 下 17 个 crate，对外经 `crates/spanbay-core` 门面，`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。
+2. Layer 1（业务核心）：`crates/` 下 18 个 crate，对外经 `crates/spanbay-core` 门面，`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。
 3. Layer 2（UI 无关桌面宿主）：`crates/spanbay-desktop`（`#![forbid(unsafe_code)]`，不得依赖 `gpui*`、`tauri*`、`objc2*`），负责 Tokio 运行时、启停与单实例锁、流合帧、OS 服务、OKLCH 主题、嵌入式 i18n、原子 JSON 持久化和无头 ViewModel/Reducer。
 4. Layer 3（GPUI 渲染壳）：`crates/spanbay-gpui`（`#![forbid(unsafe_code)]`，产出二进制 `spanbay`）。只有 `src/ui/`（以及 `src/app/` 启动代码）能引入 `gpui_kit::component::*`；`src/views/**` 只经 `crate::ui::*` 和 `crate::bridge::*` 读 `spanbay-desktop` 状态、派发意图，单文件非测试代码 ≤ 600 行。
 
@@ -64,17 +64,17 @@ cargo test -p spanbay-core --test use_case_contract --locked           # 跨 cra
 箭头是“调用方 → 直接依赖”，这是有分支的 DAG，不是线性分层：
 
 ```
-spanbay-gpui → spanbay-desktop → spanbay-core（运行时装配、门面与集成测试）
-spanbay-core → app-sync, app-agent, app-llm, app, agent, llm, workbench, executor, store, client-config, response, model, base
-app-sync → app-agent, app-llm, app, agent, llm, workbench, store, model, base
-app-agent → app-llm, app, agent, llm, executor, store, response, model, base
+spanbay-gpui → spanbay-desktop → spanbay-core（运行时装配、跨领域聚合、门面与集成测试）
+spanbay-core → app-sync, app-agent, app-llm, app, agent, llm, workbench, executor, store, client-config, attachments, response, model, base
+app-sync → app-agent, app-llm, app, llm, store, model, base
+app-agent → app-llm, app, agent, llm, executor, store, attachments, response, model, base
 app-llm → app, llm, client-config, store, model, base
-app → agent, llm, workbench, executor, store, response, model, base
-agent → llm, store, model, base     llm → llm-ops, llm-domain, llm-protocol, store, model, base
-llm-ops → llm-domain, llm-protocol, response, model, base     workbench → executor, store, model, base
-store → llm-domain, client-config, model, base     llm-domain → client-config, response, model, base
-executor → response, model, base     llm-protocol → model, base     client-config → base
-model → response, base     response → base
+app → agent, llm, workbench, executor, store, attachments, response, model, base
+agent → llm, store, attachments, model, base     llm → llm-ops, llm-domain, llm-protocol, store, attachments, model, base
+llm-ops → llm-domain, llm-protocol, response, model, base     workbench → executor, model, base
+store → llm-domain, model, base     client-config → llm-domain, base     llm-domain → response, model, base
+executor → response, model, base     llm-protocol → model, base     attachments → base
+model → response, base     response → (leaf)
 ```
 
 - SQLite 只在 `spanbay-store`：只有它直接依赖 `rusqlite`，DDL 与全部 SQL 读写是 `workspace::*`、`agent::*`、`secrets::*` 与 `llm::{store,catalog}::*` 下的自由函数，读收 `&Connection`、写收 `&Tx`。
@@ -95,7 +95,7 @@ model → response, base     response → base
 
 ### 由 `xtask` 强制的仓库规则
 
-- `cargo xtask check-arch`：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`tokio::spawn` 或 `.db()`；视图文件非测试代码 ≤ 600 行。
+- `cargo xtask check-arch`：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`spanbay_desktop::core::store`、`core::store`、`core::{...store...}`、`spanbay_store::`、`tokio::spawn` 或 `.db()`；视图文件非测试代码 ≤ 600 行。
 - `cargo xtask check-i18n`：`locales/` 下 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符与复数一致、中英文间距合规，并拒绝虚假的加密或系统钥匙串说法。
 - `cargo xtask check-tokens`：`tokens/tokens.json` 中 4 套色系（8 变体）在 OKLCH 色域内、所有配对 WCAG 对比度 ≥ 4.5，且与原型 `tokens.css` 一致。
 - PRD 运行限制表：`docs/product/PRD.md` 的 `#### Run limits (normative)` 标题、英文行键、值单元格和表后锚点句不能移动或改写，`cargo xtask docs` 解析这张表并对照 `crates/spanbay-agent/src/agent/limits.rs` 的常量。改限制数字要同时改 PRD、`limits.rs` 常量、`AiAgentSettings::default()` 和测试。

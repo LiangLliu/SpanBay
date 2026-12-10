@@ -5,21 +5,22 @@
 //! per run with the AI protocol, the request snapshot (so `mode` and `ai` are in it),
 //! the phase timing and the merged reply as the response preview, not the raw event stream.
 
-use crate::app::{execution_history_id, execution_history_timestamp};
-use crate::error::AppError;
-use crate::executor::{ExecutionHeader, ExecutionResult, SentRequest, suggest_view};
-use crate::llm::ai_run::{AiResultDto, AiRunStatus};
-use crate::workspace::ai_request::{AiScriptResult, AiScriptToolCall, AiScriptUsage};
-use crate::workspace::items::ExecutedRequestSummary;
-use crate::workspace::models::{
+use spanbay_base::error::AppError;
+use spanbay_executor::executor::{ExecutionHeader, ExecutionResult, SentRequest, suggest_view};
+use spanbay_llm::llm::ai_run::{AiResultDto, AiRunStatus};
+use spanbay_model::ai_request::{AiScriptResult, AiScriptToolCall, AiScriptUsage};
+use spanbay_model::assertion::AiResultView;
+use spanbay_model::items::ExecutedRequestSummary;
+use spanbay_model::models::{
     AiStepSummary, CallChainTrace, HISTORY_BODY_PREVIEW_LIMIT_BYTES, HistoryCheckSummary,
     HistoryOriginRef, PhaseTiming, bounded_body_preview, capped_masked_headers,
 };
-use crate::workspace::{
+use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel};
+use spanbay_model::{
     Environment, ExecutionHistoryEntry, HistoryOrigin, HttpMethod, KeyValue, Request,
 };
-use spanbay_model::assertion::AiResultView;
-use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel};
+
+use crate::app::{execution_history_id, execution_history_timestamp};
 
 /// The figure of a token count: `9`, `~9` when estimated, `–` when unknown.
 fn tokens(count: Option<u64>, estimated: bool) -> String {

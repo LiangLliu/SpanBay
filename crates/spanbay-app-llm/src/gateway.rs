@@ -1,22 +1,23 @@
 //! Gateway use-cases: status, start/stop/restart, settings hooks, the page's overview, circuit
 //! reset, the event subscription and the launch-time autostart.
 //!
-//! Single responsibility: the shell-facing calls over [`crate::llm::gateway::GatewayManager`].
+//! Single responsibility: the shell-facing calls over [`spanbay_llm::llm::gateway::GatewayManager`].
 //! Lifecycle calls block (a stop drains for up to 10 s), so the shell runs them on its blocking
 //! pool. The overview is a read of the stores plus the in-memory circuit snapshot, cheap enough
 //! to poll every 5 s while the page is visible.
 
 use std::sync::Arc;
 
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::gateway::{GatewayError, GatewayStatus, RestartReport};
+use spanbay_llm::llm::store;
+use spanbay_llm::llm::usage::{SummaryContext, UsageQuery, UsageSource, summarize};
+use spanbay_model::events::{EventSink, Sequenced};
+
 use super::current_time_ms;
 use super::overview::{GatewayOverviewDto, OverviewInputs, build_overview};
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::events::{EventSink, Sequenced};
-use crate::llm::events::LlmEvent;
-use crate::llm::gateway::{GatewayError, GatewayStatus, RestartReport};
-use crate::llm::store;
-use crate::llm::usage::{SummaryContext, UsageQuery, UsageSource, summarize};
 
 // ------------------------------------------------------------------ lifecycle
 
@@ -120,8 +121,8 @@ fn today_figures(
     tz_offset_minutes: i16,
 ) -> Result<
     (
-        Vec<crate::llm::usage::RollupRow>,
-        crate::llm::usage::UsageToday,
+        Vec<spanbay_llm::llm::usage::RollupRow>,
+        spanbay_llm::llm::usage::UsageToday,
     ),
     AppError,
 > {

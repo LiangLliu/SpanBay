@@ -20,11 +20,10 @@ pub use fork::branch_session;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use spanbay_base::id::uuid_v4;
+use spanbay_base::time::now_ms;
 use spanbay_model::agent::{AgentMessage, AgentMessageMeta, AgentRole};
 use spanbay_model::hub::HubPart;
-use spanbay_model::variables::uuid_v4;
-
-use spanbay_base::time::now_ms;
 
 use super::invalid_data;
 use super::messages::{

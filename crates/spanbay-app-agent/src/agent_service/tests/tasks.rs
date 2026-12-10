@@ -8,9 +8,29 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use serde_json::json;
-use spanbay_store::agent;
 use tokio::sync::watch as watch_channel;
 
+use spanbay_agent::agent::approvals::{ApprovalGate, ApprovalOutcome, RuleContext};
+use spanbay_agent::agent::attention::PendingApprovalSummary;
+use spanbay_agent::agent::dto::{AgentRunStarted, AgentSubscribeTarget};
+use spanbay_agent::agent::model::{
+    AgentEvent, AgentRunKind, AgentRunStatus, AgentSessionFilter, AgentTodoStatus,
+    ApprovalDecision, ApprovalScope, ToolCallStatus,
+};
+use spanbay_agent::agent::registry::ActiveRun;
+use spanbay_agent::agent::tools::{TestParts, ToolContext, ToolRegistry};
+use spanbay_base::cancel::CancelToken;
+use spanbay_llm::llm::hub::text_of;
+use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+use spanbay_model::settings::{SettingsSection, ToolApproval};
+use spanbay_store::agent;
+
+use super::super::host::session_mode;
+use super::super::run::initial_summary;
+use super::super::{
+    agent_run_continue_impl, agent_run_start_impl, agent_run_stop_impl, agent_run_subscribe_impl,
+    agent_run_unsubscribe_impl, agent_session_list_impl,
+};
 use super::run::{
     Seen, World, answer, chat, collector, events, input, wait_terminal, wait_until, watch,
     workspace_with, world,
@@ -20,27 +40,7 @@ use super::upstream::{
     tool_result_count,
 };
 use super::*;
-use crate::agent::approvals::{ApprovalGate, ApprovalOutcome, RuleContext};
-use crate::agent::attention::PendingApprovalSummary;
-use crate::agent::dto::{AgentRunStarted, AgentSubscribeTarget};
-use crate::agent::model::{
-    AgentEvent, AgentRunKind, AgentRunStatus, AgentSessionFilter, AgentTodoStatus,
-    ApprovalDecision, ApprovalScope, ToolCallStatus,
-};
-use crate::agent::registry::ActiveRun;
-use crate::agent::tools::{TestParts, ToolContext, ToolRegistry};
 use crate::agent_tools::subagent;
-use crate::cancel::CancelToken;
-use crate::llm::hub::text_of;
-use crate::llm::model_catalog::{ModelPricing, PricingMode};
-use crate::settings::{SettingsSection, ToolApproval};
-
-use super::super::host::session_mode;
-use super::super::run::initial_summary;
-use super::super::{
-    agent_run_continue_impl, agent_run_start_impl, agent_run_stop_impl, agent_run_subscribe_impl,
-    agent_run_unsubscribe_impl, agent_session_list_impl,
-};
 
 fn task_args(description: &str, prompt: &str, kind: &str) -> String {
     json!({"description": description, "prompt": prompt, "kind": kind}).to_string()
@@ -100,7 +100,7 @@ fn price_a_call_at_18_dollars(world: &World) {
         .state
         .db()
         .write(|tx| {
-            crate::llm::store::save_pricing(
+            spanbay_llm::llm::store::save_pricing(
                 tx,
                 ModelPricing {
                     mode: PricingMode::Custom,
@@ -108,7 +108,7 @@ fn price_a_call_at_18_dollars(world: &World) {
                     output_per_mtok: Some(1_000_000.0),
                     ..ModelPricing::dynamic("fake", super::upstream::MODEL)
                 },
-                crate::app::current_time_ms(),
+                spanbay_app::app::current_time_ms(),
             )
         })
         .unwrap();
@@ -219,7 +219,10 @@ async fn task_runs_hidden_child_enforces_tool_sets_and_caps_output() {
 #[tokio::test(flavor = "multi_thread")]
 async fn subagent_limits_depth_and_permission_mode_ceiling() {
     assert_eq!(
-        crate::settings::Settings::default().ai.agent.max_subagents,
+        spanbay_model::settings::Settings::default()
+            .ai
+            .agent
+            .max_subagents,
         3
     );
     let world = world(|_, request| {
@@ -600,7 +603,7 @@ async fn subagent_resume_preserves_child_history_and_rolls_up_parent_usage() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn subagent_inherits_parent_block_rules_and_plan_mode_restricts_kind() {
-    use crate::agent::permissions::{PermissionAction, PermissionRule};
+    use spanbay_agent::agent::permissions::{PermissionAction, PermissionRule};
 
     let world_blocked = world(delegates("explore", |request| {
         if has_tool_result(request) {

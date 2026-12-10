@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use reqwest::header::{HeaderName, HeaderValue};
+use http::header::{HeaderName, HeaderValue};
 
 use spanbay_base::error::{AppError, ErrorCode};
 
@@ -47,50 +47,6 @@ pub fn validate_provider_chars(name: &str) -> Result<(), AppError> {
         ))),
         None => Ok(()),
     }
-}
-
-/// Checks a proxy value: empty follows Settings, `direct` uses no proxy, anything else
-/// must be a proxy URL.
-///
-/// # Errors
-/// [`AppError::Validation`] when the URL is not an `http`, `https`, `socks5` or `socks5h` proxy
-/// URL the HTTP client accepts.
-pub fn validate_proxy_url(proxy_url: &str) -> Result<(), AppError> {
-    let proxy_url = proxy_url.trim();
-    if proxy_url.is_empty() || proxy_url.eq_ignore_ascii_case(spanbay_base::proxy_url::DIRECT) {
-        return Ok(());
-    }
-    let invalid = || {
-        AppError::validation(
-            "invalid proxy URL: use http://, https://, socks5:// or socks5h:// with a host",
-        )
-    };
-    let usable = url::Url::parse(proxy_url).is_ok_and(|parsed| {
-        matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h")
-            && parsed.host_str().is_some()
-    });
-    if !usable {
-        return Err(invalid());
-    }
-    reqwest::Proxy::all(proxy_url)
-        .map(|_| ())
-        .map_err(|_| invalid())
-}
-
-/// `raw` with any `user:password@` replaced by `***@`; text that is not a URL is never echoed.
-#[must_use]
-pub fn redact_proxy_url(raw: &str) -> String {
-    let Some(mut parsed) = url::Url::parse(raw.trim())
-        .ok()
-        .filter(|parsed| parsed.host_str().is_some())
-    else {
-        return "invalid proxy URL".to_owned();
-    };
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        let _ = parsed.set_username("***");
-        let _ = parsed.set_password(None);
-    }
-    parsed.to_string()
 }
 
 /// Requires an `http(s)` URL with a host and no credentials, query or fragment, whose host is
@@ -206,7 +162,7 @@ pub fn validate_extra_headers(headers: &BTreeMap<String, String>) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use super::{redact_proxy_url, validate_proxy_url};
+    use spanbay_base::proxy_url::{mask, validate_proxy_url};
 
     #[test]
     fn proxy_urls_are_checked_and_never_echoed() {
@@ -230,16 +186,10 @@ mod tests {
             assert!(validate_proxy_url(ok).is_ok(), "{ok}");
         }
         assert_eq!(
-            redact_proxy_url("http://user:hunter2@proxy.test:8080"),
-            "http://***@proxy.test:8080/"
+            mask("http://user:hunter2@proxy.test:8080"),
+            "http://user:****@proxy.test:8080"
         );
-        assert_eq!(
-            redact_proxy_url("http://proxy.test:8080"),
-            "http://proxy.test:8080/"
-        );
-        assert_eq!(
-            redact_proxy_url("user:hunter2@nonsense"),
-            "invalid proxy URL"
-        );
+        assert_eq!(mask("http://proxy.test:8080"), "http://proxy.test:8080");
+        assert_eq!(mask("user:hunter2@nonsense"), "user:****@nonsense");
     }
 }

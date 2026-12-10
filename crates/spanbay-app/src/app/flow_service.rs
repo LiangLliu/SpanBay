@@ -7,17 +7,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::workspace;
 
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::flows::{
-    FlowEvent, FlowRun, StepOutput, forward_flow_events, run_flow, summarize_run, validate_runnable,
+use spanbay_base::error::AppError;
+use spanbay_model::events::EventSink;
+use spanbay_model::items::{FlowRunInput, FlowStepKind, FlowStepResult};
+use spanbay_model::prod_guard::guard_run;
+use spanbay_model::{
+    CookieJarEntry, EnvironmentVariable, Flow, FlowRunResult, FlowRunSummary, HistoryOrigin,
+    HistorySource, HttpMethod, Request, WorkspaceId,
 };
-use crate::workspace::items::{FlowStepKind, FlowStepResult};
-use crate::workspace::{
-    CookieJarEntry, EnvironmentVariable, Flow, FlowRunInput, FlowRunResult, FlowRunSummary,
-    HistoryOrigin, HistorySource, HttpMethod, Request, WorkspaceId,
+use spanbay_store::workspace;
+use spanbay_workbench::flows::{
+    FlowEvent, FlowRun, StepOutput, forward_flow_events, run_flow, summarize_run, validate_runnable,
 };
 
 use super::execution_service::{
@@ -25,9 +26,8 @@ use super::execution_service::{
     refuse_unreviewed_agent_requests, refuse_unreviewed_agent_step, response_cookie_entries,
     run_pipeline, with_transport,
 };
-use super::misc_logic_service::{first_flow_issue_error, validate_flow};
-use super::prod_guard::guard_run;
 use super::run_activity::RunKind;
+use super::validation_service::{first_flow_issue_error, validate_flow};
 use super::{
     AppState, ExecutionContext, ExecutionMeta, Persistence, current_time_ms, deleted_or_not_found,
     ensure_workspace_exists, execution_context, execution_context_for, new_run_id,
@@ -424,8 +424,8 @@ async fn store_run_summary(state: &AppState, workspace_id: &str, result: &FlowRu
     })
     .await;
     if let Err(error) = saved {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Error,
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Error,
             "flow.history",
             &format!("failed to save flow run {run_id}: {error}"),
         );

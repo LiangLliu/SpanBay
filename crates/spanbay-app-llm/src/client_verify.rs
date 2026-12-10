@@ -15,20 +15,22 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use spanbay_app::app::AppState;
+use spanbay_base::crypto::sha256_hex;
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::redact_secrets;
+use spanbay_client_config::DetectEnv;
+use spanbay_llm::llm::client_watch::VERIFY_HEADER;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::gateway::GatewayState;
+use spanbay_llm::llm::records::ClientApp;
+use spanbay_llm::llm::store::{self, RequestLogEntry};
+use spanbay_model::events::Sequenced;
 use spanbay_store::write;
 
 use super::client_writers::llm_client_inspect_in;
 use super::{current_time_ms, llm_subscribe_impl, llm_unsubscribe_impl};
-use crate::app::AppState;
-use crate::client_config::{self, ClientApp, DetectEnv};
-use crate::crypto::sha256_hex;
-use crate::error::AppError;
-use crate::events::Sequenced;
-use crate::llm::client_watch::VERIFY_HEADER;
-use crate::llm::events::LlmEvent;
-use crate::llm::gateway::GatewayState;
-use crate::llm::store::{self, RequestLogEntry};
-use crate::secrets::redact_secrets;
 
 /// How long the loopback connect may take: a stopped gateway answers "stopped" within 3 s.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -233,7 +235,7 @@ pub async fn llm_client_verify_impl(
     client_id: &str,
     app: ClientApp,
 ) -> Result<VerifyResult, AppError> {
-    let home = client_config::home_dir()?;
+    let home = spanbay_base::platform::home_dir()?;
     llm_client_verify_in(state, client_id, app, &home).await
 }
 
@@ -253,7 +255,7 @@ pub(crate) async fn llm_client_verify_in(
             "gateway client {client_id} is revoked"
         )));
     }
-    let token = client_config::read_written_token(home, app)?.ok_or_else(|| {
+    let token = spanbay_client_config::read_written_token(home, app)?.ok_or_else(|| {
         AppError::validation(format!(
             "{}'s config holds no gateway token: connect it first",
             app.display_name()

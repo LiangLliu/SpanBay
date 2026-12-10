@@ -14,7 +14,6 @@
 //!   [`spanbay_base::secrets::SecretStore`].
 //! * Whole-file care: [`backup_database`], [`compact_database`], [`free_bytes`],
 //!   [`Db::open_or_set_aside`].
-//! * [`attachments`] — the content-addressed blob store under the data directory.
 //! * [`StorageError`] — the one error type, with the single conversion into `AppError`.
 
 /// The SQLite connection handle passed across repository boundaries. Other crates name the
@@ -22,7 +21,6 @@
 pub type DbConnection = rusqlite::Connection;
 
 pub mod agent;
-pub mod attachments;
 mod db;
 mod error;
 pub mod llm;

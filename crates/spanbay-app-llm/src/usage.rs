@@ -9,10 +9,10 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::{AppState, current_time_ms};
-use crate::error::AppError;
-use crate::llm::store::{self, UsageFailure, UsageLatency};
-use crate::llm::usage::{
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::store::{self, UsageFailure, UsageLatency};
+use spanbay_llm::llm::usage::{
     MAX_BUCKETS, MAX_TZ_OFFSET_MINUTES, SummaryContext, UsageLatencyMode, UsageQuery, UsageSource,
     UsageSummary, add_days, bucket_start_ms, local_day, local_midnight_ms, summarize,
 };
@@ -24,7 +24,7 @@ pub(super) fn free_providers(
 ) -> Result<BTreeSet<String>, AppError> {
     Ok(store::list_providers(connection)?
         .into_iter()
-        .filter(crate::llm::usage::is_free_provider)
+        .filter(spanbay_llm::llm::usage::is_free_provider)
         .map(|provider| provider.id)
         .collect())
 }

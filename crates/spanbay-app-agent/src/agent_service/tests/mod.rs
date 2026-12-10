@@ -8,17 +8,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::json;
-use spanbay_store::agent;
 
-use crate::agent::mcp::McpTransportConfig;
-use crate::agent::model::{
+use spanbay_agent::agent::mcp::McpTransportConfig;
+use spanbay_agent::agent::model::{
     AgentExportFormat, AgentMcpServer, AgentMessage, AgentMessageMeta, AgentRole, AgentSession,
     AgentSessionInput, AgentSessionPatch, AgentTarget,
 };
-use crate::app::{AppState, settings_update_impl};
-use crate::error::AppError;
-use crate::llm::hub::HubPart;
-use crate::settings::SettingsSection;
+use spanbay_app::app::{AppState, settings_update_impl};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::settings::SettingsSection;
+use spanbay_store::agent;
 
 use super::{
     AgentPageRequest, agent_mcp_server_delete_impl, agent_mcp_server_list_impl,

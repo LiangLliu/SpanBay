@@ -7,12 +7,13 @@ mod thinking;
 
 use serde_json::{Value, json};
 
+use spanbay_model::hub::*;
+use spanbay_model::wire::{Protocol, Quirks, ReasoningStyle};
+
 use super::*;
 use crate::llm::adapters::generation::claude_prefill_generation as claude_generation;
 use crate::llm::adapters::test_support::{self, tool_call as call};
 use crate::llm::adapters::{ChatCodec, EncodeCtx, InboundHint};
-use crate::llm::hub::*;
-use crate::llm::wire::{Protocol, Quirks, ReasoningStyle};
 
 pub(super) fn encode(req: &HubRequest, quirks: &Quirks) -> Value {
     test_support::encode_with(&AnthropicMessages, req, quirks)

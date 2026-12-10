@@ -9,23 +9,25 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use spanbay_store::agent;
-
-use super::tools::{builtin_available, builtin_specs, list_mcp_tools};
-use crate::agent::mcp::{
+use spanbay_agent::agent::mcp::{
     AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpStreamEvent,
     McpTool, McpTransportConfig, McpTrustState, TEST_ID_PREFIX, config_fingerprint,
     delete_server_secrets, effective_hints, externalize_transport, mcp_name_key, mcp_policy_key,
     mcp_tool_name, prune_server_secrets, resolve_transport_with_globals, tool_fingerprint,
     transport_secret_hints,
 };
-use crate::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
-use crate::agent::skills::{MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill};
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms};
-use crate::error::AppError;
-use crate::events::{EventSink, Sequenced};
-use crate::settings::Settings;
+use spanbay_agent::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
+use spanbay_agent::agent::skills::{
+    MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill,
+};
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_model::events::{EventSink, Sequenced};
+use spanbay_model::settings::Settings;
+use spanbay_store::agent;
+
+use super::tools::{builtin_available, builtin_specs, list_mcp_tools};
 
 fn validate_transport(transport: &McpTransportConfig) -> Result<(), AppError> {
     match transport {
@@ -198,7 +200,7 @@ fn server_status(state: &AppState, server: &AgentMcpServer) -> McpServerStatus {
         return McpServerStatus::NeedsReview;
     }
     // A placeholder without a stored secret or unresolved global var reports NeedsAuth.
-    let global_scopes = crate::app::current_global_scopes(state).ok();
+    let global_scopes = spanbay_app::app::current_global_scopes(state).ok();
     match resolve_transport_with_globals(
         state.secrets().as_ref(),
         &server.id,
@@ -329,7 +331,7 @@ pub fn agent_mcp_server_save_impl(
     }
     validate_transport(&server.transport)?;
     if server.id.trim().is_empty() {
-        server.id = new_entity_id("mcp");
+        server.id = prefixed_uuid_id("mcp");
     }
     server.updated_at_ms = current_time_ms();
     let previous = stored_server_with_unique_name(&*state.db().conn()?, &server)?;
@@ -453,7 +455,7 @@ pub fn agent_mcp_server_save_from_sync_impl(
     }
     validate_transport(&server.transport)?;
     if server.id.trim().is_empty() {
-        server.id = new_entity_id("mcp");
+        server.id = prefixed_uuid_id("mcp");
     }
     server.updated_at_ms = current_time_ms();
     let previous = stored_server_with_unique_name(&*state.db().conn()?, &server)?;
@@ -539,8 +541,11 @@ pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result
     {
         // The server is gone either way; a refused patch only leaves an unused entry behind.
         let patch = serde_json::json!({"agent": {"mcp_call_timeout_s": {server_id: null}}});
-        let _ =
-            crate::app::settings_update_impl(state, crate::settings::SettingsSection::Ai, &patch);
+        let _ = spanbay_app::app::settings_update_impl(
+            state,
+            spanbay_model::settings::SettingsSection::Ai,
+            &patch,
+        );
     }
     state.sync.notify_changed();
     Ok(policies)
@@ -649,7 +654,7 @@ async fn resolve_blocking(
     let secrets = Arc::clone(state.secrets());
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let scopes = crate::app::current_global_scopes(&state)?;
+        let scopes = spanbay_app::app::current_global_scopes(&state)?;
         resolve_transport_with_globals(secrets.as_ref(), &server_id, &transport, Some(&scopes))
     })
     .await
@@ -744,6 +749,18 @@ pub fn agent_skill_list_impl(
         state,
         discover_for(state, &state.settings(), workspace_dir.map(Path::new)),
     )
+}
+
+/// Discovers skill `(name, origin)` metadata without reading `SKILL.md` bodies, for config sync.
+#[must_use]
+pub fn agent_skill_refs_discover(
+    settings: &Settings,
+    managed_skills_dir: Option<&Path>,
+) -> Vec<(String, String)> {
+    discover(settings, managed_skills_dir, None, false)
+        .into_iter()
+        .map(|skill| (skill.name, skill.origin))
+        .collect()
 }
 
 /// The enabled skills only (the same folders as [`agent_skill_list_impl`]).

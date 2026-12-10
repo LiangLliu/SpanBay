@@ -4,11 +4,11 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use crate::workspace::items::{
+use spanbay_model::items::{
     MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRule, MockRuleOperator,
     MockRuleTarget, MockRulesOperator, MockServer,
 };
-use crate::workspace::models::WorkspaceId;
+use spanbay_model::models::WorkspaceId;
 
 /// Builds a mock server config with the given routes (also used by the flow runner tests).
 pub(crate) fn server(routes: Vec<MockRoute>) -> MockServer {

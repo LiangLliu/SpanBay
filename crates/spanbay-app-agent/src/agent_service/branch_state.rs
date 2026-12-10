@@ -7,7 +7,7 @@
 //! plan (task list) of a branch is the store's: it re-derives `AgentSession.todos` from the new
 //! head.
 
-use crate::app::AppState;
+use spanbay_app::app::AppState;
 
 /// The head of `session_id` moved (a branch switch, an edit, a retry, a deleted message): what the
 /// file tools last read belonged to the branch that was left.

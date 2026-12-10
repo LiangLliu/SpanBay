@@ -3,17 +3,18 @@
 
 use serde_json::Value;
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest, HubResponse,
+    HubRole, text_of,
+};
+
 use super::decode_items::{
     failure_message, finish_of, function_call_part, parse_usage, reasoning_part, unsupported_item,
     url_citation, web_search_part,
 };
 use super::options::{decode_format, decode_reasoning, decode_tool_choice, decode_tools};
 use crate::llm::adapters::{InboundHint, as_u32, parse_base64_data_url, str_of, utf16_len};
-use crate::llm::hub::{
-    HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest, HubResponse,
-    HubRole, text_of,
-};
-use spanbay_base::error::AppError;
 
 /// The hub response for an upstream reply body.
 ///

@@ -5,27 +5,28 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app::app::factory_service::prefixed_uuid_id;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::balance::RefreshTrigger;
+use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
+use spanbay_llm::llm::catalog::CatalogIndex;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::key_book::KeyState;
+use spanbay_llm::llm::presets::{self, PresetCatalog, PresetCategory, ProviderPreset};
+use spanbay_llm::llm::price_book::EffectivePriceState;
+use spanbay_llm::llm::probe::listing::{ModelKind, model_kind, role_kind};
+use spanbay_llm::llm::router::KeyScopes;
+use spanbay_llm::llm::store::{
+    self, FactSource, KeyRunState, KeyRuntime, ModelSource, ModelsListing, ModelsListingState,
+    Provider, ProviderKey, ProviderModel,
+};
+use spanbay_llm::llm::wire::{GatewayFamily, Protocol};
+
 use super::balance::llm_balance_refresh_if_due_impl;
 use super::models::llm_models_refresh_impl;
 use super::provider_draft::{self, DraftInput, Mounts, ProviderDraft};
 use super::{check_id, next_provider_position, unique_provider_id};
-use crate::app::factory_service::new_entity_id;
-use crate::app::{AppState, current_time_ms};
-use crate::error::AppError;
-use crate::llm::balance::RefreshTrigger;
-use crate::llm::capabilities::{Capability, CapabilitySource};
-use crate::llm::catalog::CatalogIndex;
-use crate::llm::events::LlmEvent;
-use crate::llm::key_book::KeyState;
-use crate::llm::presets::{self, PresetCatalog, PresetCategory, ProviderPreset};
-use crate::llm::price_book::EffectivePriceState;
-use crate::llm::probe::listing::{ModelKind, model_kind, role_kind};
-use crate::llm::router::KeyScopes;
-use crate::llm::store::{
-    self, FactSource, KeyRunState, KeyRuntime, ModelSource, ModelsListing, ModelsListingState,
-    Provider, ProviderKey, ProviderModel,
-};
-use crate::llm::wire::{GatewayFamily, Protocol};
 
 /// The text of a preset category as stored in `llm_providers.category`.
 pub(super) fn category_text(category: PresetCategory) -> String {
@@ -238,14 +239,14 @@ fn clear_default_target(state: &AppState, names_it: impl Fn(&serde_json::Value) 
     let current = serde_json::to_value(&state.settings().ai.agent.default_target)
         .unwrap_or(serde_json::Value::Null);
     if names_it(&current)
-        && let Err(error) = crate::app::settings_update_impl(
+        && let Err(error) = spanbay_app::app::settings_update_impl(
             state,
-            crate::settings::SettingsSection::Ai,
+            spanbay_model::settings::SettingsSection::Ai,
             &serde_json::json!({"agent": {"default_target": null}}),
         )
     {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Warn,
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Warn,
             "llm.providers",
             &format!(
                 "could not clear the agent default target: {}",
@@ -294,11 +295,13 @@ fn drop_agent_fallbacks_to(state: &AppState, gone: impl Fn(&str) -> bool) {
         agent_patch.insert("role_models".to_owned(), serde_json::Value::Object(roles));
     }
     let patch = serde_json::json!({ "agent": agent_patch });
-    if let Err(error) =
-        crate::app::settings_update_impl(state, crate::settings::SettingsSection::Ai, &patch)
-    {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Warn,
+    if let Err(error) = spanbay_app::app::settings_update_impl(
+        state,
+        spanbay_model::settings::SettingsSection::Ai,
+        &patch,
+    ) {
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Warn,
             "llm.providers",
             &format!(
                 "could not drop the deleted models from the agent fallbacks and roles: {}",
@@ -570,7 +573,7 @@ pub fn llm_key_save_guarded_impl(
     let now = current_time_ms();
     let creating = input.id.trim().is_empty();
     let id = if creating {
-        new_entity_id("key")
+        prefixed_uuid_id("key")
     } else {
         input.id.clone()
     };
@@ -970,7 +973,7 @@ pub fn llm_model_delete_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::catalog::{ModelRecord, apply_sync};
+    use spanbay_llm::llm::catalog::{ModelRecord, apply_sync};
     use spanbay_store::write;
 
     fn index(modalities: &[&str], context: Option<u64>) -> CatalogIndex {

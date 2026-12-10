@@ -286,7 +286,7 @@ fn lm_studio_v1_keys_and_capabilities_prefill() {
 
 #[test]
 fn preset_model_entries_fill_the_gaps_last() {
-    let preset = crate::llm::presets::presets()
+    let preset = spanbay_llm_domain::llm::presets::presets()
         .unwrap()
         .provider("deepseek")
         .unwrap();
@@ -340,7 +340,7 @@ fn the_public_page_parser_prefills_and_reports_the_cursor() {
 
 #[test]
 fn a_scanned_kind_becomes_the_same_stored_kind() {
-    use crate::llm::probe::listing::ModelKind as StoredKind;
+    use spanbay_llm_domain::llm::probe::listing::ModelKind as StoredKind;
     for (kind, stored) in [
         (ModelKind::Chat, StoredKind::Chat),
         (ModelKind::Embedding, StoredKind::Embedding),

@@ -1,9 +1,28 @@
 use std::time::Instant;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_executor::assertions::evaluate_assertions;
+use spanbay_executor::executor::{
+    AuxiliaryNetwork, CertificatePassphrases, CookieJarOutcome, ExecutionError, ExecutionResult,
+    ExecutorLimits, ExecutorOptions, OAuthTokenSource, SentRequest, StoredOAuthTokens, TlsMaterial,
+    execute_request_with_scopes,
+};
+use spanbay_executor::scripts::{ScriptLimits, ScriptPhase};
+use spanbay_model::items::ExecutedRequestSummary;
+use spanbay_model::models::{
+    HISTORY_BODY_PREVIEW_LIMIT_BYTES, HistoryCheckSummary, NetworkOptions, bounded_body_preview,
+};
+use spanbay_model::prod_guard::{guard_method_change, guard_request};
 use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
+use spanbay_model::variables::resolve_template_lenient;
+use spanbay_model::{
+    CookieJarEntry, Environment, ExecutionHistoryEntry, HistoryOrigin, HistorySource, KeyValue,
+    Request, RequestId, VariableScopes, WorkspaceId, effective_auth,
+};
 use spanbay_store::{workspace, write};
 
-use super::super::prod_guard::{guard_method_change, guard_request};
 use super::super::secret_hosts::{
     carried_secret, ensure_secret_hosts_declared, host_of_url, sent_credential_values,
 };
@@ -15,25 +34,6 @@ use super::context::{ExecutionContext, ExecutionMeta, SentCredentials, blocking}
 use super::scripts::{
     ScriptDiagnostics, apply_script_variables, persist_script_cookies, persist_variables_blocking,
     run_script_phase, script_input, script_sources,
-};
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::executor::{
-    AuxiliaryNetwork, CertificatePassphrases, CookieJarOutcome, ExecutionError, ExecutionResult,
-    ExecutorLimits, ExecutorOptions, OAuthTokenSource, SentRequest, StoredOAuthTokens, TlsMaterial,
-    execute_request_with_scopes,
-};
-use crate::logging::{LogLevel, log_line};
-use crate::scripts::{ScriptLimits, ScriptPhase};
-use crate::workspace::assertions::evaluate_assertions;
-use crate::workspace::items::ExecutedRequestSummary;
-use crate::workspace::models::{
-    HISTORY_BODY_PREVIEW_LIMIT_BYTES, HistoryCheckSummary, NetworkOptions, bounded_body_preview,
-};
-use crate::workspace::variables::resolve_template_lenient;
-use crate::workspace::{
-    CookieJarEntry, Environment, ExecutionHistoryEntry, HistoryOrigin, HistorySource, KeyValue,
-    Request, RequestId, VariableScopes, WorkspaceId, effective_auth,
 };
 
 /// A script-variable persistence failure reported with `message`, keeping the failure's category.
@@ -412,7 +412,10 @@ pub(crate) async fn run_pipeline(
                 .record(&request, context, "ScriptError", &message, 1, None)
                 .await;
             return Err(AppError::validation(message)
-                .coded(crate::error::ErrorCode::ScriptFailed, error.source.clone())
+                .coded(
+                    spanbay_base::error::ErrorCode::ScriptFailed,
+                    error.source.clone(),
+                )
                 .with_history_unsaved(unsaved));
         }
         if let Err(error) = saved {
@@ -439,7 +442,7 @@ pub(crate) async fn run_pipeline(
     request.auth = effective_auth(&request, context.collection.as_ref(), &context.folders);
     // An HTTP-mode copy of a provider request still holds the text `{{provider key}}`: nothing
     // is sent until the user adds authentication.
-    crate::workspace::ai_request::ensure_sendable(&request)?;
+    spanbay_model::ai_request::ensure_sendable(&request)?;
     let scopes = context.scopes();
     if let Some(sink) = &meta.sent_credentials {
         sink.extend(sent_credential_values(&request, &scopes));
@@ -466,7 +469,7 @@ pub(crate) async fn run_pipeline(
         // rebinding). A draft or an agent-touched request may reach loopback and
         // private hosts only when the environment declares them; a saved request the user owns
         // keeps local access (link-local and metadata are never reachable).
-        let guard = crate::executor::ResolveGuard::new(strict.then_some(pinned));
+        let guard = spanbay_executor::executor::ResolveGuard::new(strict.then_some(pinned));
         (Some(declared), Some(guard))
     } else {
         (None, None)
@@ -494,7 +497,8 @@ pub(crate) async fn run_pipeline(
             redirect_hosts,
             resolve_guard,
             oauth_tokens: {
-                let stored = crate::oauth::SecretTokens(std::sync::Arc::clone(state.secrets()));
+                let stored =
+                    spanbay_executor::oauth::SecretTokens(std::sync::Arc::clone(state.secrets()));
                 match &meta.sent_credentials {
                     Some(sink) => OAuthTokenSource::new(std::sync::Arc::new(ReportingTokens {
                         inner: stored,
@@ -522,7 +526,7 @@ pub(crate) async fn run_pipeline(
                         "a redirect to {host} was refused: {host} is not a host this environment \
                          declares"
                     ))
-                    .coded(crate::error::ErrorCode::RedirectRefused, host)
+                    .coded(spanbay_base::error::ErrorCode::RedirectRefused, host)
                 }
                 error => AppError::from(error),
             };
@@ -546,7 +550,8 @@ pub(crate) async fn run_pipeline(
 
     // A send the user stopped after the headers keeps its partial response; its cancel token has
     // fired, so the post-response scripts would only be cancelled.
-    let stopped = response.body_incomplete == Some(crate::executor::BodyIncomplete::Cancelled);
+    let stopped =
+        response.body_incomplete == Some(spanbay_executor::executor::BodyIncomplete::Cancelled);
     if !post_scripts.is_empty() && !stopped {
         let before = context.variable_scopes();
         let input = script_input(
@@ -638,7 +643,7 @@ pub(crate) async fn run_pipeline(
 /// The stored OAuth 2.0 tokens, reporting every access token a send attaches (stored, cached,
 /// refreshed or fetched during the send) to its [`SentCredentials`].
 struct ReportingTokens {
-    inner: crate::oauth::SecretTokens,
+    inner: spanbay_executor::oauth::SecretTokens,
     sink: SentCredentials,
 }
 
@@ -651,7 +656,7 @@ impl StoredOAuthTokens for ReportingTokens {
         self.inner.refresh_token(key)
     }
 
-    fn store_grant(&self, key: &str, grant: &crate::executor::TokenGrant) -> bool {
+    fn store_grant(&self, key: &str, grant: &spanbay_executor::executor::TokenGrant) -> bool {
         self.inner.store_grant(key, grant)
     }
 

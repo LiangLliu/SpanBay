@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/spanbay-base",
+    "crates/spanbay-attachments",
     "crates/spanbay-response",
     "crates/spanbay-model",
     "crates/spanbay-executor",

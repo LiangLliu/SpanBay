@@ -276,6 +276,12 @@ pub enum TlsCertificateError {
     MissingHostPattern,
 }
 
+impl From<TlsCertificateError> for spanbay_base::error::AppError {
+    fn from(error: TlsCertificateError) -> Self {
+        Self::validation(error.to_string())
+    }
+}
+
 /// A CA or client TLS certificate configuration scoped to a workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TlsCertificate {

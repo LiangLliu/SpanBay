@@ -204,14 +204,14 @@ fn store_request_proxy_password(
             password: Some(password),
             ..
         }) => {
-            let reference = proxy_url::request_secret(request.id.as_str());
+            let reference = spanbay_model::credentials::request_secret(request.id.as_str());
             secrets::put(tx, &reference, &password, spanbay_base::time::now_ms())?;
         }
         Some(proxy_url::Split {
             is_masked: true, ..
         }) => {}
         _ if may_have_proxy_secret => {
-            let reference = proxy_url::request_secret(request.id.as_str());
+            let reference = spanbay_model::credentials::request_secret(request.id.as_str());
             if secrets::get(tx, &reference)?.is_some() {
                 secrets::delete(tx, &reference)?;
             }
@@ -232,7 +232,7 @@ fn hydrate_request_proxy(
     if !proxy_url::split(url).is_masked {
         return Ok(());
     }
-    let reference = proxy_url::request_secret(request.id.as_str());
+    let reference = spanbay_model::credentials::request_secret(request.id.as_str());
     if let Some(password) = secrets::get(connection, &reference)? {
         request.network_options.proxy_url = Some(proxy_url::restore(url, &password));
     }
@@ -372,7 +372,7 @@ fn hydrate_requests_proxy(
     }
     let refs: Vec<String> = masked_indices
         .iter()
-        .map(|&idx| proxy_url::request_secret(requests[idx].id.as_str()))
+        .map(|&idx| spanbay_model::credentials::request_secret(requests[idx].id.as_str()))
         .collect();
     let refs_json = serde_json::to_string(&refs)?;
     let mut statement = connection.prepare_cached(
@@ -388,7 +388,7 @@ fn hydrate_requests_proxy(
     }
     for idx in masked_indices {
         let req = &mut requests[idx];
-        let reference = proxy_url::request_secret(req.id.as_str());
+        let reference = spanbay_model::credentials::request_secret(req.id.as_str());
         if let (Some(url), Some(pw)) = (
             req.network_options.proxy_url.as_deref(),
             passwords.get(&reference),
@@ -565,7 +565,7 @@ pub fn delete_request(
         .prepare_cached("DELETE FROM requests WHERE workspace_id = ?1 AND id = ?2")?
         .execute(params![workspace_id.as_str(), id.as_str()])?;
     if affected_rows > 0 {
-        secrets::delete(tx, &proxy_url::request_secret(id.as_str()))?;
+        secrets::delete(tx, &spanbay_model::credentials::request_secret(id.as_str()))?;
     }
 
     Ok(affected_rows > 0)

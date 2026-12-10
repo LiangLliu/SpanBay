@@ -4,11 +4,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::probe::test_support::{Reply, Seen, openai_fake};
+
 use super::support::{
     Collect, empty_input, healthy, model_of, open_state, quick, run, run_ok, standard, upstream,
 };
-use crate::error::AppError;
-use crate::llm::probe::test_support::{Reply, Seen, openai_fake};
 use crate::{ProbeEvent, llm_probe_results_impl, llm_probe_run_impl};
 
 fn switchable(broken: &Arc<AtomicBool>) -> impl Fn(&Seen) -> Reply + Send + Sync + 'static {
@@ -47,9 +48,10 @@ async fn retry_failed_reruns_only_failed_cells_and_links_previous_run() {
     let (second, _) = run_ok(&state, retry(&first.run_id)).await;
     assert_eq!((second.total, second.passed), (6, 6));
     assert_eq!(a.gets().len(), gets);
-    let second_row = crate::llm::store::get_probe_run(&state.db().conn().unwrap(), &second.run_id)
-        .unwrap()
-        .unwrap();
+    let second_row =
+        spanbay_llm::llm::store::get_probe_run(&state.db().conn().unwrap(), &second.run_id)
+            .unwrap()
+            .unwrap();
     assert_eq!(
         second_row.previous_run_id.as_deref(),
         Some(first.run_id.as_str())
@@ -73,7 +75,7 @@ async fn stop_then_run_remaining_finishes_untested_cells_and_rejects_aliases() {
             {
                 state.cancellations.cancel("stop");
             }
-            crate::events::EventSink::emit(&events, event)
+            spanbay_model::events::EventSink::emit(&events, event)
         };
         let mut input = quick(a.items(&["m1", "m2", "m3"]));
         input.concurrency = Some(1);

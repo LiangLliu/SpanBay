@@ -1,5 +1,6 @@
+use spanbay_model::wire::Protocol;
+
 use super::*;
-use crate::llm::wire::Protocol;
 
 #[test]
 fn the_embedded_presets_parse_and_every_enum_value_maps_to_a_variant() {
@@ -55,7 +56,7 @@ fn preset_ids_are_unique_and_each_protocol_appears_once_per_provider() {
 
 #[test]
 fn resolved_urls_match_the_documented_conventions() {
-    use crate::llm::wire::{EndpointUrlMode::Standard, endpoint_url};
+    use spanbay_model::wire::{EndpointUrlMode::Standard, endpoint_url};
     let catalog = presets().unwrap();
     let openai = catalog.provider("openai").unwrap();
     assert_eq!(

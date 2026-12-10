@@ -8,14 +8,15 @@ mod stream_frames;
 
 use serde_json::{Value, json};
 
-use super::*;
-use crate::llm::adapters::test_support;
-use crate::llm::hub::{
+use spanbay_model::hub::{
     HubCitation, HubDocument, HubDocumentSource, HubEffort, HubEvent, HubFinish, HubImage,
     HubMessage, HubNativeTool, HubPart, HubReasoning, HubRequest, HubResponse, HubResponseFormat,
     HubRole, HubTool, HubToolChoice, HubUsage, collect_events,
 };
-use crate::llm::wire::{Protocol, Quirks, ReasoningStyle};
+use spanbay_model::wire::{Protocol, Quirks, ReasoningStyle};
+
+use super::*;
+use crate::llm::adapters::test_support;
 
 pub(super) use test_support::tool_call;
 

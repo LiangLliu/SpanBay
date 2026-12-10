@@ -7,13 +7,16 @@
 //! and pushes the new gateway status (the active client count). Connecting a
 //! tool's config file (which creates or rotates clients too) is `client_writers`.
 
+use spanbay_app::app::{AppState, settings_update_impl};
+use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::store::{
+    self, ClientInput, ClientPolicyInput, ClientWithToken, GatewayClient,
+};
+use spanbay_model::settings::SettingsSection;
+
 use super::current_time_ms;
-use crate::app::{AppState, settings_update_impl};
-use crate::error::AppError;
-use crate::llm::events::LlmEvent;
-use crate::llm::store::{self, ClientInput, ClientPolicyInput, ClientWithToken, GatewayClient};
-use crate::logging::{LogLevel, log_line};
-use crate::settings::SettingsSection;
 
 /// Refreshes what depends on the client list after a change: the gateway's token cache, the LAN
 /// rule (when no active client is left LAN serving is turned off, restarted on loopback and
@@ -151,7 +154,7 @@ pub fn llm_gateway_client_revoke_impl(
 /// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for an active client.
 pub fn llm_gateway_client_delete_impl(state: &AppState, client_id: &str) -> Result<(), AppError> {
     let apps = state.db().write(|tx| -> Result<_, AppError> {
-        let apps: Vec<crate::client_config::ClientApp> = store::latest_applied(tx, client_id)?
+        let apps: Vec<spanbay_llm::llm::records::ClientApp> = store::latest_applied(tx, client_id)?
             .into_iter()
             .map(|entry| entry.app)
             .collect();
@@ -161,7 +164,7 @@ pub fn llm_gateway_client_delete_impl(state: &AppState, client_id: &str) -> Resu
     })?;
     // The backups live in the data folder; an in-memory state (tests) has none to prune.
     if state.data_dirs().is_some()
-        && let Ok(home) = crate::client_config::home_dir()
+        && let Ok(home) = spanbay_base::platform::home_dir()
     {
         let mut apps = apps;
         apps.dedup();

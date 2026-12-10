@@ -13,15 +13,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use spanbay_store::workspace;
-
-use crate::logging::{LogLevel, log_line};
-use crate::workspace::items::ExecutedRequestSummary;
-use crate::workspace::items::MockServer;
-use crate::workspace::models::{
+use spanbay_model::items::ExecutedRequestSummary;
+use spanbay_model::items::MockServer;
+use spanbay_model::models::{
     ExecutionHistoryEntry, ExecutionHistoryResultKind, HISTORY_BODY_PREVIEW_LIMIT_BYTES,
-    HistoryEntryId, HistoryOriginRef, HistorySource, HttpMethod, KeyValue, WorkspaceId,
-    bounded_body_preview, capped_masked_headers,
+    HistoryEntryId, HistoryOriginRef, HistorySource, HttpMethod, KeyValue, bounded_body_preview,
+    capped_masked_headers,
 };
 
 use super::http::ParsedRequest;
@@ -59,19 +56,12 @@ pub struct MockHistoryWriter {
 }
 
 impl MockHistoryWriter {
-    /// A writer persisting into `db` (one connection borrow per batch).
+    /// A writer with `capacity` queue slots handing each batch to `persist` (the store-backed
+    /// writer in `spanbay-app` and the tests share this path).
     ///
     /// # Errors
     /// The writer thread could not be spawned.
-    pub fn with_db(db: spanbay_store::Db) -> std::io::Result<Self> {
-        Self::spawn(HISTORY_QUEUE_CAPACITY, move |rows| {
-            persist_rows(&db, rows);
-        })
-    }
-
-    /// A writer with `capacity` queue slots handing each batch to `persist` (the store-backed
-    /// writer and the tests share this path).
-    pub(super) fn spawn(
+    pub fn spawn(
         capacity: usize,
         persist: impl FnMut(&[ExecutionHistoryEntry]) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -158,52 +148,6 @@ fn run(receiver: &Receiver<Message>, mut persist: impl FnMut(&[ExecutionHistoryE
         if let Some(ack) = barrier {
             let _ = ack.send(());
         }
-    }
-}
-
-/// Writes one batch in one transaction, skipping rows whose workspace was deleted meanwhile
-/// (their foreign key would fail the whole batch). A failed write is logged and dropped: history
-/// is best effort and must never disturb the mock.
-fn persist_rows(db: &spanbay_store::Db, rows: &[ExecutionHistoryEntry]) {
-    let result = db.write(|tx| {
-        let mut known: Vec<(&WorkspaceId, bool)> = Vec::new();
-        for row in rows {
-            if known.iter().all(|(id, _)| *id != &row.workspace_id) {
-                let exists = workspace::get_workspace(tx, &row.workspace_id)
-                    .ok()
-                    .flatten()
-                    .is_some();
-                known.push((&row.workspace_id, exists));
-            }
-        }
-        let is_live = |row: &ExecutionHistoryEntry| {
-            known
-                .iter()
-                .any(|(id, exists)| *exists && *id == &row.workspace_id)
-        };
-        // Mock rows prune to HISTORY_MOCK_RETENTION; `retention` only budgets the other sources.
-        if rows.iter().all(is_live) {
-            workspace::save_execution_history_batch(
-                tx,
-                rows,
-                workspace::HISTORY_RETENTION_PER_WORKSPACE,
-            )
-        } else {
-            let live: Vec<ExecutionHistoryEntry> =
-                rows.iter().filter(|row| is_live(row)).cloned().collect();
-            workspace::save_execution_history_batch(
-                tx,
-                &live,
-                workspace::HISTORY_RETENTION_PER_WORKSPACE,
-            )
-        }
-    });
-    if let Err(error) = result {
-        log_line(
-            LogLevel::Warn,
-            "mock.history",
-            &format!("could not record {} mock hits: {error}", rows.len()),
-        );
     }
 }
 

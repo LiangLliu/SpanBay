@@ -4,8 +4,9 @@
 
 use serde_json::Value;
 
+use spanbay_model::capabilities::{Capability, CapabilitySource, ModelCapabilities};
+
 use super::ModelKind;
-use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
 
 /// The strings of an array value; nothing for anything else.
 fn str_items(value: Option<&Value>) -> impl Iterator<Item = &str> {

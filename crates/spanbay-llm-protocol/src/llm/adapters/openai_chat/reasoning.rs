@@ -2,9 +2,10 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_model::hub::{HubEffort, HubReasoning};
+use spanbay_model::wire::ReasoningStyle;
+
 use crate::llm::adapters::{effort_str, parse_effort, to_u32};
-use crate::llm::hub::{HubEffort, HubReasoning};
-use crate::llm::wire::ReasoningStyle;
 
 /// Writes the reasoning request in the provider's `style`; nothing when no control is set.
 pub(super) fn encode_reasoning(

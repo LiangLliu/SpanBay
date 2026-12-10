@@ -6,16 +6,16 @@
 //! keeps waiting. Edited arguments are only syntax-checked here; the run validates
 //! them with the tool before running anything.
 
+use spanbay_agent::agent::approvals::{ApprovalAnswer, RuleContext};
+use spanbay_agent::agent::gate::{GateAnswer, GatePayload};
+use spanbay_agent::agent::model::{
+    AgentQuestionAnswer, AgentToolPolicy, ApprovalDecision, ApprovalScope,
+};
+use spanbay_agent::agent::permissions::{PermissionAction, PermissionRule};
+use spanbay_agent::agent::tools::ask_user;
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
 use spanbay_store::agent;
-
-use crate::agent::approvals::{ApprovalAnswer, RuleContext};
-use crate::agent::gate::{GateAnswer, GatePayload};
-use crate::agent::model::{AgentQuestionAnswer, AgentToolPolicy, ApprovalDecision, ApprovalScope};
-use crate::agent::permissions::{PermissionAction, PermissionRule};
-use crate::agent::tools::ask_user;
-use crate::error::AppError;
-
-use crate::app::AppState;
 
 /// What an answer leaves behind.
 enum Remembered {

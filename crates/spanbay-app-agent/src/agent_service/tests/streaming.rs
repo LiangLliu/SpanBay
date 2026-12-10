@@ -8,14 +8,14 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::run::{chat, input, wait_until, world};
-use super::upstream::Reply;
-use crate::agent::dto::AgentSubscribeTarget;
-use crate::agent::model::{AgentEnvelope, AgentEvent};
-use crate::settings::ToolApproval;
-use crate::test_upstream::sse;
+use spanbay_agent::agent::dto::AgentSubscribeTarget;
+use spanbay_agent::agent::model::{AgentEnvelope, AgentEvent};
+use spanbay_app::test_upstream::sse;
+use spanbay_model::settings::ToolApproval;
 
 use super::super::{agent_run_start_impl, agent_run_subscribe_impl};
+use super::run::{chat, input, wait_until, world};
+use super::upstream::Reply;
 
 const GAP_MS: u64 = 250;
 

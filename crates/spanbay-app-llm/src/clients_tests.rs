@@ -3,6 +3,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+
+use spanbay_app::app::settings_update_impl;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::store::{ClientInput, ClientLimits, ClientPolicyInput};
+use spanbay_model::settings::SettingsSection;
 use spanbay_store::write;
 
 use super::uc_support::{Fx, chat, post, upstream_saying, watch_rows, watch_status};
@@ -11,10 +16,6 @@ use super::{
     llm_gateway_client_list_impl, llm_gateway_client_revoke_impl, llm_gateway_client_rotate_impl,
     llm_gateway_client_set_policy_impl, llm_gateway_client_update_impl, llm_gateway_status_impl,
 };
-use crate::app::settings_update_impl;
-use crate::error::AppError;
-use crate::llm::store::{ClientInput, ClientLimits, ClientPolicyInput};
-use crate::settings::SettingsSection;
 
 fn all(name: &str) -> ClientInput {
     ClientInput {
@@ -227,8 +228,8 @@ fn updating_to_a_taken_name_or_an_unknown_client_fails() {
 
 #[test]
 fn every_change_publishes_status_counts_and_clients_changed() {
-    use crate::events::Sequenced;
-    use crate::llm::events::LlmEvent;
+    use spanbay_llm::llm::events::LlmEvent;
+    use spanbay_model::events::Sequenced;
     let fx = Fx::new();
     let seen = watch_status(&fx);
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -319,7 +320,7 @@ async fn a_client_that_was_never_armed_is_not_watched() {
 
 fn connect_codex(model: &str, extend: Option<bool>) -> super::ClientConnectInput {
     super::ClientConnectInput {
-        app: crate::client_config::ClientApp::Codex,
+        app: spanbay_llm::llm::records::ClientApp::Codex,
         alias: Some(model.to_owned()),
         fast_alias: None,
         client_name: None,
@@ -338,9 +339,12 @@ async fn reconnecting_with_a_new_model_joins_it_into_the_allow_list_unless_decli
     fx.provider("Relay", upstream.port, &["m1", "m2", "m3"]);
     let port = fx.start();
     let token = || {
-        crate::client_config::read_written_token(&fx.home, crate::client_config::ClientApp::Codex)
-            .unwrap()
-            .unwrap()
+        spanbay_client_config::read_written_token(
+            &fx.home,
+            spanbay_llm::llm::records::ClientApp::Codex,
+        )
+        .unwrap()
+        .unwrap()
     };
     let first = super::client_writers::llm_client_connect_in(
         &fx.state,
@@ -396,7 +400,7 @@ async fn connect_maps_unknown_names_only_when_asked_and_the_first_one_starts_on_
     fx.provider("Relay", upstream.port, &["m1"]);
     assert!(!fx.state.settings().ai.gateway.enabled_on_start);
     let claude = super::ClientConnectInput {
-        app: crate::client_config::ClientApp::ClaudeCode,
+        app: spanbay_llm::llm::records::ClientApp::ClaudeCode,
         ..connect_codex("Relay/m1", None)
     };
     let connected =
@@ -425,8 +429,8 @@ async fn update_address_rewrites_the_port_and_keeps_the_token() {
         &fx.home,
     )
     .unwrap();
-    let app = crate::client_config::ClientApp::Codex;
-    let before = crate::client_config::read_written_token(&fx.home, app)
+    let app = spanbay_llm::llm::records::ClientApp::Codex;
+    let before = spanbay_client_config::read_written_token(&fx.home, app)
         .unwrap()
         .unwrap();
     // The port moves after the tool was written.
@@ -446,7 +450,7 @@ async fn update_address_rewrites_the_port_and_keeps_the_token() {
     let applied =
         super::client_writers::llm_client_rewrite_address_in(&fx.state, app, &fx.home).unwrap();
     assert!(!applied.files.is_empty());
-    let after = crate::client_config::read_written_token(&fx.home, app)
+    let after = spanbay_client_config::read_written_token(&fx.home, app)
         .unwrap()
         .unwrap();
     assert_eq!(before, after, "the token is not rotated");
@@ -465,7 +469,7 @@ async fn update_address_rewrites_the_port_and_keeps_the_token() {
 }
 
 /// A Connect of `app` for the client named `name` with model `Relay/m1`.
-fn connect_as(app: crate::client_config::ClientApp, name: &str) -> super::ClientConnectInput {
+fn connect_as(app: spanbay_llm::llm::records::ClientApp, name: &str) -> super::ClientConnectInput {
     super::ClientConnectInput {
         app,
         client_name: Some(name.to_owned()),
@@ -475,7 +479,8 @@ fn connect_as(app: crate::client_config::ClientApp, name: &str) -> super::Client
 
 #[test]
 fn a_rotation_whose_write_fails_puts_the_other_tools_back_and_keeps_the_old_token() {
-    use crate::client_config::{ClientApp, read_written_token};
+    use spanbay_client_config::read_written_token;
+    use spanbay_llm::llm::records::ClientApp;
     let fx = Fx::new();
     fx.provider("Relay", 1, &["m1"]);
     let first = super::client_writers::llm_client_connect_in(
@@ -509,7 +514,7 @@ fn a_rotation_whose_write_fails_puts_the_other_tools_back_and_keeps_the_old_toke
 
 #[test]
 fn a_file_another_client_took_over_is_skipped_and_leaves_the_ledger() {
-    use crate::client_config::ClientApp;
+    use spanbay_llm::llm::records::ClientApp;
     let fx = Fx::new();
     fx.provider("Relay", 1, &["m1"]);
     let a = super::client_writers::llm_client_connect_in(
@@ -532,7 +537,7 @@ fn a_file_another_client_took_over_is_skipped_and_leaves_the_ledger() {
     assert!(rotated.files.updated.is_empty());
     assert_eq!(rotated.files.skipped.len(), 1, "{:?}", rotated.files);
     assert!(
-        crate::llm::store::latest_applied(&fx.state.db().conn().unwrap(), &a.client.id)
+        spanbay_llm::llm::store::latest_applied(&fx.state.db().conn().unwrap(), &a.client.id)
             .unwrap()
             .is_empty()
     );
@@ -540,7 +545,7 @@ fn a_file_another_client_took_over_is_skipped_and_leaves_the_ledger() {
     let inspected = super::client_writers::llm_client_inspect_in(
         &fx.state,
         ClientApp::Codex,
-        &crate::client_config::DetectEnv::system(&fx.home),
+        &spanbay_client_config::DetectEnv::system(&fx.home),
     )
     .unwrap();
     assert_eq!(inspected.client_name.as_deref(), Some("B"));
@@ -548,7 +553,8 @@ fn a_file_another_client_took_over_is_skipped_and_leaves_the_ledger() {
 
 #[test]
 fn restore_original_asks_first_then_disconnects_the_tool_for_every_client() {
-    use crate::client_config::{ClientApp, RestoreOutcome};
+    use spanbay_client_config::RestoreOutcome;
+    use spanbay_llm::llm::records::ClientApp;
     let fx = Fx::new();
     fx.provider("Relay", 1, &["m1"]);
     std::fs::create_dir_all(fx.home.join(".codex")).unwrap();
@@ -599,7 +605,7 @@ fn restore_original_asks_first_then_disconnects_the_tool_for_every_client() {
 
 #[test]
 fn a_write_after_purging_keeps_no_spanbay_content_as_the_original() {
-    use crate::client_config::ClientApp;
+    use spanbay_llm::llm::records::ClientApp;
     let fx = Fx::new();
     fx.provider("Relay", 1, &["m1"]);
     let config = fx.home.join(".codex/config.toml");
@@ -709,8 +715,8 @@ async fn client_limits_refuse_over_the_minute_and_after_expiry() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402() {
-    use crate::llm::gateway::tests::{Canned, Fake, Reply, Step, canned_json, canned_sse};
-    use crate::llm::wire::Protocol;
+    use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, Step, canned_json, canned_sse};
+    use spanbay_llm::llm::wire::Protocol;
     let mut steps = canned_sse(Protocol::OpenaiChat, "m", &Canned::text(&["one", "two"]));
     // Every content frame first, then the stream stays open a while before it ends.
     let end = steps.len() - 1;
@@ -776,26 +782,27 @@ async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402()
 
     // Spend of the client's gateway rows today, priced in the budget's currency, is over it.
     fx.state.llm().set_tz_offset_minutes(0);
-    let day = crate::llm::usage::local_day(crate::app::current_time_ms(), 0);
-    let row = |client_id: &str, currency: &str, cost_micro: i64| crate::llm::usage::RollupDelta {
-        day: day.clone(),
-        source: "gateway".to_owned(),
-        provider_id: "relay".to_owned(),
-        key_id: "k".to_owned(),
-        model: "m1".to_owned(),
-        client_id: client_id.to_owned(),
-        alias: String::new(),
-        currency: currency.to_owned(),
-        requests: 1,
-        ok_requests: 1,
-        input_tokens: 1,
-        output_tokens: 1,
-        cached_tokens: 0,
-        cache_write_tokens: 0,
-        reasoning_tokens: 0,
-        cost_micro,
-        failure_kind: None,
-    };
+    let day = spanbay_llm::llm::usage::local_day(spanbay_app::app::current_time_ms(), 0);
+    let row =
+        |client_id: &str, currency: &str, cost_micro: i64| spanbay_llm::llm::usage::RollupDelta {
+            day: day.clone(),
+            source: "gateway".to_owned(),
+            provider_id: "relay".to_owned(),
+            key_id: "k".to_owned(),
+            model: "m1".to_owned(),
+            client_id: client_id.to_owned(),
+            alias: String::new(),
+            currency: currency.to_owned(),
+            requests: 1,
+            ok_requests: 1,
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            cost_micro,
+            failure_kind: None,
+        };
     {
         let store = fx.state.db().conn().unwrap();
         let id = created.client.id.as_str();
@@ -808,7 +815,7 @@ async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402()
         .map(|(client_id, currency, cost)| row(client_id, currency, cost))
         .collect();
         write(&store, |tx| {
-            crate::llm::store::upsert_rollup_batch(tx, &deltas)
+            spanbay_llm::llm::store::upsert_rollup_batch(tx, &deltas)
         })
         .unwrap();
     }

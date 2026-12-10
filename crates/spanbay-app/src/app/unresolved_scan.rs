@@ -10,14 +10,14 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use spanbay_store::workspace;
 
-use crate::error::AppError;
-use crate::executor::{auth_templates, body_templates, template_tokens};
-use crate::workspace::{
+use spanbay_base::error::AppError;
+use spanbay_executor::executor::{auth_templates, body_templates, template_tokens};
+use spanbay_model::{
     Collection, EnvironmentId, EnvironmentVariable, Flow, Folder, HttpMethod, Request, WorkspaceId,
     effective_auth,
 };
+use spanbay_store::workspace;
 
 use super::AppState;
 
@@ -166,7 +166,7 @@ pub fn environment_unresolved_scan_impl(
         for name in request_tokens_with_auth(request, &resolved_auth) {
             // Explicit `global.KEY` resolves strictly against Active Global Profile -> Global Vault.
             let bound = if let Some(global_key) =
-                name.strip_prefix(crate::workspace::variables::GLOBAL_NAMESPACE_PREFIX)
+                name.strip_prefix(spanbay_model::variables::GLOBAL_NAMESPACE_PREFIX)
             {
                 if global_key.is_empty() {
                     None
@@ -239,7 +239,7 @@ pub fn request_tokens(request: &Request) -> Vec<String> {
 
 pub(crate) fn request_tokens_with_auth(
     request: &Request,
-    auth: &crate::workspace::AuthConfig,
+    auth: &spanbay_model::AuthConfig,
 ) -> Vec<String> {
     let mut texts: Vec<&str> = vec![request.url.as_str()];
     for row in request

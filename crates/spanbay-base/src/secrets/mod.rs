@@ -14,10 +14,11 @@ mod redact;
 mod tests;
 
 pub use redact::{
-    CLIENT_TOKEN_PREFIX, ELIDED, MIN_OPAQUE_SEGMENT_CHARS, MIN_REDACTION_CHARS, REDACT_HEADERS,
-    REDACT_JSON_KEYS, REDACT_QUERY_KEYS, REDACTED, is_credential_key_name, is_secret_header_name,
-    is_token_shaped, mask_secrets, redact_json, redact_known_values, redact_secrets,
-    redact_url_path,
+    CLIENT_TOKEN_PREFIX, ELIDED, MASKED_HEADER_VALUE, MIN_OPAQUE_SEGMENT_CHARS,
+    MIN_REDACTION_CHARS, REDACT_HEADERS, REDACT_JSON_KEYS, REDACT_QUERY_KEYS, REDACTED,
+    is_credential_key_name, is_secret_header_name, is_token_shaped, mask_cookie_header,
+    mask_credential_header, mask_secrets, mask_sensitive_header, redact_json, redact_known_values,
+    redact_secrets, redact_url_path,
 };
 
 use serde::{Deserialize, Serialize};

@@ -11,6 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
+use spanbay_base::time::now_ms;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_llm::llm::hub::text_of;
 
@@ -24,8 +25,6 @@ use super::{
     AskInfo, CANCEL_GRACE, CallAudit, MAX_PARALLEL_CALLS, RunHost, ToolCall, ToolPlan, Verdict,
     approval_timed_out_text, unrun_text,
 };
-
-use spanbay_base::time::now_ms;
 
 /// How one call ended, before it is stored.
 struct Settled {
@@ -95,7 +94,7 @@ const FOLDER_DATA_TOOLS: [&str; 6] = [
     "grep",
     "glob",
     "list_dir",
-    super::super::tools::shell_meta::SHELL,
+    super::super::tools::shell::SHELL,
     "shell_output",
 ];
 

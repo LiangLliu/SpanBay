@@ -208,7 +208,7 @@ fn no_backup_ever_appears_beside_the_tools_config() {
         // A second, different apply replaces existing files and so makes backups.
         apply_req(&home, &request(app, Some("two")), None, at(5)).unwrap();
         assert!(!home.backups(app).is_empty(), "{app:?}");
-        for file in app.files(&home.0) {
+        for file in crate::tool_files(app, &home.0) {
             let dir = file.parent().unwrap();
             let names: Vec<String> = fs::read_dir(dir)
                 .unwrap()

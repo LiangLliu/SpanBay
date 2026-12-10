@@ -21,22 +21,25 @@ pub mod rules;
 pub mod traffic;
 pub mod traffic_actions;
 
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
+
 use spanbay_desktop::core::app::{
     ClientInspectDto, FallbackCandidate, GatewayOverviewDto, GatewayRule, ManagedTool,
     ProviderModelView, ProviderView, RoutePreview, VerifyResult, settings_get_impl,
 };
-use spanbay_desktop::core::client_config::{ClientApp, DetectedClient, DetectedSnippetClient};
+use spanbay_desktop::core::client_config::{DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
+use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::core::llm::store::{GatewayClient, ModelRef, RequestLogEntry};
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::state::SettingsSection;
-use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
 
 use crate::bridge::runtime;
 use crate::ui::{
@@ -46,7 +49,6 @@ use crate::ui::{
     toolbar_strip, v_col,
 };
 use crate::views::providers::format::format_uptime;
-
 use connect_sheet::ConnectClientSheet;
 use traffic_actions::GatewayTrafficFilter;
 

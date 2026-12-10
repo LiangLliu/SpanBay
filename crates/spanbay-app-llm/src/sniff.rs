@@ -9,19 +9,20 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::catalog::CatalogIndex;
+use spanbay_llm::llm::safe_http::SafeHttp;
+use spanbay_llm::llm::sniff::{
+    SniffEvent, SniffInput, SniffReport, SniffWarning, UrlHostClass, normalize_base_url,
+};
+use spanbay_llm::llm::store;
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::events::EventSink;
 use spanbay_store::{DbConnection as Connection, workspace};
 
 use super::{AppState, safe_http_for};
-pub(super) use crate::app::sniff_runner::{SniffScanParams, run_sniff_scan, sniff_error};
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::llm::catalog::CatalogIndex;
-use crate::llm::safe_http::SafeHttp;
-use crate::llm::sniff::{
-    SniffEvent, SniffInput, SniffReport, SniffWarning, UrlHostClass, normalize_base_url,
-};
-use crate::llm::store;
-use crate::llm::wire::Protocol;
+pub(super) use crate::sniff_runner::{SniffScanParams, run_sniff_scan, sniff_error};
 
 /// The address the user typed, normalised by core, for the wizard's live
 /// hints. Pure: nothing is requested.
@@ -283,8 +284,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::app::settings_update_impl;
-    use crate::settings::SettingsSection;
+    use spanbay_app::app::settings_update_impl;
+    use spanbay_model::settings::SettingsSection;
 
     fn state(proxy: &str, no_proxy: &[&str]) -> AppState {
         let state = AppState::open_in_memory().expect("state");

@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use spanbay_base::error::AppError;
+
 use crate::app::current_time_ms;
-use crate::error::AppError;
 
 /// Default quiet window before an automatic config export fires.
 pub const AUTO_EXPORT_DEBOUNCE: Duration = Duration::from_secs(2);

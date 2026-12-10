@@ -2,11 +2,12 @@
 //! persistence.
 
 use serde_json::{Value, json};
+
+use spanbay_base::error::AppError;
 use spanbay_store::workspace;
 
 use super::*;
 use crate::app::{AppState, workspace_create_impl};
-use crate::error::AppError;
 
 fn request(id: &str, name: &str) -> Request {
     let mut request = Request::new(id, "ws_s", "Named", "https://x.test/a").unwrap();
@@ -320,7 +321,7 @@ fn load_reads_a_payload_the_opaque_command_stored_and_rejects_unreadable_ones() 
 fn parse_refuses_a_payload_over_the_storage_limit_before_reading_it() {
     let text = format!(
         r#"{{"version":1,"tabs":[],"pad":"{}"}}"#,
-        "x".repeat(crate::workspace::MAX_TAB_SESSION_BYTES)
+        "x".repeat(spanbay_store::workspace::MAX_TAB_SESSION_BYTES)
     );
     let Err(AppError::Validation { message, .. }) = tab_session_parse(&text) else {
         panic!("an oversized payload must be a Validation error");

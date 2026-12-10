@@ -7,19 +7,18 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_agent::agent_service::agent_skill_refs_discover;
+use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_model::settings::Settings;
 use spanbay_store::{workspace, write};
 
-use crate::error::AppError;
-use crate::settings::Settings;
 use crate::sync::{
     self, EntityId, Ledger, StoredStatus, SyncChange, SyncChoice, SyncErrorKind, SyncExportResult,
     SyncImportOptions, SyncImportResult, SyncKind, SyncKindCount, SyncPreview, SyncStatus,
 };
-
-use crate::agent::skills::discover;
-use crate::app::{AppState, current_time_ms};
-
 /// The directory to use: the explicit argument, else `settings.sync.directory`.
 fn resolve_directory(directory: Option<String>, settings: &Settings) -> Result<PathBuf, AppError> {
     let chosen = directory
@@ -35,12 +34,7 @@ fn resolve_directory(directory: Option<String>, settings: &Settings) -> Result<P
 
 /// Local data as sync documents. Skill folders are scanned before the snapshot opens.
 fn snapshot(state: &AppState, settings: &Settings) -> Result<Vec<sync::Doc>, AppError> {
-    let skills = discover(
-        settings,
-        state.agent.managed_skills_dir.as_deref(),
-        None,
-        false,
-    );
+    let skills = agent_skill_refs_discover(settings, state.agent.managed_skills_dir.as_deref());
     // One snapshot: the export never mixes rows from before and after a concurrent write.
     state
         .db()
@@ -296,7 +290,7 @@ pub(crate) fn auto_export_on_store(
         return Ok(false);
     }
     let dir = Path::new(&settings.sync.directory);
-    let skills = discover(&settings, managed_skills_dir, None, false);
+    let skills = agent_skill_refs_discover(&settings, managed_skills_dir);
     let docs = {
         let store = db.conn()?;
         sync::collect_local(&store, &settings, &skills)
@@ -329,7 +323,7 @@ fn content_token(incoming: &[sync::Doc]) -> String {
             ))
         })
         .collect();
-    crate::crypto::sha256_hex(lines.into_iter().collect::<String>().as_bytes())
+    spanbay_base::crypto::sha256_hex(lines.into_iter().collect::<String>().as_bytes())
 }
 
 /// Reads `directory` and compares it with the local data.
@@ -790,7 +784,7 @@ mod folder_tests {
             .write(|tx| {
                 workspace::save_workspace(
                     tx,
-                    &crate::workspace::Workspace::new("ws1", "One").expect("ws"),
+                    &spanbay_model::Workspace::new("ws1", "One").expect("ws"),
                 )
             })
             .expect("save ws");

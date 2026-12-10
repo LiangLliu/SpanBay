@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-app"
-description = "The composition root (AppState) and the request, workspace, Flow, Mock, settings and system use-cases, and request code-snippet generation."
+description = "The composition root (AppState) and the request, workspace, Flow, Mock, settings, response-body cache and system use-cases."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ workspace = true
 test-support = []
 
 [dependencies]
+spanbay-attachments = { path = "../spanbay-attachments" }
 spanbay-base = { path = "../spanbay-base" }
 spanbay-response = { path = "../spanbay-response" }
 spanbay-model = { path = "../spanbay-model" }
@@ -22,9 +23,9 @@ spanbay-workbench = { path = "../spanbay-workbench" }
 spanbay-llm = { path = "../spanbay-llm" }
 spanbay-agent = { path = "../spanbay-agent" }
 base64.workspace = true
+bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
-percent-encoding.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -38,7 +39,6 @@ spanbay-executor = { path = "../spanbay-executor", features = ["test-support"] }
 spanbay-llm = { path = "../spanbay-llm", features = ["test-support"] }
 spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
-bytes.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lib]

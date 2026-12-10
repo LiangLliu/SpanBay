@@ -1,13 +1,12 @@
 #![forbid(unsafe_code)]
 
-//! Response bodies.
+//! Stateless response-body formatting and JSONPath evaluation.
 //!
-//! * [`bodies`]: the bounded in-memory store that keeps a large body behind an opaque handle while
-//!   results carry only a preview (`docs/architecture.md` §5.4);
-//! * [`response_viewer`]: one body view format and the one JSONPath dialect that the response
-//!   filter, request assertions, Flow extractions, Mock rules and balance queries share.
+//! * [`response_viewer`]: one body view format (JSON, XML, HTML, YAML, Hex, Base64) and the one
+//!   JSONPath dialect that the response filter, request assertions, Flow extractions, Mock rules
+//!   and balance queries share.
 //!
-//! Depends only on `spanbay_base`; every crate from `spanbay-model` up may depend on it.
+//! Has no workspace dependencies and no runtime state; every crate from `spanbay-model` up may
+//! depend on it.
 
-pub mod bodies;
 pub mod response_viewer;

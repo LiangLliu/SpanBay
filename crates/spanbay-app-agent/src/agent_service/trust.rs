@@ -8,14 +8,12 @@
 
 use std::path::Path;
 
+use spanbay_agent::agent::instructions::{SelectedInstructions, select, trust_digest};
+use spanbay_agent::agent::model::AgentFolderTrust;
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_base::platform::normalize_display_path;
 use spanbay_store::agent;
-
-use crate::agent::instructions::{SelectedInstructions, select, trust_digest};
-use crate::agent::model::AgentFolderTrust;
-use crate::error::AppError;
-use crate::platform::normalize_display_path;
-
-use crate::app::{AppState, current_time_ms};
 
 /// The canonical key of a folder; a path that no longer exists keeps the text it was given so
 /// Settings can still revoke it.

@@ -7,9 +7,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use crate::llm::hub::{HubDocument, HubEffort, HubImage};
-use crate::llm::sse::{OVERFLOW_EVENT, SseEvent};
 use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubDocument, HubEffort, HubImage};
+
+use crate::llm::sse::{OVERFLOW_EVENT, SseEvent};
 
 /// Turns the parser's in-band [`OVERFLOW_EVENT`] into a network error carrying its reason.
 fn reject_overflow(event: &SseEvent) -> Result<(), AppError> {
@@ -68,9 +69,9 @@ pub(crate) fn to_u32(value: u64) -> u32 {
 
 /// The length of `text` in UTF-16 code units, the unit of hub citation indices; saturating.
 /// The cache hint of a client's OpenAI `prompt_cache_key` (a routing key, no breakpoints).
-pub(crate) fn prompt_cache_key(body: &Value) -> Option<crate::llm::hub::CacheHint> {
+pub(crate) fn prompt_cache_key(body: &Value) -> Option<spanbay_model::hub::CacheHint> {
     let key = body.get("prompt_cache_key")?.as_str()?.trim();
-    (!key.is_empty()).then(|| crate::llm::hub::CacheHint {
+    (!key.is_empty()).then(|| spanbay_model::hub::CacheHint {
         breakpoints: Vec::new(),
         key: Some(key.to_owned()),
     })

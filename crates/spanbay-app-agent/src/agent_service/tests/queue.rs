@@ -1,14 +1,14 @@
 //! Queue use-case tests: the messages a chat holds back behind its active run.
 
+use spanbay_agent::agent::model::QueuedTurn;
+use spanbay_llm::llm::hub::HubImage;
 use spanbay_store::agent;
 
 use super::*;
-use crate::agent::model::QueuedTurn;
 use crate::agent_service::{
     agent_queue_add_impl, agent_queue_clear_impl, agent_queue_list_impl, agent_queue_remove_impl,
     agent_queue_update_impl, agent_session_restore_impl,
 };
-use crate::llm::hub::HubImage;
 
 fn parts(text: &str) -> Vec<HubPart> {
     vec![HubPart::text(text)]
@@ -191,9 +191,9 @@ fn a_deleted_chat_keeps_its_queue_for_restore_and_loses_it_on_purge() {
 
 #[test]
 fn queued_and_edited_turns_persist_and_resolve_contexts() {
-    use crate::agent::dto::ContextRef;
-    use crate::agent::model::AgentSessionPatch;
     use crate::agent_service::{agent_session_update_impl, run::queued_parts};
+    use spanbay_agent::agent::dto::ContextRef;
+    use spanbay_agent::agent::model::AgentSessionPatch;
 
     let state = state();
     let dir = std::fs::canonicalize(std::env::temp_dir())
@@ -256,7 +256,7 @@ fn queued_and_edited_turns_persist_and_resolve_contexts() {
     assert_eq!(listed[0].contexts, updated[0].contexts);
 
     // Resolving queued_parts reads the file via the session's bound workspace_dir.
-    let content = crate::agent::model::QueuedContent {
+    let content = spanbay_agent::agent::model::QueuedContent {
         parts: listed[0].parts.clone(),
         skills: listed[0].skills.clone(),
         contexts: listed[0].contexts.clone(),
@@ -271,8 +271,8 @@ fn queued_and_edited_turns_persist_and_resolve_contexts() {
 
 #[test]
 fn corrupt_queued_context_ref_errors_and_requeues_without_silent_drop() {
-    use crate::agent::model::QueuedContent;
     use crate::agent_service::run::{dispatch_next, queued_parts};
+    use spanbay_agent::agent::model::QueuedContent;
 
     let state = state();
     let chat = session(&state, "CorruptCtx");

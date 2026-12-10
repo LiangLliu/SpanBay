@@ -13,7 +13,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use crate::llm::wire::{AuthStyle, Protocol};
+use spanbay_model::wire::{AuthStyle, Protocol};
 
 /// Protocols that share one credential convention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

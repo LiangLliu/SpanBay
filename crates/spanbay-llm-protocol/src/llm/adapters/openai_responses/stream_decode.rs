@@ -2,6 +2,9 @@
 
 use serde_json::Value;
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubEvent, HubFinish};
+
 use super::OWN;
 use super::decode_items::{
     call_id_of, failure_message, finish_of, parse_usage, reasoning_origin, search_input,
@@ -10,9 +13,7 @@ use super::decode_items::{
 use crate::llm::adapters::{
     StreamDecoder, WEB_SEARCH_TOOL_NAME, arguments_text, parse_sse_json, str_of, take_str,
 };
-use crate::llm::hub::{HubEvent, HubFinish};
 use crate::llm::sse::SseEvent;
-use spanbay_base::error::AppError;
 
 /// The stream events the decoder acts on, named by the SSE `event:` line or, without one, by the
 /// data's `type`.

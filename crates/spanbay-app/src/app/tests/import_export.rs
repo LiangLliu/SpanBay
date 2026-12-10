@@ -3,12 +3,11 @@
 use std::fs;
 
 use base64::Engine as _;
+
+use spanbay_model::{AuthConfig, CollectionId, Environment, HttpMethod, RequestBody, WorkspaceId};
 use spanbay_store::workspace;
 
 use super::support::*;
-use crate::workspace::{
-    AuthConfig, CollectionId, Environment, HttpMethod, RequestBody, WorkspaceId,
-};
 
 /// A small save limit, so the oversized cases stay cheap.
 const CAP: usize = 4096;
@@ -107,14 +106,14 @@ fn imported_folder_cycle_rolls_back_collection_and_folders() {
     let state = crate::app::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_import_cycle".into(), "Workspace".into())
         .unwrap();
-    let workspace = crate::workspace::WorkspaceId::new("ws_import_cycle").unwrap();
-    let collection = crate::workspace::Collection::new("col", "ws_import_cycle", "Import").unwrap();
-    let root = crate::workspace::Folder::new("root", "col", "Root").unwrap();
-    let first = crate::workspace::Folder::new("first", "col", "First")
+    let workspace = spanbay_model::WorkspaceId::new("ws_import_cycle").unwrap();
+    let collection = spanbay_model::Collection::new("col", "ws_import_cycle", "Import").unwrap();
+    let root = spanbay_model::Folder::new("root", "col", "Root").unwrap();
+    let first = spanbay_model::Folder::new("first", "col", "First")
         .unwrap()
         .with_parent("second")
         .unwrap();
-    let second = crate::workspace::Folder::new("second", "col", "Second")
+    let second = spanbay_model::Folder::new("second", "col", "Second")
         .unwrap()
         .with_parent("first")
         .unwrap();
@@ -144,7 +143,7 @@ fn imported_folder_cycle_rolls_back_collection_and_folders() {
 #[test]
 fn import_export_errors_carry_their_kind() {
     use crate::app::{ResponseBodyEncoding, response_save_to_path_impl};
-    use crate::error::AppError;
+    use spanbay_base::error::AppError;
 
     let state = crate::app::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_kinds".into(), "Kinds".into()).unwrap();
@@ -419,7 +418,7 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
     .unwrap_err();
     assert!(matches!(
         foreign_collection,
-        crate::error::AppError::NotFound { .. }
+        spanbay_base::error::AppError::NotFound { .. }
     ));
     let foreign_environment = crate::app::postman_export_impl(
         &state,
@@ -431,21 +430,21 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
     .unwrap_err();
     assert!(matches!(
         foreign_environment,
-        crate::error::AppError::NotFound { .. }
+        spanbay_base::error::AppError::NotFound { .. }
     ));
     let foreign_filename =
         crate::app::postman_export_suggested_filename(&state, "ws_other", &imported.collection_id)
             .unwrap_err();
     assert!(matches!(
         foreign_filename,
-        crate::error::AppError::NotFound { .. }
+        spanbay_base::error::AppError::NotFound { .. }
     ));
     let foreign_env_export =
         crate::app::environment_export_impl(&state, "ws_other".into(), "env_owned".into(), false)
             .unwrap_err();
     assert!(matches!(
         foreign_env_export,
-        crate::error::AppError::NotFound { .. }
+        spanbay_base::error::AppError::NotFound { .. }
     ));
     let path = temp_path("postman-export-foreign.json");
     let foreign_save = crate::app::postman_export_save_to_path_impl(
@@ -459,7 +458,7 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
     .unwrap_err();
     assert!(matches!(
         foreign_save,
-        crate::error::AppError::NotFound { .. }
+        spanbay_base::error::AppError::NotFound { .. }
     ));
     assert!(!path.exists());
 
@@ -589,11 +588,11 @@ fn the_import_preview_counts_what_the_import_creates_and_writes_nothing() {
 
     assert!(matches!(
         preview("postman", "{"),
-        Err(crate::error::AppError::Validation { .. })
+        Err(spanbay_base::error::AppError::Validation { .. })
     ));
     assert!(matches!(
         preview("zip", "{}"),
-        Err(crate::error::AppError::Unsupported { .. })
+        Err(spanbay_base::error::AppError::Unsupported { .. })
     ));
     assert!(import_names(&state, "ws_prev").len() == 1);
 }
@@ -640,7 +639,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
         .find(|r| r.collection_id.as_ref().map(|c| c.as_str()) == Some(&both.collection_id))
         .unwrap()
         .id;
-    let flow: crate::workspace::Flow = serde_json::from_value(serde_json::json!({
+    let flow: spanbay_model::Flow = serde_json::from_value(serde_json::json!({
         "id": "flow_conf", "workspace_id": "ws_conf", "name": "f", "description": "",
         "updated_at_ms": 0,
         "steps": [{"id": "s1", "name": "s", "request_id": called.as_str(), "delay_ms": 0,
@@ -808,7 +807,7 @@ fn request_curl_import_keeps_a_chrome_ansi_body_whole_and_writes_nothing() {
 
     let error = request_curl_import_impl("ws_1".into(), "curl -H 'x: 1'".into()).unwrap_err();
     assert!(
-        matches!(error, crate::error::AppError::Validation { .. }),
+        matches!(error, spanbay_base::error::AppError::Validation { .. }),
         "{error:?}"
     );
 }

@@ -51,6 +51,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use spanbay_base::error::AppError;
+use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
 
 mod backup;
 mod claude_code;
@@ -89,7 +90,7 @@ pub use snippets::{
     NOTE_TITLE, SnippetBlock, SnippetClient, SnippetRequest, TOKEN_PLACEHOLDER, WARNING_TITLE,
     client_snippets,
 };
-pub use write::{AppliedFile, ApplyResult, apply};
+pub use write::{ApplyResult, apply};
 
 // The shared helpers, under the names the per-tool modules use (`super::X`).
 use document::{
@@ -101,96 +102,35 @@ use inspect::Found;
 use plan::{Edit, Settings, check_gateway_url, check_token, non_blank, plan_edits};
 use rewrite::Swap;
 
-/// A supported AI coding tool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ClientApp {
-    /// Anthropic Claude Code.
-    #[serde(rename = "claude_code")]
-    ClaudeCode,
-    /// OpenAI Codex CLI.
-    #[serde(rename = "codex")]
-    Codex,
-    /// OpenCode.
-    #[serde(rename = "opencode")]
-    OpenCode,
-    /// Google Gemini CLI.
-    #[serde(rename = "gemini_cli")]
-    GeminiCli,
-}
-
-impl ClientApp {
-    /// Every supported app, in display order.
-    pub const ALL: [Self; 4] = [
-        Self::ClaudeCode,
-        Self::Codex,
-        Self::OpenCode,
-        Self::GeminiCli,
-    ];
-
-    /// Stable identifier (matches the serde name).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "claude_code",
-            Self::Codex => "codex",
-            Self::OpenCode => "opencode",
-            Self::GeminiCli => "gemini_cli",
-        }
-    }
-
-    /// The tool's product name.
-    #[must_use]
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "Claude Code",
-            Self::Codex => "Codex",
-            Self::OpenCode => "OpenCode",
-            Self::GeminiCli => "Gemini CLI",
-        }
-    }
-
-    /// Name of the tool's command-line executable.
-    const fn executable(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "claude",
-            Self::Codex => "codex",
-            Self::OpenCode => "opencode",
-            Self::GeminiCli => "gemini",
-        }
-    }
-
-    /// Parses the identifier produced by [`ClientApp::as_str`].
-    ///
-    /// # Errors
-    /// [`AppError::validation`] for an unknown identifier.
-    pub fn parse(value: &str) -> Result<Self, AppError> {
-        Self::ALL
-            .into_iter()
-            .find(|app| app.as_str() == value)
-            .ok_or_else(|| AppError::validation(format!("unknown client app `{value}`")))
-    }
-
-    /// The tool's writer: the one place that maps a tool to its module.
-    const fn writer(self) -> &'static Writer {
-        match self {
-            Self::ClaudeCode => &claude_code::WRITER,
-            Self::Codex => &codex::WRITER,
-            Self::OpenCode => &opencode::WRITER,
-            Self::GeminiCli => &gemini_cli::WRITER,
-        }
-    }
-
-    /// The tool's config directory under `home`.
-    fn dir(self, home: &Path) -> PathBuf {
-        (self.writer().dir)(home)
-    }
-
-    /// Every file this writer manages (existing or not).
-    fn files(self, home: &Path) -> Vec<PathBuf> {
-        (self.writer().files)(home)
+/// Name of the tool's command-line executable.
+const fn executable(app: ClientApp) -> &'static str {
+    match app {
+        ClientApp::ClaudeCode => "claude",
+        ClientApp::Codex => "codex",
+        ClientApp::OpenCode => "opencode",
+        ClientApp::GeminiCli => "gemini",
     }
 }
 
+/// The tool's writer: the one place that maps a tool to its module.
+const fn writer(app: ClientApp) -> &'static Writer {
+    match app {
+        ClientApp::ClaudeCode => &claude_code::WRITER,
+        ClientApp::Codex => &codex::WRITER,
+        ClientApp::OpenCode => &opencode::WRITER,
+        ClientApp::GeminiCli => &gemini_cli::WRITER,
+    }
+}
+
+/// The tool's config directory under `home`.
+fn tool_dir(app: ClientApp, home: &Path) -> PathBuf {
+    (writer(app).dir)(home)
+}
+
+/// Every file this writer manages (existing or not).
+fn tool_files(app: ClientApp, home: &Path) -> Vec<PathBuf> {
+    (writer(app).files)(home)
+}
 /// What each per-tool module provides; every module exports one as `WRITER`.
 struct Writer {
     /// Path SpanBay appends to the gateway root in the address it writes (`/v1`, or nothing
@@ -302,19 +242,6 @@ pub struct ClientConfigPlan {
     pub files: Vec<FilePlan>,
 }
 
-/// Resolves the user's home directory from `$HOME` (`%USERPROFILE%` on Windows).
-///
-/// # Errors
-/// [`AppError::internal`] when neither variable is set to a non-empty value.
-pub fn home_dir() -> Result<PathBuf, AppError> {
-    ["HOME", "USERPROFILE"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .find(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| AppError::internal("unable to determine the home directory"))
-}
-
 /// The token currently in `app`'s config file (the field its writer sets), trimmed; `None` when
 /// the file or field is absent or blank. For core-only use, such as sending one loopback test
 /// request with the client's own token: it is never serialised and must not be logged.
@@ -323,7 +250,7 @@ pub fn home_dir() -> Result<PathBuf, AppError> {
 /// [`AppError::validation`] for a file that cannot be parsed; [`AppError::io`] when it cannot be
 /// read.
 pub fn read_written_token(home: &Path, app: ClientApp) -> Result<Option<String>, AppError> {
-    (app.writer().written_token)(home)
+    (writer(app).written_token)(home)
 }
 
 #[cfg(test)]

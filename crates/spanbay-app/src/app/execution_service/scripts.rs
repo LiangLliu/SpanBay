@@ -1,17 +1,18 @@
-use spanbay_model::script_result::{ConsoleEntry, ScriptError, ScriptTestResult};
-use spanbay_store::{workspace, write};
 use tokio::task::spawn_blocking;
 
-use super::super::AppState;
-use super::context::{ExecutionContext, ExecutionMeta, blocking};
-use crate::cancel::{CancelToken, until_cancelled};
-use crate::error::AppError;
-use crate::executor::ExecutionResult;
-use crate::scripts::{
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+use spanbay_executor::executor::ExecutionResult;
+use spanbay_executor::scripts::{
     ScopeMutations, ScriptInfo, ScriptInput, ScriptLimits, ScriptMutations, ScriptOutput,
     ScriptPhase, ScriptSource, run_scripts,
 };
-use crate::workspace::{EnvironmentVariable, Request, WorkspaceId, folder_chain};
+use spanbay_model::script_result::{ConsoleEntry, ScriptError, ScriptTestResult};
+use spanbay_model::{EnvironmentVariable, Request, WorkspaceId, folder_chain};
+use spanbay_store::{workspace, write};
+
+use super::super::AppState;
+use super::context::{ExecutionContext, ExecutionMeta, blocking};
 
 /// Collects the non-empty scripts of `phase` in execution order: collection, folders, request.
 pub(crate) fn script_sources(
@@ -183,8 +184,8 @@ pub(crate) async fn persist_script_cookies(
     })
     .await;
     if let Err(error) = saved {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Error,
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Error,
             "execution.cookies",
             &format!("failed to persist script cookies: {error}"),
         );

@@ -1,8 +1,9 @@
 //! Streams: decoding upstream chunks, round trips, and the exact bytes of every frame toward a
 //! Chat Completions client.
 
+use spanbay_model::hub::HubCitation;
+
 use super::*;
-use crate::llm::hub::HubCitation;
 
 /// Decodes `data:` chunks as one upstream stream.
 fn decode_chunks(chunks: &[&str]) -> Vec<HubEvent> {

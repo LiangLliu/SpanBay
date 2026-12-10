@@ -28,7 +28,7 @@
 //! `{{url}} contains https://x/a?b=c`), outer quotes are trimmed after the tokens are filled in,
 //! and the sides compare as exact text.
 
-use crate::workspace::{VariableScopes, resolve_template_lenient};
+use spanbay_model::{VariableScopes, resolve_template_lenient};
 
 /// Longest condition, in bytes.
 pub const MAX_CONDITION_BYTES: usize = 1024;
@@ -509,7 +509,7 @@ fn truthy(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::EnvironmentVariable;
+    use spanbay_model::EnvironmentVariable;
 
     fn scopes() -> VariableScopes {
         VariableScopes::new().with_local_vars(vec![

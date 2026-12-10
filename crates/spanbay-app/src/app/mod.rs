@@ -12,27 +12,27 @@
 
 use std::{path::Path, sync::Arc};
 
-use spanbay_store::{
-    Db, DbConnection, StorageError, agent, secrets::SqliteSecretStore, workspace, write,
-};
-use sync_runtime::SyncRuntime;
+use spanbay_agent::agent::recovery;
+use spanbay_agent::agent::runtime::AgentRuntime;
+use spanbay_attachments::{AttachmentLimits, AttachmentStore};
+use spanbay_base::cancel::CancellationRegistry;
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_base::platform::DataDirs;
+use spanbay_base::secrets::SecretStore;
+use spanbay_llm::llm::client::LlmClient;
+use spanbay_llm::llm::runtime::LlmRuntime;
+use spanbay_model::WorkspaceId;
+use spanbay_model::settings::{NetworkSettings, Settings, SettingsHub};
+use spanbay_store::{Db, DbConnection, StorageError, secrets::SqliteSecretStore, workspace};
+use spanbay_workbench::mock::{MockHistoryWriter, MockServerManager};
 
-use crate::agent::runtime::AgentRuntime;
-use crate::bodies::BodyStore;
-use crate::cancel::CancellationRegistry;
-use crate::error::AppError;
-use crate::llm::client::LlmClient;
-use crate::llm::runtime::LlmRuntime;
-use crate::mock::{MockHistoryWriter, MockServerManager};
-use crate::platform::DataDirs;
-use crate::secrets::SecretStore;
-use crate::settings::{Settings, SettingsHub};
-use crate::workspace::WorkspaceId;
-
+use bodies::BodyStore;
 pub use spanbay_store::SetAsideDatabase;
+use sync_runtime::SyncRuntime;
 
 pub(crate) mod ai_run_service;
 pub mod app_info_service;
+pub mod bodies;
 pub(crate) mod data_service;
 pub mod dto;
 pub mod environment_service;
@@ -42,23 +42,17 @@ pub mod flow_service;
 pub mod global_context_service;
 pub mod history_cookies_service;
 pub mod import_export_service;
-pub(crate) mod import_merge;
 pub(crate) mod import_service;
-pub mod instance_lock;
 pub(crate) mod items_service;
-pub mod misc_logic_service;
 pub mod mock_service;
 pub(crate) mod oauth_service;
 pub mod open_service;
-pub(crate) mod prod_guard;
-pub mod recovery;
 pub mod request_model_service;
 pub(crate) mod response_service;
 pub mod reveal_service;
 pub mod run_activity;
 pub mod secret_hosts;
 pub mod settings_service;
-pub mod sniff_runner;
 pub mod snippet_service;
 pub mod startup_notices;
 pub mod sync_runtime;
@@ -69,6 +63,7 @@ pub mod tree_copy_service;
 pub mod tree_service;
 pub mod undo_store;
 pub mod unresolved_scan;
+pub mod validation_service;
 pub mod workspace_read_service;
 pub mod workspace_service;
 
@@ -128,13 +123,15 @@ pub use global_context_service::{
 #[cfg(test)]
 pub(crate) use history_cookies_service::history_export_har_impl;
 pub use history_cookies_service::{
-    HISTORY_EXPORT_FILE_NAME, HistoryExportResult, HistoryExportScope,
+    HISTORY_EXPORT_FILE_NAME, HISTORY_MAX_PAGE_SIZE, HISTORY_PAGE_SIZE, HISTORY_UNDO_MAX_ROWS,
+    HistoryExportResult, HistoryExportScope, HistoryPageDto, HistoryRemoveResult,
     cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl, cookie_jar_export_impl,
     cookie_jar_export_save_suggested_filename, cookie_jar_export_save_to_path_impl,
     cookie_jar_import_impl, cookie_jar_import_open_file_from_path_impl, cookie_jar_list_impl,
     cookie_jar_restore_many_impl, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
-    history_clear_filtered_impl, history_export_save_to_path_impl, history_get_impl,
-    history_restore_many_impl,
+    history_clear_filtered_impl, history_entries_delete_impl, history_entries_undo_impl,
+    history_export_save_to_path_impl, history_get_impl, history_page_impl,
+    history_restore_many_impl, history_run_children_impl,
 };
 #[cfg(test)]
 pub(crate) use import_export_service::postman_export_suggested_filename;
@@ -148,11 +145,9 @@ pub use import_service::{
     ImportClashDto, ImportClashKind, ImportConflict, ImportPreviewDto, ScriptCompatIssue,
     import_preview_impl, request_curl_import_impl, script_compat_list_impl,
 };
-pub use instance_lock::DataDirLock;
 pub use items_service::{
     TlsCertificateDto, certificate_delete_impl, certificate_list_impl, certificate_save_impl,
 };
-pub use misc_logic_service::{HistoryPageDto, history_page_impl};
 pub use mock_service::{
     mock_openapi_import_impl, mock_port_suggest_impl, mock_recording_routes_impl,
     mock_recording_set_impl, mock_route_from_log_impl, mock_server_clear_logs_impl,
@@ -168,9 +163,7 @@ pub use oauth_service::{
     OAuthTokenInput, TokenInfoDto, oauth_token_clear_impl, oauth_token_fetch_impl,
     oauth_token_refresh_impl, oauth_token_status_impl, oauth_token_store_as_impl,
 };
-pub use open_service::{
-    agent_attachment_open_impl, agent_image_open_impl, open_path_impl, open_path_validate,
-};
+pub use open_service::{open_path_impl, open_path_validate};
 pub use response_service::{BodySource, response_filter_jsonpath_impl, response_format_body_impl};
 pub use reveal_service::{reveal_path_impl, reveal_path_validate};
 pub use secret_hosts::{DeclaredHostDto, HostSource, environment_declared_hosts_impl};
@@ -180,8 +173,7 @@ pub use settings_service::{
     settings_undo_last_reset_impl, settings_unsubscribe_impl, settings_update_impl,
 };
 pub use system_checks::{
-    CaBundleInfoDto, ProxyTestDto, ProxyTestOutcome, SearchTestResultDto, ai_search_test_impl,
-    network_ca_test_impl, network_proxy_test_impl,
+    CaBundleInfoDto, ProxyTestDto, ProxyTestOutcome, network_ca_test_impl, network_proxy_test_impl,
 };
 pub use system_service::{open_external_validate, system_open_external_impl};
 pub use tree_copy_service::{CopyItemInput, CopyItemKind, CopyItemResult, tree_copy_impl};
@@ -274,8 +266,8 @@ pub struct AppStateInner {
     /// secrets (see `tree_service`).
     pub(crate) delete_undo: tree_service::DeleteUndoStore,
     /// History rows deleted in the last 60 s, restorable by token (see
-    /// `misc_logic_service::history_remove`).
-    pub(crate) history_undo: misc_logic_service::HistoryUndoStore,
+    /// `history_cookies_service`).
+    pub(crate) history_undo: history_cookies_service::HistoryUndoStore,
     /// Flow, collection and test-bench runs in flight (see `run_activity`).
     pub run_activity: run_activity::RunActivity,
     /// Files the user chose in a save dialog and the core wrote (what `reveal_path` may show).
@@ -321,7 +313,7 @@ impl AppState {
         let skills_dir = dirs.as_ref().map(|dirs| dirs.skills.clone());
         let sync = SyncRuntime::new();
         let mock_history =
-            Arc::new(MockHistoryWriter::with_db(db.clone()).map_err(StorageError::Io)?);
+            Arc::new(mock_service::mock_history_writer(db.clone()).map_err(StorageError::Io)?);
         let mocks = MockServerManager::with_history(Arc::clone(&mock_history));
         settings_service::apply_to_mocks(&mocks, &settings.snapshot());
         // One handle for everyone: the use-cases, the gateway, the log writer and the secrets.
@@ -346,7 +338,7 @@ impl AppState {
             sync,
             env_undo: environment_service::EnvironmentUndoStore::default(),
             delete_undo: tree_service::DeleteUndoStore::default(),
-            history_undo: misc_logic_service::HistoryUndoStore::default(),
+            history_undo: history_cookies_service::HistoryUndoStore::default(),
             run_activity: run_activity::RunActivity::default(),
             user_files: reveal_service::UserFiles::default(),
             startup_notices: startup_notices::StartupNotices::default(),
@@ -355,9 +347,9 @@ impl AppState {
 
     /// The cheap part of the start: prepares the data directory and marks agent runs a previous
     /// process left active as interrupted. It does no file scan and no network, so the
-    /// window can paint right after it; everything else is [`AppState::bootstrap_ai`]. Call once,
-    /// right after opening, and only while this process holds the data directory's
-    /// [`DataDirLock`]: the recovery treats every unfinished run as a previous process's.
+    /// window can paint right after it; everything else is `AppLifecycleExt::bootstrap_ai`. Call
+    /// once, right after opening, and only while this process holds the data directory's lock:
+    /// the recovery treats every unfinished run as a previous process's.
     ///
     /// # Errors
     /// [`AppError::Io`] when the data directory cannot be created, [`AppError::Database`] when
@@ -369,23 +361,7 @@ impl AppState {
                 .map_err(|error| AppError::io(format!("{}: {error}", dirs.root.display())))?;
             let _ = std::fs::remove_dir_all(dirs.tmp.join("open"));
         }
-        let store = self.db.conn()?;
-        // Full access lasts until the app restarts.
-        write(&store, |tx| {
-            agent::interrupt_unfinished_agent_runs(tx, now)?;
-            agent::end_full_access(tx)
-        })?;
-        // A queue left from the last launch waits for the user instead of sending on its own;
-        // the pause lives in memory because the restart itself is the reason.
-        for session_id in agent::sessions_with_queue(&store)? {
-            self.agent.runs.pause_queue(&session_id);
-        }
-        // Counts the finished runs nobody opened and settles a file journal a crash left half
-        // written.
-        self.agent.seed_unseen_runs(&store);
-        // Plan mode outlives a relaunch.
-        self.agent.seed_plans(&store);
-        recovery::recover_file_journal(&store)?;
+        recovery::recover_on_start(&self.db, &self.agent, now)?;
         Ok(())
     }
 }
@@ -401,13 +377,13 @@ impl AppStateInner {
     /// Effective outbound network settings for LLM providers, gateway, MCP, and agent tools:
     /// merges `Settings.network` with the active Global Profile, always enforcing TLS verification.
     #[must_use]
-    pub fn effective_llm_network(&self) -> crate::settings::NetworkSettings {
+    pub fn effective_llm_network(&self) -> NetworkSettings {
         self.llm.effective_network()
     }
 
     /// Effective outbound network settings for API requests (honours profile `verify_tls`).
     #[must_use]
-    pub fn effective_api_network(&self) -> crate::settings::NetworkSettings {
+    pub fn effective_api_network(&self) -> NetworkSettings {
         self.llm.effective_api_network()
     }
 
@@ -451,18 +427,15 @@ impl AppStateInner {
     ///
     /// # Errors
     /// [`AppError::Unsupported`] for an in-memory state with no data directory.
-    pub fn attachment_store(&self) -> Result<crate::agent::attachments::AttachmentStore, AppError> {
+    pub fn attachment_store(&self) -> Result<AttachmentStore, AppError> {
         let dirs = self
             .data_dirs()
             .ok_or_else(|| AppError::unsupported("attachments need an on-disk data directory"))?;
         let settings = self.settings();
         let agent = &settings.ai.agent;
-        Ok(crate::agent::attachments::AttachmentStore::new(
+        Ok(AttachmentStore::new(
             dirs.attachments.clone(),
-            crate::agent::attachments::AttachmentLimits::from_mb(
-                agent.max_image_mb,
-                agent.max_file_mb,
-            ),
+            AttachmentLimits::from_mb(agent.max_image_mb, agent.max_file_mb),
         ))
     }
 
@@ -496,7 +469,7 @@ pub fn ensure_workspace_exists(store: &DbConnection, workspace_id: &str) -> Resu
     if workspace::get_workspace(store, &workspace_id)?.is_none() {
         return Err(
             AppError::not_found(format!("workspace {} not found", workspace_id.as_str())).coded(
-                crate::error::ErrorCode::WorkspaceNotFound,
+                ErrorCode::WorkspaceNotFound,
                 workspace_id.as_str().to_owned(),
             ),
         );

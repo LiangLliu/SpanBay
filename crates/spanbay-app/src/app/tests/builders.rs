@@ -4,12 +4,13 @@
 // The DTOs must not derive `Default` outside tests, so the trivially derivable impls stay manual.
 #![allow(clippy::derivable_impls)]
 
+use spanbay_model::{AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody};
+
 use crate::app::{
     EnvironmentVariableInput, ExecuteDraftRequestInput, ExecuteRequestInput, GlobalsSaveInput,
     OAuthTokenInput, RunCollectionInput, SaveCollectionInput, SaveEnvironmentInput,
     SaveFolderInput, SaveRequestInput,
 };
-use crate::workspace::{AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody};
 
 impl Default for SaveCollectionInput {
     fn default() -> Self {

@@ -7,10 +7,9 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use spanbay_model::agent::permissions::{PermissionAction, PermissionRule};
-use spanbay_model::variables::uuid_v4;
-
+use spanbay_base::id::uuid_v4;
 use spanbay_base::time::now_ms;
+use spanbay_model::agent::permissions::{PermissionAction, PermissionRule};
 
 use super::{invalid, invalid_data, require_session};
 use crate::{StorageError, Tx};

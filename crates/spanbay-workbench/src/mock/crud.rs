@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
-use crate::workspace::items::{MockRoute, MockRouteType, MockServer, json_value_to_string};
-use crate::workspace::models::HttpMethod;
+use spanbay_model::items::{MockRoute, MockRouteType, MockServer, json_value_to_string};
+use spanbay_model::models::HttpMethod;
 
 use super::http::ParsedRequest;
 use super::logs::now_ms;

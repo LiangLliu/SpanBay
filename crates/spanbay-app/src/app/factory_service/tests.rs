@@ -2,14 +2,21 @@
 
 use std::collections::HashSet;
 
-use crate::error::AppError;
-use crate::workspace::items::{Flow, MockRoute, MockRule, MockServer, MockTransactionLog};
-use crate::workspace::models::{Assertion, KeyValue};
+use spanbay_base::error::AppError;
+use spanbay_model::factories::{
+    assertion_new, environment_new, flow_duplicate, flow_step_duplicate, flow_step_new,
+    flow_step_remove, flow_steps_reorder, mock_response_duplicate, mock_response_new,
+    mock_route_duplicate, mock_route_new, mock_rule_new, unused_name,
+};
+use spanbay_model::items::{Flow, MockRoute, MockRule, MockServer, MockTransactionLog};
+use spanbay_model::models::{Assertion, KeyValue};
+use spanbay_workbench::mock::routes::{
+    mock_crud_endpoints, mock_route_from_exchange, mock_route_from_log, mock_server_add_route,
+};
 
-use super::defaults::{first_free_port, mock_server_new_with, port_is_bindable, unused_name};
+use super::defaults::{first_free_port, mock_server_new_with, port_is_bindable};
 use super::*;
 use crate::app::{AppState, flow_save_impl, mock_server_save_impl, workspace_create_impl};
-
 fn state_with_workspaces(ids: &[&str]) -> AppState {
     let state = AppState::open_in_memory().expect("in-memory store opens");
     for id in ids {
@@ -32,7 +39,7 @@ fn kind(error: AppError) -> &'static str {
 
 #[test]
 fn entity_ids_carry_the_prefix_and_never_repeat() {
-    let ids: HashSet<String> = (0..2000).map(|_| new_entity_id("mock")).collect();
+    let ids: HashSet<String> = (0..2000).map(|_| prefixed_uuid_id("mock")).collect();
     assert_eq!(ids.len(), 2000);
     assert!(
         ids.iter()
@@ -248,7 +255,7 @@ fn flow_with_steps(names: &[&str]) -> Flow {
 fn empty_flow() -> Flow {
     Flow {
         id: "flow_1".into(),
-        workspace_id: crate::workspace::WorkspaceId::new("ws_a").expect("id"),
+        workspace_id: spanbay_model::WorkspaceId::new("ws_a").expect("id"),
         name: "Flow".into(),
         description: String::new(),
         steps: Vec::new(),
@@ -321,7 +328,7 @@ fn flow_duplicate_renews_every_id() {
 fn server_with(prefix: &str, port: u16) -> MockServer {
     MockServer {
         id: "mock_1".into(),
-        workspace_id: crate::workspace::WorkspaceId::new("ws_a").expect("id"),
+        workspace_id: spanbay_model::WorkspaceId::new("ws_a").expect("id"),
         name: "Local mock".into(),
         port,
         endpoint_prefix: prefix.into(),
@@ -382,8 +389,8 @@ fn route_from_log_formats_timestamp_and_keeps_similar_prefix_paths() {
 
 #[test]
 fn recorded_text_with_template_markup_replays_byte_for_byte() {
-    use crate::mock::{MockRecording, decode_base64_body};
-    use crate::workspace::items::MockBodySource;
+    use spanbay_model::items::MockBodySource;
+    use spanbay_workbench::mock::{MockRecording, decode_base64_body};
 
     let server = server_with("", 3001);
     let exchange = |body: &str| MockRecording {

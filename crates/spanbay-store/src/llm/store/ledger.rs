@@ -8,9 +8,10 @@
 
 use rusqlite::{Connection, Row, params};
 
-use crate::{StorageError, Tx};
 use spanbay_base::crypto::random_hex;
-use spanbay_client_config::{AppliedFile, ClientApp};
+use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
+
+use crate::{StorageError, Tx};
 
 pub use spanbay_llm_domain::llm::records::LedgerEntry;
 

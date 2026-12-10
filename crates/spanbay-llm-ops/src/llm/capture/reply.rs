@@ -5,11 +5,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use spanbay_llm_protocol::llm::adapters::{self, embeddings};
+use spanbay_llm_protocol::llm::sse::SseEvent;
+use spanbay_model::hub::{HubEvent, HubPart, HubResponse, HubUsage, collect_events};
+use spanbay_model::wire::Protocol;
+
 use super::model::{CapturedBody, CapturedFrames};
-use crate::llm::adapters::{self, embeddings};
-use crate::llm::hub::{HubEvent, HubPart, HubResponse, HubUsage, collect_events};
-use crate::llm::sse::SseEvent;
-use crate::llm::wire::Protocol;
 
 /// How many embedding values the drawer shows.
 const EMBEDDING_PREVIEW: usize = 8;

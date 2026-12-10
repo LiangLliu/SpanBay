@@ -13,24 +13,27 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use spanbay_model::settings::Language;
 
-use super::client_writers::gateway_url;
-use crate::app::AppState;
-use crate::cancel::CancelToken;
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::llm::capture::{
+use spanbay_app::app::AppState;
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capture::{
     ApiClientDraft, CurlKind, CurlOutput, MergedReply, MergedSource, RowFacts, build_curl,
     merged_reply, open_in_api_client, replay_eligibility,
 };
-use crate::llm::capture_record::{CapturedBody, CapturedExchange, CapturedFrames, TimingJson};
-use crate::llm::gateway::replay::{ReplayEvent, ReplayMode, ReplayRequest, replay};
-use crate::llm::store::{
+use spanbay_llm::llm::capture_record::{
+    CapturedBody, CapturedExchange, CapturedFrames, TimingJson,
+};
+use spanbay_llm::llm::gateway::replay::{ReplayEvent, ReplayMode, ReplayRequest, replay};
+use spanbay_llm::llm::store::{
     self, ClearReport, DEFAULT_LOG_PAGE, LogDetail, LogFilter, LogPage, LogPageResult,
     MAX_LOG_PAGE, RequestLogEntry,
 };
-use crate::llm::wire::Protocol;
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::events::EventSink;
+use spanbay_model::settings::Language;
+
+use super::client_writers::gateway_url;
 
 /// Whether an action on a row is offered, and why not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -500,7 +503,7 @@ pub fn llm_log_replay_impl(
             "The stored request body is not valid JSON, so it cannot be replayed",
         ));
     }
-    let replay_id = format!("rp_{}", crate::workspace::variables::uuid_v4());
+    let replay_id = format!("rp_{}", spanbay_base::id::uuid_v4());
     let guard = state.cancellations.register_owned(Some(&replay_id))?;
     let llm = Arc::clone(&state.llm);
     runtime.spawn(async move {

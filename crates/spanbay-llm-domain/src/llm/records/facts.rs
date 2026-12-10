@@ -1,5 +1,7 @@
 //! Pure balance and decisive-probe rules used when assembling provider status facts.
 
+use spanbay_model::wire::Protocol;
+
 use super::keys::ProviderKey;
 use super::models::ProviderModel;
 use crate::llm::balance_state::{BalanceErrorKind, BalanceScope};
@@ -8,7 +10,6 @@ use crate::llm::probe::ProbeTest;
 use crate::llm::probe::listing::{ModelKind, model_kind, role_kind, runs_decision};
 use crate::llm::providers::Provider;
 use crate::llm::status::{BALANCE_EVIDENCE_MS, BalanceSignal};
-use crate::llm::wire::Protocol;
 
 /// The balance flags of a provider from its enabled keys at `now_ms`: an exhausted Account-scope
 /// reading, how many enabled keys have an exhausted Key-scope quota (only readings younger than

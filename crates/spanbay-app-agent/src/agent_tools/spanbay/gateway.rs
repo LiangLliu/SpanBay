@@ -12,16 +12,17 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::common::{all_secrets, error_output, json_output, tool_spec};
-use super::schema::parse_args;
-use crate::agent::tools::{
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
 };
-use crate::app::{AppState, current_time_ms};
-use crate::error::AppError;
-use crate::llm::store::{LogFilter, RequestLogEntry};
-use crate::llm::usage::{local_day, local_midnight_ms};
+use spanbay_app::app::{AppState, current_time_ms};
 use spanbay_app_llm::{llm_log_list_impl, llm_provider_list_impl};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::store::{LogFilter, RequestLogEntry};
+use spanbay_llm::llm::usage::{local_day, local_midnight_ms};
+
+use super::common::{all_secrets, error_output, json_output, tool_spec};
+use super::schema::parse_args;
 
 /// Name of the tool.
 pub const QUERY_GATEWAY_LOG: &str = "query_gateway_log";

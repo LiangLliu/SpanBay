@@ -5,6 +5,11 @@
 
 use std::time::{Duration, Instant};
 
+use spanbay_base::error::AppError;
+use spanbay_model::{
+    AuthConfig, CollectionId, EnvironmentVariable, Flow, Folder, FolderId, FormPart, KeyValue,
+    RequestBody, VariableScopes,
+};
 use spanbay_store::{workspace, write};
 
 use super::support::{SECRET, env_input, request, row, save_env, state};
@@ -16,11 +21,6 @@ use crate::app::{
     environment_duplicate_impl, environment_export_impl, environment_import_text_impl,
     environment_list_impl, environment_save_impl, environment_unresolved_scan_impl,
     globals_get_impl, globals_save_impl,
-};
-use crate::error::AppError;
-use crate::workspace::{
-    AuthConfig, CollectionId, EnvironmentVariable, Flow, Folder, FolderId, FormPart, KeyValue,
-    RequestBody, VariableScopes,
 };
 
 fn row_of(
@@ -175,7 +175,7 @@ impl Scope {
 }
 
 fn resolved(variables: &[EnvironmentVariable], key: &str) -> Option<String> {
-    crate::workspace::resolve_template(
+    spanbay_model::resolve_template(
         &format!("{{{{{key}}}}}"),
         &VariableScopes::new().with_environment_vars(variables.to_vec()),
     )
@@ -715,7 +715,7 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
 
 fn is_stale(error: &AppError) -> bool {
     matches!(error, AppError::Conflict { .. })
-        && error.code() == Some(crate::error::ErrorCode::StaleWrite)
+        && error.code() == Some(spanbay_base::error::ErrorCode::StaleWrite)
 }
 
 /// A script writes `token` (an id-less row, as `merge_script_variables` leaves it) while the
@@ -723,8 +723,8 @@ fn is_stale(error: &AppError) -> bool {
 fn script_writes_token(state: &AppState) {
     let mut environment = workspace::get_environment(
         &state.db().conn().unwrap(),
-        &crate::workspace::WorkspaceId::new("ws1").unwrap(),
-        &crate::workspace::EnvironmentId::new("env_a").unwrap(),
+        &spanbay_model::WorkspaceId::new("ws1").unwrap(),
+        &spanbay_model::EnvironmentId::new("env_a").unwrap(),
     )
     .unwrap()
     .unwrap();
@@ -913,7 +913,7 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
     )
     .unwrap();
     let by = |name: &str| rows.iter().find(|r| r.name == name).unwrap();
-    use crate::workspace::VariableResolutionSource as S;
+    use spanbay_model::VariableResolutionSource as S;
     // the environment beats the globals; the overridden global is listed under it
     assert_eq!(by("base_url").source, S::Environment);
     assert_eq!(by("base_url").value.as_deref(), Some("https://env"));

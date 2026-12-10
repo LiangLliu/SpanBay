@@ -2,18 +2,19 @@
 
 use serde_json::Value;
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubDocument, HubDocumentSource, HubFinish, HubImage, HubMessage, HubPart, HubRequest,
+    HubResponse, HubRole,
+};
+use spanbay_model::wire::Protocol;
+
 use super::grounding::{self, GROUNDING_CALL_ID, Grounding};
 use super::{
     blocked, candidate_parts, config, decode_finish, decode_usage, error_message, field,
     first_candidate, function_response, read_signature, str_field,
 };
 use crate::llm::adapters::{InboundHint, WEB_SEARCH_TOOL_NAME};
-use crate::llm::hub::{
-    HubDocument, HubDocumentSource, HubFinish, HubImage, HubMessage, HubPart, HubRequest,
-    HubResponse, HubRole,
-};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 /// Part keys that only describe a part; a part with nothing else is skipped, not rejected.
 const PART_METADATA: [&str; 5] = [

@@ -6,20 +6,21 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
+use spanbay_agent::agent::dto::AgentRunInput;
+use spanbay_agent::agent::model::{AgentEvent, SubagentRole, ToolCallStatus};
+use spanbay_app_llm::llm_model_save_impl;
+use spanbay_llm::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
+use spanbay_llm::llm::hub::text_of;
+use spanbay_llm::llm::store::{ModelSource, ProviderModel};
+use spanbay_model::settings::{SettingsSection, ToolApproval};
+
 use super::attachments::PNG_1X1;
 use super::run::{chat, events, input, wait_terminal, watch, workspace_with, world};
 use super::upstream::{
     MODEL, Recorded, Reply, call_answer, has_tool_result, is_subagent, last_user_text, text_answer,
 };
 use super::*;
-use crate::agent::dto::AgentRunInput;
-use crate::agent::model::{AgentEvent, SubagentRole, ToolCallStatus};
 use crate::agent_service::{RoleWarning, agent_roles_get_impl, agent_run_start_impl};
-use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
-use crate::llm::hub::text_of;
-use crate::llm::store::{ModelSource, ProviderModel};
-use crate::settings::{SettingsSection, ToolApproval};
-use spanbay_app_llm::llm_model_save_impl;
 
 fn add_model(state: &AppState, model: &str) {
     llm_model_save_impl(
@@ -41,7 +42,7 @@ fn set_capability(state: &AppState, model: &str, capability: Capability, support
     state
         .db()
         .write(|tx| {
-            crate::llm::store::set_model_capabilities_override(tx, "fake", model, &overrides)
+            spanbay_llm::llm::store::set_model_capabilities_override(tx, "fake", model, &overrides)
         })
         .unwrap();
     state.llm.touch();

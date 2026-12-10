@@ -17,8 +17,9 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::ai_request::CompareModel;
+
 use crate::app::dto::SaveRequestInput;
-use crate::workspace::ai_request::CompareModel;
 
 pub use compare::{
     AiCompareEstimateDto, AiCompareEvent, AiCompareResultDto, AiCompareRow,

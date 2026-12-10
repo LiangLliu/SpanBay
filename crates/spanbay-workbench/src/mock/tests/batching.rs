@@ -5,8 +5,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::events::{EventSink, MockLogEvent};
-use crate::workspace::items::MockTransactionLog;
+use spanbay_model::events::{EventSink, MockLogEvent};
+use spanbay_model::items::MockTransactionLog;
 
 use super::super::fanout::{BATCH_WINDOW, LogHub, Subscriber};
 use super::super::server::{LogSink, MockServerManager};
@@ -133,9 +133,9 @@ fn log_hub_batches_clears_prunes_closes_and_caps_bytes() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(!hub.unsubscribe(7));
     for id in 0..16 {
-        assert!(hub.subscribe(id, Arc::new(crate::events::NoEvents) as LogSink));
+        assert!(hub.subscribe(id, Arc::new(spanbay_model::events::NoEvents) as LogSink));
     }
-    assert!(!hub.subscribe(99, Arc::new(crate::events::NoEvents) as LogSink));
+    assert!(!hub.subscribe(99, Arc::new(spanbay_model::events::NoEvents) as LogSink));
 
     let byte_hub = LogHub::new(5_000);
     let body_len = 1024 * 1024;

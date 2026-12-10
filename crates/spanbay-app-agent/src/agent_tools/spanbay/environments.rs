@@ -6,16 +6,17 @@
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
+
+use spanbay_agent::agent::tools::{
+    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
+};
+use spanbay_app::app::AppState;
+use spanbay_app::app::secret_hosts::declared_hosts;
+use spanbay_base::error::AppError;
 use spanbay_store::workspace;
 
 use super::common::{bound_scope, error_output, json_output, tool_spec};
 use super::schema::parse_args;
-use crate::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
-use crate::app::AppState;
-use crate::app::secret_hosts::declared_hosts;
-use crate::error::AppError;
 
 /// Name of the tool.
 pub const LIST_ENVIRONMENTS: &str = "list_environments";

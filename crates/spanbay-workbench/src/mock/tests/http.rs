@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::time::{Duration, Instant};
 
-use crate::workspace::models::KeyValue;
+use spanbay_model::models::KeyValue;
 
 use super::super::http::MAX_BODY_BYTES;
 use super::super::server::MockServerManager;

@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::workspace::items::{
+use spanbay_model::items::{
     MockBodySource, MockCallback, MockDataBucket, MockResponse, MockResponseMode, MockRoute,
     MockRouteType, MockRule, MockRuleOperator, MockRuleTarget, MockRulesOperator, MockServer,
     json_value_to_string,
 };
-use crate::workspace::models::{HttpMethod, KeyValue, WorkspaceId};
+use spanbay_model::models::{HttpMethod, KeyValue, WorkspaceId};
 
 use super::logs::now_ms;
 use super::reply::MAX_LATENCY_MS;
@@ -637,7 +637,7 @@ fn supported_rule(
     if matches!(
         operator,
         MockRuleOperator::Regex | MockRuleOperator::RegexIgnoreCase
-    ) && let Some(reason) = crate::regex::regex_check(&value)
+    ) && let Some(reason) = spanbay_base::regex::regex_check(&value)
     {
         return Err(format!(
             "route '{route_label}', response \"{response_label}\", rule {}: {reason}",

@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-response"
-description = "Response bodies: the bounded in-memory store of large bodies behind an opaque handle, the native body views (JSON, XML, HTML, YAML, Hex, Base64) and the one JSONPath dialect."
+description = "Stateless response-body formatting (JSON, XML, HTML, YAML, Hex, Base64) and the one JSONPath dialect."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-spanbay-base = { path = "../spanbay-base" }
 base64.workspace = true
-bytes.workspace = true
 memchr.workspace = true
 serde.workspace = true
 serde_json.workspace = true

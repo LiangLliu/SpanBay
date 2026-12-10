@@ -6,13 +6,12 @@
 //! which beats unknown. Anything unknown stays unknown: no price means no cost cap, no
 //! capabilities mean no native web search and PDFs sent as text.
 
-use crate::agent::model::AgentTarget;
-use crate::agent::runner::ModelInfo;
-use crate::llm::key_book::KeyBook;
-use crate::llm::router::RequestNeeds;
-use crate::llm::store;
-
-use crate::app::AppState;
+use spanbay_agent::agent::model::AgentTarget;
+use spanbay_agent::agent::runner::ModelInfo;
+use spanbay_app::app::AppState;
+use spanbay_llm::llm::key_book::KeyBook;
+use spanbay_llm::llm::router::RequestNeeds;
+use spanbay_llm::llm::store;
 
 /// The provider model `target` calls first, if it can be resolved.
 async fn first_model(state: &AppState, target: &AgentTarget) -> Option<(String, String)> {

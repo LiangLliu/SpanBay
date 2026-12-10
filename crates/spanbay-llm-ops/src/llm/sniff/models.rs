@@ -11,13 +11,12 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
+use spanbay_llm_domain::llm::presets::ProviderPreset;
+use spanbay_model::capabilities::{Capability, CapabilitySource, ModelCapabilities};
+
 use self::declared::{declare, declared};
 use super::types::SniffedModel;
-use crate::llm::{
-    capabilities::{Capability, CapabilitySource, ModelCapabilities},
-    presets::ProviderPreset,
-};
-use spanbay_model::catalog_entry::CatalogEntry;
 
 /// Pages followed per list.
 pub const MAX_PAGES: usize = 5;
@@ -63,7 +62,7 @@ impl ModelKind {
 }
 
 /// Same-name variant: a scanned model's kind as a stored model's kind.
-impl From<ModelKind> for crate::llm::probe::listing::ModelKind {
+impl From<ModelKind> for spanbay_llm_domain::llm::probe::listing::ModelKind {
     fn from(kind: ModelKind) -> Self {
         match kind {
             ModelKind::Chat => Self::Chat,
@@ -395,7 +394,7 @@ pub(super) fn finalize(
         }
         let entry = catalog(&model.id);
         if let Some(entry) = &entry {
-            model.capabilities.apply_catalog(entry);
+            entry.apply_to(&mut model.capabilities);
             model.context_window = model.context_window.or(entry.max_input_tokens);
             model.max_output = model.max_output.or(entry.max_output_tokens);
             model.input_cost_per_mtok = model.input_cost_per_mtok.or(entry.input_cost_per_mtok);

@@ -1,7 +1,8 @@
 //! Request and response encoding.
 
+use spanbay_model::hub::{CacheBreakpoint, CacheHint, HubCitation};
+
 use super::*;
-use crate::llm::hub::{CacheBreakpoint, CacheHint, HubCitation};
 
 fn with_reasoning(style: ReasoningStyle, reasoning: HubReasoning) -> Value {
     let quirks = Quirks {
@@ -461,10 +462,10 @@ fn history_may_call_a_tool_the_current_tool_table_no_longer_has() {
     });
     req.messages.push(HubMessage {
         role: HubRole::Tool,
-        content: vec![crate::llm::hub::HubPart::ToolResult {
+        content: vec![spanbay_model::hub::HubPart::ToolResult {
             call_id: "t1".into(),
             name: None,
-            content: vec![crate::llm::hub::HubPart::text("not bound")],
+            content: vec![spanbay_model::hub::HubPart::text("not bound")],
             is_error: true,
         }],
     });

@@ -5,6 +5,13 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubDocument, HubDocumentSource, HubImage, HubNativeTool, HubPart, HubRequest, HubResponse,
+    HubResponseFormat, HubRole, HubTool, HubToolChoice, text_of,
+};
+use spanbay_model::wire::{MaxTokensField, Quirks, ReasoningStyle};
+
 use super::reasoning::encode_reasoning;
 use super::{
     DEFAULT_ID, encode_finish, encode_usage, non_empty_or, reasoning_text_of, response_annotations,
@@ -13,12 +20,6 @@ use super::{
 use crate::llm::adapters::{
     EncodeCtx, document_file_name, document_markup, image_data_url, insert_some, object, unix_now,
 };
-use crate::llm::hub::{
-    HubDocument, HubDocumentSource, HubImage, HubNativeTool, HubPart, HubRequest, HubResponse,
-    HubResponseFormat, HubRole, HubTool, HubToolChoice, text_of,
-};
-use crate::llm::wire::{MaxTokensField, Quirks, ReasoningStyle};
-use spanbay_base::error::AppError;
 
 /// The `/chat/completions` request body of a hub request.
 pub(super) fn request(req: &HubRequest, ctx: &EncodeCtx<'_>) -> Result<Value, AppError> {

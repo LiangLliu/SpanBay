@@ -5,8 +5,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::llm::wire::Protocol;
 use spanbay_model::phase::PhaseValue;
+use spanbay_model::wire::Protocol;
 
 /// One header of a stored capture. `redacted` marks a value SpanBay removed before storage: it
 /// cannot be shown or replayed.

@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::workspace::models::{
+use spanbay_model::models::{
     Assertion, HttpVersionPreference, KeyValue, MAX_REDIRECT_HOPS, MAX_REQUEST_EXAMPLES,
     NetworkField, NetworkOptions, RequestExample, TlsVersionPreference,
 };

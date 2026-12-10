@@ -38,7 +38,7 @@ mod trace;
 
 use std::sync::Arc;
 
-use crate::agent::tools::ToolRegistry;
+use spanbay_agent::agent::tools::ToolRegistry;
 
 pub use common::{
     REDACTION_UNAVAILABLE_NOTICE, all_secrets, vault_redaction_needles, workspace_secrets,

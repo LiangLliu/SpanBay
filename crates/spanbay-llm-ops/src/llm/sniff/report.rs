@@ -10,6 +10,11 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use spanbay_base::{crypto::hex_lower, secrets::redact_secrets};
+use spanbay_llm_domain::llm::presets::{ProviderPreset, presets};
+use spanbay_model::capabilities::{Capability, CapabilitySource};
+use spanbay_model::wire::{EndpointUrlMode, Protocol};
+
 use self::{
     phase_outcome::PhaseInputs,
     warnings::{add_preset_warnings, scan_warnings},
@@ -33,13 +38,7 @@ use super::{
     },
     url::NormalizedUrl,
 };
-use crate::llm::{
-    balance::BalanceReport,
-    capabilities::{Capability, CapabilitySource},
-    presets::{ProviderPreset, presets},
-    wire::{EndpointUrlMode, Protocol},
-};
-use spanbay_base::{crypto::hex_lower, secrets::redact_secrets};
+use crate::llm::balance::BalanceReport;
 
 /// The order of the default primary protocol: a host that speaks only a decision API marks its
 /// decision endpoint the default; one that also speaks chat keeps chat first.

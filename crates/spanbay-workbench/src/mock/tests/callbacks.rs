@@ -2,8 +2,8 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::workspace::items::MockCallback;
-use crate::workspace::models::{HttpMethod, KeyValue};
+use spanbay_model::items::MockCallback;
+use spanbay_model::models::{HttpMethod, KeyValue};
 
 use super::super::callbacks::CallbackSlot;
 use super::super::server::MockServerManager;
@@ -91,7 +91,7 @@ fn callbacks_fire_with_sanitized_headers_and_bounded_slots() {
 fn callback_results_land_on_the_log_row_and_the_live_stream() {
     use std::sync::{Arc, Mutex};
 
-    use crate::events::{EventSink, MockLogEvent};
+    use spanbay_model::events::{EventSink, MockLogEvent};
 
     let collector_manager = MockServerManager::new();
     let mut collector = server(vec![route(

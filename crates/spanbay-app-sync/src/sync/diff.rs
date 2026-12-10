@@ -11,9 +11,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::app::settings_service::{keep_local_fields, local_only_fields};
-use crate::settings::{Settings, SettingsSection, put_path};
-use crate::workspace::MockServer;
+use spanbay_app::app::settings_service::{keep_local_fields, local_only_fields};
+use spanbay_model::MockServer;
+use spanbay_model::settings::{Settings, SettingsSection, put_path};
 
 use super::docs::{Doc, MockBody, syncable_section};
 use super::secrets;

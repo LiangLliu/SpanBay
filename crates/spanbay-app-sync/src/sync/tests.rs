@@ -9,38 +9,39 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use spanbay_app_agent::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
-use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl, llm_provider_list_impl,
-    llm_provider_save_impl,
-};
-use spanbay_store::{workspace, write};
 
-use super::{SyncChange, SyncChoice, SyncImportOptions, SyncKind, SyncOverride};
-use crate::agent::mcp::McpTransportConfig;
-use crate::agent::model::AgentMcpServer;
-use crate::app::{
+use spanbay_app::app::{
     AppState, EnvironmentVariableInput, SaveEnvironmentInput, SettingsSecret, TlsCertificateDto,
     certificate_save_impl, environment_list_impl, environment_save_impl, flow_list_impl,
     flow_save_impl, globals_get_impl, mock_server_list_impl, mock_server_save_impl,
     request_list_impl, settings_get_impl, settings_secret_set_impl, settings_update_impl,
     workspace_create_impl,
 };
-use crate::llm::store::{ModelRef, Provider, ProviderModel};
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
-use crate::secrets::{SEARCH_TAVILY, SecretRef};
-use crate::settings::SettingsSection;
+use spanbay_app_agent::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+use spanbay_app_llm::{
+    SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl, llm_provider_list_impl,
+    llm_provider_save_impl,
+};
+use spanbay_base::secrets::{SEARCH_TAVILY, SecretRef};
+use spanbay_llm::llm::store::{ModelRef, Provider, ProviderModel};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+use spanbay_model::agent::AgentMcpServer;
+use spanbay_model::agent::McpTransportConfig;
+use spanbay_model::ai_request::{AiRequestConfig, AiTarget, RequestMode, non_routable_label};
+use spanbay_model::items::MockCallback;
+use spanbay_model::models::{
+    Assertion, AuthConfig, Collection, EnvironmentVariable, Folder, HttpMethod, KeyValue, Request,
+    RequestBody, TlsCertificateId, TlsCertificateKind,
+};
+use spanbay_model::settings::SettingsSection;
+use spanbay_model::{Flow, WorkspaceId};
+use spanbay_store::{workspace, write};
+
+use super::{SyncChange, SyncChoice, SyncImportOptions, SyncKind, SyncOverride};
 use crate::sync_service::{
     sync_export_impl, sync_folder_risk_impl, sync_import_impl, sync_preview_impl,
     sync_remove_secrets_impl,
 };
-use crate::workspace::ai_request::{AiRequestConfig, AiTarget, RequestMode, non_routable_label};
-use crate::workspace::items::MockCallback;
-use crate::workspace::models::{
-    Assertion, AuthConfig, Collection, EnvironmentVariable, Folder, HttpMethod, KeyValue, Request,
-    RequestBody, TlsCertificateId, TlsCertificateKind,
-};
-use crate::workspace::{Flow, WorkspaceId};
 
 const FAR_FUTURE_MS: i64 = 4_102_444_800_000;
 const SECRET_ENV: &str = "env-secret-value";
@@ -748,12 +749,14 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     let switched_off: Vec<_> = llm_key_list_impl(&a, None)
         .unwrap()
         .into_iter()
-        .map(|key| crate::llm::store::ProviderKey {
+        .map(|key| spanbay_llm::llm::store::ProviderKey {
             enabled: false,
-            runtime: key.runtime.map(|runtime| crate::llm::store::KeyRuntime {
-                state: crate::llm::store::KeyRunState::Disabled,
-                ..runtime
-            }),
+            runtime: key
+                .runtime
+                .map(|runtime| spanbay_llm::llm::store::KeyRuntime {
+                    state: spanbay_llm::llm::store::KeyRunState::Disabled,
+                    ..runtime
+                }),
             ..key
         })
         .collect();
@@ -780,7 +783,7 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     assert_eq!(settings_get_impl(&b).ai.search.tavily_key_hint, "…alue");
 
     // C-S1: a provider the import brought in waits for review; the mark is not part of the file.
-    let imported = crate::llm::store::list_providers(&b.db().conn().unwrap()).unwrap();
+    let imported = spanbay_llm::llm::store::list_providers(&b.db().conn().unwrap()).unwrap();
     assert!(imported.iter().all(|p| p.review_pending_since_ms.is_some()));
     let again = sync_preview_impl(&b, Some(dir.display().to_string())).unwrap();
     assert!(again.entries.is_empty());
@@ -797,7 +800,12 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     let key = llm_key_list_impl(&b, None).unwrap().remove(0);
     b.db()
         .write(|tx| {
-            crate::llm::store::set_key_enabled_at_for_test(tx, &key.id, true, key.updated_at_ms)
+            spanbay_llm::llm::store::set_key_enabled_at_for_test(
+                tx,
+                &key.id,
+                true,
+                key.updated_at_ms,
+            )
         })
         .unwrap();
     settings_update_impl(
@@ -1173,7 +1181,7 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
     let stored_p = llm_provider_list_impl(&a).unwrap().remove(0);
     a.db()
         .write(|tx| {
-            crate::llm::store::overwrite_provider_base_url_for_test(
+            spanbay_llm::llm::store::overwrite_provider_base_url_for_test(
                 tx,
                 &stored_p.id,
                 &format!("https://{USER_BASE}@api.example.com/v1?{QUERY_BASE}"),
@@ -1374,7 +1382,7 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
     assert!(!text_of(&files(&dir)).contains("agent_touched_ms"));
 
     let mut settings = read_json(&dir.join("settings.json"));
-    let locals: Vec<_> = crate::settings::registry::settings_registry()
+    let locals: Vec<_> = spanbay_model::settings::registry::settings_registry()
         .fields
         .into_iter()
         .filter(|field| field.local_only)
@@ -1566,7 +1574,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     // The key is switched off for the new host, its value stays.
     assert_eq!(key_secret(&state).as_deref(), Some(SECRET_KEY));
     let connection = state.db().conn().unwrap();
-    let keys = crate::llm::store::list_keys(&connection, Some("openai")).unwrap();
+    let keys = spanbay_llm::llm::store::list_keys(&connection, Some("openai")).unwrap();
     assert!(keys.iter().all(|k| !k.enabled));
     drop(connection);
     // The provider file still carries pre-import credentials; mock imports must not replay it.
@@ -1639,8 +1647,8 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
 
 #[test]
 fn an_imported_provider_tells_open_pages_to_re_read_it() {
-    use crate::events::{EventSink, Sequenced};
-    use crate::llm::events::LlmEvent;
+    use spanbay_llm::llm::events::LlmEvent;
+    use spanbay_model::events::{EventSink, Sequenced};
     use std::sync::Mutex;
 
     let (dir, _) = export_text(&populated(), "events");
@@ -1733,7 +1741,7 @@ fn an_imported_cross_host_confirmation_is_dropped() {
 
 #[test]
 fn an_imported_full_access_mode_never_replaces_the_local_one() {
-    use crate::settings::ToolApproval;
+    use spanbay_model::settings::ToolApproval;
     for local in [None, Some("ask")] {
         let state = populated();
         if let Some(mode) = local {
@@ -1797,7 +1805,7 @@ fn unsupported_manifest_versions_are_refused() {
         )
         .unwrap_err();
         assert!(
-            matches!(err, crate::error::AppError::Validation { .. }),
+            matches!(err, spanbay_base::error::AppError::Validation { .. }),
             "version {bad}: {err:?}"
         );
     }
@@ -1835,8 +1843,8 @@ fn secret5_sync_export_placeholders_every_credential_header() {
 
 #[test]
 fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot() {
-    use crate::workspace::FlowStep;
-    use crate::workspace::models::FormPart;
+    use spanbay_model::items::FlowStep;
+    use spanbay_model::models::FormPart;
     let state = populated();
     let kv = |key: &str, value: &str| KeyValue {
         key: key.to_owned(),
@@ -1955,9 +1963,9 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
 
 #[test]
 fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_undoing_them() {
-    use crate::app::environment_delete_impl;
-    use crate::error::AppError;
     use crate::sync_service::{auto_export_job, sync_status_impl};
+    use spanbay_app::app::environment_delete_impl;
+    use spanbay_base::error::AppError;
     let root = temp_dir("two-machines");
     let folder = root.join("sync");
     let (db_a, db_b) = (root.join("a.sqlite"), root.join("b.sqlite"));
@@ -2077,11 +2085,11 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
 
 #[test]
 fn sync_global_vault_profiles_and_local_overrides_round_trip() {
-    use crate::app::{
+    use spanbay_app::app::{
         SaveAppGlobalsInput, SaveGlobalProfileInput, app_globals_save_impl,
         global_profile_save_impl,
     };
-    use crate::workspace::models::{EnvColor, ProfileProxyMode};
+    use spanbay_model::models::{EnvColor, ProfileProxyMode};
 
     let root = temp_dir("global_ctx");
     let dir = root.join("folder");
@@ -2239,7 +2247,7 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     assert_eq!(b_profile.color, EnvColor::Blue);
 
     let ws1 = WorkspaceId::new("ws1").unwrap();
-    let env1 = crate::workspace::EnvironmentId::new("env1").unwrap();
+    let env1 = spanbay_model::EnvironmentId::new("env1").unwrap();
     let b_env = workspace::get_environment(&b.db().conn().unwrap(), &ws1, &env1)
         .unwrap()
         .unwrap();
@@ -2269,13 +2277,13 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
 
 #[test]
 fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
-    use crate::llm::catalog::{ModelRecord, apply_sync, list_user_models};
-    use crate::llm::store::{
-        list_aliases, list_pricing, list_provider_pricing, save_alias, save_provider_pricing,
-    };
     use spanbay_app_llm::{
         llm_model_catalog_user_delete_impl, llm_model_catalog_user_save_impl,
         llm_model_pricing_delete_impl, llm_model_pricing_save_impl,
+    };
+    use spanbay_llm::llm::catalog::{ModelRecord, apply_sync, list_user_models};
+    use spanbay_llm::llm::store::{
+        list_aliases, list_pricing, list_provider_pricing, save_alias, save_provider_pricing,
     };
     use spanbay_model::model_catalog::{
         CatalogKind, ModelAlias, ModelPricing, PricingMode, UserModelInput,
@@ -2459,7 +2467,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     {
         b.db()
             .write(|tx| {
-                crate::llm::store::save_pricing(
+                spanbay_llm::llm::store::save_pricing(
                     tx,
                     ModelPricing {
                         mode: PricingMode::Custom,
@@ -2512,7 +2520,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
             .write(|tx| save_provider_pricing(tx, "openai", None, 2_000))
             .unwrap();
         a.db()
-            .write(|tx| crate::llm::store::delete_alias(tx, "openai", "alias-to-user"))
+            .write(|tx| spanbay_llm::llm::store::delete_alias(tx, "openai", "alias-to-user"))
             .unwrap();
     }
     assert!(llm_model_catalog_user_delete_impl(&a, "my-lab", "my-llm").unwrap());
@@ -2552,8 +2560,8 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
 
 #[test]
 fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
-    use crate::llm::store::{list_aliases, list_pricing, list_provider_pricing};
     use spanbay_app_llm::llm_model_pricing_save_impl;
+    use spanbay_llm::llm::store::{list_aliases, list_pricing, list_provider_pricing};
     use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
     let root = temp_dir("pricing-untrusted");
@@ -2595,7 +2603,7 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
         .unwrap();
         let err = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap_err();
         assert!(
-            matches!(err, crate::error::AppError::Validation { .. }),
+            matches!(err, spanbay_base::error::AppError::Validation { .. }),
             "{err:?}"
         );
     }
@@ -2622,7 +2630,7 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
         )
         .unwrap_err();
         assert!(
-            matches!(err, crate::error::AppError::Validation { .. }),
+            matches!(err, spanbay_base::error::AppError::Validation { .. }),
             "{err:?}"
         );
     }

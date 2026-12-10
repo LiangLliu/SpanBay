@@ -19,15 +19,16 @@ mod tests;
 pub use decode::{Media as GeminiMedia, classify_mime as classify_gemini_mime};
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubFinish, HubRequest, HubResponse, HubUsage, unwrap_signature, wrap_signature,
+};
+use spanbay_model::wire::Protocol;
+
 use crate::llm::adapters::{
     ChatCodec, EncodeCtx, InboundHint, StreamDecoder, StreamEncoder, insert_some, object,
     parse_args_object,
 };
-use crate::llm::hub::{
-    HubFinish, HubRequest, HubResponse, HubUsage, unwrap_signature, wrap_signature,
-};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 /// Placeholder signature for the first `functionCall` of a model turn.
 ///

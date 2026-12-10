@@ -25,12 +25,13 @@ mod tests;
 
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubRequest, HubResponse};
+use spanbay_model::wire::Protocol;
+
 use self::stream_decode::ResponsesDecoder;
 use self::stream_encode::ResponsesEncoder;
 use crate::llm::adapters::{ChatCodec, EncodeCtx, InboundHint, StreamDecoder, StreamEncoder};
-use crate::llm::hub::{HubRequest, HubResponse};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 /// The wire `type` of the web search tool declaration; the hub name is
 /// `adapters::WEB_SEARCH_TOOL_NAME`.

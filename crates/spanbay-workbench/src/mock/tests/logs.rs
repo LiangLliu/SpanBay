@@ -1,6 +1,6 @@
 //! Request log truncation tests.
 
-use crate::workspace::items::MOCK_LOG_BODY_LIMIT_BYTES;
+use spanbay_model::items::MOCK_LOG_BODY_LIMIT_BYTES;
 
 use super::super::server::MockServerManager;
 use super::support::*;
@@ -9,8 +9,8 @@ use super::support::*;
 fn log_truncation_header_budget_capacity_shrink_and_subscriptions_work() {
     use super::super::MockSubscribeError;
     use super::super::server::MAX_LOG_SUBSCRIBERS;
-    use crate::events::{EventSink, MockLogEvent};
-    use crate::workspace::models::HISTORY_HEADERS_LIMIT_BYTES;
+    use spanbay_model::events::{EventSink, MockLogEvent};
+    use spanbay_model::models::HISTORY_HEADERS_LIMIT_BYTES;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -50,7 +50,7 @@ fn log_truncation_header_budget_capacity_shrink_and_subscriptions_work() {
         )
         .unwrap();
     assert!(matches!(
-        manager.subscribe_logs("unknown", Arc::new(crate::events::NoEvents)),
+        manager.subscribe_logs("unknown", Arc::new(spanbay_model::events::NoEvents)),
         Err(MockSubscribeError::NotRunning)
     ));
 
@@ -112,7 +112,7 @@ fn log_truncation_header_budget_capacity_shrink_and_subscriptions_work() {
         manager.logs("mock_flow").len() == 2
     });
 
-    let noop = || Arc::new(crate::events::NoEvents) as Arc<dyn EventSink<MockLogEvent>>;
+    let noop = || Arc::new(spanbay_model::events::NoEvents) as Arc<dyn EventSink<MockLogEvent>>;
     let subs: Vec<u64> = (0..MAX_LOG_SUBSCRIBERS)
         .map(|_| manager.subscribe_logs("mock_flow", noop()).unwrap())
         .collect();
@@ -126,7 +126,7 @@ fn log_truncation_header_budget_capacity_shrink_and_subscriptions_work() {
 
 #[test]
 fn disconnected_log_subscribers_release_idle_slots() {
-    use crate::events::{EventSink, MockLogEvent, NoEvents};
+    use spanbay_model::events::{EventSink, MockLogEvent, NoEvents};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -193,6 +193,6 @@ fn timing_phases_and_serde_backward_compatibility_hold() {
     assert!(logs[1].proxied && proxied.proxy_ms.is_some() && proxied.latency_ms.is_none());
 
     let old = r#"{"id":"log_1","server_id":"m","timestamp_ms":1,"method":"GET","path":"/","query":"","request_body":"","matched_route_id":null,"matched_response_id":null,"status_code":200,"response_body":"","elapsed_ms":3}"#;
-    let row: crate::workspace::items::MockTransactionLog = serde_json::from_str(old).unwrap();
+    let row: spanbay_model::items::MockTransactionLog = serde_json::from_str(old).unwrap();
     assert!(row.timing.is_none() && !serde_json::to_string(&row).unwrap().contains("timing"));
 }

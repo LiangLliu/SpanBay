@@ -65,7 +65,7 @@ fn nothing_found_is_not_installed_and_a_bare_dir_is_not_configured() {
             Drift::NotInstalled,
             "{app:?}"
         );
-        fs::create_dir_all(app.dir(&home.0)).unwrap();
+        fs::create_dir_all(crate::tool_dir(app, &home.0)).unwrap();
         let bare = check(&home, app, GATEWAY, &[], &[]);
         assert_eq!(bare.drift, Drift::NotConfigured, "{app:?}");
         assert!(bare.base_url.is_none() && bare.alias.is_none());

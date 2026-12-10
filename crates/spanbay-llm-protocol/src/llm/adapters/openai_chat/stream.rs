@@ -2,6 +2,10 @@
 
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubEvent, HubFinish, HubUsage};
+use spanbay_model::wire::Protocol;
+
 use super::{
     DEFAULT_ID, REASONING_FIELDS, annotation_json, decode_finish, decode_usage, encode_finish,
     encode_usage, error_kind, error_message, non_empty_or, url_citations,
@@ -10,10 +14,7 @@ use crate::llm::adapters::{
     StreamDecoder, StreamEncoder, arguments_text, non_null, object, parse_sse_json, take_str,
     to_u32, unix_now, utf16_len,
 };
-use crate::llm::hub::{HubEvent, HubFinish, HubUsage};
 use crate::llm::sse::{SseEvent, frame, frame_json};
-use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
 
 /// Decodes an upstream Chat Completions stream (its first choice).
 #[derive(Default)]

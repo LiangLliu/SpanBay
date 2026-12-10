@@ -1,6 +1,6 @@
 //! The `web_search` and `fetch_url` tools.
 //!
-//! Single responsibility: adapt [`crate::agent::search`] and [`crate::agent::fetch`] to the
+//! Single responsibility: adapt [`spanbay_agent::agent::search`] and [`spanbay_agent::agent::fetch`] to the
 //! [`AgentTool`] contract. Both are class `Network` and parallel-safe, and neither runs without
 //! approval in Approve reads: a query or a URL can carry data out. `web_search`'s backend comes
 //! from the search settings and its API key from the secret store, read before any other lock is
@@ -12,25 +12,26 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use spanbay_store::agent;
 use url::Url;
 
-use crate::agent::fetch::{MAX_URL_CHARS, fetch_readable_with_ca};
-use crate::agent::limits::FETCHES_PER_RUN;
-use crate::agent::search::{SearchConfig, http_client_with_ca, search_output, web_search};
+use spanbay_agent::agent::fetch::{MAX_URL_CHARS, fetch_readable_with_ca};
+use spanbay_agent::agent::limits::FETCHES_PER_RUN;
+use spanbay_agent::agent::search::{SearchConfig, http_client_with_ca, search_output, web_search};
 #[cfg(test)]
-use crate::agent::tools::ToolRegistry;
-use crate::agent::tools::{
+use spanbay_agent::agent::tools::ToolRegistry;
+use spanbay_agent::agent::tools::{
     AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSource,
     ToolSpec,
 };
-use crate::agent::untrusted::sanitize_untrusted;
-use crate::agent_tools::spanbay::common::RunLimit;
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
-use crate::settings::{AiSearchSettings, SearchBackend};
+use spanbay_agent::agent::untrusted::sanitize_untrusted;
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
+use spanbay_model::settings::{AiSearchSettings, SearchBackend};
+use spanbay_store::agent;
 
+use crate::agent_tools::spanbay::common::RunLimit;
+use crate::agent_tools::spanbay::schema::parse_args;
 /// Name of the search tool.
 pub const WEB_SEARCH: &str = "web_search";
 /// Name of the fetch tool.
@@ -64,8 +65,6 @@ fn spec(name: &str, description: &str, read_only: bool, input_schema: Value) -> 
         parallel_safe: true,
     }
 }
-
-use crate::agent_tools::spanbay::schema::parse_args;
 
 /// `web_search {query, max_results?}`.
 pub struct WebSearchTool {
@@ -142,14 +141,14 @@ async fn search_config(
     ))
 }
 
-/// [`SECRET_REFUSAL`](crate::agent::secret_guard::SECRET_REFUSAL) when `text` (a URL or a query the
+/// [`SECRET_REFUSAL`](spanbay_agent::agent::secret_guard::SECRET_REFUSAL) when `text` (a URL or a query the
 /// model wrote) carries a resolved secret value in any wire form, in every permission mode. The
 /// needles come from the secret store on a blocking thread, never while the workspace store is
 /// held.
 async fn secret_refusal(state: &AppState, text: &str) -> Result<Option<&'static str>, AppError> {
     let secrets = Arc::clone(state.secrets());
     let needles = tokio::task::spawn_blocking(move || {
-        secrets.try_redaction_needles_at_least(crate::agent::secret_guard::MIN_SECRET_CHARS)
+        secrets.try_redaction_needles_at_least(spanbay_agent::agent::secret_guard::MIN_SECRET_CHARS)
     })
     .await
     .map_err(|_| AppError::internal("the secret lookup was interrupted"))?;
@@ -169,12 +168,12 @@ async fn secret_refusal(state: &AppState, text: &str) -> Result<Option<&'static 
             ));
         }
     };
-    Ok(crate::agent::secret_guard::refusal_if_secret(
+    Ok(spanbay_agent::agent::secret_guard::refusal_if_secret(
         text, &needles,
     ))
 }
 
-fn effective_web_network(ctx: &ToolContext<'_>) -> crate::settings::NetworkSettings {
+fn effective_web_network(ctx: &ToolContext<'_>) -> spanbay_model::settings::NetworkSettings {
     let profile = crate::agent_tools::app_state(ctx).llm().active_profile();
     spanbay_model::EffectiveNetworkConfig::resolve(&ctx.settings.network, profile.as_deref())
         .to_llm_network_settings(&ctx.settings.network)
@@ -261,7 +260,7 @@ impl AgentTool for WebSearchTool {
 /// The proxy of a fetch by the one outbound rule (C-N1): `no_proxy` and local hosts go direct, an
 /// explicit global proxy is used, and the system proxy reads as direct because a fetch pins the
 /// addresses it validated (a proxy it cannot see would resolve the name again).
-fn fetch_proxy(network: &crate::settings::NetworkSettings, url: &str) -> Option<String> {
+fn fetch_proxy(network: &spanbay_model::settings::NetworkSettings, url: &str) -> Option<String> {
     let host = Url::parse(url.trim())
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
@@ -433,10 +432,10 @@ mod tests {
     use std::thread;
 
     use super::*;
-    use crate::agent::tools::TestParts;
-    use crate::cancel::CancelToken;
-    use crate::llm::hub::HubPart;
-    use crate::settings::Settings;
+    use spanbay_agent::agent::tools::TestParts;
+    use spanbay_base::cancel::CancelToken;
+    use spanbay_llm::llm::hub::HubPart;
+    use spanbay_model::settings::Settings;
 
     struct Harness {
         state: AppState,
@@ -700,7 +699,7 @@ mod tests {
         assert!(search_out.is_error, "{}", search_out.text_content());
         assert_eq!(
             search_out.text_content(),
-            crate::agent::secret_guard::SECRET_REFUSAL
+            spanbay_agent::agent::secret_guard::SECRET_REFUSAL
         );
         assert!(
             requests.try_recv().is_err(),
@@ -716,7 +715,7 @@ mod tests {
         assert!(fetch_out.is_error, "{}", fetch_out.text_content());
         assert_eq!(
             fetch_out.text_content(),
-            crate::agent::secret_guard::SECRET_REFUSAL
+            spanbay_agent::agent::secret_guard::SECRET_REFUSAL
         );
     }
 
@@ -798,7 +797,7 @@ mod tests {
 
     #[test]
     fn search_target_host_follows_resolved_backend_including_auto_searxng() {
-        let mut search = crate::settings::AiSearchSettings {
+        let mut search = spanbay_model::settings::AiSearchSettings {
             backend: SearchBackend::Auto,
             searxng_base_url: "http://127.0.0.1:8080".to_owned(),
             use_duckduckgo: true,

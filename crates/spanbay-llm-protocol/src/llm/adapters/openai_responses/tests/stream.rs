@@ -1,12 +1,13 @@
 //! Streams: decoding upstream SSE events, round trips, and the exact bytes of every frame toward
 //! a Responses client.
 
+use spanbay_model::hub::{MAX_REASONING_BYTES, MAX_TEXT_BYTES, MAX_TOOL_ARGUMENT_BYTES};
+
 use super::stream_frames::{
     AFTER_FINISH, CITATION_FIRST, CONTENT_FILTER, EMPTY_TEXT_DELTA, ERROR_WITH_KIND,
     ERROR_WITHOUT_KIND, FOREIGN_SEARCH, LENGTH, MAIN, TEXT_OVER,
 };
 use super::*;
-use crate::llm::hub::{MAX_REASONING_BYTES, MAX_TEXT_BYTES, MAX_TOOL_ARGUMENT_BYTES};
 
 fn start() -> HubEvent {
     HubEvent::Start {

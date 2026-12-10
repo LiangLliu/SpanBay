@@ -1,7 +1,7 @@
 //! Mockoon environment import tests.
 
-use crate::workspace::items::{MockResponseMode, MockRouteType, MockRuleTarget, MockRulesOperator};
-use crate::workspace::models::WorkspaceId;
+use spanbay_model::items::{MockResponseMode, MockRouteType, MockRuleTarget, MockRulesOperator};
+use spanbay_model::models::WorkspaceId;
 
 use super::super::mockoon::import_mockoon_environment;
 
@@ -190,7 +190,7 @@ fn imported_routes_answer_like_mockoon() {
 
 #[test]
 fn file_and_data_bucket_bodies_import_and_unrendered_helpers_are_named() {
-    use crate::workspace::items::MockBodySource;
+    use spanbay_model::items::MockBodySource;
 
     let workspace_id = WorkspaceId::new("ws_mock").unwrap();
     let response = |uuid: &str, extra: serde_json::Value| {

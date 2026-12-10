@@ -1,15 +1,16 @@
 //! What an `Inherit` auth resolves to, where it comes from, and the credential preview.
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::workspace;
 
-use super::url_sync::map_outside_tokens;
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::workspace::models::{
+use spanbay_base::error::AppError;
+use spanbay_model::models::{
     ApiKeyLocation, AuthConfig, Collection, Folder, Request, RequestId, WorkspaceId,
 };
-use crate::workspace::{effective_auth, folder_chain};
+use spanbay_model::url_sync::map_outside_tokens;
+use spanbay_model::{effective_auth, folder_chain};
+use spanbay_store::workspace;
+
+use crate::app::AppState;
 
 /// Masks a literal credential in a preview; the same bullets the executor's trace uses.
 const MASKED: &str = "••••••";

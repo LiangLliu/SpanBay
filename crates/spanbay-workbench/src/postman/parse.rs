@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use crate::workspace::models::{
+use spanbay_model::models::{
     ApiKeyLocation, AuthConfig, FormPart, HttpMethod, KeyValue, OAuth2ClientAuth, OAuth2GrantType,
     RawLanguage, RequestBody,
 };

@@ -3,13 +3,13 @@
 //! Split out of `bench.rs` to keep every view file within the 600 non-test line budget.
 
 use gpui_kit::Context;
+
 use spanbay_desktop::core::app::{ProbeEvent, llm_probe_estimate_impl, llm_probe_run_impl};
 use spanbay_desktop::streams::ChannelSink;
 
+use super::bench::{BenchView, test_key_name};
 use crate::bridge::{runtime, spawn_async_into, subscribe_stream_into};
 use crate::ui::Tone;
-
-use super::bench::{BenchView, test_key_name};
 
 impl BenchView {
     pub(super) fn recompute_estimate(&mut self, cx: &mut Context<Self>) {
@@ -73,7 +73,7 @@ impl BenchView {
             cx.notify();
             return;
         };
-        let tok = format!("probe-{}", super::format::now_ms());
+        let tok = format!("probe-{}", spanbay_desktop::core::app::current_time_ms());
         self.running = true;
         self.cancel_token = Some(tok.clone());
         self.progress_done = 0;

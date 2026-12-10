@@ -8,12 +8,13 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{HubDocumentSource, HubImage, HubPart};
+
 use super::decode::{Media, media_part};
 use super::encode::{document_text, unresolved};
 use super::field;
 use crate::llm::adapters::object;
-use crate::llm::hub::{HubDocumentSource, HubImage, HubPart};
-use spanbay_base::error::AppError;
 
 fn inline_only(kind: &str, url: &str) -> AppError {
     AppError::validation(format!(

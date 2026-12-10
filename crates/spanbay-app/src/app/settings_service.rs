@@ -1,7 +1,7 @@
 //! Global settings use-cases: read, patch, reset, the search keys the settings point at,
 //! subscribe.
 //!
-//! Single responsibility: tie the in-memory [`SettingsHub`](crate::settings::SettingsHub) to the
+//! Single responsibility: tie the in-memory [`SettingsHub`](spanbay_model::settings::SettingsHub) to the
 //! `app_settings` rows and the `ai.search.*` secrets. An update validates first, persists second and
 //! only then swaps the snapshot and notifies subscribers, so a failed write never leaves readers
 //! on unsaved values. The search keys live in the secret store; the settings keep only masked
@@ -12,17 +12,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use spanbay_model::StoredSetting;
-use spanbay_store::{StorageError, workspace, write};
 
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::mock::MockServerManager;
-use crate::proxy_url;
-use crate::secrets::{SEARCH_BRAVE, SEARCH_TAVILY, SecretHint};
-use crate::settings::{
+use spanbay_base::error::AppError;
+use spanbay_base::proxy_url;
+use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY, SecretHint};
+use spanbay_model::StoredSetting;
+use spanbay_model::credentials::SETTINGS_PASSWORD_SECRET;
+use spanbay_model::events::EventSink;
+use spanbay_model::settings::{
     SETTINGS_VERSION, Settings, SettingsEvent, SettingsHub, SettingsSection, put_path, remove_path,
 };
+use spanbay_store::{StorageError, workspace, write};
+use spanbay_workbench::mock::MockServerManager;
 
 use super::{AppState, current_time_ms};
 
@@ -42,8 +43,7 @@ pub(super) fn load_settings(
     // The stored row holds the proxy URL masked; the password comes from the secret store.
     let url = settings.network.proxy_url.clone();
     if proxy_url::split(&url).is_masked
-        && let Some(password) =
-            spanbay_store::secrets::get(store, proxy_url::SETTINGS_PASSWORD_SECRET)?
+        && let Some(password) = spanbay_store::secrets::get(store, SETTINGS_PASSWORD_SECRET)?
     {
         settings.network.proxy_url = proxy_url::restore(&url, &password);
     }
@@ -78,11 +78,9 @@ fn settle_proxy_password(state: &AppState, next: &mut Settings) -> Result<(), Ap
     let url = next.network.proxy_url.clone();
     let split = proxy_url::split(&url);
     if let Some(password) = split.password {
-        state
-            .secrets()
-            .put(proxy_url::SETTINGS_PASSWORD_SECRET, &password)?;
+        state.secrets().put(SETTINGS_PASSWORD_SECRET, &password)?;
     } else if split.is_masked {
-        let stored = state.secrets().get(proxy_url::SETTINGS_PASSWORD_SECRET)?;
+        let stored = state.secrets().get(SETTINGS_PASSWORD_SECRET)?;
         let password = match stored {
             Some(password) => password,
             // The Undo of a row, section or page restore sends back the masked URL it was shown,
@@ -92,18 +90,14 @@ fn settle_proxy_password(state: &AppState, next: &mut Settings) -> Result<(), Ap
                     .settings_undo
                     .take_cleared_proxy(&url)
                     .ok_or_else(|| AppError::validation(NO_PROXY_PASSWORD))?;
-                state
-                    .secrets()
-                    .put(proxy_url::SETTINGS_PASSWORD_SECRET, &password)?;
+                state.secrets().put(SETTINGS_PASSWORD_SECRET, &password)?;
                 password
             }
         };
         next.network.proxy_url = proxy_url::restore(&url, &password);
     } else {
         let cleared = proxy_url::split(&state.settings().network.proxy_url);
-        state
-            .secrets()
-            .delete(proxy_url::SETTINGS_PASSWORD_SECRET)?;
+        state.secrets().delete(SETTINGS_PASSWORD_SECRET)?;
         if let Some(password) = cleared.password {
             state
                 .settings_undo
@@ -230,7 +224,7 @@ pub fn settings_update_impl(
         // Cross-checks settings validation cannot make: LAN serving needs a token and a client;
         // a sub-agent role's new model must exist and be able to do the role's job; a changed
         // agent fallback chain must list existing chat models.
-        crate::llm::gateway::GatewayManager::validate_lan(&state.llm, &next.ai.gateway)?;
+        spanbay_llm::llm::gateway::GatewayManager::validate_lan(&state.llm, &next.ai.gateway)?;
         let current = state.settings();
         role_checks::check_role_models(
             state,
@@ -260,7 +254,7 @@ pub fn settings_replace_section_impl(
     let next = current.with_section_value(section, &value)?;
     if section == SettingsSection::Ai {
         // Cross-checks settings validation cannot make: LAN serving needs a token and a client.
-        crate::llm::gateway::GatewayManager::validate_lan(&state.llm, &next.ai.gateway)?;
+        spanbay_llm::llm::gateway::GatewayManager::validate_lan(&state.llm, &next.ai.gateway)?;
     }
     commit(state, section, next)
 }

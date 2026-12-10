@@ -6,10 +6,11 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
+use spanbay_base::secrets::redact_url_path;
+use spanbay_model::wire::{Protocol, rewrite_model};
+
 use super::model::{CapturedBody, CapturedExchange, RowFacts};
 use super::redact::userinfo_at;
-use crate::llm::wire::{Protocol, rewrite_model};
-use spanbay_base::secrets::redact_url_path;
 
 /// Why a row has no request body to copy or replay.
 pub(super) const NO_BODY: &str = "No request body was stored";

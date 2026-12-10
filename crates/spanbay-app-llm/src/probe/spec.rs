@@ -7,16 +7,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::types::ProbeSummary;
-use crate::llm::probe::listing::ModelKind;
-use crate::llm::probe::plan::{
+use spanbay_llm::llm::probe::listing::ModelKind;
+use spanbay_llm::llm::probe::plan::{
     KeyPlan, PlanItem, PlannedCell, PreviousCell, ProbePlan, RowPlan, SkipReason,
 };
-use crate::llm::probe::run::CellRecord;
-use crate::llm::probe::{ProbeStatus, ProbeTest};
-use crate::llm::router::RoutingSnapshot;
-use crate::llm::store::{ProbeResult, ProbeRunRow};
-use crate::llm::wire::Protocol;
+use spanbay_llm::llm::probe::run::CellRecord;
+use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm::llm::router::RoutingSnapshot;
+use spanbay_llm::llm::store::{ProbeResult, ProbeRunRow};
+use spanbay_llm::llm::wire::Protocol;
+
+use super::types::ProbeSummary;
 
 /// What `summary_json` holds: the plan from the start of the run, the totals once it ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

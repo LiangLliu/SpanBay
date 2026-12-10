@@ -5,21 +5,19 @@
 
 use serde_json::{Value, json};
 
-use crate::app::AppState;
-use crate::llm::store::{ModelSource, Provider, ProviderKey, ProviderModel};
-use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_app::app::AppState;
+use spanbay_app::test_upstream::sse;
+pub(super) use spanbay_app::test_upstream::{Recorded, Reply, Upstream};
 use spanbay_app_llm::{
     SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
 };
+use spanbay_llm::llm::store::{ModelSource, Provider, ProviderKey, ProviderModel};
+use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
 /// Model reference the chats target (`provider_id/model`).
 pub(super) const ALIAS: &str = "fake/fake-model-1";
 /// Model id the reference names at the fake upstream.
 pub(super) const MODEL: &str = "fake-model-1";
-
-use crate::test_upstream::sse;
-pub(super) use crate::test_upstream::{Recorded, Reply, Upstream};
-
 fn chunk(delta: Value, finish: Value) -> String {
     sse(
         &json!({"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1,

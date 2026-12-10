@@ -1,19 +1,19 @@
 //! Request tab open/switch/close, dirty checks, and save/save-as.
 
 use gpui_kit::{Context, Focusable as _, Window};
-use spanbay_desktop::core::app::factory_service::new_entity_id;
+
+use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::{request_save_checked_impl, request_save_impl};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::{
     HttpMethod, NetworkOptions, ProtocolKind, Request, RequestBody,
 };
 
-use crate::ui::Tone;
-
 use super::RequestsView;
 use super::model::{
     ActiveModal, HttpEdTab, NewRequestKind, OpenTab, RequestTabState, default_ai_request,
 };
+use crate::ui::Tone;
 
 impl RequestsView {
     // ── Multi-tab lifecycle ──────────────────────────────────────────────────
@@ -29,7 +29,7 @@ impl RequestsView {
         }) {
             self.active_tab_id = Some(existing_id);
         } else {
-            let tid = new_entity_id(&format!("tab-{req_id}"));
+            let tid = prefixed_uuid_id(&format!("tab-{req_id}"));
             self.tabs
                 .push(OpenTab::Request(Box::new(RequestTabState::from_request(
                     tid.clone(),
@@ -58,7 +58,7 @@ impl RequestsView {
         };
         self.snapshot_active_tab(cx);
         let first_model = self.first_enabled_model_tuple();
-        let id = new_entity_id("req");
+        let id = prefixed_uuid_id("req");
         let Some(mut req) = (match kind {
             NewRequestKind::AiApi => default_ai_request(
                 &ws,
@@ -97,7 +97,7 @@ impl RequestsView {
         if let Some(fid) = folder_id {
             req.folder_id = spanbay_desktop::core::model::FolderId::new(fid).ok();
         }
-        let tid = new_entity_id("tab-new");
+        let tid = prefixed_uuid_id("tab-new");
         let mut tab_state = RequestTabState::from_request(tid.clone(), req, false);
         if kind == NewRequestKind::Graphql {
             tab_state.http_ed_tab = HttpEdTab::Body;

@@ -40,6 +40,12 @@ pub fn prefixed_hex<const N: usize>(prefix: &str) -> String {
     format!("{prefix}_{}", hex_lower(&random_bytes::<N>()))
 }
 
+/// `<prefix>_<random UUID v4>` in lower-case hyphenated form.
+#[must_use]
+pub fn prefixed_uuid(prefix: &str) -> String {
+    format!("{prefix}_{}", uuid_v4())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{prefixed_hex, uuid_v4};

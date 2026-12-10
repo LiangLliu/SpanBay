@@ -3,8 +3,9 @@
 //! host. Either stops the scan before any request that carries the key, until the user confirms
 //! "Send key anyway". Pure: no I/O.
 
+use spanbay_llm_domain::llm::presets::known_hostnames;
+
 use super::url::NormalizedUrl;
-use crate::llm::presets::known_hostnames;
 
 /// Key prefixes of well-known vendors and the host suffix their keys belong to.
 const VENDOR_KEYS: [(&str, &str); 6] = [

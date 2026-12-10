@@ -2,12 +2,11 @@
 //!
 //! Single responsibility: show and end the processes of `AgentRuntime.processes`. The registry
 //! itself (limits, output rings, process-group kill, the 8-hour lifetime) is
-//! `crate::agent::tools::process`.
+//! `spanbay_agent::agent::tools::process`.
 
-use crate::agent::tools::{BackgroundProcess, ProcessState};
-use crate::error::AppError;
-
-use crate::app::AppState;
+use spanbay_agent::agent::tools::{BackgroundProcess, ProcessState};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
 
 /// The tracked processes (running ones, and finished ones for 30 minutes), oldest first, of one
 /// chat or of every chat.

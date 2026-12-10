@@ -2,9 +2,8 @@
 //! saved response examples, cURL/code snippet generation, and Ask Agent handoff builders.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::snippet_service::{
-    SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet_impl,
-};
+
+use spanbay_desktop::core::app::snippet_service::request_code_snippet_impl;
 use spanbay_desktop::core::app::{
     DefineVariableInput, OAuthTokenInput, VariableScope, environment_variable_define,
     oauth_token_clear_impl, oauth_token_fetch_impl, oauth_token_refresh_impl,
@@ -13,13 +12,13 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::model::models::RequestExample;
 use spanbay_desktop::core::model::{FormPart, KeyValue, Request, RequestBody};
+use spanbay_desktop::core::snippets::{SnippetLanguage, SnippetMode, SnippetOptions};
 use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog, clipboard};
-
-use crate::bridge::spawn_blocking_into;
-use crate::ui::{Tone, tr};
 
 use super::RequestsView;
 use super::model::{ActiveModal, RequestsHandoff};
+use crate::bridge::spawn_blocking_into;
+use crate::ui::{Tone, tr};
 
 impl RequestsView {
     pub fn pick_binary_body_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {

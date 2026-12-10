@@ -8,13 +8,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_store::{DbConnection, StorageError};
+
 use crate::llm::{
     balance::BalanceThrottle,
     sniff::{AuthMemory, SniffReportCache},
     status::ProviderStatusDto,
 };
-use spanbay_base::cancel::CancelToken;
-
 /// The probe run in progress (at most one: a later start waits in `probe_queue`).
 #[derive(Debug, Clone)]
 pub struct ActiveProbeRun {
@@ -57,4 +58,14 @@ pub struct LlmServices {
     /// Providers that refused prompt-cache markers this session: later in-app calls to
     /// them go without. Not stored; the next launch tries once more.
     pub cache_refused: Mutex<std::collections::HashSet<String>>,
+}
+
+/// Deletes every captured gateway body using `conn`, returning `(removed_count, freed_bytes)`.
+///
+/// # Errors
+/// [`StorageError`] on a SQLite read or write failure.
+pub fn clear_captured_bodies(conn: &DbConnection) -> Result<(u64, u64), StorageError> {
+    let captures = spanbay_store::workspace::capture_usage(conn)?;
+    let freed_bytes = spanbay_store::llm::store::delete_captures(conn)?;
+    Ok((captures.count, freed_bytes))
 }

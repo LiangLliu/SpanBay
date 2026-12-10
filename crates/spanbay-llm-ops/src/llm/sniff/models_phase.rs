@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use spanbay_model::wire::{AuthStyle, GatewayFamily, Protocol};
+
 use super::{
     auth::AuthFamily,
     exec::{Call, MODELS_BODY_CAP, Purpose, Sent, Spend, TIER_MODELS},
@@ -11,10 +13,7 @@ use super::{
     scan::{FirstModelsRequest, Scan},
     types::SniffWarning,
 };
-use crate::llm::{
-    safe_http::{SafeMethod, SafeResponse},
-    wire::{AuthStyle, GatewayFamily, Protocol},
-};
+use crate::llm::safe_http::{SafeMethod, SafeResponse};
 
 /// Characters of an error answer kept for the key verdict's quota check.
 const ERROR_TEXT_CHARS: usize = 512;

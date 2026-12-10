@@ -4,11 +4,12 @@ use base64::Engine as _;
 use serde_json::Value;
 use url::Url;
 
-use super::ImportError;
-use crate::workspace::models::{
+use spanbay_model::models::{
     AuthConfig, CollectionId, Folder, FolderId, HttpMethod, KeyValue, Request, RequestBody,
 };
-use crate::workspace::validation::WorkspaceError;
+use spanbay_model::validation::WorkspaceError;
+
+use super::ImportError;
 
 const MAX_SLUG_LEN: usize = 32;
 

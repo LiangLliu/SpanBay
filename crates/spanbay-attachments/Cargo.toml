@@ -1,0 +1,17 @@
+[package]
+name = "spanbay-attachments"
+description = "Content-addressed attachment and journal blob store on disk, format/image sniffing, and bounded PDF text extraction."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+spanbay-base = { path = "../spanbay-base" }
+flate2.workspace = true
+memchr.workspace = true
+
+[lib]
+doctest = false

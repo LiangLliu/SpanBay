@@ -9,19 +9,19 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::model::{AgentTarget, SubagentRole};
-use crate::agent_tools::subagent::role_purpose;
-use crate::error::AppError;
-use crate::llm::capabilities::{Capability, ModelCapabilities};
-use crate::llm::key_book::KeyBook;
-use crate::llm::presets::ModelRole;
-use crate::llm::price_book::PriceBook;
-use crate::llm::router::{CallKind, PlanError, RequestNeeds, RoutingSnapshot};
-use crate::llm::store::ModelRef;
-use crate::settings::RoleModels;
+use spanbay_agent::agent::model::{AgentTarget, SubagentRole};
+use spanbay_app::app::AppState;
+use spanbay_app::app::settings_service::{load_routing_facts, role_kind_of};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capabilities::{Capability, ModelCapabilities};
+use spanbay_llm::llm::key_book::KeyBook;
+use spanbay_llm::llm::presets::ModelRole;
+use spanbay_llm::llm::price_book::PriceBook;
+use spanbay_llm::llm::router::{CallKind, PlanError, RequestNeeds, RoutingSnapshot};
+use spanbay_llm::llm::store::ModelRef;
+use spanbay_model::settings::RoleModels;
 
-use crate::app::AppState;
-use crate::app::settings_service::{load_routing_facts, role_kind_of};
+use crate::agent_tools::subagent::role_purpose;
 
 /// Something Settings warns about on a role's model (`AgentRoleStatusDto.warnings`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,7 +386,7 @@ mod tests {
         c.capabilities.apply(
             capability,
             supported,
-            crate::llm::capabilities::CapabilitySource::Measured,
+            spanbay_llm::llm::capabilities::CapabilitySource::Measured,
         );
         c
     }

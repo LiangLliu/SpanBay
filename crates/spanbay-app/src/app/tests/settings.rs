@@ -4,15 +4,16 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
+use spanbay_model::events::EventSink;
+use spanbay_model::settings::{SearchBackend, Settings, SettingsEvent, SettingsSection};
+
 use crate::app::{
     AppState, SettingsSecret, settings_get_impl, settings_reset_all_impl,
     settings_reset_section_impl, settings_secret_set_impl, settings_subscribe_impl,
     settings_unsubscribe_impl, settings_update_impl,
 };
-use crate::error::AppError;
-use crate::events::EventSink;
-use crate::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
-use crate::settings::{SearchBackend, Settings, SettingsEvent, SettingsSection};
 
 #[test]
 fn updates_persist_across_reopen_and_reject_bad_values_without_changes() {
@@ -216,7 +217,10 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
         )
         .expect("resets one key");
         assert_eq!(only_font.appearance.ui_font_size, 13);
-        assert_eq!(only_font.appearance.theme, crate::settings::Theme::Dark);
+        assert_eq!(
+            only_font.appearance.theme,
+            spanbay_model::settings::Theme::Dark
+        );
         let error = settings_reset_section_impl(
             &state,
             SettingsSection::Appearance,
@@ -232,7 +236,7 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
         assert_eq!(state.settings().appearance.ui_font_size, 13);
         assert_eq!(
             state.settings().appearance.theme,
-            crate::settings::Theme::Dark
+            spanbay_model::settings::Theme::Dark
         );
         let all = settings_reset_all_impl(&state).expect("resets everything");
         assert_eq!(all.appearance, Default::default());

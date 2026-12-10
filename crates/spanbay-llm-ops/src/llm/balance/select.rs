@@ -2,9 +2,8 @@
 //! preset or of a known vendor host, then the one of the detected family. Every request of a check
 //! goes through one [`Session`], so the budget and the safety rules hold for every adapter alike.
 
-use crate::llm::safe_http::SafeHttp;
-use crate::llm::wire::GatewayFamily;
 use spanbay_base::cancel::CancelToken;
+use spanbay_model::wire::GatewayFamily;
 
 use super::error::{BalanceError, BalanceErrorKind};
 use super::fetch::Session;
@@ -14,6 +13,7 @@ use super::{
     AdapterId, BalanceOutcome, BalanceReport, BalanceTarget, custom, declarative, deepseek,
     litellm, newapi, oneapi, openrouter, sub2api, voapi,
 };
+use crate::llm::safe_http::SafeHttp;
 
 /// Presets whose adapter is code rather than a declarative entry.
 const CODE_PRESETS: [(&str, AdapterId); 2] = [

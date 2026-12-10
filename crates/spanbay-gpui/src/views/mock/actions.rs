@@ -1,7 +1,8 @@
 //! Server lifecycle, status polling, live log stream subscription, and recording toggle for `MockView`.
 
 use gpui_kit::{Context, Focusable as _, ScrollStrategy, Window};
-use spanbay_desktop::core::app::factory_service::{mock_server_add_route, mock_server_new};
+
+use spanbay_desktop::core::app::factory_service::mock_server_new;
 use spanbay_desktop::core::app::{
     environment_list_impl, mock_port_suggest_impl, mock_recording_set_impl,
     mock_server_data_get_impl, mock_server_delete_impl, mock_server_duplicate_impl,
@@ -11,13 +12,13 @@ use spanbay_desktop::core::app::{
     settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
+use spanbay_desktop::core::mock::routes::mock_server_add_route;
 use spanbay_desktop::core::model::events::MockLogEvent;
 use spanbay_desktop::streams::channel_sink;
 
+use super::state::{MockModal, MockView};
 use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::Tone;
-
-use super::state::{MockModal, MockView};
 
 /// Parses a strict ASCII-digit TCP port in `1..=65535` (rejects signs like `+3001`).
 #[must_use]

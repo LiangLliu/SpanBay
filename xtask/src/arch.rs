@@ -163,7 +163,19 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
             ),
             (
                 "spanbay_core::store",
-                "views must go through `spanbay_desktop` instead of `spanbay_core::store`",
+                "views must go through `spanbay_desktop::core::app::*_impl` instead of `spanbay_core::store`",
+            ),
+            (
+                "spanbay_desktop::core::store",
+                "views must go through `spanbay_desktop::core::app::*_impl` instead of `spanbay_desktop::core::store`",
+            ),
+            (
+                "core::store",
+                "views must go through `spanbay_desktop::core::app::*_impl` instead of `core::store`",
+            ),
+            (
+                "spanbay_store::",
+                "views must go through `spanbay_desktop::core::app::*_impl` instead of `spanbay_store`",
             ),
             (
                 "tokio::spawn",
@@ -176,6 +188,78 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
         ] {
             if trimmed.contains(needle) {
                 problems.push(format!("{}:{}: {reason}", rel.display(), idx + 1));
+            }
+        }
+    }
+    check_core_store_brace_imports(rel, content, code_lines, problems);
+}
+
+fn contains_ident_token(text: &str, ident: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|tok| tok == ident)
+}
+
+/// Catches `use ...core::{ ..., store, ... }` across single or multiple lines.
+fn check_core_store_brace_imports(
+    rel: &Path,
+    content: &str,
+    code_lines: usize,
+    problems: &mut Vec<String>,
+) {
+    let mut brace_depth: usize = 0;
+    let mut tracking_core = false;
+    for (idx, line) in content.lines().take(code_lines).enumerate() {
+        let code = line.split("//").next().unwrap_or("");
+        if !tracking_core {
+            if let Some(pos) = code.find("core::{") {
+                let after = &code[pos + "core::{".len()..];
+                tracking_core = true;
+                brace_depth = 1;
+                for ch in after.chars() {
+                    match ch {
+                        '{' => brace_depth += 1,
+                        '}' => {
+                            brace_depth = brace_depth.saturating_sub(1);
+                            if brace_depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let inside = after.split('}').next().unwrap_or(after);
+                if contains_ident_token(inside, "store") {
+                    problems.push(format!(
+                        "{}:{}: views must go through `spanbay_desktop::core::app::*_impl` instead of importing `core::{{store}}`",
+                        rel.display(),
+                        idx + 1
+                    ));
+                }
+                if brace_depth == 0 {
+                    tracking_core = false;
+                }
+            }
+        } else {
+            let inside = code.split('}').next().unwrap_or(code);
+            if contains_ident_token(inside, "store") {
+                problems.push(format!(
+                    "{}:{}: views must go through `spanbay_desktop::core::app::*_impl` instead of importing `core::{{store}}`",
+                    rel.display(),
+                    idx + 1
+                ));
+            }
+            for ch in code.chars() {
+                match ch {
+                    '{' => brace_depth += 1,
+                    '}' => {
+                        brace_depth = brace_depth.saturating_sub(1);
+                        if brace_depth == 0 {
+                            tracking_core = false;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -303,7 +387,7 @@ mod tests {
     #[test]
     fn workspace_obeys_layer_isolation() {
         let n = check_all(&repo_root()).expect("workspace crates must obey layer isolation");
-        assert!(n >= 17, "expected at least 17 core crates, got {n}");
+        assert!(n >= 20, "expected at least 20 workspace crates, got {n}");
     }
 
     #[test]
@@ -354,5 +438,37 @@ fn prod_after_helper() {
         check_view_source(Path::new("views/sample.rs"), src, &mut problems);
         assert_eq!(problems.len(), 1, "got: {problems:?}");
         assert!(problems[0].contains(":6:"), "got: {}", problems[0]);
+    }
+
+    #[test]
+    fn view_boundary_blocks_desktop_core_store_and_brace_imports() {
+        let src = r#"
+use spanbay_desktop::core::store::workspace;
+use spanbay_desktop::core::{app::AppState, store};
+use spanbay_core::{
+    error::AppError,
+    store::Db,
+};
+// Restore/stored identifiers must not false-positive.
+use spanbay_desktop::core::{app::history_restore_many_impl, client_config::RestoreOutcome};
+"#;
+        let mut problems = Vec::new();
+        check_view_source(Path::new("views/sample.rs"), src, &mut problems);
+        assert!(
+            problems.iter().any(|p| p.contains(":2:")),
+            "expected line 2 spanbay_desktop::core::store hit, got: {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains(":3:")),
+            "expected line 3 single-line core::{{store}} hit, got: {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains(":6:")),
+            "expected line 6 multi-line core::{{store}} hit, got: {problems:?}"
+        );
+        assert!(
+            !problems.iter().any(|p| p.contains(":9:")),
+            "expected line 9 Restore/restore not to trigger, got: {problems:?}"
+        );
     }
 }

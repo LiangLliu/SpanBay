@@ -3,12 +3,13 @@
 
 use serde_json::json;
 
+use spanbay_base::secrets::REDACTED;
+use spanbay_model::wire::Protocol;
+
 use super::{Rng, chat_data, contents, datas, frames_of, random_secret, raw, redact_client_frames};
 use crate::llm::capture::{
     CapturedFrame, CapturedFrames, MergedSource, merged_reply, redact_exchange,
 };
-use crate::llm::wire::Protocol;
-use spanbay_base::secrets::REDACTED;
 
 #[test]
 fn a_key_split_across_two_frames_is_gone_from_both_and_from_the_merged_reply() {

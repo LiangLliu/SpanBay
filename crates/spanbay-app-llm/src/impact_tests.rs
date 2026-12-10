@@ -3,11 +3,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use spanbay_llm::llm::store::ClientInput;
+use spanbay_model::model_catalog::{ModelPricing, PricingMode};
+
 use super::*;
-use crate::llm::store::ClientInput;
 use crate::uc_support::Fx;
 use crate::{llm_gateway_client_create_impl, llm_model_delete_impl, llm_provider_delete_impl};
-use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
 fn model_ref(provider_id: &str, model: &str) -> ModelRef {
     ModelRef {

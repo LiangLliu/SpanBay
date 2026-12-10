@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
+use spanbay_base::ca_bundle::TEST_CA_PEM as CA_PEM;
 use spanbay_model::settings::Settings;
 use spanbay_store::{Db, secrets::SqliteSecretStore};
 
 use super::*;
-use crate::llm::ca_bundle::TEST_CA_PEM as CA_PEM;
 
 const PROXY: &str = "http://proxy.test:3128";
 

@@ -8,19 +8,22 @@
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use spanbay_agent::agent::tools::{
+    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
+};
+use spanbay_app::app::AppState;
+use spanbay_app::app::request_model_service::{
+    AuthSource, EffectiveAuthInput, request_effective_auth,
+};
+use spanbay_base::error::AppError;
+use spanbay_model::models::ExecutionHistoryEntry;
+use spanbay_model::{HistoryEntryId, HistoryFilter};
 use spanbay_store::workspace;
 
 use super::common::{Scope, bound_scope, error_output, json_output, tool_spec, workspace_secrets};
 use super::redact::NamedSecret;
 use super::schema::parse_args;
-use crate::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
-use crate::app::AppState;
-use crate::app::request_model_service::{AuthSource, EffectiveAuthInput, request_effective_auth};
-use crate::error::AppError;
-use crate::workspace::models::ExecutionHistoryEntry;
-use crate::workspace::{HistoryEntryId, HistoryFilter};
 
 /// Name of the tool.
 pub const GET_TRACE: &str = "get_trace";

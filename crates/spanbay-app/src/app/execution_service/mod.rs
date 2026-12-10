@@ -11,6 +11,27 @@ mod pipeline;
 mod runner;
 mod scripts;
 
+use std::{fs, path::PathBuf};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+
+use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_base::proxy_url;
+use spanbay_executor::executor::ExecutionResult;
+use spanbay_model::models::bounded_body_preview;
+use spanbay_model::prod_guard::guard_request;
+use spanbay_model::variables::resolve_template_lenient;
+use spanbay_model::{
+    HistoryOrigin, Request, RequestBodyFileValidationResult, RequestId, VariableResolutionError,
+    WorkspaceId, effective_auth, resolve_template,
+};
+use spanbay_store::workspace;
+
+#[cfg(any(test, feature = "test-support"))]
+use super::ExecuteRequestInput;
+use super::secret_hosts::{carried_secret_with_auth, declared_hosts, host_listed, host_of_url};
+use super::{AppState, ExecuteDraftRequestInput, request_from_input};
+
 pub use context::{ExecutionContext, ExecutionMeta, SentCredentials, execution_context_for};
 pub(crate) use context::{
     blocking, execution_context, execution_scopes_context, execution_scopes_context_for,
@@ -33,28 +54,13 @@ pub(crate) use scripts::{
 /// its own), which may send requests of its own (`pm.sendRequest`).
 #[must_use]
 pub fn runs_pre_request_scripts(context: &ExecutionContext, request: &Request) -> bool {
-    !script_sources(context, request, crate::scripts::ScriptPhase::PreRequest).is_empty()
+    !script_sources(
+        context,
+        request,
+        spanbay_executor::scripts::ScriptPhase::PreRequest,
+    )
+    .is_empty()
 }
-
-use std::{fs, path::PathBuf};
-
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use spanbay_store::workspace;
-
-#[cfg(any(test, feature = "test-support"))]
-use super::ExecuteRequestInput;
-use super::prod_guard::guard_request;
-use super::secret_hosts::{carried_secret_with_auth, declared_hosts, host_listed, host_of_url};
-use super::{AppState, ExecuteDraftRequestInput, request_from_input};
-use crate::error::{AppError, ErrorCode};
-use crate::executor::ExecutionResult;
-use crate::proxy_url;
-use crate::workspace::models::bounded_body_preview;
-use crate::workspace::variables::resolve_template_lenient;
-use crate::workspace::{
-    HistoryOrigin, Request, RequestBodyFileValidationResult, RequestId, VariableResolutionError,
-    WorkspaceId, effective_auth, resolve_template,
-};
 
 /// Executes a saved request and records history; `cancel_token` lets `execution_cancel_impl`
 /// abort it. Before the response headers that returns [`AppError::Cancelled`] without a history
@@ -458,7 +464,7 @@ fn hydrate_draft_proxy(
     if !proxy_url::split(url).is_masked {
         return Ok(());
     }
-    let reference = proxy_url::request_secret(request.id.as_str());
+    let reference = spanbay_model::credentials::request_secret(request.id.as_str());
     if let Some(password) = spanbay_store::secrets::get(store, &reference)? {
         request.network_options.proxy_url = Some(proxy_url::restore(url, &password));
     }
@@ -479,26 +485,29 @@ async fn clear_agent_marker(state: &AppState, workspace_id: String, request_id: 
     })
     .await;
     if let Err(error) = cleared {
-        crate::logging::log_line(
-            crate::logging::LogLevel::Warn,
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Warn,
             "execution.agent-marker",
             &format!("failed to clear the agent marker of {request_id}: {error}"),
         );
     }
 }
 
-/// Keeps a response body above [`crate::bodies::INLINE_BODY_LIMIT_BYTES`] (1 MiB) out of the
+/// Keeps a response body above [`spanbay_model::settings::limits::INLINE_BODY_LIMIT_BYTES`] (1 MiB) out of the
 /// in-memory result struct: the full bytes go to the body store and the result keeps a 64 KiB text
 /// preview, the total byte size and a `body_handle` for [`response_body_fetch_impl`]. Smaller
 /// bodies stay inline. Scripts, assertions and history have already seen the full body by the time
 /// this runs.
 pub(crate) fn externalize_body(state: &AppState, result: &mut ExecutionResult) {
     let raw = result.raw_body.take();
-    if result.body_size_bytes <= crate::bodies::INLINE_BODY_LIMIT_BYTES {
+    if result.body_size_bytes <= spanbay_model::settings::limits::INLINE_BODY_LIMIT_BYTES {
         return;
     }
-    let preview =
-        bounded_body_preview(&result.body_text, crate::bodies::LARGE_BODY_PREVIEW_BYTES).0;
+    let preview = bounded_body_preview(
+        &result.body_text,
+        spanbay_model::settings::limits::LARGE_BODY_PREVIEW_BYTES,
+    )
+    .0;
     let old_text = std::mem::replace(&mut result.body_text, preview);
     let raw = raw.unwrap_or_else(|| match result.body_base64.take() {
         Some(encoded) => BASE64_STANDARD
@@ -546,9 +555,9 @@ pub(crate) fn request_body_validate_file_path_impl(
         return Ok(RequestBodyFileValidationResult::not_file());
     }
     // The same limit the send applies, so a file shown ready also sends.
-    if metadata.len() > crate::executor::MAX_REQUEST_BODY_BYTES {
+    if metadata.len() > spanbay_executor::executor::MAX_REQUEST_BODY_BYTES {
         return Ok(RequestBodyFileValidationResult::too_large(
-            crate::executor::MAX_REQUEST_BODY_BYTES,
+            spanbay_executor::executor::MAX_REQUEST_BODY_BYTES,
         ));
     }
 

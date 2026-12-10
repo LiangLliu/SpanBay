@@ -1,13 +1,14 @@
 //! `llm_probe_estimate_impl`: the one estimate every surface shows and the run's cost rule.
 
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::probe::ProbeTest;
+use spanbay_model::model_catalog::{ModelPricing, PricingMode};
+
 use super::support::{
     add_model, custom, empty_input, failing, healthy, open_state, quick, run, run_ok, standard,
     upstream,
 };
-use crate::error::AppError;
-use crate::llm::probe::ProbeTest;
 use crate::{ProbeItem, llm_probe_estimate_impl, llm_probe_results_impl};
-use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
 fn price(model: &str, input: f64, output: f64) -> ModelPricing {
     ModelPricing {
@@ -34,7 +35,7 @@ async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
     for name in &names {
         state
             .db()
-            .write(|tx| crate::llm::store::save_pricing(tx, price(name, 1.0, 4.0), 0))
+            .write(|tx| spanbay_llm::llm::store::save_pricing(tx, price(name, 1.0, 4.0), 0))
             .unwrap();
     }
     state.llm.touch();

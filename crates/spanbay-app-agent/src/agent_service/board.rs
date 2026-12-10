@@ -11,20 +11,19 @@
 
 use std::collections::{HashMap, HashSet};
 
-use spanbay_store::agent;
-
-use crate::agent::attention::PendingApprovalSummary;
-use crate::agent::dto::{
+use spanbay_agent::agent::attention::PendingApprovalSummary;
+use spanbay_agent::agent::dto::{
     AgentBoard, AgentBoardRow, AgentSubscribeTarget, BoardChanges, BoardLimits,
     BoardSubagentCounts, BoardWait, TokensToday,
 };
-use crate::agent::model::{AgentRunKind, AgentRunStatus, AgentRunSummary};
-use crate::error::AppError;
-use crate::llm::store as llm_store;
-use crate::llm::usage::{UsageQuery, UsageSource};
+use spanbay_agent::agent::model::{AgentRunKind, AgentRunStatus, AgentRunSummary};
+use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::store as llm_store;
+use spanbay_llm::llm::usage::{UsageQuery, UsageSource};
+use spanbay_store::agent;
 
 use super::host::blocking;
-use crate::app::{AppState, current_time_ms};
 
 /// Opened runs that ended within this long stay in the Done lane.
 const DONE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -369,8 +368,8 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::llm::store::upsert_rollup_batch;
-    use crate::llm::usage::{RollupDelta, add_days, local_day};
+    use spanbay_llm::llm::store::upsert_rollup_batch;
+    use spanbay_llm::llm::usage::{RollupDelta, add_days, local_day};
 
     fn rollup(day: &str, source: &str, input: u64, output: u64) -> RollupDelta {
         RollupDelta {

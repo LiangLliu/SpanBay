@@ -9,15 +9,15 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_agent::agent::model::FileChange;
+use spanbay_agent::agent::tools::fs::{PathGuard, canonical_workspace, unified_diff};
+use spanbay_app::app::AppState;
+use spanbay_base::crypto::sha256_hex;
+use spanbay_base::error::AppError;
 use spanbay_store::agent;
 
-use crate::agent::model::FileChange;
-use crate::agent::tools::fs::{PathGuard, canonical_workspace, unified_diff};
-use crate::crypto::sha256_hex;
-use crate::error::AppError;
-
 use super::attachments::agent_blob_read_impl;
-use crate::app::AppState;
 
 /// Largest diff text returned, in bytes (the UI shows 120 lines and a "Show more").
 const MAX_DIFF_BYTES: usize = 512 * 1024;
@@ -199,8 +199,8 @@ pub fn agent_change_net_diff_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::model::{AgentSessionInput, FileChangeKind, FileChangeStatus};
     use crate::agent_service::{agent_blob_put_impl, agent_session_create_impl};
+    use spanbay_agent::agent::model::{AgentSessionInput, FileChangeKind, FileChangeStatus};
 
     struct Fixture {
         state: AppState,

@@ -7,20 +7,21 @@
 
 use std::collections::BTreeMap;
 
-use super::current_time_ms;
-use super::logs::DiagnosticsBundleInput;
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::llm::capture::{
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_llm::llm::capture::{
     self, AppDiag, ClientDiag, DIAGNOSTICS_MAX_ROWS, DiagnosticsInput, DiagnosticsRefusal,
     FallbackDiag, GatewayDiag, LogSummaryDiag, ProviderDiag, RowDiag, redact_text,
 };
-use crate::llm::gateway::GatewayState;
-use crate::llm::status::provider_status;
-use crate::llm::store::{
+use spanbay_llm::llm::gateway::GatewayState;
+use spanbay_llm::llm::status::provider_status;
+use spanbay_llm::llm::store::{
     self, GatewayClient, LogPage, MAX_LOG_PAGE, ModelRef, Provider, RequestLogEntry,
 };
-use crate::logging::{LogLevel, log_line};
+
+use super::current_time_ms;
+use super::logs::DiagnosticsBundleInput;
 
 /// Rows of the last 24 hours the summary looks at, at most (five pages).
 const SUMMARY_PAGES: usize = 5;

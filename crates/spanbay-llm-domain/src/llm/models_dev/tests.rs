@@ -1,5 +1,6 @@
-use super::*;
 use CatalogSyncErrorKind as K;
+
+use super::*;
 
 const SAMPLE: &str = include_str!("../../../../../fixtures/models-dev-sample.json");
 
@@ -228,88 +229,4 @@ fn error_kind_classifies_download_failures() {
     ] {
         assert_eq!(error_kind(msg), want, "{msg}");
     }
-}
-
-/// Serves `head` and then `body` once on a loopback port; returns the URL.
-async fn serve_once(head: &'static str, body: Vec<u8>) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut buffer = [0_u8; 4096];
-        let _ = socket.read(&mut buffer).await;
-        let _ = socket.write_all(head.as_bytes()).await;
-        let _ = socket.write_all(&body).await;
-        let _ = socket.shutdown().await;
-    });
-    format!("http://127.0.0.1:{port}/api.json")
-}
-
-#[tokio::test]
-async fn download_failures_carry_the_prefix_their_kind_is_read_back_from() {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-        .unwrap();
-    let kind_of = |result: Result<String, AppError>| error_kind(result.unwrap_err().message());
-
-    let url = serve_once(
-        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n",
-        b"{}".to_vec(),
-    )
-    .await;
-    assert_eq!(download(&client, &url, None).await.unwrap(), "{}");
-
-    let url = serve_once(
-        "HTTP/1.1 301 Moved Permanently\r\nlocation: /x\r\ncontent-length: 0\r\n\r\n",
-        Vec::new(),
-    )
-    .await;
-    let error = download(&client, &url, None).await.unwrap_err();
-    assert!(
-        error.message().ends_with("(redirects are not followed)"),
-        "{error}"
-    );
-    assert_eq!(error_kind(error.message()), (K::Http, Some(301)));
-
-    let url = serve_once(
-        "HTTP/1.1 200 OK\r\ncontent-length: 16777217\r\n\r\n",
-        Vec::new(),
-    )
-    .await;
-    assert_eq!(
-        kind_of(download(&client, &url, None).await),
-        (K::TooLarge, None)
-    );
-
-    // No Content-Length: the running total stops the read.
-    let mut chunked = Vec::new();
-    let piece = vec![b'a'; 1024 * 1024];
-    for _ in 0..17 {
-        chunked.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
-        chunked.extend_from_slice(&piece);
-        chunked.extend_from_slice(b"\r\n");
-    }
-    chunked.extend_from_slice(b"0\r\n\r\n");
-    let url = serve_once(
-        "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n",
-        chunked,
-    )
-    .await;
-    assert_eq!(
-        kind_of(download(&client, &url, None).await),
-        (K::TooLarge, None)
-    );
-
-    let url = serve_once(
-        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n",
-        vec![0xff, 0xfe],
-    )
-    .await;
-    assert_eq!(
-        kind_of(download(&client, &url, None).await),
-        (K::Invalid, None)
-    );
 }

@@ -4,9 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static SNIFF_TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
-
 use gpui_kit::{Context, Focusable as _, Window};
+
 use spanbay_desktop::core::app::{
     ExtraInput, ProviderFromPresetInput, SniffSelection, UnverifiedExtras,
     llm_provider_add_key_from_sniff_impl, llm_provider_apply_resniff_impl,
@@ -18,11 +17,11 @@ use spanbay_desktop::core::llm::sniff::{SniffEvent, SniffInput, SniffWarning};
 use spanbay_desktop::core::llm::wire::Protocol;
 use spanbay_desktop::streams::ChannelSink;
 
+use super::sniff_sheet::{LiveRow, SniffProviderSheet};
 use crate::bridge::{runtime, subscribe_stream_into};
 use crate::ui::Tone;
 
-use super::sniff_sheet::{LiveRow, SniffProviderSheet};
-
+static SNIFF_TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
 impl SniffProviderSheet {
     pub(crate) fn pick_preset(
         &mut self,
@@ -99,7 +98,10 @@ impl SniffProviderSheet {
         input.confirm_key_send = true;
 
         let seq = SNIFF_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-        let token = format!("sniff-{}-{seq}", super::format::now_ms());
+        let token = format!(
+            "sniff-{}-{seq}",
+            spanbay_desktop::core::app::current_time_ms()
+        );
         let expected_token = token.clone();
         self.step = 2;
         self.scanning = true;

@@ -8,10 +8,11 @@
 
 use std::collections::HashSet;
 
+use spanbay_base::secrets::mask_sensitive_header;
+
 use super::types::{AiHeader, AiRunSpec, AiRunStatus, Destination};
 use crate::llm::router::Target;
 use crate::llm::wire::{Protocol, request_headers};
-use spanbay_model::models::mask_sensitive_header;
 
 /// A refusal before anything is sent.
 #[derive(Debug, Clone, PartialEq, Eq)]

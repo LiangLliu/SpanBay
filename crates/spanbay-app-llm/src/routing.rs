@@ -1,17 +1,18 @@
 //! Model routing use-cases: per-model fallback chains (the gateway rules).
 
 use serde::{Deserialize, Serialize};
+
+use spanbay_app::app::AppState;
+use spanbay_app::app::settings_service::role_kind_of as kind_of;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capabilities::Capability;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::router::{CallKind, Incompatible, check_fallback};
+use spanbay_llm::llm::runtime::build_snapshot;
+use spanbay_llm::llm::store::{self, ModelRef};
 use spanbay_store::write;
 
 use super::providers::ProviderModelView;
-use crate::app::AppState;
-use crate::app::settings_service::role_kind_of as kind_of;
-use crate::error::AppError;
-use crate::llm::capabilities::Capability;
-use crate::llm::events::LlmEvent;
-use crate::llm::router::{CallKind, Incompatible, check_fallback};
-use crate::llm::runtime::build_snapshot;
-use crate::llm::store::{self, ModelRef};
 
 /// A capability the primary model is known to have and a fallback is known to lack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

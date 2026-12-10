@@ -1,13 +1,15 @@
 //! Skill scanning, folder management, import, enable/disable, and removal actions for
 //! `AgentSettingsView`.
 
-use super::AgentSettingsView;
-use crate::ui::Tone;
 use gpui_kit::{Context, PathPromptOptions, SharedString};
+
 use spanbay_desktop::core::app::{
     agent_skill_entries_impl, agent_skill_import_impl, agent_skill_remove_impl,
     agent_skill_set_enabled_impl, reveal_path_impl,
 };
+
+use super::AgentSettingsView;
+use crate::ui::Tone;
 
 impl AgentSettingsView {
     pub(super) fn rescan_skills(&mut self, cx: &mut Context<Self>) {
@@ -103,7 +105,7 @@ impl AgentSettingsView {
     }
 
     pub(super) fn reveal_folder(&mut self, path: String, cx: &mut Context<Self>) {
-        let expanded = spanbay_desktop::core::agent::skills::expand_home(&path);
+        let expanded = spanbay_desktop::core::platform::expand_home(&path);
         let abs = expanded.to_string_lossy().into_owned();
         self.run_blocking(
             cx,

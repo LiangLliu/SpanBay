@@ -1,7 +1,8 @@
 //! Workspace and active request context refreshes.
 
 use gpui_kit::Context;
-use spanbay_desktop::core::app::factory_service::new_entity_id;
+
+use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::request_model_service::{
     EffectiveAuthInput, request_effective_auth,
 };
@@ -173,14 +174,14 @@ impl RequestsView {
                         this.active_tab_id = Some(tid);
                     } else if let Some(ws) = this.workspace_id.clone()
                         && let Ok(mut blank) = Request::new(
-                            new_entity_id("req"),
+                            prefixed_uuid_id("req"),
                             &ws,
                             "Untitled Request",
                             "https://httpbin.org/get",
                         )
                     {
                         blank.network_options = NetworkOptions::from(&this.settings.network);
-                        let tid = new_entity_id("tab-draft");
+                        let tid = prefixed_uuid_id("tab-draft");
                         this.tabs
                             .push(OpenTab::Request(Box::new(RequestTabState::from_request(
                                 tid.clone(),

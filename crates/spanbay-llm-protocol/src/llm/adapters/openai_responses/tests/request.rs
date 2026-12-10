@@ -168,7 +168,7 @@ fn a_tool_without_strict_is_sent_as_not_strict() {
 
 #[test]
 fn the_cache_key_is_sent_as_prompt_cache_key() {
-    use crate::llm::hub::{CacheBreakpoint, CacheHint};
+    use spanbay_model::hub::{CacheBreakpoint, CacheHint};
     let req = HubRequest {
         cache: Some(CacheHint {
             breakpoints: vec![

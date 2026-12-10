@@ -1,6 +1,6 @@
 [package]
 name = "spanbay-core"
-description = "Desktop runtime assembly: post-paint startup and shutdown orchestration across the use-case crates, the facade the desktop shell imports, and the cross-crate integration tests."
+description = "Desktop runtime assembly: post-paint startup and shutdown orchestration, cross-domain AI config aggregation, the facade the desktop shell imports, and the cross-crate integration tests."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ spanbay-agent = { path = "../spanbay-agent" }
 spanbay-app = { path = "../spanbay-app" }
 spanbay-app-agent = { path = "../spanbay-app-agent" }
 spanbay-app-llm = { path = "../spanbay-app-llm" }
+spanbay-attachments = { path = "../spanbay-attachments" }
 spanbay-app-sync = { path = "../spanbay-app-sync" }
 spanbay-base = { path = "../spanbay-base" }
 spanbay-client-config = { path = "../spanbay-client-config" }

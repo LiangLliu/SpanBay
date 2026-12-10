@@ -5,20 +5,23 @@
 //! run [`DesktopRuntime::start_background_services`] after the first paint, and invoke
 //! [`DesktopRuntime::shutdown_blocking`] on exit.
 
-use std::future::Future;
+pub mod instance_lock;
+pub use instance_lock::DataDirLock;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use tokio::runtime::{Builder, Handle, Runtime};
+use tokio::task::JoinHandle;
+
 use spanbay_core::{
     AppLifecycleExt as _,
-    app::{AppState, DataDirLock, SetAsideDatabase, StartOptions, start_chat_retention_job},
+    app::{AppState, SetAsideDatabase, StartOptions, start_chat_retention_job},
     error::AppError,
     logging::{LogGuard, LogLevel, init_logging, install_panic_hook, log_line},
     platform::{DataDirs, default_database_path},
     store::StorageError,
 };
-use tokio::runtime::{Builder, Handle, Runtime};
-use tokio::task::JoinHandle;
 
 use crate::persistence::{ChatDraftsStore, PersistenceWorker, UiLocalState};
 

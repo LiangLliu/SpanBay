@@ -19,6 +19,7 @@
 
 pub use spanbay_core as core;
 
+pub mod dotenv;
 pub mod i18n;
 pub mod persistence;
 pub mod runtime;

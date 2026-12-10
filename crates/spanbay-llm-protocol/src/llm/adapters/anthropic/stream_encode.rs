@@ -4,12 +4,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+use spanbay_model::hub::{HubEvent, HubFinish, HubUsage, signature_usable, wrap_signature};
+use spanbay_model::wire::Protocol;
+
 use super::encode_blocks::{server_tool_result_block, server_tool_use_block};
 use super::{OWN, encode_stop_reason, uncached_input_tokens};
 use crate::llm::adapters::StreamEncoder;
-use crate::llm::hub::{HubEvent, HubFinish, HubUsage, signature_usable, wrap_signature};
 use crate::llm::sse::write_json_frame;
-use crate::llm::wire::Protocol;
 
 /// The kind of the open text-like block.
 #[derive(Clone, Copy, PartialEq, Eq)]

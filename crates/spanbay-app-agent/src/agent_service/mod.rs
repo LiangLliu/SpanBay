@@ -17,6 +17,7 @@ mod context_breakdown;
 mod context_payload;
 pub(crate) mod host;
 mod model_info;
+mod open;
 mod plan;
 mod policies;
 mod processes;
@@ -25,6 +26,7 @@ pub(crate) mod request_changes;
 mod resolve;
 mod roles;
 mod run;
+mod search_check;
 mod sessions;
 mod skill_delivery;
 mod subagent;
@@ -40,7 +42,6 @@ mod untracked;
 mod work;
 mod workspace_info;
 
-pub use crate::agent::model::{MessageContextRef, context_block_label, user_visible_text};
 pub use approval::{agent_approval_answer_impl, agent_question_answer_impl};
 pub(crate) use attachments::store_for;
 pub use attachments::{
@@ -51,7 +52,7 @@ pub use attachments::{
 };
 pub use board::agent_board_impl;
 pub use branch_state::on_head_moved;
-pub(crate) use catalog::tool_entries;
+pub use catalog::tool_entries;
 pub use catalog::{
     AgentSkillEntry, AgentToolEntry, PermissionRuleView, RuleInactive,
     agent_permission_rule_views_all_impl, agent_skill_entries_impl, agent_tool_entries_impl,
@@ -66,13 +67,14 @@ pub use config::{
     agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_from_sync_impl,
     agent_mcp_server_save_impl, agent_mcp_server_test_impl, agent_mcp_subscribe_impl,
     agent_mcp_tool_review_impl, agent_mcp_unsubscribe_impl, agent_skill_import_impl,
-    agent_skill_list_impl, agent_skill_remove_impl, agent_skill_set_enabled_impl,
-    agent_tool_list_impl,
+    agent_skill_list_impl, agent_skill_refs_discover, agent_skill_remove_impl,
+    agent_skill_set_enabled_impl, agent_tool_list_impl,
 };
 pub use context_breakdown::{ContextBreakdown, agent_context_breakdown_impl};
 pub use context_payload::{
     FILE_INLINE_MAX_BYTES, MAX_CONTEXTS_PER_MESSAGE, MESSAGE_FILE_INLINE_BUDGET,
 };
+pub use open::{agent_attachment_open_impl, agent_image_open_impl};
 pub use plan::{PLAN_APPROVED_TEXT, agent_plan_approve_impl, agent_plan_set_impl};
 pub use policies::{
     BlockedRule, agent_blocked_rules_impl, agent_permission_rule_delete_impl,
@@ -90,6 +92,7 @@ pub use run::{
     agent_run_start_impl, agent_run_steer_impl, agent_run_stop_all_impl, agent_run_stop_impl,
     agent_run_subscribe_impl, agent_run_unsubscribe_impl, agent_turn_changes_impl, queue_changed,
 };
+pub use search_check::{SearchTestResultDto, ai_search_test_impl};
 pub use sessions::{
     AgentPageRequest, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
     agent_session_bind_spanbay_impl, agent_session_branch_impl, agent_session_create_impl,
@@ -100,6 +103,7 @@ pub use sessions::{
 };
 #[cfg(test)]
 pub(crate) use sessions::{agent_session_delete_message_preview_impl, agent_session_set_head_impl};
+pub use spanbay_model::agent::{MessageContextRef, context_block_label, user_visible_text};
 pub(crate) use subagent::run_subagent;
 pub use task_recovery::agent_task_node_recover_impl;
 pub use title::agent_session_generate_title_impl;

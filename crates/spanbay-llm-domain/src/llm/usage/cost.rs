@@ -6,11 +6,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::price::{Price, PriceSource};
-use crate::llm::hub::HubUsage;
-use crate::llm::providers::Provider;
-use crate::llm::wire::AuthStyle;
+use spanbay_model::hub::HubUsage;
 use spanbay_model::model_catalog::MAX_PRICE_PER_MTOK;
+use spanbay_model::wire::AuthStyle;
+
+use super::price::{Price, PriceSource};
+use crate::llm::providers::Provider;
 
 /// Price resolution: prices are rounded to millionths of a currency unit per million tokens.
 const PRICE_SCALE: f64 = 1_000_000.0;

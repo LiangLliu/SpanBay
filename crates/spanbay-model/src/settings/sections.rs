@@ -8,11 +8,12 @@ use std::fmt::Display;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_base::error::{AppError, ErrorCode};
+
 use super::limits::CaptureMode;
 use crate::agent::SubagentRole;
 use crate::agent_target::AgentTarget;
 use crate::models::{HttpVersionPreference, MAX_REDIRECT_HOPS, NetworkField, NetworkOptions};
-use spanbay_base::error::{AppError, ErrorCode};
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -476,13 +477,13 @@ impl Default for DataSettings {
 
 impl DataSettings {
     /// [`Self::response_body_cap_bytes`] as an in-memory size, clamped to the
-    /// [`spanbay_response::bodies::MAX_STORED_BYTES`] budget of the body store so one response cannot pin
+    /// [`crate::settings::limits::MAX_STORED_BYTES`] budget of the body store so one response cannot pin
     /// more memory than the store admits.
     #[must_use]
     pub fn response_body_cap(&self) -> usize {
         usize::try_from(self.response_body_cap_bytes)
             .unwrap_or(usize::MAX)
-            .min(spanbay_response::bodies::MAX_STORED_BYTES)
+            .min(crate::settings::limits::MAX_STORED_BYTES)
     }
 
     fn validate(&self) -> Result<(), AppError> {

@@ -1,12 +1,15 @@
 [package]
 name = "spanbay-base"
-description = "Foundation of SpanBay: the error and secret contracts, platform paths and owner-only files, the diagnostic log, crypto, cancellation, ids and time, the SSRF guard, proxy URLs, URL encoding, regex, YAML reading and text diffs."
+description = "Foundation of SpanBay: the shared error-code registry and secret contracts, platform paths and owner-only files, CA bundle PEM reading, the diagnostic log, crypto, cancellation, ids and time, the SSRF guard, proxy URLs, URL encoding, regex, YAML reading and text diffs."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+test-support = []
 
 [dependencies]
 hmac.workspace = true

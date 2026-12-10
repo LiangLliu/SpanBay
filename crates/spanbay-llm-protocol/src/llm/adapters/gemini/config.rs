@@ -2,14 +2,15 @@
 
 use serde_json::{Map, Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubEffort, HubNativeTool, HubReasoning, HubRequest, HubResponseFormat, HubTool, HubToolChoice,
+};
+
 use super::field;
 use super::schema::schema_from_gemini;
 use crate::llm::adapters::generation::{self, Thinking};
 use crate::llm::adapters::{insert_some, object};
-use crate::llm::hub::{
-    HubEffort, HubNativeTool, HubReasoning, HubRequest, HubResponseFormat, HubTool, HubToolChoice,
-};
-use spanbay_base::error::AppError;
 
 /// The `generationConfig` of a request; `drop_sampling` leaves out the sampling parameters.
 pub(super) fn generation_config(req: &HubRequest, drop_sampling: bool) -> Map<String, Value> {

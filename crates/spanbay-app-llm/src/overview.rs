@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::gateway::{GatewayStatus, LanAddress};
-use crate::llm::router::RoutingSnapshot;
-use crate::llm::store::{GatewayClient, GatewayTodayOps};
-use crate::llm::usage::{RollupRow, UsageToday};
-use crate::llm::wire::Protocol;
-use crate::settings::AiGatewaySettings;
+use spanbay_llm::llm::gateway::{GatewayStatus, LanAddress};
+use spanbay_llm::llm::router::RoutingSnapshot;
+use spanbay_llm::llm::store::{GatewayClient, GatewayTodayOps};
+use spanbay_llm::llm::usage::{RollupRow, UsageToday};
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_model::settings::AiGatewaySettings;
 
 /// The Host names the guard accepts in every mode.
 const LOOPBACK_NAMES: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];

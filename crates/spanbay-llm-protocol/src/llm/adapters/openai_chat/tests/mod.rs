@@ -6,13 +6,14 @@ mod stream;
 
 use serde_json::{Value, json};
 
-use super::*;
-use crate::llm::adapters::test_support;
-use crate::llm::hub::{
+use spanbay_model::hub::{
     HubDocument, HubDocumentSource, HubEffort, HubEvent, HubImage, HubMessage, HubReasoning,
     HubResponseFormat, HubRole, HubTool, HubToolChoice, collect_events,
 };
-use crate::llm::wire::{Quirks, ReasoningStyle};
+use spanbay_model::wire::{Quirks, ReasoningStyle};
+
+use super::*;
+use crate::llm::adapters::test_support;
 
 pub(super) fn try_encode(req: &HubRequest, quirks: &Quirks) -> Result<Value, AppError> {
     test_support::try_encode(&OpenaiChat, req, quirks)

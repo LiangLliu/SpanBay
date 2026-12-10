@@ -4,14 +4,15 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use super::decode_blocks::{decode_simple_part, server_tool_result, server_tool_use};
-use super::{OWN, decode_stop_reason, error_text, read_usage};
-use crate::llm::adapters::{InboundHint, as_u32, parse_effort, str_of, str_or_empty};
-use crate::llm::hub::{
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
     HubEffort, HubMessage, HubNativeTool, HubPart, HubReasoning, HubRequest, HubResponse,
     HubResponseFormat, HubRole, HubTool, HubToolChoice, HubUsage, unwrap_signature,
 };
-use spanbay_base::error::AppError;
+
+use super::decode_blocks::{decode_simple_part, server_tool_result, server_tool_use};
+use super::{OWN, decode_stop_reason, error_text, read_usage};
+use crate::llm::adapters::{InboundHint, as_u32, parse_effort, str_of, str_or_empty};
 
 /// Tool-call id to tool name, collected from `tool_use` blocks so a later `tool_result` can name
 /// its tool.

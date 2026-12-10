@@ -1,9 +1,10 @@
 //! Shared fixtures of the probe tests.
 
+use spanbay_model::wire::Protocol;
+
 use super::listing::ModelKind;
 use super::plan::{CheckSelection, CheckSet, PlanItem};
 use super::{ProbeResult, ProbeTest};
-use crate::llm::wire::Protocol;
 
 /// A failed result of `test` for key `k`, model `m` on `openai_chat`; everything else default.
 pub(crate) fn probe_result(test: ProbeTest) -> ProbeResult {

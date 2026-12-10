@@ -16,13 +16,14 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 
-use super::stream::{SafeStream, StreamLimits};
-use super::{SafeHttp, SafeRequest, SafeResponse, SafeTransportError};
-use admission::{Prepared, RefusalSlot, prepare};
 use spanbay_base::{
     cancel::{CancelToken, until_cancelled},
     proxy_url::ProxyRoute,
 };
+
+use super::stream::{SafeStream, StreamLimits};
+use super::{SafeHttp, SafeRequest, SafeResponse, SafeTransportError};
+use admission::{Prepared, RefusalSlot, prepare};
 
 mod admission;
 
@@ -87,7 +88,7 @@ impl ReqwestSafeHttp {
         }
     }
 
-    /// Trusts `roots` besides the system roots (see [`crate::llm::ca_bundle::load_ca_roots`]).
+    /// Trusts `roots` besides the system roots (parsed from [`spanbay_base::ca_bundle::load_ca_pem`]).
     #[must_use]
     pub(crate) fn with_ca_roots(mut self, roots: Vec<reqwest::Certificate>) -> Self {
         self.ca_roots = roots;
@@ -131,15 +132,24 @@ impl ReqwestSafeHttp {
             ProxyRoute::Direct => Self::direct(),
             ProxyRoute::System => Self::system(),
             ProxyRoute::Proxy(url) => {
-                crate::llm::providers::validate_proxy_url(&url)?;
+                spanbay_base::proxy_url::validate_proxy_url(&url)?;
                 Self::through_proxy(&url)
             }
         };
-        Ok(
-            transport.with_ca_roots(crate::llm::ca_bundle::load_ca_roots(
-                &network.ca_bundle_path,
-            )?),
-        )
+        let pem = spanbay_base::ca_bundle::load_ca_pem(&network.ca_bundle_path)?;
+        let roots = if pem.is_empty() {
+            Vec::new()
+        } else {
+            reqwest::Certificate::from_pem_bundle(&pem)
+                .ok()
+                .filter(|roots| !roots.is_empty())
+                .ok_or_else(|| {
+                    spanbay_base::error::AppError::validation(
+                        "the CA bundle (network.ca_bundle_path) holds no certificate",
+                    )
+                })?
+        };
+        Ok(transport.with_ca_roots(roots))
     }
 
     /// Sends `request` and returns as soon as the response head arrives: the body is read from

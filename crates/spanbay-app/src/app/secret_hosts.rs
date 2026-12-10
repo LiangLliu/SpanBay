@@ -14,16 +14,16 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use spanbay_store::workspace;
 use url::Url;
 
-use crate::error::AppError;
-use crate::executor::with_default_scheme;
-use crate::workspace::models::MAX_DECLARED_HOSTS;
-use crate::workspace::variables::resolve_template_lenient;
-use crate::workspace::{
+use spanbay_base::error::AppError;
+use spanbay_executor::executor::with_default_scheme;
+use spanbay_model::models::MAX_DECLARED_HOSTS;
+use spanbay_model::variables::resolve_template_lenient;
+use spanbay_model::{
     AuthConfig, Environment, EnvironmentId, Request, RequestBody, VariableScopes, WorkspaceId,
 };
+use spanbay_store::workspace;
 
 use super::AppState;
 use super::unresolved_scan::request_tokens_with_auth;
@@ -433,7 +433,7 @@ pub fn sent_credential_values(request: &Request, scopes: &VariableScopes) -> Vec
                 | "api-key"
                 | "x-goog-api-key"
                 | "x-auth-token"
-        ) || crate::secrets::is_secret_header_name(&name);
+        ) || spanbay_base::secrets::is_secret_header_name(&name);
         if !credential {
             continue;
         }
@@ -566,7 +566,7 @@ pub fn ensure_secret_hosts_declared(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::FormPart;
+    use spanbay_model::FormPart;
 
     fn request_with(auth: AuthConfig, body: RequestBody) -> Request {
         let mut request = Request::new("r", "ws", "R", "https://api.example.test").unwrap();
@@ -619,7 +619,7 @@ mod tests {
                 AuthConfig::ApiKey {
                     key: "X-Key".into(),
                     value_ref: "k".into(),
-                    location: crate::workspace::models::ApiKeyLocation::Header
+                    location: spanbay_model::models::ApiKeyLocation::Header
                 },
                 RequestBody::None
             )
@@ -651,7 +651,7 @@ mod tests {
         assert!(
             carried(
                 AuthConfig::OAuth2 {
-                    grant_type: crate::workspace::OAuth2GrantType::AuthorizationCodePkce,
+                    grant_type: spanbay_model::OAuth2GrantType::AuthorizationCodePkce,
                     access_token_url: "https://auth.example.test/token".into(),
                     client_id: "id".into(),
                     client_secret_ref: String::new(),
@@ -698,7 +698,7 @@ mod tests {
 #[cfg(test)]
 mod inherited_auth_tests {
     use super::*;
-    use crate::workspace::EnvironmentVariable;
+    use spanbay_model::EnvironmentVariable;
 
     #[test]
     fn inherited_auth_is_scanned_without_changing_the_request() {

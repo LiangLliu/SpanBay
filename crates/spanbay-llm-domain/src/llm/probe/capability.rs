@@ -1,12 +1,13 @@
 //! Measured capability states derived from a finished check: which [`Capability`] each result
 //! measured and with which [`Measurement`]. Measurements are results, not configuration (D-43).
 //! A measurement never replaces a `UserOverride`
-//! ([`crate::llm::capabilities::ModelCapabilities::apply_measurement`] enforces it), and only
+//! ([`spanbay_model::capabilities::ModelCapabilities::apply_measurement`] enforces it), and only
 //! Apply writes measurements into the matrix routing filters on (`apply::plan_capabilities`).
+
+use spanbay_model::capabilities::{Capability, Measurement};
 
 use super::status::answered;
 use super::{ProbeResult, ProbeStatus, ProbeTest};
-use crate::llm::capabilities::{Capability, Measurement};
 
 /// One state a check measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,9 +78,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::llm::capabilities::{CapabilitySource, ModelCapabilities};
     use crate::llm::failure::FailureKind;
     use crate::llm::probe::test_support::probe_result;
+    use spanbay_model::capabilities::{CapabilitySource, ModelCapabilities};
 
     fn result(
         test: ProbeTest,

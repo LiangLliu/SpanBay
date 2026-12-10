@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::workspace::items::{MockCallback, MockDataBucket};
-use crate::workspace::models::{HttpMethod, KeyValue};
+use spanbay_model::items::{MockCallback, MockDataBucket};
+use spanbay_model::models::{HttpMethod, KeyValue};
 
 use super::super::reply::{proxy_uses_data, response_uses_data, template_uses_data};
 use super::super::server::MockServerManager;

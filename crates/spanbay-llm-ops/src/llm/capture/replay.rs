@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::wire::Protocol;
+
 use super::bound::ELISION_PREFIX;
 use super::model::{CapturedExchange, RowFacts};
 use super::redact::count_markers;
@@ -11,7 +13,6 @@ use super::stored::{
     CUT_WARNING, NO_BODY, StoredBody, bare_url, client_body, gateway_path, gateway_url,
     redacted_values_phrase, upstream_body,
 };
-use crate::llm::wire::Protocol;
 
 /// Why a replay is not offered. With `needs_confirmation` the user may still replay after a
 /// confirm dialog (redacted values).

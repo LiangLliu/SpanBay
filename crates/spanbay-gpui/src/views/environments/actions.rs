@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::factory_service::environment_new;
+
 use spanbay_desktop::core::app::{
     EnvironmentVariableInput, ImportConflict, SaveEnvironmentInput, environment_compare_impl,
     environment_declared_hosts_impl, environment_delete_impl, environment_duplicate_impl,
@@ -12,15 +12,15 @@ use spanbay_desktop::core::app::{
     environment_secret_copy_impl, environment_unresolved_scan_impl, settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
+use spanbay_desktop::core::model::factories::environment_new;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::services::{
     FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
 };
 
+use super::state::{EditableVarRow, EnvModal, EnvironmentsView};
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::Tone;
-
-use super::state::{EditableVarRow, EnvModal, EnvironmentsView};
 
 impl EnvironmentsView {
     pub fn sync_settings(

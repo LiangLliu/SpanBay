@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::workspace::items::MockDataBucket;
+use spanbay_model::items::MockDataBucket;
 
 use super::super::live_data::{MAX_BUCKET_BYTES, MockDataResetError};
 use super::super::server::MockServerManager;
@@ -18,7 +18,7 @@ fn bucket(id: &str, name: &str, value: &str) -> MockDataBucket {
 }
 
 /// A server with CRUD routes over `users` and `pets`.
-fn two_bucket_server() -> crate::workspace::items::MockServer {
+fn two_bucket_server() -> spanbay_model::items::MockServer {
     let mut config = server(vec![
         crud_route("route_users", "/users", "b_users"),
         crud_route("route_pets", "/pets", "b_pets"),

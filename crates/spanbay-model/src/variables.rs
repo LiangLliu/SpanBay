@@ -7,8 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
-use crate::models::{EnvironmentVariable, VariableResolutionSource};
+use spanbay_base::id::uuid_v4;
 
+use crate::models::{EnvironmentVariable, VariableResolutionSource};
 /// Prefix of an explicit app-global variable reference (`{{global.KEY}}`), which resolves only
 /// against the active Global Profile and the Global Vault (skipping workspace/collection/local).
 pub const GLOBAL_NAMESPACE_PREFIX: &str = "global.";
@@ -18,6 +19,12 @@ pub const GLOBAL_NAMESPACE_PREFIX: &str = "global.";
 pub enum VariableResolutionError {
     #[error("unresolved variables: {keys:?}")]
     UnresolvedVariables { keys: Vec<String> },
+}
+
+impl From<VariableResolutionError> for spanbay_base::error::AppError {
+    fn from(error: VariableResolutionError) -> Self {
+        Self::validation(error.to_string())
+    }
 }
 
 /// Variable scopes ordered from broadest to narrowest:
@@ -804,10 +811,6 @@ fn dynamic_variable(key: &str) -> Option<String> {
 
     Some(value)
 }
-
-/// Entity ids and `{{$guid}}` must not collide or be guessable from earlier values, which the
-/// clock-seeded [`next_random`] cannot promise.
-pub use spanbay_base::id::uuid_v4;
 
 /// `YYYY-MM-DDTHH:MM:SS.mmmZ`, always 24 characters for years 0000-9999.
 fn iso_timestamp(millis: u64) -> String {

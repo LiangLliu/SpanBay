@@ -3,17 +3,17 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+
+use spanbay_base::error::AppError;
+use spanbay_model::ai_request::{AiRequestConfig, AiTarget, RequestMode};
+use spanbay_model::{HttpMethod, KeyValue, ProtocolKind, Request, RequestBody};
 use spanbay_store::write;
-
-use super::{
+use spanbay_workbench::snippets::{
     PROVIDER_KEY_VARIABLE, SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet,
-    request_code_snippet_impl,
 };
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::workspace::ai_request::{AiRequestConfig, AiTarget, RequestMode};
-use crate::workspace::{HttpMethod, KeyValue, ProtocolKind, Request, RequestBody};
 
+use super::request_code_snippet_impl;
+use crate::app::AppState;
 #[derive(Deserialize)]
 struct Case {
     name: String,
@@ -82,7 +82,7 @@ fn websocket_and_grpc_requests_are_unsupported() {
 #[test]
 fn variables_stay_unexpanded_and_unencoded_in_query_and_form() {
     let mut request = Request::new("r", "w", "n", "https://x.test/p?a={{one}}").expect("request");
-    request.query_params.push(crate::workspace::KeyValue {
+    request.query_params.push(spanbay_model::KeyValue {
         key: "{{k}}".into(),
         value: "{{v}} w".into(),
         enabled: true,
@@ -96,8 +96,8 @@ fn variables_stay_unexpanded_and_unencoded_in_query_and_form() {
 
 #[test]
 fn curl_carries_own_network_options_and_imports_them_back() {
-    use crate::importers::import_curl;
-    use crate::workspace::models::{HttpVersionPreference, NetworkField};
+    use spanbay_model::models::{HttpVersionPreference, NetworkField};
+    use spanbay_workbench::importers::import_curl;
     let mut request = Request::new("r", "w", "n", "https://x.test/p").expect("request");
     let options = &mut request.network_options;
     options.verify_tls = false;
@@ -167,14 +167,14 @@ fn provider_state() -> (AppState, String) {
     let provider = {
         let connection = &state.db().conn().unwrap();
         write(connection, |tx| {
-            crate::llm::store::save_provider(
+            spanbay_llm::llm::store::save_provider(
                 tx,
-                &crate::llm::store::Provider {
+                &spanbay_llm::llm::store::Provider {
                     id: "relay".to_owned(),
                     name: "Relay".to_owned(),
                     base_url: "https://relay.test".to_owned(),
-                    endpoints: vec![crate::llm::wire::ProviderEndpoint {
-                        protocol: crate::llm::wire::Protocol::OpenaiChat,
+                    endpoints: vec![spanbay_llm::llm::wire::ProviderEndpoint {
+                        protocol: spanbay_llm::llm::wire::Protocol::OpenaiChat,
                         path_prefix: "/v1".to_owned(),
                         auth: None,
                         url_mode: Default::default(),
@@ -196,7 +196,7 @@ fn provider_request(provider_id: &str) -> Request {
     request.method = HttpMethod::Post;
     request.mode = RequestMode::AiApi;
     request.ai = Some(AiRequestConfig {
-        protocol: crate::llm::wire::Protocol::OpenaiChat,
+        protocol: spanbay_llm::llm::wire::Protocol::OpenaiChat,
         target: AiTarget::Provider {
             provider_id: provider_id.to_owned(),
             provider_name: "Relay".to_owned(),
@@ -295,7 +295,7 @@ fn a_provider_target_without_its_provider_or_endpoint_fails() {
             base_url_hint: String::new(),
             model: "gpt-x".to_owned(),
         };
-        ai.protocol = crate::llm::wire::Protocol::AnthropicMessages;
+        ai.protocol = spanbay_llm::llm::wire::Protocol::AnthropicMessages;
     }
     let error = request_code_snippet_impl(
         &state,
@@ -317,7 +317,7 @@ fn an_ai_custom_target_still_renders_its_own_request() {
         Request::new("r", "w", "Custom", "https://api.example.com/v1/chat").expect("request valid");
     request.mode = RequestMode::AiApi;
     request.ai = Some(AiRequestConfig {
-        protocol: crate::llm::wire::Protocol::OpenaiChat,
+        protocol: spanbay_llm::llm::wire::Protocol::OpenaiChat,
         target: AiTarget::Custom {
             model: "llama".to_owned(),
         },
@@ -337,8 +337,8 @@ fn an_ai_custom_target_still_renders_its_own_request() {
 
 #[test]
 fn curl_snippets_import_back_unchanged() {
-    use crate::importers::import_curl;
-    use crate::workspace::{AuthConfig, FormPart};
+    use spanbay_model::{AuthConfig, FormPart};
+    use spanbay_workbench::importers::import_curl;
     let base = import_curl(
         "curl -H \"X-Note: it's\" 'https://api.example.com/v1/users?page=2'",
         "ws_1",

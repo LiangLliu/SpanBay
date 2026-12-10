@@ -4,6 +4,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capture::CurlKind;
+use spanbay_llm::llm::capture_record::{
+    CapturedBody, CapturedExchange, RedactedHeader, TimingJson,
+};
+use spanbay_llm::llm::store::{self, LogFilter, LogWrite, RequestLogEntry, StatusClass};
+use spanbay_llm::llm::usage::{RollupDelta, local_day};
+use spanbay_llm::llm::wire::Protocol;
 use spanbay_store::write;
 
 use super::uc_support::Fx;
@@ -13,12 +22,6 @@ use super::{
     llm_log_id_for_request_id_impl, llm_log_list_impl, llm_log_open_in_api_client_impl,
     llm_log_page_impl, llm_log_search_bodies_impl,
 };
-use crate::error::AppError;
-use crate::llm::capture::CurlKind;
-use crate::llm::capture_record::{CapturedBody, CapturedExchange, RedactedHeader, TimingJson};
-use crate::llm::store::{self, LogFilter, LogWrite, RequestLogEntry, StatusClass};
-use crate::llm::usage::{RollupDelta, local_day};
-use crate::llm::wire::Protocol;
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -161,7 +164,7 @@ fn detail_merges_reply_and_provides_redacted_curl_and_api_client_draft() {
 async fn search_clear_and_capture_deletion_preserve_rollups_and_escape_wildcards() {
     let fx = Fx::new();
     fx.state.llm().set_tz_offset_minutes(0);
-    let day = local_day(crate::app::current_time_ms(), 0);
+    let day = local_day(spanbay_app::app::current_time_ms(), 0);
     let delta = RollupDelta {
         day,
         source: "gateway".to_owned(),

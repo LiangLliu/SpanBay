@@ -9,21 +9,22 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use spanbay_app::app::settings_update_impl;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::gateway::{GatewayManager, GatewayState, tests::free_port};
+use spanbay_llm::llm::health::Outcome;
+use spanbay_llm::llm::runtime::circuit_config;
+use spanbay_llm::llm::store::ClientInput;
+use spanbay_model::events::Sequenced;
+use spanbay_model::settings::SettingsSection;
+
 use super::uc_support::{Fx, upstream_saying, wait_status, watch_status};
 use super::{
     llm_gateway_autostart_impl, llm_gateway_client_create_impl, llm_gateway_reset_circuits_impl,
     llm_gateway_restart_impl, llm_gateway_start_impl, llm_gateway_status_impl,
     llm_gateway_stop_impl, llm_health_reset_impl, llm_subscribe_impl, llm_unsubscribe_impl,
 };
-use crate::app::settings_update_impl;
-use crate::error::AppError;
-use crate::events::Sequenced;
-use crate::llm::events::LlmEvent;
-use crate::llm::gateway::{GatewayManager, GatewayState, tests::free_port};
-use crate::llm::health::Outcome;
-use crate::llm::runtime::circuit_config;
-use crate::llm::store::ClientInput;
-use crate::settings::SettingsSection;
 
 fn any_client(fx: &Fx) {
     llm_gateway_client_create_impl(

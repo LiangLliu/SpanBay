@@ -12,6 +12,7 @@ mod har;
 pub(crate) mod helpers;
 mod hoppscotch;
 mod insomnia;
+pub mod merge;
 mod openapi;
 mod tree;
 
@@ -29,8 +30,8 @@ pub use openapi::{OpenApiMockRoutes, import_openapi, openapi_mock_routes};
 
 use thiserror::Error;
 
-use crate::workspace::models::{Collection, Folder, Request};
-use crate::workspace::validation::WorkspaceError;
+use spanbay_model::models::{Collection, Folder, Request};
+use spanbay_model::validation::WorkspaceError;
 
 /// Failure modes of the importers in this module.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -43,6 +44,17 @@ pub enum ImportError {
     MissingUrl,
     #[error(transparent)]
     Workspace(#[from] WorkspaceError),
+}
+
+impl From<ImportError> for spanbay_base::error::AppError {
+    fn from(error: ImportError) -> Self {
+        let message = error.to_string();
+        match error {
+            ImportError::UnsupportedDocument { .. } => Self::unsupported(message),
+            ImportError::Workspace(inner) => inner.into(),
+            _ => Self::validation(message),
+        }
+    }
 }
 
 /// Collection, folders, requests and warnings produced by an importer.

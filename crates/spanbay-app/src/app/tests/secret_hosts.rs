@@ -5,6 +5,8 @@
 
 use std::collections::HashSet;
 
+use spanbay_base::error::AppError;
+use spanbay_model::{HistoryOrigin, HistorySource, KeyValue, Request, RequestBody};
 use spanbay_store::{workspace, write};
 
 use super::support::{
@@ -15,8 +17,6 @@ use crate::app::{
     AppState, ExecutionMeta, Persistence, SaveEnvironmentInput, environment_save_impl,
     execute_request_pipeline, execution_context,
 };
-use crate::error::AppError;
-use crate::workspace::{HistoryOrigin, HistorySource, KeyValue, Request, RequestBody};
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
 
@@ -57,7 +57,7 @@ async fn send(
     state: &AppState,
     request: Request,
     origin: HistoryOrigin,
-) -> Result<crate::executor::ExecutionResult, AppError> {
+) -> Result<spanbay_executor::executor::ExecutionResult, AppError> {
     let context = {
         let store = state.db().conn()?;
         execution_context(&store, &request, Some("env_a")).unwrap()
@@ -495,13 +495,13 @@ async fn a_run_refuses_an_agent_changed_request_that_sends_its_inherited_credent
     let state = state();
     staging(&state, "https://api.example.com");
     let srv = TestServer::spawn(OK_RESPONSE);
-    let mut collection = crate::workspace::Collection::new("col_run", "ws1", "Billing").unwrap();
-    collection.auth = crate::workspace::AuthConfig::Bearer {
+    let mut collection = spanbay_model::Collection::new("col_run", "ws1", "Billing").unwrap();
+    collection.auth = spanbay_model::AuthConfig::Bearer {
         token_ref: "{{token}}".into(),
     };
     let mut changed = request("changed", &format!("{}/steal", srv.base_url));
-    changed.collection_id = Some(crate::workspace::CollectionId::new("col_run").unwrap());
-    changed.auth = crate::workspace::AuthConfig::Inherit;
+    changed.collection_id = Some(spanbay_model::CollectionId::new("col_run").unwrap());
+    changed.auth = spanbay_model::AuthConfig::Inherit;
     {
         let store = state.db().conn().unwrap();
         write(&store, |tx| workspace::save_collection(tx, &collection)).unwrap();
@@ -522,7 +522,7 @@ async fn a_run_refuses_an_agent_changed_request_that_sends_its_inherited_credent
                 ..Default::default()
             },
             None,
-            &crate::events::NoEvents,
+            &spanbay_model::events::NoEvents,
         )
     };
     // The production answer cannot stand in for the host question: refused either way.
@@ -549,7 +549,7 @@ fn the_credential_values_a_send_carries_are_its_auth_fields_credential_rows_and_
         "creds",
         "https://user:pw-in-url@api.example.com/x?api_key=query-key&page=2",
     );
-    sent.auth = crate::workspace::AuthConfig::Basic {
+    sent.auth = spanbay_model::AuthConfig::Basic {
         username: "me".into(),
         password_ref: "{{token}}".into(),
     };
@@ -579,8 +579,8 @@ fn the_credential_values_a_send_carries_are_its_auth_fields_credential_rows_and_
             description: None,
         },
     ];
-    let scopes = crate::workspace::VariableScopes::new().with_environment_vars(vec![
-        crate::workspace::EnvironmentVariable::masked("token", SECRET).unwrap(),
+    let scopes = spanbay_model::VariableScopes::new().with_environment_vars(vec![
+        spanbay_model::EnvironmentVariable::masked("token", SECRET).unwrap(),
     ]);
     let values = sent_credential_values(&sent, &scopes);
     for expected in [

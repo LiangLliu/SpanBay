@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use spanbay_model::items::{MockDataBucket, MockServer};
+
 use super::server::{MockServerManager, lock};
-use crate::workspace::items::{MockDataBucket, MockServer};
 
 /// Most JSON text sent for one bucket.
 pub const MAX_BUCKET_BYTES: usize = 1024 * 1024;

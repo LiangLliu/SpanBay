@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::wire::GatewayFamily;
+use spanbay_model::wire::GatewayFamily;
 
 /// The second-best family of the scoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1049,7 +1049,7 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
             }
         }
 
-        let message_id = crate::agent::new_entity_id("am");
+        let message_id = crate::agent::prefixed_hex_id("am");
         let mut compacted_reactively = false;
         if wrap_up {
             self.host.emit(AgentEvent::coded_notice(

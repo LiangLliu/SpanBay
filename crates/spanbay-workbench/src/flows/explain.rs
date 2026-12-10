@@ -5,9 +5,9 @@
 
 use reqwest::StatusCode;
 
-use crate::error::NetworkCause;
-use crate::workspace::Assertion;
-use crate::workspace::items::{
+use spanbay_base::error::NetworkCause;
+use spanbay_model::Assertion;
+use spanbay_model::items::{
     ExplanationAction, FailureExplanation, FailureFacts, FailureKind, FlowStep, FlowStepResult,
 };
 
@@ -264,8 +264,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::workspace::items::ExecutedRequestSummary;
     use spanbay_model::assertion::AssertionResult;
+    use spanbay_model::items::ExecutedRequestSummary;
 
     fn explain(step: &FlowStep, result: &FlowStepResult) -> Option<FailureExplanation> {
         explain_failure(step, &step.assertions, result, None)
@@ -443,7 +443,7 @@ mod tests {
         let mut result = failed(Some(500), None);
         result.executed_request = None;
         let mut overridden = step(Vec::new());
-        overridden.method_override = Some(crate::workspace::HttpMethod::Delete);
+        overridden.method_override = Some(spanbay_model::HttpMethod::Delete);
         overridden.url_override = Some("{{base}}/refunds/7?force=1".into());
 
         assert_eq!(

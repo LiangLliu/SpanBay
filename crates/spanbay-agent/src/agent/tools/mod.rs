@@ -23,12 +23,12 @@ pub mod ask_user;
 pub mod fs;
 pub mod fs_safe;
 pub mod process;
-pub mod shell_meta;
+pub mod shell;
 pub mod submit_plan;
 
 pub use fs::ReadHashes;
 pub use process::{BackgroundProcess, ProcessRegistry, ProcessState};
-pub use shell_meta::ToolOutputChunk;
+pub use shell::ToolOutputChunk;
 pub use spanbay_model::agent::tools::{
     FileChangeKind, OutputStream, ToolApprovalPreview, ToolClass, ToolResultMeta, ToolResultView,
     ToolSource,
@@ -217,6 +217,10 @@ pub struct ToolContext<'a> {
     pub host: Option<&'a (dyn std::any::Any + Send + Sync)>,
     /// The agent runtime (live MCP connections, runs). Same crate, so it is typed.
     pub agent: Option<&'a crate::agent::runtime::AgentRuntime>,
+    /// Optional database handle for tools that record process ledger rows (`shell`).
+    pub db: Option<&'a spanbay_store::Db>,
+    /// Optional secret store for fail-closed secret checks before running commands (`shell`).
+    pub secrets: Option<&'a dyn spanbay_base::secrets::SecretStore>,
     /// The data directory root (`<data>/`), for tools that spill files there.
     pub data_root: Option<&'a Path>,
     /// The settings in force for this run (one snapshot per run).
@@ -307,6 +311,8 @@ impl<'a> ToolContext<'a> {
             read_hashes: &parts.read_hashes,
             data_root: None,
             agent: None,
+            db: None,
+            secrets: None,
             result_cap: crate::agent::context::MAX_RESULT_BYTES,
         }
     }

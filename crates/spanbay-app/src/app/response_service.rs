@@ -8,13 +8,11 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    error::AppError,
-    executor::decode_body_text,
-    response_viewer::{
-        FormattedBodyDto, JsonPathFilterOutcomeDto, ResponseBodyFormat, filter_response_jsonpath,
-        format_response_body_with_indent, format_response_bytes_with_indent,
-    },
+use spanbay_base::error::AppError;
+use spanbay_executor::executor::decode_body_text;
+use spanbay_response::response_viewer::{
+    FormattedBodyDto, JsonPathFilterOutcomeDto, ResponseBodyFormat, filter_response_jsonpath,
+    format_response_body_with_indent, format_response_bytes_with_indent,
 };
 
 use super::AppState;
@@ -199,7 +197,7 @@ mod tests {
         use serde_json::json;
 
         use crate::app::settings_update_impl;
-        use crate::settings::SettingsSection::Data;
+        use spanbay_model::settings::SettingsSection::Data;
 
         let state = AppState::open_in_memory().unwrap();
         let item = r#"{"id":1}"#;
@@ -243,7 +241,7 @@ mod tests {
         use serde_json::json;
 
         use crate::app::settings_update_impl;
-        use crate::settings::SettingsSection::Editor;
+        use spanbay_model::settings::SettingsSection::Editor;
 
         let state = AppState::open_in_memory().unwrap();
         settings_update_impl(

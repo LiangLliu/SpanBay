@@ -1,5 +1,6 @@
-use super::*;
 use ProbeStatus as S;
+
+use super::*;
 
 fn row(id: &str, status: Option<ProbeStatus>, http: Option<u16>) -> ApplyRow {
     ApplyRow {
@@ -274,7 +275,7 @@ fn vision_with<'a>(
 
 #[test]
 fn a_pass_with_one_key_group_wins_and_known_or_stale_facts_are_left_out() {
-    use crate::llm::capabilities::CapabilitySource;
+    use spanbay_model::capabilities::CapabilitySource;
     let mut newer = ModelCapabilities::default();
     newer.apply_measurement(Capability::Vision, Measurement::Yes, 900);
     let mut overridden = ModelCapabilities::default();

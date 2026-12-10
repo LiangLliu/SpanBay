@@ -92,7 +92,7 @@
 - Postman 导出是有损的：单请求超时、重试和代理没有对应字段，导出时列为警告；复杂 JSONPath 断言与 AI 断言在 Postman 里写成跳过的测试，只在重新导入 SpanBay 时还原。重新导入按方法加 URL 路径和目录内名称配对，不记录上次导入的基线，所以“更新”是两方合并，不是三方合并：文件删掉的参数或请求头不会从已存请求里移除。
 - 当前取消不会为被中止的那次请求新增普通历史行；前面已完成的步骤、变量修改及远端副作用保留。HTTP 重试与 Flow 步骤重试是两层机制，Flow 的一条历史可能包含执行器内部的多次传输尝试。
 
-对应实现见 `crates/spanbay-app/src/app/flow_service.rs::flow_run_impl`、`crates/spanbay-app/src/app/execution_service/mod.rs::Persistence`、`crates/spanbay-app/src/app/prod_guard.rs`，以及 `crates/spanbay-app/src/app/tests/items.rs` 的 Flow 重试历史和运行前确认测试。
+对应实现见 `crates/spanbay-app/src/app/flow_service.rs::flow_run_impl`、`crates/spanbay-app/src/app/execution_service/mod.rs::Persistence`、`crates/spanbay-model/src/prod_guard.rs`，以及 `crates/spanbay-app/src/app/tests/items.rs` 的 Flow 重试历史和运行前确认测试。
 
 ## 4. 闭环二：接入服务商、验证、路由、连接客户端
 

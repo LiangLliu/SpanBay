@@ -8,20 +8,20 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use spanbay_model::OAuth2ClientAuth;
-use spanbay_store::workspace;
 
-use crate::cancel::until_cancelled;
-use crate::error::AppError;
-use crate::executor::{
+use spanbay_base::cancel::until_cancelled;
+use spanbay_base::error::AppError;
+use spanbay_executor::executor::{
     AuxiliaryNetwork, CertificatePassphrases, OAuthClient, ResolveGuard, TlsMaterial, TokenGrant,
     token_request,
 };
-use crate::oauth::{self, LoopbackRedirect, Pkce, TokenMeta};
-use crate::workspace::models::TlsCertificate;
-use crate::workspace::{
+use spanbay_executor::oauth::{self, LoopbackRedirect, Pkce, TokenMeta};
+use spanbay_model::OAuth2ClientAuth;
+use spanbay_model::models::TlsCertificate;
+use spanbay_model::{
     AuthConfig, OAuth2GrantType, RequestId, VariableScopes, WorkspaceId, resolve_template,
 };
+use spanbay_store::workspace;
 
 use super::environment_service::{DefineVariableInput, VariableScope, environment_variable_define};
 use super::execution_service::{execution_context, execution_context_for};
@@ -355,8 +355,8 @@ fn authorization_request_url(
 
 /// Awaits a token request, aborting it when `cancel` fires.
 async fn cancellable(
-    cancel: &crate::cancel::CancelToken,
-    request: impl Future<Output = Result<TokenGrant, crate::executor::ExecutionError>>,
+    cancel: &spanbay_base::cancel::CancelToken,
+    request: impl Future<Output = Result<TokenGrant, spanbay_executor::executor::ExecutionError>>,
 ) -> Result<TokenGrant, AppError> {
     until_cancelled(Some(cancel), request)
         .await

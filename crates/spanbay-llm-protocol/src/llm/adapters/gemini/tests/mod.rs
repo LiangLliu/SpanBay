@@ -4,10 +4,11 @@ mod decode;
 mod encode;
 mod stream;
 
+use spanbay_model::hub::*;
+use spanbay_model::wire::Quirks;
+
 use super::*;
 use crate::llm::adapters::test_support;
-use crate::llm::hub::*;
-use crate::llm::wire::Quirks;
 
 pub(super) fn try_encode(req: &HubRequest) -> Result<Value, AppError> {
     test_support::try_encode(&GeminiGenerate, req, &Quirks::default())

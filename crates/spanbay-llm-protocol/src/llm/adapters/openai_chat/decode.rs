@@ -2,17 +2,18 @@
 
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+use spanbay_model::hub::{
+    HubDocument, HubDocumentSource, HubImage, HubMessage, HubNativeTool, HubPart, HubRequest,
+    HubResponse, HubResponseFormat, HubRole, HubTool, HubToolChoice,
+};
+
 use super::reasoning::decode_reasoning;
 use super::{
     content_text, decode_finish, decode_usage, error_message, reasoning_part, reasoning_text,
     tool_call_parts, url_citations,
 };
 use crate::llm::adapters::{InboundHint, non_null, parse_base64_data_url, str_or_empty, to_u32};
-use crate::llm::hub::{
-    HubDocument, HubDocumentSource, HubImage, HubMessage, HubNativeTool, HubPart, HubRequest,
-    HubResponse, HubResponseFormat, HubRole, HubTool, HubToolChoice,
-};
-use spanbay_base::error::AppError;
 
 /// Decodes an upstream's response body (its first choice).
 pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {

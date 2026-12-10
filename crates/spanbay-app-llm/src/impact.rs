@@ -7,11 +7,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::AppState;
-use crate::error::AppError;
-use crate::llm::events::LlmEvent;
-use crate::llm::router::{RequestNeeds, RoutingSnapshot, RuleStatus};
-use crate::llm::store::{self, ModelRef};
+use spanbay_app::app::AppState;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::router::{RequestNeeds, RoutingSnapshot, RuleStatus};
+use spanbay_llm::llm::store::{self, ModelRef};
 /// A gateway client a change reaches (`ImpactClientDto`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImpactClient {
@@ -64,7 +64,7 @@ fn impact_of(state: &AppState, provider_id: &str, model: Option<&str>) -> Result
                 "provider {provider_id} not found"
             )));
         }
-        crate::llm::runtime::build_snapshot(connection)?
+        spanbay_llm::llm::runtime::build_snapshot(connection)?
     };
     let hits = |entry: &str| names(&snapshot, entry, provider_id, model);
     let mut impact = Impact::default();
@@ -241,7 +241,10 @@ pub fn llm_route_preview_impl(
         let client = client_id
             .map(|id| store::get_client(connection, id))
             .transpose()?;
-        (crate::llm::runtime::build_snapshot(connection)?, client)
+        (
+            spanbay_llm::llm::runtime::build_snapshot(connection)?,
+            client,
+        )
     };
     let scope = |name: &str| client.as_ref().is_none_or(|client| client.allows(name));
     let planned = snapshot.plan_preview(
@@ -355,7 +358,7 @@ pub struct GatewayRule {
 /// # Errors
 /// [`AppError::Database`] on failure.
 pub fn llm_gateway_rules_impl(state: &AppState) -> Result<Vec<GatewayRule>, AppError> {
-    let snapshot = crate::llm::runtime::build_snapshot(&*state.db().conn()?)?;
+    let snapshot = spanbay_llm::llm::runtime::build_snapshot(&*state.db().conn()?)?;
     let health = &state.llm.health;
     let mut rules: Vec<GatewayRule> = snapshot
         .gateway_fallbacks

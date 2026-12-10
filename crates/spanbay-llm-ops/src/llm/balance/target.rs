@@ -4,7 +4,7 @@
 
 use url::Url;
 
-use crate::llm::wire::GatewayFamily;
+use spanbay_model::wire::GatewayFamily;
 
 use super::BalanceReport;
 use super::custom::CustomBalanceQuery;

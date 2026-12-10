@@ -5,7 +5,7 @@
 
 use url::Url;
 
-use crate::llm::wire::{AuthStyle, Protocol, Quirks, request_headers};
+use spanbay_model::wire::{AuthStyle, Protocol, Quirks, request_headers};
 
 /// The name of the environment variable the curl line expects.
 pub const CURL_KEY_VARIABLE: &str = "$PROVIDER_API_KEY";

@@ -5,9 +5,9 @@
 
 use serde_json::{Value, json};
 
-use crate::llm::hub::HubUsage;
-use crate::llm::wire::Protocol;
 use spanbay_base::error::AppError;
+use spanbay_model::hub::HubUsage;
+use spanbay_model::wire::Protocol;
 
 const PROBE_TEXT: &str = "The invoice was paid on time and the customer thanked us.";
 const PROBE_QUESTION: &str = "Does the text say that a payment was made?";
