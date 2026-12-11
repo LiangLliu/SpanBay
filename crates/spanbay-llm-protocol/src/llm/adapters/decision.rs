@@ -1,7 +1,7 @@
-//! Decision-API probe helpers (TypeSafe `/v1/systemone`, OpenAI `/v1/decisions`).
+//! Decision-API helpers (TypeSafe `/v1/systemone`, OpenAI `/v1/decisions`).
 //!
-//! Single responsibility: build a one-question probe body and summarise the answer. Pure
-//! functions; the HTTP call lives with the probe.
+//! Single responsibility: build a one-question probe body and summarise an answer. Pure
+//! functions; the HTTP calls live with the probe and the gateway.
 
 use serde_json::{Value, json};
 
@@ -12,6 +12,10 @@ use spanbay_model::wire::Protocol;
 const PROBE_TEXT: &str = "The invoice was paid on time and the customer thanked us.";
 const PROBE_QUESTION: &str = "Does the text say that a payment was made?";
 const PROBE_NAME: &str = "paid";
+
+/// The header prefix of TypeSafe's opt-in switches (`TypeSafe-Danger-Zone-Images`,
+/// `TypeSafe-Danger-Zone-Long-Context`); a System One request carries them to the upstream.
+pub const DANGER_ZONE_PREFIX: &str = "typesafe-danger-zone-";
 
 /// The probe body: OpenAI's `questions` array for [`Protocol::DecisionOpenai`], the systemone
 /// `questions` object for every other protocol.
@@ -55,7 +59,7 @@ fn first_answer(body: &Value) -> Option<&Value> {
 }
 
 /// The headline of one answer: a numeric `noul` (OpenAI's `probability` is reported under the same
-/// key), else a non-empty `choice`, else a numeric `score`.
+/// key), else a non-empty `choice`, else a numeric `score`, else a `box` object.
 fn headline_of(answer: &Value) -> Option<Value> {
     if let Some(noul) = answer
         .get("noul")
@@ -71,10 +75,13 @@ fn headline_of(answer: &Value) -> Option<Value> {
     {
         return Some(json!({ "choice": choice }));
     }
+    if let Some(score) = answer.get("score").filter(|v| v.is_number()) {
+        return Some(json!({ "score": score }));
+    }
     answer
-        .get("score")
-        .filter(|v| v.is_number())
-        .map(|score| json!({ "score": score }))
+        .get("box")
+        .filter(|v| v.is_object())
+        .map(|edges| json!({ "box": edges }))
 }
 
 /// Summarises a decision response.
@@ -175,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn headline_falls_back_to_choice_then_score() {
+    fn headline_falls_back_to_choice_then_score_then_box() {
         for (ans, expected) in [
             (
                 json!({"paid": {"type": "choice", "choice": "calm"}}),
@@ -184,6 +191,10 @@ mod tests {
             (
                 json!({"paid": {"type": "score", "score": 0.7}}),
                 Some(json!({"score": 0.7})),
+            ),
+            (
+                json!({"paid": {"type": "box", "box": {"top": 0.2, "bottom": 0.66, "left": 0.19, "right": 0.68}, "confidence": null}}),
+                Some(json!({"box": {"top": 0.2, "bottom": 0.66, "left": 0.19, "right": 0.68}})),
             ),
             (json!({"paid": {"type": "noul"}}), None),
         ] {

@@ -265,6 +265,7 @@ pub(super) fn vision_request(model: &str) -> HubRequest {
                     media_type: "image/png".to_owned(),
                     data: RED_PNG_B64.to_owned(),
                 },
+                detail: None,
             },
             HubPart::text("What is the dominant color of this image? Answer with one word."),
         ],

@@ -7,18 +7,20 @@ use serde_json::{Map, Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{
-    HubDocument, HubDocumentSource, HubMessage, HubPart, HubRequest, HubResponse, HubRole,
-    signature_usable,
+    HubCitation, HubDocument, HubDocumentSource, HubImage, HubImageDetail, HubMessage, HubPart,
+    HubRequest, HubResponse, HubRole, signature_usable,
 };
 use spanbay_model::wire::Protocol;
 
 use super::OWN;
 use super::encode_items::{
-    ResponseHead, annotation_json, client_reasoning_item, function_call_item, is_own_search,
-    message_item, reasoning_item, response_object, status_of, web_search_call_item,
+    Outcome, ResponseHead, annotation_json, client_reasoning_item, function_call_item,
+    is_own_search, message_item, output_text_part, reasoning_item, refusal_part, response_object,
+    status_of, web_search_call_item,
 };
 use super::options::{
-    insert_reasoning, native_search_limit, text_format_json, tool_choice_json, tools_json,
+    detail_str, insert_reasoning, native_search_limit, text_format_json, tool_choice_json,
+    tools_json,
 };
 use crate::llm::adapters::{
     EncodeCtx, WEB_SEARCH_TOOL_NAME, image_data_url, insert_some, utf16_len,
@@ -81,47 +83,93 @@ pub(super) fn request(req: &HubRequest, ctx: &EncodeCtx<'_>) -> Result<Value, Ap
 /// The client response body for `response`.
 pub(super) fn response(response: &HubResponse) -> Value {
     let output = response_output(&response.content);
-    let (status, reason) = status_of(&response.finish);
+    let (status, incomplete_reason) = status_of(&response.finish);
+    let outcome = Outcome::Ended {
+        status,
+        incomplete_reason,
+        usage: &response.usage,
+    };
     response_object(
         &ResponseHead::new(&response.id, &response.model),
-        status,
+        &outcome,
         output,
-        Some(&response.usage),
-        reason,
     )
 }
 
-/// The `output` items of a response. Consecutive text parts join into one message, their
-/// citations shifted to message offsets; any other part ends the message, even one that is
-/// dropped (a foreign web search, say).
+/// The message being assembled from consecutive text and refusal parts.
+#[derive(Default)]
+struct MessageDraft {
+    /// Finished content parts.
+    content: Vec<Value>,
+    /// The open `output_text` part: consecutive text parts join into it.
+    text: String,
+    annotations: Vec<Value>,
+    /// The UTF-16 length of `text`, kept as a running sum instead of recounting the text.
+    text_len: u32,
+}
+
+impl MessageDraft {
+    fn push_text(&mut self, more: &str, citations: &[HubCitation]) {
+        let len = utf16_len(more);
+        let shift = self.text_len;
+        self.annotations.extend(
+            citations
+                .iter()
+                .map(|citation| annotation_json(citation, shift, len)),
+        );
+        self.text.push_str(more);
+        self.text_len = self.text_len.saturating_add(len);
+    }
+
+    fn close_text(&mut self) {
+        if !self.text.is_empty() {
+            let annotations = std::mem::take(&mut self.annotations);
+            self.content.push(output_text_part(
+                &std::mem::take(&mut self.text),
+                annotations,
+            ));
+        }
+        self.annotations.clear();
+        self.text_len = 0;
+    }
+
+    /// Ends the message, if it has content, as a `msg_{n}` item.
+    fn flush(&mut self, output: &mut Vec<Value>) {
+        self.close_text();
+        if !self.content.is_empty() {
+            let id = format!("msg_{}", output.len());
+            output.push(message_item(
+                &id,
+                "completed",
+                std::mem::take(&mut self.content),
+            ));
+        }
+    }
+}
+
+/// The `output` items of a response. Consecutive text parts join into one `output_text` part,
+/// their citations shifted to part offsets, and a refusal adds a `refusal` part to the same
+/// message; any other part ends the message, even one that is dropped (a foreign web search,
+/// say).
 fn response_output(content: &[HubPart]) -> Vec<Value> {
     let mut output: Vec<Value> = Vec::new();
-    let mut text = String::new();
-    let mut annotations: Vec<Value> = Vec::new();
-    // The UTF-16 length of `text`, kept as a running sum instead of recounting the text.
-    let mut text_len: u32 = 0;
+    let mut draft = MessageDraft::default();
     for part in content {
-        if let HubPart::Text {
-            text: more,
-            citations,
-            ..
-        } = part
-        {
-            let len = utf16_len(more);
-            annotations.extend(
-                citations
-                    .iter()
-                    .map(|citation| annotation_json(citation, text_len, len)),
-            );
-            text.push_str(more);
-            text_len = text_len.saturating_add(len);
-            continue;
+        match part {
+            HubPart::Text {
+                text, citations, ..
+            } => draft.push_text(text, citations),
+            HubPart::Refusal { text } => {
+                draft.close_text();
+                draft.content.push(refusal_part(text));
+            }
+            _ => {
+                draft.flush(&mut output);
+                push_part_item(&mut output, part);
+            }
         }
-        flush_text(&mut output, &mut text, &mut annotations);
-        text_len = 0;
-        push_part_item(&mut output, part);
     }
-    flush_text(&mut output, &mut text, &mut annotations);
+    draft.flush(&mut output);
     output
 }
 
@@ -132,14 +180,15 @@ fn push_part_item(output: &mut Vec<Value>, part: &HubPart) {
     match part {
         HubPart::Reasoning {
             text,
+            signature,
             encrypted,
             id,
             origin,
-            ..
         } => {
             let synthesized = format!("rs_{}", output.len());
             if let Some(item) = client_reasoning_item(
                 text,
+                signature.as_deref(),
                 encrypted.as_deref(),
                 id.as_deref(),
                 *origin,
@@ -155,7 +204,13 @@ fn push_part_item(output: &mut Vec<Value>, part: &HubPart) {
             ..
         } => {
             let item_id = format!("fc_{}", output.len());
-            output.push(function_call_item(&item_id, id, name, arguments));
+            output.push(function_call_item(
+                &item_id,
+                "completed",
+                id,
+                name,
+                arguments,
+            ));
         }
         HubPart::ServerToolUse {
             id,
@@ -166,15 +221,6 @@ fn push_part_item(output: &mut Vec<Value>, part: &HubPart) {
             output.push(web_search_call_item(id, "completed", input));
         }
         _ => {}
-    }
-}
-
-/// Ends the open message, if any, as a `msg_{n}` item.
-fn flush_text(output: &mut Vec<Value>, text: &mut String, annotations: &mut Vec<Value>) {
-    let annotations = std::mem::take(annotations);
-    if !text.is_empty() {
-        let id = format!("msg_{}", output.len());
-        output.push(message_item(&id, &std::mem::take(text), annotations));
     }
 }
 
@@ -231,10 +277,14 @@ fn input_items(messages: &[HubMessage]) -> Result<Vec<Value>, AppError> {
                     "text": text,
                 })),
                 HubPart::Text { .. } => {}
-                HubPart::Image { image } if !assistant => {
-                    buffer.push(json!({"type": "input_image",
-                        "image_url": image_data_url(image).ok_or_else(|| unresolved("image"))?
-                    }));
+                HubPart::Refusal { text } if assistant => {
+                    buffer.push(json!({"type": "refusal", "refusal": text}));
+                }
+                HubPart::Refusal { text } => {
+                    buffer.push(json!({"type": "input_text", "text": text}));
+                }
+                HubPart::Image { image, detail } if !assistant => {
+                    buffer.push(image_part(image, *detail)?);
                 }
                 HubPart::Document { document } if !assistant => {
                     buffer.push(document_item(document)?);
@@ -274,16 +324,28 @@ fn flush_message(items: &mut Vec<Value>, buffer: &mut Vec<Value>, assistant: boo
 /// One part of a tool result as Responses takes it.
 enum ToolOutputPart<'a> {
     Text(Cow<'a, str>),
-    /// An image URL.
-    Image(String),
+    /// An `input_image` item.
+    Image(Value),
+}
+
+/// An `input_image` part, with its `detail` when the hub has one.
+fn image_part(image: &HubImage, detail: Option<HubImageDetail>) -> Result<Value, AppError> {
+    let mut part = Map::new();
+    part.insert("type".into(), "input_image".into());
+    part.insert(
+        "image_url".into(),
+        image_data_url(image)
+            .ok_or_else(|| unresolved("image"))?
+            .into(),
+    );
+    insert_some(&mut part, "detail", detail.map(detail_str));
+    Ok(Value::Object(part))
 }
 
 fn tool_output_part(part: &HubPart) -> Result<ToolOutputPart<'_>, AppError> {
     match part {
         HubPart::Text { text, .. } => Ok(ToolOutputPart::Text(Cow::Borrowed(text))),
-        HubPart::Image { image } => image_data_url(image)
-            .map(ToolOutputPart::Image)
-            .ok_or_else(|| unresolved("image")),
+        HubPart::Image { image, detail } => image_part(image, *detail).map(ToolOutputPart::Image),
         HubPart::Document { document } => {
             if matches!(document.source, HubDocumentSource::AttachmentRef { .. }) {
                 return Err(unresolved("document"));
@@ -324,7 +386,7 @@ fn tool_output(content: &[HubPart]) -> Result<Value, AppError> {
         .into_iter()
         .map(|part| match part {
             ToolOutputPart::Text(text) => json!({"type": "input_text", "text": text}),
-            ToolOutputPart::Image(url) => json!({"type": "input_image", "image_url": url}),
+            ToolOutputPart::Image(item) => item,
         })
         .collect();
     Ok(Value::Array(items))

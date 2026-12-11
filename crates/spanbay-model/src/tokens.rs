@@ -52,7 +52,9 @@ impl Tally {
     pub fn parts(&mut self, parts: &[HubPart]) {
         for part in parts {
             match part {
-                HubPart::Text { text, .. } | HubPart::Reasoning { text, .. } => self.text(text),
+                HubPart::Text { text, .. }
+                | HubPart::Refusal { text }
+                | HubPart::Reasoning { text, .. } => self.text(text),
                 HubPart::Image { .. } => self.flat += IMAGE_TOKENS,
                 HubPart::Document { document } => match &document.source {
                     HubDocumentSource::Text { text } => self.text(text),

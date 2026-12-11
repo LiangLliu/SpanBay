@@ -1,11 +1,22 @@
 //! The frames of a Responses stream toward a client: event numbering and the events of each
 //! step of an item's life. `stream_encode` decides when a step happens; this module decides what
-//! it writes.
+//! it writes. Every event carries `type` and `sequence_number`; events about an item's content
+//! carry `item_id`, `output_index` and, inside a message, `content_index`.
 
 use serde_json::{Map, Value, json};
 
+use super::encode_items::{output_text_part, refusal_part};
 use crate::llm::adapters::object_map;
 use crate::llm::sse::write_json_frame;
+
+/// The kind of a message content part.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PartKind {
+    /// `output_text`.
+    Text,
+    /// `refusal`.
+    Refusal,
+}
 
 /// Numbers the events with `sequence_number` and writes their frames.
 pub(super) struct Emitter {
@@ -49,6 +60,11 @@ impl Emitter {
         self.emit(out, "response.in_progress", in_progress);
     }
 
+    /// A terminal event (`response.completed`, `response.incomplete`, `response.failed`).
+    pub(super) fn ended(&mut self, out: &mut Vec<u8>, kind: &str, response: Value) {
+        self.emit(out, kind, object_map([("response", response)]));
+    }
+
     pub(super) fn item_added(&mut self, out: &mut Vec<u8>, output_index: usize, item: Value) {
         let added = object_map([("output_index", output_index.into()), ("item", item)]);
         self.emit(out, "response.output_item.added", added);
@@ -59,8 +75,8 @@ impl Emitter {
         self.emit(out, "response.output_item.done", done);
     }
 
-    /// A new message item with its empty text part.
-    pub(super) fn text_opened(&mut self, out: &mut Vec<u8>, output_index: usize, item_id: &str) {
+    /// A new message item, without content yet.
+    pub(super) fn message_opened(&mut self, out: &mut Vec<u8>, output_index: usize, item_id: &str) {
         let item = json!({
             "id": item_id,
             "type": "message",
@@ -69,13 +85,27 @@ impl Emitter {
             "content": [],
         });
         self.item_added(out, output_index, item);
-        let part = json!({"type": "output_text", "text": "", "annotations": []});
+    }
+
+    /// A new, empty content part of a message.
+    pub(super) fn part_opened(
+        &mut self,
+        out: &mut Vec<u8>,
+        output_index: usize,
+        item_id: &str,
+        content_index: usize,
+        kind: PartKind,
+    ) {
+        let part = match kind {
+            PartKind::Text => output_text_part("", Vec::new()),
+            PartKind::Refusal => refusal_part(""),
+        };
         self.item_event(
             out,
             "response.content_part.added",
             item_id,
             output_index,
-            [("content_index", 0.into()), ("part", part)],
+            [("content_index", content_index.into()), ("part", part)],
         );
     }
 
@@ -120,24 +150,39 @@ impl Emitter {
         self.item_added(out, output_index, item);
     }
 
-    pub(super) fn text_delta(
+    /// A fragment of a text or refusal part.
+    pub(super) fn part_delta(
         &mut self,
         out: &mut Vec<u8>,
         output_index: usize,
         item_id: &str,
+        content_index: usize,
+        kind: PartKind,
         delta: &str,
     ) {
-        self.item_event(
-            out,
-            "response.output_text.delta",
-            item_id,
-            output_index,
-            [
-                ("content_index", 0.into()),
-                ("delta", delta.into()),
-                ("logprobs", json!([])),
-            ],
-        );
+        match kind {
+            PartKind::Text => self.item_event(
+                out,
+                "response.output_text.delta",
+                item_id,
+                output_index,
+                [
+                    ("content_index", content_index.into()),
+                    ("delta", delta.into()),
+                    ("logprobs", json!([])),
+                ],
+            ),
+            PartKind::Refusal => self.item_event(
+                out,
+                "response.refusal.delta",
+                item_id,
+                output_index,
+                [
+                    ("content_index", content_index.into()),
+                    ("delta", delta.into()),
+                ],
+            ),
+        }
     }
 
     pub(super) fn reasoning_delta(
@@ -177,6 +222,7 @@ impl Emitter {
         out: &mut Vec<u8>,
         output_index: usize,
         item_id: &str,
+        content_index: usize,
         annotation_index: usize,
         annotation: Value,
     ) {
@@ -186,40 +232,58 @@ impl Emitter {
             item_id,
             output_index,
             [
-                ("content_index", 0.into()),
+                ("content_index", content_index.into()),
                 ("annotation_index", annotation_index.into()),
                 ("annotation", annotation),
             ],
         );
     }
 
-    /// The done events of a message's text and text part (the item's own done event follows).
-    pub(super) fn text_closed(
+    /// The done events of a text or refusal part: `response.output_text.done` (or
+    /// `response.refusal.done`), then `response.content_part.done` with `part`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one event's fields; a struct would only rename them"
+    )]
+    pub(super) fn part_closed(
         &mut self,
         out: &mut Vec<u8>,
         output_index: usize,
         item_id: &str,
+        content_index: usize,
+        kind: PartKind,
         text: &str,
-        annotations: &[Value],
+        part: Value,
     ) {
-        let part = json!({"type": "output_text", "text": text, "annotations": annotations});
-        self.item_event(
-            out,
-            "response.output_text.done",
-            item_id,
-            output_index,
-            [
-                ("content_index", 0.into()),
-                ("text", text.into()),
-                ("logprobs", json!([])),
-            ],
-        );
+        match kind {
+            PartKind::Text => self.item_event(
+                out,
+                "response.output_text.done",
+                item_id,
+                output_index,
+                [
+                    ("content_index", content_index.into()),
+                    ("text", text.into()),
+                    ("logprobs", json!([])),
+                ],
+            ),
+            PartKind::Refusal => self.item_event(
+                out,
+                "response.refusal.done",
+                item_id,
+                output_index,
+                [
+                    ("content_index", content_index.into()),
+                    ("refusal", text.into()),
+                ],
+            ),
+        }
         self.item_event(
             out,
             "response.content_part.done",
             item_id,
             output_index,
-            [("content_index", 0.into()), ("part", part)],
+            [("content_index", content_index.into()), ("part", part)],
         );
     }
 

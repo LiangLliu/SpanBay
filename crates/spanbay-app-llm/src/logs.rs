@@ -508,10 +508,11 @@ pub fn llm_log_replay_impl(
     let llm = Arc::clone(&state.llm);
     runtime.spawn(async move {
         let outcome = replay(&llm, request, sink.as_ref(), guard.token()).await;
-        if outcome.is_err() {
-            sink.emit(ReplayEvent::Done { new_log_id: None });
-        }
+        // Unregistered before `Done`: a replay the client saw end is no longer cancelable.
         drop(guard);
+        sink.emit(ReplayEvent::Done {
+            new_log_id: outcome.ok().flatten(),
+        });
     });
     Ok(ReplayStarted {
         replay_id,

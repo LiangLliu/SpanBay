@@ -16,12 +16,39 @@ fn start() -> HubEvent {
     }
 }
 
-/// `created_at` is the clock; the goldens pin it to 0.
+/// The request settings every response envelope echoes with their documented defaults
+/// (`response.rs` pins them once); the goldens leave them out.
+const ECHOED_DEFAULTS: [&str; 18] = [
+    r#""background":false,"#,
+    r#""instructions":null,"#,
+    r#""max_output_tokens":null,"#,
+    r#""max_tool_calls":null,"#,
+    r#""metadata":{},"#,
+    r#""parallel_tool_calls":true,"#,
+    r#""previous_response_id":null,"#,
+    r#""reasoning":{"effort":null,"summary":null},"#,
+    r#""service_tier":"default","#,
+    r#""store":false,"#,
+    r#""temperature":null,"#,
+    r#""text":{"format":{"type":"text"}},"#,
+    r#""tool_choice":"auto","#,
+    r#""tools":[],"#,
+    r#""top_logprobs":0,"#,
+    r#""top_p":null,"#,
+    r#""truncation":"disabled","#,
+    r#","user":null"#,
+];
+
+/// `created_at` is the clock; the goldens pin it to 0 and leave out [`ECHOED_DEFAULTS`].
 fn normalise(text: &str) -> String {
-    regex::Regex::new(r#""created_at":\d+"#)
+    let mut text = regex::Regex::new(r#""created_at":\d+"#)
         .unwrap()
         .replace_all(text, r#""created_at":0"#)
-        .into_owned()
+        .into_owned();
+    for echoed in ECHOED_DEFAULTS {
+        text = text.replace(echoed, "");
+    }
+    text
 }
 
 /// The SSE text of `(event, data)` frames.
@@ -63,7 +90,8 @@ fn stream_round_trip_matches_collect_events() {
             text: "thinking".into(),
         },
         HubEvent::ReasoningItem {
-            id: Some("rs_x".into()),
+            // The client sees the item under the id of its added event, `rs_0`.
+            id: Some("rs_0".into()),
             encrypted: Some("enc".into()),
         },
         HubEvent::TextDelta {
@@ -140,9 +168,9 @@ fn stream_encoder_caps_tool_arguments() {
 fn golden_stream_frames() {
     // Reasoning, text with a ranged and an unranged citation, two tool calls, text reopened after
     // them, an own web search, usage and the finish. The citation without a range covers the text
-    // so far in UTF-16 units (5 for "Hi 😀"; it was 4, the char
-    // count). The reasoning item is added as `rs_0` but done under the upstream id `rs_up` (a known
-    // defect, pinned as it is). Tool items close last, so `output` is sorted by output index.
+    // so far in UTF-16 units (5 for "Hi 😀"). The reasoning item keeps the id `rs_0` from added to
+    // done (the upstream id `rs_up` is not repeated) and carries the encrypted payload. Tool items
+    // close last, so `output` is sorted by output index.
     let events = [
         start(),
         HubEvent::Origin {
@@ -226,7 +254,7 @@ fn golden_a_foreign_web_search_is_not_replayed() {
 }
 
 #[test]
-fn golden_an_over_limit_delta_is_one_error_frame() {
+fn golden_an_over_limit_delta_ends_the_stream_failed() {
     let mut encoder = OpenaiResponses.stream_encoder();
     encoder.push(&start());
     encoder.push(&HubEvent::TextDelta {
@@ -234,7 +262,9 @@ fn golden_an_over_limit_delta_is_one_error_frame() {
     });
     let out = encoder.push(&HubEvent::TextDelta { text: "y".into() });
     assert_eq!(
-        test_support::canonicalize_sse(&String::from_utf8(out).unwrap()),
+        normalise(&test_support::canonicalize_sse(
+            &String::from_utf8(out).unwrap()
+        )),
         frames(TEXT_OVER)
     );
     assert!(
@@ -246,7 +276,7 @@ fn golden_an_over_limit_delta_is_one_error_frame() {
 }
 
 #[test]
-fn golden_an_error_before_the_start_is_the_only_frame() {
+fn golden_an_error_before_the_start_ends_the_stream_failed() {
     for (kind, expected) in [
         (Some("rate_limit".to_owned()), ERROR_WITH_KIND),
         (None, ERROR_WITHOUT_KIND),
@@ -544,4 +574,121 @@ fn the_completed_event_carries_usage() {
             },
         ]
     );
+}
+
+/// The `data` of every frame of `text` whose event is `kind`.
+fn events_of(text: &str, kind: &str) -> Vec<Value> {
+    text.split("\n\n")
+        .filter_map(|frame| {
+            let (event, data) = frame.split_once("\ndata: ")?;
+            (event == format!("event: {kind}")).then(|| serde_json::from_str(data).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn a_streamed_foreign_signature_and_redacted_block_reach_the_client() {
+    let events = [
+        start(),
+        HubEvent::Origin {
+            protocol: Protocol::AnthropicMessages,
+        },
+        HubEvent::ReasoningDelta {
+            text: "plan".into(),
+        },
+        HubEvent::ReasoningSignature {
+            signature: "c2ln".into(),
+        },
+        HubEvent::RedactedReasoning {
+            data: "ZGF0YQ".into(),
+        },
+        HubEvent::TextDelta { text: "ok".into() },
+    ];
+    let text = encode_stream(&events);
+    let done = events_of(&text, "response.output_item.done");
+    assert_eq!(
+        done[0]["item"],
+        json!({"encrypted_content": "pdk1.anthropic_messages.c2ln", "id": "rs_0",
+               "summary": [{"text": "plan", "type": "summary_text"}], "type": "reasoning"})
+    );
+    assert_eq!(
+        done[1]["item"],
+        json!({"encrypted_content": "pdk1.anthropic_messages.redacted:ZGF0YQ", "id": "rs_1",
+               "summary": [], "type": "reasoning"})
+    );
+    // The client returns the items as they are; the hub gets the proofs back.
+    let input: Vec<Value> = done[..2]
+        .iter()
+        .map(|event| event["item"].clone())
+        .collect();
+    let decoded = decode_request(&json!({"model": "m", "input": input})).unwrap();
+    assert!(matches!(
+        decoded.messages[0].content.as_slice(),
+        [
+            HubPart::Reasoning { signature: Some(s), origin: Some(Protocol::AnthropicMessages), .. },
+            HubPart::Reasoning { encrypted: Some(e), origin: Some(Protocol::AnthropicMessages), .. },
+        ] if s == "c2ln" && e == "ZGF0YQ"
+    ));
+}
+
+#[test]
+fn a_refusal_streams_as_its_own_content_part() {
+    let events = [
+        start(),
+        HubEvent::TextDelta {
+            text: "partly ".into(),
+        },
+        HubEvent::RefusalDelta { text: "no".into() },
+        HubEvent::Finish {
+            reason: HubFinish::Stop,
+        },
+    ];
+    let text = encode_stream(&events);
+    let added = events_of(&text, "response.content_part.added");
+    assert_eq!(added[1]["content_index"], 1);
+    assert_eq!(added[1]["part"], json!({"refusal": "", "type": "refusal"}));
+    let delta = events_of(&text, "response.refusal.delta");
+    assert_eq!(
+        (delta[0]["content_index"].clone(), delta[0]["delta"].clone()),
+        (json!(1), json!("no"))
+    );
+    assert_eq!(
+        events_of(&text, "response.refusal.done")[0]["refusal"],
+        "no"
+    );
+    let completed = events_of(&text, "response.completed");
+    assert_eq!(
+        completed[0]["response"]["output"][0]["content"][1],
+        json!({"refusal": "no", "type": "refusal"})
+    );
+}
+
+#[test]
+fn an_error_after_content_fails_the_response_with_what_finished() {
+    let events = [
+        start(),
+        HubEvent::TextDelta { text: "a".into() },
+        HubEvent::ToolCallStart {
+            index: 0,
+            id: "c1".into(),
+            name: "f".into(),
+            signature: None,
+        },
+        HubEvent::Error {
+            message: "upstream broke".into(),
+            kind: Some("overloaded_error".into()),
+        },
+    ];
+    let text = encode_stream(&events);
+    let failed = events_of(&text, "response.failed");
+    assert_eq!(failed.len(), 1);
+    let response = &failed[0]["response"];
+    assert_eq!(response["status"], "failed");
+    assert_eq!(
+        response["error"],
+        json!({"code": "server_error", "message": "upstream broke"})
+    );
+    assert_eq!(response["output"][0]["content"][0]["text"], "a");
+    assert!(events_of(&text, "response.completed").is_empty());
+    assert!(text.ends_with("\"type\":\"response.failed\"}\n\n"));
 }

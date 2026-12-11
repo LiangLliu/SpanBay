@@ -5,16 +5,20 @@ use serde_json::Value;
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{
-    HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest, HubResponse,
-    HubRole, text_of,
+    HubCitation, HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest,
+    HubResponse, HubRole, text_of,
 };
 
 use super::decode_items::{
     failure_message, finish_of, function_call_part, parse_usage, reasoning_part, unsupported_item,
     url_citation, web_search_part,
 };
-use super::options::{decode_format, decode_reasoning, decode_tool_choice, decode_tools};
-use crate::llm::adapters::{InboundHint, as_u32, parse_base64_data_url, str_of, utf16_len};
+use super::options::{
+    decode_detail, decode_format, decode_reasoning, decode_tool_choice, decode_tools,
+};
+use crate::llm::adapters::{
+    InboundHint, as_u32, parse_base64_data_url, str_of, str_or_empty, utf16_len,
+};
 
 /// The hub response for an upstream reply body.
 ///
@@ -33,7 +37,7 @@ pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
     let mut content = Vec::new();
     for item in output {
         match str_of(item, "type") {
-            Some("message") => content.extend(message_part(item)),
+            Some("message") => content.extend(message_parts(item)),
             Some("reasoning") => content.push(reasoning_part(item)),
             Some("function_call") => content.push(function_call_part(item)),
             Some("web_search_call") => content.push(web_search_part(item)),
@@ -52,50 +56,74 @@ pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
     })
 }
 
-/// The text of a `message` output item: its `output_text` and `refusal` parts joined, each part's
-/// citations shifted to message offsets. `None` when there is no text.
-fn message_part(item: &Value) -> Option<HubPart> {
+/// The parts of a `message` output item: its `output_text` parts joined into one text part (each
+/// part's citations shifted to message offsets) and each `refusal` part as a refusal.
+fn message_parts(item: &Value) -> Vec<HubPart> {
     let Some(parts) = item.get("content").and_then(Value::as_array) else {
         let text = item
             .get("content")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        return (!text.is_empty()).then(|| HubPart::text(text));
+        return (!text.is_empty())
+            .then(|| HubPart::text(text))
+            .into_iter()
+            .collect();
     };
+    let mut out = Vec::new();
     let mut text = String::new();
     // The UTF-16 length of `text`, kept as a running sum instead of recounting the text.
     let mut text_len: u32 = 0;
     let mut citations = Vec::new();
     for part in parts {
-        let more = match str_of(part, "type") {
-            Some("output_text") => str_of(part, "text"),
-            Some("refusal") => str_of(part, "refusal"),
-            _ => None,
-        };
-        let Some(more) = more else { continue };
-        let shift = text_len;
-        for mut citation in part
-            .get("annotations")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(url_citation)
-        {
-            citation.start_index = citation
-                .start_index
-                .map(|start| start.saturating_add(shift));
-            citation.end_index = citation.end_index.map(|end| end.saturating_add(shift));
-            citations.push(citation);
+        match str_of(part, "type") {
+            Some("output_text") => {
+                let Some(more) = str_of(part, "text") else {
+                    continue;
+                };
+                let shift = text_len;
+                for mut citation in part
+                    .get("annotations")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(url_citation)
+                {
+                    citation.start_index = citation
+                        .start_index
+                        .map(|start| start.saturating_add(shift));
+                    citation.end_index = citation.end_index.map(|end| end.saturating_add(shift));
+                    citations.push(citation);
+                }
+                text.push_str(more);
+                text_len = text_len.saturating_add(utf16_len(more));
+            }
+            Some("refusal") => {
+                flush_text(&mut out, &mut text, &mut citations);
+                text_len = 0;
+                let refusal = str_of(part, "refusal").unwrap_or_default();
+                if !refusal.is_empty() {
+                    out.push(HubPart::Refusal {
+                        text: refusal.to_owned(),
+                    });
+                }
+            }
+            _ => {}
         }
-        text.push_str(more);
-        text_len = text_len.saturating_add(utf16_len(more));
     }
-    (!text.is_empty()).then_some(HubPart::Text {
-        text,
-        signature: None,
-        origin: None,
-        citations,
-    })
+    flush_text(&mut out, &mut text, &mut citations);
+    out
+}
+
+/// Ends the joined text of a message, if any, as a text part.
+fn flush_text(out: &mut Vec<HubPart>, text: &mut String, citations: &mut Vec<HubCitation>) {
+    if !text.is_empty() {
+        out.push(HubPart::Text {
+            text: std::mem::take(text),
+            signature: None,
+            origin: None,
+            citations: std::mem::take(citations),
+        });
+    }
 }
 
 /// The hub request for a client request body.
@@ -121,18 +149,19 @@ pub(super) fn request(body: &Value, hint: &InboundHint) -> Result<HubRequest, Ap
     }
     let messages = decode_input(object.get("input"), &mut system)?;
     let system: Vec<String> = system.into_iter().filter(|t| !t.is_empty()).collect();
-    let (tools, native_tools) = decode_tools(object)?;
+    let (mut tools, mut native_tools) = decode_tools(object)?;
     // `tool_choice` is decoded before `text.format`: struct fields evaluate in order.
+    let tool_choice = object
+        .get("tool_choice")
+        .map(|choice| decode_tool_choice(choice, &mut tools, &mut native_tools))
+        .transpose()?;
     Ok(HubRequest {
         model,
         system: (!system.is_empty()).then(|| system.join("\n\n")),
         messages,
         tools,
         native_tools,
-        tool_choice: object
-            .get("tool_choice")
-            .map(decode_tool_choice)
-            .transpose()?,
+        tool_choice,
         parallel_tool_calls: object.get("parallel_tool_calls").and_then(Value::as_bool),
         max_tokens: object.get("max_output_tokens").and_then(as_u32),
         temperature: object.get("temperature").and_then(Value::as_f64),
@@ -258,7 +287,9 @@ fn decode_content(content: Option<&Value>) -> Result<Vec<HubPart>, AppError> {
             Some("input_text" | "output_text" | "text") => {
                 out.push(HubPart::text(str_of(part, "text").unwrap_or_default()));
             }
-            Some("refusal") => out.push(HubPart::text(str_of(part, "refusal").unwrap_or_default())),
+            Some("refusal") => out.push(HubPart::Refusal {
+                text: str_or_empty(part, "refusal"),
+            }),
             Some("input_image") => {
                 let url = match part.get("image_url") {
                     Some(Value::String(url)) => Some(url.as_str()),
@@ -272,6 +303,7 @@ fn decode_content(content: Option<&Value>) -> Result<Vec<HubPart>, AppError> {
                 })?;
                 out.push(HubPart::Image {
                     image: parse_image(url),
+                    detail: decode_detail(part.get("detail"))?,
                 });
             }
             Some("input_file") => out.push(decode_input_file(part)?),

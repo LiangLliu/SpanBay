@@ -267,7 +267,7 @@ fn prunable_bytes(content: &[HubPart]) -> usize {
             HubPart::Text { text, .. } if text.len() > PRUNE_ABOVE_BYTES => {
                 text.len() - PRUNE_PREVIEW_BYTES
             }
-            HubPart::Image { image } => image_bytes(image),
+            HubPart::Image { image, .. } => image_bytes(image),
             HubPart::Document { document } => document_bytes(document),
             _ => 0,
         })
@@ -828,7 +828,7 @@ fn build_transcript(messages: &[HubMessage], cap_chars: usize) -> String {
         };
         for part in &message.content {
             let line = match part {
-                HubPart::Text { text, .. } => text.clone(),
+                HubPart::Text { text, .. } | HubPart::Refusal { text } => text.clone(),
                 HubPart::Image { .. } => "[image]".to_owned(),
                 HubPart::Document { document } => document_placeholder("attached", document),
                 HubPart::Audio { .. } => "[audio]".to_owned(),

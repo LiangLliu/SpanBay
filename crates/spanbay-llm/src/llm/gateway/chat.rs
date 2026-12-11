@@ -48,7 +48,8 @@ use super::fields::{
 };
 use super::journal::{Ended, Journal};
 use super::passthrough::{
-    cap_output, has_cache_control, rewrite_model_and_cap, strip_cache_control, strip_signature_tags,
+    cap_output, has_cache_control, rewrite_model_and_cap, strip_cache_control,
+    strip_signature_tags, with_stream_usage,
 };
 use super::pump::Pump;
 use super::reply::{bytes_response, with_dropped};
@@ -56,7 +57,7 @@ use super::server::{Context, GatewayBody, status_of};
 use super::walk::{Gate, Refusal, Spent, Stop, Walk};
 
 /// The Messages API version header a passthrough forwards as the client sent it.
-const VERSION_HEADER: &str = "anthropic-version";
+pub(super) const VERSION_HEADER: &str = "anthropic-version";
 
 /// Whole-request timeout of a non-streaming upstream call.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -77,6 +78,8 @@ pub(super) struct Inbound {
     pub(super) headers: Vec<(String, String)>,
     /// Replay on the served target: the provider and model to call, whatever the body names.
     pub(super) pin: Option<(String, String)>,
+    /// The key of `pin` when it must be that one (the key that made a Gemini `cachedContent`).
+    pub(super) pin_key: Option<String>,
     /// The model the call is routed to when the client's own name was mapped to its default
     /// model (`unknown_model_to_default`); the log and the answer keep the client's name.
     pub(super) routed: Option<String>,
@@ -101,7 +104,7 @@ impl Inbound {
     }
 
     /// The value of a client header, if it sent one.
-    fn header(&self, wanted: &str) -> Option<&str> {
+    pub(super) fn header(&self, wanted: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
@@ -245,6 +248,25 @@ impl Preparer<'_> {
                 }
                 body
             }
+        };
+        // A streamed Chat passthrough asks for the closing usage chunk the transcoder asks for
+        // too, unless the provider refuses the option (`docs/architecture.md` §8).
+        let wants_usage = protocol == Protocol::OpenaiChat
+            && self.stream
+            && target.quirks.stream_usage != Some(false);
+        let body = match wants_usage
+            .then(|| with_stream_usage(&body, json))
+            .flatten()
+        {
+            Some(edited) => {
+                notes.push(TranslationNote {
+                    field: "stream_options.include_usage".to_owned(),
+                    kind: TranslationKind::Changed,
+                    reason: "added so the gateway can meter streamed usage".to_owned(),
+                });
+                Bytes::from(edited)
+            }
+            None => body,
         };
         let changed = rewritten.is_some() || !notes.is_empty();
         // A passthrough that carries cache hints may still be refused them by the upstream; the
@@ -397,7 +419,11 @@ impl Gate for Preparer<'_> {
 
 /// The target with the client's `anthropic-version` in place of the provider's pinned one and
 /// its `anthropic-beta` merged into the provider's own extra header.
-fn with_client_headers(target: &Target, beta: Option<&str>, version: Option<&str>) -> Target {
+pub(super) fn with_client_headers(
+    target: &Target,
+    beta: Option<&str>,
+    version: Option<&str>,
+) -> Target {
     let mut target = target.clone();
     if let Some(version) = version {
         target.quirks.anthropic_version = Some(version.to_owned());
@@ -418,6 +444,18 @@ fn with_client_headers(target: &Target, beta: Option<&str>, version: Option<&str
         None => {
             extras.insert(BETA_HEADER.to_owned(), beta.to_owned());
         }
+    }
+    target
+}
+
+/// `target` with `headers` among its extra headers, each in place of a provider header of the
+/// same name (a multipart `Content-Type`, TypeSafe's `Danger-Zone` switches).
+pub(super) fn with_headers(target: &Target, headers: &[(String, String)]) -> Target {
+    let mut target = target.clone();
+    let extras = &mut target.quirks.extra_headers;
+    for (name, value) in headers {
+        extras.retain(|existing, _| !existing.eq_ignore_ascii_case(name));
+        extras.insert(name.clone(), value.clone());
     }
     target
 }
@@ -486,7 +524,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
     let planned = match &inbound.pin {
         Some((provider, model)) => snapshot.plan_pinned_explained(
             provider,
-            None,
+            inbound.pin_key.as_deref(),
             model,
             &needs,
             &context.llm.health,
@@ -637,6 +675,22 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                     } => {
                         permitted.guard.finish(crate::llm::health::Outcome::Success);
                         journal.serving(&permitted.target, Some(out), meta, sent);
+                        if same && protocol == Protocol::OpenaiResponses {
+                            super::responses_rest::bind_json(
+                                context,
+                                &inbound,
+                                &permitted.target,
+                                &body,
+                            );
+                        }
+                        if same && protocol == Protocol::OpenaiChat {
+                            super::openai_rest::bind_json(
+                                context,
+                                &inbound,
+                                &permitted.target,
+                                &body,
+                            );
+                        }
                         journal.add_usage(&usage);
                         journal.generated(&text);
                         journal.client_answer("application/json", notes.as_deref(), &body);
@@ -651,6 +705,22 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                     }
                     Delivered::Stream(upstream, buffered) => {
                         journal.serving(&permitted.target, Some(out), meta, sent);
+                        if same && protocol == Protocol::OpenaiResponses {
+                            super::responses_rest::bind_stream(
+                                context,
+                                &inbound,
+                                &permitted.target,
+                                buffered.iter().flat_map(|chunk| &chunk.events),
+                            );
+                        }
+                        if same && protocol == Protocol::OpenaiChat {
+                            super::openai_rest::bind_stream(
+                                context,
+                                &inbound,
+                                &permitted.target,
+                                buffered.iter().flat_map(|chunk| &chunk.events),
+                            );
+                        }
                         let committed = buffered
                             .iter()
                             .flat_map(|chunk| &chunk.events)

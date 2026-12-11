@@ -192,7 +192,10 @@ async fn relay(flow: &mut Flow, event: HubEvent) -> Result<HubEvent, ChatError> 
                 flow.journal.first_content();
             }
             flow.content_seen = true;
-            if let HubEvent::TextDelta { text } | HubEvent::ReasoningDelta { text } = other {
+            if let HubEvent::TextDelta { text }
+            | HubEvent::RefusalDelta { text }
+            | HubEvent::ReasoningDelta { text } = other
+            {
                 flow.journal.generated(text);
             }
         }

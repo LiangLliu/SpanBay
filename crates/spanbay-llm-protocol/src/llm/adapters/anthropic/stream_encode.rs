@@ -4,11 +4,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use spanbay_model::hub::{HubEvent, HubFinish, HubUsage, signature_usable, wrap_signature};
+use spanbay_model::hub::{
+    HubCitation, HubEvent, HubFinish, HubUsage, signature_usable, wrap_signature,
+};
 use spanbay_model::wire::Protocol;
 
-use super::encode_blocks::{server_tool_result_block, server_tool_use_block};
-use super::{OWN, encode_stop_reason, uncached_input_tokens};
+use super::encode_blocks::{client_citation, server_tool_result_block, server_tool_use_block};
+use super::{ErrorType, OWN, client_stop_reason, uncached_input_tokens, usage_details};
 use crate::llm::adapters::StreamEncoder;
 use crate::llm::sse::write_json_frame;
 
@@ -53,6 +55,8 @@ pub(super) struct Encoder {
     tools: Vec<OpenTool>,
     next_block: u32,
     finish: Option<HubFinish>,
+    /// Refusal text was streamed: a normal end closes with `stop_reason: refusal`.
+    refused: bool,
 }
 
 impl Encoder {
@@ -84,6 +88,7 @@ impl Encoder {
             }
         }
         usage.insert("output_tokens".into(), json!(output));
+        usage_details(&self.usage, &mut usage);
         usage
     }
 
@@ -227,9 +232,22 @@ impl Encoder {
             out,
             "error",
             json!({"error": {
-                "type": kind.unwrap_or("api_error"),
+                "type": ErrorType::of(None, kind).as_str(),
                 "message": message,
             }}),
+        );
+    }
+
+    /// A citation attaches to the text being streamed (a text block opens when none is).
+    fn on_citation(&mut self, citation: &HubCitation, out: &mut Vec<u8>) {
+        let Some(citation) = client_citation(citation) else {
+            return;
+        };
+        let index = self.open_block(BlockKind::Text, out);
+        Self::delta(
+            out,
+            index,
+            json!({"type": "citations_delta", "citation": citation}),
         );
     }
 
@@ -280,6 +298,10 @@ impl StreamEncoder for Encoder {
             }
             HubEvent::Origin { protocol } => self.origin = Some(*protocol),
             HubEvent::TextDelta { text } if !text.is_empty() => self.on_text(text, &mut out),
+            HubEvent::RefusalDelta { text } if !text.is_empty() => {
+                self.refused = true;
+                self.on_text(text, &mut out);
+            }
             HubEvent::ReasoningDelta { text } if !text.is_empty() => {
                 self.on_reasoning(text, &mut out);
             }
@@ -303,13 +325,14 @@ impl StreamEncoder for Encoder {
                 payload,
                 ..
             } => self.on_server_tool_result(call_id, name, payload, &mut out),
+            HubEvent::Citation { citation } => self.on_citation(citation, &mut out),
             HubEvent::Served { .. }
             | HubEvent::ReasoningItem { .. }
             | HubEvent::TextSignature { .. }
             | HubEvent::TextDelta { .. }
+            | HubEvent::RefusalDelta { .. }
             | HubEvent::ReasoningDelta { .. }
-            | HubEvent::ToolCallDelta { .. }
-            | HubEvent::Citation { .. } => {}
+            | HubEvent::ToolCallDelta { .. } => {}
         }
         out
     }
@@ -328,7 +351,10 @@ impl StreamEncoder for Encoder {
             &mut out,
             "message_delta",
             json!({
-                "delta": {"stop_reason": encode_stop_reason(&reason), "stop_sequence": null},
+                "delta": {
+                    "stop_reason": client_stop_reason(&reason, self.refused),
+                    "stop_sequence": null,
+                },
                 "usage": usage,
             }),
         );

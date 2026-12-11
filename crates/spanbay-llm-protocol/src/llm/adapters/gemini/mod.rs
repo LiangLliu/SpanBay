@@ -12,23 +12,24 @@ mod encode;
 mod function_response;
 mod grounding;
 mod schema;
+mod status;
 mod stream;
 #[cfg(test)]
 mod tests;
 
 pub use decode::{Media as GeminiMedia, classify_mime as classify_gemini_mime};
+
 use serde_json::{Map, Value, json};
 
 use spanbay_base::error::AppError;
-use spanbay_model::hub::{
-    HubFinish, HubRequest, HubResponse, HubUsage, unwrap_signature, wrap_signature,
-};
+use spanbay_model::hub::{HubRequest, HubResponse, HubUsage, unwrap_signature, wrap_signature};
 use spanbay_model::wire::Protocol;
 
 use crate::llm::adapters::{
     ChatCodec, EncodeCtx, InboundHint, StreamDecoder, StreamEncoder, insert_some, object,
     parse_args_object,
 };
+use status::{decode_finish, encode_finish, rpc_status};
 
 /// Placeholder signature for the first `functionCall` of a model turn.
 ///
@@ -72,17 +73,8 @@ impl ChatCodec for GeminiGenerate {
         Box::new(stream::GeminiStreamEncoder::default())
     }
 
-    fn encode_error(&self, status: u16, message: &str, _kind: &str) -> Value {
-        let status_text = match status {
-            400 => "INVALID_ARGUMENT",
-            401 => "UNAUTHENTICATED",
-            403 => "PERMISSION_DENIED",
-            404 => "NOT_FOUND",
-            429 => "RESOURCE_EXHAUSTED",
-            503 => "UNAVAILABLE",
-            500.. => "INTERNAL",
-            _ => "UNKNOWN",
-        };
+    fn encode_error(&self, status: u16, message: &str, kind: &str) -> Value {
+        let status_text = rpc_status(status, kind);
         json!({"error": {"code": status, "message": message, "status": status_text}})
     }
 }
@@ -208,47 +200,19 @@ fn inline_data_part(media_type: &str, data: &str) -> Value {
     json!({"inlineData": {"mimeType": media_type, "data": data}})
 }
 
-/// The Gemini `finishReason` of a hub finish.
-fn encode_finish(finish: &HubFinish) -> &str {
-    match finish {
-        HubFinish::Stop | HubFinish::ToolCalls => "STOP",
-        HubFinish::Length | HubFinish::Pause => "MAX_TOKENS",
-        HubFinish::ContentFilter => "SAFETY",
-        HubFinish::Other(reason) => reason,
-    }
-}
-
-/// The hub finish of a Gemini `finishReason`; Gemini says `STOP` after function calls too, so
-/// `has_calls` turns it into [`HubFinish::ToolCalls`].
-fn decode_finish(reason: Option<&str>, has_calls: bool) -> HubFinish {
-    match reason {
-        None | Some("STOP") if has_calls => HubFinish::ToolCalls,
-        None | Some("STOP") => HubFinish::Stop,
-        Some("MAX_TOKENS") => HubFinish::Length,
-        Some("CONTINUATION") => HubFinish::Pause,
-        Some(
-            "SAFETY"
-            | "RECITATION"
-            | "BLOCKLIST"
-            | "PROHIBITED_CONTENT"
-            | "SPII"
-            | "IMAGE_SAFETY"
-            | "IMAGE_PROHIBITED_CONTENT"
-            | "IMAGE_RECITATION",
-        ) => HubFinish::ContentFilter,
-        Some(other) => HubFinish::Other(other.to_owned()),
-    }
-}
-
 /// Hub usage of a `usageMetadata` object.
 ///
 /// Gemini's `candidatesTokenCount` excludes `thoughtsTokenCount`, while hub output includes
-/// reasoning, so output is their sum.
+/// reasoning, so output is their sum. The prompt of a server-side tool (search results, code
+/// execution output, `toolUsePromptTokenCount`) is input Gemini bills apart from
+/// `promptTokenCount`, so input is their sum.
 fn decode_usage(meta: &Value) -> HubUsage {
     let count = |key: &str| field(meta, key).and_then(Value::as_u64);
     let (candidates, thoughts) = (count("candidatesTokenCount"), count("thoughtsTokenCount"));
+    let (prompt, tool_prompt) = (count("promptTokenCount"), count("toolUsePromptTokenCount"));
     HubUsage {
-        input_tokens: count("promptTokenCount"),
+        input_tokens: (prompt.is_some() || tool_prompt.is_some())
+            .then(|| prompt.unwrap_or(0).saturating_add(tool_prompt.unwrap_or(0))),
         output_tokens: (candidates.is_some() || thoughts.is_some()).then(|| {
             candidates
                 .unwrap_or(0)

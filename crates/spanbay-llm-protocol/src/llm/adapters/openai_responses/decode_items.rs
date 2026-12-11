@@ -4,10 +4,10 @@
 use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
-use spanbay_model::hub::{HubCitation, HubFinish, HubPart, HubUsage};
+use spanbay_model::hub::{HubCitation, HubFinish, HubPart, HubUsage, unwrap_signature};
 use spanbay_model::wire::Protocol;
 
-use super::OWN;
+use super::{OWN, REDACTED_MARK};
 use crate::llm::adapters::{WEB_SEARCH_TOOL_NAME, arguments_text, as_u32, str_of, str_or_empty};
 
 /// The error message of a failed reply (an `error` value or `status: failed`); `None` otherwise.
@@ -144,12 +144,33 @@ pub(super) fn web_search_part(item: &Value) -> HubPart {
     }
 }
 
-/// A `reasoning` item as a reasoning part.
+/// A `reasoning` item as a reasoning part. An `encrypted_content` in a `pdk1.<origin>.` envelope
+/// (see `encode_items::client_reasoning_item`) is another protocol's signature, or with
+/// [`REDACTED_MARK`] its encrypted payload, given back to its producer; the item id of such an
+/// item was made up by the gateway and is dropped.
 pub(super) fn reasoning_part(item: &Value) -> HubPart {
-    let encrypted = str_of(item, "encrypted_content").map(str::to_owned);
+    let text = reasoning_text(item);
+    let raw = str_of(item, "encrypted_content");
+    if let Some((origin, payload)) = raw
+        .map(|raw| unwrap_signature(raw, OWN))
+        .filter(|(origin, _)| *origin != OWN)
+    {
+        let (signature, encrypted) = match payload.strip_prefix(REDACTED_MARK) {
+            Some(data) => (None, Some(data.to_owned())),
+            None => (Some(payload).filter(|s| !s.is_empty()), None),
+        };
+        return HubPart::Reasoning {
+            text,
+            signature,
+            encrypted,
+            id: None,
+            origin: Some(origin),
+        };
+    }
+    let encrypted = raw.map(str::to_owned);
     let id = str_of(item, "id").map(str::to_owned);
     HubPart::Reasoning {
-        text: reasoning_text(item),
+        text,
         signature: None,
         origin: reasoning_origin(id.as_deref(), encrypted.as_deref()),
         encrypted,

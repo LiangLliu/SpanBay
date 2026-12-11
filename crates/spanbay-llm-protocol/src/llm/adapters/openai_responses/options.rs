@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{
-    HubNativeTool, HubReasoning, HubRequest, HubResponseFormat, HubTool, HubToolChoice,
+    HubImageDetail, HubNativeTool, HubReasoning, HubRequest, HubResponseFormat, HubTool,
+    HubToolChoice,
 };
 use spanbay_model::wire::ReasoningStyle;
 
@@ -16,17 +17,26 @@ use crate::llm::adapters::{
 
 // --- Encoding toward an upstream ---
 
-/// The `tools` list: the function tools left by the tool choice's allow list, then the native
-/// tools; `None` when the request declares no tool at all.
+/// The `tools` list: every function tool (an allow list travels in `tool_choice`), then the
+/// native tools; `None` when the request declares no tool at all.
 pub(super) fn tools_json(req: &HubRequest) -> Result<Option<Vec<Value>>, AppError> {
     if req.tools.is_empty() && req.native_tools.is_empty() {
         return Ok(None);
     }
-    let mut tools: Vec<Value> = req.tools_for_forced_choice().map(tool_json).collect();
+    let mut tools: Vec<Value> = req.tools.iter().map(tool_json).collect();
     for native in &req.native_tools {
         tools.push(native_tool_json(native)?);
     }
     Ok(Some(tools))
+}
+
+/// The wire `detail` of an image.
+pub(super) fn detail_str(detail: HubImageDetail) -> &'static str {
+    match detail {
+        HubImageDetail::Auto => "auto",
+        HubImageDetail::Low => "low",
+        HubImageDetail::High => "high",
+    }
 }
 
 /// The `text` object for a structured output format; `None` for plain text.
@@ -121,14 +131,20 @@ pub(super) fn native_search_limit(tools: &[HubNativeTool]) -> Option<u32> {
         .min()
 }
 
-/// The wire tool choice. An allow list becomes `"required"`: [`tools_json`] already sent only the
-/// listed tools (when none of them is declared the request still says `"required"`, a known gap
-/// kept as it is).
+/// The wire tool choice; an allow list is `allowed_tools` in `required` mode.
 pub(super) fn tool_choice_json(choice: &HubToolChoice) -> Value {
     match choice {
         HubToolChoice::Auto => json!("auto"),
         HubToolChoice::None => json!("none"),
-        HubToolChoice::Required | HubToolChoice::Allowed { .. } => json!("required"),
+        HubToolChoice::Required => json!("required"),
+        HubToolChoice::Allowed { names } => json!({
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": names
+                .iter()
+                .map(|name| json!({"type": "function", "name": name}))
+                .collect::<Vec<_>>(),
+        }),
         HubToolChoice::Tool { name } => json!({"type": "function", "name": name}),
     }
 }
@@ -193,8 +209,14 @@ fn decode_function_tool(tool: &Value, kind: &str) -> Result<HubTool, AppError> {
     })
 }
 
-/// A tool choice: a mode word or a named function.
-pub(super) fn decode_tool_choice(choice: &Value) -> Result<HubToolChoice, AppError> {
+/// A tool choice: a mode word, a named function, or `allowed_tools`. An allow list in `required`
+/// mode is the hub's; in `auto` mode it narrows `tools` and `native` to the listed ones, which is
+/// what the model may call.
+pub(super) fn decode_tool_choice(
+    choice: &Value,
+    tools: &mut Vec<HubTool>,
+    native: &mut Vec<HubNativeTool>,
+) -> Result<HubToolChoice, AppError> {
     match choice {
         Value::String(mode) => match mode.as_str() {
             "auto" => Ok(HubToolChoice::Auto),
@@ -208,10 +230,75 @@ pub(super) fn decode_tool_choice(choice: &Value) -> Result<HubToolChoice, AppErr
             (Some("function"), Some(name)) => Ok(HubToolChoice::Tool {
                 name: name.to_owned(),
             }),
-            _ => Err(AppError::unsupported(
-                "only `auto`, `none`, `required` and function tool_choice are supported",
-            )),
+            (Some("allowed_tools"), _) => decode_allowed_tools(object, tools, native),
+            (kind, _) => Err(AppError::unsupported(format!(
+                "`tool_choice` of type `{}` is not supported, only `auto`, `none`, `required`, \
+                 a function and `allowed_tools`",
+                kind.unwrap_or("<missing>")
+            ))),
         },
+    }
+}
+
+/// An `allowed_tools` choice; its entries may name functions and the web search tool.
+fn decode_allowed_tools(
+    choice: &Value,
+    tools: &mut Vec<HubTool>,
+    native: &mut Vec<HubNativeTool>,
+) -> Result<HubToolChoice, AppError> {
+    let mut names = Vec::new();
+    let mut search = false;
+    for entry in choice
+        .get("tools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        match (str_of(entry, "type"), str_of(entry, "name")) {
+            (Some("function"), Some(name)) => names.push(name.to_owned()),
+            (Some(kind), _) if kind == WEB_SEARCH || kind.starts_with("web_search_preview") => {
+                search = true;
+            }
+            (kind, _) => {
+                return Err(AppError::unsupported(format!(
+                    "`allowed_tools` entry of type `{}` is not supported",
+                    kind.unwrap_or("<missing>")
+                )));
+            }
+        }
+    }
+    match str_of(choice, "mode").unwrap_or("auto") {
+        "auto" => {
+            tools.retain(|tool| names.contains(&tool.name));
+            if !search {
+                native.clear();
+            }
+            Ok(HubToolChoice::Auto)
+        }
+        "required" if !search => Ok(HubToolChoice::Allowed { names }),
+        "required" => Err(AppError::unsupported(
+            "`allowed_tools` that requires the web search tool is not supported",
+        )),
+        other => Err(AppError::validation(format!(
+            "unknown `allowed_tools` mode `{other}`"
+        ))),
+    }
+}
+
+/// The `detail` of an `input_image`; missing or `null` leaves the provider default.
+///
+/// # Errors
+///
+/// A validation error for a value other than `auto`, `low` and `high`.
+pub(super) fn decode_detail(detail: Option<&Value>) -> Result<Option<HubImageDetail>, AppError> {
+    match detail.filter(|d| !d.is_null()).map(Value::as_str) {
+        None => Ok(None),
+        Some(Some("auto")) => Ok(Some(HubImageDetail::Auto)),
+        Some(Some("low")) => Ok(Some(HubImageDetail::Low)),
+        Some(Some("high")) => Ok(Some(HubImageDetail::High)),
+        Some(_) => Err(AppError::validation(
+            "`input_image.detail` must be `auto`, `low` or `high`",
+        )),
     }
 }
 

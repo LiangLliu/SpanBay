@@ -136,10 +136,12 @@ async fn passthrough_is_byte_exact_and_re_encoded_answers_carry_requested_name()
                 .await;
             assert_eq!(r.status, 200);
             let seen = fake.requests().pop().unwrap();
-            assert_eq!(
-                String::from_utf8_lossy(&seen.raw),
-                sent.replace(&format!("\"{alias}\""), "\"real-model\"")
-            );
+            let mut expected = sent.replace(&format!("\"{alias}\""), "\"real-model\"");
+            // A streamed Chat passthrough also asks for the closing usage chunk.
+            if *protocol == CHAT && stream {
+                expected.insert_str(1, r#""stream_options":{"include_usage":true},"#);
+            }
+            assert_eq!(String::from_utf8_lossy(&seen.raw), expected);
             let canned = Canned::text(&["pong"]);
             if stream {
                 assert_eq!(r.text(), sse_bytes(&canned_sse(*protocol, "up", &canned)));
@@ -250,7 +252,7 @@ async fn failover_retry_after_and_open_circuit_503() {
         r.json()["error"]["message"],
         format!("No target available for 'a/ma'. The earliest retry is in {secs} s.")
     );
-    assert_eq!(r.json()["error"]["type"], "overloaded_error");
+    assert_eq!(r.json()["error"]["type"], "server_error");
     assert_eq!(down.count(), 1);
     let rows = h2.logs(2).await;
     assert_eq!(rows[1].reason.as_deref(), Some("circuit open"));

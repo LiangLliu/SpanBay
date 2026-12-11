@@ -61,6 +61,7 @@ fn image() -> HubPart {
             media_type: "image/png".into(),
             data: "AAAA".repeat(1000),
         },
+        detail: None,
     }
 }
 

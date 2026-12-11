@@ -160,6 +160,7 @@ mod tests {
                     attachment_id: "a".into(),
                     media_type: "image/png".into(),
                 },
+                detail: None,
             });
         let ctx = EncodeCtx {
             quirks: &Quirks::default(),
@@ -220,7 +221,11 @@ mod tests {
         let ctx = EncodeCtx {
             quirks: &Quirks::default(),
         };
-        for protocol in FLAT_TOOL_PROTOCOLS {
+        // Responses carries the allow list itself (`allowed_tools`) and declares every tool.
+        for protocol in FLAT_TOOL_PROTOCOLS
+            .into_iter()
+            .filter(|protocol| *protocol != Protocol::OpenaiResponses)
+        {
             let body = codec(protocol).unwrap().encode_request(&req, &ctx).unwrap();
             let names: Vec<&str> = body["tools"]
                 .as_array()

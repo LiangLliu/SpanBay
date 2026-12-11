@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 spanbay-base = { path = "../spanbay-base" }
 spanbay-model = { path = "../spanbay-model" }
+base64.workspace = true
 memchr.workspace = true
 serde_json.workspace = true
 

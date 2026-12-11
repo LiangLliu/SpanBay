@@ -52,6 +52,7 @@ fn ref_image(id: &str) -> HubPart {
             attachment_id: id.to_owned(),
             media_type: "image/png".to_owned(),
         },
+        detail: None,
     }
 }
 
@@ -143,6 +144,7 @@ fn attachment_parts_and_ref_resolution_including_missing_and_100kb_text_cap() {
                 media_type: "image/png".to_owned(),
                 data: STANDARD.encode(&picture),
             },
+            detail: None,
         }
     );
     assert_eq!(

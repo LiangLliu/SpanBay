@@ -53,6 +53,7 @@ pub fn attachment_parts(attachments: &[AgentAttachment], text: &str) -> Vec<HubP
                     attachment_id,
                     media_type: attachment.media_type.clone(),
                 },
+                detail: None,
             }),
             AttachmentKind::Pdf | AttachmentKind::Text => parts.push(HubPart::Document {
                 document: HubDocument {
@@ -108,6 +109,7 @@ impl Resolver<'_> {
             let id = match part {
                 HubPart::Image {
                     image: HubImage::AttachmentRef { attachment_id, .. },
+                    ..
                 }
                 | HubPart::Document {
                     document:
@@ -148,6 +150,7 @@ impl Resolver<'_> {
         match part {
             HubPart::Image {
                 image: HubImage::AttachmentRef { media_type, .. },
+                ..
             } => {
                 let bytes = self.store.read(&attachment.sha256).map_err(|_| lost())?;
                 Ok(HubPart::Image {
@@ -155,6 +158,7 @@ impl Resolver<'_> {
                         media_type: media_type.clone(),
                         data: STANDARD.encode(bytes),
                     },
+                    detail: None,
                 })
             }
             HubPart::Document { document } => {

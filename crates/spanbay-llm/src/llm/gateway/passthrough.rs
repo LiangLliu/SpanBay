@@ -5,7 +5,8 @@
 //! number spelling, unknown fields and `cache_control` blocks reach the upstream exactly as the
 //! client sent them. A parsed [`serde_json::Value`] cannot do that (it reorders keys), and prompt
 //! caching depends on the bytes of the prefix. A body that echoes a signature of another protocol
-//! (the `pdk1.` tag) loses only those blocks ([`strip_signature_tags`]) and is re-serialised.
+//! (the `pdk1.` tag), or a citation the gateway made up for another protocol's source (an empty
+//! `encrypted_index`), loses only those parts ([`strip_signature_tags`]) and is re-serialised.
 
 use serde_json::Value;
 
@@ -137,9 +138,51 @@ pub(super) fn rewrite_model_and_cap(
     }
 }
 
+/// `raw` (a streaming Chat Completions or legacy completions body) with
+/// `stream_options.include_usage` turned on, so the last chunk reports the usage the gateway
+/// meters; `None` when the client already set `include_usage` (either way: an explicit `false`
+/// is the client's choice). The member is added right after the opening brace of the body or of
+/// its `stream_options`; every other byte stays.
+#[must_use]
+pub(super) fn with_stream_usage(raw: &[u8], json: &Value) -> Option<Vec<u8>> {
+    match json.get("stream_options") {
+        None => with_leading_member(raw, br#""stream_options":{"include_usage":true}"#),
+        Some(Value::Null) => edit_top_level(raw, |key, _| {
+            (key == "stream_options").then(|| br#"{"include_usage":true}"#.to_vec())
+        }),
+        Some(Value::Object(options)) if !options.contains_key("include_usage") => {
+            edit_top_level(raw, |key, value| {
+                (key == "stream_options")
+                    .then(|| with_leading_member(value, br#""include_usage":true"#))
+                    .flatten()
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The JSON object `object` with `member` (`"key":value`) added right after its opening brace.
+fn with_leading_member(object: &[u8], member: &[u8]) -> Option<Vec<u8>> {
+    let open = skip_space(object, 0);
+    if object.get(open) != Some(&b'{') {
+        return None;
+    }
+    let empty = object.get(skip_space(object, open + 1)) == Some(&b'}');
+    let mut out = Vec::with_capacity(object.len() + member.len() + 1);
+    out.extend_from_slice(&object[..=open]);
+    out.extend_from_slice(member);
+    if !empty {
+        out.push(b',');
+    }
+    out.extend_from_slice(&object[open + 1..]);
+    Some(out)
+}
+
 /// Removes, in place, what a client echoed back that another protocol produced: a reasoning block
-/// whose signature carries the `pdk1.` tag (Messages), a tagged `thoughtSignature` (Gemini). The
-/// upstream of the client's own protocol would refuse it; every other field, `cache_control`
+/// whose signature carries the `pdk1.` tag and a text citation with an empty `encrypted_index`
+/// (Messages: the gateway's rendering of a foreign source), a tagged `thoughtSignature` (Gemini),
+/// a reasoning item whose `encrypted_content` carries the tag (Responses).
+/// The upstream of the client's own protocol would refuse it; every other field, `cache_control`
 /// included, stays. Returns whether anything was removed.
 pub(super) fn strip_signature_tags(protocol: Protocol, json: &mut Value) -> bool {
     let foreign = |value: Option<&Value>| {
@@ -162,6 +205,9 @@ pub(super) fn strip_signature_tags(protocol: Protocol, json: &mut Value) -> bool
                             || kind == Some("redacted_thinking") && foreign(block.get("data")))
                     });
                     removed |= blocks.len() != before;
+                    for block in blocks.iter_mut() {
+                        removed |= strip_gateway_citations(block);
+                    }
                 }
             }
             // A reasoning-only turn left empty would be refused by the upstream.
@@ -188,7 +234,52 @@ pub(super) fn strip_signature_tags(protocol: Protocol, json: &mut Value) -> bool
                 }
             }
         }
+        Protocol::OpenaiResponses => {
+            // A reasoning item whose `encrypted_content` carries the tag came from another
+            // protocol through the gateway; its item id means nothing to OpenAI.
+            if let Some(items) = json.get_mut("input").and_then(Value::as_array_mut) {
+                let before = items.len();
+                items.retain(|item| {
+                    !(item.get("type").and_then(Value::as_str) == Some("reasoning")
+                        && foreign(item.get("encrypted_content")))
+                });
+                removed |= items.len() != before;
+            }
+        }
         _ => {}
+    }
+    removed
+}
+
+/// Whether a Messages body echoes a citation the gateway rendered for another protocol's source:
+/// an `"encrypted_index"` whose value is the empty string (Anthropic always fills it).
+#[must_use]
+pub(super) fn carries_gateway_citation(body: &[u8]) -> bool {
+    const KEY: &[u8] = b"\"encrypted_index\"";
+    memchr::memmem::find_iter(body, KEY).any(|start| {
+        let at = skip_space(body, start + KEY.len());
+        body.get(at) == Some(&b':')
+            && body
+                .get(skip_space(body, at + 1)..)
+                .is_some_and(|rest| rest.starts_with(b"\"\""))
+    })
+}
+
+/// Drops the citations with an empty `encrypted_index` from a text block (and the `citations`
+/// key once none is left); whether any went.
+fn strip_gateway_citations(block: &mut Value) -> bool {
+    let Some(object) = block.as_object_mut() else {
+        return false;
+    };
+    let Some(citations) = object.get_mut("citations").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let before = citations.len();
+    citations
+        .retain(|citation| citation.get("encrypted_index").and_then(Value::as_str) != Some(""));
+    let removed = citations.len() != before;
+    if citations.is_empty() {
+        object.remove("citations");
     }
     removed
 }
@@ -570,6 +661,19 @@ mod tests {
             gemini["contents"][0]["parts"][0]["functionCall"]["name"],
             "f"
         );
+        let mut responses = serde_json::json!({"input": [
+            {"type": "reasoning", "id": "rs_0", "summary": [],
+             "encrypted_content": "pdk1.anthropic_messages.sig"},
+            {"type": "reasoning", "id": "rs_up", "summary": [], "encrypted_content": "own"},
+            {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"}
+        ]});
+        assert!(strip_signature_tags(
+            Protocol::OpenaiResponses,
+            &mut responses
+        ));
+        let items = responses["input"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["id"], "rs_up");
     }
 
     #[test]
@@ -740,5 +844,41 @@ mod tests {
         let mut body = serde_json::json!({"model": "claude-x", "messages": [{"role": "user", "content": [block]}]});
         assert!(!has_cache_control(Protocol::AnthropicMessages, &body));
         assert!(!strip_cache_control(Protocol::AnthropicMessages, &mut body));
+    }
+
+    #[test]
+    fn gateway_citations_are_found_in_any_spacing_and_real_ones_are_not() {
+        assert!(carries_gateway_citation(br#"{"encrypted_index" :  "" }"#));
+        assert!(carries_gateway_citation(b"{\"encrypted_index\":\n\"\"}"));
+        assert!(!carries_gateway_citation(br#"{"encrypted_index": "Eo8B"}"#));
+        assert!(!carries_gateway_citation(br#"{"text": "encrypted_index"}"#));
+    }
+
+    #[test]
+    fn stream_usage_is_added_or_merged_and_a_client_choice_stays() {
+        let usage = |raw: &str| {
+            let json: Value = serde_json::from_str(raw).unwrap();
+            with_stream_usage(raw.as_bytes(), &json).map(|out| String::from_utf8(out).unwrap())
+        };
+        assert_eq!(
+            usage(r#" {"stream": true}"#).as_deref(),
+            Some(r#" {"stream_options":{"include_usage":true},"stream": true}"#)
+        );
+        assert_eq!(
+            usage(r#"{"stream_options": null, "stream": true}"#).as_deref(),
+            Some(r#"{"stream_options": {"include_usage":true}, "stream": true}"#)
+        );
+        assert_eq!(
+            usage(r#"{"stream_options": {"x": 1}}"#).as_deref(),
+            Some(r#"{"stream_options": {"include_usage":true,"x": 1}}"#)
+        );
+        assert_eq!(
+            usage(r#"{"stream_options": {"include_usage": false}}"#),
+            None
+        );
+        assert_eq!(
+            usage(r#"{"stream_options": {"include_usage": true}}"#),
+            None
+        );
     }
 }

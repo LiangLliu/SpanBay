@@ -39,6 +39,7 @@ fn encodes_request_regroups_tool_round_trip_options() {
                             media_type: "image/png".into(),
                             data: "AAA".into(),
                         },
+                        detail: None,
                     },
                 ],
             },
@@ -310,6 +311,7 @@ fn text_documents_tool_outputs_and_foreign_parts_encode_as_expected() {
                                 image: HubImage::Url {
                                     url: "https://i".into(),
                                 },
+                                detail: None,
                             },
                         ],
                         is_error: false,
@@ -375,7 +377,7 @@ fn dropped_sampling_and_json_object_format() {
 
 #[test]
 fn a_loose_schema_an_allow_list_and_the_flags_encode_as_expected() {
-    // `Allowed` maps to "required"; the tools are already filtered to the allow list.
+    // `Allowed` is `allowed_tools` in `required` mode; every tool is still declared.
     let mut req = user_prompt();
     req.temperature = Some(0.5);
     req.top_p = Some(0.9);
@@ -384,12 +386,13 @@ fn a_loose_schema_an_allow_list_and_the_flags_encode_as_expected() {
         schema: json!({}),
         strict: None,
     });
-    req.tools = vec![HubTool {
-        name: "f".into(),
+    let tool = |name: &str| HubTool {
+        name: name.into(),
         description: None,
         parameters: json!({}),
         strict: None,
-    }];
+    };
+    req.tools = vec![tool("f"), tool("g")];
     req.tool_choice = Some(HubToolChoice::Allowed {
         names: vec!["f".into()],
     });
@@ -402,8 +405,10 @@ fn a_loose_schema_an_allow_list_and_the_flags_encode_as_expected() {
             "input": hi_input(), "model": "m", "parallel_tool_calls": false, "store": false,
             "stream": true, "temperature": 0.5,
             "text": {"format": {"name": "n", "schema": {}, "type": "json_schema"}},
-            "tool_choice": "required",
-            "tools": [{"name": "f", "parameters": {}, "strict": false, "type": "function"}],
+            "tool_choice": {"mode": "required", "tools": [{"name": "f", "type": "function"}],
+                            "type": "allowed_tools"},
+            "tools": [{"name": "f", "parameters": {}, "strict": false, "type": "function"},
+                      {"name": "g", "parameters": {}, "strict": false, "type": "function"}],
             "top_p": 0.9, "user": "u",
         })
     );
@@ -439,6 +444,7 @@ fn unsupported_request_content_keeps_its_messages() {
         (
             HubPart::Image {
                 image: HubImage::Url { url: "u".into() },
+                detail: None,
             },
             media,
         ),
@@ -539,6 +545,7 @@ fn tool_result_errors_keep_their_kind_and_order() {
             attachment_id: "a".into(),
             media_type: "image/png".into(),
         },
+        detail: None,
     };
     let unresolved_document = document(
         HubDocumentSource::AttachmentRef {
@@ -604,6 +611,7 @@ fn decodes_request_with_developer_reasoning_and_tool_round_trip() {
                             media_type: "image/png".into(),
                             data: "AAA".into(),
                         },
+                        detail: None,
                     },
                 ],
             },
@@ -841,7 +849,8 @@ fn request_decoding_errors_keep_their_kind_and_message() {
     );
     unsupported(
         json!({"model": "m", "input": "x", "tool_choice": {"type": "mcp"}}),
-        "only `auto`, `none`, `required` and function tool_choice are supported",
+        "`tool_choice` of type `mcp` is not supported, only `auto`, `none`, `required`, a \
+         function and `allowed_tools`",
     );
     unsupported(
         json!({"model": "m", "input": "x", "text": {"format": {"type": "yaml"}}}),
@@ -909,4 +918,71 @@ fn history_may_call_a_tool_the_current_tool_table_no_longer_has() {
         .iter()
         .find(|item| item["type"] == "function_call_output");
     assert_eq!(output.unwrap()["call_id"], "t1");
+}
+
+#[test]
+fn allowed_tools_narrow_the_tools_or_become_an_allow_list() {
+    let body = |mode: &str| {
+        json!({"model": "m", "input": "x",
+            "tools": [{"type": "function", "name": "f"}, {"type": "function", "name": "g"},
+                      {"type": "web_search"}],
+            "tool_choice": {"type": "allowed_tools", "mode": mode,
+                            "tools": [{"type": "function", "name": "f"}]}})
+    };
+    let auto = decode_request(&body("auto")).unwrap();
+    assert_eq!(auto.tool_choice, Some(HubToolChoice::Auto));
+    assert_eq!(
+        auto.tools
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["f"]
+    );
+    assert!(auto.native_tools.is_empty());
+    let required = decode_request(&body("required")).unwrap();
+    assert_eq!(
+        required.tool_choice,
+        Some(HubToolChoice::Allowed {
+            names: vec!["f".into()]
+        })
+    );
+    assert_eq!(required.tools.len(), 2);
+}
+
+#[test]
+fn image_detail_and_refusals_cross_the_hub() {
+    let decoded = decode_request(&json!({"model": "m", "input": [
+        {"role": "user", "content": [
+            {"type": "input_image", "image_url": "https://x/i.png", "detail": "low"}]},
+        {"role": "assistant", "content": [{"type": "refusal", "refusal": "no"}]},
+        {"role": "user", "content": "again"},
+    ]}))
+    .unwrap();
+    assert_eq!(
+        decoded.messages[0].content,
+        vec![HubPart::Image {
+            image: HubImage::Url {
+                url: "https://x/i.png".into()
+            },
+            detail: Some(spanbay_model::hub::HubImageDetail::Low),
+        }]
+    );
+    assert_eq!(
+        decoded.messages[1].content,
+        vec![HubPart::Refusal { text: "no".into() }]
+    );
+    let encoded = encode(&decoded, &Quirks::default());
+    assert_eq!(
+        encoded["input"][0]["content"][0],
+        json!({"type": "input_image", "image_url": "https://x/i.png", "detail": "low"})
+    );
+    assert_eq!(
+        encoded["input"][1]["content"][0],
+        json!({"type": "refusal", "refusal": "no"})
+    );
+    let bad = decode_request(
+        &json!({"model": "m", "input": [{"role": "user", "content": [
+        {"type": "input_image", "image_url": "https://x/i.png", "detail": "huge"}]}]}),
+    );
+    assert!(matches!(bad, Err(AppError::Validation { .. })));
 }

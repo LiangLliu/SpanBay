@@ -296,7 +296,7 @@ async fn attempt<B: ChatBackend, H: RunHost>(
         }
         let mut boundary = false;
         match &event {
-            HubEvent::TextDelta { text } => {
+            HubEvent::TextDelta { text } | HubEvent::RefusalDelta { text } => {
                 content_started = true;
                 first_content.get_or_insert_with(|| host.clock().now());
                 host.emit(AgentEvent::TextDelta { text: text.clone() });
@@ -361,6 +361,11 @@ async fn attempt<B: ChatBackend, H: RunHost>(
             }
             _ => {}
         }
+        // The agent's transcript shows answer text only: a refusal is kept as the text it is.
+        let event = match event {
+            HubEvent::RefusalDelta { text } => HubEvent::TextDelta { text },
+            other => other,
+        };
         collector.push(event);
         let now = host.clock().now();
         if (boundary || now.saturating_duration_since(last_save) >= PARTIAL_SAVE_INTERVAL)

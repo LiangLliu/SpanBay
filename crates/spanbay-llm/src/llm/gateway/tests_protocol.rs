@@ -335,13 +335,6 @@ async fn completions_rerank_and_gemini_embeddings_pass_through() {
     assert_eq!(r.json()["choices"][0]["text"], "fn");
     assert_eq!(up.requests()[0].body["suffix"], "end");
     assert_eq!(up.requests()[0].body["model"], "code");
-    let streamed = json!({"model": "o/code", "prompt": "def", "stream": true});
-    assert_eq!(
-        h.send("POST", "/v1/completions", &auth, Some(&streamed))
-            .await
-            .status,
-        400
-    );
     let rerank = json!({"model": "o/rr", "query": "q", "documents": ["a"]});
     let r = h.send("POST", "/v1/rerank", &auth, Some(&rerank)).await;
     assert_eq!(r.status, 200, "{}", r.text());

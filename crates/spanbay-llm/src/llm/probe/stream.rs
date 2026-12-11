@@ -125,7 +125,7 @@ pub(super) async fn test_stream(ctx: &Ctx<'_>, result: &mut ProbeResult) -> Outc
         };
         for event in chunk.events {
             match event {
-                HubEvent::TextDelta { text: delta } => {
+                HubEvent::TextDelta { text: delta } | HubEvent::RefusalDelta { text: delta } => {
                     first_content.get_or_insert_with(|| started.elapsed());
                     text.push_str(&delta);
                 }

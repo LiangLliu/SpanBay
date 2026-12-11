@@ -129,13 +129,17 @@ fn encode_part(part: &HubPart, calls: &[(&str, &str)]) -> Result<Option<Value>, 
         }
         HubPart::Image {
             image: HubImage::Base64 { media_type, data },
+            ..
         } => Some(inline_data_part(media_type, data)),
         HubPart::Image {
             image: HubImage::Url { url },
+            ..
         } => Some(json!({"fileData": {"mimeType": guess_mime(url), "fileUri": url}})),
         HubPart::Image {
             image: HubImage::AttachmentRef { attachment_id, .. },
+            ..
         } => return Err(unresolved("image", attachment_id)),
+        HubPart::Refusal { text } => (!text.is_empty()).then(|| text_part(text, None)),
         HubPart::Document { document } => Some(document_part(document)?),
         HubPart::Audio { media_type, data } => Some(inline_data_part(media_type, data)),
         HubPart::ServerToolUse { .. } | HubPart::ServerToolResult { .. } => None,
@@ -240,6 +244,7 @@ fn response_part(part: &HubPart) -> Option<Value> {
             text,
             client_signature(signature.as_deref(), *origin).as_deref(),
         )),
+        HubPart::Refusal { text } => Some(text_part(text, None)),
         HubPart::Reasoning {
             text,
             signature,
@@ -265,6 +270,7 @@ fn response_part(part: &HubPart) -> Option<Value> {
         )),
         HubPart::Image {
             image: HubImage::Base64 { media_type, data },
+            ..
         }
         | HubPart::Audio { media_type, data }
         | HubPart::Document {
@@ -281,12 +287,15 @@ fn response_part(part: &HubPart) -> Option<Value> {
 
 /// The response parts and their `groundingMetadata`.
 ///
-/// A text part's citations become supports pointing at that part's index; search results add
-/// sources without a part, and web search calls add their queries.
+/// A text part's citations become supports pointing at that part's index, their UTF-16 spans
+/// turned into byte offsets of its text; search results add sources without a part, and web
+/// search calls add their queries.
 fn response_parts(content: &[HubPart]) -> (Vec<Value>, Option<Value>) {
     let mut parts = Vec::new();
     let mut sources: Vec<(Option<usize>, &HubCitation)> = Vec::new();
     let mut queries = Vec::new();
+    // The text of each part written, by its index in `parts`, for the span conversion.
+    let mut texts: Vec<&str> = Vec::new();
     for part in content {
         match part {
             HubPart::Text { citations, .. } => {
@@ -301,7 +310,20 @@ fn response_parts(content: &[HubPart]) -> (Vec<Value>, Option<Value>) {
             }
             _ => {}
         }
-        parts.extend(response_part(part));
+        if let Some(written) = response_part(part) {
+            texts.push(match part {
+                HubPart::Text { text, .. } | HubPart::Refusal { text } => text,
+                _ => "",
+            });
+            parts.push(written);
+        }
     }
-    (parts, grounding::encode(sources, &queries))
+    let grounding = grounding::encode(sources, &queries, |part, unit| match part {
+        Some(index) => {
+            grounding::byte_at_utf16(texts.get(index).copied().unwrap_or_default(), unit)
+        }
+        // A search result's span has no part to point into; it stays as the source gave it.
+        None => unit,
+    });
+    (parts, grounding)
 }

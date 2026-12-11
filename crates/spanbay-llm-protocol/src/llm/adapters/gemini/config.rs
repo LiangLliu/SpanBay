@@ -68,7 +68,9 @@ fn thinking_config(reasoning: &HubReasoning, generation: Thinking) -> Option<Val
             HubEffort::Minimal => "minimal",
             HubEffort::Low => "low",
             HubEffort::Medium => "medium",
-            HubEffort::High | HubEffort::XHigh | HubEffort::Max => "high",
+            HubEffort::High => "high",
+            // `XHIGH` is Gemini's deepest level, so the hub's maximum lands there too.
+            HubEffort::XHigh | HubEffort::Max => "xhigh",
         };
         return Some(json!({"includeThoughts": true, "thinkingLevel": level}));
     }
@@ -150,7 +152,16 @@ pub(super) fn encode_tools(
 }
 
 /// Reads a client's `generationConfig` into the request.
-pub(super) fn apply_generation_config(req: &mut HubRequest, config: &Value) {
+///
+/// # Errors
+///
+/// An unsupported error for an output the hub cannot ask another protocol for: a modality other
+/// than text, a response MIME type other than JSON or plain text, an audio or image response
+/// format.
+pub(super) fn apply_generation_config(
+    req: &mut HubRequest,
+    config: &Value,
+) -> Result<(), AppError> {
     let float = |key: &str| field(config, key).and_then(Value::as_f64);
     let small = |key: &str| {
         field(config, key)
@@ -170,22 +181,73 @@ pub(super) fn apply_generation_config(req: &mut HubRequest, config: &Value) {
         .flatten()
         .filter_map(|s| s.as_str().map(str::to_owned))
         .collect();
-    let schema = field(config, "responseJsonSchema")
-        .cloned()
-        .or_else(|| field(config, "responseSchema").map(schema_from_gemini));
-    req.response_format = match (
-        schema,
-        field(config, "responseMimeType").and_then(Value::as_str),
-    ) {
-        (Some(schema), _) => Some(HubResponseFormat::JsonSchema {
+    text_only(config)?;
+    req.response_format = response_format(config)?;
+    req.reasoning = field(config, "thinkingConfig").and_then(decode_thinking);
+    Ok(())
+}
+
+/// Refuses `responseModalities` that ask for anything but text (an empty list means text).
+fn text_only(config: &Value) -> Result<(), AppError> {
+    let modalities = field(config, "responseModalities")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    match modalities
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|modality| !modality.eq_ignore_ascii_case("TEXT"))
+    {
+        Some(modality) => Err(AppError::unsupported(format!(
+            "Gemini: the `responseModalities` output {modality} has no equivalent in other \
+             protocols"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The output format of `responseMimeType` with `responseJsonSchema` / `responseSchema`, or of
+/// the newer `responseFormat.text`.
+fn response_format(config: &Value) -> Result<Option<HubResponseFormat>, AppError> {
+    let json_format = |schema: Option<Value>| match schema {
+        Some(schema) => HubResponseFormat::JsonSchema {
             name: "response".to_owned(),
             schema,
             strict: None,
-        }),
-        (None, Some("application/json")) => Some(HubResponseFormat::JsonObject),
-        _ => None,
+        },
+        None => HubResponseFormat::JsonObject,
     };
-    req.reasoning = field(config, "thinkingConfig").and_then(decode_thinking);
+    if let Some(format) = field(config, "responseFormat") {
+        if let Some(kind) = ["audio", "image"]
+            .into_iter()
+            .find(|kind| format.get(kind).is_some())
+        {
+            return Err(AppError::unsupported(format!(
+                "Gemini: the `responseFormat.{kind}` output has no equivalent in other protocols"
+            )));
+        }
+        let text = format.get("text");
+        let mime = text
+            .and_then(|text| field(text, "mimeType"))
+            .and_then(Value::as_str);
+        return Ok(match mime {
+            Some(mime) if mime.eq_ignore_ascii_case("APPLICATION_JSON") => Some(json_format(
+                text.and_then(|text| text.get("schema")).cloned(),
+            )),
+            _ => None,
+        });
+    }
+    let schema = field(config, "responseJsonSchema")
+        .cloned()
+        .or_else(|| field(config, "responseSchema").map(schema_from_gemini));
+    match field(config, "responseMimeType").and_then(Value::as_str) {
+        None if schema.is_some() => Ok(Some(json_format(schema))),
+        None | Some("text/plain" | "") => Ok(None),
+        Some("application/json") => Ok(Some(json_format(schema))),
+        // `text/x.enum` answers a bare enum value, which no JSON mode of another protocol does.
+        Some(other) => Err(AppError::unsupported(format!(
+            "Gemini: the `responseMimeType` {other} has no equivalent in other protocols"
+        ))),
+    }
 }
 
 fn decode_thinking(config: &Value) -> Option<HubReasoning> {
@@ -196,6 +258,7 @@ fn decode_thinking(config: &Value) -> Option<HubReasoning> {
             "low" => Some(HubEffort::Low),
             "medium" => Some(HubEffort::Medium),
             "high" => Some(HubEffort::High),
+            "xhigh" => Some(HubEffort::XHigh),
             _ => None,
         };
     }
@@ -233,32 +296,47 @@ fn decode_tool(declaration: &Value) -> Result<HubTool, AppError> {
     })
 }
 
-/// The tool choice of a client's `toolConfig.functionCallingConfig`.
-pub(super) fn decode_tool_choice(body: &Value) -> Option<HubToolChoice> {
-    let config = field(field(body, "toolConfig")?, "functionCallingConfig")?;
-    let mode = config.get("mode")?.as_str()?.to_ascii_uppercase();
-    match mode.as_str() {
-        "AUTO" => Some(HubToolChoice::Auto),
-        "NONE" => Some(HubToolChoice::None),
-        "ANY" | "VALIDATED" => {
-            let names: Vec<&str> = field(config, "allowedFunctionNames")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            match names.as_slice() {
-                [] => Some(HubToolChoice::Required),
-                [name] => Some(HubToolChoice::Tool {
-                    name: (*name).to_owned(),
-                }),
-                _ => Some(HubToolChoice::Allowed {
-                    names: names.iter().map(|n| (*n).to_owned()).collect(),
-                }),
-            }
+/// Applies a client's `toolConfig.functionCallingConfig` to the decoded tools.
+///
+/// `VALIDATED` lets the model answer in text or call a function, like `AUTO`; its allowed names
+/// narrow the tool table, which is what "may only call these" means when no call is forced. `ANY`
+/// with allowed names forces one of them.
+pub(super) fn apply_tool_config(req: &mut HubRequest, body: &Value) {
+    let Some(config) = field(body, "toolConfig").and_then(|c| field(c, "functionCallingConfig"))
+    else {
+        return;
+    };
+    let Some(mode) = config.get("mode").and_then(Value::as_str) else {
+        return;
+    };
+    let names: Vec<&str> = field(config, "allowedFunctionNames")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    req.tool_choice = if mode.eq_ignore_ascii_case("AUTO") {
+        Some(HubToolChoice::Auto)
+    } else if mode.eq_ignore_ascii_case("NONE") {
+        Some(HubToolChoice::None)
+    } else if mode.eq_ignore_ascii_case("VALIDATED") {
+        if !names.is_empty() {
+            req.tools.retain(|tool| names.contains(&tool.name.as_str()));
         }
-        _ => None,
-    }
+        Some(HubToolChoice::Auto)
+    } else if mode.eq_ignore_ascii_case("ANY") {
+        Some(match names.as_slice() {
+            [] => HubToolChoice::Required,
+            [name] => HubToolChoice::Tool {
+                name: (*name).to_owned(),
+            },
+            _ => HubToolChoice::Allowed {
+                names: names.iter().map(|n| (*n).to_owned()).collect(),
+            },
+        })
+    } else {
+        None
+    };
 }
 
 /// A client's function declarations and native tools (any Google Search spelling becomes one

@@ -96,6 +96,7 @@ fn tool_requests_encode_choice_format_text_results_and_blank_arguments() {
                                 image: HubImage::Url {
                                     url: "https://x/y.png".into(),
                                 },
+                                detail: None,
                             },
                         ],
                         is_error: true,
@@ -211,6 +212,7 @@ fn url_documents_are_unsupported_and_unresolved_images_invalid() {
             attachment_id: "a1".into(),
             media_type: "image/png".into(),
         },
+        detail: None,
     };
     let error_of = |part: HubPart| {
         try_encode(
@@ -286,6 +288,7 @@ fn a_user_turn_with_an_image_keeps_the_part_array() {
         image: HubImage::Url {
             url: "https://x/i.png".into(),
         },
+        detail: None,
     };
     assert_eq!(
         user_turn(vec![HubPart::text("a"), image, HubPart::text("b")]),
@@ -337,6 +340,7 @@ fn user_turn_errors_follow_part_order() {
             attachment_id: "i".into(),
             media_type: "image/png".into(),
         },
+        detail: None,
     };
     let document = HubPart::Document {
         document: HubDocument {
@@ -441,7 +445,7 @@ fn golden_encode_response_of_an_empty_answer() {
     };
     assert_eq!(
         test_support::canonical_json_str(&encode_response(&response)),
-        r#"{"choices":[{"finish_reason":"weird","index":0,"message":{"content":null,"role":"assistant"}}],"id":"x","model":"","object":"chat.completion","usage":{"completion_tokens":0,"prompt_tokens":0,"total_tokens":0}}"#
+        r#"{"choices":[{"finish_reason":"stop","index":0,"message":{"content":null,"role":"assistant"}}],"id":"x","model":"","object":"chat.completion","usage":{"completion_tokens":0,"prompt_tokens":0,"total_tokens":0}}"#
     );
 }
 

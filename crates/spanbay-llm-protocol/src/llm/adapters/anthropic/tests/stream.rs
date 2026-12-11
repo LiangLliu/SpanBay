@@ -570,15 +570,142 @@ fn invalid_server_tool_input_json_is_an_error() {
 }
 
 #[test]
-fn an_unknown_content_block_type_is_an_error() {
+fn unknown_content_blocks_and_their_deltas_are_skipped() {
     let raw = upstream(&[
         message_start(),
         json!({"type": "content_block_start", "index": 0, "content_block": {"type": "hologram"}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "noise"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "kept"}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 3}}),
+        json!({"type": "message_stop"}),
     ]);
-    assert_eq!(
-        try_decode(&raw).unwrap_err().message(),
-        "anthropic stream has an unsupported content block `hologram`"
+    let response = collect_events(&try_decode(&raw).unwrap()).unwrap();
+    assert_eq!(response.content, [HubPart::text("kept")]);
+    assert_eq!(response.usage.output_tokens, Some(3));
+}
+
+#[test]
+fn any_server_tool_result_block_streams_as_a_result_named_after_its_tool() {
+    let raw = upstream(&[
+        message_start(),
+        json!({"type": "content_block_start", "index": 0, "content_block": {
+            "type": "web_fetch_tool_result", "tool_use_id": "srv",
+            "content": {"type": "web_fetch_result", "url": "https://a.test/p",
+                        "content": {"type": "document", "title": "Page"}},
+        }}),
+        json!({"type": "content_block_stop", "index": 0}),
+    ]);
+    let events = try_decode(&raw).unwrap();
+    let result = events.iter().find_map(|event| match event {
+        HubEvent::ServerToolResult {
+            name, citations, ..
+        } => Some((name.as_str(), citations.clone())),
+        _ => None,
+    });
+    let (name, citations) = result.unwrap();
+    assert_eq!(name, "web_fetch");
+    assert_eq!(citations[0].url, "https://a.test/p");
+    assert_eq!(citations[0].title, "Page");
+}
+
+#[test]
+fn foreign_citations_stream_as_citations_deltas_on_the_text_block() {
+    let cited = HubCitation {
+        url: "https://a.test".into(),
+        title: "A".into(),
+        snippet: Some("quote".into()),
+        start_index: Some(0),
+        end_index: Some(3),
+    };
+    let text = encode_all(&[
+        start("msg_c"),
+        HubEvent::Origin {
+            protocol: Protocol::OpenaiResponses,
+        },
+        HubEvent::TextDelta { text: "abc".into() },
+        HubEvent::Citation { citation: cited },
+        HubEvent::Citation {
+            citation: HubCitation {
+                url: String::new(),
+                title: "no url".into(),
+                snippet: None,
+                start_index: None,
+                end_index: None,
+            },
+        },
+        HubEvent::Finish {
+            reason: HubFinish::Stop,
+        },
+    ]);
+    let delta = r#"{"delta":{"citation":{"cited_text":"quote","encrypted_index":"","title":"A","type":"web_search_result_location","url":"https://a.test"},"type":"citations_delta"},"index":0,"type":"content_block_delta"}"#;
+    assert!(text.contains(delta), "{text}");
+    assert_eq!(text.matches("citations_delta").count(), 1, "{text}");
+    // Read back by the decoder, the citation attaches to the text.
+    let response = collect_events(&decode_stream(&text)).unwrap();
+    assert!(matches!(
+        &response.content[..],
+        [HubPart::Text { citations, .. }] if citations[0].url == "https://a.test"
+    ));
+}
+
+#[test]
+fn stream_error_words_of_other_dialects_become_official_types() {
+    for (kind, expected) in [
+        (Some("upstream_error"), "api_error"),
+        (Some("rate_limit_exceeded"), "rate_limit_error"),
+        (Some("overloaded_error"), "overloaded_error"),
+        (Some("UNAVAILABLE"), "overloaded_error"),
+        (None, "api_error"),
+    ] {
+        let text = encode_all(&[HubEvent::Error {
+            message: "boom".into(),
+            kind: kind.map(Into::into),
+        }]);
+        assert!(
+            text.contains(&format!(r#""type":"{expected}""#)),
+            "{kind:?}: {text}"
+        );
+    }
+}
+
+#[test]
+fn the_closing_usage_carries_thinking_tokens_and_the_one_hour_cache_split() {
+    let text = encode_all(&[
+        start("msg_u"),
+        HubEvent::TextDelta { text: "a".into() },
+        HubEvent::Usage {
+            usage: HubUsage {
+                input_tokens: Some(100),
+                output_tokens: Some(50),
+                cache_write_tokens: Some(40),
+                cache_write_long_tokens: Some(30),
+                reasoning_tokens: Some(20),
+                ..HubUsage::default()
+            },
+        },
+        HubEvent::Finish {
+            reason: HubFinish::Stop,
+        },
+    ]);
+    let delta = text
+        .split("\n\n")
+        .find(|frame| frame.starts_with("event: message_delta"))
+        .unwrap();
+    assert!(
+        delta.contains(r#""output_tokens_details":{"thinking_tokens":20}"#),
+        "{delta}"
     );
+    assert!(
+        delta.contains(
+            r#""cache_creation":{"ephemeral_1h_input_tokens":30,"ephemeral_5m_input_tokens":10}"#
+        ),
+        "{delta}"
+    );
+    let usage = collect_events(&decode_stream(&text)).unwrap().usage;
+    assert_eq!(usage.reasoning_tokens, Some(20));
+    assert_eq!(usage.cache_write_long_tokens, Some(30));
 }
 
 #[test]
@@ -664,4 +791,28 @@ fn chunked_signature_deltas_coalesce_per_thinking_block() {
             HubPart::text("done"),
         ]
     );
+}
+
+#[test]
+fn a_foreign_refusal_reads_as_text_that_stopped_for_refusal() {
+    let text = encode_all(&[
+        start("msg_r"),
+        HubEvent::RefusalDelta {
+            text: "I can't help with that.".into(),
+        },
+        HubEvent::Finish {
+            reason: HubFinish::Stop,
+        },
+    ]);
+    assert!(text.contains(r#""stop_reason":"refusal""#), "{text}");
+    let response = HubResponse {
+        id: "r".into(),
+        model: "m".into(),
+        content: vec![HubPart::Refusal { text: "no".into() }],
+        finish: HubFinish::Stop,
+        usage: HubUsage::default(),
+    };
+    let body = AnthropicMessages.encode_response(&response);
+    assert_eq!(body["stop_reason"], "refusal");
+    assert_eq!(body["content"], json!([{"type": "text", "text": "no"}]));
 }

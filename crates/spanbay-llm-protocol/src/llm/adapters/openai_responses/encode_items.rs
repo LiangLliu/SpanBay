@@ -3,25 +3,35 @@
 
 use serde_json::{Map, Value, json};
 
-use spanbay_model::hub::{HubCitation, HubFinish, HubUsage, signature_usable};
+use spanbay_model::hub::{HubCitation, HubFinish, HubUsage, signature_usable, wrap_signature};
 use spanbay_model::wire::Protocol;
 
-use super::OWN;
+use super::{OWN, REDACTED_MARK};
 use crate::llm::adapters::{WEB_SEARCH_TOOL_NAME, insert_some, object, unix_now};
 
-/// A completed assistant message with one `output_text` part.
-pub(super) fn message_item(id: &str, text: &str, annotations: Vec<Value>) -> Value {
-    let part = object([
+/// An `output_text` content part.
+pub(super) fn output_text_part(text: &str, annotations: Vec<Value>) -> Value {
+    object([
         ("type", "output_text".into()),
         ("text", text.into()),
         ("annotations", Value::Array(annotations)),
-    ]);
+        ("logprobs", Value::Array(Vec::new())),
+    ])
+}
+
+/// A `refusal` content part.
+pub(super) fn refusal_part(text: &str) -> Value {
+    object([("type", "refusal".into()), ("refusal", text.into())])
+}
+
+/// An assistant message item with its content parts.
+pub(super) fn message_item(id: &str, status: &str, content: Vec<Value>) -> Value {
     object([
         ("id", id.into()),
         ("type", "message".into()),
         ("role", "assistant".into()),
-        ("status", "completed".into()),
-        ("content", Value::Array(vec![part])),
+        ("status", status.into()),
+        ("content", Value::Array(content)),
     ])
 }
 
@@ -49,21 +59,51 @@ pub(super) fn is_own_search(origin: Option<Protocol>, name: &str) -> bool {
     name == WEB_SEARCH_TOOL_NAME && signature_usable(origin, OWN)
 }
 
-/// A reasoning item toward a client. Only reasoning from this protocol (or of unknown origin) keeps
-/// its upstream id and encrypted payload; other reasoning keeps its text under `synthesized_id`
-/// and drops the payload, which only its own provider can read, and is dropped when it has no
-/// text.
+/// The `encrypted_content` that carries another protocol's reasoning proof to a client: its
+/// signature, else its encrypted payload marked with [`REDACTED_MARK`], in a `pdk1.<origin>.`
+/// envelope, so the client hands it back and `decode_items::reasoning_part` returns it to its
+/// producer. An item with neither still gets the bare envelope: it marks the item as foreign, so a
+/// same-protocol passthrough strips it instead of sending an unknown item id to OpenAI.
+pub(super) fn foreign_payload(
+    origin: Protocol,
+    signature: Option<&str>,
+    encrypted: Option<&str>,
+) -> String {
+    let payload = match (
+        signature.filter(|s| !s.is_empty()),
+        encrypted.filter(|e| !e.is_empty()),
+    ) {
+        (Some(signature), _) => signature.to_owned(),
+        (None, Some(data)) => format!("{REDACTED_MARK}{data}"),
+        (None, None) => String::new(),
+    };
+    wrap_signature(Some(origin), &payload, OWN)
+}
+
+/// A reasoning item toward a client. Reasoning from this protocol (or of unknown origin) keeps its
+/// upstream id and encrypted payload; another protocol's reasoning goes out under
+/// `synthesized_id` with its proof in `encrypted_content` ([`foreign_payload`]). Reasoning of
+/// unknown origin with neither id nor text is dropped.
 pub(super) fn client_reasoning_item(
     text: &str,
+    signature: Option<&str>,
     encrypted: Option<&str>,
     id: Option<&str>,
     origin: Option<Protocol>,
     synthesized_id: &str,
 ) -> Option<Value> {
-    match id {
-        Some(id) if signature_usable(origin, OWN) => Some(reasoning_item(id, text, encrypted)),
-        _ if !text.is_empty() => Some(reasoning_item(synthesized_id, text, None)),
-        _ => None,
+    match origin {
+        Some(origin) if origin != OWN => {
+            let payload = foreign_payload(origin, signature, encrypted);
+            Some(reasoning_item(synthesized_id, text, Some(&payload)))
+        }
+        _ => match id {
+            Some(id) => Some(reasoning_item(id, text, encrypted)),
+            None if !text.is_empty() || encrypted.is_some() => {
+                Some(reasoning_item(synthesized_id, text, encrypted))
+            }
+            None => None,
+        },
     }
 }
 
@@ -82,20 +122,27 @@ pub(super) fn reasoning_item(id: &str, text: &str, encrypted: Option<&str>) -> V
     Value::Object(item)
 }
 
-/// A completed `function_call` output item.
-pub(super) fn function_call_item(id: &str, call_id: &str, name: &str, arguments: &str) -> Value {
+/// A `function_call` output item.
+pub(super) fn function_call_item(
+    id: &str,
+    status: &str,
+    call_id: &str,
+    name: &str,
+    arguments: &str,
+) -> Value {
     json!({
         "id": id,
         "type": "function_call",
         "call_id": call_id,
         "name": name,
         "arguments": arguments,
-        "status": "completed",
+        "status": status,
     })
 }
 
-/// The response status and incomplete reason for a finish. Responses has no closer words for
-/// `Pause` (reported as `max_output_tokens`) or a provider-specific reason (reported as completed).
+/// The response status and incomplete reason for a finish. Responses names only two incomplete
+/// reasons: `Pause` (an unfinished answer) reads as `max_output_tokens`, a provider-specific
+/// reason as completed.
 pub(super) fn status_of(finish: &HubFinish) -> (&'static str, Option<&'static str>) {
     match finish {
         HubFinish::Length | HubFinish::Pause => ("incomplete", Some("max_output_tokens")),
@@ -121,35 +168,91 @@ impl<'a> ResponseHead<'a> {
     }
 }
 
-/// The response envelope shared by whole responses and stream events; `usage` is `None` while a
-/// stream is in progress.
+/// How a response ended, for its envelope.
+pub(super) enum Outcome<'a> {
+    /// Still streaming: no usage yet.
+    InProgress,
+    /// Ended with a status from [`status_of`].
+    Ended {
+        status: &'static str,
+        incomplete_reason: Option<&'static str>,
+        usage: &'a HubUsage,
+    },
+    /// Failed with an error code and message.
+    Failed {
+        code: &'a str,
+        message: &'a str,
+        usage: &'a HubUsage,
+    },
+}
+
+/// The `usage` object of a response.
+fn usage_json(usage: &HubUsage) -> Value {
+    let input = usage.input_tokens.unwrap_or(0);
+    let output = usage.output_tokens.unwrap_or(0);
+    json!({
+        "input_tokens": input,
+        "input_tokens_details": {"cached_tokens": usage.cached_input_tokens.unwrap_or(0)},
+        "output_tokens": output,
+        "output_tokens_details": {"reasoning_tokens": usage.reasoning_tokens.unwrap_or(0)},
+        "total_tokens": input.saturating_add(output),
+    })
+}
+
+/// The response envelope shared by whole responses and stream events, with every field the
+/// Response object documents. The gateway answers from a converted request, so the echoed
+/// request settings (`instructions`, `tools`, sampling) are the documented defaults, and nothing
+/// is stored upstream (`store: false`).
 pub(super) fn response_object(
     head: &ResponseHead<'_>,
-    status: &str,
+    outcome: &Outcome<'_>,
     output: Vec<Value>,
-    usage: Option<&HubUsage>,
-    incomplete_reason: Option<&str>,
 ) -> Value {
-    let usage = usage.map(|usage| {
-        let input = usage.input_tokens.unwrap_or(0);
-        let output = usage.output_tokens.unwrap_or(0);
-        json!({
-            "input_tokens": input,
-            "output_tokens": output,
-            "total_tokens": input.saturating_add(output),
-            "input_tokens_details": {"cached_tokens": usage.cached_input_tokens.unwrap_or(0)},
-            "output_tokens_details": {"reasoning_tokens": usage.reasoning_tokens.unwrap_or(0)},
-        })
-    });
+    let (status, incomplete, usage, error) = match outcome {
+        Outcome::InProgress => ("in_progress", None, Value::Null, Value::Null),
+        Outcome::Ended {
+            status,
+            incomplete_reason,
+            usage,
+        } => (*status, *incomplete_reason, usage_json(usage), Value::Null),
+        Outcome::Failed {
+            code,
+            message,
+            usage,
+        } => (
+            "failed",
+            None,
+            usage_json(usage),
+            json!({"code": code, "message": message}),
+        ),
+    };
     json!({
         "id": head.id,
         "object": "response",
         "created_at": head.created_at,
         "status": status,
+        "background": false,
+        "error": error,
+        "incomplete_details": incomplete.map(|reason| json!({"reason": reason})),
+        "instructions": null,
+        "max_output_tokens": null,
+        "max_tool_calls": null,
+        "metadata": {},
         "model": head.model,
         "output": output,
-        "error": null,
-        "incomplete_details": incomplete_reason.map(|reason| json!({"reason": reason})),
+        "parallel_tool_calls": true,
+        "previous_response_id": null,
+        "reasoning": {"effort": null, "summary": null},
+        "service_tier": "default",
+        "store": false,
+        "temperature": null,
+        "text": {"format": {"type": "text"}},
+        "tool_choice": "auto",
+        "tools": [],
+        "top_logprobs": 0,
+        "top_p": null,
+        "truncation": "disabled",
         "usage": usage,
+        "user": null,
     })
 }

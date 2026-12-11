@@ -153,7 +153,8 @@ jobs:
         with:
           command: check advisories bans sources
       - name: Set up Rust (nightly audit tools)
-        if: needs.changes.outputs.nightly == 'true'
+        # Same condition as the audit steps below: they still run after a cargo-deny failure.
+        if: needs.changes.outputs.nightly == 'true' && !cancelled()
         uses: ./.github/actions/setup-rust
         with:
           cache-key: audit-rust

@@ -74,6 +74,9 @@ impl ChatStreamDecoder {
             if let Some(text) = take_str(delta, "content").filter(|text| !text.is_empty()) {
                 out.push(HubEvent::TextDelta { text });
             }
+            if let Some(text) = take_str(delta, "refusal").filter(|text| !text.is_empty()) {
+                out.push(HubEvent::RefusalDelta { text });
+            }
             out.extend(
                 url_citations(&delta["annotations"])
                     .into_iter()
@@ -82,6 +85,9 @@ impl ChatStreamDecoder {
             if let Some(calls) = delta.get_mut("tool_calls").and_then(Value::as_array_mut) {
                 self.tool_call_events(calls, out);
             }
+        } else if let Some(text) = take_str(choice, "text").filter(|text| !text.is_empty()) {
+            // A legacy `/completions` chunk carries its text on the choice itself.
+            out.push(HubEvent::TextDelta { text });
         }
         if self.finished {
             return None;
@@ -256,7 +262,8 @@ impl StreamEncoder for ChatStreamEncoder {
             HubEvent::Error { message, kind } => {
                 self.done = true;
                 let kind = kind.as_deref().unwrap_or("upstream_error");
-                frame_json(None, &json!({"error": {"message": message, "type": kind}}))
+                let error = json!({"message": message, "type": kind, "param": null, "code": null});
+                frame_json(None, &json!({ "error": error }))
             }
             HubEvent::ReasoningSignature { .. }
             | HubEvent::TextSignature { .. }
@@ -271,6 +278,7 @@ impl StreamEncoder for ChatStreamEncoder {
             HubEvent::ReasoningDelta { text } => {
                 self.started_delta(json!({"reasoning_content": text}), None)
             }
+            HubEvent::RefusalDelta { text } => self.started_delta(json!({"refusal": text}), None),
             HubEvent::ToolCallStart {
                 index, id, name, ..
             } => {

@@ -14,7 +14,7 @@ mod stream_encode;
 mod tests;
 mod thinking;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{HubFinish, HubRequest, HubResponse, HubUsage};
@@ -63,9 +63,12 @@ impl ChatCodec for AnthropicMessages {
         Box::new(stream_encode::Encoder::default())
     }
 
-    /// Anthropic error bodies carry no status, so `_status` is ignored.
-    fn encode_error(&self, _status: u16, message: &str, kind: &str) -> Value {
-        json!({"type": "error", "error": {"type": kind, "message": message}})
+    /// Anthropic error bodies carry no status; it picks the official error type instead.
+    fn encode_error(&self, status: u16, message: &str, kind: &str) -> Value {
+        json!({"type": "error", "error": {
+            "type": ErrorType::of(Some(status), Some(kind)).as_str(),
+            "message": message,
+        }})
     }
 }
 
@@ -76,25 +79,111 @@ fn error_text(body: &Value) -> String {
         .map_or_else(|| body.to_string(), str::to_owned)
 }
 
+/// The official `error.type` values of the Messages API (docs/architecture.md §8: a client of
+/// this protocol never reads another dialect's error word).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ErrorType {
+    InvalidRequest,
+    Authentication,
+    Billing,
+    Permission,
+    NotFound,
+    Conflict,
+    RequestTooLarge,
+    RateLimit,
+    Api,
+    Timeout,
+    Overloaded,
+}
+
+impl ErrorType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "invalid_request_error",
+            Self::Authentication => "authentication_error",
+            Self::Billing => "billing_error",
+            Self::Permission => "permission_error",
+            Self::NotFound => "not_found_error",
+            Self::Conflict => "conflict_error",
+            Self::RequestTooLarge => "request_too_large",
+            Self::RateLimit => "rate_limit_error",
+            Self::Api => "api_error",
+            Self::Timeout => "timeout_error",
+            Self::Overloaded => "overloaded_error",
+        }
+    }
+
+    /// An official type word, or a foreign one (OpenAI, Gemini status names) with the same
+    /// meaning; `None` for a word that says nothing (`upstream_error`, `server_error`...).
+    fn parse(kind: &str) -> Option<Self> {
+        Some(match kind {
+            "invalid_request_error"
+            | "invalid_request"
+            | "INVALID_ARGUMENT"
+            | "FAILED_PRECONDITION" => Self::InvalidRequest,
+            "authentication_error" | "invalid_api_key" | "UNAUTHENTICATED" => Self::Authentication,
+            "billing_error" | "insufficient_quota" => Self::Billing,
+            "permission_error" | "PERMISSION_DENIED" => Self::Permission,
+            "not_found_error" | "model_not_found" | "NOT_FOUND" => Self::NotFound,
+            "conflict_error" => Self::Conflict,
+            "request_too_large" => Self::RequestTooLarge,
+            "rate_limit_error" | "rate_limit_exceeded" | "RESOURCE_EXHAUSTED" => Self::RateLimit,
+            "api_error" | "INTERNAL" => Self::Api,
+            "timeout_error" | "DEADLINE_EXCEEDED" => Self::Timeout,
+            "overloaded_error" | "UNAVAILABLE" => Self::Overloaded,
+            _ => return None,
+        })
+    }
+
+    /// The type of an error with this HTTP `status` (when known) and type word `kind`: a status
+    /// the API documents one type for decides, else the word, else the status class.
+    fn of(status: Option<u16>, kind: Option<&str>) -> Self {
+        let documented = match status {
+            Some(400 | 422) => Some(Self::InvalidRequest),
+            Some(401) => Some(Self::Authentication),
+            Some(402) => Some(Self::Billing),
+            Some(403) => Some(Self::Permission),
+            Some(404) => Some(Self::NotFound),
+            Some(409) => Some(Self::Conflict),
+            Some(413) => Some(Self::RequestTooLarge),
+            Some(429) => Some(Self::RateLimit),
+            Some(529) => Some(Self::Overloaded),
+            _ => None,
+        };
+        documented
+            .or_else(|| kind.and_then(Self::parse))
+            .unwrap_or(match status {
+                Some(408 | 504) => Self::Timeout,
+                Some(503) => Self::Overloaded,
+                Some(status) if (400..500).contains(&status) => Self::InvalidRequest,
+                _ => Self::Api,
+            })
+    }
+}
+
+/// Reads a `stop_reason`. Every documented value maps; an undocumented one (a relay's own word)
+/// reads as a normal end so it never reaches a client of another protocol verbatim.
 fn decode_stop_reason(reason: Option<&str>) -> HubFinish {
     match reason {
-        None | Some("end_turn" | "stop_sequence") => HubFinish::Stop,
         Some("max_tokens" | "model_context_window_exceeded") => HubFinish::Length,
         Some("pause_turn") => HubFinish::Pause,
         Some("tool_use") => HubFinish::ToolCalls,
         Some("refusal") => HubFinish::ContentFilter,
-        Some(other) => HubFinish::Other(other.to_owned()),
+        _ => HubFinish::Stop,
     }
 }
 
-fn encode_stop_reason(finish: &HubFinish) -> &str {
+/// The `stop_reason` of a hub finish; another protocol's own reason becomes `end_turn`, the only
+/// documented value that claims nothing more than "the answer ended". An answer that carries a
+/// refusal (OpenAI's `refusal` text) and otherwise ended normally stopped for `refusal`.
+fn client_stop_reason(finish: &HubFinish, refused: bool) -> &'static str {
     match finish {
-        HubFinish::Stop => "end_turn",
+        HubFinish::Stop | HubFinish::Other(_) if refused => "refusal",
+        HubFinish::Stop | HubFinish::Other(_) => "end_turn",
         HubFinish::Length => "max_tokens",
         HubFinish::Pause => "pause_turn",
         HubFinish::ToolCalls => "tool_use",
         HubFinish::ContentFilter => "refusal",
-        HubFinish::Other(other) => other,
     }
 }
 
@@ -133,7 +222,10 @@ fn read_usage(usage: &Value, base: &HubUsage) -> HubUsage {
             .and_then(Value::as_u64)
             .filter(|tokens| *tokens > 0)
             .or(base.cache_write_long_tokens),
-        reasoning_tokens: get("thinking_tokens").or(base.reasoning_tokens),
+        reasoning_tokens: usage
+            .pointer("/output_tokens_details/thinking_tokens")
+            .and_then(Value::as_u64)
+            .or(base.reasoning_tokens),
     }
 }
 
@@ -148,12 +240,40 @@ fn uncached_input_tokens(usage: &HubUsage) -> u64 {
 
 /// The `usage` object of a response body; the inverse of [`read_usage`].
 fn usage_json(usage: &HubUsage) -> Value {
-    json!({
-        "input_tokens": uncached_input_tokens(usage),
-        "output_tokens": usage.output_tokens.unwrap_or(0),
-        "cache_read_input_tokens": usage.cached_input_tokens.unwrap_or(0),
-        "cache_creation_input_tokens": usage.cache_write_tokens.unwrap_or(0),
-    })
+    let mut out = Map::new();
+    out.insert("input_tokens".into(), json!(uncached_input_tokens(usage)));
+    out.insert(
+        "output_tokens".into(),
+        json!(usage.output_tokens.unwrap_or(0)),
+    );
+    out.insert(
+        "cache_read_input_tokens".into(),
+        json!(usage.cached_input_tokens.unwrap_or(0)),
+    );
+    out.insert(
+        "cache_creation_input_tokens".into(),
+        json!(usage.cache_write_tokens.unwrap_or(0)),
+    );
+    usage_details(usage, &mut out);
+    Value::Object(out)
+}
+
+/// Writes the breakdowns hub usage knows: `cache_creation` by TTL when a one-hour write is known,
+/// `output_tokens_details.thinking_tokens` when reasoning is.
+fn usage_details(usage: &HubUsage, out: &mut Map<String, Value>) {
+    if let Some(long) = usage.cache_write_long_tokens {
+        let short = usage.cache_write_tokens.unwrap_or(0).saturating_sub(long);
+        out.insert(
+            "cache_creation".into(),
+            json!({"ephemeral_1h_input_tokens": long, "ephemeral_5m_input_tokens": short}),
+        );
+    }
+    if let Some(thinking) = usage.reasoning_tokens {
+        out.insert(
+            "output_tokens_details".into(),
+            json!({"thinking_tokens": thinking}),
+        );
+    }
 }
 
 fn text_block(text: &str) -> Value {

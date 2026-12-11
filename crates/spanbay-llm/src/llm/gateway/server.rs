@@ -118,6 +118,14 @@ pub(super) struct Shared {
     pub(super) quotas: Arc<ClientQuotas>,
     pub(super) seen_tokens: Arc<SeenTokens>,
     pub(super) lan_names: Arc<LanNames>,
+    /// Which provider key made each Gemini resource (batches, cached contents, operations).
+    pub(super) gemini: super::bindings::Bindings,
+    /// Which provider key made each stored OpenAI chat completion (`store: true`).
+    pub(super) openai: super::bindings::Bindings,
+    /// Which provider key stored each OpenAI response (`previous_response_id`, by-id calls).
+    pub(super) responses: super::bindings::Bindings,
+    /// Which provider key made each Anthropic message batch and uploaded file.
+    pub(super) anthropic: super::bindings::Bindings,
     /// The runtime's log writer, shared with the chat client; the gateway only queues into it.
     log: Arc<LogQueue>,
     /// What the writer had lost when this gateway started: status counts from there.
@@ -165,6 +173,10 @@ impl Shared {
             quotas: Arc::new(ClientQuotas::default()),
             seen_tokens,
             lan_names,
+            gemini: super::bindings::Bindings::default(),
+            openai: super::bindings::Bindings::default(),
+            responses: super::bindings::Bindings::default(),
+            anthropic: super::bindings::Bindings::default(),
             dropped_at_start: (log.dropped(), log.captures_dropped()),
             log,
         })

@@ -197,6 +197,7 @@ fn an_unresolved_attachment_is_a_validation_error() {
                     attachment_id: "att-1".into(),
                     media_type: "image/png".into(),
                 },
+                detail: None,
             }],
         }],
         ..HubRequest::default()
@@ -251,6 +252,7 @@ fn golden_function_response_refers_to_inline_media_by_display_name() {
                                     media_type: "image/png".into(),
                                     data: "P1".into(),
                                 },
+                                detail: None,
                             },
                             HubPart::Document {
                                 document: HubDocument {
@@ -264,6 +266,7 @@ fn golden_function_response_refers_to_inline_media_by_display_name() {
                                     media_type: "image/jpeg".into(),
                                     data: "P2".into(),
                                 },
+                                detail: None,
                             },
                             HubPart::text(" too"),
                         ],
@@ -343,6 +346,7 @@ fn golden_encode_response_places_grounding_supports_by_part_index() {
                     media_type: "image/png".into(),
                     data: "AA".into(),
                 },
+                detail: None,
             },
         ],
         finish: HubFinish::ToolCalls,

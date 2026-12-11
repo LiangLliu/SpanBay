@@ -26,28 +26,35 @@
 //! Every state change is announced as an [`LlmEvent::GatewayStatus`]; stored log rows as batched
 //! [`LlmEvent::GatewayLogBatch`] events, both on the runtime's event hub.
 
+mod anthropic_rest;
 mod auth;
+mod bindings;
 mod calls;
 mod chat;
 mod ending;
 mod errors;
 mod exchange;
 mod fields;
+mod gemini_rest;
 mod guard;
 mod handlers;
 mod journal;
 mod lan;
 mod limiter;
 pub(crate) mod logwriter;
+mod multipart;
+mod openai_rest;
 mod passthrough;
 mod pump;
 mod quota;
 pub mod replay;
 mod reply;
+mod responses_rest;
 mod server;
 mod socket;
 mod startup;
 mod status;
+mod systemone;
 mod tz;
 mod walk;
 
@@ -808,13 +815,21 @@ impl Default for GatewayManager {
 #[doc(hidden)]
 pub mod tests;
 #[cfg(test)]
+mod tests_anthropic;
+#[cfg(test)]
+mod tests_gemini;
+#[cfg(test)]
 mod tests_guards;
 #[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]
+mod tests_openai;
+#[cfg(test)]
 mod tests_pipeline;
 #[cfg(test)]
 mod tests_protocol;
+#[cfg(test)]
+mod tests_systemone;
 
 #[cfg(test)]
 mod entropy_tests {

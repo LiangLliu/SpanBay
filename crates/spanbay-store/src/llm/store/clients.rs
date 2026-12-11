@@ -209,13 +209,13 @@ pub fn seed_client_token(
     Ok(())
 }
 
-/// Every client, oldest first.
+/// Every client, oldest first (insertion order breaks a tie within one millisecond).
 ///
 /// # Errors
 /// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_clients(connection: &Connection) -> Result<Vec<GatewayClient>, StorageError> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CLIENT_COLUMNS} FROM llm_gateway_clients ORDER BY created_at_ms, id"
+        "SELECT {CLIENT_COLUMNS} FROM llm_gateway_clients ORDER BY created_at_ms, rowid"
     ))?;
     let rows = statement.query_map([], client_from_row)?;
     rows.collect::<Result<_, _>>().map_err(StorageError::from)
@@ -462,7 +462,7 @@ pub fn client_hashes_snapshot(
     connection: &Connection,
 ) -> Result<Vec<ClientHashEntry>, StorageError> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CLIENT_COLUMNS}, token_sha256 FROM llm_gateway_clients ORDER BY created_at_ms, id"
+        "SELECT {CLIENT_COLUMNS}, token_sha256 FROM llm_gateway_clients ORDER BY created_at_ms, rowid"
     ))?;
     let rows = statement.query_map([], |row| {
         Ok(ClientHashEntry {

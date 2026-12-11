@@ -108,6 +108,7 @@ pub(super) fn read_file(
                         media_type: media_type.to_owned(),
                         data,
                     },
+                    detail: None,
                 }],
                 is_error: false,
                 meta: None,

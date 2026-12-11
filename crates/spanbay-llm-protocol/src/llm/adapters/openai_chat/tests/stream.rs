@@ -267,7 +267,7 @@ fn golden_stream_error_frame() {
         r#"{"choices":[{"delta":{"content":"","role":"assistant"},"finish_reason":null,"index":0}],"created":0,"id":"i","model":"m","object":"chat.completion.chunk"}"#,
         "\n\n",
         "data: ",
-        r#"{"error":{"message":"boom","type":"upstream_error"}}"#,
+        r#"{"error":{"code":null,"message":"boom","param":null,"type":"upstream_error"}}"#,
         "\n\n",
     );
     assert_eq!(encode_events(&events), expected);
@@ -288,9 +288,14 @@ fn an_error_ends_the_stream_without_usage_or_done() {
         message: "boom".into(),
         kind: Some("overloaded".into()),
     });
+    let frame = String::from_utf8(error).unwrap();
+    let data = frame
+        .strip_prefix("data: ")
+        .and_then(|rest| rest.strip_suffix("\n\n"))
+        .unwrap();
     assert_eq!(
-        String::from_utf8(error).unwrap(),
-        "data: {\"error\":{\"message\":\"boom\",\"type\":\"overloaded\"}}\n\n"
+        serde_json::from_str::<serde_json::Value>(data).unwrap(),
+        serde_json::json!({"error": {"message": "boom", "type": "overloaded", "param": null, "code": null}})
     );
     assert!(
         encoder

@@ -51,6 +51,7 @@ fn attachment_ids_are_the_top_level_references_in_order() {
             attachment_id: id.to_owned(),
             media_type: "image/png".to_owned(),
         },
+        detail: None,
     };
     let document = |id: &str| HubPart::Document {
         document: HubDocument {

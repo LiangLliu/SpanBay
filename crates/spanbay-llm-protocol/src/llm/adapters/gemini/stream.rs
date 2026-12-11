@@ -13,7 +13,8 @@ use spanbay_model::hub::{
 use spanbay_model::wire::Protocol;
 
 use super::decode::model_part;
-use super::grounding::{self, GROUNDING_CALL_ID};
+use super::grounding::{self, GROUNDING_CALL_ID, StreamText};
+use super::status::stream_error_status;
 use super::{
     GeminiGenerate, blocked, candidate, candidate_parts, candidates_body, decode_finish,
     decode_usage, encode_finish, encode_usage, error_message, field, first_candidate,
@@ -36,17 +37,23 @@ pub(super) struct GeminiStreamDecoder {
     cited: Vec<HubCitation>,
     /// Whether the web search call was sent.
     searched: bool,
+    /// The answer text so far, for the byte offsets of grounding spans.
+    text: StreamText,
 }
 
 impl GeminiStreamDecoder {
-    fn emit_part(&mut self, part: &Value, out: &mut Vec<HubEvent>) -> Result<(), AppError> {
-        let part = model_part(part, &mut self.calls, false)
-            .map_err(|message| AppError::network(format!("Gemini stream: {message}")))?;
+    /// The hub events of one part. A part the hub cannot stream (inline media, code execution,
+    /// server-side tool calls) is skipped: the chunk's usage and finish still count, and a
+    /// same-protocol passthrough forwards its bytes untouched.
+    fn emit_part(&mut self, part: &Value, out: &mut Vec<HubEvent>) {
+        // An upstream part never errors (`model_part` skips what it cannot represent).
+        let part = model_part(part, &mut self.calls, false).unwrap_or_default();
         match part {
             Some(HubPart::Text {
                 text, signature, ..
             }) => {
                 if !text.is_empty() {
+                    self.text.push(&text);
                     out.push(HubEvent::TextDelta { text });
                 }
                 if let Some(signature) = signature {
@@ -79,21 +86,16 @@ impl GeminiStreamDecoder {
                 });
                 out.push(HubEvent::ToolCallDelta { index, arguments });
             }
-            Some(HubPart::Image { .. } | HubPart::Audio { .. } | HubPart::Document { .. }) => {
-                return Err(AppError::network(
-                    "Gemini stream: an image, audio or document part cannot be streamed through \
-                     the hub",
-                ));
-            }
             Some(_) | None => {}
         }
-        Ok(())
     }
 
     fn emit_grounding(&mut self, candidate: &Value, out: &mut Vec<HubEvent>) {
-        let found = grounding::decode(candidate);
+        // Stream spans count over the whole answer so far.
+        let text = &self.text;
+        let found = grounding::decode(candidate, |_, byte| text.utf16_at_byte(byte));
         let input = found.search_input();
-        for citation in found.citations {
+        for (_, citation) in found.citations {
             if !self.cited.contains(&citation) {
                 self.cited.push(citation.clone());
                 out.push(HubEvent::Citation { citation });
@@ -159,7 +161,7 @@ impl StreamDecoder for GeminiStreamDecoder {
         self.start_events(&chunk, &mut out);
         let candidate = first_candidate(&chunk);
         for part in candidate_parts(candidate) {
-            self.emit_part(part, &mut out)?;
+            self.emit_part(part, &mut out);
         }
         if let Some(candidate) = candidate {
             self.emit_grounding(candidate, &mut out);
@@ -218,6 +220,8 @@ pub(super) struct GeminiStreamEncoder {
     done: bool,
     citations: Vec<HubCitation>,
     queries: Vec<String>,
+    /// The answer text sent so far, for the byte offsets of grounding spans.
+    text: StreamText,
 }
 
 impl GeminiStreamEncoder {
@@ -287,7 +291,8 @@ impl GeminiStreamEncoder {
             return Vec::new();
         };
         if call.arguments.len() + arguments.len() > MAX_TOOL_ARGUMENT_BYTES {
-            return self.fail(&too_large("tool-call arguments", MAX_TOOL_ARGUMENT_BYTES));
+            let message = too_large("tool-call arguments", MAX_TOOL_ARGUMENT_BYTES);
+            return self.fail(&message, None);
         }
         call.arguments.push_str(arguments);
         Vec::new()
@@ -305,11 +310,13 @@ impl GeminiStreamEncoder {
         }
     }
 
-    /// Ends the stream with a Gemini error chunk, dropping the buffered calls.
-    fn fail(&mut self, message: &str) -> Vec<u8> {
+    /// Ends the stream with a Gemini error chunk, dropping the buffered calls; `kind` (a
+    /// `google.rpc.Code` name or another protocol's error type) sets its code and status.
+    fn fail(&mut self, message: &str, kind: Option<&str>) -> Vec<u8> {
         self.pending.clear();
         self.done = true;
-        frame_json(None, &GeminiGenerate.encode_error(500, message, ""))
+        let (code, status) = stream_error_status(kind);
+        frame_json(None, &GeminiGenerate.encode_error(code, message, status))
     }
 }
 
@@ -345,7 +352,11 @@ impl StreamEncoder for GeminiStreamEncoder {
                 self.usage.merge(usage);
                 Vec::new()
             }
-            HubEvent::TextDelta { text } => self.flush_then(text_part(text, None)),
+            // Gemini has no refusal field: a refusal is answer text.
+            HubEvent::TextDelta { text } | HubEvent::RefusalDelta { text } => {
+                self.text.push(text);
+                self.flush_then(text_part(text, None))
+            }
             HubEvent::ReasoningDelta { text } => self.flush_then(thought_part(text, None)),
             HubEvent::ReasoningSignature { signature } => {
                 let signature = self.client_signature(signature);
@@ -373,7 +384,7 @@ impl StreamEncoder for GeminiStreamEncoder {
                 self.finish = Some(reason.clone());
                 self.flush()
             }
-            HubEvent::Error { message, .. } => self.fail(message),
+            HubEvent::Error { message, kind } => self.fail(message, kind.as_deref()),
             HubEvent::Served { .. }
             | HubEvent::RedactedReasoning { .. }
             | HubEvent::ReasoningItem { .. } => Vec::new(),
@@ -388,7 +399,9 @@ impl StreamEncoder for GeminiStreamEncoder {
         let mut out = self.flush();
         let reason = self.finish.take().unwrap_or(HubFinish::Stop);
         let sources = self.citations.iter().map(|citation| (None, citation));
-        let grounding = grounding::encode(sources, &self.queries);
+        let text = &self.text;
+        let grounding =
+            grounding::encode(sources, &self.queries, |_, unit| text.byte_at_utf16(unit));
         let closing = candidate(
             vec![text_part("", None)],
             Some(encode_finish(&reason)),

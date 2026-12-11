@@ -174,7 +174,9 @@ impl Collector {
     fn decode(&mut self, events: Vec<HubEvent>, now: Instant) {
         for event in events {
             match &event {
-                HubEvent::TextDelta { text } | HubEvent::ReasoningDelta { text }
+                HubEvent::TextDelta { text }
+                | HubEvent::RefusalDelta { text }
+                | HubEvent::ReasoningDelta { text }
                     if !text.is_empty() =>
                 {
                     self.reading.first_content.get_or_insert(now);

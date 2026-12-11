@@ -69,6 +69,7 @@ fn image_parts(
                     attachment_id: found.id.clone(),
                     media_type: found.media_type.clone(),
                 },
+                detail: None,
             })
         })
         .collect()

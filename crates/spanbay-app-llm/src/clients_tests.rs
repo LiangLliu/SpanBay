@@ -304,9 +304,18 @@ async fn the_first_request_of_a_new_client_is_reported_with_its_log_row() {
         .expect("seen");
     assert_eq!(Some(first.request_id), stored[0].request_id);
     assert_eq!(first.log_id, Some(stored[0].id));
-    // `last_used` was written by the same request.
-    let client = &llm_gateway_client_list_impl(&fx.state).unwrap()[0];
-    assert!(client.last_used_ms.is_some());
+    // The same request writes `last_used`, off the request path (`auth::touch` does not wait).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while llm_gateway_client_list_impl(&fx.state).unwrap()[0]
+        .last_used_ms
+        .is_none()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "last_used was never written"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

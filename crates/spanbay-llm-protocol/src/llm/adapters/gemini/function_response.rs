@@ -48,15 +48,20 @@ fn collect_response_content(
     let mut media = Vec::new();
     for part in content {
         match part {
-            HubPart::Text { text: more, .. } => text.push_str(more),
+            HubPart::Text { text: more, .. } | HubPart::Refusal { text: more } => {
+                text.push_str(more);
+            }
             HubPart::Image {
                 image: HubImage::Base64 { media_type, data },
+                ..
             } => media.push((Media::Image, media_type.as_str(), data.as_str())),
             HubPart::Image {
                 image: HubImage::Url { url },
+                ..
             } => return Err(inline_only("image", url)),
             HubPart::Image {
                 image: HubImage::AttachmentRef { attachment_id, .. },
+                ..
             } => return Err(unresolved("image", attachment_id)),
             HubPart::Document { document } => match &document.source {
                 HubDocumentSource::Base64 { data } => {

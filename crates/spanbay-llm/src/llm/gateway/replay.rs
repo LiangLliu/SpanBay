@@ -92,8 +92,9 @@ fn context(llm: &Arc<LlmRuntime>, of: i64) -> Result<Context, AppError> {
     Ok(context)
 }
 
-/// Re-sends `request`, streaming the answer into `sink`, and returns the new row's id once it
-/// is stored (`None` when the log lost it). `cancel` stops the upstream request.
+/// Re-sends `request`, streaming the answer frames into `sink`, and returns the new row's id once
+/// it is stored (`None` when the log lost it). `cancel` stops the upstream request. The caller
+/// announces [`ReplayEvent::Done`] once the replay can no longer be canceled.
 ///
 /// # Errors
 /// [`AppError::Validation`] when the stored body is not JSON; [`AppError::Internal`] when the
@@ -124,6 +125,7 @@ pub async fn replay(
         tagged,
         headers: Vec::new(),
         pin: request.pin,
+        pin_key: None,
         routed: None,
         cancel: Some(cancel.clone()),
     };
@@ -164,6 +166,5 @@ pub async fn replay(
     })
     .await
     .map_err(|error| AppError::internal(format!("log task failed: {error}")))?;
-    sink.emit(ReplayEvent::Done { new_log_id: id });
     Ok(id)
 }

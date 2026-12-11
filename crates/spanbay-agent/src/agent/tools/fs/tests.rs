@@ -615,7 +615,7 @@ async fn read_file_returns_images_and_pdfs_as_parts() {
     assert!(!output.is_error);
     assert!(matches!(
         output.parts.as_slice(),
-        [HubPart::Image { image: HubImage::Base64 { media_type, data } }]
+        [HubPart::Image { image: HubImage::Base64 { media_type, data }, .. }]
             if media_type == "image/png" && data == "iVBORw=="
     ));
     fx.dir.file("doc.pdf", b"%PDF-1.4");

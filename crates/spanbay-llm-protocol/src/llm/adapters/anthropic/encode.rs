@@ -9,12 +9,12 @@ use spanbay_model::hub::{
 };
 
 use super::encode_blocks::{
-    client_reasoning_block, document_block, encode_native_tool, encode_tool, image_block, no_audio,
-    part_kind, reasoning_block, server_tool_result_block, server_tool_use_block, tool_result_block,
-    tool_use_block,
+    client_reasoning_block, client_text_block, document_block, encode_native_tool, encode_tool,
+    image_block, no_audio, part_kind, reasoning_block, server_tool_result_block,
+    server_tool_use_block, tool_result_block, tool_use_block,
 };
 use super::thinking::encode_thinking;
-use super::{JSON_OBJECT_NOTE, OWN, encode_stop_reason, text_block, usage_json};
+use super::{JSON_OBJECT_NOTE, OWN, client_stop_reason, text_block, usage_json};
 use crate::llm::adapters::generation::{self, claude_prefill_generation};
 use crate::llm::adapters::{EncodeCtx, insert_some};
 
@@ -74,7 +74,10 @@ pub(super) fn response(response: &HubResponse) -> Value {
         .content
         .iter()
         .filter_map(|part| match part {
-            HubPart::Text { text, .. } => Some(text_block(text)),
+            HubPart::Text {
+                text, citations, ..
+            } => Some(client_text_block(text, citations)),
+            HubPart::Refusal { text } => Some(text_block(text)),
             HubPart::Reasoning {
                 text,
                 signature,
@@ -118,7 +121,13 @@ pub(super) fn response(response: &HubResponse) -> Value {
         "role": "assistant",
         "model": response.model,
         "content": content,
-        "stop_reason": encode_stop_reason(&response.finish),
+        "stop_reason": client_stop_reason(
+            &response.finish,
+            response
+                .content
+                .iter()
+                .any(|part| matches!(part, HubPart::Refusal { .. })),
+        ),
         "stop_sequence": null,
         "usage": usage_json(&response.usage),
     })
@@ -300,9 +309,9 @@ fn encode_part(
             is_error,
             ..
         } if !assistant => results.push(tool_result_block(call_id, content, *is_error)?),
-        HubPart::Text { text, .. } if text.is_empty() => {}
-        HubPart::Text { text, .. } => blocks.push(text_block(text)),
-        HubPart::Image { image } if !assistant => blocks.push(image_block(image)?),
+        HubPart::Text { text, .. } | HubPart::Refusal { text } if text.is_empty() => {}
+        HubPart::Text { text, .. } | HubPart::Refusal { text } => blocks.push(text_block(text)),
+        HubPart::Image { image, .. } if !assistant => blocks.push(image_block(image)?),
         HubPart::Document { document } if !assistant => blocks.push(document_block(document)?),
         HubPart::Audio { .. } => return Err(no_audio()),
         HubPart::ToolCall {

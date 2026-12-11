@@ -144,7 +144,10 @@ fn merge(items: Vec<Item>) -> Vec<HubPart> {
             Item::Text(text) => run.push(text),
             Item::Image(image) => {
                 flush(&mut run, &mut parts);
-                parts.push(HubPart::Image { image });
+                parts.push(HubPart::Image {
+                    image,
+                    detail: None,
+                });
             }
         }
     }
@@ -226,7 +229,8 @@ mod tests {
                     image: HubImage::Base64 {
                         media_type: "image/png".to_owned(),
                         data: "AAAA".to_owned(),
-                    }
+                    },
+                    detail: None,
                 },
                 HubPart::text("after"),
             ]

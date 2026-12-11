@@ -140,6 +140,7 @@ fn queued_content_is_validated_like_a_user_message() {
             media_type: "image/png".to_owned(),
             data: "AAAA".to_owned(),
         },
+        detail: None,
     }];
     for bad in [vec![], parts("  "), inline_image] {
         let error = add(&state, &chat.id, bad.clone()).expect_err("rejected");
@@ -157,6 +158,7 @@ fn queued_content_is_validated_like_a_user_message() {
             attachment_id: "att-later".to_owned(),
             media_type: "image/png".to_owned(),
         },
+        detail: None,
     }];
     assert_eq!(add(&state, &chat.id, with_ref).expect("adds").len(), 2);
 }

@@ -10,7 +10,9 @@ use spanbay_model::hub::{
     HubResponseFormat, HubRole, HubTool, HubToolChoice, HubUsage, unwrap_signature,
 };
 
-use super::decode_blocks::{decode_simple_part, server_tool_result, server_tool_use};
+use super::decode_blocks::{
+    decode_simple_part, is_server_tool_result, server_tool_result, server_tool_use,
+};
 use super::{OWN, decode_stop_reason, error_text, read_usage};
 use crate::llm::adapters::{InboundHint, as_u32, parse_effort, str_of, str_or_empty};
 
@@ -18,6 +20,8 @@ use crate::llm::adapters::{InboundHint, as_u32, parse_effort, str_of, str_or_emp
 /// its tool.
 type ToolNames = HashMap<String, String>;
 
+/// Decodes an upstream answer. A block type the hub has no part for (`container_upload`, a type
+/// newer than this codec) is skipped: the answer, its usage and its stop reason still count.
 pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
     if str_of(body, "type") == Some("error") {
         return Err(AppError::network(error_text(body)));
@@ -52,13 +56,8 @@ pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
             }),
             Some("tool_use") => content.push(tool_call_part(block)),
             Some("server_tool_use") => content.push(server_tool_use(block)),
-            Some("web_search_tool_result") => content.push(server_tool_result(block)),
-            other => {
-                return Err(AppError::network(format!(
-                    "anthropic response has an unsupported content block `{}`",
-                    other.unwrap_or("missing")
-                )));
-            }
+            Some(kind) if is_server_tool_result(kind) => content.push(server_tool_result(block)),
+            _ => {}
         }
     }
     Ok(HubResponse {
@@ -309,7 +308,7 @@ fn decode_content(
             Some("thinking") => parts.push(decode_client_thinking(block)),
             Some("redacted_thinking") => parts.push(decode_client_redacted(block)),
             Some("server_tool_use") => parts.push(server_tool_use(block)),
-            Some("web_search_tool_result") => parts.push(server_tool_result(block)),
+            Some(kind) if is_server_tool_result(kind) => parts.push(server_tool_result(block)),
             _ => parts.extend(decode_simple_part(block)?),
         }
     }

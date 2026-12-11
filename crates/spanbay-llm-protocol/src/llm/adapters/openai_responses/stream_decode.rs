@@ -21,8 +21,8 @@ use crate::llm::sse::SseEvent;
 enum EventKind {
     Created,
     ItemAdded,
-    /// `response.output_text.delta` and `response.refusal.delta`.
     TextDelta,
+    RefusalDelta,
     SummaryDelta,
     ReasoningTextDelta,
     ArgumentsDelta,
@@ -42,7 +42,8 @@ impl EventKind {
         match name {
             "response.created" => Self::Created,
             "response.output_item.added" => Self::ItemAdded,
-            "response.output_text.delta" | "response.refusal.delta" => Self::TextDelta,
+            "response.output_text.delta" => Self::TextDelta,
+            "response.refusal.delta" => Self::RefusalDelta,
             "response.reasoning_summary_text.delta" => Self::SummaryDelta,
             "response.reasoning_text.delta" => Self::ReasoningTextDelta,
             "response.function_call_arguments.delta" => Self::ArgumentsDelta,
@@ -336,6 +337,9 @@ impl StreamDecoder for ResponsesDecoder {
             EventKind::ItemAdded => self.on_item_added(&data)?,
             EventKind::TextDelta => take_delta(&mut data)
                 .map(|text| vec![HubEvent::TextDelta { text }])
+                .unwrap_or_default(),
+            EventKind::RefusalDelta => take_delta(&mut data)
+                .map(|text| vec![HubEvent::RefusalDelta { text }])
                 .unwrap_or_default(),
             EventKind::SummaryDelta => self.on_summary_delta(&mut data),
             EventKind::ReasoningTextDelta => take_delta(&mut data)

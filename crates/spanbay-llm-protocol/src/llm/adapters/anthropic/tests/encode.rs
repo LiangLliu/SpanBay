@@ -189,6 +189,7 @@ fn documents_unresolved_attachments_and_server_tools() {
                     attachment_id: "att-1".into(),
                     media_type: "image/png".into(),
                 },
+                detail: None,
             }],
         }],
         ..HubRequest::default()
@@ -478,4 +479,99 @@ fn history_may_call_a_tool_the_current_tool_table_no_longer_has() {
     assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
     assert_eq!(body["messages"][1]["content"][0]["name"], "list_requests");
     assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "t1");
+}
+
+fn base64_document(media_type: &str, data: &str) -> HubRequest {
+    HubRequest {
+        model: "claude-sonnet-4-5".into(),
+        messages: vec![HubMessage {
+            role: HubRole::User,
+            content: vec![HubPart::Document {
+                document: HubDocument {
+                    media_type: media_type.into(),
+                    name: None,
+                    source: HubDocumentSource::Base64 { data: data.into() },
+                },
+            }],
+        }],
+        ..HubRequest::default()
+    }
+}
+
+#[test]
+fn base64_documents_go_as_pdf_or_decoded_text_and_other_types_are_refused() {
+    let pdf = encode(
+        &base64_document("application/pdf", "JVBER"),
+        &Quirks::default(),
+    );
+    assert_eq!(
+        pdf["messages"][0]["content"][0]["source"],
+        json!({"type": "base64", "media_type": "application/pdf", "data": "JVBER"})
+    );
+    // "a,b\n1,2" as another protocol's inline CSV.
+    for media_type in ["text/csv", "application/json; charset=utf-8"] {
+        let text = encode(
+            &base64_document(media_type, "YSxiCjEsMg=="),
+            &Quirks::default(),
+        );
+        assert_eq!(
+            text["messages"][0]["content"][0]["source"],
+            json!({"type": "text", "media_type": "text/plain", "data": "a,b\n1,2"}),
+            "{media_type}"
+        );
+    }
+    let docx = try_encode(
+        &base64_document(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "UEsDBA==",
+        ),
+        &Quirks::default(),
+    );
+    assert!(
+        matches!(docx, Err(AppError::Unsupported { .. })),
+        "{docx:?}"
+    );
+    let broken = try_encode(&base64_document("text/plain", "%%%"), &Quirks::default());
+    assert!(
+        matches!(broken, Err(AppError::Validation { .. })),
+        "{broken:?}"
+    );
+}
+
+#[test]
+fn foreign_citations_reach_a_messages_client_as_web_search_locations() {
+    let response = HubResponse {
+        id: "r".into(),
+        model: "m".into(),
+        content: vec![HubPart::Text {
+            text: "Paris".into(),
+            signature: None,
+            origin: None,
+            citations: vec![
+                HubCitation {
+                    url: "https://a.test".into(),
+                    title: String::new(),
+                    snippet: None,
+                    start_index: Some(0),
+                    end_index: Some(5),
+                },
+                HubCitation {
+                    url: String::new(),
+                    title: "untraceable".into(),
+                    snippet: None,
+                    start_index: None,
+                    end_index: None,
+                },
+            ],
+        }],
+        finish: HubFinish::Stop,
+        usage: HubUsage::default(),
+    };
+    assert_eq!(
+        AnthropicMessages.encode_response(&response)["content"],
+        json!([{"type": "text", "text": "Paris", "citations": [{
+            "type": "web_search_result_location", "url": "https://a.test", "title": null,
+            "cited_text": "", "encrypted_index": "",
+        }]}])
+    );
 }

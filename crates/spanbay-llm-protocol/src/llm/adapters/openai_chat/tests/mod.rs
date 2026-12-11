@@ -1,5 +1,6 @@
 //! Unit tests for the OpenAI Chat Completions codec, grouped by direction.
 
+mod contract;
 mod decode;
 mod encode;
 mod stream;

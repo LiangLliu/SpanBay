@@ -423,7 +423,7 @@ pub fn render_result_media(
     let mut any = false;
     for (ix, part) in parts.iter().enumerate() {
         let el = match part {
-            HubPart::Image { image } => {
+            HubPart::Image { image, .. } => {
                 let key = format!("res-{call_id}-{ix}");
                 match image {
                     HubImage::Url { url } => {

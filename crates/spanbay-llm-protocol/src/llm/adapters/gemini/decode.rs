@@ -34,7 +34,7 @@ pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
         return Err(AppError::network(error_message(error)));
     }
     let candidate = first_candidate(body);
-    let (content, calls) = response_content(candidate)?;
+    let (content, calls) = response_content(candidate);
     let finish = match candidate {
         Some(candidate) => decode_finish(
             field(candidate, "finishReason").and_then(Value::as_str),
@@ -79,10 +79,10 @@ pub(super) fn request(body: &Value, hint: &InboundHint) -> Result<HubRequest, Ap
         ..HubRequest::default()
     };
     if let Some(generation) = field(body, "generationConfig") {
-        config::apply_generation_config(&mut req, generation);
+        config::apply_generation_config(&mut req, generation)?;
     }
     (req.tools, req.native_tools) = config::decode_tools(body)?;
-    req.tool_choice = config::decode_tool_choice(body);
+    config::apply_tool_config(&mut req, body);
     Ok(req)
 }
 
@@ -151,6 +151,7 @@ fn inline_media(inline: &Value) -> Result<HubPart, String> {
     Ok(match classify(mime)? {
         Media::Image => HubPart::Image {
             image: HubImage::Base64 { media_type, data },
+            detail: None,
         },
         Media::Audio => HubPart::Audio { media_type, data },
         Media::Document => HubPart::Document {
@@ -176,6 +177,7 @@ fn file_media(file: &Value) -> Result<HubPart, String> {
     Ok(match classify(mime)? {
         Media::Image => HubPart::Image {
             image: HubImage::Url { url: uri },
+            detail: None,
         },
         Media::Document => HubPart::Document {
             document: HubDocument {
@@ -191,11 +193,14 @@ fn file_media(file: &Value) -> Result<HubPart, String> {
 /// The hub part of a model or user part (not a `functionResponse`); `None` for an empty part.
 ///
 /// `calls` counts the function calls so far: a call without an id is named `call_<count>`.
-/// `from_client` says whether signatures may be another protocol's wrapped ones.
+/// `from_client` says whether signatures may be another protocol's wrapped ones, and decides what
+/// becomes of a part the hub cannot represent (code execution, server-side tool calls, video or
+/// remote audio): a client's request is refused, while an upstream's answer skips the part, so
+/// its usage and finish still count and a same-protocol passthrough keeps its bytes.
 ///
 /// # Errors
 ///
-/// The reason a part cannot be represented; callers add the context.
+/// The reason a client part cannot be represented; callers add the context.
 pub(super) fn model_part(
     part: &Value,
     calls: &mut u32,
@@ -221,7 +226,13 @@ pub(super) fn model_part(
         }));
     }
     if let Some(text) = part.get("text") {
-        let text = text.as_str().ok_or("a text part is not a string")?;
+        let Some(text) = text.as_str() else {
+            return if from_client {
+                Err("a text part is not a string".into())
+            } else {
+                Ok(None)
+            };
+        };
         if text.is_empty() && signature.is_none() {
             return Ok(None);
         }
@@ -241,50 +252,79 @@ pub(super) fn model_part(
             citations: Vec::new(),
         }));
     }
-    if let Some(media) = media_part(part)? {
-        return Ok(Some(media));
+    match media_part(part) {
+        Ok(Some(media)) => return Ok(Some(media)),
+        Ok(None) => {}
+        Err(reason) if from_client => return Err(reason),
+        Err(_) => return Ok(None),
     }
     match part.as_object().and_then(|map| {
         map.keys()
             .find(|key| !PART_METADATA.contains(&key.as_str()))
     }) {
-        Some(kind) => Err(format!("part kind `{kind}` is not supported")),
-        None => Ok(None),
+        Some(kind) if from_client => Err(format!("part kind `{kind}` is not supported")),
+        Some(_) | None => Ok(None),
     }
 }
 
 /// The parts of a response candidate with its grounding attached, and the number of calls.
-fn response_content(candidate: Option<&Value>) -> Result<(Vec<HubPart>, u32), AppError> {
+fn response_content(candidate: Option<&Value>) -> (Vec<HubPart>, u32) {
+    let parts = candidate_parts(candidate);
     let mut content = Vec::new();
+    // The hub index of the text each candidate part became, for the citations that point at it.
+    let mut text_at = Vec::with_capacity(parts.len());
     let mut calls = 0;
-    for part in candidate_parts(candidate) {
-        let part = model_part(part, &mut calls, false)
-            .map_err(|message| AppError::network(format!("Gemini response: {message}")))?;
-        content.extend(part);
+    for part in parts {
+        let decoded = model_part(part, &mut calls, false).unwrap_or_default();
+        text_at.push(matches!(decoded, Some(HubPart::Text { .. })).then_some(content.len()));
+        content.extend(decoded);
     }
     if let Some(candidate) = candidate {
-        attach_grounding(&mut content, grounding::decode(candidate));
+        let part_text = |index: usize| {
+            parts
+                .get(index)
+                .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
+                .and_then(|part| part.get("text"))
+                .and_then(Value::as_str)
+        };
+        // The whole answer text, built only for a span over it (a recitation source).
+        let answer = std::cell::OnceCell::new();
+        let found = grounding::decode(candidate, |part, byte| match part {
+            Some(index) => grounding::utf16_at_byte(part_text(index).unwrap_or_default(), byte),
+            None => grounding::utf16_at_byte(
+                answer.get_or_init(|| (0..parts.len()).filter_map(part_text).collect::<String>()),
+                byte,
+            ),
+        });
+        attach_grounding(&mut content, &text_at, found);
     }
-    Ok((content, calls))
+    (content, calls)
 }
 
-/// Places grounding in the content: citations join the last text part (or a new empty one),
-/// and the search becomes a web search call before the first text or tool call.
-fn attach_grounding(content: &mut Vec<HubPart>, grounding: Grounding) {
+/// Places grounding in the content: each citation joins the text its candidate part became (else
+/// the last text part, or a new empty one), and the search becomes a web search call before the
+/// first text or tool call.
+fn attach_grounding(content: &mut Vec<HubPart>, text_at: &[Option<usize>], grounding: Grounding) {
     let input = grounding.search_input();
-    if !grounding.citations.is_empty() {
-        let last_text = content.iter_mut().rev().find_map(|part| match part {
-            HubPart::Text { citations, .. } => Some(citations),
-            _ => None,
-        });
-        match last_text {
-            Some(citations) => citations.extend(grounding.citations),
-            None => content.push(HubPart::Text {
+    for (part, citation) in grounding.citations {
+        let target = part
+            .and_then(|part| text_at.get(part).copied().flatten())
+            .or_else(|| {
+                content
+                    .iter()
+                    .rposition(|part| matches!(part, HubPart::Text { .. }))
+            });
+        let index = target.unwrap_or_else(|| {
+            content.push(HubPart::Text {
                 text: String::new(),
                 signature: None,
                 origin: None,
-                citations: grounding.citations,
-            }),
+                citations: Vec::new(),
+            });
+            content.len() - 1
+        });
+        if let Some(HubPart::Text { citations, .. }) = content.get_mut(index) {
+            citations.push(citation);
         }
     }
     if let Some(input) = input {

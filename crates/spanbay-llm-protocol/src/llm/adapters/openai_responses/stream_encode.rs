@@ -11,11 +11,12 @@ use spanbay_model::wire::Protocol;
 
 use super::DEFAULT_RESPONSE_ID;
 use super::encode_items::{
-    ResponseHead, annotation_json, client_reasoning_item, function_call_item, is_own_search,
-    message_item, reasoning_item, response_object, status_of, web_search_call_item,
+    Outcome, ResponseHead, annotation_json, client_reasoning_item, function_call_item,
+    is_own_search, message_item, output_text_part, reasoning_item, refusal_part, response_object,
+    status_of, web_search_call_item,
 };
-use super::stream_emit::Emitter;
-use crate::llm::adapters::{StreamEncoder, object_map, unix_now, utf16_len};
+use super::stream_emit::{Emitter, PartKind};
+use crate::llm::adapters::{StreamEncoder, unix_now, utf16_len};
 
 /// Appends `delta` to `acc` unless that would take it past `cap` bytes; `false` when refused.
 fn append_capped(acc: &mut String, delta: &str, cap: usize) -> bool {
@@ -26,24 +27,54 @@ fn append_capped(acc: &mut String, delta: &str, cap: usize) -> bool {
     true
 }
 
+/// The `code` of a failed response: the documented code the error kind names, else
+/// `server_error`.
+fn failure_code(kind: Option<&str>) -> &'static str {
+    match kind {
+        Some("rate_limit_exceeded" | "rate_limit_error" | "rate_limit" | "rate_limited") => {
+            "rate_limit_exceeded"
+        }
+        Some("invalid_prompt") => "invalid_prompt",
+        Some("invalid_image") => "invalid_image",
+        _ => "server_error",
+    }
+}
+
+/// The content part of a message being streamed.
+struct OpenPart {
+    kind: PartKind,
+    text: String,
+    annotations: Vec<Value>,
+    /// The prefix of `text`, in bytes, that `cited_len` already counts: citations count the text
+    /// lazily, so a stream without citations never counts it.
+    counted_bytes: usize,
+    /// The length of `text[..counted_bytes]` in UTF-16 units, the unit of citation indices.
+    cited_len: u32,
+}
+
 /// The message or reasoning item being streamed; at most one is open at a time.
 enum OpenBlock {
-    Text {
+    Message {
         output_index: usize,
         item_id: String,
-        text: String,
-        annotations: Vec<Value>,
-        /// The prefix of `text`, in bytes, that `cited_len` already counts: citations count
-        /// the text lazily, so a stream without citations never counts it.
-        counted_bytes: usize,
-        /// The length of `text[..counted_bytes]` in UTF-16 units, the unit of citation indices.
-        cited_len: u32,
+        /// The closed content parts.
+        content: Vec<Value>,
+        /// The open part, numbered `content.len()`.
+        part: Option<OpenPart>,
     },
     Reasoning {
         output_index: usize,
         item_id: String,
         text: String,
     },
+}
+
+/// What proves a reasoning item to its producer: another protocol's signature or encrypted
+/// payload, or this protocol's encrypted content.
+#[derive(Default)]
+struct Proof {
+    signature: Option<String>,
+    encrypted: Option<String>,
 }
 
 /// A function call item; calls stay open until the stream finishes.
@@ -58,7 +89,7 @@ struct ToolItem {
 
 /// An item being closed.
 enum Closing {
-    Block(OpenBlock),
+    Block(OpenBlock, Proof),
     Tool(ToolItem),
 }
 
@@ -66,7 +97,8 @@ impl Closing {
     fn output_index(&self) -> usize {
         match self {
             Self::Block(
-                OpenBlock::Text { output_index, .. } | OpenBlock::Reasoning { output_index, .. },
+                OpenBlock::Message { output_index, .. } | OpenBlock::Reasoning { output_index, .. },
+                _,
             ) => *output_index,
             Self::Tool(tool) => tool.output_index,
         }
@@ -81,10 +113,6 @@ pub(super) struct ResponsesEncoder {
     finished: bool,
     /// The reason of the `Finish` event; `finish` writes the terminal frame.
     finish_reason: Option<HubFinish>,
-    /// The upstream id and encrypted payload of the last reasoning item. They are used only when
-    /// an open reasoning block closes, so an item with no summary text is lost and the added and
-    /// done events of one item can carry different ids (a known defect, kept as it is).
-    reasoning_meta: Option<(Option<String>, Option<String>)>,
     origin: Option<Protocol>,
     id: String,
     model: String,
@@ -105,7 +133,6 @@ impl ResponsesEncoder {
             started: false,
             finished: false,
             finish_reason: None,
-            reasoning_meta: None,
             origin: None,
             id: DEFAULT_RESPONSE_ID.into(),
             model: String::new(),
@@ -125,13 +152,11 @@ impl ResponsesEncoder {
         }
     }
 
-    /// The final response: every closed item in output order, with usage. Only `finish` calls
-    /// it, so the items move out.
-    fn final_response(&mut self, status: &str, reason: Option<&str>) -> Value {
+    /// Every closed item in output order. Only terminal frames call it, so the items move out.
+    fn take_output(&mut self) -> Vec<Value> {
         let mut items = std::mem::take(&mut self.output);
         items.sort_by_key(|(output_index, _)| *output_index);
-        let output = items.into_iter().map(|(_, item)| item).collect();
-        response_object(&self.head(), status, output, Some(&self.usage), reason)
+        items.into_iter().map(|(_, item)| item).collect()
     }
 
     fn start(&mut self, out: &mut Vec<u8>) {
@@ -139,7 +164,7 @@ impl ResponsesEncoder {
             return;
         }
         self.started = true;
-        let response = response_object(&self.head(), "in_progress", Vec::new(), None, None);
+        let response = response_object(&self.head(), &Outcome::InProgress, Vec::new());
         self.emitter.started(out, response);
     }
 
@@ -167,34 +192,44 @@ impl ResponsesEncoder {
         output_index
     }
 
+    /// The reasoning item toward the client. The item keeps the id its added event carried, so an
+    /// upstream item id is not repeated; the encrypted payload carries the reasoning to the next
+    /// turn.
+    fn reasoning_output(&self, item_id: &str, text: &str, proof: &Proof) -> Value {
+        client_reasoning_item(
+            text,
+            proof.signature.as_deref(),
+            proof.encrypted.as_deref(),
+            None,
+            self.origin,
+            item_id,
+        )
+        .unwrap_or_else(|| reasoning_item(item_id, text, None))
+    }
+
     /// Writes the closing events of an item and records it for the final response.
     fn finish_item(&mut self, out: &mut Vec<u8>, closing: Closing) {
         let output_index = closing.output_index();
         let item = match closing {
-            Closing::Block(OpenBlock::Text {
-                item_id,
-                text,
-                annotations,
-                ..
-            }) => {
-                self.emitter
-                    .text_closed(out, output_index, &item_id, &text, &annotations);
-                message_item(&item_id, &text, annotations)
+            Closing::Block(
+                OpenBlock::Message {
+                    item_id,
+                    mut content,
+                    part,
+                    ..
+                },
+                _,
+            ) => {
+                if let Some(part) = part {
+                    let value = self.close_part(out, output_index, &item_id, content.len(), part);
+                    content.push(value);
+                }
+                message_item(&item_id, "completed", content)
             }
-            Closing::Block(OpenBlock::Reasoning { item_id, text, .. }) => {
+            Closing::Block(OpenBlock::Reasoning { item_id, text, .. }, proof) => {
                 self.emitter
                     .reasoning_closed(out, output_index, &item_id, &text);
-                let (id, encrypted) = self.reasoning_meta.take().unwrap_or_default();
-                // An open reasoning block always has text, so `client_reasoning_item` never
-                // drops it; the fallback only avoids an unwrap.
-                client_reasoning_item(
-                    &text,
-                    encrypted.as_deref(),
-                    id.as_deref(),
-                    self.origin,
-                    &item_id,
-                )
-                .unwrap_or_else(|| reasoning_item(&item_id, &text, None))
+                self.reasoning_output(&item_id, &text, &proof)
             }
             Closing::Tool(tool) => {
                 self.emitter.arguments_done(
@@ -204,22 +239,58 @@ impl ResponsesEncoder {
                     &tool.name,
                     &tool.arguments,
                 );
-                function_call_item(&tool.item_id, &tool.call_id, &tool.name, &tool.arguments)
+                function_call_item(
+                    &tool.item_id,
+                    "completed",
+                    &tool.call_id,
+                    &tool.name,
+                    &tool.arguments,
+                )
             }
         };
         self.emitter.item_done(out, output_index, item.clone());
         self.output.push((output_index, item));
     }
 
-    fn close_block(&mut self, out: &mut Vec<u8>) {
+    /// Writes the done events of a content part and returns the part.
+    fn close_part(
+        &mut self,
+        out: &mut Vec<u8>,
+        output_index: usize,
+        item_id: &str,
+        content_index: usize,
+        part: OpenPart,
+    ) -> Value {
+        let value = match part.kind {
+            PartKind::Text => output_text_part(&part.text, part.annotations),
+            PartKind::Refusal => refusal_part(&part.text),
+        };
+        self.emitter.part_closed(
+            out,
+            output_index,
+            item_id,
+            content_index,
+            part.kind,
+            &part.text,
+            value.clone(),
+        );
+        value
+    }
+
+    fn close_block(&mut self, out: &mut Vec<u8>, proof: Proof) {
         if let Some(open) = self.open.take() {
-            self.finish_item(out, Closing::Block(open));
+            self.finish_item(out, Closing::Block(open, proof));
         }
     }
 
     /// Closes the open block and every tool call, in output order.
     fn close_all(&mut self, out: &mut Vec<u8>) {
-        let mut closing: Vec<Closing> = self.open.take().map(Closing::Block).into_iter().collect();
+        let mut closing: Vec<Closing> = self
+            .open
+            .take()
+            .map(|open| Closing::Block(open, Proof::default()))
+            .into_iter()
+            .collect();
         closing.extend(
             std::mem::take(&mut self.tools)
                 .into_iter()
@@ -231,21 +302,54 @@ impl ResponsesEncoder {
         }
     }
 
-    fn ensure_text(&mut self, out: &mut Vec<u8>) {
-        if matches!(self.open, Some(OpenBlock::Text { .. })) {
-            return;
+    /// Opens a message with an open part of `kind` unless one is open; a part of the other kind
+    /// closes first.
+    fn ensure_part(&mut self, out: &mut Vec<u8>, kind: PartKind) {
+        if !matches!(self.open, Some(OpenBlock::Message { .. })) {
+            self.close_block(out, Proof::default());
+            let output_index = self.alloc();
+            let item_id = format!("msg_{output_index}");
+            self.emitter.message_opened(out, output_index, &item_id);
+            self.open = Some(OpenBlock::Message {
+                output_index,
+                item_id,
+                content: Vec::new(),
+                part: None,
+            });
         }
-        self.close_block(out);
-        let output_index = self.alloc();
-        let item_id = format!("msg_{output_index}");
-        self.emitter.text_opened(out, output_index, &item_id);
-        self.open = Some(OpenBlock::Text {
+        let Some(OpenBlock::Message {
             output_index,
             item_id,
-            text: String::new(),
-            annotations: Vec::new(),
-            counted_bytes: 0,
-            cited_len: 0,
+            content,
+            part,
+        }) = self.open.take()
+        else {
+            return;
+        };
+        let mut content = content;
+        let part = match part {
+            Some(open) if open.kind == kind => Some(open),
+            other => {
+                if let Some(open) = other {
+                    let value = self.close_part(out, output_index, &item_id, content.len(), open);
+                    content.push(value);
+                }
+                self.emitter
+                    .part_opened(out, output_index, &item_id, content.len(), kind);
+                Some(OpenPart {
+                    kind,
+                    text: String::new(),
+                    annotations: Vec::new(),
+                    counted_bytes: 0,
+                    cited_len: 0,
+                })
+            }
+        };
+        self.open = Some(OpenBlock::Message {
+            output_index,
+            item_id,
+            content,
+            part,
         });
     }
 
@@ -253,7 +357,7 @@ impl ResponsesEncoder {
         if matches!(self.open, Some(OpenBlock::Reasoning { .. })) {
             return;
         }
-        self.close_block(out);
+        self.close_block(out, Proof::default());
         let output_index = self.alloc();
         let item_id = format!("rs_{output_index}");
         self.emitter.reasoning_opened(out, output_index, &item_id);
@@ -265,7 +369,7 @@ impl ResponsesEncoder {
     }
 
     fn open_tool(&mut self, out: &mut Vec<u8>, index: u32, call_id: &str, name: &str) {
-        self.close_block(out);
+        self.close_block(out, Proof::default());
         let output_index = self.alloc();
         let item_id = format!("fc_{output_index}");
         self.emitter
@@ -280,22 +384,23 @@ impl ResponsesEncoder {
         });
     }
 
-    fn on_text_delta(&mut self, out: &mut Vec<u8>, delta: &str) {
+    fn on_part_delta(&mut self, out: &mut Vec<u8>, kind: PartKind, delta: &str) {
         self.start(out);
-        self.ensure_text(out);
-        let Some(OpenBlock::Text {
+        self.ensure_part(out, kind);
+        let Some(OpenBlock::Message {
             output_index,
             item_id,
-            text,
-            ..
+            content,
+            part: Some(part),
         }) = &mut self.open
         else {
             return;
         };
-        if !append_capped(text, delta, MAX_TEXT_BYTES) {
-            return self.fail(out, &too_large("answer text", MAX_TEXT_BYTES));
+        if !append_capped(&mut part.text, delta, MAX_TEXT_BYTES) {
+            return self.fail(out, &too_large("answer text", MAX_TEXT_BYTES), None);
         }
-        self.emitter.text_delta(out, *output_index, item_id, delta);
+        self.emitter
+            .part_delta(out, *output_index, item_id, content.len(), kind, delta);
     }
 
     fn on_reasoning_delta(&mut self, out: &mut Vec<u8>, delta: &str) {
@@ -313,10 +418,31 @@ impl ResponsesEncoder {
             return;
         };
         if !append_capped(text, delta, MAX_REASONING_BYTES) {
-            return self.fail(out, &too_large("reasoning text", MAX_REASONING_BYTES));
+            return self.fail(out, &too_large("reasoning text", MAX_REASONING_BYTES), None);
         }
         self.emitter
             .reasoning_delta(out, *output_index, item_id, delta);
+    }
+
+    /// The proof of a reasoning block: it closes the open reasoning item, or, when none is open
+    /// (a block without readable text), goes out as a reasoning item of its own. An empty proof
+    /// with nothing open adds nothing.
+    fn on_proof(&mut self, out: &mut Vec<u8>, proof: Proof) {
+        self.start(out);
+        if matches!(self.open, Some(OpenBlock::Reasoning { .. })) {
+            return self.close_block(out, proof);
+        }
+        if proof.signature.is_none() && proof.encrypted.is_none() {
+            return;
+        }
+        self.close_block(out, Proof::default());
+        let output_index = self.alloc();
+        let item_id = format!("rs_{output_index}");
+        let added = reasoning_item(&item_id, "", None);
+        self.emitter.item_added(out, output_index, added);
+        let item = self.reasoning_output(&item_id, "", &proof);
+        self.emitter.item_done(out, output_index, item.clone());
+        self.output.push((output_index, item));
     }
 
     fn on_tool_delta(&mut self, out: &mut Vec<u8>, index: u32, delta: &str) {
@@ -327,41 +453,46 @@ impl ResponsesEncoder {
             return self.fail(
                 out,
                 &too_large("tool-call arguments", MAX_TOOL_ARGUMENT_BYTES),
+                None,
             );
         }
         self.emitter
             .arguments_delta(out, tool.output_index, &tool.item_id, delta);
     }
 
-    /// Adds a citation to the open message (opening one when needed); without a range it covers
-    /// the message text so far.
+    /// Adds a citation to the open text part (opening one when needed); without a range it covers
+    /// the part's text so far.
     fn cite(&mut self, out: &mut Vec<u8>, citation: &HubCitation) {
-        self.ensure_text(out);
-        let Some(OpenBlock::Text {
+        self.ensure_part(out, PartKind::Text);
+        let Some(OpenBlock::Message {
             output_index,
             item_id,
-            text,
-            annotations,
-            counted_bytes,
-            cited_len,
+            content,
+            part: Some(part),
         }) = &mut self.open
         else {
             return;
         };
         // `text` only grows by whole strings, so `counted_bytes` is always a char boundary.
-        let uncounted = text.get(*counted_bytes..).unwrap_or_default();
-        *cited_len = cited_len.saturating_add(utf16_len(uncounted));
-        *counted_bytes = text.len();
-        let annotation = annotation_json(citation, 0, *cited_len);
-        let annotation_index = annotations.len();
-        annotations.push(annotation.clone());
-        self.emitter
-            .annotation_added(out, *output_index, item_id, annotation_index, annotation);
+        let uncounted = part.text.get(part.counted_bytes..).unwrap_or_default();
+        part.cited_len = part.cited_len.saturating_add(utf16_len(uncounted));
+        part.counted_bytes = part.text.len();
+        let annotation = annotation_json(citation, 0, part.cited_len);
+        let annotation_index = part.annotations.len();
+        part.annotations.push(annotation.clone());
+        self.emitter.annotation_added(
+            out,
+            *output_index,
+            item_id,
+            content.len(),
+            annotation_index,
+            annotation,
+        );
     }
 
     /// An own web search: added and done at once, since the search already ran upstream.
     fn search_call(&mut self, out: &mut Vec<u8>, id: &str, input: &Value) {
-        self.close_block(out);
+        self.close_block(out, Proof::default());
         let output_index = self.alloc();
         let added = web_search_call_item(id, "in_progress", input);
         self.emitter.item_added(out, output_index, added);
@@ -370,14 +501,19 @@ impl ResponsesEncoder {
         self.output.push((output_index, item));
     }
 
-    /// Writes an `error` event and ends the stream.
-    fn emit_error(&mut self, out: &mut Vec<u8>, message: &str, code: Option<&str>) {
-        self.emitter.error(out, message, code);
+    /// Ends the stream with an `error` event and a `response.failed` event that carries the
+    /// items finished so far.
+    fn fail(&mut self, out: &mut Vec<u8>, message: &str, kind: Option<&str>) {
+        self.emitter.error(out, message, kind);
+        let output = self.take_output();
+        let outcome = Outcome::Failed {
+            code: failure_code(kind),
+            message,
+            usage: &self.usage,
+        };
+        let response = response_object(&self.head(), &outcome, output);
+        self.emitter.ended(out, "response.failed", response);
         self.finished = true;
-    }
-
-    fn fail(&mut self, out: &mut Vec<u8>, message: &str) {
-        self.emit_error(out, message, None);
     }
 }
 
@@ -389,14 +525,33 @@ impl StreamEncoder for ResponsesEncoder {
         }
         match event {
             HubEvent::Start { id, model } => self.on_start(&mut out, id, model),
-            HubEvent::TextDelta { text } => self.on_text_delta(&mut out, text),
-            HubEvent::ReasoningDelta { text } => self.on_reasoning_delta(&mut out, text),
-            HubEvent::ReasoningItem { id, encrypted } => {
-                self.reasoning_meta = Some((id.clone(), encrypted.clone()));
+            HubEvent::TextDelta { text } => self.on_part_delta(&mut out, PartKind::Text, text),
+            HubEvent::RefusalDelta { text } => {
+                self.on_part_delta(&mut out, PartKind::Refusal, text);
             }
-            HubEvent::ReasoningSignature { .. }
-            | HubEvent::RedactedReasoning { .. }
-            | HubEvent::TextSignature { .. }
+            HubEvent::ReasoningDelta { text } => self.on_reasoning_delta(&mut out, text),
+            HubEvent::ReasoningSignature { signature } => {
+                let proof = Proof {
+                    signature: Some(signature.clone()),
+                    encrypted: None,
+                };
+                self.on_proof(&mut out, proof);
+            }
+            HubEvent::RedactedReasoning { data } => {
+                let proof = Proof {
+                    signature: None,
+                    encrypted: Some(data.clone()),
+                };
+                self.on_proof(&mut out, proof);
+            }
+            HubEvent::ReasoningItem { encrypted, .. } => {
+                let proof = Proof {
+                    signature: None,
+                    encrypted: encrypted.clone(),
+                };
+                self.on_proof(&mut out, proof);
+            }
+            HubEvent::TextSignature { .. }
             | HubEvent::Served { .. }
             | HubEvent::ServerToolResult { .. } => {}
             HubEvent::Origin { protocol } => self.origin = Some(*protocol),
@@ -422,7 +577,7 @@ impl StreamEncoder for ResponsesEncoder {
             }
             HubEvent::Finish { reason } => self.on_finish(&mut out, reason),
             HubEvent::Error { message, kind } => {
-                self.emit_error(&mut out, message, kind.as_deref());
+                self.fail(&mut out, message, kind.as_deref());
             }
         }
         out
@@ -435,15 +590,20 @@ impl StreamEncoder for ResponsesEncoder {
         let reason = self.finish_reason.take().unwrap_or(HubFinish::Stop);
         let mut out = Vec::new();
         self.close_all(&mut out);
-        let (status, incomplete) = status_of(&reason);
+        let (status, incomplete_reason) = status_of(&reason);
         let kind = if status == "completed" {
             "response.completed"
         } else {
             "response.incomplete"
         };
-        let response = self.final_response(status, incomplete);
-        self.emitter
-            .emit(&mut out, kind, object_map([("response", response)]));
+        let output = self.take_output();
+        let outcome = Outcome::Ended {
+            status,
+            incomplete_reason,
+            usage: &self.usage,
+        };
+        let response = response_object(&self.head(), &outcome, output);
+        self.emitter.ended(&mut out, kind, response);
         self.finished = true;
         out
     }

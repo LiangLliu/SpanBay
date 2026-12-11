@@ -711,6 +711,7 @@ pub fn reconstruct_queued_turn_draft(
             HubPart::Text { text, .. } => text_chunks.push(text.as_str()),
             HubPart::Image {
                 image: HubImage::AttachmentRef { attachment_id, .. },
+                ..
             } => non_text_attachment_ids.push(attachment_id.clone()),
             HubPart::Document { document } => {
                 if let HubDocumentSource::AttachmentRef { attachment_id } = &document.source {
@@ -1063,6 +1064,7 @@ mod tests {
                         attachment_id: "att-img-1".into(),
                         media_type: "image/png".into(),
                     },
+                    detail: None,
                 },
                 HubPart::Document {
                     document: HubDocument {
@@ -1383,6 +1385,7 @@ mod tests {
                 attachment_id: "image".into(),
                 media_type: "image/png".into(),
             },
+            detail: None,
         });
         assert_eq!(reordered.user_visible_text(), user_prose);
         assert_eq!(

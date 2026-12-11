@@ -85,7 +85,25 @@ pub(super) fn plan_failed(
     close: &[String],
 ) -> Response<GatewayBody> {
     journal.skipped_targets(&failure.skipped);
-    let answer = failure.error.answer();
+    let mut answer = failure.error.answer();
+    // Every target speaks only other protocols (a chat call to a System One model, or the
+    // reverse): say that, not "no provider key".
+    if let PlanError::NoUsableTarget(name) = &failure.error
+        && !failure.skipped.is_empty()
+        && failure.skipped.iter().all(|skip| {
+            matches!(
+                skip.reason.as_str(),
+                "no chat protocol" | "no matching endpoint"
+            )
+        })
+    {
+        let what = if protocol.is_chat() {
+            "chat"
+        } else {
+            crate::llm::ai_run::protocol_label(protocol)
+        };
+        answer.message = format!("model {name} has no {what} endpoint");
+    }
     // A name close to a current one (a typo, or a former name that expired): say which.
     let message = if close.is_empty() {
         answer.message
@@ -164,7 +182,7 @@ pub(super) async fn stopped(
 
 /// `text` with the stored secrets and seen client tokens removed, or a fixed placeholder when the
 /// secret store could not be read.
-async fn redacted(context: &Context, text: &str) -> String {
+pub(super) async fn redacted(context: &Context, text: &str) -> String {
     match context.redaction_needles().await {
         Some(needles) => redact_text(text, &needles).0,
         None => UPSTREAM_ERROR_WITHHELD.to_owned(),

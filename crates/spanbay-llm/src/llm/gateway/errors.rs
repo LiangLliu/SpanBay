@@ -19,7 +19,8 @@ use super::server::{GatewayBody, json as json_response};
 /// The text of every 401.
 const UNAUTHORIZED_MESSAGE: &str = "Missing or invalid gateway token.";
 
-/// An error response in the shape of `family`'s protocol (OpenAI's when there is none).
+/// An error response in the shape of `family`'s protocol (OpenAI's when there is none; TypeSafe's
+/// FastAPI `{"detail": …}` for System One).
 pub(super) fn error_response(
     family: Option<Protocol>,
     status: u16,
@@ -27,6 +28,32 @@ pub(super) fn error_response(
     kind: &str,
 ) -> Response<GatewayBody> {
     json_response(status, &error_body(family, status, message, kind))
+}
+
+/// The answer to an endpoint of a protocol the gateway knows but does not serve (a list across
+/// provider keys, an API not tied to a model, a file transfer, a WebSocket): 501 in `family`'s
+/// shape, the text says why, and `x-should-retry: false` keeps the official SDKs from retrying
+/// it like a server fault. Answered like the 404, before the token check: it reaches no upstream.
+pub(super) fn not_served(family: Option<Protocol>, reason: &str) -> Response<GatewayBody> {
+    let kind = match family {
+        Some(Protocol::Gemini) => "UNIMPLEMENTED",
+        Some(Protocol::AnthropicMessages) => "api_error",
+        _ => "invalid_request_error",
+    };
+    let mut response = error_response(family, 501, reason, kind);
+    response
+        .headers_mut()
+        .insert("x-should-retry", HeaderValue::from_static("false"));
+    response
+}
+
+/// The error type word of a 404 in `family`'s dialect (OpenAI's when `None`).
+pub(super) fn not_found_kind(family: Option<Protocol>) -> &'static str {
+    match family {
+        Some(Protocol::Gemini) => "NOT_FOUND",
+        Some(Protocol::AnthropicMessages) => "not_found_error",
+        _ => "invalid_request_error",
+    }
 }
 
 pub(super) fn error_body(
@@ -37,6 +64,7 @@ pub(super) fn error_body(
 ) -> Value {
     match family.and_then(codec) {
         Some(codec) => codec.encode_error(status, message, kind),
+        None if family == Some(Protocol::DecisionSystemone) => json!({"detail": message}),
         None => json!({"error": {"message": message, "type": kind, "param": null, "code": null}}),
     }
 }

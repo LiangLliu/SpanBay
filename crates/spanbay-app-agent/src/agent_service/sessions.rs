@@ -108,6 +108,7 @@ pub(super) fn validate_user_parts_with_contexts(
             HubPart::Text { text, .. } => has_text |= !text.trim().is_empty(),
             HubPart::Image {
                 image: HubImage::AttachmentRef { .. },
+                ..
             }
             | HubPart::Document {
                 document:
@@ -928,6 +929,9 @@ fn markdown(session: &AgentSession, messages: &[AgentMessage]) -> String {
                 } => {
                     let _ = write!(out, "{}\n\n", text.trim());
                     push_citations(&mut out, citations);
+                }
+                HubPart::Refusal { text } => {
+                    let _ = write!(out, "{}\n\n", text.trim());
                 }
                 HubPart::Reasoning { text, .. } if !text.trim().is_empty() => {
                     let _ = write!(

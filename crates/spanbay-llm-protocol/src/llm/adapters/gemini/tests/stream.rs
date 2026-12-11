@@ -257,7 +257,7 @@ fn an_error_ends_the_stream_and_finish_adds_nothing() {
         r#"{"candidates":[{"content":{"parts":[{"text":"a"}],"role":"model"},"index":0}]}"#,
         "\n\n",
         "data: ",
-        r#"{"error":{"code":500,"message":"boom","status":"INTERNAL"}}"#,
+        r#"{"error":{"code":503,"message":"boom","status":"UNAVAILABLE"}}"#,
         "\n\n",
     );
     assert_eq!(encode_events(&events), expected);

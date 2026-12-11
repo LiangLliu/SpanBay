@@ -844,6 +844,7 @@ async fn capability_gap_typed_streams_and_agent_logs() {
         image: HubImage::Url {
             url: "https://example.test/x.png".into(),
         },
+        detail: None,
     });
     assert_eq!(
         client
@@ -1153,6 +1154,7 @@ async fn a_reshaped_stream_drops_images_for_a_fallback_that_cannot_read_them() {
         image: HubImage::Url {
             url: "https://example.test/x.png".into(),
         },
+        detail: None,
     });
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let reshape: crate::llm::client::Reshape = {

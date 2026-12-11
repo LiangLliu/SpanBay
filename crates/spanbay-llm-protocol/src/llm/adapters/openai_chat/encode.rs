@@ -7,15 +7,15 @@ use serde_json::{Map, Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{
-    HubDocument, HubDocumentSource, HubImage, HubNativeTool, HubPart, HubRequest, HubResponse,
-    HubResponseFormat, HubRole, HubTool, HubToolChoice, text_of,
+    HubDocument, HubDocumentSource, HubImage, HubImageDetail, HubNativeTool, HubPart, HubRequest,
+    HubResponse, HubResponseFormat, HubRole, HubTool, HubToolChoice,
 };
 use spanbay_model::wire::{MaxTokensField, Quirks, ReasoningStyle};
 
 use super::reasoning::encode_reasoning;
 use super::{
-    DEFAULT_ID, encode_finish, encode_usage, non_empty_or, reasoning_text_of, response_annotations,
-    tool_calls_json,
+    DEFAULT_ID, answer_text_of, encode_finish, encode_usage, non_empty_or, reasoning_text_of,
+    refusal_text_of, response_annotations, tool_calls_json,
 };
 use crate::llm::adapters::{
     EncodeCtx, document_file_name, document_markup, image_data_url, insert_some, object, unix_now,
@@ -114,7 +114,8 @@ fn insert_stream(body: &mut Map<String, Value>, req: &HubRequest, quirks: &Quirk
 
 /// The response body toward a Chat client.
 pub(super) fn response(response: &HubResponse) -> Value {
-    let text = response.text();
+    let text = answer_text_of(&response.content);
+    let refusal = refusal_text_of(&response.content);
     let reasoning = reasoning_text_of(&response.content);
     let calls = tool_calls_json(&response.content);
     let annotations = response_annotations(&response.content);
@@ -128,6 +129,9 @@ pub(super) fn response(response: &HubResponse) -> Value {
             Value::String(text)
         },
     );
+    if !refusal.is_empty() {
+        message.insert("refusal".into(), Value::String(refusal));
+    }
     if !annotations.is_empty() {
         message.insert("annotations".into(), Value::Array(annotations));
     }
@@ -210,16 +214,20 @@ fn encode_user_turn(parts: &[HubPart], out: &mut Vec<Value>) -> Result<(), AppEr
             ])),
             HubPart::Text { text, .. } if text_only => plain.push_str(text),
             HubPart::Text { text, .. } => wire.push(json!({"type": "text", "text": text})),
-            HubPart::Image { image } => {
+            HubPart::Image { image, detail } => {
                 let url = image_data_url(image).ok_or_else(|| unresolved("image"))?;
+                let mut image_url = Map::new();
+                image_url.insert("url".into(), Value::String(url));
+                insert_some(&mut image_url, "detail", detail.map(detail_str));
                 wire.push(object([
                     ("type", "image_url".into()),
-                    ("image_url", object([("url", Value::String(url))])),
+                    ("image_url", Value::Object(image_url)),
                 ]));
             }
             HubPart::Document { document } => wire.push(encode_document(document)?),
             HubPart::Audio { media_type, data } => wire.push(encode_audio(media_type, data)?),
             HubPart::ToolCall { .. }
+            | HubPart::Refusal { .. }
             | HubPart::Reasoning { .. }
             | HubPart::ServerToolUse { .. }
             | HubPart::ServerToolResult { .. } => {}
@@ -283,7 +291,7 @@ fn tool_result_text(parts: &[HubPart]) -> Result<String, AppError> {
     for part in parts {
         match part {
             HubPart::Text { text, .. } => lines.push(Cow::Borrowed(text)),
-            HubPart::Image { image } => {
+            HubPart::Image { image, .. } => {
                 if matches!(image, HubImage::AttachmentRef { .. }) {
                     return Err(unresolved("image"));
                 }
@@ -343,18 +351,22 @@ fn encode_assistant(parts: &[HubPart], quirks: &Quirks) -> Result<Value, AppErro
             "openai_chat: assistant messages cannot carry images, documents or audio",
         ));
     }
-    let text = text_of(parts);
+    let text = answer_text_of(parts);
+    let refusal = refusal_text_of(parts);
     let calls = tool_calls_json(parts);
     let mut message = Map::new();
     message.insert("role".into(), "assistant".into());
     message.insert(
         "content".into(),
-        if text.is_empty() && !calls.is_empty() {
+        if text.is_empty() && (!calls.is_empty() || !refusal.is_empty()) {
             Value::Null
         } else {
             Value::String(text)
         },
     );
+    if !refusal.is_empty() {
+        message.insert("refusal".into(), Value::String(refusal));
+    }
     if quirks.echoes_reasoning() {
         let reasoning = reasoning_text_of(parts);
         if !reasoning.is_empty() {
@@ -369,6 +381,15 @@ fn encode_assistant(parts: &[HubPart], quirks: &Quirks) -> Result<Value, AppErro
         message.insert("tool_calls".into(), Value::Array(calls));
     }
     Ok(Value::Object(message))
+}
+
+/// The wire word of an image detail.
+fn detail_str(detail: HubImageDetail) -> &'static str {
+    match detail {
+        HubImageDetail::Auto => "auto",
+        HubImageDetail::Low => "low",
+        HubImageDetail::High => "high",
+    }
 }
 
 fn encode_tool(tool: &HubTool) -> Value {

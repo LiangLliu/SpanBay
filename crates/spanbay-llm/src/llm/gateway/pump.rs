@@ -105,7 +105,9 @@ impl Pump {
             self.journal.first_content();
         }
         match event {
-            HubEvent::TextDelta { text } | HubEvent::ReasoningDelta { text } => {
+            HubEvent::TextDelta { text }
+            | HubEvent::RefusalDelta { text }
+            | HubEvent::ReasoningDelta { text } => {
                 self.journal.generated(text);
             }
             HubEvent::ToolCallDelta { arguments, .. } => self.journal.generated(arguments),
@@ -155,7 +157,15 @@ impl Pump {
                     let safe = redact_stream_error(context, message).await;
                     self.stream_error = Some((safe.clone(), failure));
                     *message = safe;
-                    *kind = Some("upstream_error".to_owned());
+                    // A plain type word (`overloaded_error`) tells the client how to react; each
+                    // encoder maps it into its own dialect. Anything else is not repeated.
+                    let word = kind.as_deref().is_some_and(|kind| {
+                        (1..=64).contains(&kind.len())
+                            && kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    });
+                    if !word {
+                        *kind = Some("upstream_error".to_owned());
+                    }
                     break;
                 }
             }

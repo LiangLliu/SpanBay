@@ -1,5 +1,6 @@
 //! Unit tests of the Gemini codec, grouped by direction.
 
+mod contract;
 mod decode;
 mod encode;
 mod stream;

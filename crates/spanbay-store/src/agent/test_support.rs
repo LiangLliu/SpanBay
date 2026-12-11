@@ -216,6 +216,7 @@ pub(crate) fn with_attachment(mut message: AgentMessage, attachment_id: &str) ->
             attachment_id: attachment_id.to_owned(),
             media_type: "image/png".to_owned(),
         },
+        detail: None,
     });
     message
 }

@@ -4,14 +4,14 @@ use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{
-    HubDocument, HubDocumentSource, HubImage, HubMessage, HubNativeTool, HubPart, HubRequest,
-    HubResponse, HubResponseFormat, HubRole, HubTool, HubToolChoice,
+    HubDocument, HubDocumentSource, HubImage, HubImageDetail, HubMessage, HubNativeTool, HubPart,
+    HubRequest, HubResponse, HubResponseFormat, HubRole, HubTool, HubToolChoice,
 };
 
 use super::reasoning::decode_reasoning;
 use super::{
     content_text, decode_finish, decode_usage, error_message, reasoning_part, reasoning_text,
-    tool_call_parts, url_citations,
+    refusal_of, tool_call_parts, url_citations,
 };
 use crate::llm::adapters::{InboundHint, non_null, parse_base64_data_url, str_or_empty, to_u32};
 
@@ -38,6 +38,11 @@ pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
             signature: None,
             origin: None,
             citations,
+        });
+    }
+    if let Some(refusal) = refusal_of(message) {
+        content.push(HubPart::Refusal {
+            text: refusal.to_owned(),
         });
     }
     content.extend(tool_call_parts(message));
@@ -74,13 +79,14 @@ pub(super) fn request(body: &Value, hint: &InboundHint) -> Result<HubRequest, Ap
         .iter()
         .find_map(|key| body.get(*key).and_then(Value::as_u64))
         .map(to_u32);
+    let (tools, tool_choice) = decode_tool_choice(&body["tool_choice"], decode_tools(body)?)?;
     Ok(HubRequest {
         model: model.to_owned(),
         system: (!system.is_empty()).then(|| system.join("\n\n")),
         messages,
-        tools: decode_tools(body)?,
+        tools,
         native_tools: decode_native_tools(body),
-        tool_choice: decode_tool_choice(&body["tool_choice"]),
+        tool_choice,
         parallel_tool_calls: body["parallel_tool_calls"].as_bool(),
         max_tokens,
         temperature: body["temperature"].as_f64(),
@@ -125,13 +131,20 @@ fn decode_message(
             }
         }
         "assistant" => {
-            if let Some(assistant) = decode_assistant(message) {
+            if let Some(assistant) = decode_assistant(message)? {
                 messages.push(assistant);
             }
         }
         "tool" => {
             let tool = decode_tool_message(message, messages)?;
             messages.push(tool);
+        }
+        // The legacy `function` role answers a `function_call`; its call has no id to match, so
+        // the conversation cannot be carried to another protocol.
+        "function" => {
+            return Err(AppError::unsupported(
+                "`function` messages (legacy function calling) are not supported; use `tools` and `tool` messages",
+            ));
         }
         other => {
             return Err(AppError::validation(format!(
@@ -142,21 +155,43 @@ fn decode_message(
     Ok(())
 }
 
-/// An assistant message: reasoning, text, then tool calls; `None` when it has none of them.
-fn decode_assistant(message: &Value) -> Option<HubMessage> {
+/// An assistant message: reasoning, text, refusal, then tool calls; `None` when it has none of
+/// them. A reference to an earlier audio answer (`audio.id`) lives only on OpenAI's servers.
+fn decode_assistant(message: &Value) -> Result<Option<HubMessage>, AppError> {
+    if non_null(message, "audio").is_some() {
+        return Err(AppError::unsupported(
+            "assistant `audio` references a stored audio answer that only OpenAI can resolve",
+        ));
+    }
     let mut parts = Vec::new();
     if let Some(text) = reasoning_text(message) {
         parts.push(reasoning_part(text));
     }
-    let text = content_text(&message["content"]);
+    let content = &message["content"];
+    let text = content_text(content);
     if !text.is_empty() {
         parts.push(HubPart::text(text));
     }
+    // A refusal sits in `refusal` or in `refusal` content parts.
+    let refusal: String = refusal_of(message)
+        .into_iter()
+        .chain(
+            content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|part| part["type"].as_str() == Some("refusal"))
+                .filter_map(refusal_of),
+        )
+        .collect();
+    if !refusal.is_empty() {
+        parts.push(HubPart::Refusal { text: refusal });
+    }
     parts.extend(tool_call_parts(message));
-    (!parts.is_empty()).then_some(HubMessage {
+    Ok((!parts.is_empty()).then_some(HubMessage {
         role: HubRole::Assistant,
         content: parts,
-    })
+    }))
 }
 
 /// A tool message; its name comes from the latest earlier call with the same id.
@@ -206,6 +241,7 @@ fn decode_user_parts(content: &Value) -> Result<Vec<HubPart>, AppError> {
                             })?;
                         out.push(HubPart::Image {
                             image: decode_image_url(url)?,
+                            detail: decode_detail(&part["image_url"]["detail"])?,
                         });
                     }
                     Some("file") => out.push(decode_file(&part["file"])?),
@@ -268,6 +304,22 @@ fn decode_audio(audio: &Value) -> Result<HubPart, AppError> {
         media_type: media_type.to_owned(),
         data: data.to_owned(),
     })
+}
+
+/// The `detail` of an `image_url` part; `None` when it is not set.
+fn decode_detail(detail: &Value) -> Result<Option<HubImageDetail>, AppError> {
+    match detail {
+        Value::Null => Ok(None),
+        Value::String(word) => match word.as_str() {
+            "auto" => Ok(Some(HubImageDetail::Auto)),
+            "low" => Ok(Some(HubImageDetail::Low)),
+            "high" => Ok(Some(HubImageDetail::High)),
+            other => Err(AppError::validation(format!(
+                "unknown image `detail` `{other}` (auto, low or high)"
+            ))),
+        },
+        _ => Err(AppError::validation("image `detail` must be a string")),
+    }
 }
 
 /// An image URL: `http(s)` as is, or a base64 `data:` URL; each malformed shape has its own
@@ -336,21 +388,72 @@ fn decode_native_tools(body: &Value) -> Vec<HubNativeTool> {
         .collect()
 }
 
-fn decode_tool_choice(choice: &Value) -> Option<HubToolChoice> {
-    match choice {
-        Value::String(mode) => match mode.as_str() {
-            "auto" => Some(HubToolChoice::Auto),
-            "none" => Some(HubToolChoice::None),
-            "required" => Some(HubToolChoice::Required),
-            _ => None,
+/// The tools and the tool choice. `allowed_tools` narrows the table: in `required` mode it is
+/// [`HubToolChoice::Allowed`]; in `auto` mode only the allowed tools stay, so the model may call
+/// one of them or none, which is what the client asked for.
+fn decode_tool_choice(
+    choice: &Value,
+    mut tools: Vec<HubTool>,
+) -> Result<(Vec<HubTool>, Option<HubToolChoice>), AppError> {
+    let choice = match choice {
+        Value::Null => None,
+        Value::String(mode) => Some(match mode.as_str() {
+            "auto" => HubToolChoice::Auto,
+            "none" => HubToolChoice::None,
+            "required" => HubToolChoice::Required,
+            other => {
+                return Err(AppError::validation(format!(
+                    "unknown `tool_choice` `{other}`"
+                )));
+            }
+        }),
+        _ => match choice["type"].as_str() {
+            Some("function") => Some(HubToolChoice::Tool {
+                name: choice["function"]["name"]
+                    .as_str()
+                    .ok_or_else(|| AppError::validation("`tool_choice` function without a name"))?
+                    .to_owned(),
+            }),
+            Some("allowed_tools") => {
+                let allowed = &choice["allowed_tools"];
+                let names: Vec<String> = allowed["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|tool| {
+                        tool["function"]["name"]
+                            .as_str()
+                            .or_else(|| tool["name"].as_str())
+                            .map(str::to_owned)
+                            .ok_or_else(|| {
+                                AppError::unsupported(
+                                    "`allowed_tools` may only name function tools",
+                                )
+                            })
+                    })
+                    .collect::<Result<_, _>>()?;
+                match allowed["mode"].as_str() {
+                    Some("required") => Some(HubToolChoice::Allowed { names }),
+                    Some("auto") | None => {
+                        tools.retain(|tool| names.contains(&tool.name));
+                        Some(HubToolChoice::Auto)
+                    }
+                    Some(other) => {
+                        return Err(AppError::validation(format!(
+                            "unknown `allowed_tools` mode `{other}`"
+                        )));
+                    }
+                }
+            }
+            other => {
+                return Err(AppError::unsupported(format!(
+                    "`{}` tool choices are not supported (only `function` and `allowed_tools`)",
+                    other.unwrap_or("untyped")
+                )));
+            }
         },
-        Value::Object(_) if choice["type"].as_str() == Some("function") => {
-            Some(HubToolChoice::Tool {
-                name: choice["function"]["name"].as_str()?.to_owned(),
-            })
-        }
-        _ => None,
-    }
+    };
+    Ok((tools, choice))
 }
 
 fn decode_response_format(format: &Value) -> Result<Option<HubResponseFormat>, AppError> {
@@ -368,7 +471,11 @@ fn decode_response_format(format: &Value) -> Result<Option<HubResponseFormat>, A
                 strict: spec["strict"].as_bool(),
             }))
         }
-        _ => Ok(None),
+        None if format.is_null() => Ok(None),
+        other => Err(AppError::unsupported(format!(
+            "`{}` response formats are not supported",
+            other.unwrap_or("untyped")
+        ))),
     }
 }
 

@@ -2,7 +2,7 @@
 //!
 //! `encode` and `decode` hold the request and response bodies, `reasoning` the provider
 //! reasoning dialects and `stream` both stream directions. This module keeps what they share:
-//! error, reasoning, tool call, finish, usage and citation mappings.
+//! error, reasoning, refusal, tool call, finish, usage and citation mappings.
 //!
 //! Hub citation indices are UTF-16 offsets into their own text part; Chat annotations are
 //! offsets into the whole message content, so encoders add the UTF-16 length of the text before
@@ -66,8 +66,27 @@ impl ChatCodec for OpenaiChat {
         Box::new(ChatStreamEncoder::new())
     }
 
-    fn encode_error(&self, _status: u16, message: &str, kind: &str) -> Value {
+    fn encode_error(&self, status: u16, message: &str, kind: &str) -> Value {
+        let kind = error_type(status, kind);
         json!({"error": {"message": message, "type": kind, "param": null, "code": null}})
+    }
+}
+
+/// The OpenAI error `type` of a status and a gateway or provider kind: OpenAI's own words pass,
+/// the other dialects' words are translated and an empty kind follows the status.
+fn error_type(status: u16, kind: &str) -> &str {
+    match kind {
+        "not_found_error" | "request_too_large" => "invalid_request_error",
+        "billing_error" => "insufficient_quota",
+        "overloaded_error" | "api_error" => "server_error",
+        "" => match status {
+            401 => "authentication_error",
+            403 => "permission_error",
+            429 => "rate_limit_error",
+            500.. => "server_error",
+            _ => "invalid_request_error",
+        },
+        other => other,
     }
 }
 
@@ -158,6 +177,33 @@ fn reasoning_text_of(parts: &[HubPart]) -> String {
         .collect()
 }
 
+/// The answer text of hub parts without refusals, which Chat carries in `refusal`.
+fn answer_text_of(parts: &[HubPart]) -> String {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            HubPart::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The refusal text of hub parts, concatenated in order.
+fn refusal_text_of(parts: &[HubPart]) -> String {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            HubPart::Refusal { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The refusal of a message or delta, when it holds a non-empty one.
+fn refusal_of(message: &Value) -> Option<&str> {
+    message["refusal"].as_str().filter(|text| !text.is_empty())
+}
+
 /// The `tool_calls` entries of hub parts.
 fn tool_calls_json(parts: &[HubPart]) -> Vec<Value> {
     parts
@@ -195,15 +241,15 @@ fn decode_finish(reason: Option<&str>) -> HubFinish {
     }
 }
 
-/// The `finish_reason` of a hub finish.
-fn encode_finish(finish: &HubFinish) -> &str {
+/// The `finish_reason` of a hub finish: always one of the five Chat words.
+fn encode_finish(finish: &HubFinish) -> &'static str {
     match finish {
-        HubFinish::Stop => "stop",
+        // A provider-specific reason has no Chat word; the answer ended without a cut.
+        HubFinish::Stop | HubFinish::Other(_) => "stop",
         // A paused answer has no Chat Completions word; `length` tells the client to go on.
         HubFinish::Length | HubFinish::Pause => "length",
         HubFinish::ToolCalls => "tool_calls",
         HubFinish::ContentFilter => "content_filter",
-        HubFinish::Other(other) => other,
     }
 }
 

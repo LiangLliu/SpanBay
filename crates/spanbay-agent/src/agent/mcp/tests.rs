@@ -207,7 +207,8 @@ async fn stdio_connect_list_tools_call_cancel_and_manager_lifecycle() {
                 image: HubImage::Base64 {
                     media_type: "image/png".to_owned(),
                     data: "AAAA".to_owned(),
-                }
+                },
+                detail: None,
             },
         ]
     );

@@ -230,7 +230,7 @@ fn redact_echo(body: &str, target: &Target) -> String {
 }
 
 /// Extracts the human message from a provider error body (JSON `error.message`, `message`,
-/// `detail`) or returns the trimmed text.
+/// `detail` as FastAPI writes it) or returns the trimmed text.
 #[must_use]
 pub fn provider_message(body: &str) -> String {
     let text = body.trim();
@@ -240,7 +240,7 @@ pub fn provider_message(body: &str) -> String {
             .pointer("/error/message")
             .and_then(pick)
             .or_else(|| json.get("message").and_then(pick))
-            .or_else(|| json.get("detail").and_then(pick))
+            .or_else(|| json.get("detail").and_then(detail_message))
             .or_else(|| json.get("error").and_then(pick))
             .or_else(|| json.pointer("/error/error/message").and_then(pick));
         if let Some(message) = found {
@@ -248,6 +248,41 @@ pub fn provider_message(body: &str) -> String {
         }
     }
     text.chars().take(500).collect()
+}
+
+/// FastAPI's `detail` (TypeSafe's dialect): a string, an object with a `message`, or a list of
+/// validation errors, joined as `body.state: Field required; …`.
+fn detail_message(detail: &Value) -> Option<String> {
+    match detail {
+        Value::String(text) => Some(text.clone()),
+        Value::Object(fields) => fields
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        Value::Array(errors) => {
+            let parts: Vec<String> = errors
+                .iter()
+                .filter_map(|error| {
+                    let msg = error.get("msg")?.as_str()?;
+                    let loc = error.get("loc").and_then(Value::as_array).map(|loc| {
+                        loc.iter()
+                            .map(|step| match step {
+                                Value::String(name) => name.clone(),
+                                other => other.to_string(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(".")
+                    });
+                    Some(match loc.filter(|loc| !loc.is_empty()) {
+                        Some(loc) => format!("{loc}: {msg}"),
+                        None => msg.to_owned(),
+                    })
+                })
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("; "))
+        }
+        _ => None,
+    }
 }
 
 /// Everything one attempt needs.
@@ -426,13 +461,26 @@ pub async fn send_measured_bytes(
     body: Bytes,
 ) -> (Result<reqwest::Response, AttemptError>, UpstreamMeta) {
     let mut meta = UpstreamMeta::unsent();
-    let result = dispatch(call, body, &mut meta).await;
+    let result = dispatch(call, reqwest::Method::POST, Some(body), &mut meta).await;
+    (result, meta)
+}
+
+/// [`send_measured_bytes`] with another HTTP method and an optional body: the gateway forwards a
+/// Gemini resource call (`GET batches/…`, `DELETE cachedContents/…`) as the client made it.
+pub async fn send_measured_method(
+    call: &Call<'_>,
+    method: reqwest::Method,
+    body: Option<Bytes>,
+) -> (Result<reqwest::Response, AttemptError>, UpstreamMeta) {
+    let mut meta = UpstreamMeta::unsent();
+    let result = dispatch(call, method, body, &mut meta).await;
     (result, meta)
 }
 
 async fn dispatch(
     call: &Call<'_>,
-    body: Bytes,
+    method: reqwest::Method,
+    body: Option<Bytes>,
     meta: &mut UpstreamMeta,
 ) -> Result<reqwest::Response, AttemptError> {
     let url = match call.url {
@@ -447,24 +495,31 @@ async fn dispatch(
         .runtime
         .http_for(&url, &call.target.proxy_url)
         .map_err(AttemptError::Invalid)?;
-    let mut request = client
-        .post(&url)
-        .header("content-type", "application/json")
-        .header(
-            "accept",
-            if call.stream {
-                "text/event-stream"
-            } else {
-                "application/json"
-            },
-        )
-        .body(body);
-    for (name, value) in request_headers(
+    let mut request = client.request(method, &url).header(
+        "accept",
+        if call.stream {
+            "text/event-stream"
+        } else {
+            "application/json"
+        },
+    );
+    let headers = request_headers(
         call.protocol,
         style,
         &call.target.secret,
         &call.target.quirks,
-    ) {
+    );
+    if let Some(body) = body {
+        // An extra header may name the body's type (a forwarded multipart System One body).
+        if !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        {
+            request = request.header("content-type", "application/json");
+        }
+        request = request.body(body);
+    }
+    for (name, value) in headers {
         request = request.header(name, value);
     }
     if !call.stream {
@@ -991,6 +1046,7 @@ pub(crate) fn carries_content(event: &HubEvent) -> bool {
     matches!(
         event,
         HubEvent::TextDelta { .. }
+            | HubEvent::RefusalDelta { .. }
             | HubEvent::ReasoningDelta { .. }
             | HubEvent::ReasoningItem { .. }
             | HubEvent::RedactedReasoning { .. }

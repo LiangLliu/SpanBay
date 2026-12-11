@@ -1120,6 +1120,7 @@ async fn a_fallback_gets_the_request_shaped_for_its_own_facts() {
                     image: HubImage::Url {
                         url: "https://example.test/x.png".into(),
                     },
+                    detail: None,
                 },
             ],
             partial: false,

@@ -74,6 +74,7 @@ pub(super) fn attachment_ids(parts: &[HubPart]) -> Vec<&str> {
         .filter_map(|part| match part {
             HubPart::Image {
                 image: HubImage::AttachmentRef { attachment_id, .. },
+                ..
             }
             | HubPart::Document {
                 document:

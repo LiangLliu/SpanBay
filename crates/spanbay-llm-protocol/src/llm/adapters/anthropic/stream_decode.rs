@@ -2,16 +2,16 @@
 //!
 //! Events are parsed as untyped JSON (a repeated key keeps its last value) and strings are moved
 //! out with `take_str`; a field of the wrong JSON type reads as absent. An unknown event type is
-//! ignored, while an unknown or missing content block type fails the stream.
+//! ignored, and so is a content block type the hub has no part for, deltas included.
 
 use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{HubEvent, HubFinish, HubUsage, MAX_TOOL_ARGUMENT_BYTES, too_large};
 
-use super::decode_blocks::{citation, search_hits};
+use super::decode_blocks::{citation, is_server_tool_result, search_hits};
 use super::{OWN, decode_stop_reason, read_usage};
-use crate::llm::adapters::{StreamDecoder, WEB_SEARCH_TOOL_NAME, parse_sse_json, take_str};
+use crate::llm::adapters::{StreamDecoder, parse_sse_json, take_str};
 use crate::llm::sse::SseEvent;
 
 /// Decodes one upstream `/v1/messages` stream into hub events.
@@ -32,6 +32,8 @@ pub(super) struct Decoder {
     pending: Vec<PendingServerTool>,
     /// Chunked `signature_delta` fragments buffered per thinking block until `content_block_stop`.
     pending_signatures: Vec<(u64, String)>,
+    /// Blocks of a type the hub has no part for (or without a type); their deltas are ignored.
+    skipped: Vec<u64>,
 }
 
 /// An upstream `tool_use` block and the hub tool index it was given.
@@ -176,7 +178,8 @@ impl Decoder {
                     .unwrap_or_else(|| json!({})),
                 json: String::new(),
             }),
-            Some("web_search_tool_result") => {
+            Some(kind) if is_server_tool_result(kind) => {
+                let name = kind.strip_suffix("_tool_result").unwrap_or(kind).to_owned();
                 let payload = block
                     .get_mut("content")
                     .map(Value::take)
@@ -185,17 +188,12 @@ impl Decoder {
                 let citations = search_hits(&payload);
                 out.push(HubEvent::ServerToolResult {
                     call_id,
-                    name: WEB_SEARCH_TOOL_NAME.to_owned(),
+                    name,
                     payload,
                     citations,
                 });
             }
-            other => {
-                return Err(AppError::network(format!(
-                    "anthropic stream has an unsupported content block `{}`",
-                    other.unwrap_or("missing")
-                )));
-            }
+            _ => self.skipped.push(index),
         }
         Ok(())
     }
@@ -206,6 +204,9 @@ impl Decoder {
         index: u64,
         out: &mut Vec<HubEvent>,
     ) -> Result<(), AppError> {
+        if self.skipped.contains(&index) {
+            return Ok(());
+        }
         let mut delta = value.get_mut("delta").map(Value::take).unwrap_or_default();
         match take_str(&mut delta, "type").as_deref() {
             Some("text_delta") => push_text(out, take_str(&mut delta, "text"), text_delta),

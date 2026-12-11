@@ -68,6 +68,18 @@ pub enum HubImage {
     },
 }
 
+/// How closely the model should look at an image (OpenAI `detail`); `None` leaves the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HubImageDetail {
+    /// The provider picks.
+    Auto,
+    /// Low resolution, fewer tokens.
+    Low,
+    /// Full resolution.
+    High,
+}
+
 /// A document (PDF, text or code file) attached to a message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HubDocument {
@@ -167,6 +179,15 @@ pub enum HubPart {
     Image {
         /// Where the bytes come from.
         image: HubImage,
+        /// Requested inspection detail; protocols without the knob drop it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<HubImageDetail>,
+    },
+    /// The model declined to answer (OpenAI `refusal`). It is answer text the user should see,
+    /// so [`text_of`] includes it; protocols that know refusals carry it in their own field.
+    Refusal {
+        /// The refusal message.
+        text: String,
     },
     /// A document: PDF, text or code file.
     Document {
@@ -736,6 +757,11 @@ pub enum HubEvent {
         /// The fragment.
         text: String,
     },
+    /// A fragment of a refusal message (see [`HubPart::Refusal`]).
+    RefusalDelta {
+        /// The fragment.
+        text: String,
+    },
     /// The signature of the reasoning block being streamed.
     ReasoningSignature {
         /// Provider signature.
@@ -880,6 +906,18 @@ impl HubEventCollector {
                     _ => {
                         self.content.push(HubPart::text(text));
                     }
+                }
+                self.partial_dirty = true;
+            }
+            HubEvent::RefusalDelta { text } => {
+                self.text_bytes = self.text_bytes.saturating_add(text.len());
+                if self.text_bytes > MAX_TEXT_BYTES {
+                    self.error = Some(too_large("answer text", MAX_TEXT_BYTES));
+                    return;
+                }
+                match self.content.last_mut() {
+                    Some(HubPart::Refusal { text: current }) => current.push_str(&text),
+                    _ => self.content.push(HubPart::Refusal { text }),
                 }
                 self.partial_dirty = true;
             }
@@ -1090,7 +1128,12 @@ impl HubEventCollector {
     pub fn partial_parts(&self) -> Vec<HubPart> {
         self.content
             .iter()
-            .filter(|part| matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }))
+            .filter(|part| {
+                matches!(
+                    part,
+                    HubPart::Text { .. } | HubPart::Refusal { .. } | HubPart::Reasoning { .. }
+                )
+            })
             .cloned()
             .collect()
     }
@@ -1131,8 +1174,12 @@ impl HubEventCollector {
     /// size limit.
     pub fn finish_with_partial(mut self) -> Result<HubResponse, (String, Vec<HubPart>)> {
         if let Some(error) = self.error {
-            self.content
-                .retain(|part| matches!(part, HubPart::Text { .. } | HubPart::Reasoning { .. }));
+            self.content.retain(|part| {
+                matches!(
+                    part,
+                    HubPart::Text { .. } | HubPart::Refusal { .. } | HubPart::Reasoning { .. }
+                )
+            });
             return Err((error, self.content));
         }
         Ok(HubResponse {
@@ -1219,13 +1266,13 @@ fn is_open_reasoning(part: &HubPart) -> bool {
     )
 }
 
-/// Concatenates the text parts of `parts`.
+/// Concatenates the text parts of `parts`, refusals included.
 #[must_use]
 pub fn text_of(parts: &[HubPart]) -> String {
     parts
         .iter()
         .filter_map(|part| match part {
-            HubPart::Text { text, .. } => Some(text.as_str()),
+            HubPart::Text { text, .. } | HubPart::Refusal { text } => Some(text.as_str()),
             _ => None,
         })
         .collect()

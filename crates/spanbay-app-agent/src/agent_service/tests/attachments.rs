@@ -166,7 +166,7 @@ fn pdf_extraction_sendable_validation_and_model_resolution() {
     resolve_for_model(&state, DocumentSupport { pdf: true }, &mut native);
     assert!(matches!(
         &native[0].content[1],
-        HubPart::Image { image: HubImage::Base64 { media_type, data } }
+        HubPart::Image { image: HubImage::Base64 { media_type, data }, .. }
             if media_type == "image/png" && *data == STANDARD.encode(PNG_1X1)
     ));
     assert!(matches!(

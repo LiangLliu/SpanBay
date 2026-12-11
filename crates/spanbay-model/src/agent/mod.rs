@@ -2384,6 +2384,7 @@ mod tests {
                 attachment_id: "att1".into(),
                 media_type: "image/png".into(),
             },
+            detail: None,
         });
         assert_eq!(reordered.user_visible_text(), "check this");
     }

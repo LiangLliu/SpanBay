@@ -96,6 +96,7 @@ fn image_note(part: &HubPart) -> HubPart {
     match part {
         HubPart::Image {
             image: spanbay_llm::llm::hub::HubImage::AttachmentRef { attachment_id, .. },
+            ..
         } => HubPart::text(format!(
             "[Image {attachment_id}: you cannot see it. To read it, call task with role \"vision\" and images [\"{attachment_id}\"].]"
         )),
@@ -2251,6 +2252,7 @@ fn parts_have_attachment_ref(parts: &[HubPart]) -> bool {
     parts.iter().any(|part| match part {
         HubPart::Image {
             image: HubImage::AttachmentRef { .. },
+            ..
         } => true,
         HubPart::Document { document } => {
             matches!(document.source, HubDocumentSource::AttachmentRef { .. })
@@ -2658,6 +2660,7 @@ mod live_output_tests {
                 media_type: "image/png".to_owned(),
                 data: "c2VjcmV0LWltYWdl".to_owned(),
             },
+            detail: None,
         };
         let (redacted_broken, withheld_broken) = host
             .redact(vec![

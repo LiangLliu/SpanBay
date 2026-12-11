@@ -384,6 +384,41 @@ const TABLE: &[Row] = &[
         protocols: &[GEM],
         class: Class::SafeDrop,
     },
+    Row {
+        field: "serviceTier",
+        protocols: &[GEM],
+        class: Class::SafeDrop,
+    },
+    Row {
+        field: "service_tier",
+        protocols: &[GEM],
+        class: Class::SafeDrop,
+    },
+    Row {
+        field: "store",
+        protocols: &[GEM],
+        class: Class::SafeDrop,
+    },
+    Row {
+        field: "cacheControl",
+        protocols: &[GEM],
+        class: Class::SafeDrop,
+    },
+    Row {
+        field: "cache_control",
+        protocols: &[GEM],
+        class: Class::SafeDrop,
+    },
+    Row {
+        field: "speed",
+        protocols: &[MSG],
+        class: Class::SafeDrop,
+    },
+    Row {
+        field: "diagnostics",
+        protocols: &[MSG],
+        class: Class::SafeDrop,
+    },
     // refused toward other protocols
     Row {
         field: "context_management",
@@ -397,6 +432,12 @@ const TABLE: &[Row] = &[
     },
     Row {
         field: "container",
+        protocols: &[MSG],
+        class: Class::Refuse,
+    },
+    // Data residency: dropping it would run the request somewhere the client ruled out.
+    Row {
+        field: "inference_geo",
         protocols: &[MSG],
         class: Class::Refuse,
     },
@@ -427,6 +468,16 @@ const TABLE: &[Row] = &[
     },
     Row {
         field: "cached_content",
+        protocols: &[GEM],
+        class: Class::Refuse,
+    },
+    Row {
+        field: "continuationToken",
+        protocols: &[GEM],
+        class: Class::Refuse,
+    },
+    Row {
+        field: "continuation_token",
         protocols: &[GEM],
         class: Class::Refuse,
     },
@@ -533,6 +584,12 @@ pub(super) fn refusal(inbound: Protocol, raw: &Value) -> Option<String> {
     {
         return Some(unlisted.clone());
     }
+    if inbound == GEM
+        && let Some((path, key, _)) = gemini_nested(object)
+            .find(|(_, _, class)| matches!(class, Class::Refuse | Class::Unlisted))
+    {
+        return Some(format!("{path}.{key}"));
+    }
     let many = |value: Option<&Value>| value.and_then(Value::as_u64).is_some_and(|n| n > 1);
     let candidates = if inbound == GEM {
         object
@@ -547,6 +604,207 @@ pub(super) fn refusal(inbound: Protocol, raw: &Value) -> Option<String> {
         object.get("n")
     };
     many(candidates).then(|| "n > 1".to_owned())
+}
+
+/// The registered keys inside Gemini request objects, by the object's path (camelCase; the
+/// snake_case spelling matches too). A key not listed under its object is refused like an
+/// unlisted top-level field; the sampling keys the table's safe-drop rows already cover count as
+/// mapped here.
+const GEMINI_NESTED: &[(&str, &str, Class)] = &[
+    ("generationConfig", "candidateCount", Class::Map),
+    ("generationConfig", "stopSequences", Class::Map),
+    ("generationConfig", "maxOutputTokens", Class::Map),
+    ("generationConfig", "temperature", Class::Map),
+    ("generationConfig", "topP", Class::Map),
+    ("generationConfig", "topK", Class::Map),
+    ("generationConfig", "seed", Class::Map),
+    ("generationConfig", "presencePenalty", Class::Map),
+    ("generationConfig", "frequencyPenalty", Class::Map),
+    ("generationConfig", "responseMimeType", Class::Map),
+    ("generationConfig", "responseSchema", Class::Map),
+    ("generationConfig", "responseJsonSchema", Class::Map),
+    ("generationConfig", "responseModalities", Class::Map),
+    ("generationConfig", "responseFormat", Class::Map),
+    ("generationConfig", "thinkingConfig", Class::Map),
+    ("generationConfig", "responseLogprobs", Class::SafeDrop),
+    ("generationConfig", "logprobs", Class::SafeDrop),
+    (
+        "generationConfig",
+        "enableEnhancedCivicAnswers",
+        Class::SafeDrop,
+    ),
+    ("generationConfig", "mediaResolution", Class::SafeDrop),
+    ("generationConfig", "enableAffectiveDialog", Class::SafeDrop),
+    ("generationConfig", "speechConfig", Class::Refuse),
+    ("generationConfig", "imageConfig", Class::Refuse),
+    ("generationConfig", "translationConfig", Class::Refuse),
+    (
+        "generationConfig",
+        "audioTranscriptionConfig",
+        Class::Refuse,
+    ),
+    (
+        "generationConfig.thinkingConfig",
+        "includeThoughts",
+        Class::Map,
+    ),
+    (
+        "generationConfig.thinkingConfig",
+        "thinkingBudget",
+        Class::Map,
+    ),
+    (
+        "generationConfig.thinkingConfig",
+        "thinkingLevel",
+        Class::Map,
+    ),
+    ("generationConfig.responseFormat", "text", Class::Map),
+    ("generationConfig.responseFormat", "audio", Class::Refuse),
+    ("generationConfig.responseFormat", "image", Class::Refuse),
+    ("toolConfig", "functionCallingConfig", Class::Map),
+    ("toolConfig", "retrievalConfig", Class::SafeDrop),
+    (
+        "toolConfig",
+        "includeServerSideToolInvocations",
+        Class::SafeDrop,
+    ),
+    ("toolConfig.functionCallingConfig", "mode", Class::Map),
+    (
+        "toolConfig.functionCallingConfig",
+        "allowedFunctionNames",
+        Class::Map,
+    ),
+    ("contents.parts", "text", Class::Map),
+    ("contents.parts", "inlineData", Class::Map),
+    ("contents.parts", "fileData", Class::Map),
+    ("contents.parts", "functionCall", Class::Map),
+    ("contents.parts", "functionResponse", Class::Map),
+    ("contents.parts", "thought", Class::Map),
+    ("contents.parts", "thoughtSignature", Class::Map),
+    ("contents.parts", "mediaResolution", Class::SafeDrop),
+    ("contents.parts", "partMetadata", Class::SafeDrop),
+];
+
+/// Whether the wire key `key` is `camel` or its snake_case spelling (`max_output_tokens`).
+fn same_key(key: &str, camel: &str) -> bool {
+    if key == camel {
+        return true;
+    }
+    let mut wire = key.bytes();
+    camel.bytes().all(|byte| {
+        if byte.is_ascii_uppercase() {
+            wire.next() == Some(b'_') && wire.next() == Some(byte.to_ascii_lowercase())
+        } else {
+            wire.next() == Some(byte)
+        }
+    }) && wire.next().is_none()
+}
+
+/// The value at the camelCase `key` of `object`, or at its snake_case spelling; `null` is unset.
+fn nested_value<'a>(object: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a Value> {
+    object
+        .iter()
+        .find(|(wire, value)| !value.is_null() && same_key(wire, key))
+        .map(|(_, value)| value)
+}
+
+/// Every key set inside the registered Gemini objects of a client request, as (path, key as
+/// sent, class): the class is [`Class::Unlisted`] for a key [`GEMINI_NESTED`] does not name.
+fn gemini_nested(
+    object: &serde_json::Map<String, Value>,
+) -> impl Iterator<Item = (&'static str, &String, Class)> {
+    fn child<'a>(
+        parent: Option<&'a serde_json::Map<String, Value>>,
+        key: &str,
+    ) -> Option<&'a serde_json::Map<String, Value>> {
+        parent.and_then(|parent| nested_value(parent, key)?.as_object())
+    }
+    let generation = child(Some(object), "generationConfig");
+    let tool = child(Some(object), "toolConfig");
+    let parts = nested_value(object, "contents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|content| content.get("parts")?.as_array())
+        .flatten()
+        .filter_map(Value::as_object)
+        .map(|part| ("contents.parts", part));
+    let objects = [
+        ("generationConfig", generation),
+        (
+            "generationConfig.thinkingConfig",
+            child(generation, "thinkingConfig"),
+        ),
+        (
+            "generationConfig.responseFormat",
+            child(generation, "responseFormat"),
+        ),
+        ("toolConfig", tool),
+        (
+            "toolConfig.functionCallingConfig",
+            child(tool, "functionCallingConfig"),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(path, found)| Some((path, found?)))
+    .chain(parts);
+    objects.flat_map(|(path, found)| {
+        found
+            .iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(move |(key, _)| {
+                let class = GEMINI_NESTED
+                    .iter()
+                    .find(|(parent, camel, _)| *parent == path && same_key(key, camel))
+                    .map_or(Class::Unlisted, |(_, _, class)| *class);
+                (path, key, class)
+            })
+    })
+}
+
+/// The nested Chat Completions fields the hub has no slot for, as dotted names, when the client
+/// set them: message `name`s, the web search hints and a schema `description`; an image
+/// `detail` too unless the target speaks OpenAI (Chat and Responses carry it).
+fn chat_nested_drops(
+    object: &serde_json::Map<String, Value>,
+    outbound: Protocol,
+) -> Vec<&'static str> {
+    let set = |value: Option<&Value>| value.is_some_and(|value| !value.is_null());
+    let messages = object
+        .get("messages")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut out = Vec::new();
+    if messages.iter().any(|message| set(message.get("name"))) {
+        out.push("messages.name");
+    }
+    let detail = messages
+        .iter()
+        .filter_map(|message| message.get("content")?.as_array())
+        .flatten()
+        .any(|part| set(part.pointer("/image_url/detail")));
+    if detail && !matches!(outbound, CHAT | RESP) {
+        out.push("image_url.detail");
+    }
+    let search = object.get("web_search_options");
+    for (field, name) in [
+        ("user_location", "web_search_options.user_location"),
+        (
+            "search_context_size",
+            "web_search_options.search_context_size",
+        ),
+    ] {
+        if set(search.and_then(|options| options.get(field))) {
+            out.push(name);
+        }
+    }
+    if set(object
+        .get("response_format")
+        .and_then(|format| format.pointer("/json_schema/description")))
+    {
+        out.push("response_format.json_schema.description");
+    }
+    out
 }
 
 // --------------------------------------------------------------------------------------- drops
@@ -727,6 +985,22 @@ pub(super) fn drops(
         };
         notes.push(dropped(row.field, reason));
     }
+    if inbound == GEM {
+        // Sorted, so `x-spanbay-dropped` does not depend on the JSON map's key order.
+        let mut drops: Vec<String> = gemini_nested(object)
+            .filter(|(_, _, class)| *class == Class::SafeDrop)
+            .map(|(path, key, _)| format!("{path}.{key}"))
+            .collect();
+        drops.sort_unstable();
+        for field in &drops {
+            notes.push(dropped(field, no_equivalent()));
+        }
+    }
+    if inbound == CHAT {
+        for field in chat_nested_drops(object, outbound) {
+            notes.push(dropped(field, no_equivalent()));
+        }
+    }
     // `cache_control` is a field of the request, of tools and of content blocks; no codec maps it.
     if has_key(raw, "cache_control") {
         notes.push(dropped("cache_control", CACHE_NOTE));
@@ -746,6 +1020,18 @@ pub(super) fn drops(
             })
             .map_or("reasoning", |row| row.field);
         notes.push(dropped(field, REASONING_NOTE));
+    }
+    // Sub-fields of mapped Responses objects that the hub does not carry: the target's own
+    // verbosity and reasoning display apply.
+    if inbound == RESP {
+        for (pointer, field) in [
+            ("/text/verbosity", "text.verbosity"),
+            ("/reasoning/summary", "reasoning.summary"),
+        ] {
+            if raw.pointer(pointer).is_some_and(|value| !value.is_null()) {
+                notes.push(dropped(field, no_equivalent()));
+            }
+        }
     }
     for field in MAPPED {
         if present(inbound, object, field) && !carried(encoded, mapped_carriers(field, outbound)) {

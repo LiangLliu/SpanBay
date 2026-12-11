@@ -535,6 +535,7 @@ pub fn hub_part_attachment_id(part: &HubPart) -> Option<&str> {
     match part {
         HubPart::Image {
             image: HubImage::AttachmentRef { attachment_id, .. },
+            ..
         } => Some(attachment_id.as_str()),
         HubPart::Document { document } => match &document.source {
             HubDocumentSource::AttachmentRef { attachment_id } => Some(attachment_id.as_str()),

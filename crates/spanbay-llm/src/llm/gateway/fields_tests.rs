@@ -406,6 +406,22 @@ fn codex_toward_messages_drops_store_and_the_cache_hints_visibly() {
         "{to_chat:?}"
     );
 }
+
+#[test]
+fn responses_verbosity_and_reasoning_summary_are_dropped_visibly() {
+    let body = json!({"model": "m", "input": "hi", "text": {"verbosity": "low"},
+                      "reasoning": {"effort": "high", "summary": "auto"}});
+    for outbound in [CHAT, MSG] {
+        let dropped = decide(RESP, outbound, &body, false).unwrap();
+        for field in ["text.verbosity", "reasoning.summary"] {
+            assert!(
+                dropped.contains(&field.to_owned()),
+                "{outbound:?}: {dropped:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_dropped_header_lists_each_name_once_in_order() {
     let note = |field: &str| TranslationNote {
@@ -478,4 +494,78 @@ fn mapped_fields_a_target_leaves_out_are_dropped_visibly() {
         .encode_request(&request, &EncodeCtx { quirks: &quirks })
         .unwrap();
     assert_eq!(encoded["reasoning_effort"], "xhigh");
+}
+
+#[test]
+fn gemini_nested_keys_are_mapped_dropped_with_a_note_or_refused() {
+    for (body, feature) in [
+        (
+            gemini(json!({"generationConfig": {"speechConfig": {"voiceConfig": {}}}})),
+            "generationConfig.speechConfig",
+        ),
+        (
+            gemini(json!({"generation_config": {"image_config": {"aspectRatio": "1:1"}}})),
+            "generationConfig.image_config",
+        ),
+        (
+            gemini(json!({"generationConfig": {"futureKnob": 1}})),
+            "generationConfig.futureKnob",
+        ),
+        (
+            gemini(json!({"toolConfig": {"functionCallingConfig": {"mode": "ANY", "x": 1}}})),
+            "toolConfig.functionCallingConfig.x",
+        ),
+        (
+            gemini(json!({"contents": [{"role": "user", "parts": [
+                {"text": "hi", "videoMetadata": {"fps": 1}}
+            ]}]})),
+            "contents.parts.videoMetadata",
+        ),
+        (
+            gemini(json!({"continuationToken": "t"})),
+            "continuationToken",
+        ),
+    ] {
+        assert_eq!(refusal(GEM, &body), Some(feature.to_owned()), "{body}");
+    }
+    let body = gemini(json!({
+        "generationConfig": {"maxOutputTokens": 8, "responseLogprobs": true, "logprobs": 2},
+        "toolConfig": {"retrievalConfig": {"languageCode": "en"}},
+        "serviceTier": "flex",
+    }));
+    assert_eq!(
+        decide(GEM, CHAT, &body, false),
+        Ok(names(&[
+            "serviceTier",
+            "generationConfig.logprobs",
+            "generationConfig.responseLogprobs",
+            "toolConfig.retrievalConfig",
+        ]))
+    );
+}
+
+#[test]
+fn nested_chat_fields_without_a_hub_slot_are_dropped_visibly() {
+    let body = json!({
+        "model": "m",
+        "messages": [
+            {"role": "system", "name": "ops", "content": "be brief"},
+            {"role": "user", "content": [
+                {"type": "text", "text": "what is this?"},
+                {"type": "image_url", "image_url": {"url": "https://x/a.png", "detail": "high"}}]}],
+        "web_search_options": {"search_context_size": "low"},
+        "response_format": {"type": "json_schema", "json_schema": {
+            "name": "o", "description": "an answer", "schema": {"type": "object"}}},
+    });
+    assert_eq!(
+        decide(CHAT, MSG, &body, false),
+        Ok(vec![
+            "messages.name".to_owned(),
+            "image_url.detail".to_owned(),
+            "web_search_options.search_context_size".to_owned(),
+            "response_format.json_schema.description".to_owned(),
+        ])
+    );
+    let toward_responses = decide(CHAT, RESP, &body, false).unwrap();
+    assert!(!toward_responses.contains(&"image_url.detail".to_owned()));
 }

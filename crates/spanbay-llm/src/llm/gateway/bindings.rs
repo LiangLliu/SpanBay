@@ -1,0 +1,298 @@
+//! Which provider key made a server-side resource (a Gemini batch or cached content, an
+//! Anthropic batch or file, a stored OpenAI chat completion or response), and the follow-up calls
+//! that must reach that same key, only for the client that made it.
+//!
+//! Single responsibility: a bounded in-memory map per protocol (in `Shared`, forgotten on
+//! restart), and the one way every protocol forwards a call on a bound resource: the pinned
+//! target, the client's query without its `key=` gateway token, the upstream answer relayed as it
+//! comes (status, content type, length), the same protocol-shaped errors for an unknown id (404),
+//! a key that is gone (503) and an upstream failure (redacted, 502/504). Follow-ups spend
+//! nothing: no log row, no health record (docs/decisions.md D-388).
+
+use std::collections::{HashMap, VecDeque};
+use std::convert::Infallible;
+use std::sync::{Mutex, PoisonError};
+
+use bytes::Bytes;
+use futures_util::StreamExt;
+use http_body_util::{BodyExt, StreamBody};
+use hyper::body::Frame;
+use hyper::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue};
+use hyper::{Method, Response, StatusCode};
+
+use crate::llm::router::{RequestNeeds, Target};
+use crate::llm::upstream::{AttemptError, Call, send_measured_method};
+use crate::llm::wire::Protocol;
+
+use super::errors::{error_response, not_found_kind};
+use super::reply::upstream_error;
+use super::server::{Context, GatewayBody};
+
+/// Resources remembered at once per protocol; the oldest is forgotten first.
+pub(super) const MAX_BINDINGS: usize = 4096;
+
+/// Which provider key made a resource, and for whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Binding {
+    pub(super) provider_id: String,
+    pub(super) key_id: String,
+    pub(super) model: String,
+    /// The client that made it; `None` for an anonymous caller.
+    pub(super) client: Option<String>,
+}
+
+/// The resources this gateway made, by upstream name or id: at most [`MAX_BINDINGS`], oldest
+/// forgotten first.
+#[derive(Debug, Default)]
+pub(super) struct Bindings {
+    inner: Mutex<(HashMap<String, Binding>, VecDeque<String>)>,
+}
+
+impl Bindings {
+    fn insert(&self, name: String, binding: Binding) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let (map, order) = &mut *guard;
+        if map.insert(name.clone(), binding).is_none() {
+            order.push_back(name);
+            if order.len() > MAX_BINDINGS
+                && let Some(oldest) = order.pop_front()
+            {
+                map.remove(&oldest);
+            }
+        }
+    }
+
+    fn get(&self, name: &str, client: Option<&str>) -> Option<Binding> {
+        let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .0
+            .get(name)
+            .filter(|binding| binding.client.as_deref() == client)
+            .cloned()
+    }
+
+    /// Records that `target` made resource `name` for the calling client.
+    pub(super) fn bind(&self, context: &Context, name: &str, target: &Target) {
+        let binding = Binding {
+            provider_id: target.provider_id.clone(),
+            key_id: target.key_id.clone(),
+            model: target.model.clone(),
+            client: caller(context),
+        };
+        self.insert(name.to_owned(), binding);
+    }
+
+    /// The binding of `name` when the calling client made it; `None` for another client's, a
+    /// forgotten one or one made before a restart.
+    pub(super) fn lookup(&self, context: &Context, name: &str) -> Option<Binding> {
+        self.get(name, caller(context).as_deref())
+    }
+
+    /// Forgets `name` (its resource was deleted upstream).
+    pub(super) fn remove(&self, name: &str) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let (map, order) = &mut *guard;
+        if map.remove(name).is_some() {
+            order.retain(|known| known != name);
+        }
+    }
+}
+
+/// The calling client's id, `None` when anonymous.
+fn caller(context: &Context) -> Option<String> {
+    context.identity().client().map(|client| client.id.clone())
+}
+
+/// The one target of a pinned key and model that speaks one of `endpoints`, still routable.
+pub(super) async fn pinned_target(
+    context: &Context,
+    provider_id: &str,
+    key_id: &str,
+    model: &str,
+    endpoints: &'static [Protocol],
+) -> Option<Target> {
+    let snapshot = context.llm.snapshot().await.ok()?;
+    let needs = RequestNeeds {
+        endpoints,
+        ..RequestNeeds::default()
+    };
+    snapshot
+        .plan_pinned_explained(
+            provider_id,
+            Some(key_id),
+            model,
+            &needs,
+            &context.llm.health,
+            &context.llm.keys,
+        )
+        .ok()?
+        .groups
+        .into_iter()
+        .flat_map(|group| group.targets)
+        .next()
+}
+
+/// [`pinned_target`] of a binding, or the protocol-shaped 503 of a key that is gone.
+pub(super) async fn bound_target(
+    context: &Context,
+    binding: &Binding,
+    endpoints: &'static [Protocol],
+    family: Option<Protocol>,
+) -> Result<Target, Response<GatewayBody>> {
+    pinned_target(
+        context,
+        &binding.provider_id,
+        &binding.key_id,
+        &binding.model,
+        endpoints,
+    )
+    .await
+    .ok_or_else(|| {
+        error_response(
+            family,
+            503,
+            "the provider key that made this resource is no longer available",
+            "api_error",
+        )
+    })
+}
+
+/// The protocol-shaped 404 of a resource name this gateway holds no binding for: never a guess
+/// at a key.
+pub(super) fn unknown(family: Option<Protocol>, name: &str) -> Response<GatewayBody> {
+    error_response(
+        family,
+        404,
+        &format!(
+            "'{name}' is unknown to this SpanBay gateway: it reaches only the resources it made \
+             for this client since it started"
+        ),
+        not_found_kind(family),
+    )
+}
+
+/// The client's query as an upstream may see it: without `key=`, which carries the client's
+/// gateway token (`auth::presented_token` accepts it on every route).
+pub(super) fn upstream_query(query: Option<&str>) -> Option<String> {
+    let query = query.filter(|query| !query.is_empty())?;
+    let kept = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(
+            url::form_urlencoded::parse(query.as_bytes()).filter(|(name, _)| name != "key"),
+        )
+        .finish();
+    (!kept.is_empty()).then_some(kept)
+}
+
+/// `url` with `query` (already stripped by [`upstream_query`]) appended to its own.
+pub(super) fn with_query(mut url: String, query: Option<&str>) -> String {
+    if let Some(query) = query.filter(|query| !query.is_empty()) {
+        url.push(if url.contains('?') { '&' } else { '?' });
+        url.push_str(query);
+    }
+    url
+}
+
+/// Sends a follow-up as the client made it (`method`, `body`): the 2xx answer still unread, or
+/// the client's error response (the upstream's own error body, redacted, keeps its status).
+pub(super) async fn send(
+    context: &Context,
+    call: &Call<'_>,
+    method: &Method,
+    body: Option<Bytes>,
+    family: Option<Protocol>,
+) -> Result<reqwest::Response, Response<GatewayBody>> {
+    let method =
+        reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
+    let (sent, _) = send_measured_method(call, method, body).await;
+    match sent {
+        Ok(response) => Ok(response),
+        Err(AttemptError::Status { status, body, .. }) => Err(upstream_error(
+            status,
+            &super::ending::redacted(context, &body).await,
+        )),
+        Err(AttemptError::Timeout) => Err(error_response(
+            family,
+            504,
+            "the upstream did not answer in time",
+            "timeout_error",
+        )),
+        Err(error) => {
+            let text = super::ending::redacted(context, &error.message()).await;
+            Err(error_response(family, 502, &text, "api_error"))
+        }
+    }
+}
+
+/// The upstream's answer relayed to the client as it arrives (batch results, file contents and
+/// resumed event streams may be large or long), with its status, content type and length; a
+/// transfer error ends the body, so a client that checks the length sees the cut.
+pub(super) fn relayed(upstream: reqwest::Response) -> Response<GatewayBody> {
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
+    let content_type = upstream.headers().get(CONTENT_TYPE).cloned();
+    let length = upstream.headers().get(CONTENT_LENGTH).cloned();
+    let frames = upstream
+        .bytes_stream()
+        .scan((), |(), chunk| std::future::ready(chunk.ok()))
+        .map(|bytes| Ok::<_, Infallible>(Frame::data(bytes)));
+    let mut response = Response::new(StreamBody::new(frames).boxed_unsync());
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    let event_stream = content_type
+        .as_ref()
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"));
+    headers.insert(
+        CONTENT_TYPE,
+        content_type.unwrap_or_else(|| HeaderValue::from_static("application/json")),
+    );
+    if event_stream {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    if let Some(length) = length {
+        headers.insert(CONTENT_LENGTH, length);
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding(client: Option<&str>) -> Binding {
+        Binding {
+            provider_id: "p".into(),
+            key_id: "k".into(),
+            model: "m".into(),
+            client: client.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_binding_answers_only_its_own_client_and_the_oldest_is_forgotten_first() {
+        let bindings = Bindings::default();
+        bindings.insert("cachedContents/a".into(), binding(Some("cl_1")));
+        assert!(bindings.get("cachedContents/a", Some("cl_1")).is_some());
+        assert!(bindings.get("cachedContents/a", Some("cl_2")).is_none());
+        assert!(bindings.get("cachedContents/a", None).is_none());
+        for index in 0..MAX_BINDINGS {
+            bindings.insert(format!("batches/{index}"), binding(None));
+        }
+        assert!(bindings.get("cachedContents/a", Some("cl_1")).is_none());
+        assert!(bindings.get("batches/0", None).is_some());
+        bindings.remove("batches/0");
+        assert!(bindings.get("batches/0", None).is_none());
+    }
+
+    #[test]
+    fn the_gateway_token_in_key_never_reaches_an_upstream_query() {
+        assert_eq!(
+            upstream_query(Some("key=pd_secret&limit=2&order=asc")).as_deref(),
+            Some("limit=2&order=asc")
+        );
+        assert_eq!(upstream_query(Some("key=pd_secret")), None);
+        assert_eq!(upstream_query(None), None);
+        assert_eq!(
+            with_query("https://u/v1/x?api-version=1".into(), Some("limit=2")),
+            "https://u/v1/x?api-version=1&limit=2"
+        );
+    }
+}

@@ -662,6 +662,7 @@ fn image_request() -> HubRequest {
         image: HubImage::Url {
             url: "https://example.test/a.png".into(),
         },
+        detail: None,
     });
     request
 }
