@@ -462,7 +462,7 @@ fn appearance_has_its_own_section_and_ranges() {
     assert_eq!(
         appearance,
         json!({
-            "theme": "system", "ui_font_size": 13, "mono_font_size": 12,
+            "theme": "system", "ui_font_size": 15, "mono_font_size": 12,
             "density": "comfortable", "sidebar": "auto"
         })
     );

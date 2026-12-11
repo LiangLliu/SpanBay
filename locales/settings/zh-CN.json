@@ -111,7 +111,7 @@
   "set.appearance.expanded": "展开",
   "set.appearance.follow_system_light_dark_appearance": "跟随操作系统浅色/深色外观，或固定为其中一种。",
   "set.appearance.monospace_font_size": "等宽代码字号",
-  "set.appearance.proportionally_scales_global_interface_typ": "实时按比例缩放全局界面字体（10–26 px，默认 13 px）。",
+  "set.appearance.proportionally_scales_global_interface_typ": "实时按比例缩放全局界面字体（10–26 px，默认 15 px）。",
   "set.appearance.rail": "窄轨",
   "set.appearance.sec_layout": "工作区布局",
   "set.appearance.sec_syntax": "代码高亮配色",

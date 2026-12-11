@@ -9461,7 +9461,7 @@ mod gpui_integration {
         draw(visual);
         assert_eq!(
             visual.update(|_, cx| shell.read(cx).state.settings.appearance.ui_font_size),
-            13
+            15
         );
 
         rt.shutdown_blocking();

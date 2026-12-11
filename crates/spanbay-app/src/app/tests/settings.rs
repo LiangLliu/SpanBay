@@ -219,7 +219,7 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
             Some(vec!["ui_font_size".to_owned()]),
         )
         .expect("resets one key");
-        assert_eq!(only_font.appearance.ui_font_size, 13);
+        assert_eq!(only_font.appearance.ui_font_size, 15);
         assert_eq!(
             only_font.appearance.theme,
             spanbay_model::settings::Theme::Dark
@@ -236,7 +236,7 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
     {
         // The one-key reset was persisted.
         let state = AppState::open(&path).expect("reopens");
-        assert_eq!(state.settings().appearance.ui_font_size, 13);
+        assert_eq!(state.settings().appearance.ui_font_size, 15);
         assert_eq!(
             state.settings().appearance.theme,
             spanbay_model::settings::Theme::Dark

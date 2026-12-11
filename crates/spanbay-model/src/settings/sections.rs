@@ -164,7 +164,7 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
-            ui_font_size: 13,
+            ui_font_size: 15,
             mono_font_size: 12,
             density: Density::default(),
             sidebar: SidebarMode::default(),

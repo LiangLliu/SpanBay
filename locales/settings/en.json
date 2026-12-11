@@ -111,7 +111,7 @@
   "set.appearance.expanded": "Expanded",
   "set.appearance.follow_system_light_dark_appearance": "Follow system light/dark appearance automatically or lock one mode.",
   "set.appearance.monospace_font_size": "Monospace font size",
-  "set.appearance.proportionally_scales_global_interface_typ": "Proportionally scales global interface typography live (10–26 px, default 13 px).",
+  "set.appearance.proportionally_scales_global_interface_typ": "Proportionally scales global interface typography live (10–26 px, default 15 px).",
   "set.appearance.rail": "Rail",
   "set.appearance.sec_layout": "Workspace Layout",
   "set.appearance.sec_syntax": "Code Syntax Theme",
